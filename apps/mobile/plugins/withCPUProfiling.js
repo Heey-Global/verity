@@ -1,6 +1,6 @@
 // Regular staging includes the manually started sampler. Production omits it.
 module.exports = function withCPUProfiling(config) {
-  const { withPodfile, withXcodeProject } = require('@expo/config-plugins');
+  const { withPodfile, withXcodeProject } = require('expo/config-plugins');
   config = withPodfile(config, (mod) => {
     const anchor = '  use_expo_modules!';
     const pod = "  pod 'VerityCPUProfiler', :path => '../plugins/cpu-profiler'";

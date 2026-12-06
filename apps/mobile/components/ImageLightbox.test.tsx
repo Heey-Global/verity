@@ -9,19 +9,19 @@ import { clampOffset, containedSize, ImageLightbox } from './ImageLightbox';
 const source = { uri: 'https://verity.test/attachments/abc' };
 
 describe('ImageLightbox', () => {
-  it('shows the image and its caption, and closes via the × badge', () => {
+  it('shows the image and its caption, and closes via the × badge', async () => {
     const onClose = jest.fn();
-    render(<ImageLightbox source={source} label="EG.png" onClose={onClose} />);
+    await render(<ImageLightbox source={source} label="EG.png" onClose={onClose} />);
 
     expect(screen.getByLabelText('EG.png')).toBeTruthy();
     expect(screen.getByText('EG.png')).toBeTruthy();
 
-    fireEvent.press(screen.getByLabelText('Close image'));
+    await fireEvent.press(screen.getByLabelText('Close image'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to a generic image label and renders no caption when unlabelled', () => {
-    render(<ImageLightbox source={source} onClose={jest.fn()} />);
+  it('falls back to a generic image label and renders no caption when unlabelled', async () => {
+    await render(<ImageLightbox source={source} onClose={jest.fn()} />);
 
     expect(screen.getByLabelText('Image')).toBeTruthy();
     expect(screen.queryByText('Image')).toBeNull();

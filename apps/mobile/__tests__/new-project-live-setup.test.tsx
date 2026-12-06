@@ -66,16 +66,16 @@ beforeEach(() => {
 /** Chooses `acme/website` in the Add repository sheet. */
 async function addWebsite() {
   await waitFor(() => expect(screen.getByText('Add repository')).toBeEnabled());
-  fireEvent.press(screen.getByText('Add repository'));
-  fireEvent.press(await screen.findByLabelText('Add acme/website'));
+  await fireEvent.press(screen.getByText('Add repository'));
+  await fireEvent.press(await screen.findByLabelText('Add acme/website'));
   await screen.findByLabelText('Remove acme/website');
 }
 
 /** Creates a project from `acme/website`, named after it. */
 async function createFromRepository() {
-  render(<NewProjectScreen />);
+  await render(<NewProjectScreen />);
   await addWebsite();
-  fireEvent.press(screen.getByLabelText('Create project'));
+  await fireEvent.press(screen.getByLabelText('Create project'));
 }
 
 describe('new project', () => {
@@ -88,7 +88,7 @@ describe('new project', () => {
     );
     expect(fake.createProject).toHaveBeenCalledWith({ repo: 'acme/website', name: 'website' });
     expect(await screen.findByText('What does this project need?')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Open project'));
+    await fireEvent.press(screen.getByText('Open project'));
     expect(mockReplace).toHaveBeenCalledWith({
       pathname: '/new',
       params: { projectId: 'project-1' },
@@ -107,7 +107,7 @@ describe('new project', () => {
     });
     mockCreateClient.mockReturnValue(fake);
     await createFromRepository();
-    fireEvent.press(await screen.findByText('Google Drive folder'));
+    await fireEvent.press(await screen.findByText('Google Drive folder'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/project/[id]/settings/services',
       params: { id: 'project-1', section: 'drive' },
@@ -131,7 +131,7 @@ describe('new project', () => {
     );
     mockCreateClient.mockReturnValue(fake);
     await createFromRepository();
-    fireEvent.press(await screen.findByText('Doppler secrets'));
+    await fireEvent.press(await screen.findByText('Doppler secrets'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/project/[id]/settings/services',
       params: { id: 'project-1', section: 'doppler' },
@@ -146,15 +146,15 @@ describe('new project', () => {
           .mockRejectedValue(new VerityApiError(400, 'GitHub not connected')),
       }),
     );
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     expect(await screen.findByLabelText('Project name')).toBeOnTheScreen();
     expect(screen.queryByText('GitHub not connected')).toBeNull();
   });
 
-  it('launches a session in an older pending project when resuming setup', () => {
+  it('launches a session in an older pending project when resuming setup', async () => {
     mockParams = { projectId: 'project-1' };
     mockCreateClient.mockReturnValue(client());
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     expect(mockReplace).toHaveBeenCalledWith({
       pathname: '/new',
       params: { projectId: 'project-1' },
@@ -164,12 +164,12 @@ describe('new project', () => {
   it('creates a project from its name alone, without a repository', async () => {
     const fake = client();
     mockCreateClient.mockReturnValue(fake);
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     await screen.findByLabelText('Project name');
     // Nothing to create without a name.
     expect(screen.getByRole('button', { name: 'Create project' })).toBeDisabled();
-    fireEvent.changeText(screen.getByLabelText('Project name'), '  Kundenportal  ');
-    fireEvent.press(screen.getByLabelText('Create project'));
+    await fireEvent.changeText(screen.getByLabelText('Project name'), '  Kundenportal  ');
+    await fireEvent.press(screen.getByLabelText('Create project'));
     await waitFor(() =>
       expect(fake.createProject).toHaveBeenCalledWith({ kind: 'local', name: 'Kundenportal' }),
     );
@@ -179,10 +179,10 @@ describe('new project', () => {
   it('keeps a typed name when a repository is chosen afterwards', async () => {
     const fake = client();
     mockCreateClient.mockReturnValue(fake);
-    render(<NewProjectScreen />);
-    fireEvent.changeText(await screen.findByLabelText('Project name'), 'Verity Plattform');
+    await render(<NewProjectScreen />);
+    await fireEvent.changeText(await screen.findByLabelText('Project name'), 'Verity Plattform');
     await addWebsite();
-    fireEvent.press(screen.getByLabelText('Create project'));
+    await fireEvent.press(screen.getByLabelText('Create project'));
     await waitFor(() =>
       expect(fake.createProject).toHaveBeenCalledWith({
         repo: 'acme/website',
@@ -200,15 +200,15 @@ describe('new project', () => {
       addProjectRepository: jest.fn().mockResolvedValue(undefined),
     });
     mockCreateClient.mockReturnValue(fake);
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     await addWebsite();
-    fireEvent.press(screen.getByText('Add repository'));
+    await fireEvent.press(screen.getByText('Add repository'));
     // A repository already chosen is not offered again.
     await screen.findByLabelText('Add acme/docs');
     expect(screen.queryByLabelText('Add acme/website')).toBeNull();
-    fireEvent.press(screen.getByLabelText('Add acme/docs'));
+    await fireEvent.press(screen.getByLabelText('Add acme/docs'));
     await screen.findByLabelText('Remove acme/docs');
-    fireEvent.press(screen.getByLabelText('Create project'));
+    await fireEvent.press(screen.getByLabelText('Create project'));
     await waitFor(() =>
       expect(fake.addProjectRepository).toHaveBeenCalledWith('project-1', {
         name: 'docs',
@@ -224,10 +224,10 @@ describe('new project', () => {
   it('creates the project without a repository once the chosen one is removed', async () => {
     const fake = client();
     mockCreateClient.mockReturnValue(fake);
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     await addWebsite();
-    fireEvent.press(screen.getByLabelText('Remove acme/website'));
-    fireEvent.press(screen.getByLabelText('Create project'));
+    await fireEvent.press(screen.getByLabelText('Remove acme/website'));
+    await fireEvent.press(screen.getByLabelText('Create project'));
     // The suggested name stays; only the repository is gone.
     await waitFor(() =>
       expect(fake.createProject).toHaveBeenCalledWith({ kind: 'local', name: 'website' }),
@@ -283,7 +283,7 @@ it('refreshes available choices after connecting a service and returning', async
   await createFromRepository();
   await waitFor(() => expect(drive).toHaveBeenCalledTimes(1));
   expect(screen.queryByText('Google Drive folder')).toBeNull();
-  fireEvent.press(screen.getByText('Discover more connections'));
+  await fireEvent.press(screen.getByText('Discover more connections'));
   drive.mockResolvedValue({ connected: true });
   await act(async () => {
     for (const callback of mockFocusCallbacks) callback();
@@ -323,16 +323,16 @@ describe('new project — code hosts', () => {
         listConnectionRepositories: forgejoRepositories,
       }),
     );
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     expect(await screen.findByLabelText('Project name')).toBeOnTheScreen();
     if (offered === null) {
       expect(screen.queryByText('Add repository')).toBeNull();
-      fireEvent.press(screen.getByText('Connect a code host'));
+      await fireEvent.press(screen.getByText('Connect a code host'));
       expect(mockPush).toHaveBeenCalledWith('/settings/services');
       return;
     }
     expect(screen.getByText(offered)).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Add repository'));
+    await fireEvent.press(screen.getByText('Add repository'));
     for (const name of ['GitHub', 'Forgejo']) {
       const option = screen.queryByRole('radio', { name: new RegExp(`^${name},`) });
       // The sheet asks for the host only when there is a choice.
@@ -350,10 +350,10 @@ describe('new project — code hosts', () => {
         listConnectionRepositories: forgejoRepositories,
       }),
     );
-    render(<NewProjectScreen />);
-    fireEvent.press(await screen.findByText('Connect a code host'));
+    await render(<NewProjectScreen />);
+    await fireEvent.press(await screen.findByText('Connect a code host'));
     connections.mockResolvedValue(forgejo);
-    act(() => {
+    await act(() => {
       for (const callback of mockFocusCallbacks) callback();
     });
     expect(await screen.findByText('Add repository')).toBeOnTheScreen();
@@ -367,14 +367,14 @@ describe('new project — code hosts', () => {
       listConnectionRepositories: forgejoRepositories,
     });
     mockCreateClient.mockReturnValue(fake);
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     await waitFor(() => expect(screen.getByText('Add repository')).toBeEnabled());
-    fireEvent.press(screen.getByText('Add repository'));
-    fireEvent.press(await screen.findByRole('radio', { name: /^Forgejo,/ }));
-    fireEvent.press(await screen.findByLabelText('Add team/website'));
+    await fireEvent.press(screen.getByText('Add repository'));
+    await fireEvent.press(await screen.findByRole('radio', { name: /^Forgejo,/ }));
+    await fireEvent.press(await screen.findByLabelText('Add team/website'));
     expect(screen.queryByLabelText('Add team/legacy')).toBeNull();
     await screen.findByLabelText('Remove team/website');
-    fireEvent.press(screen.getByLabelText('Create project'));
+    await fireEvent.press(screen.getByLabelText('Create project'));
     await waitFor(() =>
       expect(fake.createProject).toHaveBeenCalledWith({
         repo: 'team/website',
@@ -393,7 +393,7 @@ describe('new project — code hosts', () => {
         listConnections: jest.fn().mockRejectedValue(new Error('offline')),
       }),
     );
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     expect(await screen.findByLabelText('Project name')).toBeOnTheScreen();
   });
 
@@ -405,9 +405,9 @@ describe('new project — code hosts', () => {
         listConnectionRepositories: forgejoRepositories,
       }),
     );
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     await waitFor(() => expect(screen.getByText('Add repository')).toBeEnabled());
-    fireEvent.press(screen.getByText('Add repository'));
+    await fireEvent.press(screen.getByText('Add repository'));
     await waitFor(() => expect(screen.getByRole('radio', { name: /^Forgejo,/ })).toBeChecked());
   });
 
@@ -419,7 +419,7 @@ describe('new project — code hosts', () => {
           .mockResolvedValue({ ...forgejo, forgejoProjectsAvailable: false }),
       }),
     );
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     expect(await screen.findByText('Add repository')).toBeOnTheScreen();
     expect(screen.getByText('GitHub')).toBeOnTheScreen();
     expect(screen.queryByText('GitHub or Forgejo')).toBeNull();
@@ -433,11 +433,11 @@ describe('new project — code hosts', () => {
           .mockResolvedValue([project, { ...project, id: 'p2', repo: 'docs' }]),
       }),
     );
-    render(<NewProjectScreen />);
+    await render(<NewProjectScreen />);
     await waitFor(() => expect(screen.getByText('Add repository')).toBeEnabled());
-    fireEvent.press(screen.getByText('Add repository'));
+    await fireEvent.press(screen.getByText('Add repository'));
     expect(await screen.findByText('acme/docs')).toBeOnTheScreen();
-    fireEvent.changeText(screen.getByPlaceholderText('Search GitHub repositories'), 'web');
+    await fireEvent.changeText(screen.getByPlaceholderText('Search GitHub repositories'), 'web');
     expect(screen.queryByText('acme/docs')).toBeNull();
     expect(screen.getByText('acme/website')).toBeOnTheScreen();
   });

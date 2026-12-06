@@ -1,6 +1,6 @@
 import type { RepoIdentity, SessionSummary } from '@verity/mobile';
 import type { RefCallback } from 'react';
-import { Linking, Pressable, Text, type View } from 'react-native';
+import { type ViewInstance, Linking, Pressable, Text } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { shownSessionIssue } from '../lib/sessionIssue';
@@ -17,7 +17,7 @@ export function SessionIssueRef({
   repo,
   dragExcludedRef,
 }: {
-  dragExcludedRef?: RefCallback<View>;
+  dragExcludedRef?: RefCallback<ViewInstance>;
   session: Pick<SessionSummary, 'branch' | 'issue'>;
   /** The project's default repository. */
   repo: RepoIdentity | undefined;

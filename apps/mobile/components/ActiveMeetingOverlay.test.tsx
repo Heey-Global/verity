@@ -81,14 +81,14 @@ it('pauses, resumes, and opens the full meeting after stopping', async () => {
     listener(meeting);
     return jest.fn();
   });
-  render(<ActiveMeetingOverlay />);
+  await render(<ActiveMeetingOverlay />);
 
-  await act(async () => fireEvent.press(screen.getByLabelText('Pause meeting')));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Pause meeting')));
   expect(pauseMeeting).toHaveBeenCalledTimes(1);
-  act(() => notify({ ...meeting, captureStatus: 'paused' }));
-  await act(async () => fireEvent.press(screen.getByLabelText('Resume meeting')));
+  await act(() => notify({ ...meeting, captureStatus: 'paused' }));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Resume meeting')));
   expect(resumeMeeting).toHaveBeenCalledTimes(1);
-  await act(async () => fireEvent.press(screen.getByLabelText('Stop meeting')));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Stop meeting')));
   expect(endMeeting).toHaveBeenCalledTimes(1);
   expect(router.push).toHaveBeenCalledWith({
     pathname: '/meeting/[sessionId]',
@@ -96,7 +96,7 @@ it('pauses, resumes, and opens the full meeting after stopping', async () => {
   });
 });
 
-it('keeps the spoken request in the meeting instead of opening the session', () => {
+it('keeps the spoken request in the meeting instead of opening the session', async () => {
   jest.mocked(usePathname).mockReturnValue('/');
   jest.mocked(subscribeMeeting).mockImplementation((listener) => {
     listener({
@@ -117,9 +117,9 @@ it('keeps the spoken request in the meeting instead of opening the session', () 
     notify = listener;
     return jest.fn();
   });
-  render(<ActiveMeetingOverlay />);
-  act(() => notify({ meetingId: 'meeting-1', sessionId: 'session-1', status: 'sent' }));
-  act(() => notify({ meetingId: 'meeting-1', sessionId: 'session-1', status: 'sent' }));
+  await render(<ActiveMeetingOverlay />);
+  await act(() => notify({ meetingId: 'meeting-1', sessionId: 'session-1', status: 'sent' }));
+  await act(() => notify({ meetingId: 'meeting-1', sessionId: 'session-1', status: 'sent' }));
   expect(router.push).not.toHaveBeenCalled();
   expect(screen.getByText('Answer will appear in the meeting')).toBeOnTheScreen();
 });
@@ -154,10 +154,10 @@ it.each([
     getLiveMeetingCommands: jest.fn().mockResolvedValue({ commands: [], recorderOnline: true }),
     requestLiveMeetingCommand,
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<ActiveMeetingOverlay />);
+  await render(<ActiveMeetingOverlay />);
   const control = await screen.findByLabelText(button);
   await act(async () => {
-    fireEvent.press(control);
+    await fireEvent.press(control);
   });
   expect(requestLiveMeetingCommand).toHaveBeenCalledWith('session-1', meeting.id, action);
   expect(pauseMeeting).not.toHaveBeenCalled();
@@ -203,7 +203,7 @@ it('follows a meeting the server reports running without opening its session fir
     ),
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
   const { followRemoteMeeting } = jest.requireMock('../lib/liveMeetingSync');
-  render(<ActiveMeetingOverlay />);
+  await render(<ActiveMeetingOverlay />);
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
   });
@@ -241,16 +241,16 @@ it('stops a followed online meeting on the server instead of commanding a record
     requestLiveMeetingCommand,
     stopOnlineMeeting,
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<ActiveMeetingOverlay />);
+  await render(<ActiveMeetingOverlay />);
   expect(await screen.findByText('Weekly sync')).toBeOnTheScreen();
   // An online meeting has no pause; the card opens it instead.
   expect(screen.queryByLabelText('Pause meeting')).toBeNull();
-  await act(async () => fireEvent.press(screen.getByLabelText('Open live meeting')));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Open live meeting')));
   expect(router.push).toHaveBeenCalledWith({
     pathname: '/meeting/[sessionId]',
     params: { sessionId: 'session-1', meetingId: 'online-1' },
   });
-  await act(async () => fireEvent.press(screen.getByLabelText('Stop meeting')));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Stop meeting')));
   expect(stopOnlineMeeting).toHaveBeenCalledWith('session-1', 'online-1');
   expect(requestLiveMeetingCommand).not.toHaveBeenCalled();
 });
@@ -286,12 +286,12 @@ it('ends a meeting on the server when its recording device cannot run Stop', asy
     requestLiveMeetingCommand,
     finalizeLiveMeeting,
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<ActiveMeetingOverlay />);
+  await render(<ActiveMeetingOverlay />);
   await screen.findByText(/Recording device unreachable/);
   jest
     .mocked(listMeetings)
     .mockResolvedValue([{ ...meeting, state: 'ended', endedAt: Date.now() }]);
-  await act(async () => fireEvent.press(screen.getByLabelText('Stop meeting')));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Stop meeting')));
   expect(finalizeLiveMeeting).toHaveBeenCalledWith('session-1', meeting.id);
   expect(requestLiveMeetingCommand).not.toHaveBeenCalled();
   // Reloaded at once: the ended meeting opens and the card goes away.
@@ -351,11 +351,11 @@ it('shows a bot waiting to be let in and stops it once', async () => {
     getLiveMeetingCommands: jest.fn(),
     stopOnlineMeeting,
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<ActiveMeetingOverlay />);
+  await render(<ActiveMeetingOverlay />);
   expect(await screen.findByText(/^Waiting · /)).toBeOnTheScreen();
   expect(screen.getByText('Ask the host to let Verity in')).toBeOnTheScreen();
-  await act(async () => fireEvent.press(screen.getByLabelText('Stop meeting')));
-  await act(async () => fireEvent.press(screen.getByLabelText('Stop meeting')));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Stop meeting')));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Stop meeting')));
   expect(stopOnlineMeeting).toHaveBeenCalledTimes(1);
   expect(screen.getByText(/^Ending · /)).toBeOnTheScreen();
 });
@@ -390,10 +390,10 @@ it('does not stop an online meeting of another server', async () => {
     getActiveLiveMeetings: jest.fn().mockResolvedValue(activeMeetings({})),
     stopOnlineMeeting,
   } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-  render(<ActiveMeetingOverlay />);
+  await render(<ActiveMeetingOverlay />);
   expect(await screen.findByText('Weekly sync')).toBeOnTheScreen();
   jest.mocked(getActiveMeetingServerId).mockReturnValue('server-2');
-  await act(async () => fireEvent.press(screen.getByLabelText('Stop meeting')));
+  await act(async () => await fireEvent.press(screen.getByLabelText('Stop meeting')));
   expect(stopOnlineMeeting).not.toHaveBeenCalled();
   jest.mocked(getActiveMeetingServerId).mockReturnValue('server-1');
 });
@@ -443,7 +443,7 @@ describe('a meeting without a project', () => {
         }),
       ),
     });
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     expect(await screen.findByText('Not in a project yet')).toBeOnTheScreen();
     expect(screen.getByText(/Ended · 25/)).toBeOnTheScreen();
     expect(screen.getByLabelText('Assign meeting to a project')).toBeOnTheScreen();
@@ -455,13 +455,15 @@ describe('a meeting without a project', () => {
       .fn()
       .mockResolvedValue({ sessionId: 'new-session', meetingId: 'unassigned-1' });
     client({ assignLiveMeeting });
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     expect(await screen.findByText('Not in a project yet')).toBeOnTheScreen();
-    await act(async () => fireEvent.press(screen.getByLabelText('Assign meeting to a project')));
+    await act(
+      async () => await fireEvent.press(screen.getByLabelText('Assign meeting to a project')),
+    );
     // Most recently used first; the control project is never a destination.
     const rows = await screen.findAllByText(/^(website|verity|control)$/);
     expect(rows.map((row) => row.props.children)).toEqual(['verity', 'website']);
-    await act(async () => fireEvent.press(screen.getByText('website')));
+    await act(async () => await fireEvent.press(screen.getByText('website')));
     expect(assignLiveMeeting).toHaveBeenCalledWith('unassigned-1', { projectId: 'p-web' });
     expect(router.push).toHaveBeenCalledWith({
       pathname: '/meeting/[sessionId]',
@@ -473,13 +475,13 @@ describe('a meeting without a project', () => {
     noLocalMeeting();
     const discardLiveMeeting = jest.fn().mockResolvedValue(undefined);
     client({ discardLiveMeeting });
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     const discard = await screen.findByLabelText('Discard meeting');
-    await act(async () => fireEvent.press(discard));
+    await act(async () => await fireEvent.press(discard));
     expect(discardLiveMeeting).not.toHaveBeenCalled();
     expect(screen.getByText('Discard this meeting?')).toBeOnTheScreen();
     const confirmButtons = screen.getAllByText('Discard');
-    await act(async () => fireEvent.press(confirmButtons[confirmButtons.length - 1]!));
+    await act(async () => await fireEvent.press(confirmButtons[confirmButtons.length - 1]!));
     expect(discardLiveMeeting).toHaveBeenCalledWith('unassigned-1');
   });
 });
@@ -505,14 +507,14 @@ describe('a tapped calendar meeting notification', () => {
       getUpcomingMeetings: jest.fn().mockResolvedValue([upcoming]),
       joinCalendarMeeting,
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-    render(<ActiveMeetingOverlay />);
-    act(() => requestMeetingPrompt({ kind: 'upcoming', eventKey: 'k1' }));
+    await render(<ActiveMeetingOverlay />);
+    await act(() => requestMeetingPrompt({ kind: 'upcoming', eventKey: 'k1' }));
     expect(await screen.findByText('Weekly sync')).toBeOnTheScreen();
     const join = await screen.findByLabelText('Join meeting with Verity');
-    await act(async () => fireEvent.press(join));
+    await act(async () => await fireEvent.press(join));
     expect(joinCalendarMeeting).toHaveBeenCalledWith('k1');
     // The card looks again, so the new unassigned meeting appears with Assign.
-    expect(getActiveLiveMeetings.mock.calls.length).toBeGreaterThan(1);
+    await waitFor(() => expect(getActiveLiveMeetings.mock.calls.length).toBeGreaterThan(1));
   });
 
   it('opens a started meeting for assignment when it has no project yet', async () => {
@@ -536,7 +538,7 @@ describe('a tapped calendar meeting notification', () => {
       listProjects: jest.fn().mockResolvedValue([]),
       listSessions: jest.fn().mockResolvedValue([]),
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     await act(async () => requestMeetingPrompt({ kind: 'started', meetingId: 'm1' }));
     expect(await screen.findByText('Assign meeting')).toBeOnTheScreen();
   });
@@ -562,7 +564,7 @@ describe('a tapped calendar meeting notification', () => {
         }),
       ),
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     await act(async () => requestMeetingPrompt({ kind: 'started', meetingId: 'm1' }));
     await waitFor(() =>
       expect(router.push).toHaveBeenCalledWith({
@@ -607,7 +609,7 @@ describe('discovering meetings on the server', () => {
     jest.mocked(createVerityClient).mockReturnValue({
       getActiveLiveMeetings: jest.fn().mockResolvedValue(activeMeetings({ running: [running] })),
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 200));
     });
@@ -629,7 +631,7 @@ describe('discovering meetings on the server', () => {
     jest.mocked(createVerityClient).mockReturnValue({
       getActiveLiveMeetings: jest.fn().mockResolvedValue(activeMeetings({})),
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     // Otherwise a follow that never syncs keeps the card from following any later meeting.
     await waitFor(() => expect(sync.clearFollowedRemoteMeeting).toHaveBeenCalled());
   });
@@ -657,7 +659,7 @@ describe('discovering meetings on the server', () => {
           ),
       ),
     } as unknown as NonNullable<ReturnType<typeof createVerityClient>>);
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     await waitFor(() => expect(sync.clearFollowedRemoteMeeting).toHaveBeenCalled());
     // Settling it here would keep the card off a meeting that is still running.
     await waitFor(() =>
@@ -683,12 +685,12 @@ describe('discovering meetings on the server', () => {
       .mocked(createVerityClient)
       .mockReturnValueOnce({ getActiveLiveMeetings: first } as never)
       .mockReturnValue({ getActiveLiveMeetings: second } as never);
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
     expect(first).toHaveBeenCalled();
-    act(() => switchServer());
+    await act(() => switchServer());
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
@@ -728,10 +730,10 @@ it('clears the remote overlay immediately when changing servers', async () => {
     switchServer = listener;
     return jest.fn();
   });
-  render(<ActiveMeetingOverlay />);
+  await render(<ActiveMeetingOverlay />);
   await screen.findByLabelText('Return to live meeting');
   jest.mocked(getActiveMeetingServerId).mockReturnValue('server-2');
-  act(() => switchServer());
+  await act(() => switchServer());
   expect(screen.queryByLabelText('Return to live meeting')).toBeNull();
   expect(jest.requireMock('../lib/liveMeetingSync').clearFollowedRemoteMeeting).toHaveBeenCalled();
   jest.mocked(getActiveMeetingServerId).mockReturnValue('server-1');
@@ -788,10 +790,10 @@ it('opens an unreachable device meeting and reconciles reconnection and confirme
       return () => {};
     });
   try {
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     await screen.findByText(/Recording device unreachable/);
     expect(screen.getByText(/Last contact 2 min ago/)).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText('Return to live meeting'));
+    await fireEvent.press(screen.getByLabelText('Return to live meeting'));
     expect(router.push).toHaveBeenCalledWith({
       pathname: '/meeting/[sessionId]',
       params: {
@@ -891,7 +893,7 @@ it('ends a meeting whose recorder is unreachable on the server, after confirmati
     getActiveLiveMeetings.mockResolvedValue(
       activeMeetings({ running: [{ ...meeting, recorderLastSeenAt: Date.now() }] }),
     );
-    render(<ActiveMeetingOverlay />);
+    await render(<ActiveMeetingOverlay />);
     await screen.findByLabelText('Stop meeting');
     expect(screen.queryByLabelText('End meeting without recording device')).toBeNull();
 
@@ -907,12 +909,13 @@ it('ends a meeting whose recorder is unreachable on the server, after confirmati
     });
     await screen.findByText(/Recorder unreachable/);
     expect(screen.getByLabelText('Stop meeting')).toBeDisabled();
-    await act(async () =>
-      fireEvent.press(screen.getByLabelText('End meeting without recording device')),
+    await act(
+      async () =>
+        await fireEvent.press(screen.getByLabelText('End meeting without recording device')),
     );
     expect(sync.finalizeMeetingOnServer).not.toHaveBeenCalled();
     expect(screen.getByText('End without the recording device?')).toBeOnTheScreen();
-    await act(async () => fireEvent.press(screen.getByText('End meeting')));
+    await act(async () => await fireEvent.press(screen.getByText('End meeting')));
     expect(sync.finalizeMeetingOnServer).toHaveBeenCalledWith('session-1', meeting.id);
     await waitFor(() => expect(screen.queryByLabelText('Return to live meeting')).toBeNull());
     // Discovery still names it until it refreshes: it must not be followed again.

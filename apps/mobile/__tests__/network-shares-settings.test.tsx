@@ -61,7 +61,7 @@ function shareClient(overrides: Record<string, unknown> = {}) {
 describe('network share settings', () => {
   it('shows each share with its test result', async () => {
     const client = shareClient();
-    render(<NetworkShareConnections client={client} />);
+    await render(<NetworkShareConnections client={client} />);
     expect(await screen.findByText('Studio NAS')).toBeTruthy();
     expect(await screen.findByText('Connected')).toBeTruthy();
     expect(screen.getByText('nas.studio.lan/team · Used in 1 project')).toBeTruthy();
@@ -78,13 +78,13 @@ describe('network share settings', () => {
         }),
       ),
     });
-    render(<NetworkShareConnections client={client} />);
-    fireEvent.press(await screen.findByText('Add network share'));
-    fireEvent.changeText(screen.getByLabelText('Name'), 'Studio NAS');
-    fireEvent.changeText(screen.getByLabelText('Address'), 'smb://nas.studio.lan/team');
-    fireEvent.changeText(screen.getByLabelText('Username'), 'verity');
-    fireEvent.changeText(screen.getByLabelText('Password'), 'wrong');
-    fireEvent.press(screen.getByText('Test and add'));
+    await render(<NetworkShareConnections client={client} />);
+    await fireEvent.press(await screen.findByText('Add network share'));
+    await fireEvent.changeText(screen.getByLabelText('Name'), 'Studio NAS');
+    await fireEvent.changeText(screen.getByLabelText('Address'), 'smb://nas.studio.lan/team');
+    await fireEvent.changeText(screen.getByLabelText('Username'), 'verity');
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'wrong');
+    await fireEvent.press(screen.getByText('Test and add'));
     expect(await screen.findByText('The NAS rejected the username or password.')).toBeTruthy();
     expect(client.networkShares.addConnection).toHaveBeenCalledWith({
       label: 'Studio NAS',
@@ -100,16 +100,16 @@ describe('changing a share address', () => {
   // fix must not do that without asking.
   it('asks before a new address ends project access', async () => {
     const client = shareClient();
-    render(<NetworkShareConnections client={client} />);
-    fireEvent.press(await screen.findByText('Studio NAS'));
-    fireEvent.press(await screen.findByText('Edit'));
-    fireEvent.changeText(screen.getByLabelText('Address'), 'smb://nas2.studio.lan/team');
+    await render(<NetworkShareConnections client={client} />);
+    await fireEvent.press(await screen.findByText('Studio NAS'));
+    await fireEvent.press(await screen.findByText('Edit'));
+    await fireEvent.changeText(screen.getByLabelText('Address'), 'smb://nas2.studio.lan/team');
     expect(screen.getByText('Enter the password again for the new address.')).toBeTruthy();
-    fireEvent.changeText(screen.getByLabelText('Password'), 'pw');
-    fireEvent.press(screen.getByText('Test and save'));
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'pw');
+    await fireEvent.press(screen.getByText('Test and save'));
     expect(await screen.findByText('Change the address of Studio NAS?')).toBeTruthy();
     expect(client.networkShares.updateConnection).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByText('Change address'));
+    await fireEvent.press(screen.getByText('Change address'));
     await waitFor(() =>
       expect(client.networkShares.updateConnection).toHaveBeenCalledWith('studio', {
         address: 'smb://nas2.studio.lan/team',
@@ -124,16 +124,16 @@ describe('changing a share account', () => {
   // new address; a fix of letter case names the same account and share.
   it('asks before a new account ends project access', async () => {
     const client = shareClient();
-    render(<NetworkShareConnections client={client} />);
-    fireEvent.press(await screen.findByText('Studio NAS'));
-    fireEvent.press(await screen.findByText('Edit'));
-    fireEvent.changeText(screen.getByLabelText('Username'), 'backup');
+    await render(<NetworkShareConnections client={client} />);
+    await fireEvent.press(await screen.findByText('Studio NAS'));
+    await fireEvent.press(await screen.findByText('Edit'));
+    await fireEvent.changeText(screen.getByLabelText('Username'), 'backup');
     expect(screen.getByText('Enter the password of the new account.')).toBeTruthy();
-    fireEvent.changeText(screen.getByLabelText('Password'), 'backup-pw');
-    fireEvent.press(screen.getByText('Test and save'));
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'backup-pw');
+    await fireEvent.press(screen.getByText('Test and save'));
     expect(await screen.findByText('Change the account of Studio NAS?')).toBeTruthy();
     expect(client.networkShares.updateConnection).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByText('Change account'));
+    await fireEvent.press(screen.getByText('Change account'));
     await waitFor(() =>
       expect(client.networkShares.updateConnection).toHaveBeenCalledWith('studio', {
         username: 'backup',
@@ -144,13 +144,13 @@ describe('changing a share account', () => {
 
   it('saves a change of letter case without asking or a password', async () => {
     const client = shareClient();
-    render(<NetworkShareConnections client={client} />);
-    fireEvent.press(await screen.findByText('Studio NAS'));
-    fireEvent.press(await screen.findByText('Edit'));
-    fireEvent.changeText(screen.getByLabelText('Address'), 'smb://NAS.studio.lan/Team');
-    fireEvent.changeText(screen.getByLabelText('Username'), 'Verity');
+    await render(<NetworkShareConnections client={client} />);
+    await fireEvent.press(await screen.findByText('Studio NAS'));
+    await fireEvent.press(await screen.findByText('Edit'));
+    await fireEvent.changeText(screen.getByLabelText('Address'), 'smb://NAS.studio.lan/Team');
+    await fireEvent.changeText(screen.getByLabelText('Username'), 'Verity');
     expect(screen.getByText('Leave empty to keep the saved password.')).toBeTruthy();
-    fireEvent.press(screen.getByText('Test and save'));
+    await fireEvent.press(screen.getByText('Test and save'));
     await waitFor(() =>
       expect(client.networkShares.updateConnection).toHaveBeenCalledWith('studio', {
         address: 'smb://NAS.studio.lan/Team',
@@ -168,11 +168,11 @@ describe('disconnecting a share', () => {
     const client = shareClient({
       removeConnection: jest.fn().mockRejectedValue(new Error('The server is not reachable.')),
     });
-    render(<NetworkShareConnections client={client} />);
-    fireEvent.press(await screen.findByText('Studio NAS'));
-    fireEvent.press(await screen.findByText('Disconnect share'));
+    await render(<NetworkShareConnections client={client} />);
+    await fireEvent.press(await screen.findByText('Studio NAS'));
+    await fireEvent.press(await screen.findByText('Disconnect share'));
     expect(await screen.findByText('Disconnect Studio NAS?')).toBeTruthy();
-    fireEvent.press(screen.getByText('Disconnect'));
+    await fireEvent.press(screen.getByText('Disconnect'));
     expect(await screen.findByText('The server is not reachable.')).toBeTruthy();
   });
 });
@@ -180,18 +180,18 @@ describe('disconnecting a share', () => {
 describe('project network share folders', () => {
   it('adds a folder read only for owners and without access for team members', async () => {
     const client = shareClient({ listProjectFolders: jest.fn().mockResolvedValue([]) });
-    render(<ProjectNetworkShares client={client} projectId="p" />);
-    fireEvent.press(await screen.findByText('Add folder'));
-    fireEvent.press(await screen.findByText('Projects'));
+    await render(<ProjectNetworkShares client={client} projectId="p" />);
+    await fireEvent.press(await screen.findByText('Add folder'));
+    await fireEvent.press(await screen.findByText('Projects'));
     await waitFor(() =>
       expect(client.networkShares.browseFolders).toHaveBeenCalledWith('studio', 'Projects'),
     );
-    fireEvent.press(await screen.findByText('Use this folder'));
+    await fireEvent.press(await screen.findByText('Use this folder'));
     expect(await screen.findByText('Access to “Projects”')).toBeTruthy();
     expect(screen.getByText('Owners & admins')).toBeTruthy();
     expect(screen.getByText('Anna Keller')).toBeTruthy();
     // Nothing chosen: a server without member levels must not get the field.
-    fireEvent.press(screen.getAllByText('Add folder').at(-1)!);
+    await fireEvent.press(screen.getAllByText('Add folder').at(-1)!);
     await waitFor(() =>
       expect(client.networkShares.grantProjectFolder).toHaveBeenCalledWith('p', {
         connectionId: 'studio',
@@ -203,14 +203,14 @@ describe('project network share folders', () => {
 
   it('adds a folder with a team member’s own level, above the owners’', async () => {
     const client = shareClient({ listProjectFolders: jest.fn().mockResolvedValue([]) });
-    render(<ProjectNetworkShares client={client} projectId="p" />);
-    fireEvent.press(await screen.findByText('Add folder'));
-    fireEvent.press(await screen.findByText('Use this folder'));
+    await render(<ProjectNetworkShares client={client} projectId="p" />);
+    await fireEvent.press(await screen.findByText('Add folder'));
+    await fireEvent.press(await screen.findByText('Use this folder'));
     await screen.findByText('Owners & admins');
     // Rows in order: owners, Anna, Ben.
-    fireEvent.press(screen.getAllByText('No access')[0]!);
-    fireEvent.press(screen.getAllByText('Read & write')[1]!);
-    fireEvent.press(screen.getAllByText('Add folder').at(-1)!);
+    await fireEvent.press(screen.getAllByText('No access')[0]!);
+    await fireEvent.press(screen.getAllByText('Read & write')[1]!);
+    await fireEvent.press(screen.getAllByText('Add folder').at(-1)!);
     await waitFor(() =>
       expect(client.networkShares.grantProjectFolder).toHaveBeenCalledWith('p', {
         connectionId: 'studio',
@@ -223,28 +223,28 @@ describe('project network share folders', () => {
 
   it('changes and removes a folder’s access', async () => {
     const client = shareClient();
-    render(<ProjectNetworkShares client={client} projectId="p" />);
+    await render(<ProjectNetworkShares client={client} projectId="p" />);
     expect(await screen.findByText('Read & write')).toBeTruthy();
-    fireEvent.press(screen.getByText('Briefs'));
+    await fireEvent.press(screen.getByText('Briefs'));
     await screen.findByText('Owners & admins');
     // Without a width, the radio group in the wrapping answer row collapses its labels.
     expect(screen.getByLabelText('Access for Owners & admins')).toHaveStyle({
       width: '100%',
     });
     // Rows in order: owners, Anna, Ben; each with No access, Read only, Read & write.
-    fireEvent.press(screen.getAllByText('Read only')[0]!);
+    await fireEvent.press(screen.getAllByText('Read only')[0]!);
     await waitFor(() =>
       expect(client.networkShares.setProjectFolderAccess).toHaveBeenCalledWith('p', 'f1', {
         accessMode: 'read-only',
       }),
     );
-    fireEvent.press(screen.getAllByText('Read only')[2]!);
+    await fireEvent.press(screen.getAllByText('Read only')[2]!);
     await waitFor(() =>
       expect(client.networkShares.setProjectFolderAccess).toHaveBeenCalledWith('p', 'f1', {
         members: [{ userId: 'ben', accessMode: 'read-only' }],
       }),
     );
-    fireEvent.press(screen.getByText('Remove from project'));
+    await fireEvent.press(screen.getByText('Remove from project'));
     await waitFor(() =>
       expect(client.networkShares.removeProjectFolder).toHaveBeenCalledWith('p', 'f1'),
     );
@@ -256,10 +256,10 @@ describe('project network share folders', () => {
     const client = shareClient({
       listConnections: jest.fn().mockRejectedValue(new VerityApiError(403, 'forbidden')),
     });
-    render(<ProjectNetworkShares client={client} projectId="p" />);
+    await render(<ProjectNetworkShares client={client} projectId="p" />);
     expect(await screen.findByText('Briefs')).toBeTruthy();
     expect(screen.queryByText('Add folder')).toBeNull();
-    fireEvent.press(screen.getByText('Briefs'));
+    await fireEvent.press(screen.getByText('Briefs'));
     expect(screen.queryByText('Remove from project')).toBeNull();
   });
 
@@ -270,7 +270,7 @@ describe('project network share folders', () => {
       listConnections: jest.fn().mockResolvedValue([]),
       listProjectFolders: jest.fn().mockResolvedValue([]),
     });
-    render(<ProjectNetworkShares client={client} projectId="p" onlyWhenUsed />);
+    await render(<ProjectNetworkShares client={client} projectId="p" onlyWhenUsed />);
     await waitFor(() => expect(client.networkShares.listConnections).toHaveBeenCalled());
     await act(async () => {});
     expect(screen.queryByText('Folders for this project')).toBeNull();
@@ -282,13 +282,13 @@ describe('project network share folders', () => {
       listConnections: jest.fn().mockRejectedValue(new Error('The server is not reachable.')),
       listProjectFolders: jest.fn().mockResolvedValue([]),
     });
-    render(<ProjectNetworkShares client={client} projectId="p" onlyWhenUsed />);
+    await render(<ProjectNetworkShares client={client} projectId="p" onlyWhenUsed />);
     expect(await screen.findByText('The server is not reachable.')).toBeTruthy();
   });
 
   it('shows on the combined screen once a share can be used', async () => {
     const client = shareClient({ listProjectFolders: jest.fn().mockResolvedValue([]) });
-    render(<ProjectNetworkShares client={client} projectId="p" onlyWhenUsed />);
+    await render(<ProjectNetworkShares client={client} projectId="p" onlyWhenUsed />);
     expect(await screen.findByText('Add folder')).toBeTruthy();
   });
 
@@ -303,10 +303,10 @@ describe('project network share folders', () => {
           }),
       ),
     });
-    render(<ProjectNetworkShares client={client} projectId="p" />);
-    fireEvent.press(await screen.findByText('Add folder'));
+    await render(<ProjectNetworkShares client={client} projectId="p" />);
+    await fireEvent.press(await screen.findByText('Add folder'));
     expect(await screen.findByText('Use this folder')).toBeTruthy();
-    fireEvent.press(screen.getAllByLabelText('Close').at(-1)!);
+    await fireEvent.press(screen.getAllByLabelText('Close').at(-1)!);
     await act(async () => finish({ path: '', folders: [] }));
     expect(screen.queryByText('Use this folder')).toBeNull();
   });
@@ -321,10 +321,10 @@ describe('project network share folders', () => {
           }),
       ),
     });
-    render(<ProjectNetworkShares client={client} projectId="p" />);
-    fireEvent.press(await screen.findByText('Briefs'));
-    fireEvent.press((await screen.findAllByText('Read only'))[0]!);
-    fireEvent.press(screen.getAllByLabelText('Close').at(-1)!);
+    await render(<ProjectNetworkShares client={client} projectId="p" />);
+    await fireEvent.press(await screen.findByText('Briefs'));
+    await fireEvent.press((await screen.findAllByText('Read only'))[0]!);
+    await fireEvent.press(screen.getAllByLabelText('Close').at(-1)!);
     await act(async () => finish({ ...briefs, accessMode: 'read-only' }));
     expect(screen.queryByText('Remove from project')).toBeNull();
   });

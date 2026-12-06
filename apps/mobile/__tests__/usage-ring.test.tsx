@@ -7,8 +7,8 @@ import { UsageRing } from '../components/ui';
 
 const hidden = { includeHiddenElements: true } as const;
 
-function arc(percent: number) {
-  render(<UsageRing label="5h" percent={percent} pace={50} level="calm" size={34} />);
+async function arc(percent: number) {
+  await render(<UsageRing label="5h" percent={percent} pace={50} level="calm" size={34} />);
   const props = screen.getByTestId('usage-ring-arc', hidden).props;
   const [dash] = String(props.strokeDasharray).split(/[ ,]+/).map(Number);
   // The arc starts where its rotation puts it: -90° is 12 o'clock. A dash
@@ -32,20 +32,20 @@ function arc(percent: number) {
 }
 
 describe('UsageRing', () => {
-  it('starts the used arc exactly at 12 o’clock and ends it at the used share', () => {
-    const { start, end, circumference } = arc(13);
+  it('starts the used arc exactly at 12 o’clock and ends it at the used share', async () => {
+    const { start, end, circumference } = await arc(13);
     expect(start).toBeCloseTo(0, 5);
     expect(end).toBeCloseTo((circumference * 13) / 100, 5);
   });
 
-  it('keeps a sliver of use inside its share instead of growing a cap past 12 o’clock', () => {
-    const { start, end, circumference } = arc(0.5);
+  it('keeps a sliver of use inside its share instead of growing a cap past 12 o’clock', async () => {
+    const { start, end, circumference } = await arc(0.5);
     expect(start).toBeGreaterThanOrEqual(-1e-6);
     expect(end).toBeLessThanOrEqual((circumference * 0.5) / 100 + 0.02);
   });
 
-  it('closes a full ring without caps overlapping at the top', () => {
-    const { start, end, circumference } = arc(100);
+  it('closes a full ring without caps overlapping at the top', async () => {
+    const { start, end, circumference } = await arc(100);
     expect(start).toBeCloseTo(0, 5);
     expect(end).toBeCloseTo(circumference, 5);
   });

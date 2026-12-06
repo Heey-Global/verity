@@ -24,7 +24,7 @@ it('loads a saved dismissal before showing hints on a cold mount', async () => {
   );
   const onOpen = jest.fn();
   const onShare = jest.fn();
-  render(
+  await render(
     <>
       <RunningServerCard
         sessionId="saved-session"
@@ -53,7 +53,7 @@ it('loads a saved dismissal before showing hints on a cold mount', async () => {
 it('names the server and its state instead of its port', async () => {
   const onOpen = jest.fn();
   const onShare = jest.fn();
-  render(
+  await render(
     <RunningServerCard
       sessionId="session-1"
       server={server}
@@ -65,8 +65,10 @@ it('names the server and its state instead of its port', async () => {
   );
   expect(await screen.findByText(/Server running/)).toBeTruthy();
   expect(screen.queryByText(/3033/)).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: 'Open Curtis Demo on your network' }));
-  fireEvent.press(screen.getByRole('button', { name: 'Share Curtis Demo over the internet' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Open Curtis Demo on your network' }));
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'Share Curtis Demo over the internet' }),
+  );
   expect(onOpen).toHaveBeenCalledTimes(1);
   expect(onShare).toHaveBeenCalledTimes(1);
 });
@@ -85,7 +87,7 @@ it('turns a vanished listener into a stopped-server message', () => {
 });
 
 it('shows the managed recipe and never announces its internal port to screen readers', async () => {
-  render(
+  await render(
     <RunningServerCard
       sessionId="session-1"
       server={{ ...server, port: 41000, managedInstanceId: 'instance-1' }}
@@ -124,21 +126,21 @@ it('dismisses only the hint and keeps it hidden when the listener refreshes or t
       onShare={onShare}
     />
   );
-  const { rerender, unmount } = render(card(1));
-  fireEvent.press(
+  const { rerender, unmount } = await render(card(1));
+  await fireEvent.press(
     await screen.findByRole('button', { name: 'Dismiss the running server hint for Curtis Demo' }),
   );
   expect(screen.queryByText(/Server running/)).toBeNull();
-  rerender(card(1));
+  await rerender(card(1));
   expect(screen.queryByText(/Server running/)).toBeNull();
   expect(AsyncStorage.setItem).toHaveBeenCalledWith(
     'verity.dismissedRunningServerHints.v1',
     expect.stringContaining(JSON.stringify(JSON.stringify(['session-1', 'instance-1']))),
   );
-  unmount();
-  const reopened = render(card(1));
+  await unmount();
+  const reopened = await render(card(1));
   expect(screen.queryByText(/Server running/)).toBeNull();
-  reopened.rerender(card(2));
+  await reopened.rerender(card(2));
   expect(screen.queryByText(/Server running/)).toBeNull();
   expect(onOpen).not.toHaveBeenCalled();
   expect(onShare).not.toHaveBeenCalled();

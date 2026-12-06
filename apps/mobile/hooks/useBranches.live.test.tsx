@@ -25,7 +25,8 @@ it('subscribes and updates the PR after consuming another client’s prefetch', 
   const previousAppState = AppState.currentState;
   AppState.currentState = 'active';
   jest.useFakeTimers();
-  let hook: ReturnType<typeof renderHook<ReturnType<typeof useBranches>, unknown>> | undefined;
+  let hook:
+    Awaited<ReturnType<typeof renderHook<ReturnType<typeof useBranches>, unknown>>> | undefined;
   try {
     const sent: Array<{ k: string; resource?: { path: string } }> = [];
     let deliver!: (frame: LiveServerFrame) => void;
@@ -64,7 +65,7 @@ it('subscribes and updates the PR after consuming another client’s prefetch', 
     const screen = new VerityClient({ baseUrl, fetch });
     for (const client of [opener, screen]) registerBranchesClientScope(client, () => baseUrl);
     prefetchBranches(opener, 's');
-    hook = renderHook(() => useBranches(screen, 's'));
+    hook = await renderHook(() => useBranches(screen, 's'));
     await act(async () => jest.advanceTimersByTimeAsync(0));
     expect(hook.result.current.pullRequest?.phase).toBe('open');
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -84,10 +85,10 @@ it('subscribes and updates the PR after consuming another client’s prefetch', 
     });
     expect(hook.result.current.pullRequest?.phase).toBe('merged');
     expect(fetch).toHaveBeenCalledTimes(2);
-    hook.unmount();
+    await hook.unmount();
     expect(sent).toContainEqual({ k: 'unwatch', resource: { path: '/sessions/s/branches' } });
   } finally {
-    hook?.unmount();
+    await hook?.unmount();
     stopLiveConnection(baseUrl);
     AppState.currentState = previousAppState;
     jest.useRealTimers();

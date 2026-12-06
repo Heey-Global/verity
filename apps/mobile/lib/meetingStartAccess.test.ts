@@ -114,13 +114,13 @@ it('does not treat a slow permission check as an outage', async () => {
   }
 });
 
-it('invalidates the pending start when the meeting screen closes', () => {
+it('invalidates the pending start when the meeting screen closes', async () => {
   const setBusy = jest.fn();
-  const view = renderHook(() => usePendingMeetingStart('session', setBusy));
+  const view = await renderHook(() => usePendingMeetingStart('session', setBusy));
   const pending = view.result.current.pendingPermission;
   const controller = new AbortController();
   pending.current = controller;
-  view.unmount();
+  await view.unmount();
   expect(controller.signal.aborted).toBe(true);
   expect(pending.current).toBeNull();
   expect(setBusy).toHaveBeenCalledWith(false);

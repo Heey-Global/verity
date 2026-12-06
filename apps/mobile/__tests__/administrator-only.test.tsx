@@ -33,7 +33,7 @@ it.each([
     myProfile: jest.fn().mockResolvedValue({ role: 'member' }),
   });
   mockCreateVerityClient.mockReturnValue(client);
-  render(<Screen />);
+  await render(<Screen />);
   expect(await screen.findByText('Set up by an administrator')).toBeOnTheScreen();
   expect(screen.queryByText(/forbidden/i)).toBeNull();
   expect(client.getVeritySettings).not.toHaveBeenCalled();

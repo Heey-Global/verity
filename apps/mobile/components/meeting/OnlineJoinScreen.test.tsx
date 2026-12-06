@@ -8,12 +8,12 @@ const handlers = () => ({
   onClose: jest.fn(),
 });
 
-const show = (
+const show = async (
   status: 'joining' | 'waiting' | 'failed',
   fields: { reason?: string | null; waitedMs?: number; cancelling?: boolean } = {},
 ) => {
   const on = handlers();
-  render(
+  await render(
     <OnlineJoinScreen
       title="Product planning"
       status={{ status, reason: fields.reason ?? null }}
@@ -29,14 +29,14 @@ const show = (
 };
 
 // Many calls let the bot straight in; a "Let in" step would then promise a wait that never comes.
-it('shows the admission step only for a reported waiting room', () => {
-  show('joining');
+it('shows the admission step only for a reported waiting room', async () => {
+  await show('joining');
   expect(screen.getByText('Joining the call')).toBeOnTheScreen();
   expect(screen.getByText('Google Meet')).toBeOnTheScreen();
   expect(screen.queryByText('Let in')).toBeNull();
   expect(screen.getByText('Live')).toBeOnTheScreen();
-  screen.unmount();
-  show('waiting');
+  await screen.unmount();
+  await show('waiting');
   expect(screen.getByText('Waiting to be let in')).toBeOnTheScreen();
   expect(screen.getByText('Ask the host to admit Verity.')).toBeOnTheScreen();
   expect(screen.getByLabelText('Let in, in progress')).toBeOnTheScreen();
@@ -44,26 +44,26 @@ it('shows the admission step only for a reported waiting room', () => {
 });
 
 // Google Meet and Teams do not report their lobby; a long join hints at it without claiming it.
-it('suggests the lobby only after a long join', () => {
-  show('joining', { waitedMs: 60_000 });
+it('suggests the lobby only after a long join', async () => {
+  await show('joining', { waitedMs: 60_000 });
   expect(screen.getByText('The host may need to let Verity in.')).toBeOnTheScreen();
   expect(screen.queryByText('Waiting to be let in')).toBeNull();
 });
 
-it('names why joining failed and offers a retry', () => {
-  const on = show('failed', { reason: 'login_required' });
+it('names why joining failed and offers a retry', async () => {
+  const on = await show('failed', { reason: 'login_required' });
   expect(screen.getByText('Could not join')).toBeOnTheScreen();
   expect(screen.getByText('The meeting requires sign-in.')).toBeOnTheScreen();
   expect(screen.queryByLabelText('Cancel joining')).toBeNull();
-  fireEvent.press(screen.getByText('Try again'));
-  fireEvent.press(screen.getByText('Close'));
+  await fireEvent.press(screen.getByText('Try again'));
+  await fireEvent.press(screen.getByText('Close'));
   expect(on.onRetry).toHaveBeenCalledTimes(1);
   expect(on.onClose).toHaveBeenCalledTimes(1);
 });
 
-it('cancels once', () => {
-  const on = show('joining', { cancelling: true });
-  fireEvent.press(screen.getByLabelText('Cancel joining'));
+it('cancels once', async () => {
+  const on = await show('joining', { cancelling: true });
+  await fireEvent.press(screen.getByLabelText('Cancel joining'));
   expect(on.onCancel).not.toHaveBeenCalled();
   expect(screen.getByText('Cancelling…')).toBeOnTheScreen();
 });

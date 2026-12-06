@@ -50,9 +50,10 @@ function client(): VerityClient {
 
 describe('the session’s AI accounts', () => {
   it('groups the model’s provider by account, the default chosen when none was picked', async () => {
-    const { result } = renderHook(() =>
+    const api = client();
+    const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: undefined,
         refresh: true,
@@ -87,7 +88,7 @@ describe('the session’s AI accounts', () => {
         usesInstanceLogins: false,
       }),
     } as unknown as VerityClient;
-    const { result } = renderHook(() =>
+    const { result } = await renderHook(() =>
       useSessionAccounts({
         client: accounts,
         model: 'codex/gpt-5.5',
@@ -110,9 +111,10 @@ describe('the session’s AI accounts', () => {
   // default, and the app would offer no way back to following it.
   it('follows the default again when the default is picked', async () => {
     const switchModel = jest.fn();
-    const { result } = renderHook(() =>
+    const api = client();
+    const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: 'pro',
         refresh: true,
@@ -135,9 +137,10 @@ describe('the session’s AI accounts', () => {
   // still find its way back to following the default.
   it('lets a session pinned to the default by id follow the default again', async () => {
     const switchModel = jest.fn();
-    const { result } = renderHook(() =>
+    const api = client();
+    const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: 'max20',
         refresh: true,
@@ -167,7 +170,7 @@ describe('the session’s AI accounts', () => {
       }),
       listProviderLimits: jest.fn().mockResolvedValue([]),
     } as unknown as VerityClient;
-    const { result } = renderHook(() =>
+    const { result } = await renderHook(() =>
       useSessionAccounts({
         client: accounts,
         model: 'claude-opus-5-5',
@@ -189,9 +192,10 @@ describe('the session’s AI accounts', () => {
   // offering either would only move the person onto another refusal.
   it('offers another account with room when the one in use reached its limit', async () => {
     const switchTo = jest.fn();
-    const { result } = renderHook(() =>
+    const api = client();
+    const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: 'max20',
         refresh: false,
@@ -210,9 +214,10 @@ describe('the session’s AI accounts', () => {
   it('asks before the offer interrupts a running turn', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     const switchTo = jest.fn();
-    const { result } = renderHook(() =>
+    const api = client();
+    const { result } = await renderHook(() =>
       useSessionAccounts({
-        client: client(),
+        client: api,
         model: 'claude-opus-5-5',
         chosen: 'max20',
         refresh: false,
@@ -232,7 +237,7 @@ describe('the session’s AI accounts', () => {
 
   it('offers nothing for a provider the person has one account of', async () => {
     const api = client();
-    const { result } = renderHook(() =>
+    const { result } = await renderHook(() =>
       useSessionAccounts({
         client: api,
         model: 'codex/default',
@@ -249,9 +254,9 @@ describe('the session’s AI accounts', () => {
     expect(result.current.limitAction).toBeUndefined();
   });
 
-  it('reports the account a model was picked under', () => {
+  it('reports the account a model was picked under', async () => {
     const onPick = jest.fn();
-    render(
+    await render(
       <EngineSwitcherSheet
         loading={false}
         error={undefined}
@@ -273,7 +278,7 @@ describe('the session’s AI accounts', () => {
       />,
     );
     expect(screen.getByText('Claude · Pro · Personal')).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/on Pro · Personal$/));
+    await fireEvent.press(screen.getByLabelText(/on Pro · Personal$/));
     expect(onPick).toHaveBeenCalledWith('claude-opus-5-5', 'pro');
   });
 });

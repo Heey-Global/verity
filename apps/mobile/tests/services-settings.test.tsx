@@ -53,7 +53,7 @@ jest.mock('../components/settings/SettingsChrome', () => {
 
 import ServicesSettingsScreen from '../app/settings/diagnostics';
 
-it('keeps connection diagnostics reachable when Core settings cannot load', () => {
-  render(<ServicesSettingsScreen />);
+it('keeps connection diagnostics reachable when Core settings cannot load', async () => {
+  await render(<ServicesSettingsScreen />);
   expect(screen.getByText('Remote diagnostic available')).toBeOnTheScreen();
 });

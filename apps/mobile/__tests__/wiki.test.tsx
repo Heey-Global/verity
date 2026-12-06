@@ -5,6 +5,10 @@
 // superseded decision passing for a current one, a link that opens nothing or
 // opens something outside the project's knowledge, and a page section that
 // appears empty instead of not at all.
+jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => ({
+  __esModule: true,
+  default: ({ children }: { children: import('react').ReactNode }) => children,
+}));
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
 
@@ -132,7 +136,7 @@ it('addresses the Wiki views like folders, so back goes to the start page', () =
 
 it('opens the Wiki on its start page, built from the catalog', async () => {
   const api = client();
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   expect(await screen.findByTestId('wiki-home')).toBeTruthy();
   // The start page is the catalog, not a folder listing.
   expect(api.listProjectKnowledgeFiles).not.toHaveBeenCalled();
@@ -147,23 +151,23 @@ it('opens the Wiki on its start page, built from the catalog', async () => {
   expect(screen.getByText('Navigation concept · changed twice at once')).toBeTruthy();
   expect(screen.getByText('1 broken link')).toBeTruthy();
 
-  fireEvent.press(screen.getByText('Product concept'));
+  await fireEvent.press(screen.getByText('Product concept'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/project/[id]/knowledge',
     params: { id: 'p', folder: topicFolder('Product concept') },
   });
-  fireEvent.press(screen.getByText('All 2 decisions'));
+  await fireEvent.press(screen.getByText('All 2 decisions'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/project/[id]/knowledge',
     params: { id: 'p', folder: DECISIONS },
   });
-  fireEvent.press(screen.getByText('All files'));
+  await fireEvent.press(screen.getByText('All files'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/project/[id]/knowledge',
     params: { id: 'p', folder: WIKI_FILES },
   });
   // A link in the overview opens its page.
-  fireEvent.press(screen.getByText('navigation concept'));
+  await fireEvent.press(screen.getByText('navigation concept'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/project/[id]/knowledge',
     params: { id: 'p', file: 'insights/nav.md' },
@@ -172,7 +176,7 @@ it('opens the Wiki on its start page, built from the catalog', async () => {
 
 it('lists every page by title where the Wiki has no start page yet', async () => {
   client({ ...catalog, index: null });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   expect(await screen.findByText('Pages · 2')).toBeTruthy();
   // Each page by its title with its first paragraph, not by its file name.
   expect(screen.getByText('Who does what.')).toBeTruthy();
@@ -184,10 +188,10 @@ it('lists every page by title where the Wiki has no start page yet', async () =>
 // buttons must start that session with the setup request, not write anything.
 it('explains an empty Wiki and sets it up in a session', async () => {
   const api = client({ ...catalog, pages: [], index: null, decisions: [], review: [] });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   expect(await screen.findByTestId('wiki-empty')).toBeTruthy();
   expect(screen.getByText('You confirm every change')).toBeTruthy();
-  fireEvent.press(screen.getByText('Set up Wiki'));
+  await fireEvent.press(screen.getByText('Set up Wiki'));
   const call = mockPush.mock.calls.at(-1)?.[0] as unknown as {
     pathname: string;
     params: { projectId: string; prompt: string };
@@ -197,7 +201,7 @@ it('explains an empty Wiki and sets it up in a session', async () => {
   expect(call.params.prompt).toContain('wiki-maintain');
   expect(call.params.prompt).toContain('write nothing until I confirm');
   expect(api.getProjectKnowledgeFile).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByText('Add a source first'));
+  await fireEvent.press(screen.getByText('Add a source first'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/project/[id]/knowledge',
     params: { id: 'p', folder: 'sources' },
@@ -206,9 +210,9 @@ it('explains an empty Wiki and sets it up in a session', async () => {
 
 it('offers an overview above the pages of a Wiki without a start page', async () => {
   client({ ...catalog, index: null });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   expect(await screen.findByText('2 pages, no overview yet')).toBeTruthy();
-  fireEvent.press(screen.getByText('Create overview'));
+  await fireEvent.press(screen.getByText('Create overview'));
   const call = mockPush.mock.calls.at(-1)?.[0] as unknown as { params: { prompt: string } };
   expect(call.params.prompt).toMatch(/^Create a start page/);
   // The pages stay listed under the offer.
@@ -218,7 +222,7 @@ it('offers an overview above the pages of a Wiki without a start page', async ()
 // The badge leads to To review; buried under the decisions it would be missed.
 it('shows what needs a look right under the overview', async () => {
   client();
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   await screen.findByTestId('wiki-home');
   const text = JSON.stringify(screen.toJSON());
   expect(text.indexOf('To review · 2')).toBeLessThan(text.indexOf('Topics'));
@@ -242,7 +246,7 @@ it('names where a page’s latest change came from, newest log entry first', asy
       },
     ],
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   const from = await screen.findByText(/from Live meeting 2 Jan/);
   expect(from).toBeTruthy();
   const text = JSON.stringify(screen.toJSON());
@@ -263,7 +267,7 @@ it('prefers a later edit of the file over an older log entry', async () => {
       catalog.pages[1]!,
     ],
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   await screen.findByTestId('wiki-home');
   expect(screen.queryByText(/from Old meeting/)).toBeNull();
 });
@@ -287,7 +291,7 @@ it('keeps a log entry one day older than the file, not two', async () => {
       },
     ],
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   expect(await screen.findByText(/from Yesterday/)).toBeTruthy();
   expect(screen.queryByText(/from Earlier/)).toBeNull();
 });
@@ -300,7 +304,7 @@ it('ignores a log entry dated in the future', async () => {
       catalog.pages[1]!,
     ],
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   await screen.findByTestId('wiki-home');
   expect(screen.queryByText(/from Future/)).toBeNull();
 });
@@ -311,41 +315,41 @@ it('explains how the Wiki works and links its rules and change log', async () =>
     conventions: { path: 'insights/wiki-conventions.md', modifiedAt: today },
     log: { path: 'insights/log.md', modifiedAt: today },
   });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   await screen.findByTestId('wiki-home');
-  fireEvent.press(screen.getByLabelText('How the Wiki works'));
+  await fireEvent.press(screen.getByLabelText('How the Wiki works'));
   expect(await screen.findByText('Verity writes and maintains')).toBeTruthy();
   expect(screen.getByText('How this Wiki is organized')).toBeTruthy();
-  fireEvent.press(screen.getByText('Change log'));
+  await fireEvent.press(screen.getByText('Change log'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/project/[id]/knowledge',
     params: { id: 'p', file: 'insights/log.md' },
   });
-  fireEvent.press(screen.getByLabelText('How the Wiki works'));
-  fireEvent.press(await screen.findByText('Rebuild overview…'));
+  await fireEvent.press(screen.getByLabelText('How the Wiki works'));
+  await fireEvent.press(await screen.findByText('Rebuild overview…'));
   const call = mockPush.mock.calls.at(-1)?.[0] as unknown as { params: { prompt: string } };
   expect(call.params.prompt).toMatch(/^Rebuild the start page/);
 });
 
 it('lists decisions by status, superseded ones on request', async () => {
   client();
-  render(<KnowledgeScreen scope={PROJECT} folder={DECISIONS} />);
+  await render(<KnowledgeScreen scope={PROJECT} folder={DECISIONS} />);
   expect(await screen.findByTestId('wiki-decisions')).toBeTruthy();
   expect(screen.queryByText('Knowledge is one entry')).toBeNull();
-  fireEvent.press(screen.getByText('Superseded · 1'));
+  await fireEvent.press(screen.getByText('Superseded · 1'));
   expect(screen.getByText('Knowledge is one entry')).toBeTruthy();
   expect(screen.queryByText('Content lists Wiki and Sources')).toBeNull();
 });
 
 it('shows a topic’s pages and the Wiki’s files by their titles', async () => {
   const api = client();
-  const { unmount } = render(
+  const { unmount } = await render(
     <KnowledgeScreen scope={PROJECT} folder={topicFolder('Product concept')} />,
   );
   expect(await screen.findByText('Assistant and roles')).toBeTruthy();
   expect(screen.getByText('What the project page shows.')).toBeTruthy();
-  unmount();
-  render(<KnowledgeScreen scope={PROJECT} folder={WIKI_FILES} />);
+  await unmount();
+  await render(<KnowledgeScreen scope={PROJECT} folder={WIKI_FILES} />);
   expect(await screen.findByText('Navigation concept')).toBeTruthy();
   expect(screen.queryByText('nav.md')).toBeNull();
   expect(api.listProjectKnowledgeFiles).toHaveBeenCalledWith('p', 'insights');
@@ -353,14 +357,14 @@ it('shows a topic’s pages and the Wiki’s files by their titles', async () =>
 
 it('falls back to the folder from a server without a catalog', async () => {
   const api = client(null);
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   expect(await screen.findByText('nav.md')).toBeTruthy();
   expect(screen.queryByTestId('wiki-home')).toBeNull();
   expect(api.listProjectKnowledgeFiles).toHaveBeenCalledWith('p', 'insights');
 });
 
 describe('a Wiki page', () => {
-  const page = (content: string, path = 'insights/nav.md') => {
+  const page = async (content: string, path = 'insights/nav.md') => {
     const openFile = jest.fn();
     const api = client(catalog, {
       getProjectKnowledgeFile: jest.fn().mockResolvedValue({
@@ -371,7 +375,7 @@ describe('a Wiki page', () => {
         size: content.length,
       }),
     });
-    render(
+    await render(
       <KnowledgePaneContext.Provider value={{ openFile }}>
         <KnowledgeFileView
           client={api as unknown as VerityClient}
@@ -385,7 +389,7 @@ describe('a Wiki page', () => {
   };
 
   it('reads as a page and opens what it links to in the app', async () => {
-    const openFile = page(
+    const openFile = await page(
       [
         '# Navigation concept',
         '',
@@ -397,9 +401,9 @@ describe('a Wiki page', () => {
     // The pane's header and the page each name it; the Markdown's own title line
     // is not shown a third time.
     expect(screen.getAllByText('Navigation concept')).toHaveLength(2);
-    fireEvent.press(screen.getByText('roles'));
+    await fireEvent.press(screen.getByText('roles'));
     expect(openFile).toHaveBeenLastCalledWith(PROJECT, 'insights/roles.md');
-    fireEvent.press(screen.getByText('the decision'));
+    await fireEvent.press(screen.getByText('the decision'));
     expect(openFile).toHaveBeenLastCalledWith(PROJECT, DECISION_B);
     // A path out of the knowledge is text, not a link.
     expect(screen.getByText('outside').props.onPress).toBeUndefined();
@@ -408,12 +412,12 @@ describe('a Wiki page', () => {
     expect(screen.getByText('Sources')).toBeTruthy();
     expect(screen.getByText('2026-11-07-live-meeting')).toBeTruthy();
     expect(screen.getByText('Linked from · 1')).toBeTruthy();
-    fireEvent.press(screen.getByText('Assistant and roles'));
+    await fireEvent.press(screen.getByText('Assistant and roles'));
     expect(openFile).toHaveBeenLastCalledWith(PROJECT, 'insights/roles.md');
   });
 
   it('leaves out sections it has nothing for', async () => {
-    page('# Assistant and roles\n\nNo links.', 'insights/roles.md');
+    await page('# Assistant and roles\n\nNo links.', 'insights/roles.md');
     expect(await screen.findByText('No links.')).toBeTruthy();
     expect(screen.queryByText('Decisions')).toBeNull();
     expect(screen.queryByText('Sources')).toBeNull();
@@ -421,7 +425,10 @@ describe('a Wiki page', () => {
   });
 
   it('shows a decision’s status and its revisions, without the metadata line', async () => {
-    page(`<!-- verity-decision:v1 {"id":"x"} -->\n# Knowledge is one entry\n\nBody.`, DECISION_A);
+    await page(
+      `<!-- verity-decision:v1 {"id":"x"} -->\n# Knowledge is one entry\n\nBody.`,
+      DECISION_A,
+    );
     expect(await screen.findByText('Superseded')).toBeTruthy();
     expect(screen.getByText('Revisions')).toBeTruthy();
     expect(screen.getByText('Content lists Wiki and Sources')).toBeTruthy();
@@ -442,18 +449,18 @@ it('drops one-line comments from rendered Markdown, not from the text around the
 
 it('lists the Wiki’s files when its catalog fails to load, with Retry', async () => {
   const api = client(catalog, { getProjectWiki: jest.fn().mockRejectedValue(new Error('down')) });
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   expect(await screen.findByText(/view could not be loaded \(down\)/)).toBeTruthy();
   // The Wiki stays reachable through its files.
   expect(await screen.findByText('nav.md')).toBeTruthy();
   api.getProjectWiki.mockResolvedValue(catalog);
-  await act(async () => fireEvent.press(screen.getByText('Retry')));
+  await act(async () => await fireEvent.press(screen.getByText('Retry')));
   expect(await screen.findByTestId('wiki-home')).toBeTruthy();
 });
 
 it('reads the catalog again on screens already open when the Wiki changes', async () => {
   const api = client();
-  render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+  await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
   expect(await screen.findByText('Product concept')).toBeTruthy();
   api.getProjectWiki.mockResolvedValue({
     ...catalog,
@@ -468,11 +475,11 @@ it('never shows one project’s catalog for another', async () => {
   const view = (projectId: string) => (
     <KnowledgeScreen scope={{ kind: 'project', projectId }} folder="insights" />
   );
-  const { rerender } = render(view('p'));
+  const { rerender } = await render(view('p'));
   expect(await screen.findByText('Product concept')).toBeTruthy();
   let finish: (value: WikiCatalog) => void = () => undefined;
   api.getProjectWiki.mockReturnValue(new Promise((resolve) => (finish = resolve)));
-  rerender(view('q'));
+  await rerender(view('q'));
   await act(async () => undefined);
   expect(screen.queryByText('Product concept')).toBeNull();
   await act(async () => finish({ ...catalog, index: null }));
@@ -487,14 +494,14 @@ it('opens the decision list on a group that has decisions in it', async () => {
       status: 'superseded' as const,
     })),
   });
-  render(<KnowledgeScreen scope={PROJECT} folder={DECISIONS} />);
+  await render(<KnowledgeScreen scope={PROJECT} folder={DECISIONS} />);
   expect(await screen.findByText('Knowledge is one entry')).toBeTruthy();
 });
 
 it('moves off a decision group that the Wiki emptied', async () => {
   const api = client();
-  render(<KnowledgeScreen scope={PROJECT} folder={DECISIONS} />);
-  fireEvent.press(await screen.findByText('Superseded · 1'));
+  await render(<KnowledgeScreen scope={PROJECT} folder={DECISIONS} />);
+  await fireEvent.press(await screen.findByText('Superseded · 1'));
   expect(screen.getByText('Knowledge is one entry')).toBeTruthy();
   api.getProjectWiki.mockResolvedValue({
     ...catalog,
@@ -530,8 +537,8 @@ describe('proposed Wiki changes', () => {
           { ...head, changes: [{ ...pending, path: 'nav.md', summary: 'Explain billing' }] },
         ]),
     });
-    render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
-    fireEvent.press(await screen.findByText('Billing cycle'));
+    await render(<KnowledgeScreen scope={PROJECT} folder="insights" />);
+    await fireEvent.press(await screen.findByText('Billing cycle'));
     expect(screen.getByText('To review · 3')).toBeTruthy();
     expect(screen.getByText('1 change · prepared today')).toBeTruthy();
     expect(mockPush).toHaveBeenCalledWith(
@@ -567,12 +574,12 @@ describe('proposed Wiki changes', () => {
       }),
       decideWikiProposal,
     });
-    render(<KnowledgeScreen scope={PROJECT} proposal="a1" />);
+    await render(<KnowledgeScreen scope={PROJECT} proposal="a1" />);
     expect(await screen.findByText('Old step.')).toBeTruthy();
     expect(screen.getByText('New step.')).toBeTruthy();
     expect(screen.getByText('Changes · 2 of 3 selected')).toBeTruthy();
-    fireEvent.press(screen.getByText('faq · Add FAQ'));
-    fireEvent.press(screen.getByText('Apply 1 change'));
+    await fireEvent.press(screen.getByText('faq · Add FAQ'));
+    await fireEvent.press(screen.getByText('Apply 1 change'));
     await act(async () => {});
     expect(decideWikiProposal).toHaveBeenCalledWith('p', 'a1', 'apply', ['nav.md']);
     expect(decideWikiProposal).toHaveBeenCalledWith('p', 'a1', 'reject', ['faq.md', 'roles.md']);
@@ -587,7 +594,7 @@ describe('proposed Wiki changes', () => {
       }),
       decideWikiProposal: jest.fn(),
     });
-    render(<KnowledgeScreen scope={{ ...PROJECT, readOnly: true }} proposal="a1" />);
+    await render(<KnowledgeScreen scope={{ ...PROJECT, readOnly: true }} proposal="a1" />);
     expect(await screen.findByText('faq · Add FAQ')).toBeTruthy();
     expect(screen.getByText('Changes · project managers decide')).toBeTruthy();
     expect(screen.queryByText(/^Apply/)).toBeNull();
@@ -607,8 +614,8 @@ describe('proposed Wiki changes', () => {
         .fn()
         .mockRejectedValue(new Error('Project management access required')),
     });
-    render(<KnowledgeScreen scope={PROJECT} proposal="a1" />);
-    fireEvent.press(await screen.findByText('Apply 1 change'));
+    await render(<KnowledgeScreen scope={PROJECT} proposal="a1" />);
+    await fireEvent.press(await screen.findByText('Apply 1 change'));
     await act(async () => {});
     expect(await screen.findByText(/Project management access required/)).toBeTruthy();
   });
@@ -634,13 +641,13 @@ describe('proposed Wiki changes', () => {
       }),
       decideWikiProposal,
     });
-    render(<KnowledgeScreen scope={PROJECT} proposal="a1" />);
-    fireEvent.press(await screen.findByText('faq · Add FAQ'));
-    fireEvent.press(screen.getByText('Apply 1 change'));
+    await render(<KnowledgeScreen scope={PROJECT} proposal="a1" />);
+    await fireEvent.press(await screen.findByText('faq · Add FAQ'));
+    await fireEvent.press(screen.getByText('Apply 1 change'));
     await act(async () => {});
     expect(await screen.findByText('Changes · 1 of 2 selected')).toBeTruthy();
     expect(screen.getByText('Apply 1 change')).toBeTruthy();
-    fireEvent.press(screen.getByText(/Show \d+ more/));
+    await fireEvent.press(screen.getByText(/Show \d+ more/));
     expect(screen.getByText('New 5')).toBeTruthy();
   });
 });
@@ -651,12 +658,12 @@ it('renames a topic page from its file name, not its title', async () => {
   const { AccessibilityInfo } = jest.requireActual<typeof import('react-native')>('react-native');
   const reader = jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
   client();
-  render(<KnowledgeScreen scope={PROJECT} folder={topicFolder('Product concept')} />);
+  await render(<KnowledgeScreen scope={PROJECT} folder={topicFolder('Product concept')} />);
   try {
-    fireEvent.press(await screen.findByLabelText('Actions for Assistant and roles'));
+    await fireEvent.press(await screen.findByLabelText('Actions for Assistant and roles'));
     // A topic view lists no files to select among.
     expect(screen.queryByRole('menuitem', { name: 'Select' })).toBeNull();
-    fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Rename…' }));
     expect(screen.getByLabelText('File name').props.value).toBe('roles.md');
   } finally {
     reader.mockRestore();

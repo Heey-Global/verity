@@ -5,9 +5,24 @@
 import type { VerityClient } from '@verity/mobile';
 import { render, screen, waitFor } from '@testing-library/react-native';
 
-import { FileRowActions } from '../components/files/FileRowActions';
 import { SessionFilesSheet } from '../components/files/session/SessionFilesSheet';
 
+jest.mock('../components/files/FileRowActions', () => {
+  const { View } = require('react-native');
+  return {
+    FileRowActions: ({
+      children,
+      onDelete,
+    }: {
+      children: import('react').ReactNode;
+      onDelete?: () => void;
+    }) => (
+      <View testID="file-row-actions" onDelete={onDelete}>
+        {children}
+      </View>
+    ),
+  };
+});
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
 
@@ -24,11 +39,10 @@ const client = {
 } as unknown as VerityClient;
 
 /** The swipe-to-delete action on the file's row; undefined when none is offered. */
-const rowDelete = (): unknown =>
-  (screen.UNSAFE_getByType(FileRowActions).props as { onDelete?: unknown }).onDelete;
+const rowDelete = (): unknown => screen.getByTestId('file-row-actions').props.onDelete;
 
-function open(rights: { canWrite?: boolean; drive?: boolean }) {
-  render(
+async function open(rights: { canWrite?: boolean; drive?: boolean }) {
+  await render(
     <SessionFilesSheet
       client={client}
       sessionId="s1"
@@ -42,7 +56,7 @@ function open(rights: { canWrite?: boolean; drive?: boolean }) {
 }
 
 it('lets a reader browse files but neither add nor delete them', async () => {
-  open({ canWrite: false, drive: false });
+  await open({ canWrite: false, drive: false });
   await screen.findByText('README.md');
   expect(screen.getByRole('button', { name: 'New or upload files' })).toBeDisabled();
   expect(screen.queryByLabelText('Google Drive')).toBeNull();
@@ -50,7 +64,7 @@ it('lets a reader browse files but neither add nor delete them', async () => {
 });
 
 it('offers adding files and Google Drive to an administrator', async () => {
-  open({});
+  await open({});
   await screen.findByText('README.md');
   expect(screen.getByRole('button', { name: 'New or upload files' })).toBeEnabled();
   expect(screen.getByLabelText('Google Drive')).toBeOnTheScreen();
@@ -76,10 +90,10 @@ it('leaves Google Drive once the rights say the person is not an administrator',
     onClose: jest.fn(),
   };
   jest.mocked(client.listProjectDriveFolders).mockClear();
-  const view = render(<SessionFilesSheet {...props} />);
+  const view = await render(<SessionFilesSheet {...props} />);
   await waitFor(() => expect(client.listProjectDriveFolders).toHaveBeenCalled());
   expect(screen.queryByText('README.md')).toBeNull();
-  view.rerender(<SessionFilesSheet {...props} drive={false} />);
+  await view.rerender(<SessionFilesSheet {...props} drive={false} />);
   await screen.findByText('README.md');
 });
 
@@ -102,10 +116,10 @@ it('opens Google Drive once the rights say the person is an administrator', asyn
     onClose: jest.fn(),
   };
   jest.mocked(client.listProjectDriveFolders).mockClear();
-  const view = render(<SessionFilesSheet {...props} drive={false} />);
+  const view = await render(<SessionFilesSheet {...props} drive={false} />);
   await screen.findByText('README.md');
   expect(client.listProjectDriveFolders).not.toHaveBeenCalled();
-  view.rerender(<SessionFilesSheet {...props} drive />);
+  await view.rerender(<SessionFilesSheet {...props} drive />);
   await waitFor(() => expect(client.listProjectDriveFolders).toHaveBeenCalled());
   expect(screen.queryByText('README.md')).toBeNull();
 });

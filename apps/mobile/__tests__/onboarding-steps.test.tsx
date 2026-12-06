@@ -156,7 +156,7 @@ describe('device authorization unlock route', () => {
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus }));
     mockUnlockAuthTokenWithBiometrics.mockResolvedValue(true);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
     await waitFor(() =>
       expect(mockUnlockAuthTokenWithBiometrics).toHaveBeenCalledWith('http://verity.example:8082'),
@@ -173,7 +173,7 @@ describe('device authorization unlock route', () => {
     mockCreateVerityClient.mockReturnValue(fakeClient({ unlockSecret }));
     mockUnlockServerSecretWithBiometrics.mockResolvedValue(true);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
     await waitFor(() =>
       expect(mockUnlockServerSecretWithBiometrics).toHaveBeenCalledWith(
@@ -195,7 +195,7 @@ describe('device authorization unlock route', () => {
     mockUnlockServerSecretWithBiometrics.mockResolvedValue(false);
     mockUnlockAuthTokenWithBiometrics.mockResolvedValue(true);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
     // Without this, the password form below submits an unproven device and
     // /secret/unlock rejects it before ever comparing the password — the operator
@@ -206,15 +206,16 @@ describe('device authorization unlock route', () => {
     expect(await screen.findByLabelText('Master password')).toBeOnTheScreen();
   });
 
-  it('does not use token-only biometric unlock when server secret unlock is required', async () => {
+  it('does not bypass the server secret form when biometric token unlock succeeds', async () => {
     mockLocalSearchParams = { returnTo: '/', serverSecret: '1' };
     const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus }));
     mockUnlockAuthTokenWithBiometrics.mockResolvedValue(true);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
-    expect(mockUnlockAuthTokenWithBiometrics).not.toHaveBeenCalled();
+    expect(mockUnlockAuthTokenWithBiometrics).toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
     expect(await screen.findByLabelText('Master password')).toBeOnTheScreen();
     expect(screen.getByText('Device authorization')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Step 1 of 4')).toBeNull();
@@ -222,7 +223,7 @@ describe('device authorization unlock route', () => {
   it('tries biometric token unlock first for normal app re-entry and returns home when it succeeds', async () => {
     mockUnlockAuthTokenWithBiometrics.mockResolvedValue(true);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
     await waitFor(() =>
       expect(mockUnlockAuthTokenWithBiometrics).toHaveBeenCalledWith('http://verity.example:8082'),
@@ -234,7 +235,7 @@ describe('device authorization unlock route', () => {
   it('falls back to home after biometric unlock when no return route is supplied', async () => {
     mockUnlockAuthTokenWithBiometrics.mockResolvedValue(true);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
   });
@@ -245,7 +246,7 @@ describe('device authorization unlock route', () => {
     mockGetAuthToken.mockReturnValue(null);
     mockUnlockAuthTokenWithBiometrics.mockResolvedValue(false);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
     await waitFor(() =>
       expect(mockUnlockAuthTokenWithBiometrics).toHaveBeenCalledWith('http://verity.example:8082'),
@@ -257,7 +258,7 @@ describe('device authorization unlock route', () => {
 
 describe('device authorization recovery after a failed Face ID read', () => {
   let appStateListeners: ((state: AppStateStatus) => void)[] = [];
-  let addListener: jest.SpyInstance;
+  let addListener: jest.SpiedFunction<typeof AppState.addEventListener>;
   const currentStateDescriptor = Object.getOwnPropertyDescriptor(AppState, 'currentState');
 
   beforeEach(() => {
@@ -286,19 +287,19 @@ describe('device authorization recovery after a failed Face ID read', () => {
       Object.defineProperty(AppState, 'currentState', currentStateDescriptor);
   });
 
-  const emitAppState = (state: AppStateStatus) =>
-    act(() => {
+  const emitAppState = async (state: AppStateStatus) =>
+    await act(() => {
       for (const listener of [...appStateListeners]) listener(state);
     });
 
   it('offers Face ID again instead of requiring an app restart', async () => {
     mockUnlockAuthTokenWithBiometrics.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
     // Without the retry the only remaining control is the password form, which
     // cannot prove this device: the server rejects it before reading the password.
-    fireEvent.press(await screen.findByLabelText('Unlock with Face ID'));
+    await fireEvent.press(await screen.findByLabelText('Unlock with Face ID'));
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
     expect(mockUnlockAuthTokenWithBiometrics).toHaveBeenCalledTimes(2);
@@ -307,17 +308,17 @@ describe('device authorization recovery after a failed Face ID read', () => {
   it('retries Face ID when the app returns from the background, not when its prompt closes', async () => {
     mockUnlockAuthTokenWithBiometrics.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
     await screen.findByLabelText('Unlock with Face ID');
 
     // The Face ID sheet moves the app through `inactive`; retrying on that would
     // reopen a prompt the user just cancelled, in a loop.
-    emitAppState('inactive');
-    emitAppState('active');
+    await emitAppState('inactive');
+    await emitAppState('active');
     expect(mockUnlockAuthTokenWithBiometrics).toHaveBeenCalledTimes(1);
 
-    emitAppState('background');
-    emitAppState('active');
+    await emitAppState('background');
+    await emitAppState('active');
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
     expect(mockUnlockAuthTokenWithBiometrics).toHaveBeenCalledTimes(2);
@@ -326,7 +327,7 @@ describe('device authorization recovery after a failed Face ID read', () => {
   it('does not offer Face ID when the device never enabled it', async () => {
     mockIsBiometricUnlockEnabled.mockResolvedValue(false);
 
-    render(<UnlockDevice />);
+    await render(<UnlockDevice />);
 
     expect(await screen.findByLabelText('Master password')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Unlock with Face ID')).toBeNull();
@@ -341,9 +342,9 @@ describe('device authorization recovery after a failed Face ID read', () => {
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
     mockUnlockAuthTokenWithBiometrics.mockResolvedValue(true);
 
-    render(<OnboardingMasterPassword />);
-    fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await render(<OnboardingMasterPassword />);
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     // The open store needed only the bearer; resubmitting the password would
     // enroll this device a second time.
@@ -368,9 +369,9 @@ describe('device authorization recovery after a failed Face ID read', () => {
     const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
 
-    render(<OnboardingMasterPassword />);
-    fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await render(<OnboardingMasterPassword />);
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
     expect(calls).toEqual(['bearer', 'unlock']);
@@ -389,15 +390,15 @@ describe('onboarding master-password step', () => {
       .mockResolvedValue('unlocked');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, initSecretPassword }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
 
     // Set-new form: no Next yet (advance gated on unlock).
     await screen.findByLabelText('Master password');
     expect(screen.queryByLabelText('Next')).toBeNull();
 
-    fireEvent.changeText(screen.getByLabelText('Master password'), 'super-secret-pw');
-    fireEvent.changeText(screen.getByLabelText('Confirm password'), 'super-secret-pw');
-    fireEvent.press(screen.getByLabelText('Set master password'));
+    await fireEvent.changeText(screen.getByLabelText('Master password'), 'super-secret-pw');
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), 'super-secret-pw');
+    await fireEvent.press(screen.getByLabelText('Set master password'));
 
     await waitFor(() =>
       expect(initSecretPassword).toHaveBeenCalledWith('super-secret-pw', 'iPhone', undefined),
@@ -415,12 +416,12 @@ describe('onboarding master-password step', () => {
       .mockResolvedValue('uninitialized');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, initSecretPassword }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
     await screen.findByLabelText('Master password');
 
-    fireEvent.changeText(screen.getByLabelText('Master password'), 'super-secret-pw');
-    fireEvent.changeText(screen.getByLabelText('Confirm password'), 'different-pw');
-    fireEvent.press(screen.getByLabelText('Set master password'));
+    await fireEvent.changeText(screen.getByLabelText('Master password'), 'super-secret-pw');
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), 'different-pw');
+    await fireEvent.press(screen.getByLabelText('Set master password'));
 
     expect(await screen.findByText('Passwords do not match.')).toBeOnTheScreen();
     expect(initSecretPassword).not.toHaveBeenCalled();
@@ -434,13 +435,13 @@ describe('onboarding master-password step', () => {
     const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
     await screen.findByLabelText('Master password');
     // Unlock mode has no confirm field.
     expect(screen.queryByLabelText('Confirm password')).toBeNull();
 
-    fireEvent.changeText(screen.getByLabelText('Master password'), 'wrong-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await fireEvent.changeText(screen.getByLabelText('Master password'), 'wrong-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     expect(await screen.findByText('Incorrect password.')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Next')).toBeNull();
@@ -453,9 +454,9 @@ describe('onboarding master-password step', () => {
     const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
 
-    render(<OnboardingMasterPassword />);
-    fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await render(<OnboardingMasterPassword />);
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     // The server refuses an unproven device BEFORE it compares the password. Both
     // rejections are 401, but only one is fixable by retyping — reporting this one
@@ -475,12 +476,14 @@ describe('onboarding master-password step', () => {
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     try {
-      render(<OnboardingMasterPassword />);
-      fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
-      fireEvent.press(screen.getByLabelText('Unlock secret store'));
+      await render(<OnboardingMasterPassword />);
+      await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+      await fireEvent.press(screen.getByLabelText('Unlock secret store'));
       expect(await screen.findByText(/not authorized for this server/)).toBeOnTheScreen();
 
-      fireEvent.press(screen.getByLabelText('Pair this device again with a new pairing code'));
+      await fireEvent.press(
+        screen.getByLabelText('Pair this device again with a new pairing code'),
+      );
       expect(alert).toHaveBeenCalledTimes(1);
       const buttons = alert.mock.calls[0]![2]!;
       // Cancelling keeps every stored credential.
@@ -508,15 +511,19 @@ describe('onboarding master-password step', () => {
     );
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     try {
-      render(<OnboardingMasterPassword />);
+      await render(<OnboardingMasterPassword />);
       await screen.findByLabelText('Master password');
-      fireEvent.press(screen.getByLabelText('Pair this device again with a new pairing code'));
+      await fireEvent.press(
+        screen.getByLabelText('Pair this device again with a new pairing code'),
+      );
       await act(async () => {
         alert.mock.calls[0]![2]!.find((button) => button.text === 'Pair again')!.onPress!();
       });
       expect(await screen.findByText(/Could not remove this device/)).toBeOnTheScreen();
       expect(mockReplace).not.toHaveBeenCalled();
-      fireEvent.press(screen.getByLabelText('Pair this device again with a new pairing code'));
+      await fireEvent.press(
+        screen.getByLabelText('Pair this device again with a new pairing code'),
+      );
       await act(async () => {
         alert.mock.calls[1]![2]!.find((button) => button.text === 'Pair again')!.onPress!();
       });
@@ -530,7 +537,7 @@ describe('onboarding master-password step', () => {
     mockLocalSearchParams = { returnTo: '/' };
     const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus }));
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
     await screen.findByLabelText('Master password');
     expect(
       screen.getByLabelText('Pair this device again with a new pairing code'),
@@ -540,7 +547,7 @@ describe('onboarding master-password step', () => {
   it('setup wizard: no pair-again action outside device authorization', async () => {
     const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus }));
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
     await screen.findByLabelText('Master password');
     expect(screen.queryByLabelText('Pair this device again with a new pairing code')).toBeNull();
   });
@@ -553,11 +560,11 @@ describe('onboarding master-password step', () => {
     const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
     await screen.findByLabelText('Master password');
 
-    fireEvent.changeText(screen.getByLabelText('Master password'), 'correct-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await fireEvent.changeText(screen.getByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     await waitFor(() =>
       expect(unlockSecret).toHaveBeenCalledWith('correct-pw', 'iPhone', undefined),
@@ -574,15 +581,15 @@ describe('onboarding master-password step', () => {
     const getSecretStatus = jest.fn<Promise<'unlocked'>, []>().mockResolvedValue('unlocked');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
 
     expect(await screen.findByText('Unlock Verity')).toBeOnTheScreen();
     expect(screen.getByText('Device authorization')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Step 1 of 4')).toBeNull();
     expect(screen.queryByText('Secrets are unlocked for this device.')).toBeNull();
 
-    fireEvent.changeText(screen.getByLabelText('Master password'), 'correct-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await fireEvent.changeText(screen.getByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     await waitFor(() =>
       expect(unlockSecret).toHaveBeenCalledWith('correct-pw', 'iPhone', undefined),
@@ -603,15 +610,15 @@ describe('onboarding master-password step', () => {
     const getSecretStatus = jest.fn<Promise<'unlocked'>, []>().mockResolvedValue('unlocked');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
 
-    fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     expect(await screen.findByText('Use Face ID or Touch ID?')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Step 1 of 4')).toBeNull();
 
-    fireEvent.press(screen.getByLabelText('Use Face ID'));
+    await fireEvent.press(screen.getByLabelText('Use Face ID'));
 
     await waitFor(() =>
       expect(mockEnableBiometricUnlock).toHaveBeenCalledWith(
@@ -633,10 +640,10 @@ describe('onboarding master-password step', () => {
     const getSecretStatus = jest.fn<Promise<'unlocked'>, []>().mockResolvedValue('unlocked');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
 
-    fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
     expect(mockRefreshBiometricUnlockSecret).toHaveBeenCalledWith(
@@ -657,9 +664,9 @@ describe('onboarding master-password step', () => {
       .mockResolvedValue('unlocked');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
 
-    render(<OnboardingMasterPassword />);
-    fireEvent.changeText(await screen.findByLabelText('Master password'), 'right-pw');
-    fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    await render(<OnboardingMasterPassword />);
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'right-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
 
     await waitFor(() => expect(unlockSecret).toHaveBeenCalledWith('right-pw', 'iPhone', undefined));
     await waitFor(() => expect(screen.getByLabelText('Next')).toBeOnTheScreen());
@@ -669,7 +676,7 @@ describe('onboarding master-password step', () => {
     const getSecretStatus = jest.fn<Promise<'unlocked'>, []>().mockResolvedValue('unlocked');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
     expect(await screen.findByLabelText('Next')).toBeOnTheScreen();
   });
 
@@ -680,12 +687,12 @@ describe('onboarding master-password step', () => {
       .mockResolvedValue('unlocked');
     mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus }));
 
-    render(<OnboardingMasterPassword />);
+    await render(<OnboardingMasterPassword />);
     // Failed pre-fetch → a Retry affordance, not a dead-end spinner.
     const retry = await screen.findByLabelText('Retry');
     expect(retry).toBeOnTheScreen();
     // Retry → status resolves → the step advances (Next appears).
-    fireEvent.press(retry);
+    await fireEvent.press(retry);
     expect(await screen.findByLabelText('Next')).toBeOnTheScreen();
   });
 });
@@ -698,7 +705,7 @@ describe('native GitHub manifest callback', () => {
       .mockResolvedValue('https://github.com/apps/verity/installations/new?state=state-2');
     mockCreateVerityClient.mockReturnValue(fakeClient({ completeGithubManifest }));
 
-    render(<GithubManifestCallback />);
+    await render(<GithubManifestCallback />);
 
     await waitFor(() => expect(completeGithubManifest).toHaveBeenCalledWith('code-1', 'state-1'));
     expect(openURL).toHaveBeenCalledWith(
@@ -716,7 +723,7 @@ describe('native GitHub manifest callback', () => {
     const completeGithubManifestInstallation = jest.fn().mockResolvedValue(undefined);
     mockCreateVerityClient.mockReturnValue(fakeClient({ completeGithubManifestInstallation }));
 
-    render(<GithubManifestCallback />);
+    await render(<GithubManifestCallback />);
 
     await waitFor(() =>
       expect(completeGithubManifestInstallation).toHaveBeenCalledWith('installation-1', 'state-2'),
@@ -734,7 +741,7 @@ describe('native GitHub manifest callback', () => {
       fakeClient({ completeGithubManifest, completeGithubManifestInstallation }),
     );
 
-    const view = render(<GithubManifestCallback />);
+    const view = await render(<GithubManifestCallback />);
     await waitFor(() => expect(completeGithubManifest).toHaveBeenCalledWith('code-1', 'state-1'));
 
     mockLocalSearchParams = {
@@ -743,7 +750,7 @@ describe('native GitHub manifest callback', () => {
       installation_id: 'installation-1',
       returnTo: '/onboarding/github',
     };
-    view.rerender(<GithubManifestCallback />);
+    await view.rerender(<GithubManifestCallback />);
 
     await waitFor(() =>
       expect(completeGithubManifestInstallation).toHaveBeenCalledWith('installation-1', 'state-2'),
@@ -759,7 +766,7 @@ describe('onboarding agent logins step', () => {
       .mockResolvedValue(status({ sealed: true, masterPasswordSet: true }));
     mockCreateVerityClient.mockReturnValue(fakeClient({ fetchOnboardingStatus }));
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
 
     await waitFor(() =>
       expect(mockReplace).toHaveBeenCalledWith(
@@ -776,9 +783,9 @@ describe('onboarding agent logins step', () => {
     mockCanGoBack.mockReturnValue(true);
     mockCreateVerityClient.mockReturnValue(fakeClient({ fetchOnboardingStatus }));
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
 
-    fireEvent.press(await screen.findByLabelText('Back'));
+    await fireEvent.press(await screen.findByLabelText('Back'));
 
     expect(mockBack).not.toHaveBeenCalled();
     expect(mockReplace).toHaveBeenCalledWith('/onboarding/master-password');
@@ -799,9 +806,9 @@ describe('onboarding agent logins step', () => {
     });
     mockCreateVerityClient.mockReturnValue(fakeClient({ fetchOnboardingStatus, startAgentLogin }));
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
 
-    fireEvent.press(await screen.findByLabelText('Connect Codex'));
+    await fireEvent.press(await screen.findByLabelText('Connect Codex'));
 
     await waitFor(() => expect(startAgentLogin).toHaveBeenCalledWith('codex'));
     expect(await screen.findByLabelText('Preparing...')).toBeOnTheScreen();
@@ -837,9 +844,9 @@ describe('onboarding agent logins step', () => {
       fakeClient({ fetchOnboardingStatus, startAgentLogin, getAgentLogin }),
     );
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
 
-    fireEvent.press(await screen.findByLabelText('Connect Codex'));
+    await fireEvent.press(await screen.findByLabelText('Connect Codex'));
 
     await waitFor(() => expect(startAgentLogin).toHaveBeenCalledWith('codex'));
     expect(await screen.findByText('UXAB-12345')).toBeOnTheScreen();
@@ -847,7 +854,7 @@ describe('onboarding agent logins step', () => {
 
     expect(screen.getByLabelText('Open Codex login page')).toBeEnabled();
     mockSetStringAsync.mockRejectedValueOnce(new Error('clipboard unavailable'));
-    fireEvent.press(screen.getByLabelText('Copy Codex code'));
+    await fireEvent.press(screen.getByLabelText('Copy Codex code'));
     expect(
       await screen.findByText(
         'Could not copy the code. Select it manually, then continue to the login page.',
@@ -855,12 +862,12 @@ describe('onboarding agent logins step', () => {
     ).toBeOnTheScreen();
     expect(screen.getByLabelText('Open Codex login page')).toBeEnabled();
 
-    fireEvent.press(screen.getByLabelText('Copy Codex code'));
+    await fireEvent.press(screen.getByLabelText('Copy Codex code'));
     await waitFor(() => expect(mockSetStringAsync).toHaveBeenCalledWith('UXAB-12345'));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 750)));
     expect(screen.getByLabelText('Open Codex login page')).toBeEnabled();
 
-    fireEvent.press(screen.getByLabelText('Open Codex login page'));
+    await fireEvent.press(screen.getByLabelText('Open Codex login page'));
     expect(openURL).toHaveBeenCalledWith('https://auth.openai.com/codex/device');
     expect(screen.getByLabelText('Open Codex login again')).toBeOnTheScreen();
     expect(screen.getByText('Finish there, then return to Verity')).toBeOnTheScreen();
@@ -883,9 +890,9 @@ describe('onboarding agent logins step', () => {
     });
     mockCreateVerityClient.mockReturnValue(fakeClient({ fetchOnboardingStatus, startAgentLogin }));
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
 
-    fireEvent.press(await screen.findByLabelText('Connect Claude'));
+    await fireEvent.press(await screen.findByLabelText('Connect Claude'));
     await waitFor(() => expect(startAgentLogin).toHaveBeenCalledWith('claude'));
 
     expect(await screen.findByLabelText('Preparing...')).toBeOnTheScreen();
@@ -923,19 +930,19 @@ describe('onboarding agent logins step', () => {
       fakeClient({ fetchOnboardingStatus, startAgentLogin, submitAgentLoginCode }),
     );
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
 
-    fireEvent.press(await screen.findByLabelText('Connect Claude'));
+    await fireEvent.press(await screen.findByLabelText('Connect Claude'));
     await waitFor(() => expect(startAgentLogin).toHaveBeenCalledWith('claude'));
     await waitFor(() => expect(screen.queryByLabelText('Next')).toBeNull());
-    fireEvent.press(await screen.findByLabelText('Open Claude login page'));
+    await fireEvent.press(await screen.findByLabelText('Open Claude login page'));
     expect(await screen.findByLabelText('Open Claude login again')).toBeOnTheScreen();
     mockGetStringAsync.mockResolvedValueOnce('  claude-code  ');
-    fireEvent.press(screen.getByLabelText('Paste Claude code from clipboard'));
+    await fireEvent.press(screen.getByLabelText('Paste Claude code from clipboard'));
     await waitFor(() =>
       expect(screen.getByLabelText('Claude returned code')).toHaveProp('value', 'claude-code'),
     );
-    fireEvent.press(screen.getByLabelText('Submit Claude code'));
+    await fireEvent.press(screen.getByLabelText('Submit Claude code'));
 
     await waitFor(() =>
       expect(submitAgentLoginCode).toHaveBeenCalledWith(
@@ -954,7 +961,7 @@ describe('onboarding agent logins step', () => {
       .mockResolvedValue(status({ codexConfigured: true }));
     mockCreateVerityClient.mockReturnValue(fakeClient({ fetchOnboardingStatus }));
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
 
     expect(await screen.findByText('Codex connected.')).toBeOnTheScreen();
     expect(screen.queryByLabelText('Reconnect Codex')).toBeNull();
@@ -967,7 +974,7 @@ describe('onboarding agent logins step', () => {
       .mockResolvedValue(status());
     mockCreateVerityClient.mockReturnValue(fakeClient({ fetchOnboardingStatus }));
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
 
     await screen.findByLabelText('Open Verity');
     expect(screen.queryByLabelText('Skip — set up later')).toBeNull();
@@ -992,17 +999,17 @@ describe('onboarding agent logins step', () => {
       }),
     );
 
-    render(<OnboardingAiBackends />);
-    fireEvent.press(await screen.findByLabelText('Configure OpenCode'));
+    await render(<OnboardingAiBackends />);
+    await fireEvent.press(await screen.findByLabelText('Configure OpenCode'));
     expect(screen.queryByLabelText('Open Verity')).toBeNull();
 
-    fireEvent.changeText(
+    await fireEvent.changeText(
       screen.getByLabelText('OpenCode API base URL'),
       'https://api.example.com/v1',
     );
-    fireEvent.changeText(screen.getByLabelText('OpenCode API key'), 'provider-secret');
+    await fireEvent.changeText(screen.getByLabelText('OpenCode API key'), 'provider-secret');
     expect(screen.queryByLabelText('OpenCode models')).toBeNull();
-    fireEvent.press(screen.getByLabelText('Save OpenCode'));
+    await fireEvent.press(screen.getByLabelText('Save OpenCode'));
 
     await waitFor(() =>
       expect(updateVeritySettings).toHaveBeenCalledWith({
@@ -1021,15 +1028,15 @@ describe('onboarding agent logins step', () => {
       }),
     );
 
-    render(<OnboardingAiBackends />);
+    await render(<OnboardingAiBackends />);
     expect(await screen.findByLabelText('Open Verity')).toBeEnabled();
     expect(screen.getByLabelText('Back')).toBeOnTheScreen();
 
-    fireEvent.press(await screen.findByLabelText('Configure OpenCode'));
+    await fireEvent.press(await screen.findByLabelText('Configure OpenCode'));
     expect(screen.queryByLabelText('Open Verity')).toBeNull();
     expect(screen.queryByLabelText('Back')).toBeNull();
 
-    fireEvent.press(screen.getByLabelText('Cancel OpenCode setup'));
+    await fireEvent.press(screen.getByLabelText('Cancel OpenCode setup'));
     expect(await screen.findByLabelText('Open Verity')).toBeEnabled();
     expect(screen.getByLabelText('Back')).toBeOnTheScreen();
   });
@@ -1051,7 +1058,7 @@ describe('onboarding agent logins step', () => {
           }),
         }),
       );
-      render(<OnboardingAiBackends />);
+      await render(<OnboardingAiBackends />);
       await screen.findByLabelText(ready ? 'Edit OpenCode' : 'Configure OpenCode');
       await waitFor(() =>
         expect(screen.getByLabelText('Open Verity').props.accessibilityState).toMatchObject({
@@ -1073,17 +1080,17 @@ describe('onboarding agent logins step', () => {
       }),
     );
 
-    render(<OnboardingAiBackends />);
-    fireEvent.press(await screen.findByLabelText('Edit OpenCode'));
+    await render(<OnboardingAiBackends />);
+    await fireEvent.press(await screen.findByLabelText('Edit OpenCode'));
     expect(screen.getByLabelText('Save OpenCode')).toBeEnabled();
 
-    fireEvent.changeText(
+    await fireEvent.changeText(
       screen.getByLabelText('OpenCode API base URL'),
       'https://new.example.com/v1',
     );
     expect(screen.getByLabelText('Save OpenCode')).toBeDisabled();
 
-    fireEvent.changeText(screen.getByLabelText('OpenCode API key'), 'replacement-secret');
+    await fireEvent.changeText(screen.getByLabelText('OpenCode API key'), 'replacement-secret');
     expect(screen.getByLabelText('Save OpenCode')).toBeEnabled();
   });
 });

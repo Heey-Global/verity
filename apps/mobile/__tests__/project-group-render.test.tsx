@@ -1,3 +1,4 @@
+import { queryNativeHosts } from './support/nativeHosts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
@@ -102,27 +103,27 @@ const props = {
 };
 beforeEach(() => jest.clearAllMocks());
 
-it('skips unchanged groups and retains the session subtree while folding', () => {
-  const view = render(<ProjectGroup {...props} />);
+it('skips unchanged groups and retains the session subtree while folding', async () => {
+  const view = await render(<ProjectGroup {...props} />);
   expect(slotRender).toHaveBeenCalledTimes(1);
-  view.rerender(<ProjectGroup {...props} />);
+  await view.rerender(<ProjectGroup {...props} />);
   expect(groupRender).toHaveBeenCalledTimes(1);
-  view.rerender(<ProjectGroup {...props} collapsed />);
+  await view.rerender(<ProjectGroup {...props} collapsed />);
   expect(view.queryByText('Row')).toBeNull();
   expect(slotRender).toHaveBeenCalledTimes(1);
-  fireEvent.press(view.getByLabelText('Expand Group'));
+  await fireEvent.press(view.getByLabelText('Expand Group'));
   expect(props.onToggle).toHaveBeenCalledWith(props.group, true);
-  view.rerender(<ProjectGroup {...props} />);
+  await view.rerender(<ProjectGroup {...props} />);
   expect(view.getByText('Row')).toBeTruthy();
   expect(slotRender).toHaveBeenCalledTimes(1);
 });
 
-it('updates selection and drag eligibility even while rows are retained', () => {
-  const view = render(<ProjectGroup {...props} sessionReordering />);
+it('updates selection and drag eligibility even while rows are retained', async () => {
+  const view = await render(<ProjectGroup {...props} sessionReordering />);
   expect(slotRender).toHaveBeenLastCalledWith(true);
-  view.rerender(<ProjectGroup {...props} sessionReordering collapsed />);
+  await view.rerender(<ProjectGroup {...props} sessionReordering collapsed />);
   expect(slotRender).toHaveBeenLastCalledWith(false);
-  view.rerender(<ProjectGroup {...props} selectedId="s" />);
+  await view.rerender(<ProjectGroup {...props} selectedId="s" />);
   expect(view.getByText('Selected row')).toBeTruthy();
   expect(rowRender).toHaveBeenLastCalledWith(true);
 });
@@ -132,7 +133,7 @@ it('passes stable action callbacks through the overview memo boundary', () => {
   expect(source).toContain('onRepairProject={repairProjectRow}');
 });
 
-it('keeps unrelated selections and rename changes out of mounted drag subtrees', () => {
+it('keeps unrelated selections and rename changes out of mounted drag subtrees', async () => {
   const group = props.group;
   const renderGroup = (selectedId: string | null, renamingId: string | null) => (
     <ProjectGroup
@@ -141,17 +142,17 @@ it('keeps unrelated selections and rename changes out of mounted drag subtrees',
       renamingId={projectGroupSessionId(group, renamingId)}
     />
   );
-  const view = render(renderGroup('other-a', null));
-  view.rerender(renderGroup('other-b', 'other-b'));
+  const view = await render(renderGroup('other-a', null));
+  await view.rerender(renderGroup('other-b', 'other-b'));
   expect(groupRender).toHaveBeenCalledTimes(1);
   expect(slotRender).toHaveBeenCalledTimes(1);
-  view.rerender(renderGroup('s', null));
+  await view.rerender(renderGroup('s', null));
   expect(view.getByText('Selected row')).toBeTruthy();
   expect(groupRender).toHaveBeenCalledTimes(2);
-  view.rerender(renderGroup('other-b', 's'));
+  await view.rerender(renderGroup('other-b', 's'));
   expect(view.getByText('Row')).toBeTruthy();
   expect(groupRender).toHaveBeenCalledTimes(3);
-  view.rerender(renderGroup(null, null));
+  await view.rerender(renderGroup(null, null));
   expect(groupRender).toHaveBeenCalledTimes(4);
   expect(source).toContain('selectedId={wide ? projectGroupSessionId(item, selectedId) : null}');
   expect(source).toContain('renamingId={projectGroupSessionId(item, renaming?.sessionId)}');
@@ -191,16 +192,16 @@ it('keeps the production project toggle stable from the real project hook throug
       />
     );
   }
-  const view = render(<Harness selected="other-a" />);
+  const view = await render(<Harness selected="other-a" />);
   try {
     await waitFor(() => expect(client.listProjects).toHaveBeenCalledTimes(1));
     groupRender.mockClear();
     slotRender.mockClear();
-    view.rerender(<Harness selected="other-b" />);
+    await view.rerender(<Harness selected="other-b" />);
     expect(groupRender).not.toHaveBeenCalled();
     expect(slotRender).not.toHaveBeenCalled();
   } finally {
-    view.unmount();
+    await view.unmount();
     Object.defineProperty(AppState, 'currentState', { configurable: true, value: previousState });
   }
 });
@@ -211,13 +212,13 @@ const renderedIds = () => entryRender.mock.calls.map(([id]) => id);
 const latestRow = (id: string) =>
   rowProps.mock.calls.map(([value]) => value).findLast((value) => value.session.sessionId === id);
 
-it('renders only the old and new selection wrappers and skips equivalent collections', () => {
-  const view = render(<ProjectGroup {...multiProps} selectedId="a" />);
+it('renders only the old and new selection wrappers and skips equivalent collections', async () => {
+  const view = await render(<ProjectGroup {...multiProps} selectedId="a" />);
   entryRender.mockClear();
-  view.rerender(<ProjectGroup {...multiProps} selectedId="b" />);
+  await view.rerender(<ProjectGroup {...multiProps} selectedId="b" />);
   expect(renderedIds()).toEqual(['session:a', 'session:b']);
   entryRender.mockClear();
-  view.rerender(
+  await view.rerender(
     <ProjectGroup
       {...multiProps}
       selectedId="b"
@@ -230,10 +231,10 @@ it('renders only the old and new selection wrappers and skips equivalent collect
   expect(renderedIds()).toEqual([]);
 });
 
-it('publishes own rename, unread, preview, data and action changes', () => {
-  const view = render(<ProjectGroup {...multiProps} />);
+it('publishes own rename, unread, preview, data and action changes', async () => {
+  const view = await render(<ProjectGroup {...multiProps} />);
   entryRender.mockClear();
-  view.rerender(
+  await view.rerender(
     <ProjectGroup
       {...multiProps}
       renamingId="b"
@@ -252,7 +253,7 @@ it('publishes own rename, unread, preview, data and action changes', () => {
   });
   const updated = { ...sessions[1], title: 'Updated' };
   const onOpen = jest.fn();
-  view.rerender(
+  await view.rerender(
     <ProjectGroup
       {...multiProps}
       group={{ ...multiProps.group, sessions: [sessions[0], updated, sessions[2]] }}
@@ -264,17 +265,17 @@ it('publishes own rename, unread, preview, data and action changes', () => {
   expect(onOpen).toHaveBeenCalledWith(updated);
 });
 
-it('updates drag order, boundary actions and dividers after reordering', () => {
-  const view = render(<ProjectGroup {...multiProps} sessionReordering />);
+it('updates drag order, boundary actions and dividers after reordering', async () => {
+  const view = await render(<ProjectGroup {...multiProps} sessionReordering />);
   expect(latestRow('a').onMoveUp).toBeUndefined();
   const hasDivider = (id: string) =>
     view
       .getByTestId(`session:${id}`)
-      .findAllByType(View)
+      .queryAll((node) => node.props.style !== undefined)
       .some((node) => node.props.style === bindings.styles.sessionDivider);
   expect(hasDivider('a')).toBe(false);
   expect(hasDivider('c')).toBe(true);
-  view.rerender(
+  await view.rerender(
     <ProjectGroup
       {...multiProps}
       sessionReordering
@@ -286,9 +287,9 @@ it('updates drag order, boundary actions and dividers after reordering', () => {
   expect(hasDivider('a')).toBe(true);
   expect(latestRow('a').onMoveUp).toEqual(expect.any(Function));
   expect(
-    view
-      .UNSAFE_getAllByType(View)
-      .filter((node) => node.props.style === bindings.styles.sessionDivider),
+    queryNativeHosts(view, 'View').filter(
+      (node) => node.props.style === bindings.styles.sessionDivider,
+    ),
   ).toHaveLength(2);
 });
 
@@ -303,10 +304,10 @@ it.each([
   ['public preview', { publicPreviews: new Set(['b']) }, { previewPublic: true }],
 ] as const)(
   'publishes an isolated %s change only to its own wrapper',
-  (_label, changed, expected) => {
-    const view = render(<ProjectGroup {...multiProps} />);
+  async (_label, changed, expected) => {
+    const view = await render(<ProjectGroup {...multiProps} />);
     entryRender.mockClear();
-    view.rerender(<ProjectGroup {...multiProps} {...changed} />);
+    await view.rerender(<ProjectGroup {...multiProps} {...changed} />);
     expect(renderedIds()).toEqual(['session:b']);
     expect(latestRow('b')).toMatchObject(expected);
   },

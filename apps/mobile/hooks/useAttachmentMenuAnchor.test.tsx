@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react-native';
-import type { View } from 'react-native';
+import { type ViewInstance } from 'react-native';
 import { KeyboardController } from 'react-native-keyboard-controller';
 import { useAttachmentMenuAnchor } from './useAttachmentMenuAnchor';
 
@@ -9,7 +9,7 @@ describe('attachment menu anchor', () => {
   let nextFrame: number;
   let y: number;
   let measure: jest.Mock;
-  let button: { current: View | null };
+  let button: { current: ViewInstance | null };
   let onOpen: jest.Mock;
 
   beforeEach(() => {
@@ -18,7 +18,7 @@ describe('attachment menu anchor', () => {
     y = 400;
     onOpen = jest.fn();
     measure = jest.fn((callback) => callback(12, y, 40, 40));
-    button = { current: { measureInWindow: measure } as unknown as View };
+    button = { current: { measureInWindow: measure } as unknown as ViewInstance };
     jest.spyOn(KeyboardController, 'dismiss').mockImplementation(
       () =>
         new Promise<void>((resolve) => {
@@ -37,73 +37,73 @@ describe('attachment menu anchor', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  function advanceFrame() {
+  async function advanceFrame() {
     const pending = [...frames.values()];
     frames.clear();
-    act(() => pending.forEach((callback) => callback(0)));
+    await act(() => pending.forEach((callback) => callback(0)));
   }
 
   it('measures the lowered composer after keyboard dismissal and native layout', async () => {
-    const { result } = renderHook(() => useAttachmentMenuAnchor(button, onOpen));
-    act(() => result.current());
+    const { result } = await renderHook(() => useAttachmentMenuAnchor(button, onOpen));
+    await act(() => result.current());
     expect(KeyboardController.dismiss).toHaveBeenCalledTimes(1);
     expect(measure).not.toHaveBeenCalled();
     await act(async () => Promise.resolve());
-    advanceFrame();
-    advanceFrame();
+    await advanceFrame();
+    await advanceFrame();
     expect(measure).not.toHaveBeenCalled();
     await act(async () => finishDismiss());
     expect(measure).not.toHaveBeenCalled();
-    advanceFrame();
+    await advanceFrame();
     expect(measure).not.toHaveBeenCalled();
     // The button moves when keyboard avoidance releases its bottom padding.
     y = 720;
-    advanceFrame();
+    await advanceFrame();
     expect(onOpen).toHaveBeenCalledWith({ x: 12, y: 720, width: 40, height: 40 });
   });
 
   it('opens when the keyboard is already hidden', async () => {
     jest.mocked(KeyboardController.dismiss).mockResolvedValue(undefined);
-    const { result } = renderHook(() => useAttachmentMenuAnchor(button, onOpen));
+    const { result } = await renderHook(() => useAttachmentMenuAnchor(button, onOpen));
     await act(async () => result.current());
-    advanceFrame();
-    advanceFrame();
+    await advanceFrame();
+    await advanceFrame();
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it('does not open after unmounting while the keyboard closes', async () => {
-    const { result, unmount } = renderHook(() => useAttachmentMenuAnchor(button, onOpen));
-    act(() => result.current());
-    unmount();
+    const { result, unmount } = await renderHook(() => useAttachmentMenuAnchor(button, onOpen));
+    await act(() => result.current());
+    await unmount();
     await act(async () => finishDismiss());
-    advanceFrame();
-    advanceFrame();
+    await advanceFrame();
+    await advanceFrame();
     expect(measure).not.toHaveBeenCalled();
     expect(onOpen).not.toHaveBeenCalled();
   });
 
   it('cancels pending layout measurement on unmount', async () => {
-    const { result, unmount } = renderHook(() => useAttachmentMenuAnchor(button, onOpen));
-    act(() => result.current());
+    const { result, unmount } = await renderHook(() => useAttachmentMenuAnchor(button, onOpen));
+    await act(() => result.current());
     await act(async () => finishDismiss());
-    advanceFrame();
-    unmount();
-    advanceFrame();
+    await advanceFrame();
+    await unmount();
+    await advanceFrame();
     expect(measure).not.toHaveBeenCalled();
   });
 
   it('ignores an obsolete request after a second tap', async () => {
-    const { result } = renderHook(() => useAttachmentMenuAnchor(button, onOpen));
-    act(() => result.current());
+    const { result } = await renderHook(() => useAttachmentMenuAnchor(button, onOpen));
+    await act(() => result.current());
     const firstDismiss = finishDismiss;
-    act(() => result.current());
+    await act(() => result.current());
     await act(async () => firstDismiss());
-    advanceFrame();
-    advanceFrame();
+    await advanceFrame();
+    await advanceFrame();
     expect(onOpen).not.toHaveBeenCalled();
     await act(async () => finishDismiss());
-    advanceFrame();
-    advanceFrame();
+    await advanceFrame();
+    await advanceFrame();
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 });

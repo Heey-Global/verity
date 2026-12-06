@@ -153,7 +153,7 @@ it('aborts active dictation when the app leaves the foreground', async () => {
 });
 
 it('prepares only while the input is visible and never opens the microphone on focus', async () => {
-  const hook = renderHook<ReturnType<typeof useVoiceInput>, { visible: boolean }>(
+  const hook = await renderHook<ReturnType<typeof useVoiceInput>, { visible: boolean }>(
     ({ visible }) => useVoiceInput('', jest.fn(), undefined, { visible }),
     {
       initialProps: { visible: false },
@@ -162,15 +162,15 @@ it('prepares only while the input is visible and never opens the microphone on f
   await flush();
   expect(native.prepareDictation).not.toHaveBeenCalled();
   await act(async () => {
-    hook.rerender({ visible: true });
+    await hook.rerender({ visible: true });
     await flush();
   });
   expect(native.prepareDictation).toHaveBeenCalledTimes(1);
   expect(native.startDictation).not.toHaveBeenCalled();
-  act(() => hook.rerender({ visible: false }));
+  await act(async () => await hook.rerender({ visible: false }));
   jest.advanceTimersByTime(60_000);
   expect(native.releasePreparedDictation).toHaveBeenCalledTimes(1);
-  hook.unmount();
+  await hook.unmount();
 });
 
 it('requires the updated native bridge before starting a recording', async () => {

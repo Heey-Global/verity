@@ -2,7 +2,6 @@
 // both the app's and the root's node_modules so Metro resolves @verity/* from
 // packages/.
 const { getDefaultConfig } = require('expo/metro-config');
-const exclusionList = require('metro-config/private/defaults/exclusionList').default;
 const path = require('node:path');
 
 const projectRoot = __dirname;
@@ -11,7 +10,6 @@ const workspaceRoot = path.resolve(projectRoot, '../..');
 const config = getDefaultConfig(projectRoot);
 // Expo SQLite's browser worker loads its database engine as a WebAssembly asset.
 config.resolver.assetExts.push('wasm');
-config.transformer.babelTransformerPath = require.resolve('./sqlite-web-transformer.cjs');
 config.watchFolders = [workspaceRoot];
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
@@ -19,11 +17,14 @@ config.resolver.nodeModulesPaths = [
 ];
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const workspaceRootPattern = escapeRegExp(workspaceRoot);
-config.resolver.blockList = exclusionList([
-  new RegExp(`${workspaceRootPattern}/\\.verity-sessions/.*`),
-  new RegExp(`${workspaceRootPattern}/\\.wt-[^/]+/.*`),
-]);
+const separator = String.raw`[/\\]`;
+const workspaceRootPattern = workspaceRoot.split(path.sep).map(escapeRegExp).join(separator);
+const upstreamBlockList = config.resolver.blockList;
+config.resolver.blockList = [
+  ...[upstreamBlockList].flat().filter(Boolean),
+  new RegExp(`${workspaceRootPattern}${separator}\\.verity-sessions${separator}.*`),
+  new RegExp(`${workspaceRootPattern}${separator}\\.wt-[^/\\\\]+${separator}.*`),
+];
 
 // Resolve the @verity/* workspace packages from their TypeScript SOURCE rather
 // than their built `dist`. This makes data-layer edits (reducer, api, ui/*)

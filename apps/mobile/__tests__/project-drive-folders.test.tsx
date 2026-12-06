@@ -28,10 +28,10 @@ it('keeps each folder permission bound to its account', async () => {
     ]),
     connectProjectGoogleDriveFolder: jest.fn(),
   } as unknown as VerityClient;
-  render(<ProjectGoogleDriveFolders client={client} projectId="p" />);
-  fireEvent.press(await screen.findByText('Google Drive folders'));
-  fireEvent.press(await screen.findByText('Work'));
-  fireEvent.press(await screen.findByLabelText('Allow changes to Google Drive files'));
+  await render(<ProjectGoogleDriveFolders client={client} projectId="p" />);
+  await fireEvent.press(await screen.findByText('Google Drive folders'));
+  await fireEvent.press(await screen.findByText('Work'));
+  await fireEvent.press(await screen.findByLabelText('Allow changes to Google Drive files'));
   await waitFor(() =>
     expect(client.connectProjectGoogleDriveFolder).toHaveBeenCalledWith(
       'p',

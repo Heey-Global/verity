@@ -70,8 +70,8 @@ function useList(props: typeof inputs, platform: string) {
 
 it.each(['web', 'ios', 'android'])(
   'retains list props during composer or auxiliary updates while accepting streaming and scroll changes on %s',
-  (platform) => {
-    const hook = renderHook(
+  async (platform) => {
+    const hook = await renderHook(
       ({ draft, ...props }: typeof inputs & { draft: string }) => {
         void draft;
         return useList(props, platform);
@@ -82,16 +82,22 @@ it.each(['web', 'ios', 'android'])(
     expect(first.props.renderScrollComponent).toBe(
       platform === 'web' ? 'TranscriptScrollView' : undefined,
     );
-    hook.rerender({ ...inputs, draft: 'typing' });
+    await hook.rerender({ ...inputs, draft: 'typing' });
     expect(hook.result.current).toBe(first);
     const data = [{}] as typeof inputs.data;
-    hook.rerender({ ...inputs, data, draft: 'typing' });
+    await hook.rerender({ ...inputs, data, draft: 'typing' });
     expect(hook.result.current).not.toBe(first);
     expect(hook.result.current.props.data).toBe(data);
     const scroll = jest.fn();
-    hook.rerender({ ...inputs, data, onListScroll: scroll, loadingOlder: true, draft: 'typing' });
+    await hook.rerender({
+      ...inputs,
+      data,
+      onListScroll: scroll,
+      loadingOlder: true,
+      draft: 'typing',
+    });
     expect(hook.result.current.props.onScroll).toBe(scroll);
-    hook.rerender({ ...inputs, sessionId: 'b', draft: '' });
+    await hook.rerender({ ...inputs, sessionId: 'b', draft: '' });
     (hook.result.current.props.onLoad as () => void)();
     expect(inputs.setLoadedListSessionId).toHaveBeenLastCalledWith('b');
   },

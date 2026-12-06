@@ -89,17 +89,23 @@ describe('audit logs screen', () => {
       oldestRecordedAt: null,
     });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { auditEvents }));
-    render(<AuditLogsScreen />);
+    await render(<AuditLogsScreen />);
     expect(await screen.findByText('Image build failed')).toBeOnTheScreen();
     expect(screen.getByText('Image build requested')).toBeOnTheScreen();
     expect(screen.getByText('Failed')).toBeOnTheScreen();
     expect(screen.getAllByText('Output')).toHaveLength(1);
-    fireEvent.press(screen.getByText('Image build failed'));
+    await fireEvent.press(screen.getByText('Image build failed'));
     expect(await screen.findByText(/"eventId": "end"/)).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Open operation and build output'));
+    await fireEvent.press(screen.getByText('Open operation and build output'));
     expect(mockPush).toHaveBeenCalledWith('/settings/audit-logs/op-1');
   });
   it('preserves earlier event pages on return and filters the event query', async () => {
+    let finishPage!: () => void;
+    const priorPage = {
+      events: [event('build.requested', 'start', 5)],
+      nextBefore: null,
+      oldestRecordedAt: null,
+    };
     const auditEvents = jest
       .fn()
       .mockResolvedValueOnce({
@@ -107,34 +113,38 @@ describe('audit logs screen', () => {
         nextBefore: 'cursor',
         oldestRecordedAt: null,
       })
-      .mockResolvedValue({
-        events: [event('build.requested', 'start', 5)],
-        nextBefore: null,
-        oldestRecordedAt: null,
-      });
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishPage = () => resolve(priorPage);
+          }),
+      )
+      .mockResolvedValue(priorPage);
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { auditEvents }));
-    render(<AuditLogsScreen />);
+    await render(<AuditLogsScreen />);
     const older = await screen.findByText('Show older entries');
-    act(() => {
-      fireEvent.press(older);
-      fireEvent.press(older);
+    await act(async () => {
+      await fireEvent.press(older);
+      await fireEvent.press(older);
     });
+    expect(auditEvents).toHaveBeenCalledTimes(2);
+    await act(() => finishPage());
     expect(await screen.findByText('Image build requested')).toBeOnTheScreen();
     await act(async () => refocus());
     expect(auditEvents).toHaveBeenCalledTimes(2);
     expect(auditEvents).toHaveBeenLastCalledWith(expect.objectContaining({ before: 'cursor' }));
-    fireEvent.press(screen.getByText('Builds'));
+    await fireEvent.press(screen.getByText('Builds'));
     await waitFor(() =>
       expect(auditEvents).toHaveBeenLastCalledWith(expect.objectContaining({ domain: 'builds' })),
     );
-    fireEvent.changeText(screen.getByLabelText('Search logs'), 'org/repo');
+    await fireEvent.changeText(screen.getByLabelText('Search logs'), 'org/repo');
     await waitFor(() =>
       expect(auditEvents).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'org/repo' })),
     );
   });
   it('explains administrator-only availability', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<AuditLogsScreen />);
+    await render(<AuditLogsScreen />);
     expect(await screen.findByText(/Audit logs unavailable/)).toBeOnTheScreen();
   });
 });
@@ -162,7 +172,7 @@ describe('audit operation screen', () => {
       });
       const auditOperation = jest.fn().mockReturnValueOnce(old).mockResolvedValue(detail);
       mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { auditOperation }));
-      render(<AuditOperationScreen />);
+      await render(<AuditOperationScreen />);
       await act(async () => refocus());
       expect(await screen.findByText('Succeeded')).toBeOnTheScreen();
       await act(async () => {
@@ -195,14 +205,14 @@ describe('audit operation screen', () => {
       events: [],
     });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { auditOperation }));
-    render(<AuditOperationScreen />);
+    await render(<AuditOperationScreen />);
     expect(await screen.findByText('Succeeded')).toBeOnTheScreen();
     expect(auditOperation).toHaveBeenCalledWith('op-1');
     expect(screen.getByText('Fix login')).toBeOnTheScreen();
     expect(screen.getByText('9c1e4a7')).toBeOnTheScreen();
     expect(screen.getByText(/11\.7 GB/)).toBeOnTheScreen();
     expect(screen.getByText('4.57.3 · generation 14')).toBeOnTheScreen();
-    fireEvent.press(screen.getByText('Fix login'));
+    await fireEvent.press(screen.getByText('Fix login'));
     expect(mockPush).toHaveBeenCalledWith('/session/s1');
     // Returning from the linked session must refresh an outcome that changed there.
     auditOperation.mockResolvedValue({

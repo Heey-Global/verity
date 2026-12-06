@@ -18,8 +18,8 @@ it('only changes the chosen service access for this project', async () => {
       },
     ]),
   } as unknown as VerityClient;
-  render(<ProjectGoogleServices client={client} projectId="project-a" />);
-  fireEvent.press(await screen.findByLabelText('Gmail'));
+  await render(<ProjectGoogleServices client={client} projectId="project-a" />);
+  await fireEvent.press(await screen.findByLabelText('Gmail'));
   await waitFor(() =>
     expect(enableProjectGoogleConnection).toHaveBeenCalledWith('project-a', 'gmail', 'one'),
   );

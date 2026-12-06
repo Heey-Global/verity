@@ -30,35 +30,35 @@ afterEach(() => {
 });
 it('groups diagnostics and keeps transcription and log export actionable', async () => {
   mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-  render(<DiagnosticsScreen />);
+  await render(<DiagnosticsScreen />);
   expect(await screen.findByText('No import errors')).toBeOnTheScreen();
-  fireEvent.press(screen.getByLabelText(/^Live transcription test(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Live transcription test(,|$)/));
   expect(mockPush).toHaveBeenCalledWith('/settings/live-meeting-stt');
-  fireEvent.press(screen.getByLabelText(/^Export app update logs(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Export app update logs(,|$)/));
   await waitFor(() => expect(shareUpdateDiagnostics).toHaveBeenCalled());
   // The first export still owns the shared busy state when its mock is called.
   await waitFor(() =>
     expect(screen.getByLabelText(/^Export Remote Control test inputs(,|$)/)).toBeEnabled(),
   );
-  fireEvent.press(screen.getByLabelText(/^Export Remote Control test inputs(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Export Remote Control test inputs(,|$)/));
   await waitFor(() => expect(shareRemoteControlCiInputs).toHaveBeenCalled());
   expect(screen.getByText('More')).toBeOnTheScreen();
 });
 it('switches overview gesture recording on and off for this app run', async () => {
   mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-  render(<DiagnosticsScreen />);
+  await render(<DiagnosticsScreen />);
   const toggle = await screen.findByLabelText(/^Record interaction diagnostics(,|$)/);
   expect(gestureDiagnosticsEnabled()).toBe(false);
-  fireEvent.press(toggle);
+  await fireEvent.press(toggle);
   expect(gestureDiagnosticsEnabled()).toBe(true);
-  fireEvent.press(screen.getByLabelText(/^Record interaction diagnostics(,|$)/));
+  await fireEvent.press(screen.getByLabelText(/^Record interaction diagnostics(,|$)/));
   expect(gestureDiagnosticsEnabled()).toBe(false);
 });
 it('reports unavailable integration diagnostics instead of claiming no errors', async () => {
   mockCreateVerityClient.mockReturnValue(
     makeClient('unlocked', { listIntegrations: jest.fn().mockRejectedValue(new Error('offline')) }),
   );
-  render(<DiagnosticsScreen />);
+  await render(<DiagnosticsScreen />);
   expect(
     await screen.findByText('Could not load import errors. Reopen Diagnostics to retry.'),
   ).toBeOnTheScreen();
@@ -69,15 +69,15 @@ it('reports unavailable integration diagnostics instead of claiming no errors', 
 // everyone, but has to stay reachable once advanced mode is on.
 it('links the design-system catalog only in advanced mode', async () => {
   mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-  const first = render(<DiagnosticsScreen />);
+  const first = await render(<DiagnosticsScreen />);
   expect(await screen.findByText('No import errors')).toBeOnTheScreen();
   expect(screen.queryByLabelText(/^Design system(,|$)/)).toBeNull();
-  first.unmount();
+  await first.unmount();
   resetSettingsHarness();
   mockCreateVerityClient.mockReturnValue(
     makeClient('unlocked', { settings: makeSettings({ advancedModeEnabled: true }) }),
   );
-  render(<DiagnosticsScreen />);
-  fireEvent.press(await screen.findByLabelText(/^Design system(,|$)/));
+  await render(<DiagnosticsScreen />);
+  await fireEvent.press(await screen.findByLabelText(/^Design system(,|$)/));
   expect(mockPush).toHaveBeenCalledWith('/settings/design-system');
 });

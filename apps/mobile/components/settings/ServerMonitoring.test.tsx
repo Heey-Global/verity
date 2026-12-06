@@ -24,7 +24,7 @@ afterEach(() => {
 
 it('stays hidden when the server offers no monitoring or the person is no administrator', async () => {
   const state = jest.fn().mockRejectedValue(new Error('403'));
-  render(<ServerMonitoring client={makeClient('unlocked', { monitoring: { state } })} />);
+  await render(<ServerMonitoring client={makeClient('unlocked', { monitoring: { state } })} />);
   await waitFor(() => expect(state).toHaveBeenCalled());
   expect(screen.queryByText('Server monitoring')).toBeNull();
 });
@@ -33,46 +33,46 @@ it('switches measurement off on the server', async () => {
   const setMeasurementEnabled = jest
     .fn()
     .mockResolvedValue({ ...measuring, measurementEnabled: false });
-  render(
+  await render(
     <ServerMonitoring
       client={makeClient('unlocked', {
         monitoring: { state: jest.fn().mockResolvedValue(measuring), setMeasurementEnabled },
       })}
     />,
   );
-  fireEvent(await screen.findByRole('switch'), 'valueChange', false);
+  await fireEvent(await screen.findByRole('switch'), 'valueChange', false);
   await waitFor(() => expect(setMeasurementEnabled).toHaveBeenCalledWith(false));
   expect(await screen.findByText('Needs measurement')).toBeOnTheScreen();
 });
 
 it('starts detail mode for the chosen duration only', async () => {
   const startDetailMode = jest.fn().mockResolvedValue(detailRunning);
-  render(
+  await render(
     <ServerMonitoring
       client={makeClient('unlocked', {
         monitoring: { state: jest.fn().mockResolvedValue(measuring), startDetailMode },
       })}
     />,
   );
-  fireEvent.press(await screen.findByText('Detail mode'));
-  fireEvent.press(screen.getByText('15 minutes'));
-  fireEvent.press(screen.getByRole('button', { name: 'Start for 15 minutes' }));
+  await fireEvent.press(await screen.findByText('Detail mode'));
+  await fireEvent.press(screen.getByText('15 minutes'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Start for 15 minutes' }));
   await waitFor(() => expect(startDetailMode).toHaveBeenCalledWith(15));
   expect(await screen.findByText('On · 42 min left')).toBeOnTheScreen();
 });
 
 it('shows who started a running detail mode and stops it', async () => {
   const stopDetailMode = jest.fn().mockResolvedValue(measuring);
-  render(
+  await render(
     <ServerMonitoring
       client={makeClient('unlocked', {
         monitoring: { state: jest.fn().mockResolvedValue(detailRunning), stopDetailMode },
       })}
     />,
   );
-  fireEvent.press(await screen.findByText('Detail mode'));
+  await fireEvent.press(await screen.findByText('Detail mode'));
   expect(screen.getByText('Verity Control')).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('button', { name: 'Stop detail mode' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Stop detail mode' }));
   await waitFor(() => expect(stopDetailMode).toHaveBeenCalledTimes(1));
   expect(await screen.findByText('Off')).toBeOnTheScreen();
 });

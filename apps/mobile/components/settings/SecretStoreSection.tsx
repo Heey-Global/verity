@@ -12,7 +12,7 @@ import {
   type VerityClient,
 } from '@verity/mobile';
 import { useRef, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { type TextInputInstance, Text, TextInput, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { StatusPill } from '../StatusPill';
@@ -35,7 +35,7 @@ export function SecretStoreSection({ client }: { client: VerityClient }) {
   const [fieldError, setFieldError] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   // Lets the master-password field's return key jump to Confirm during onboarding.
-  const confirmRef = useRef<TextInput>(null);
+  const confirmRef = useRef<TextInputInstance>(null);
 
   if (secretStatus === undefined || secretStatus === 'unmanaged') return null;
 

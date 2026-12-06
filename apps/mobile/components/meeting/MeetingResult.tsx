@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Alert, Image, Pressable, ScrollView, View } from 'react-native';
+import {
+  type ViewInstance,
+  ActivityIndicator,
+  Alert,
+  Image,
+  Pressable,
+  ScrollView,
+  View,
+} from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { type LiveMeetingResult, VerityApiError } from '@verity/mobile';
 import { ActionMenu, type ActionMenuItem } from '../ActionMenu';
@@ -43,7 +51,7 @@ export function MeetingResult(props: {
   const [busy, setBusy] = useState<string | null>(null);
   const locked = useRef(false);
   const { theme } = useUnistyles();
-  const menuAnchor = useRef<View>(null);
+  const menuAnchor = useRef<ViewInstance>(null);
   const [menu, setMenu] = useState<AttachAnchor | null>(null);
   // Opens for an unfinished note, e.g. after a failed save, and stays open once saved.
   const [notesExpanded, setNotesExpanded] = useState(props.notesOpen ?? false);

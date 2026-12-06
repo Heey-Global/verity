@@ -9,8 +9,32 @@ import { FEATURE_HINT_KEYS } from '../lib/featureHints';
 // suite is watching for.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { settingsChecklist, settingsChecklistHeadline, VerityApiError } from '@verity/mobile';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 
+jest.mock('../components/settings/SettingsChrome', () => {
+  const actual = jest.requireActual<typeof import('../components/settings/SettingsChrome')>(
+    '../components/settings/SettingsChrome',
+  );
+  const { View } = require('react-native');
+  return {
+    ...actual,
+    SettingsGroup: (props: Parameters<typeof actual.SettingsGroup>[0]) => (
+      <View testID="settings-group" title={props.title}>
+        <actual.SettingsGroup {...props} />
+      </View>
+    ),
+    SettingsNavRow: (props: Parameters<typeof actual.SettingsNavRow>[0]) => (
+      <View testID="settings-row" title={props.title}>
+        <actual.SettingsNavRow {...props} />
+      </View>
+    ),
+    SettingsToggleRow: (props: Parameters<typeof actual.SettingsToggleRow>[0]) => (
+      <View testID="settings-row" title={props.label}>
+        <actual.SettingsToggleRow {...props} />
+      </View>
+    ),
+  };
+});
 jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
 jest.mock('react-native/Libraries/Linking/Linking', () =>
   require('./support/settingsHarness').linkingMock(),
@@ -49,11 +73,7 @@ jest.mock('../lib/automaticUpdates', () =>
 );
 
 import SettingsIndexScreen from '../app/settings/index';
-import {
-  SettingsGroup,
-  SettingsNavRow,
-  SettingsToggleRow,
-} from '../components/settings/SettingsChrome';
+
 import {
   VERITY_BASE_URL,
   expectPatchClearsNothing,
@@ -83,10 +103,10 @@ describe('settings index — destinations', () => {
         auditHealth: jest.fn().mockResolvedValue({ status: 'healthy', pendingFailedWrites: 0 }),
       }),
     );
-    const { UNSAFE_getAllByType } = render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     await screen.findByText('Logs');
 
-    const groups = UNSAFE_getAllByType(SettingsGroup);
+    const groups = screen.getAllByTestId('settings-group');
     expect(groups.map((group) => group.props.title)).toEqual([
       'Personal context',
       'Knowledge',
@@ -119,13 +139,11 @@ describe('settings index — destinations', () => {
       ['New design (preview)', 'Show welcome tour again', 'Diagnostics', 'Try demo'],
     ];
     groups.forEach((group, index) => {
-      const rows = group.findAll(
-        (node) => node.type === SettingsNavRow || node.type === SettingsToggleRow,
-      );
-      expect(rows.map((row) => row.props.title ?? row.props.label)).toEqual(expectedRows[index]);
+      const rows = group.queryAll((node) => node.props.testID === 'settings-row');
+      expect(rows.map((row) => row.props.title)).toEqual(expectedRows[index]);
       // Rows inside a fragment render, but the list can miss the dividers between them.
       const dividers = group
-        .findAllByType(View)
+        .queryAll((node) => node.type === 'View')
         .filter((view) => StyleSheet.flatten(view.props.style)?.height === 1);
       expect(dividers).toHaveLength(rows.length - 1);
     });
@@ -137,15 +155,15 @@ describe('settings index — destinations', () => {
     const { setNewDesignEnabled } =
       jest.requireActual<typeof import('../lib/homePreferences')>('../lib/homePreferences');
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    act(() => setNewDesignEnabled(true));
+    await act(() => setNewDesignEnabled(true));
     try {
-      render(<SettingsIndexScreen />);
+      await render(<SettingsIndexScreen />);
       await screen.findByText('Personal context');
       expect(screen.queryByText('Shared knowledge')).toBeNull();
       // The personal context stays here as the second, technical way in.
       expect(screen.getByText('Instructions')).toBeTruthy();
     } finally {
-      act(() => setNewDesignEnabled(false));
+      await act(() => setNewDesignEnabled(false));
     }
   });
 
@@ -155,9 +173,9 @@ describe('settings index — destinations', () => {
         getVeritySettings: jest.fn().mockReturnValue(new Promise(() => undefined)),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     expect(screen.getByLabelText(rowLabel('Tasks'))).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(/^Change server address/));
+    await fireEvent.press(screen.getByLabelText(/^Change server address/));
     expect(mockPush).toHaveBeenCalledWith('/onboarding/server-url?reconfigure=1');
     expect(screen.queryByLabelText(/^Manage devices and web browsers(,|$)/)).toBeNull();
     expect(screen.queryByLabelText(/^Verity Control(,|$)/)).toBeNull();
@@ -171,12 +189,12 @@ describe('settings index — destinations', () => {
         getVeritySettings: jest.fn().mockRejectedValue(new VerityApiError(403, 'Forbidden')),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     await act(async () => undefined);
     expect(screen.queryByLabelText(rowLabel('Assistant'))).toBeNull();
     expect(screen.queryByLabelText(rowLabel('Network protection'))).toBeNull();
     expect(screen.getByLabelText(rowLabel('AI Account'))).toBeOnTheScreen();
-    fireEvent.press(screen.getByLabelText(rowLabel('App updates')));
+    await fireEvent.press(screen.getByLabelText(rowLabel('App updates')));
     expect(mockPush).toHaveBeenCalledWith('/settings/server-update?appOnly=1');
   });
 
@@ -187,7 +205,7 @@ describe('settings index — destinations', () => {
         listPairedDevices: jest.fn().mockResolvedValue([{ id: 'a' }, { id: 'b' }, { id: 'c' }]),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     expect(await screen.findByText('3 connected')).toBeOnTheScreen();
   });
 
@@ -205,14 +223,14 @@ describe('settings index — destinations', () => {
         }),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     expect(await screen.findByLabelText(/^Key rejected(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Active(,|$)/)).toBeNull();
   });
 
-  it('renders a not-connected message when no server URL is configured', () => {
+  it('renders a not-connected message when no server URL is configured', async () => {
     mockCreateVerityClient.mockReturnValue(null);
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     expect(screen.getByText('Not connected')).toBeOnTheScreen();
   });
 
@@ -230,9 +248,9 @@ describe('settings index — destinations', () => {
     ['Manage devices and web browsers', '/devices'],
   ])('routes %s to %s', async (label, href) => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
-    fireEvent.press(await screen.findByLabelText(rowLabel(label)));
+    await fireEvent.press(await screen.findByLabelText(rowLabel(label)));
     expect(mockPush).toHaveBeenCalledWith(href);
   });
 
@@ -240,42 +258,42 @@ describe('settings index — destinations', () => {
   // trail that is losing writes must be visible without opening it.
   it('shows Logs only to administrators and flags lost writes', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    const { unmount } = render(<SettingsIndexScreen />);
+    const { unmount } = await render(<SettingsIndexScreen />);
     await act(async () => undefined);
     expect(screen.queryByLabelText(rowLabel('Logs'))).toBeNull();
-    unmount();
+    await unmount();
 
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', {
         auditHealth: jest.fn().mockResolvedValue({ status: 'degraded', pendingFailedWrites: 2 }),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     const row = await screen.findByLabelText(rowLabel('Logs'));
     expect(screen.getByText('Needs review')).toBeOnTheScreen();
-    fireEvent.press(row);
+    await fireEvent.press(row);
     expect(mockPush).toHaveBeenCalledWith('/settings/audit-logs');
   });
 
   // A successful status response authorizes discovery even before host preparation.
   it('keeps Backup discoverable before preparation and reports its state', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    const { unmount } = render(<SettingsIndexScreen />);
+    const { unmount } = await render(<SettingsIndexScreen />);
     await screen.findByLabelText(/^Updates(,|$)/);
     await act(async () => undefined);
     expect(
       await screen.findByLabelText(/^Backup, Server preparation needed, Needs attention/),
     ).toBeOnTheScreen();
-    unmount();
+    await unmount();
 
     const getBackupStatus = jest
       .fn()
       .mockResolvedValue({ available: true, configured: false, alerts: [] });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { getBackupStatus }));
-    const { unmount: unmountSetup } = render(<SettingsIndexScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Backup, Not set up, Set up/));
+    const { unmount: unmountSetup } = await render(<SettingsIndexScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Backup, Not set up, Set up/));
     expect(mockPush).toHaveBeenCalledWith('/settings/backup');
-    unmountSetup();
+    await unmountSetup();
 
     getBackupStatus.mockResolvedValue({
       available: true,
@@ -288,7 +306,7 @@ describe('settings index — destinations', () => {
       probe: null,
       alerts: ['insufficient-space'],
     });
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     expect(
       await screen.findByLabelText(/^Backup, First backup starts shortly, Needs attention/),
     ).toBeOnTheScreen();
@@ -300,7 +318,7 @@ describe('settings index — destinations', () => {
         getBackupStatus: jest.fn().mockRejectedValue(new Error('Forbidden')),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     await screen.findByLabelText(/^Updates(,|$)/);
     await act(async () => undefined);
     expect(screen.queryByLabelText(rowLabel('Backup'))).toBeNull();
@@ -308,14 +326,14 @@ describe('settings index — destinations', () => {
 
   it('keeps update channel preferences inside server update', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     await screen.findByLabelText(/^Updates(,|$)/);
     expect(screen.queryByLabelText(/^Update channel(,|$)/)).toBeNull();
   });
 
   it('shows the configured server address without tapping in', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     await screen.findByLabelText(/^Change server address(,|$)/);
     expect(screen.getByText(VERITY_BASE_URL)).toBeOnTheScreen();
@@ -326,7 +344,7 @@ describe('settings index — destinations', () => {
   // needing to be scrolled past the fold to find what needs attention.
   it('keeps every editable field off the index', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     await screen.findByLabelText(/^Connectors(,|$)/);
     expect(screen.queryByLabelText(/^Commit name(,|$)/)).toBeNull();
@@ -341,7 +359,7 @@ describe('settings index — destinations', () => {
         settings: makeSettings({ githubAppId: null, githubAppInstallationId: null }),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     await screen.findByLabelText(/^Connectors(,|$)/);
     expect(screen.queryByText('Needs setup')).toBeNull();
@@ -353,7 +371,7 @@ describe('settings index — destinations', () => {
     'omits the redundant secret-store navigation row when %s',
     async (status) => {
       mockCreateVerityClient.mockReturnValue(makeClient(status));
-      render(<SettingsIndexScreen />);
+      await render(<SettingsIndexScreen />);
 
       await screen.findByLabelText(/^Connectors(,|$)/);
       expect(screen.queryByLabelText(/^Secret store(,|$)/)).toBeNull();
@@ -373,7 +391,7 @@ describe('settings index — destinations', () => {
         }),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     expect(await screen.findByText('Server version 1.4.0 available')).toBeOnTheScreen();
   });
@@ -383,7 +401,7 @@ describe('settings index — destinations', () => {
   it('names a new App Store version on the same row', async () => {
     mockAppStoreVersion.mockReturnValue('1.76.0');
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     expect(
       await screen.findByLabelText(/^Updates, App version 1\.76\.0 available, Update$/),
@@ -393,7 +411,7 @@ describe('settings index — destinations', () => {
 
   it('does not badge Updates on a deployment Verity does not manage', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     await screen.findByLabelText(/^Updates, Server and app$/);
     expect(screen.queryByText(/available$/)).toBeNull();
@@ -412,25 +430,27 @@ describe('settings index — setup checklist', () => {
     failed: false,
   });
 
-  function renderWithOutstandingSteps() {
+  async function renderWithOutstandingSteps() {
     mockCreateVerityClient.mockReturnValue(makeClient('sealed', { settings: SETTINGS }));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
   }
 
   it('heads the screen with the count of outstanding steps', async () => {
-    renderWithOutstandingSteps();
+    await renderWithOutstandingSteps();
     expect(await screen.findByText(settingsChecklistHeadline(CHECKLIST))).toBeOnTheScreen();
   });
 
   it('sends every outstanding step to a screen that can fix it', async () => {
-    renderWithOutstandingSteps();
+    await renderWithOutstandingSteps();
     await screen.findByLabelText(/^Connectors(,|$)/);
 
     const items = CHECKLIST.kind === 'ready' ? CHECKLIST.items : [];
     expect(items.length).toBeGreaterThan(0);
     for (const item of items) {
       mockPush.mockClear();
-      fireEvent.press(screen.getByLabelText(`${item.title}. ${item.done ? 'Done' : item.detail}`));
+      await fireEvent.press(
+        screen.getByLabelText(`${item.title}. ${item.done ? 'Done' : item.detail}`),
+      );
       const [href] = mockPush.mock.calls.at(-1) ?? [];
       // A destination deeper than the index itself: the step is fixed on one of
       // the sub-screens, never here.
@@ -439,19 +459,21 @@ describe('settings index — setup checklist', () => {
   });
 
   it('sends the secret-store step to the screen holding the unlock form', async () => {
-    renderWithOutstandingSteps();
+    await renderWithOutstandingSteps();
     const secretStore = (CHECKLIST.kind === 'ready' ? CHECKLIST.items : []).find(
       (item) => item.id === 'secretStore',
     );
     expect(secretStore).toBeDefined();
 
-    fireEvent.press(await screen.findByLabelText(`${secretStore!.title}. ${secretStore!.detail}`));
+    await fireEvent.press(
+      await screen.findByLabelText(`${secretStore!.title}. ${secretStore!.detail}`),
+    );
     expect(mockPush).toHaveBeenCalledWith('/settings/secret-store');
   });
 
   it('drops the checklist entirely once nothing is outstanding', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     await screen.findByLabelText(/^Connectors(,|$)/);
     // "All set" is a headline with nothing to act on; the screen shows the rows
@@ -468,7 +490,7 @@ describe('settings index — setup checklist', () => {
         getVeritySettings: jest.fn().mockRejectedValue(new Error('offline')),
       }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     expect(await screen.findByText('Retry')).toBeOnTheScreen();
     expect(screen.queryByText(settingsChecklistHeadline(CHECKLIST))).toBeNull();
@@ -486,9 +508,9 @@ describe('settings index — app-level controls', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Verity Control(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Verity Control(,|$)/));
 
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(1));
     const patch = updateVeritySettings.mock.calls[0]?.[0] as Record<string, unknown>;
@@ -509,11 +531,11 @@ describe('settings index — app-level controls', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient('unlocked', { settings: initial, updateVeritySettings }),
     );
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     const toggle = await screen.findByLabelText(/^Verity Control(,|$)/);
-    fireEvent.press(toggle);
-    fireEvent.press(toggle);
+    await fireEvent.press(toggle);
+    await fireEvent.press(toggle);
 
     await waitFor(() => expect(updateVeritySettings).toHaveBeenCalledTimes(1));
     expect(toggle).toBeDisabled();
@@ -526,7 +548,7 @@ describe('settings index — legacy deep links', () => {
   it.each(['claude', 'codex'])('stays on Settings for ?agentLogin=%s', async (provider) => {
     setSearchParams({ agentLogin: provider });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
     await screen.findByLabelText(/^Connectors(,|$)/);
     expect(mockReplace).not.toHaveBeenCalled();
   });
@@ -534,7 +556,7 @@ describe('settings index — legacy deep links', () => {
   it('stays put for an agentLogin the app does not know', async () => {
     setSearchParams({ agentLogin: 'gemini' });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     await screen.findByLabelText(/^Connectors(,|$)/);
     expect(mockReplace).not.toHaveBeenCalled();
@@ -544,7 +566,7 @@ describe('settings index — legacy deep links', () => {
   it('stays put for a repeated agentLogin parameter', async () => {
     setSearchParams({ agentLogin: ['codex', 'claude'] });
     mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-    render(<SettingsIndexScreen />);
+    await render(<SettingsIndexScreen />);
 
     await screen.findByLabelText(/^Connectors(,|$)/);
     expect(mockReplace).not.toHaveBeenCalled();
@@ -555,8 +577,8 @@ it('resets device hints and opens explicit welcome replay from Settings', async 
   for (const key of FEATURE_HINT_KEYS) await AsyncStorage.setItem(`verity.hints.v1.${key}`, 'seen');
   await AsyncStorage.setItem('verity.unrelated.preference', 'keep');
   mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-  render(<SettingsIndexScreen />);
-  fireEvent.press(screen.getByText('Show welcome tour again'));
+  await render(<SettingsIndexScreen />);
+  await fireEvent.press(screen.getByText('Show welcome tour again'));
   await waitFor(() =>
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/onboarding/starter',
@@ -572,8 +594,8 @@ it('keeps the Settings screen open when resetting hints fails', async () => {
   jest.spyOn(AsyncStorage, 'multiRemove').mockRejectedValueOnce(new Error('Storage unavailable'));
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   mockCreateVerityClient.mockReturnValue(makeClient('unlocked'));
-  render(<SettingsIndexScreen />);
-  fireEvent.press(screen.getByText('Show welcome tour again'));
+  await render(<SettingsIndexScreen />);
+  await fireEvent.press(screen.getByText('Show welcome tour again'));
   await waitFor(() =>
     expect(alert).toHaveBeenCalledWith('Could not reset hints', 'Storage unavailable'),
   );

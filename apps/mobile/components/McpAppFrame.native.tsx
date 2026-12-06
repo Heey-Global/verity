@@ -31,7 +31,7 @@ export function McpAppFrame({
   client: VerityClient;
   failed: () => void;
 }) {
-  const webview = useRef<WebView>(null);
+  const webview = useRef<WebView<unknown>>(null);
   const transport = useRef<NativeMcpTransport | null>(null);
   const bridgeRef = useRef<AppBridge | null>(null);
   const revoke = useRef<() => void>(() => undefined);
@@ -150,7 +150,7 @@ export function McpAppFrame({
         </View>
       ) : null}
       {html ? (
-        <WebView
+        <WebView<unknown>
           ref={webview}
           testID="mcp-app-webview"
           source={{ html, baseUrl: 'about:blank' }}

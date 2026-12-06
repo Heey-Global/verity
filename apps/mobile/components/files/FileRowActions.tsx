@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Modal, Platform, View } from 'react-native';
+import { type ViewInstance, AccessibilityInfo, Modal, Platform, View } from 'react-native';
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -40,7 +40,7 @@ export function FileRowActions({
   deleteLabel?: string;
 }) {
   const { theme } = useUnistyles();
-  const target = useRef<View>(null);
+  const target = useRef<ViewInstance>(null);
   const swipeable = useRef<SwipeableMethods>(null);
   const [menu, setMenu] = useState(false);
   const [screenReader, setScreenReader] = useState(false);

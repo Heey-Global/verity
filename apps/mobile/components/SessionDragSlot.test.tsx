@@ -24,13 +24,13 @@ const props = {
 };
 beforeEach(() => jest.clearAllMocks());
 
-it('skips equal inputs while allowing descendant context updates', () => {
-  const view = render(
+it('skips equal inputs while allowing descendant context updates', async () => {
+  const view = await render(
     <Context.Provider value="initial">
       <SessionDragSlot {...props} />
     </Context.Provider>,
   );
-  view.rerender(
+  await view.rerender(
     <Context.Provider value="updated">
       <SessionDragSlot {...props} />
     </Context.Provider>,
@@ -40,29 +40,31 @@ it('skips equal inputs while allowing descendant context updates', () => {
   expect(view.getByText(`updated:${Dimensions.get('window').width}`)).toBeTruthy();
 });
 
-it('forwards changed children, eligibility, order and overlay controller', () => {
-  const view = render(<SessionDragSlot {...props} />);
+it('forwards changed children, eligibility, order and overlay controller', async () => {
+  const view = await render(<SessionDragSlot {...props} />);
   const nextChildren = jest.fn(() => <Text>Replacement</Text>);
-  view.rerender(<SessionDragSlot {...props} children={nextChildren} />);
+  await view.rerender(<SessionDragSlot {...props} children={nextChildren} />);
   expect(view.getByText('Replacement')).toBeTruthy();
   const order = ['session:b', 'session:a'];
   const reorder = { ...props.reorder, draggingSessionId: 'session:a' };
-  view.rerender(<SessionDragSlot {...props} enabled={false} order={order} reorder={reorder} />);
+  await view.rerender(
+    <SessionDragSlot {...props} enabled={false} order={order} reorder={reorder} />,
+  );
   expect(drag).toHaveBeenLastCalledWith(
     expect.objectContaining({ enabled: false, renderedOrder: order, reorder }),
   );
-  view.unmount();
+  await view.unmount();
 });
 
-it('allows window size subscriptions to update descendants through the memo boundary', () => {
+it('allows window size subscriptions to update descendants through the memo boundary', async () => {
   const original = { window: Dimensions.get('window'), screen: Dimensions.get('screen') };
-  const view = render(<SessionDragSlot {...props} />);
+  const view = await render(<SessionDragSlot {...props} />);
   try {
-    act(() => Dimensions.set({ ...original, window: { ...original.window, width: 1024 } }));
+    await act(() => Dimensions.set({ ...original, window: { ...original.window, width: 1024 } }));
     expect(view.getByText('initial:1024')).toBeTruthy();
     expect(children).toHaveBeenCalledTimes(1);
   } finally {
-    view.unmount();
-    act(() => Dimensions.set(original));
+    await view.unmount();
+    await act(() => Dimensions.set(original));
   }
 });

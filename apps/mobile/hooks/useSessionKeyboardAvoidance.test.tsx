@@ -2,7 +2,6 @@ import { act, renderHook } from '@testing-library/react-native';
 import {
   AppState,
   type AppStateStatus,
-  InteractionManager,
   DeviceEventEmitter,
   Keyboard,
   Platform,
@@ -31,7 +30,11 @@ let mockFocused = true;
 // The public RN declaration omits the null returned by TextInputState at runtime.
 const noFocusedInput = null as unknown as ReturnType<typeof TextInput.State.currentlyFocusedInput>;
 
+const mockAddTransitionListener = jest.fn();
+const mockNavigation = { addListener: mockAddTransitionListener };
+
 jest.mock('expo-router', () => ({
+  useNavigation: () => mockNavigation,
   useFocusEffect: (callback: () => (() => void) | void) => {
     const React = require('react');
     React.useEffect(() => (mockFocused ? callback() : undefined), [callback, mockFocused]);
@@ -45,7 +48,9 @@ describe('session keyboard avoidance', () => {
   let controllerEvents: Record<string, () => void>;
   let resume: (state: AppStateStatus) => void;
   let finishTransition: () => void;
-  let removals: Array<jest.Mock | jest.SpyInstance>;
+  let advanceFrame: () => void;
+  let removeTransitionListener: jest.Mock;
+  let removals: Array<jest.Mock | jest.SpiedFunction<() => void>>;
   let cancelTransition: jest.Mock;
 
   beforeEach(() => {
@@ -64,7 +69,7 @@ describe('session keyboard avoidance', () => {
         controllerVisible = name !== 'keyboardDidHide';
         handler({
           height: 0,
-          duration: 250,
+          duration: 0,
           timestamp: 0,
           target: 0,
           type: 'default',
@@ -77,6 +82,12 @@ describe('session keyboard avoidance', () => {
     });
     removals = [];
     cancelTransition = jest.fn();
+    removeTransitionListener = jest.fn();
+    mockAddTransitionListener.mockImplementation((event: string, handler: () => void) => {
+      expect(event).toBe('transitionEnd');
+      finishTransition = handler;
+      return removeTransitionListener;
+    });
     jest.spyOn(KeyboardController, 'isVisible').mockImplementation(() => controllerVisible);
     jest.spyOn(Keyboard, 'isVisible').mockImplementation(() => visible);
     jest
@@ -86,7 +97,7 @@ describe('session keyboard avoidance', () => {
     jest.spyOn(Keyboard, 'addListener').mockImplementation((name, handler) => {
       events[name] = () =>
         handler({
-          duration: 250,
+          duration: 0,
           easing: 'keyboard',
           endCoordinates: { height: 0, width: 0, screenX: 0, screenY: 0 },
         });
@@ -101,48 +112,45 @@ describe('session keyboard avoidance', () => {
       removals.push(remove);
       return { remove };
     });
-    jest.spyOn(InteractionManager, 'runAfterInteractions').mockImplementation((callback) => {
-      finishTransition = callback as () => void;
-      return {
-        cancel: cancelTransition,
-        then: jest.fn(),
-        done: jest.fn(),
-      };
+    jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+      advanceFrame = () => callback(0);
+      return 123;
     });
+    jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(cancelTransition);
   });
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('does not inherit keyboard space when entering with no visible keyboard', () => {
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+  it('does not inherit keyboard space when entering with no visible keyboard', async () => {
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     expect(result.current.enabled).toBe(false);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
   });
 
-  it('avoids a keyboard already visible before the session mounted', () => {
+  it('avoids a keyboard already visible before the session mounted', async () => {
     visible = true;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     expect(result.current.enabled).toBe(true);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
   });
 
-  it('applies keyboard padding when opening after a hidden keyboard', () => {
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+  it('applies keyboard padding when opening after a hidden keyboard', async () => {
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
-    act(() => events.keyboardDidShow());
+    await act(() => events.keyboardDidShow());
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
   });
 
   it.each(['native', 'controller'] as const)(
     'clears interrupted opening space when %s reports a late show without input focus',
-    (source) => {
-      const { result } = renderHook(useSessionKeyboardAvoidance);
+    async (source) => {
+      const { result } = await renderHook(useSessionKeyboardAvoidance);
       // Opening can be interrupted by navigation before UIKit finishes showing.
-      act(() => controllerEvents.keyboardWillShow());
+      await act(() => controllerEvents.keyboardWillShow());
       expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
-      act(() => finishTransition());
+      await act(() => finishTransition());
       jest.mocked(TextInput.State.currentlyFocusedInput).mockReturnValue(noFocusedInput);
-      act(() => {
+      await act(() => {
         if (source === 'native') events.keyboardDidShow();
         else controllerEvents.keyboardDidShow();
       });
@@ -154,7 +162,7 @@ describe('session keyboard avoidance', () => {
         .mockReturnValue(
           {} as NonNullable<ReturnType<typeof TextInput.State.currentlyFocusedInput>>,
         );
-      act(() => controllerEvents.keyboardDidShow());
+      await act(() => controllerEvents.keyboardDidShow());
       expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
     },
   );
@@ -168,11 +176,11 @@ describe('session keyboard avoidance', () => {
       width: 400,
       height: windowHeight - 100,
     });
-    const { result, rerender } = renderHook(useSessionKeyboardAvoidance);
+    const { result, rerender } = await renderHook(useSessionKeyboardAvoidance);
     await act(async () => {
       await result.current.onLayout();
     });
-    rerender({});
+    await rerender({});
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
   });
 
@@ -185,172 +193,183 @@ describe('session keyboard avoidance', () => {
       width: 400,
       height: windowHeight - 200,
     });
-    const { result, rerender } = renderHook(useSessionKeyboardAvoidance);
+    const { result, rerender } = await renderHook(useSessionKeyboardAvoidance);
     await act(async () => {
       await result.current.onLayout();
     });
     expect(KeyboardControllerNative.viewPositionInWindow).toHaveBeenCalledWith(1);
-    rerender({});
+    await rerender({});
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 200 });
   });
 
-  it('follows the animated height throughout opening and closing', () => {
+  it('follows the animated height throughout opening and closing', async () => {
     visible = true;
     // Read the configured shared value without calling a hook outside React.
-    const { result, rerender } = renderHook(useSessionKeyboardAvoidance);
+    const { result, rerender } = await renderHook(useSessionKeyboardAvoidance);
     const keyboard = jest.mocked(useReanimatedKeyboardAnimation).mock.results.at(-1)?.value;
     keyboard.height.value = -150;
-    rerender({});
+    await rerender({});
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 150 });
     keyboard.height.value = 0;
-    rerender({});
+    await rerender({});
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
   });
 
-  it('clears live padding when hiding even if the controller retains its height', () => {
+  it('clears live padding when hiding even if the controller retains its height', async () => {
     visible = true;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
-    act(() => events.keyboardDidHide());
+    await act(() => events.keyboardDidHide());
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
   });
 
-  it('clears keyboard space when only the controller reports dismissal after sending', () => {
+  it('clears keyboard space when only the controller reports dismissal after sending', async () => {
     visible = true;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
     // Remounting the cleared composer can lose RN's did-hide notification while
     // the controller still reports the completed dismissal.
     jest.mocked(TextInput.State.currentlyFocusedInput).mockReturnValue(noFocusedInput);
-    act(() => controllerEvents.keyboardDidHide?.());
+    await act(() => controllerEvents.keyboardDidHide?.());
     expect(result.current.enabled).toBe(false);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
     // Tapping the remounted composer restores focus before its next opening.
     jest
       .mocked(TextInput.State.currentlyFocusedInput)
       .mockReturnValue({} as NonNullable<ReturnType<typeof TextInput.State.currentlyFocusedInput>>);
-    act(() => events[Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow']());
+    await act(() => events[Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow']());
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
   });
 
-  it('keeps the composer above a controller-only opening through reconciliation and resume', () => {
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+  it('keeps the composer above a controller-only opening through reconciliation and resume', async () => {
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     // RN's cached visibility can remain false despite a visible native keyboard.
-    act(() => controllerEvents.keyboardWillShow?.());
+    await act(() => controllerEvents.keyboardWillShow?.());
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
-    act(() => controllerEvents.keyboardDidShow?.());
-    act(() => finishTransition());
+    await act(() => controllerEvents.keyboardDidShow?.());
+    await act(() => finishTransition());
     expect(result.current.enabled).toBe(true);
-    act(() => resume('active'));
+    await act(() => resume('active'));
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
-    act(() => controllerEvents.keyboardDidHide?.());
+    await act(() => controllerEvents.keyboardDidHide?.());
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
   });
 
-  it('does not restore dismissed keyboard space from a stale RN visibility cache', () => {
+  it('does not restore dismissed keyboard space from a stale RN visibility cache', async () => {
     visible = true;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
-    act(() => controllerEvents.keyboardDidHide());
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
+    await act(() => controllerEvents.keyboardDidHide());
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
     // Android can retain input focus after dismissal, so focus alone cannot
     // reject RN's stale visibility during a later reconciliation.
-    act(() => finishTransition());
-    act(() => resume('active'));
+    await act(() => finishTransition());
+    await act(() => resume('active'));
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
   });
 
-  it('avoids an already visible controller keyboard when RN missed its opening', () => {
+  it('avoids an already visible controller keyboard when RN missed its opening', async () => {
     controllerVisible = true;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 300 });
   });
 
-  it('rejects controller visibility when its focused input has detached', () => {
+  it('rejects controller visibility when its focused input has detached', async () => {
     controllerVisible = true;
     jest.mocked(TextInput.State.currentlyFocusedInput).mockReturnValue(noFocusedInput);
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
   });
 
-  it('does not disable an opening iOS keyboard before cached visibility catches up', () => {
+  it('does not disable an opening iOS keyboard before cached visibility catches up', async () => {
     if (Platform.OS !== 'ios') return;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
-    act(() => events.keyboardWillShow());
-    act(() => finishTransition());
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
+    await act(() => events.keyboardWillShow());
+    await act(() => finishTransition());
     expect(result.current.enabled).toBe(true);
-    act(() => events.keyboardDidHide());
-    act(() => finishTransition());
+    await act(() => events.keyboardDidHide());
+    await act(() => finishTransition());
     expect(result.current.enabled).toBe(false);
   });
 
-  it('rejects a cached visible keyboard after its field lost focus', () => {
+  it('rejects a cached visible keyboard after its field lost focus', async () => {
     visible = true;
     jest.mocked(TextInput.State.currentlyFocusedInput).mockReturnValue(noFocusedInput);
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     expect(result.current.enabled).toBe(false);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
   });
 
-  it('clears cached visibility after navigation detaches the focused field', () => {
+  it('clears cached visibility after navigation detaches the focused field', async () => {
     visible = true;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     jest.mocked(TextInput.State.currentlyFocusedInput).mockReturnValue(noFocusedInput);
-    act(() => finishTransition());
+    await act(() => finishTransition());
     expect(result.current.enabled).toBe(false);
   });
 
-  it('follows opening and keeps avoidance until closing finishes', () => {
-    const { result } = renderHook(useSessionKeyboardAvoidance);
-    act(() => events[Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow']());
+  it('follows opening and keeps avoidance until closing finishes', async () => {
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
+    await act(() => events[Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow']());
     expect(result.current.enabled).toBe(true);
     // A will-hide event must not snap the composer down mid-animation.
-    act(() => events.keyboardWillHide?.());
+    await act(() => events.keyboardWillHide?.());
     expect(result.current.enabled).toBe(true);
-    act(() => events.keyboardDidHide());
+    await act(() => events.keyboardDidHide());
     expect(result.current.enabled).toBe(false);
   });
 
-  it('reconciles a dismissal during navigation without a hide event', () => {
+  it('reconciles a dismissal during navigation without a hide event', async () => {
     visible = true;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
+    await act(() => advanceFrame());
+    expect(result.current.enabled).toBe(true);
     visible = false;
-    act(() => finishTransition());
+    await act(() => finishTransition());
     expect(result.current.enabled).toBe(false);
   });
 
-  it('catches an opening that began before the session subscribed', () => {
-    const { result } = renderHook(useSessionKeyboardAvoidance);
-    act(() => events.keyboardDidShow());
+  it('reconciles an already-detached field on the frame without a stack event', async () => {
+    visible = true;
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
+    jest.mocked(TextInput.State.currentlyFocusedInput).mockReturnValue(noFocusedInput);
+    await act(() => advanceFrame());
+    expect(result.current.enabled).toBe(false);
+  });
+
+  it('catches an opening that began before the session subscribed', async () => {
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
+    await act(() => events.keyboardDidShow());
     expect(result.current.enabled).toBe(true);
   });
 
-  it('reconciles visibility when returning to a retained session', () => {
+  it('reconciles visibility when returning to a retained session', async () => {
     visible = true;
-    const { result, rerender } = renderHook(useSessionKeyboardAvoidance);
+    const { result, rerender } = await renderHook(useSessionKeyboardAvoidance);
     mockFocused = false;
-    rerender({});
+    await rerender({});
     expect(result.current.enabled).toBe(false);
     expect(result.current.frameStyle).toMatchObject({ paddingBottom: 0 });
     visible = false;
     mockFocused = true;
-    rerender({});
+    await rerender({});
     expect(result.current.enabled).toBe(false);
   });
 
-  it('recovers after returning from the background without a hide event', () => {
+  it('recovers after returning from the background without a hide event', async () => {
     visible = true;
-    const { result } = renderHook(useSessionKeyboardAvoidance);
+    const { result } = await renderHook(useSessionKeyboardAvoidance);
     visible = false;
-    act(() => resume('background'));
+    await act(() => resume('background'));
     expect(result.current.enabled).toBe(true);
-    act(() => resume('active'));
+    await act(() => resume('active'));
     expect(result.current.enabled).toBe(false);
   });
 
-  it('removes listeners and cancels pending reconciliation on leaving', () => {
-    const { unmount } = renderHook(useSessionKeyboardAvoidance);
-    unmount();
+  it('removes listeners and cancels pending reconciliation on leaving', async () => {
+    const { unmount } = await renderHook(useSessionKeyboardAvoidance);
+    await unmount();
     expect(cancelTransition).toHaveBeenCalledTimes(1);
+    expect(removeTransitionListener).toHaveBeenCalledTimes(1);
     expect(removals).toHaveLength(Platform.OS === 'ios' ? 7 : 6);
     for (const remove of removals) expect(remove).toHaveBeenCalledTimes(1);
   });

@@ -22,37 +22,37 @@ const base: ComposerProps = {
 const disabledOf = (element: { props: { accessibilityState?: { disabled?: boolean } } }) =>
   element.props.accessibilityState?.disabled;
 
-it('opens the add menu from the plus only where the caller offers one', () => {
+it('opens the add menu from the plus only where the caller offers one', async () => {
   const onAttach = jest.fn();
-  const screen = render(<Composer {...base} onAttach={onAttach} />);
-  fireEvent.press(screen.getByRole('button', { name: 'Add content or connect a service' }));
+  const screen = await render(<Composer {...base} onAttach={onAttach} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Add content or connect a service' }));
   expect(onAttach).toHaveBeenCalledWith({ x: 1, y: 2, width: 3, height: 4 });
 
-  screen.rerender(<Composer {...base} />);
+  await screen.rerender(<Composer {...base} />);
   expect(disabledOf(screen.getByRole('button', { name: 'Add content or connect a service' }))).toBe(
     true,
   );
 });
 
-it('turns the empty send slot into Stop while a session turn runs', () => {
+it('turns the empty send slot into Stop while a session turn runs', async () => {
   const onStop = jest.fn();
-  const screen = render(<Composer {...base} running onStop={onStop} />);
-  fireEvent.press(screen.getByRole('button', { name: 'Agent is working — tap to stop' }));
+  const screen = await render(<Composer {...base} running onStop={onStop} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Agent is working — tap to stop' }));
   expect(onStop).toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Send message' })).toBeNull();
 
   // With something to send, sending wins over stopping.
-  screen.rerender(<Composer {...base} running onStop={onStop} value="more" canSend />);
+  await screen.rerender(<Composer {...base} running onStop={onStop} value="more" canSend />);
   expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy();
 
   // Without a Stop handler (Verity's panel) a running state never hides Send.
-  screen.rerender(<Composer {...base} running />);
+  await screen.rerender(<Composer {...base} running />);
   expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy();
 });
 
-it('previews attachments with a remove control and the leading slot beside the plus', () => {
+it('previews attachments with a remove control and the leading slot beside the plus', async () => {
   const onRemove = jest.fn();
-  const screen = render(
+  const screen = await render(
     <Composer
       {...base}
       attachments={[
@@ -63,16 +63,16 @@ it('previews attachments with a remove control and the leading slot beside the p
     />,
   );
   expect(screen.getByLabelText('File notes.pdf')).toBeTruthy();
-  fireEvent.press(screen.getByRole('button', { name: 'Remove attachment 1' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Remove attachment 1' }));
   expect(onRemove).toHaveBeenCalledWith(0);
   expect(screen.getByText('Opus')).toBeTruthy();
 });
 
-it('offers continuous dictation only when the caller handles a long press', () => {
-  const screen = render(<Composer {...base} onMicLongPress={jest.fn()} />);
+it('offers continuous dictation only when the caller handles a long press', async () => {
+  const screen = await render(<Composer {...base} onMicLongPress={jest.fn()} />);
   expect(
     screen.getByRole('button', { name: 'Start voice dictation; hold for continuous dictation' }),
   ).toBeTruthy();
-  screen.rerender(<Composer {...base} />);
+  await screen.rerender(<Composer {...base} />);
   expect(screen.getByRole('button', { name: 'Start voice dictation' })).toBeTruthy();
 });

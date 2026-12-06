@@ -17,14 +17,14 @@ it('keeps the listening wave still for Reduce Motion and reacts to preference ch
     stop = jest.fn();
   const loop = jest.spyOn(Animated, 'loop').mockReturnValue({ start, stop, reset: jest.fn() });
   try {
-    const view = render(<MeetingWave active />);
+    const view = await render(<MeetingWave active />);
     await waitFor(() => expect(setting).toHaveBeenCalled());
     expect(start).not.toHaveBeenCalled();
-    act(() => changed(false));
+    await act(() => changed(false));
     await waitFor(() => expect(start).toHaveBeenCalled());
-    act(() => changed(true));
+    await act(() => changed(true));
     expect(stop).toHaveBeenCalled();
-    view.unmount();
+    await view.unmount();
   } finally {
     setting.mockRestore();
     listener.mockRestore();

@@ -11,6 +11,13 @@ try {
   if (process.env.VERITY_REQUIRE_MOBILE_NATIVE === '1') throw error;
 }
 
+it('excludes the vulnerable URI decoder from the locked dependency graph', () => {
+  const lock = require('../package-lock.json') as { packages: Record<string, unknown> };
+  expect(
+    Object.keys(lock.packages).filter((path) => path.endsWith('/decode-uri-component')),
+  ).toEqual([]);
+});
+
 describe.skipIf(!xcodeManifest)('mobile dependency security compatibility', () => {
   it('resolves the patched legacy parser selected for the Xcode plist consumer', () => {
     const xcodeRequire = createRequire(xcodeManifest!);

@@ -111,7 +111,7 @@ describe('Review again on a decided secret card', () => {
   // id the server did not list would promise a reopen the server refuses.
   it('is offered only for requests the server reports as reopenable', async () => {
     const client = clientMock({ reopenable: [history('a1', 'denied'), history('a2', 'expired')] });
-    render(
+    await render(
       <Screen client={client}>
         <TranscriptSecretApproval request={decided('a1', 'denied')} />
         <TranscriptSecretApproval request={decided('a2', 'once')} />
@@ -129,7 +129,7 @@ describe('Review again on a decided secret card', () => {
 
   it('asks for a fresh decision without approving or running anything', async () => {
     const client = clientMock({ reopenable: [history('a1', 'denied')] });
-    render(
+    await render(
       <Screen client={client}>
         <TranscriptSecretApproval request={decided('a1', 'denied')} />
       </Screen>,
@@ -137,7 +137,7 @@ describe('Review again on a decided secret card', () => {
     expect(client.secretApprovals.reopen).not.toHaveBeenCalled();
     const reviewAgain = await screen.findByRole('button', { name: 'Review again' });
     client.secretApprovals.list.mockResolvedValue([]);
-    fireEvent.press(reviewAgain);
+    await fireEvent.press(reviewAgain);
     await waitFor(() => expect(client.secretApprovals.reopen).toHaveBeenCalledWith('s1', 'a1'));
     expect(client.decidePermission).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Review again' })).toBeNull());
@@ -148,12 +148,12 @@ describe('Review again on a decided secret card', () => {
       jest.requireActual<typeof import('@verity/mobile')>('@verity/mobile');
     const client = clientMock({ reopenable: [history('a1', 'denied')] });
     client.secretApprovals.reopen.mockRejectedValue(new VerityApiError(403, 'forbidden'));
-    render(
+    await render(
       <Screen client={client}>
         <TranscriptSecretApproval request={decided('a1', 'denied')} />
       </Screen>,
     );
-    fireEvent.press(await screen.findByRole('button', { name: 'Review again' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Review again' }));
     expect(
       await screen.findByText('You do not have permission to reopen this request.'),
     ).toBeTruthy();
@@ -162,7 +162,7 @@ describe('Review again on a decided secret card', () => {
   it('offers nothing when the server has no history endpoint', async () => {
     const client = clientMock();
     client.secretApprovals.list.mockRejectedValue(new Error('404'));
-    render(
+    await render(
       <Screen client={client}>
         <TranscriptSecretApproval request={decided('a1', 'denied')} />
       </Screen>,
@@ -181,13 +181,13 @@ describe('reopenable secret approvals', () => {
         finish = resolve;
       }),
     );
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ sessionId }: { sessionId: string }) =>
         useReopenableSecretApprovals(client as unknown as VerityClient, sessionId, true),
       { initialProps: { sessionId: 's1' } },
     );
     await waitFor(() => expect(client.secretApprovals.list).toHaveBeenCalledWith('s1'));
-    rerender({ sessionId: 's2' });
+    await rerender({ sessionId: 's2' });
     await act(async () => finish([history('a1', 'denied')]));
     expect(result.current.statuses.size).toBe(0);
   });
@@ -203,7 +203,7 @@ describe('reopenable secret approvals', () => {
     };
     const client = clientMock();
     const props = { client: client as unknown as VerityClient };
-    const { rerender } = renderHook(
+    const { rerender } = await renderHook(
       ({ client: current }: { client: VerityClient }) =>
         useReopenableSecretApprovals(current, 's1', true),
       { initialProps: props },
@@ -213,12 +213,12 @@ describe('reopenable secret approvals', () => {
     expect(whileFocused).toBeGreaterThanOrEqual(3);
 
     mockFocused = false;
-    rerender(props);
+    await rerender(props);
     await elapse(120_000);
     expect(client.secretApprovals.list).toHaveBeenCalledTimes(whileFocused);
 
     mockFocused = true;
-    rerender(props);
+    await rerender(props);
     await act(async () => jest.advanceTimersByTime(0));
     expect(client.secretApprovals.list).toHaveBeenCalledTimes(whileFocused + 1);
   });
@@ -232,14 +232,14 @@ describe('reopenable secret approvals', () => {
         finish = resolve;
       }),
     );
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ refreshKey }: { refreshKey: string }) =>
         useReopenableSecretApprovals(client as unknown as VerityClient, 's1', true, refreshKey),
       { initialProps: { refreshKey: 'first' } },
     );
     await act(async () => jest.advanceTimersByTime(0));
-    rerender({ refreshKey: 'second' });
-    rerender({ refreshKey: 'third' });
+    await rerender({ refreshKey: 'second' });
+    await rerender({ refreshKey: 'third' });
     await act(async () => finish([history('a1', 'denied')]));
     expect(result.current.statuses.size).toBe(0);
     await act(async () => jest.advanceTimersByTime(999));
@@ -257,15 +257,15 @@ describe('reopenable secret approvals', () => {
         finish = resolve;
       }),
     );
-    const { rerender } = renderHook(
+    const { rerender } = await renderHook(
       ({ sessionId }: { sessionId: string }) =>
         useReopenableSecretApprovals(client as unknown as VerityClient, sessionId, true),
       { initialProps: { sessionId: 's1' } },
     );
     await act(async () => jest.advanceTimersByTime(0));
-    rerender({ sessionId: 's2' });
+    await rerender({ sessionId: 's2' });
     await act(async () => jest.advanceTimersByTime(0));
-    rerender({ sessionId: 's1' });
+    await rerender({ sessionId: 's1' });
     await act(async () => jest.advanceTimersByTime(1_000));
     expect(client.secretApprovals.list.mock.calls).toEqual([['s1'], ['s2']]);
     await act(async () => finish([]));
@@ -275,25 +275,27 @@ describe('reopenable secret approvals', () => {
 
   it('does not ask outside a project session', async () => {
     const client = clientMock();
-    renderHook(() => useReopenableSecretApprovals(client as unknown as VerityClient, 's1', false));
+    await renderHook(() =>
+      useReopenableSecretApprovals(client as unknown as VerityClient, 's1', false),
+    );
     await act(async () => undefined);
     expect(client.secretApprovals.list).not.toHaveBeenCalled();
   });
 });
 
 describe('hiding a waiting request', () => {
-  it('moves a secret request to the chat without deciding it', () => {
+  it('moves a secret request to the chat without deciding it', async () => {
     const allow = jest.fn();
     const deny = jest.fn();
     const dismiss = jest.fn();
-    render(
+    await render(
       <SecretApprovalCard
         request={{ tool: 'verity_http_request', input: httpInput }}
         actions={{ allow, deny, deciding: false, disabled: false }}
         onDismiss={dismiss}
       />,
     );
-    fireEvent.press(
+    await fireEvent.press(
       screen.getByRole('button', { name: 'Hide request. It stays open in the chat.' }),
     );
     expect(dismiss).toHaveBeenCalledTimes(1);
@@ -303,8 +305,8 @@ describe('hiding a waiting request', () => {
 
   it('moves waiting project requests to the end of the chat with the same decisions', async () => {
     const client = clientMock({ inquiries: [{ ...inquiry, status: 'pending', answer: null }] });
-    render(<Screen client={client} />);
-    fireEvent.press(
+    await render(<Screen client={client} />);
+    await fireEvent.press(
       await screen.findByRole('button', {
         name: 'Hide project requests. They stay open in the chat.',
       }),
@@ -312,7 +314,7 @@ describe('hiding a waiting request', () => {
     expect(screen.queryByRole('button', { name: 'Project requests' })).toBeNull();
     expect(client.decideProjectInquiry).not.toHaveBeenCalled();
     // Still open: the card in the chat decides exactly as the pinned one did.
-    fireEvent.press(screen.getByText('Allow once'));
+    await fireEvent.press(screen.getByText('Allow once'));
     await waitFor(() =>
       expect(client.decideProjectInquiry).toHaveBeenCalledWith('verity', 'inq-1', 'approve'),
     );
@@ -324,7 +326,7 @@ describe('a project answer in the transcript', () => {
 
   it('reads as a card with the server’s answer', async () => {
     const client = clientMock({ inquiries: [inquiry] });
-    render(
+    await render(
       <Screen client={client}>
         <InquiryAnswerTurn
           text={formatProjectInquiryAnswerTurn({
@@ -349,7 +351,7 @@ describe('a project answer in the transcript', () => {
   // different text would hide what was actually sent to it.
   it('stays the plain message when the answer differs from the server’s', async () => {
     const client = clientMock({ inquiries: [inquiry] });
-    render(
+    await render(
       <Screen client={client}>
         <InquiryAnswerTurn
           text={formatProjectInquiryAnswerTurn({
@@ -370,7 +372,7 @@ describe('a project answer in the transcript', () => {
 
   it('stays the plain message when the server does not confirm the request', async () => {
     const client = clientMock({ inquiries: [{ ...inquiry, sourceSessionId: 'other' }] });
-    render(
+    await render(
       <Screen client={client}>
         <InquiryAnswerTurn
           text={formatProjectInquiryAnswerTurn({
@@ -391,27 +393,27 @@ describe('a project answer in the transcript', () => {
 });
 
 describe('the decision notice', () => {
-  it('hides on its X and when a different request starts waiting', () => {
-    const { result, rerender } = renderHook(
+  it('hides on its X and when a different request starts waiting', async () => {
+    const { result, rerender } = await renderHook(
       ({ message, pending }: { message?: string; pending?: string }) =>
         useDecisionNotice(message, pending),
       { initialProps: { message: 'Not run: saved failed.', pending: undefined } },
     );
     expect(result.current[0]).toBe('Not run: saved failed.');
-    act(() => result.current[1]());
+    await act(() => result.current[1]());
     expect(result.current[0]).toBeUndefined();
 
     // Each decision clears the message first; the same words again are a new failure.
-    rerender({ message: undefined, pending: 'p1' });
-    rerender({ message: 'Not run: saved failed.', pending: 'p1' });
+    await rerender({ message: undefined, pending: 'p1' });
+    await rerender({ message: 'Not run: saved failed.', pending: 'p1' });
     expect(result.current[0]).toBe('Not run: saved failed.');
 
-    rerender({ message: 'Decision failed: boom', pending: 'p1' });
+    await rerender({ message: 'Decision failed: boom', pending: 'p1' });
     expect(result.current[0]).toBe('Decision failed: boom');
-    rerender({ message: 'Decision failed: boom', pending: 'p2' });
+    await rerender({ message: 'Decision failed: boom', pending: 'p2' });
     expect(result.current[0]).toBeUndefined();
     // Settled on another device: nothing waits, but the old message stays gone.
-    rerender({ message: 'Decision failed: boom', pending: undefined });
+    await rerender({ message: 'Decision failed: boom', pending: undefined });
     expect(result.current[0]).toBeUndefined();
   });
 });

@@ -21,7 +21,7 @@ const mockRouter = router as unknown as { replace: jest.Mock };
 // settings. It decides once the stored choice is read, so the redirect is awaited;
 // the preview's own route behaviour is covered in `project-page.test.tsx`.
 it('opens project settings from the project entry route without the preview', async () => {
-  render(<ProjectEntry />);
+  await render(<ProjectEntry />);
   await waitFor(() =>
     expect(mockRouter.replace).toHaveBeenCalledWith({
       pathname: '/project/[id]/settings',

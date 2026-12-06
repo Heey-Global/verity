@@ -4,16 +4,7 @@ import { ProjectRepositories } from '../components/project/ProjectRepositories';
 
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 
-jest.mock('../lib/useScanResource', () => ({
-  useScanResource: (load: () => Promise<unknown>) => {
-    const React = jest.requireActual<typeof import('react')>('react');
-    const [data, setData] = React.useState<unknown>();
-    React.useEffect(() => {
-      void load().then(setData);
-    }, [load]);
-    return { data, error: undefined, setError: jest.fn(), reload: jest.fn() };
-  },
-}));
+jest.mock('../lib/useScanResource', () => require('./support/scanResourceMock').scanResourceMock());
 
 const connected = (name: string, repo: string, isDefault: boolean) => ({
   id: name,
@@ -36,7 +27,7 @@ const available = ['api', 'campaign', 'shop', 'shipping'].map((repo) => ({
   repo,
 }));
 
-function setup(
+async function setup(
   repositories = [connected('campaign', 'campaign', true), connected('api', 'api', false)],
   catalog = available,
   offered: unknown = null,
@@ -52,12 +43,12 @@ function setup(
     addProjectRepository,
     removeProjectRepository: jest.fn(),
   } as unknown as VerityClient;
-  const view = render(<ProjectRepositories client={client} projectId="campaign" />);
+  const view = await render(<ProjectRepositories client={client} projectId="campaign" />);
   return { view, addProjectRepository, client };
 }
 
 it('lists connected repositories compactly and removes only additional ones', async () => {
-  const { view } = setup();
+  const { view } = await setup();
   await waitFor(() => expect(view.getByText('northwind/api')).toBeTruthy());
 
   expect(view.getByText('Default')).toBeTruthy();
@@ -70,14 +61,14 @@ it('lists connected repositories compactly and removes only additional ones', as
 it('bounds generated names and avoids collisions after truncation', async () => {
   const repo = 'r'.repeat(100);
   const base = `northwind-${repo}`.slice(0, 100);
-  const { view, addProjectRepository } = setup(
+  const { view, addProjectRepository } = await setup(
     [connected(repo, 'existing', true), connected(base, 'another', false)],
     [{ id: `repository:northwind/${repo}`, owner: 'northwind', repo }],
   );
   await waitFor(() => expect(view.getByText('Add repository')).toBeEnabled());
-  fireEvent.press(view.getByText('Add repository'));
+  await fireEvent.press(view.getByText('Add repository'));
   await waitFor(() => expect(view.getByLabelText(`Add northwind/${repo}`)).toBeTruthy());
-  fireEvent.press(view.getByLabelText(`Add northwind/${repo}`));
+  await fireEvent.press(view.getByLabelText(`Add northwind/${repo}`));
   await waitFor(() =>
     expect(addProjectRepository).toHaveBeenCalledWith('campaign', {
       name: `${base.slice(0, 98)}-2`,
@@ -89,21 +80,21 @@ it('bounds generated names and avoids collisions after truncation', async () => 
 });
 
 it('adds a repository another project uses with one tap, named after it', async () => {
-  const { view, addProjectRepository } = setup();
+  const { view, addProjectRepository } = await setup();
   await waitFor(() => expect(view.getByText('Add repository')).toBeTruthy());
   await waitFor(() => expect(view.getByText('Add repository')).toBeEnabled());
 
-  fireEvent.press(view.getByText('Add repository'));
+  await fireEvent.press(view.getByText('Add repository'));
   await waitFor(() => expect(view.getByText('northwind/shop')).toBeTruthy());
   // Repositories already in this project are not offered a second time.
   expect(view.getAllByText('northwind/api')).toHaveLength(1);
   expect(view.queryByLabelText('Add northwind/campaign')).toBeNull();
 
-  fireEvent.changeText(view.getByPlaceholderText('Search GitHub repositories'), 'sh');
+  await fireEvent.changeText(view.getByPlaceholderText('Search GitHub repositories'), 'sh');
   expect(view.queryByText('northwind/shop')).toBeTruthy();
   expect(view.queryByLabelText('Add northwind/api')).toBeNull();
 
-  fireEvent.press(view.getByLabelText('Add northwind/shop'));
+  await fireEvent.press(view.getByLabelText('Add northwind/shop'));
   await waitFor(() =>
     expect(addProjectRepository).toHaveBeenCalledWith('campaign', {
       name: 'shop',
@@ -118,14 +109,14 @@ it('offers a manager what the project lists, without the administrator routes', 
   // `/settings`, `/connections` and `/github/repositories` refuse a manager;
   // `GET /projects/:id/available-repositories` is theirs (ADR 0023 §1).
   const github = { id: 'legacy-github', provider: 'github', title: 'GitHub', host: 'github.com' };
-  const { view, addProjectRepository, client } = setup(undefined, [], {
+  const { view, addProjectRepository, client } = await setup(undefined, [], {
     hosts: [{ ...github, baseUrl: 'https://github.com' }],
     repositories: new Map([['legacy-github', [{ owner: 'northwind', repo: 'shipping' }]]]),
     unavailable: new Set(),
   });
   await waitFor(() => expect(view.getByText('Add repository')).toBeEnabled());
-  fireEvent.press(view.getByText('Add repository'));
-  fireEvent.press(await view.findByLabelText('Add northwind/shipping'));
+  await fireEvent.press(view.getByText('Add repository'));
+  await fireEvent.press(await view.findByLabelText('Add northwind/shipping'));
   await waitFor(() =>
     expect(addProjectRepository).toHaveBeenCalledWith('campaign', {
       name: 'shipping',

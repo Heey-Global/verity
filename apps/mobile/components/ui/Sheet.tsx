@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  type ScrollViewInstance,
   AccessibilityInfo,
   Animated,
   Modal,
@@ -11,7 +12,6 @@ import {
   ScrollView,
   Text,
   View,
-  InteractionManager,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -63,7 +63,7 @@ export function Sheet({
   const insets = useSafeAreaInsets();
   const { theme } = useUnistyles();
   const drag = useRef(new Animated.Value(0)).current;
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
   // Until the reader scrolls away from the end, growing content keeps it in view.
   const following = useRef(true);
   const placed = useRef(false);
@@ -348,21 +348,9 @@ export function useConfirm(): [(request: ConfirmRequest) => void, ReactNode] {
       setVisible(true);
       return;
     }
-    // Whichever comes first: the fade-out settled, or a fallback a little longer
-    // than the fade, so a lingering interaction cannot keep it from appearing.
-    let shown = false;
-    const show = () => {
-      if (shown) return;
-      shown = true;
-      setVisible(true);
-    };
-    const task = InteractionManager.runAfterInteractions(show);
-    const fallback = setTimeout(show, 350);
-    pending.current = () => {
-      shown = true;
-      task.cancel();
-      clearTimeout(fallback);
-    };
+    // Let the previous native modal finish its fade before opening another.
+    const timer = setTimeout(() => setVisible(true), 350);
+    pending.current = () => clearTimeout(timer);
   }, []);
   const sheet =
     request === null ? null : (

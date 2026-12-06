@@ -10,7 +10,7 @@ const source = readFileSync(join(__dirname, '../app/session/[id].tsx'), 'utf8');
 const start = source.indexOf('      {historyError && !hidesHistoryError ?');
 const end = source.indexOf('      {streamError && !hidesStreamError ?', start);
 if (start < 0 || end < 0) throw new Error('session history actions moved; update the markers');
-const compiled = ts.transpileModule(`const element = <>${source.slice(start, end)}</>;`, {
+const compiled = ts.transpileModule(`const element = <>${source.slice(start, end).trim()}</>;`, {
   compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const build = new Function(
@@ -35,8 +35,8 @@ const props = () => ({
   hasOlder: false,
   olderLoadNeedsContinuation: false,
 });
-function renderActions(input: ReturnType<typeof props>) {
-  return render(
+async function renderActions(input: ReturnType<typeof props>) {
+  return await render(
     build(
       React,
       ({ text }: { text: string }) => <Text>{text}</Text>,
@@ -56,21 +56,21 @@ function renderActions(input: ReturnType<typeof props>) {
 }
 it.each([false, true])(
   'retries the missing history without discarding loaded pages (%s)',
-  (loaded) => {
+  async (loaded) => {
     const input = { ...props(), loaded, historyError: 'History loading timed out. Retry.' };
-    const view = renderActions(input);
+    const view = await renderActions(input);
     expect(view.getByText(input.historyError)).toBeTruthy();
-    fireEvent.press(view.getByRole('button', { name: 'Retry history' }));
+    await fireEvent.press(view.getByRole('button', { name: 'Retry history' }));
     expect(loaded ? input.loadOlder : input.retryHistory).toHaveBeenCalledTimes(1);
     expect(loaded ? input.retryHistory : input.loadOlder).not.toHaveBeenCalled();
   },
 );
 // During a server update the header's connection bar is the one notice; a
 // second "Retry history" under it would only repeat the same 503.
-it('leaves a connection failure to the connection bar', () => {
+it('leaves a connection failure to the connection bar', async () => {
   const input = { ...props(), historyError: 'server maintenance', hidesHistoryError: true };
   // Neither the raw 503 text nor a retry button.
-  const rendered = JSON.stringify(renderActions(input).toJSON());
+  const rendered = JSON.stringify((await renderActions(input)).toJSON());
   expect(rendered).not.toContain('server maintenance');
   expect(rendered).not.toContain('Retry history');
 });

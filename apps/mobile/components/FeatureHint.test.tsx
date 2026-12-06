@@ -36,30 +36,30 @@ beforeEach(async () => {
 });
 
 it('executes the pending action only on Continue and remembers the hint', async () => {
-  render(<Harness />);
-  fireEvent.press(screen.getByText('Share'));
+  await render(<Harness />);
+  await fireEvent.press(screen.getByText('Share'));
   await screen.findByText('Continue');
   expect(run).not.toHaveBeenCalled();
-  fireEvent.press(screen.getByText('Continue'));
+  await fireEvent.press(screen.getByText('Continue'));
   await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
   expect(await AsyncStorage.getItem('verity.hints.v1.preview-and-sharing')).toBe('seen');
-  fireEvent.press(screen.getByText('Share'));
+  await fireEvent.press(screen.getByText('Share'));
   await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
 });
 
 it('cancels on dismissal and Ask in chat preserves a draft without executing', async () => {
-  const view = render(<Harness />);
-  fireEvent.press(screen.getByText('Share'));
+  const view = await render(<Harness />);
+  await fireEvent.press(screen.getByText('Share'));
   await screen.findByText('Not now');
-  fireEvent.press(screen.getByText('Not now'));
+  await fireEvent.press(screen.getByText('Not now'));
   await act(async () => {});
   expect(run).not.toHaveBeenCalled();
-  view.unmount();
+  await view.unmount();
   await resetFeatureHints();
-  render(<Harness />);
-  fireEvent.press(screen.getByText('Share'));
+  await render(<Harness />);
+  await fireEvent.press(screen.getByText('Share'));
   await screen.findByText('Ask in chat');
-  fireEvent.press(screen.getByText('Ask in chat'));
+  await fireEvent.press(screen.getByText('Ask in chat'));
   const question = APP_HELP_TOPICS.find((topic) => topic.id === 'preview-and-sharing')!.hint!
     .question;
   expect(screen.getByText(`My existing draft\n\n${question}`)).toBeTruthy();
@@ -76,10 +76,10 @@ it('resets only feature hints and leaves other device preferences alone', async 
 });
 
 it('cancels a pending action when the screen unmounts', async () => {
-  const view = render(<Harness />);
-  fireEvent.press(screen.getByText('Share'));
+  const view = await render(<Harness />);
+  await fireEvent.press(screen.getByText('Share'));
   await screen.findByText('Continue');
-  view.unmount();
+  await view.unmount();
   await act(async () => {});
   expect(run).not.toHaveBeenCalled();
 });
@@ -94,10 +94,10 @@ it('has catalog help and documentation for every persisted feature hint', () => 
 });
 
 it('cancels the old session’s pending action when the session changes', async () => {
-  const view = render(<Harness scope="one" />);
-  fireEvent.press(screen.getByText('Share'));
+  const view = await render(<Harness scope="one" />);
+  await fireEvent.press(screen.getByText('Share'));
   await screen.findByText('Continue');
-  view.rerender(<Harness scope="two" />);
+  await view.rerender(<Harness scope="two" />);
   await act(async () => {});
   expect(screen.queryByText('Continue')).toBeNull();
   expect(run).not.toHaveBeenCalled();

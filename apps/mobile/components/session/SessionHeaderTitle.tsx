@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import { type ViewInstance, Linking, Pressable, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { useAttachmentMenuAnchor } from '../../hooks/useAttachmentMenuAnchor';
@@ -140,7 +140,7 @@ function IssueMenuRef({
   onPress,
 }: SessionHeaderIssue & { onPress: (anchor: AttachAnchor) => void }) {
   const { theme } = useUnistyles();
-  const ref = useRef<View>(null);
+  const ref = useRef<ViewInstance>(null);
   const open = useAttachmentMenuAnchor(ref, onPress);
   return (
     <Pressable

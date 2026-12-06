@@ -41,7 +41,7 @@ function deferredRead() {
   return { read, pending };
 }
 
-function setup() {
+async function setup() {
   const managed = deferredRead();
   const dev = deferredRead();
   const publicShares = deferredRead();
@@ -52,7 +52,7 @@ function setup() {
     listPublicPreviewShares: publicShares.read,
     listSessionLocalPreviewShares: local.read,
   };
-  const hook = renderHook(
+  const hook = await renderHook(
     ({
       projectId,
       sessionId,
@@ -103,12 +103,12 @@ const activePublic = () => [
 const activeLocal = () => [{ expiresAt: new Date(Date.now() + 60_000) }];
 
 it('refreshes only the invalidated source and publishes shares without waiting for siblings', async () => {
-  const { result, publicShares, local, dev, managed } = setup();
+  const { result, publicShares, local, dev, managed } = await setup();
   await act(async () => publicShares.pending[0]!.resolve(activePublic()));
   expect(result.current.hasActiveStaticPreview).toBe(true);
   const publicRefresh = liveRefresh('/projects/p1/public-shares');
   let refreshed: void | Promise<unknown>;
-  act(() => {
+  await act(() => {
     refreshed = publicRefresh();
   });
   expect(publicShares.read).toHaveBeenCalledTimes(2);
@@ -136,7 +136,7 @@ it.each([
   ['dev', '/sessions/s1/dev-servers'],
   ['managed', '/sessions/s1/managed-dev-servers'],
 ] as const)('keeps a %s invalidation isolated from the other reads', async (source, path) => {
-  const sources = setup();
+  const sources = await setup();
   const readers = {
     publicShares: sources.publicShares,
     local: sources.local,
@@ -146,18 +146,18 @@ it.each([
   await act(async () => {
     for (const reader of Object.values(readers)) reader.pending[0]!.resolve([]);
   });
-  act(() => void liveRefresh(path)());
+  await act(() => void liveRefresh(path)());
   for (const [name, reader] of Object.entries(readers)) {
     expect(reader.read).toHaveBeenCalledTimes(name === source ? 2 : 1);
   }
 });
 
 it('returns pending promises, prevents overlap and retains one trailing read per busy source', async () => {
-  const { publicShares, result, local, dev } = setup();
+  const { publicShares, result, local, dev } = await setup();
   const refreshPublic = liveRefresh('/projects/p1/public-shares');
   let completed = false;
   let completion: Promise<unknown>;
-  act(() => {
+  await act(() => {
     completion = Promise.resolve(refreshPublic()).then(() => {
       completed = true;
     });
@@ -181,9 +181,9 @@ it('returns pending promises, prevents overlap and retains one trailing read per
 });
 
 it('aborts project reads on project change and rejects old results without clearing managed servers', async () => {
-  const { result, rerender, managed, publicShares, local, dev } = setup();
+  const { result, rerender, managed, publicShares, local, dev } = await setup();
   await act(async () => managed.pending[0]!.resolve([{ instance: { id: 'managed' } }]));
-  rerender({ projectId: 'p2', sessionId: 's1', completedServerTools: 0, loaded: true });
+  await rerender({ projectId: 'p2', sessionId: 's1', completedServerTools: 0, loaded: true });
   for (const source of [publicShares, local, dev]) {
     expect(source.read.mock.calls[0]![1].aborted).toBe(true);
     expect(source.read).toHaveBeenCalledTimes(2);
@@ -202,14 +202,14 @@ it('aborts project reads on project change and rejects old results without clear
 });
 
 it('coalesces managed-server tool updates and stops queued work when the source is disabled', async () => {
-  const { rerender, managed, publicShares, local, dev } = setup();
-  rerender({ projectId: 'p1', sessionId: 's1', completedServerTools: 1, loaded: true });
-  rerender({ projectId: 'p1', sessionId: 's1', completedServerTools: 2, loaded: true });
+  const { rerender, managed, publicShares, local, dev } = await setup();
+  await rerender({ projectId: 'p1', sessionId: 's1', completedServerTools: 1, loaded: true });
+  await rerender({ projectId: 'p1', sessionId: 's1', completedServerTools: 2, loaded: true });
   expect(managed.read).toHaveBeenCalledTimes(1);
   await act(async () => managed.pending[0]!.resolve([]));
   expect(managed.read).toHaveBeenCalledTimes(2);
-  act(() => void liveRefresh('/projects/p1/public-shares')());
-  rerender({ projectId: 'p1', sessionId: 's1', completedServerTools: 2, loaded: false });
+  await act(() => void liveRefresh('/projects/p1/public-shares')());
+  await rerender({ projectId: 'p1', sessionId: 's1', completedServerTools: 2, loaded: false });
   for (const source of [publicShares, local, dev]) {
     expect(source.read.mock.calls[0]![1].aborted).toBe(true);
   }
@@ -227,7 +227,7 @@ it('does not carry unsupported detection or stale reads to a replacement client'
     listSessionDevServers: jest.fn(async () => [{ port: 1234 }]),
     listPublicPreviewShares: jest.fn(async () => []),
   };
-  const { result, rerender } = renderHook(
+  const { result, rerender } = await renderHook(
     ({ client }: { client: VerityClient }) =>
       useSessionPreviewReads({
         client,
@@ -242,7 +242,7 @@ it('does not carry unsupported detection or stale reads to a replacement client'
   await act(async () => undefined);
   await act(async () => liveRefresh('/sessions/s1/dev-servers')());
   expect(first.listSessionDevServers).toHaveBeenCalledTimes(1);
-  rerender({ client: second as unknown as VerityClient });
+  await rerender({ client: second as unknown as VerityClient });
   await act(async () => firstPublic.pending[0]!.resolve(activePublic()));
   expect(firstPublic.read.mock.calls[0]![1].aborted).toBe(true);
   expect(second.listSessionDevServers).toHaveBeenCalledTimes(1);
@@ -266,7 +266,7 @@ it('aborts actual preview and managed requests on session switch and unmount, ig
     completedServerTools: 0,
     devServers: undefined,
   };
-  const { result, rerender, unmount } = renderHook(
+  const { result, rerender, unmount } = await renderHook(
     ({ sessionId }: { sessionId: string }) => useSessionPreviewReads({ ...options, sessionId }),
     { initialProps: { sessionId: 's1' } },
   );
@@ -280,7 +280,7 @@ it('aborts actual preview and managed requests on session switch and unmount, ig
   const firstSignals = methods.map(
     (method) => (method.mock.calls[0] as unknown as [string, AbortSignal])[1],
   );
-  rerender({ sessionId: 's2' });
+  await rerender({ sessionId: 's2' });
   for (const signal of firstSignals) expect(signal.aborted).toBe(true);
   await act(async () => {
     resolves[0]!([{ instance: { id: 'stale' } }]);
@@ -308,14 +308,14 @@ it('aborts actual preview and managed requests on session switch and unmount, ig
   const secondSignals = methods.map(
     (method) => (method.mock.calls[1] as unknown as [string, AbortSignal])[1],
   );
-  unmount();
+  await unmount();
   for (const signal of secondSignals) expect(signal.aborted).toBe(true);
 });
 
 it('admits preview work only when enabled and aborts an early-open read on session change', async () => {
   const { read, pending } = deferredRead();
   const client = { listManagedDevServers: read } as unknown as VerityClient;
-  const hook = renderHook(
+  const hook = await renderHook(
     ({ enabled, sessionId }: { enabled: boolean; sessionId: string }) =>
       useSessionPreviewReads({
         client,
@@ -329,10 +329,10 @@ it('admits preview work only when enabled and aborts an early-open read on sessi
     { initialProps: { enabled: false, sessionId: 'a' } },
   );
   expect(read).not.toHaveBeenCalled();
-  hook.rerender({ enabled: true, sessionId: 'a' });
+  await hook.rerender({ enabled: true, sessionId: 'a' });
   expect(read).toHaveBeenCalledTimes(1);
   const signal = read.mock.calls[0]![1];
-  hook.rerender({ enabled: false, sessionId: 'b' });
+  await hook.rerender({ enabled: false, sessionId: 'b' });
   expect(signal.aborted).toBe(true);
   await act(async () => pending[0]!.resolve([]));
   expect(hook.result.current.managedByInstance.size).toBe(0);
@@ -340,20 +340,30 @@ it('admits preview work only when enabled and aborts an early-open read on sessi
 });
 
 it('detaches and aborts all preview sources while hidden, then refreshes on return', async () => {
-  const sources = setup();
+  const sources = await setup();
   const firstSignals = [sources.managed, sources.dev, sources.publicShares, sources.local].map(
     ({ read }) => read.mock.calls[0]![1],
   );
   const initialDetaches = jest.mocked(subscribeLiveRefresh).mock.results.map(({ value }) => value);
   await act(async () => {
     mockFocused = false;
-    sources.rerender({ projectId: 'p1', sessionId: 's1', loaded: true, completedServerTools: 0 });
+    await sources.rerender({
+      projectId: 'p1',
+      sessionId: 's1',
+      loaded: true,
+      completedServerTools: 0,
+    });
   });
   for (const signal of firstSignals) expect(signal.aborted).toBe(true);
   for (const detach of initialDetaches) expect(detach).toHaveBeenCalledTimes(1);
   await act(async () => {
     mockFocused = true;
-    sources.rerender({ projectId: 'p1', sessionId: 's1', loaded: true, completedServerTools: 0 });
+    await sources.rerender({
+      projectId: 'p1',
+      sessionId: 's1',
+      loaded: true,
+      completedServerTools: 0,
+    });
   });
   for (const { read } of [sources.managed, sources.dev, sources.publicShares, sources.local])
     expect(read).toHaveBeenCalledTimes(2);
@@ -365,5 +375,5 @@ it('detaches and aborts all preview sources while hidden, then refreshes on retu
     expect(read.mock.calls[1]![1].aborted).toBe(true);
     expect(read).toHaveBeenCalledTimes(2);
   }
-  sources.unmount();
+  await sources.unmount();
 });

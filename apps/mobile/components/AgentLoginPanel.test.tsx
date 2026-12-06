@@ -32,9 +32,9 @@ const waitingLogin = {
 describe('AgentLoginPanel live updates', () => {
   // The login is the one primary action of its card: the design system's
   // tonal fill, not a solid local color.
-  it('draws agent login actions as the shared primary button', () => {
+  it('draws agent login actions as the shared primary button', async () => {
     const client = {} as VerityClient;
-    render(<AgentLoginPanel client={client} configured={{ claude: false, codex: false }} />);
+    await render(<AgentLoginPanel client={client} configured={{ claude: false, codex: false }} />);
 
     for (const label of ['Connect Claude', 'Connect Codex']) {
       expect(screen.getByLabelText(label)).toHaveStyle({
@@ -43,8 +43,8 @@ describe('AgentLoginPanel live updates', () => {
     }
   });
 
-  it('shows configured provider actions directly in compact settings', () => {
-    render(
+  it('shows configured provider actions directly in compact settings', async () => {
+    await render(
       <AgentLoginPanel
         client={{} as VerityClient}
         configured={{ claude: true, codex: true }}
@@ -56,8 +56,8 @@ describe('AgentLoginPanel live updates', () => {
     expect(screen.getByLabelText('Logout Codex')).toBeOnTheScreen();
   });
 
-  it.each(['claude', 'codex'] as const)('shows only the selected %s provider', (provider) => {
-    render(
+  it.each(['claude', 'codex'] as const)('shows only the selected %s provider', async (provider) => {
+    await render(
       <AgentLoginPanel
         client={{} as VerityClient}
         configured={{ claude: true, codex: true }}
@@ -86,9 +86,9 @@ describe('AgentLoginPanel live updates', () => {
       startAgentLogin: jest.fn().mockResolvedValue(waitingLogin),
       getAgentLogin,
     } as unknown as VerityClient;
-    render(<AgentLoginPanel client={client} configured={{ claude: false, codex: false }} />);
+    await render(<AgentLoginPanel client={client} configured={{ claude: false, codex: false }} />);
 
-    fireEvent.press(screen.getByLabelText('Connect Claude'));
+    await fireEvent.press(screen.getByLabelText('Connect Claude'));
     await act(async () => undefined);
     await act(async () => {
       for (const refresh of mockLive) {

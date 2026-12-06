@@ -24,7 +24,7 @@ it('expands into status-ordered repository rows and routes merge and dismiss ind
   const closed = { ...pull('docs', 'success'), phase: 'closed' } as const;
   const onMerge = jest.fn().mockResolvedValue({ ok: true });
   const onDismiss = jest.fn();
-  render(
+  await render(
     <PullRequestBarGroup
       pullRequests={[running, ready, closed, failed]}
       confirmHint={async () => true}
@@ -36,7 +36,7 @@ it('expands into status-ordered repository rows and routes merge and dismiss ind
   );
 
   expect(screen.queryByText('api #42 · Update api')).toBeNull();
-  fireEvent.press(screen.getByRole('button', { name: /4 pull requests/ }));
+  await fireEvent.press(screen.getByRole('button', { name: /4 pull requests/ }));
   expect(screen.getAllByRole('link').map((link) => link.props.accessibilityLabel)).toEqual([
     'Open api #42 on GitHub',
     'Open app #42 on GitHub',
@@ -45,10 +45,12 @@ it('expands into status-ordered repository rows and routes merge and dismiss ind
   ]);
   expect(screen.getByText('2/3 checks run')).toBeTruthy();
   expect(screen.getByText(/closed ·/)).toBeTruthy();
-  fireEvent.press(
+  await fireEvent.press(
     screen.getByRole('button', { name: 'Merge pull request 42 in app', disabled: false }),
   );
-  fireEvent.press(screen.getByRole('button', { name: 'Hide pull request 42 in docs status' }));
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'Hide pull request 42 in docs status' }),
+  );
   await screen.findByRole('button', { name: 'Merge pull request 42 in app', busy: false });
   expect(onMerge).toHaveBeenCalledWith(42, 'app', undefined);
   expect(onDismiss).toHaveBeenCalledWith(closed);
@@ -56,8 +58,8 @@ it('expands into status-ordered repository rows and routes merge and dismiss ind
 
 // Merging adds code to the project: without Code the server refuses it, even
 // when the code host would let this person merge.
-it('offers no merge to a member without Code in the project', () => {
-  render(
+it('offers no merge to a member without Code in the project', async () => {
+  await render(
     <PullRequestBarGroup
       pullRequests={[{ ...pull('app', 'success'), viewerCanMerge: true }]}
       confirmHint={async () => true}

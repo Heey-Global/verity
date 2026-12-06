@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  type ViewInstance,
   ActivityIndicator,
   Keyboard,
   Platform,
@@ -75,8 +76,8 @@ export function SessionSettingsDialog({
     h: number;
     cardHeight: number;
   }>();
-  const cardRef = useRef<View>(null);
-  const selectRef = useRef<View>(null);
+  const cardRef = useRef<ViewInstance>(null);
+  const selectRef = useRef<ViewInstance>(null);
   // A pending wait for the keyboard to hide; dropped whenever the list closes so
   // a late event cannot measure a closed picker or an unmounted card.
   const keyboardWait = useRef<() => void>(undefined);

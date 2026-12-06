@@ -13,19 +13,19 @@ describe('useOverviewProjects', () => {
   it('reads only while active, then follows the shared copy', async () => {
     const listProjects = jest.fn().mockResolvedValue([project('p1'), project('p2')]);
     const client = { listProjects } as unknown as VerityClient;
-    const shared = renderHook(() => useOverviewStore('https://core.example'));
-    const { result, rerender } = renderHook(
+    const shared = await renderHook(() => useOverviewStore('https://core.example'));
+    const { result, rerender } = await renderHook(
       ({ active }: { active: boolean }) => useOverviewProjects(client, active),
       {
         initialProps: { active: false },
       },
     );
     expect(listProjects).not.toHaveBeenCalled();
-    rerender({ active: true });
+    await rerender({ active: true });
     await waitFor(() => expect(result.current.map((p) => p.id)).toEqual(['p1', 'p2']));
 
     // Another view's read, such as Home's, renames a project: shown at once.
-    act(() => {
+    await act(() => {
       const store = shared.result.current;
       store.applyProjects(store.beginRead(), [project('p1', { name: 'Renamed' })], {
         covers: (p) => p.id === 'p1',
@@ -34,8 +34,8 @@ describe('useOverviewProjects', () => {
     expect(result.current.find((p) => p.id === 'p1')?.name).toBe('Renamed');
     expect(listProjects).toHaveBeenCalledTimes(1);
     // A closing sheet keeps the list it showed.
-    rerender({ active: false });
+    await rerender({ active: false });
     expect(result.current.map((p) => p.id)).toEqual(['p1', 'p2']);
-    shared.unmount();
+    await shared.unmount();
   });
 });

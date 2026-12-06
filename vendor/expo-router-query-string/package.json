@@ -1,8 +1,0 @@
-{
-  "name": "@verity/expo-router-query-string",
-  "version": "1.0.0",
-  "private": true,
-  "license": "MIT",
-  "main": "index.cjs",
-  "types": "query.d.ts"
-}

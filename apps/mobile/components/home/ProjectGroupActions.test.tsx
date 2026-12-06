@@ -62,7 +62,7 @@ function project(viewer?: Partial<NonNullable<ProjectRecord['viewer']>>): Projec
   } as ProjectRecord;
 }
 
-function renderActions(record: ProjectRecord, administrator: boolean | undefined) {
+async function renderActions(record: ProjectRecord, administrator: boolean | undefined) {
   const handlers = {
     onRepairProject: jest.fn(),
     onUpdateProject: jest.fn(),
@@ -76,7 +76,7 @@ function renderActions(record: ProjectRecord, administrator: boolean | undefined
     project: record,
     sessions: [],
   };
-  render(
+  await render(
     <ProjectGroupActions
       group={group}
       hidden={false}
@@ -91,8 +91,8 @@ function renderActions(record: ProjectRecord, administrator: boolean | undefined
 
 const button = (name: string) => screen.queryByRole('button', { name });
 
-it('offers a reader of the project neither a new session, a repair nor the update', () => {
-  renderActions(project({}), false);
+it('offers a reader of the project neither a new session, a repair nor the update', async () => {
+  await renderActions(project({}), false);
   expect(button('Start new session in Field Notes')).toBeNull();
   expect(button('Repair Field Notes')).toBeNull();
   expect(button('Sandbox update stuck for Field Notes')).toBeNull();
@@ -100,30 +100,33 @@ it('offers a reader of the project neither a new session, a repair nor the updat
   expect(screen.getByLabelText('Open project settings for Field Notes')).toBeTruthy();
 });
 
-it('lets a member who runs sessions start one, without repairing the sandbox', () => {
-  const { onNewSession } = renderActions(project({ canExecute: true }), false);
-  fireEvent.press(button('Start new session in Field Notes')!);
+it('lets a member who runs sessions start one, without repairing the sandbox', async () => {
+  const { onNewSession } = await renderActions(project({ canExecute: true }), false);
+  await fireEvent.press(button('Start new session in Field Notes')!);
   expect(onNewSession).toHaveBeenCalledTimes(1);
   expect(button('Repair Field Notes')).toBeNull();
 });
 
-it('lets a project manager repair the sandbox but leaves updating it to an administrator', () => {
-  const { onRepairProject } = renderActions(project({ canExecute: true, canManage: true }), false);
-  fireEvent.press(button('Repair Field Notes')!);
+it('lets a project manager repair the sandbox but leaves updating it to an administrator', async () => {
+  const { onRepairProject } = await renderActions(
+    project({ canExecute: true, canManage: true }),
+    false,
+  );
+  await fireEvent.press(button('Repair Field Notes')!);
   expect(onRepairProject).toHaveBeenCalledWith('p1');
   expect(button('Sandbox update stuck for Field Notes')).toBeNull();
 });
 
-it('offers an administrator every action, as does a server that sends no rights', () => {
-  renderActions(
+it('offers an administrator every action, as does a server that sends no rights', async () => {
+  await renderActions(
     project({ canExecute: true, canCode: true, canManage: true, isAdministrator: true }),
     true,
   );
   expect(button('Start new session in Field Notes')).toBeTruthy();
   expect(button('Repair Field Notes')).toBeTruthy();
   expect(button('Sandbox update stuck for Field Notes')).toBeTruthy();
-  screen.unmount();
-  renderActions(project(), undefined);
+  await screen.unmount();
+  await renderActions(project(), undefined);
   expect(button('Start new session in Field Notes')).toBeTruthy();
   expect(button('Sandbox update stuck for Field Notes')).toBeTruthy();
 });

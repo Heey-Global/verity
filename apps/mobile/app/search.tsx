@@ -190,7 +190,7 @@ export default function MessageSearchScreen() {
         onEndReached={loadMore}
         onEndReachedThreshold={0.35}
         ListFooterComponent={
-          loadingMore ? <ActivityIndicator color={theme.colors.textMuted} /> : null
+          loadingMore ? <ActivityIndicator color={theme.colors.textMuted} /> : undefined
         }
         renderItem={({ item }) => (
           <Pressable style={styles.result} onPress={() => openResult(item)}>

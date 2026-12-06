@@ -50,14 +50,14 @@ const success = {
   redirectUri: 'app:/oauth',
 } as const;
 async function openAccount() {
-  render(<GoogleSettings />);
-  fireEvent.press(await screen.findByText('me@example.test'));
+  await render(<GoogleSettings />);
+  await fireEvent.press(await screen.findByText('me@example.test'));
   await screen.findByText('Disconnect account');
 }
 
 it('summarises a fully granted account in one row', async () => {
   setup(allScopes);
-  render(<GoogleSettings />);
+  await render(<GoogleSettings />);
   await screen.findByText('me@example.test');
   expect(screen.getByText('Full access')).toBeOnTheScreen();
   expect(screen.queryByText(/Missing:/)).toBeNull();
@@ -67,7 +67,7 @@ it('summarises a fully granted account in one row', async () => {
 // A service missing only one scope cannot be used; showing it as granted would hide that.
 it('lists services whose consent is incomplete', async () => {
   setup(allScopes.filter((scope) => !scope.endsWith('/calendar.events')));
-  render(<GoogleSettings />);
+  await render(<GoogleSettings />);
   await screen.findByText('me@example.test');
   expect(screen.getByText('Missing: Calendar')).toBeOnTheScreen();
   expect(screen.getByText('Incomplete')).toBeOnTheScreen();
@@ -76,9 +76,9 @@ it('lists services whose consent is incomplete', async () => {
 it('adds an account with one consent and no service picker', async () => {
   const client = setup(allScopes);
   jest.mocked(runGoogleAccountAuth).mockResolvedValue({ ...success, code: 'new-code' });
-  render(<GoogleSettings />);
+  await render(<GoogleSettings />);
   await screen.findByText('me@example.test');
-  fireEvent.press(screen.getByText('Add Google account'));
+  await fireEvent.press(screen.getByText('Add Google account'));
   await waitFor(() =>
     expect(client.connectGoogleAccount).toHaveBeenCalledWith({
       code: 'new-code',
@@ -92,9 +92,9 @@ it('adds an account with one consent and no service picker', async () => {
 it('does not change credentials when authorization is cancelled', async () => {
   const client = setup([]);
   jest.mocked(runGoogleAccountAuth).mockResolvedValue({ kind: 'cancelled' });
-  render(<GoogleSettings />);
+  await render(<GoogleSettings />);
   await screen.findByText('me@example.test');
-  fireEvent.press(screen.getByText('Add Google account'));
+  await fireEvent.press(screen.getByText('Add Google account'));
   await waitFor(() => expect(runGoogleAccountAuth).toHaveBeenCalled());
   expect(client.connectGoogleAccount).not.toHaveBeenCalled();
 });
@@ -102,10 +102,10 @@ it('does not change credentials when authorization is cancelled', async () => {
 it('requires confirmation before disconnecting the account', async () => {
   const client = setup([]);
   await openAccount();
-  fireEvent.press(screen.getByText('Disconnect account'));
+  await fireEvent.press(screen.getByText('Disconnect account'));
   expect(client.removeGoogleAccount).not.toHaveBeenCalled();
   expect(screen.getByText('Disconnect Google account?')).toBeOnTheScreen();
-  fireEvent.press(screen.getByRole('button', { name: 'Disconnect' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Disconnect' }));
   await waitFor(() => expect(client.removeGoogleAccount).toHaveBeenCalled());
 });
 
@@ -114,7 +114,7 @@ it('keeps missing-permission consent bound to the chosen account', async () => {
   const client = setup([]);
   jest.mocked(runGoogleAccountAuth).mockResolvedValue(success);
   await openAccount();
-  fireEvent.press(screen.getByText('Grant missing permissions'));
+  await fireEvent.press(screen.getByText('Grant missing permissions'));
   await waitFor(() =>
     expect(client.connectGoogleAccount).toHaveBeenCalledWith({
       code: 'code',
@@ -133,11 +133,11 @@ it('blocks adding and opening accounts until pending consent finishes', async ()
       finish = resolve;
     }),
   );
-  render(<GoogleSettings />);
+  await render(<GoogleSettings />);
   await screen.findByText('me@example.test');
-  fireEvent.press(screen.getByText('Add Google account'));
+  await fireEvent.press(screen.getByText('Add Google account'));
   expect(screen.getByRole('button', { name: /me@example.test/ })).toBeDisabled();
-  fireEvent.press(screen.getByText('Add Google account'));
+  await fireEvent.press(screen.getByText('Add Google account'));
   expect(runGoogleAccountAuth).toHaveBeenCalledTimes(1);
   await act(async () => finish({ kind: 'cancelled' }));
   expect(screen.getByRole('button', { name: /me@example.test/ })).toBeEnabled();
@@ -153,16 +153,16 @@ it('blocks consent and duplicate removal until disconnect finishes', async () =>
     }),
   );
   await openAccount();
-  fireEvent.press(screen.getByText('Disconnect account'));
+  await fireEvent.press(screen.getByText('Disconnect account'));
   // The confirm button's own handler, twice before the next render.
-  const confirm = screen.UNSAFE_getByProps({ label: 'Disconnect' }).props.onPress as () => void;
-  act(() => {
-    confirm();
-    confirm();
+  const confirm = screen.getByRole('button', { name: 'Disconnect' });
+  await act(async () => {
+    await fireEvent.press(confirm);
+    await fireEvent.press(confirm);
   });
   expect(client.removeGoogleAccount).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: 'Add Google account' })).toBeDisabled();
-  fireEvent.press(screen.getByText('Add Google account'));
+  await fireEvent.press(screen.getByText('Add Google account'));
   expect(runGoogleAccountAuth).not.toHaveBeenCalled();
   await act(async () => finish());
   expect(screen.getByRole('button', { name: 'Add Google account' })).toBeEnabled();

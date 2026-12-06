@@ -1,3 +1,4 @@
+import { queryNativeHosts } from './support/nativeHosts';
 // Reaching the settings fields while the keyboard is open.
 //
 // Settings is where the operator types credentials they can never re-read: the
@@ -11,7 +12,7 @@
 import { render, screen } from '@testing-library/react-native';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { ScrollView, Text } from 'react-native';
+import { Text } from 'react-native';
 
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 
@@ -66,8 +67,8 @@ function mountsOwnScrollContainer(source: string): boolean {
 }
 
 describe('settings keyboard avoidance', () => {
-  it('scrolls the scaffold so a focused field clears the keyboard', () => {
-    render(
+  it('scrolls the scaffold so a focused field clears the keyboard', async () => {
+    await render(
       <SettingsScaffold title="Services">
         <Text>field</Text>
       </SettingsScaffold>,
@@ -78,7 +79,7 @@ describe('settings keyboard avoidance', () => {
     // what tells the two apart here. Swapped back to a plain one, the focused
     // box stays behind the keyboard and the operator types a credential blind,
     // into a field that never echoes it back.
-    const scrollViews = screen.UNSAFE_getAllByType(ScrollView);
+    const scrollViews = queryNativeHosts(screen, 'RCTScrollView');
     expect(scrollViews.length).toBeGreaterThan(0);
     for (const scrollView of scrollViews) {
       expect(scrollView.props.bottomOffset).toBe(KEYBOARD_BOTTOM_OFFSET);

@@ -98,26 +98,32 @@ describe('live coverage of the overview views', () => {
     const client = {
       getBranches: jest.fn().mockResolvedValue({ current: 'main', switchable: [] }),
     };
-    const { unmount } = renderHook(() => useBranches(client as unknown as VerityClient, 's1'));
+    const { unmount } = await renderHook(() =>
+      useBranches(client as unknown as VerityClient, 's1'),
+    );
     await waitFor(() => expect(mockRefreshes.length).toBeGreaterThan(0));
     const covered = coverageOf('/sessions/s1/branches');
     expect(covered('/sessions/s1/branches', connection(['session:s1']))).toBe(true);
     expect(covered('/sessions/s1/branches', connection(['session:s2']))).toBe(false);
-    unmount();
+    await unmount();
   });
 
-  it('the project page is covered by its project topic', () => {
+  it('the project page is covered by its project topic', async () => {
     const client = { getProject: jest.fn(() => new Promise(() => undefined)) };
-    const { unmount } = renderHook(() => useProjectDetail(client as unknown as VerityClient, 'p1'));
+    const { unmount } = await renderHook(() =>
+      useProjectDetail(client as unknown as VerityClient, 'p1'),
+    );
     const covered = coverageOf('/projects/p1');
     expect(covered('/projects/p1', connection(['project:p1']))).toBe(true);
     expect(covered('/projects/p1', connection([]))).toBe(false);
-    unmount();
+    await unmount();
   });
 
   it('the project list is covered only while it and every listed project are followed', async () => {
     const client = { listProjects: jest.fn().mockResolvedValue([project('p1'), project('p2')]) };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await waitFor(() => expect(result.current.projects).toHaveLength(2));
     const covered = coverageOf('/projects');
     const all = ['collection:projects', 'project:p1', 'project:p2'];
@@ -127,10 +133,10 @@ describe('live coverage of the overview views', () => {
     expect(covered('/projects', connection(all.slice(1)))).toBe(false);
     // Listed projects change coverage before their topics are subscribed.
     expect(mockRecheck).toHaveBeenCalled();
-    unmount();
+    await unmount();
   });
 
-  it('the session list is covered only while every listed session has a followed topic', () => {
+  it('the session list is covered only while every listed session has a followed topic', async () => {
     jest.spyOn(SessionListModel.prototype, 'start').mockImplementation(() => {});
     jest.spyOn(SessionListModel.prototype, 'stop').mockImplementation(() => {});
     let sessions: { sessionId: string; projectId: string | null }[] = [
@@ -140,7 +146,7 @@ describe('live coverage of the overview views', () => {
       .spyOn(SessionListModel.prototype, 'state', 'get')
       .mockImplementation(() => ({ sessions }) as unknown as SessionListState);
     const client = {} as VerityClient;
-    const { unmount } = renderHook(() => useSessionList(client));
+    const { unmount } = await renderHook(() => useSessionList(client));
     const covered = coverageOf('/sessions');
     expect(covered('/sessions', connection(['project:p1']))).toBe(true);
     expect(covered('/sessions', connection([]))).toBe(false);
@@ -165,6 +171,6 @@ describe('live coverage of the overview views', () => {
     expect(covered('/sessions', connection([]))).toBe(true);
     // A listed session without a project changes no topic: the list asks.
     expect(mockRecheck).toHaveBeenCalled();
-    unmount();
+    await unmount();
   });
 });

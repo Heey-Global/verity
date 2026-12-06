@@ -1,6 +1,7 @@
 import { requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 import type { ComponentType, Ref } from 'react';
 import {
+  type TextInputInstance,
   Platform,
   TextInput,
   type TextInputProps,
@@ -29,7 +30,7 @@ export function PromptComposerInput({
   onSend,
   ...inputProps
 }: TextInputProps & {
-  ref?: Ref<TextInput>;
+  ref?: Ref<TextInputInstance>;
   submitOnReturn: boolean;
   containerStyle?: StyleProp<ViewStyle>;
   onSend: () => void;

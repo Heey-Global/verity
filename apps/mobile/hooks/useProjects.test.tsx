@@ -45,14 +45,14 @@ it('keeps empty runtime maps stable across overview renders and refreshes', asyn
   const client = {
     listProjects: jest.fn().mockResolvedValue([]),
   };
-  const { result, rerender, unmount } = renderHook(() =>
+  const { result, rerender, unmount } = await renderHook(() =>
     useProjects(client as unknown as VerityClient),
   );
   await waitFor(() => expect(result.current.loading).toBe(false));
   const servers = result.current.devServersByProject;
   const detections = result.current.detectionsByProject;
   // Fresh empty maps invalidate project grouping even when only selection changed.
-  rerender({});
+  await rerender({});
   expect(result.current.devServersByProject).toBe(servers);
   expect(result.current.detectionsByProject).toBe(detections);
   await act(async () => {
@@ -60,7 +60,7 @@ it('keeps empty runtime maps stable across overview renders and refreshes', asyn
   });
   expect(result.current.devServersByProject).toBe(servers);
   expect(result.current.detectionsByProject).toBe(detections);
-  unmount();
+  await unmount();
 });
 
 it('refreshes only the invalidated project share source and keeps list refresh independent', async () => {
@@ -72,7 +72,7 @@ it('refreshes only the invalidated project share source and keeps list refresh i
     listPublicPreviewShares: jest.fn().mockResolvedValue([]),
     listProjectLocalPreviewShares: jest.fn().mockResolvedValue([]),
   };
-  const { unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+  const { unmount } = await renderHook(() => useProjects(client as unknown as VerityClient));
   await waitFor(() => expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(2));
   const signal = client.listPublicPreviewShares.mock.calls[0]![1] as AbortSignal;
   client.listPublicPreviewShares.mockClear();
@@ -96,7 +96,7 @@ it('refreshes only the invalidated project share source and keeps list refresh i
   expect(client.listProjects).toHaveBeenCalledTimes(2);
   expect(client.listPublicPreviewShares).not.toHaveBeenCalled();
   expect(client.listProjectLocalPreviewShares).not.toHaveBeenCalled();
-  unmount();
+  await unmount();
   expect(mockSubscriptions).toHaveLength(0);
   expect(signal.aborted).toBe(false);
 });
@@ -111,7 +111,7 @@ it('coalesces invalidations while a share read is queued or in flight', async ()
     listPublicPreviewShares: jest.fn().mockReturnValueOnce(pending).mockResolvedValue([]),
     listProjectLocalPreviewShares: jest.fn().mockResolvedValue([]),
   };
-  const { unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+  const { unmount } = await renderHook(() => useProjects(client as unknown as VerityClient));
   await waitFor(() => expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(1));
   const subscription = mockSubscriptions.find(({ filter }) =>
     filter('/projects/p1/public-shares'),
@@ -125,7 +125,7 @@ it('coalesces invalidations while a share read is queued or in flight', async ()
     resolveRead([]);
   });
   await waitFor(() => expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(2));
-  unmount();
+  await unmount();
 });
 
 it('keeps existing share reads when project membership changes and aborts removed projects', async () => {
@@ -134,7 +134,7 @@ it('keeps existing share reads when project membership changes and aborts remove
     listPublicPreviewShares: jest.fn().mockResolvedValue([]),
     listProjectLocalPreviewShares: jest.fn().mockResolvedValue([]),
   };
-  const { unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+  const { unmount } = await renderHook(() => useProjects(client as unknown as VerityClient));
   await waitFor(() => expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(1));
   const firstSignal = client.listPublicPreviewShares.mock.calls[0]![1] as AbortSignal;
   const refreshList = mockSubscriptions.find(({ filter }) => filter('/projects'))!.refresh;
@@ -158,7 +158,7 @@ it('keeps existing share reads when project membership changes and aborts remove
   expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(2);
   expect(secondSignal.aborted).toBe(false);
   expect(firstSignal.aborted).toBe(false);
-  unmount();
+  await unmount();
 });
 
 function previewClient() {
@@ -173,7 +173,9 @@ function previewClient() {
 
 it('detaches share watches on blur and reloads both sources on refocus', async () => {
   const client = previewClient();
-  const { rerender, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+  const { rerender, unmount } = await renderHook(() =>
+    useProjects(client as unknown as VerityClient),
+  );
   await waitFor(() => expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(1));
   const shareWatches = () =>
     mockSubscriptions.filter(
@@ -182,34 +184,34 @@ it('detaches share watches on blur and reloads both sources on refocus', async (
   expect(shareWatches()).toHaveLength(2);
   await act(async () => {
     mockFocused = false;
-    rerender({});
+    await rerender({});
   });
   expect(shareWatches()).toHaveLength(0);
   expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(1);
   await act(async () => {
     mockFocused = true;
-    rerender({});
+    await rerender({});
   });
   await waitFor(() => expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(2));
   expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(2);
   expect(shareWatches()).toHaveLength(2);
-  unmount();
+  await unmount();
 });
 
 it('catches up previews when live observation is unavailable and explicit refresh reloads both sources', async () => {
   const client = previewClient();
-  const { result, rerender, unmount } = renderHook(() =>
+  const { result, rerender, unmount } = await renderHook(() =>
     useProjects(client as unknown as VerityClient),
   );
   await waitFor(() => expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(1));
   await act(async () => {
     mockFocused = false;
-    rerender({});
+    await rerender({});
   });
   mockConnection.resourceWatching = false;
   await act(async () => {
     mockFocused = true;
-    rerender({});
+    await rerender({});
   });
   await waitFor(() => expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(2));
   await act(async () => {
@@ -217,7 +219,7 @@ it('catches up previews when live observation is unavailable and explicit refres
   });
   await waitFor(() => expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(3));
   expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(3);
-  unmount();
+  await unmount();
 });
 
 it('cancels on background, ignores late results and resumes missing reads', async () => {
@@ -239,7 +241,9 @@ it('cancels on background, ignores late results and resumes missing reads', asyn
         finish = resolve;
       }),
   );
-  const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+  const { result, unmount } = await renderHook(() =>
+    useProjects(client as unknown as VerityClient),
+  );
   await waitFor(() => expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(1));
   const signal = client.listPublicPreviewShares.mock.calls[0]![1] as AbortSignal;
   Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'background' });
@@ -256,7 +260,7 @@ it('cancels on background, ignores late results and resumes missing reads', asyn
     appState('active');
   });
   await waitFor(() => expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(2));
-  unmount();
+  await unmount();
   listener.mockRestore();
 });
 
@@ -273,12 +277,12 @@ it('publishes the previews it finds for the Work list', async () => {
       expiresAt: new Date(Date.now() + 60000).toISOString(),
     },
   ]);
-  const { unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
-  const { result } = renderHook(() => useSessionPreviews());
+  const { unmount } = await renderHook(() => useProjects(client as unknown as VerityClient));
+  const { result } = await renderHook(() => useSessionPreviews());
   await waitFor(() => expect(result.current.urls.get('shared')).toBe('https://shared.invalid'));
   expect(result.current.online.has('shared')).toBe(true);
   // Signing out or switching servers unmounts it; the links must not outlive it.
-  unmount();
+  await unmount();
   expect(result.current.urls.size).toBe(0);
 });
 
@@ -293,7 +297,7 @@ it('retains cached links while hidden and catches up after discarded watches', a
       expiresAt: new Date(Date.now() + 60000).toISOString(),
     },
   ]);
-  const { result, rerender, unmount } = renderHook(() =>
+  const { result, rerender, unmount } = await renderHook(() =>
     useProjects(client as unknown as VerityClient),
   );
   await waitFor(() => expect(result.current.previewUrls.get('kept')).toBe('https://kept.invalid'));
@@ -313,7 +317,7 @@ it('retains cached links while hidden and catches up after discarded watches', a
   const signal = client.listPublicPreviewShares.mock.calls[1]![1] as AbortSignal;
   await act(async () => {
     mockFocused = false;
-    rerender({});
+    await rerender({});
   });
   expect(signal.aborted).toBe(true);
   expect(result.current.previewUrls.get('kept')).toBe('https://kept.invalid');
@@ -333,11 +337,11 @@ it('retains cached links while hidden and catches up after discarded watches', a
   expect(mockSubscriptions.some(({ filter }) => filter('/projects/p1/public-shares'))).toBe(false);
   await act(async () => {
     mockFocused = true;
-    rerender({});
+    await rerender({});
   });
   await waitFor(() => expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(result.current.previewUrls.get('kept')).toBe('https://kept.invalid'));
-  unmount();
+  await unmount();
 });
 
 it('disowns removed-project reads even when cancellation is ignored', async () => {
@@ -349,7 +353,9 @@ it('disowns removed-project reads even when cancellation is ignored', async () =
         finish = resolve;
       }),
   );
-  const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+  const { result, unmount } = await renderHook(() =>
+    useProjects(client as unknown as VerityClient),
+  );
   await waitFor(() => expect(client.listPublicPreviewShares).toHaveBeenCalledTimes(1));
   const signal = client.listPublicPreviewShares.mock.calls[0]![1] as AbortSignal;
   client.listProjects.mockResolvedValue([]);
@@ -369,7 +375,7 @@ it('disowns removed-project reads even when cancellation is ignored', async () =
     ]);
   });
   expect(result.current.previewUrls.has('removed')).toBe(false);
-  unmount();
+  await unmount();
 });
 
 describe('project list recovery', () => {
@@ -391,19 +397,23 @@ describe('project list recovery', () => {
           }),
       ),
     };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     expect(result.current.listState).toBe('loading');
     await act(async () => {
       resolve([]);
     });
     expect(result.current.listState).toBe('ready');
     expect(result.current.error).toBeUndefined();
-    unmount();
+    await unmount();
   });
 
   it('retries a failed initial read without live invalidations, backs off and stops after recovery', async () => {
     const client = { listProjects: jest.fn().mockRejectedValue(new Error('offline')) };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await advance();
     expect(result.current.listState).toBe('error');
     for (const delay of [1000, 2000, 4000, 8000, 15000, 15000]) {
@@ -420,13 +430,15 @@ describe('project list recovery', () => {
     const calls = client.listProjects.mock.calls.length;
     await advance(60000);
     expect(client.listProjects).toHaveBeenCalledTimes(calls);
-    unmount();
+    await unmount();
   });
 
   it('keeps the last successful projects and recovers from a failed live refresh', async () => {
     const projects = [{ id: 'p1', state: 'absent' }];
     const client = { listProjects: jest.fn().mockResolvedValue(projects) };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await advance();
     const previous = result.current.projects;
     client.listProjects.mockRejectedValueOnce(new VerityApiError(503, 'temporarily unavailable'));
@@ -439,7 +451,7 @@ describe('project list recovery', () => {
     await advance(1000);
     expect(result.current.listState).toBe('ready');
     expect(result.current.projects).toEqual(projects);
-    unmount();
+    await unmount();
   });
 
   it('pauses retries in the background and retries on foreground without navigation', async () => {
@@ -455,7 +467,9 @@ describe('project list recovery', () => {
       });
     };
     const client = { listProjects: jest.fn().mockRejectedValue(new Error('offline')) };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await advance();
     await changeState('background');
     await advance(60000);
@@ -464,15 +478,15 @@ describe('project list recovery', () => {
     await changeState('active');
     expect(client.listProjects).toHaveBeenCalledTimes(2);
     expect(result.current.listState).toBe('ready');
-    unmount();
+    await unmount();
     expect(listeners.size).toBe(0);
   });
 
   it('cancels scheduled retries on unmount', async () => {
     const client = { listProjects: jest.fn().mockRejectedValue(new Error('offline')) };
-    const { unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { unmount } = await renderHook(() => useProjects(client as unknown as VerityClient));
     await advance();
-    unmount();
+    await unmount();
     await advance(60000);
     expect(client.listProjects).toHaveBeenCalledTimes(1);
   });
@@ -487,8 +501,8 @@ describe('project list recovery', () => {
           }),
       ),
     };
-    const { unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
-    unmount();
+    const { unmount } = await renderHook(() => useProjects(client as unknown as VerityClient));
+    await unmount();
     await act(async () => {
       reject(new Error('offline'));
     });
@@ -500,23 +514,25 @@ describe('project list recovery', () => {
     const client = {
       listProjects: jest.fn().mockRejectedValue(new VerityApiError(status, 'Unauthorized')),
     };
-    const { result, unmount } = renderHook(() => useProjects(client as unknown as VerityClient));
+    const { result, unmount } = await renderHook(() =>
+      useProjects(client as unknown as VerityClient),
+    );
     await advance();
     expect(result.current.listState).toBe('error');
     await advance(60000);
     expect(client.listProjects).toHaveBeenCalledTimes(1);
-    unmount();
+    await unmount();
   });
 });
 
 it('retains refresh and empty preview identities through parent renders and equal publications', async () => {
   const client = previewClient();
-  const hook = renderHook(() => useProjects(client as unknown as VerityClient));
+  const hook = await renderHook(() => useProjects(client as unknown as VerityClient));
   await waitFor(() => expect(client.listProjectLocalPreviewShares).toHaveBeenCalledTimes(1));
   const refresh = hook.result.current.refresh;
   const urls = hook.result.current.previewUrls;
   const publicIds = hook.result.current.publicPreviews;
-  hook.rerender({});
+  await hook.rerender({});
   expect(hook.result.current.refresh).toBe(refresh);
   await act(async () => {
     await hook.result.current.refresh();
@@ -524,12 +540,12 @@ it('retains refresh and empty preview identities through parent renders and equa
   expect(hook.result.current.refresh).toBe(refresh);
   expect(hook.result.current.previewUrls).toBe(urls);
   expect(hook.result.current.publicPreviews).toBe(publicIds);
-  hook.unmount();
+  await hook.unmount();
 });
 
 it('defers project invalidations and in-flight results while blurred, then catches up once', async () => {
   const client = { listProjects: jest.fn().mockResolvedValue([{ id: 'old', state: 'absent' }]) };
-  const hook = renderHook(() => useProjects(client as unknown as VerityClient));
+  const hook = await renderHook(() => useProjects(client as unknown as VerityClient));
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
   const previous = hook.result.current.projects;
   let resolve!: (value: { id: string; state: string }[]) => void;
@@ -541,12 +557,12 @@ it('defers project invalidations and in-flight results while blurred, then catch
   );
   const subscription = mockSubscriptions.find(({ filter }) => filter('/projects'))!;
   let pending!: Promise<unknown>;
-  act(() => {
+  await act(() => {
     pending = subscription.refresh();
   });
-  act(() => {
+  await act(async () => {
     mockFocused = false;
-    hook.rerender({});
+    await hook.rerender({});
   });
   await act(async () => {
     resolve([{ id: 'stale', state: 'absent' }]);
@@ -559,11 +575,11 @@ it('defers project invalidations and in-flight results while blurred, then catch
   client.listProjects.mockResolvedValue([{ id: 'fresh', state: 'absent' }]);
   await act(async () => {
     mockFocused = true;
-    hook.rerender({});
+    await hook.rerender({});
   });
   expect(client.listProjects).toHaveBeenCalledTimes(3);
   expect(hook.result.current.projects[0]?.id).toBe('fresh');
-  hook.unmount();
+  await hook.unmount();
 });
 
 it('defers hidden foreground notifications and refreshes on visible foreground without navigation', async () => {
@@ -573,7 +589,7 @@ it('defers hidden foreground notifications and refreshes on visible foreground w
     return { remove: () => listeners.delete(listener) };
   });
   const client = { listProjects: jest.fn().mockResolvedValue([]) };
-  const hook = renderHook(() => useProjects(client as unknown as VerityClient));
+  const hook = await renderHook(() => useProjects(client as unknown as VerityClient));
   await waitFor(() => expect(hook.result.current.loading).toBe(false));
   const change = async (state: AppStateStatus) => {
     await act(async () => {
@@ -588,19 +604,19 @@ it('defers hidden foreground notifications and refreshes on visible foreground w
   expect(client.listProjects).toHaveBeenCalledTimes(1);
   await change('active');
   expect(client.listProjects).toHaveBeenCalledTimes(2);
-  act(() => {
+  await act(async () => {
     mockFocused = false;
-    hook.rerender({});
+    await hook.rerender({});
   });
   await change('background');
   await change('active');
   expect(client.listProjects).toHaveBeenCalledTimes(2);
   await act(async () => {
     mockFocused = true;
-    hook.rerender({});
+    await hook.rerender({});
   });
   expect(client.listProjects).toHaveBeenCalledTimes(3);
-  hook.unmount();
+  await hook.unmount();
   expect(listeners.size).toBe(0);
 });
 
@@ -618,7 +634,7 @@ it('retains equal populated previews but publishes changed links and expiry', as
     expiresAt: new Date(now + 60000).toISOString(),
   };
   client.listPublicPreviewShares.mockResolvedValue([share]);
-  const hook = renderHook(() => useProjects(client as unknown as VerityClient));
+  const hook = await renderHook(() => useProjects(client as unknown as VerityClient));
   await waitFor(() =>
     expect(hook.result.current.previewUrls.get('kept')).toBe('https://first.invalid'),
   );
@@ -653,5 +669,5 @@ it('retains equal populated previews but publishes changed links and expiry', as
   });
   expect(hook.result.current.previewUrls.has('kept')).toBe(false);
   expect(hook.result.current.publicPreviews.has('kept')).toBe(false);
-  hook.unmount();
+  await hook.unmount();
 });

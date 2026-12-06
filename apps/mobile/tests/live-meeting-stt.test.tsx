@@ -28,15 +28,17 @@ it('allows a fresh test after capture fails', async () => {
     return { remove: jest.fn() };
   });
 
-  render(<LiveMeetingSTTScreen />);
+  await render(<LiveMeetingSTTScreen />);
   await screen.findByText('Apple DictationTranscriber');
-  fireEvent.press(screen.getByText('Apple DictationTranscriber'));
-  fireEvent.press(screen.getByText('Start test'));
-  act(() => onEvent({ kind: 'status', state: 'listening' }));
+  await fireEvent.press(screen.getByText('Apple DictationTranscriber'));
+  await fireEvent.press(screen.getByText('Start test'));
+  await act(() => onEvent({ kind: 'status', state: 'listening' }));
   await screen.findByText('Stop test');
 
-  act(() => onEvent({ kind: 'status', state: 'failed', message: 'Audio conversion failed.' }));
+  await act(() =>
+    onEvent({ kind: 'status', state: 'failed', message: 'Audio conversion failed.' }),
+  );
   expect(screen.getByText('Start test')).toBeOnTheScreen();
-  fireEvent.press(screen.getByText('Start test'));
+  await fireEvent.press(screen.getByText('Start test'));
   await waitFor(() => expect(native.start).toHaveBeenCalledTimes(2));
 });

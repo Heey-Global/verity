@@ -7,10 +7,10 @@ import { FileNameDialog } from './FileNameDialog';
 import { FileSheetHeader, HeaderIconButton, HeaderTextButton } from './FileSheetHeader';
 
 describe('FileActionMenu', () => {
-  it('puts the destructive action last, after every safe one', () => {
+  it('puts the destructive action last, after every safe one', async () => {
     // Listed first by the caller on purpose: the menu, not the call site, decides
     // that delete is never the item a hurried tap lands on.
-    render(
+    await render(
       <FileActionMenu
         title="a.md"
         actions={[
@@ -31,9 +31,9 @@ describe('FileActionMenu', () => {
     expect(items).toEqual(['Rename…', 'Delete…']);
   });
 
-  it('closes before running the chosen action', () => {
+  it('closes before running the chosen action', async () => {
     const calls: string[] = [];
-    render(
+    await render(
       <FileActionMenu
         title="a.md"
         actions={[
@@ -43,16 +43,16 @@ describe('FileActionMenu', () => {
       />,
     );
 
-    fireEvent.press(screen.getByLabelText('Rename…'));
+    await fireEvent.press(screen.getByLabelText('Rename…'));
     // An action that opens its own dialog must not find the menu still on top.
     expect(calls).toEqual(['dismiss', 'rename']);
   });
 });
 
 describe('FileBreadcrumb', () => {
-  it('navigates to the root and to every folder but the current one', () => {
+  it('navigates to the root and to every folder but the current one', async () => {
     const visited: number[] = [];
-    render(
+    await render(
       <FileBreadcrumb
         rootIcon="book-open"
         rootLabel="Shared"
@@ -64,16 +64,16 @@ describe('FileBreadcrumb', () => {
       />,
     );
 
-    fireEvent.press(screen.getByLabelText('Back to Shared'));
-    fireEvent.press(screen.getByLabelText('Back to insights'));
-    fireEvent.press(screen.getByLabelText('uplink'));
+    await fireEvent.press(screen.getByLabelText('Back to Shared'));
+    await fireEvent.press(screen.getByLabelText('Back to insights'));
+    await fireEvent.press(screen.getByLabelText('uplink'));
     expect(visited).toEqual([-1, 0]);
   });
 });
 
 describe('FileNameDialog', () => {
-  const dialog = (onSubmit: (name: string) => Promise<void>) =>
-    render(
+  const dialog = async (onSubmit: (name: string) => Promise<void>) =>
+    await render(
       <FileNameDialog
         title="Rename file"
         initialName="a.md"
@@ -84,12 +84,12 @@ describe('FileNameDialog', () => {
       />,
     );
 
-  it('preselects the stem through the cross-platform selection prop', () => {
+  it('preselects the stem through the cross-platform selection prop', async () => {
     // Web inputs have no native setSelection method; autofocus must not call it.
-    dialog(async () => {});
-    fireEvent(screen.getByLabelText('File name'), 'focus');
+    await dialog(async () => {});
+    await fireEvent(screen.getByLabelText('File name'), 'focus');
     expect(screen.getByLabelText('File name').props.selection).toEqual({ start: 0, end: 1 });
-    fireEvent(screen.getByLabelText('File name'), 'selectionChange', {
+    await fireEvent(screen.getByLabelText('File name'), 'selectionChange', {
       nativeEvent: { selection: { start: 0, end: 1 } },
     });
     expect(screen.getByLabelText('File name').props.selection).toBeUndefined();
@@ -97,19 +97,19 @@ describe('FileNameDialog', () => {
 
   it('offers no rename until the name changes to a valid one', async () => {
     const submitted: string[] = [];
-    dialog(async (name) => {
+    await dialog(async (name) => {
       submitted.push(name);
     });
 
-    fireEvent.press(screen.getByLabelText('Rename'));
-    fireEvent.changeText(screen.getByLabelText('File name'), 'b.md');
+    await fireEvent.press(screen.getByLabelText('Rename'));
+    await fireEvent.changeText(screen.getByLabelText('File name'), 'b.md');
     expect(screen.getByText('"b.md" already exists here.')).toBeTruthy();
-    fireEvent.press(screen.getByLabelText('Rename'));
+    await fireEvent.press(screen.getByLabelText('Rename'));
     expect(submitted).toEqual([]);
 
-    fireEvent.changeText(screen.getByLabelText('File name'), 'c.md');
+    await fireEvent.changeText(screen.getByLabelText('File name'), 'c.md');
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Rename'));
+      await fireEvent.press(screen.getByLabelText('Rename'));
     });
     expect(submitted).toEqual(['c.md']);
   });
@@ -117,11 +117,11 @@ describe('FileNameDialog', () => {
   it('keeps a refused name editable and says why', async () => {
     // The agent can take the name between the check and the request; the
     // server's 409 must not close the dialog and lose what was typed.
-    dialog(() => Promise.reject(new Error('"c.md" already exists')));
+    await dialog(() => Promise.reject(new Error('"c.md" already exists')));
 
-    fireEvent.changeText(screen.getByLabelText('File name'), 'c.md');
+    await fireEvent.changeText(screen.getByLabelText('File name'), 'c.md');
     await act(async () => {
-      fireEvent.press(screen.getByLabelText('Rename'));
+      await fireEvent.press(screen.getByLabelText('Rename'));
     });
 
     expect(screen.getByText('"c.md" already exists')).toBeTruthy();
@@ -144,8 +144,8 @@ describe('explorer styling', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('draws header actions without a fill or a frame', () => {
-    render(
+  it('draws header actions without a fill or a frame', async () => {
+    await render(
       <FileSheetHeader
         title="Files"
         leading={<HeaderTextButton label="Select All" onPress={() => {}} />}

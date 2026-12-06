@@ -30,7 +30,8 @@ describe('repairProject', () => {
       .mockResolvedValueOnce(project);
     let continueRepair: (() => void) | undefined;
     jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
-      continueRepair = buttons?.find((button) => button.text === 'Continue')?.onPress;
+      const handler = buttons?.find((button) => button.text === 'Continue')?.onPress;
+      continueRepair = handler ? () => handler() : undefined;
     });
     const onUpdated = jest.fn();
     let settled = false;

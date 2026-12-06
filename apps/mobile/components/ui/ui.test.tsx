@@ -1,3 +1,4 @@
+import { queryNativeHosts } from '../../__tests__/support/nativeHosts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
@@ -23,8 +24,8 @@ import { tint } from './tint';
 describe('SectionHeader', () => {
   // Section headings are structure, not brand: a pink heading here would spend the
   // signature color the design system reserves for brand moments (§ 3).
-  it('is a grey label heading, never the signature color', () => {
-    render(<SectionHeader title="Claude" />);
+  it('is a grey label heading, never the signature color', async () => {
+    await render(<SectionHeader title="Claude" />);
     const heading = screen.getByRole('header', { name: 'Claude' });
     expect(heading).toHaveStyle({
       color: lightTheme.colors.textMuted,
@@ -36,22 +37,22 @@ describe('SectionHeader', () => {
 
 describe('Button', () => {
   // A second tap on a loading button would run the action twice.
-  it('locks while loading and keeps its label next to the spinner', () => {
+  it('locks while loading and keeps its label next to the spinner', async () => {
     const onPress = jest.fn();
-    render(<Button label="Activate" onPress={onPress} loading />);
+    await render(<Button label="Activate" onPress={onPress} loading />);
     const button = screen.getByRole('button', { name: 'Activate' });
     expect(button).toBeDisabled();
     expect(button.props.accessibilityState).toMatchObject({ busy: true });
     expect(screen.getByText('Activate')).toBeOnTheScreen();
     expect(screen.getByTestId('button-spinner')).toBeOnTheScreen();
-    fireEvent.press(button);
+    await fireEvent.press(button);
     expect(onPress).not.toHaveBeenCalled();
   });
 
-  it('does not run while disabled', () => {
+  it('does not run while disabled', async () => {
     const onPress = jest.fn();
-    render(<Button label="Copy" onPress={onPress} disabled variant="secondary" />);
-    fireEvent.press(screen.getByRole('button', { name: 'Copy' }));
+    await render(<Button label="Copy" onPress={onPress} disabled variant="secondary" />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy' }));
     expect(onPress).not.toHaveBeenCalled();
   });
 });
@@ -59,10 +60,10 @@ describe('Button', () => {
 describe('Row', () => {
   // The action sits beside the pressable area so VoiceOver reaches both; drawn
   // inside as well, the row would show it twice or bury it in the row's label.
-  it('draws its action once, outside the pressable area, in place of trailing', () => {
+  it('draws its action once, outside the pressable area, in place of trailing', async () => {
     const onPress = jest.fn();
     const onAct = jest.fn();
-    render(
+    await render(
       <Row
         title="Ship it"
         onPress={onPress}
@@ -72,13 +73,13 @@ describe('Row', () => {
     );
     expect(screen.getAllByText('Act')).toHaveLength(1);
     expect(screen.queryByText('Trailing value')).toBeNull();
-    fireEvent.press(screen.getByText('Act'));
+    await fireEvent.press(screen.getByText('Act'));
     expect(onAct).toHaveBeenCalled();
     expect(onPress).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByText('Ship it'));
+    await fireEvent.press(screen.getByText('Ship it'));
     expect(onPress).toHaveBeenCalled();
-    screen.unmount();
-    render(
+    await screen.unmount();
+    await render(
       <Row
         title="Ship it"
         action={<Button label="Act" variant="secondary" size="compact" onPress={onAct} />}
@@ -89,8 +90,8 @@ describe('Row', () => {
 
   // Dimmed on the wrapper and again on the pressable, a busy row fell to about
   // 16 % instead of the one disabled opacity.
-  it('dims a disabled row with an action once, the action included', () => {
-    render(
+  it('dims a disabled row with an action once, the action included', async () => {
+    await render(
       <Row
         title="Ship it"
         onPress={jest.fn()}
@@ -117,15 +118,15 @@ describe('Row', () => {
     expect(opacities(screen.getByLabelText('Act'))).toHaveLength(1);
   });
 
-  it('highlights the active destination and keeps its trailing content', () => {
-    const { rerender } = render(
+  it('highlights the active destination and keeps its trailing content', async () => {
+    const { rerender } = await render(
       <Row title="Session" active onPress={jest.fn()} trailing="Running" />,
     );
     const row = screen.getByRole('button', { name: 'Session, Running' });
     expect(row.props.accessibilityState).toMatchObject({ selected: true });
     expect(row).toHaveStyle({ backgroundColor: lightTheme.colors.surfaceAlt });
     expect(screen.getByText('Running')).toBeOnTheScreen();
-    rerender(<Row title="Session" onPress={jest.fn()} trailing="Running" />);
+    await rerender(<Row title="Session" onPress={jest.fn()} trailing="Running" />);
     expect(
       screen.getByRole('button', { name: 'Session, Running' }).props.accessibilityState,
     ).toMatchObject({
@@ -136,10 +137,10 @@ describe('Row', () => {
     });
   });
 
-  it('highlights the whole active row while keeping answers independently pressable', () => {
+  it('highlights the whole active row while keeping answers independently pressable', async () => {
     const onOpen = jest.fn();
     const onAnswer = jest.fn();
-    const { rerender } = render(
+    const { rerender } = await render(
       <Row
         title="Question"
         active
@@ -149,17 +150,19 @@ describe('Row', () => {
     );
     const row = screen.getByRole('button', { name: 'Question' });
     let container = row.parent!;
-    while (container.findAllByProps({ accessibilityLabel: 'Answer' }).length === 0) {
+    while (container.queryAll((node) => node.props.accessibilityLabel === 'Answer').length === 0) {
       container = container.parent!;
     }
     expect(StyleSheet.flatten(container.props.style)).toMatchObject({
       backgroundColor: lightTheme.colors.surfaceAlt,
     });
-    expect(container.findAllByProps({ accessibilityLabel: 'Answer' })).not.toHaveLength(0);
-    fireEvent.press(screen.getByRole('button', { name: 'Answer' }));
+    expect(
+      container.queryAll((node) => node.props.accessibilityLabel === 'Answer'),
+    ).not.toHaveLength(0);
+    await fireEvent.press(screen.getByRole('button', { name: 'Answer' }));
     expect(onAnswer).toHaveBeenCalledTimes(1);
     expect(onOpen).not.toHaveBeenCalled();
-    rerender(
+    await rerender(
       <Row
         title="Question"
         onPress={onOpen}
@@ -184,11 +187,11 @@ describe('Row', () => {
         answers: <Button label="Answer" onPress={jest.fn()} />,
       },
     ],
-  ])('lights the whole row while a row with %s is pressed', (_, extra) => {
-    render(<Row title="Question" onPress={jest.fn()} {...extra} />);
+  ])('lights the whole row while a row with %s is pressed', async (_, extra) => {
+    await render(<Row title="Question" onPress={jest.fn()} {...extra} />);
     const row = screen.getByRole('button', { name: 'Question' });
     let container = row.parent!;
-    while (container.findAllByProps({ accessibilityLabel: 'Answer' }).length === 0) {
+    while (container.queryAll((node) => node.props.accessibilityLabel === 'Answer').length === 0) {
       container = container.parent!;
     }
     const pressedColor = tint(lightTheme.colors.text, 'neutral');
@@ -196,26 +199,29 @@ describe('Row', () => {
       (StyleSheet.flatten(node.props.style) as { backgroundColor?: string } | undefined)
         ?.backgroundColor;
     expect(background(container)).toBeUndefined();
-    fireEvent(row, 'pressIn');
-    expect(background(container)).toBe(pressedColor);
-    // Lit once, on the outside: a second translucent layer would show as a step.
-    // Asked of the style function itself, since a fired event does not set the
-    // pressed state Pressable hands to it.
-    let pressable = row;
-    while (typeof pressable.props.style !== 'function') pressable = pressable.parent!;
-    const style = pressable.props.style as (state: { pressed: boolean }) => unknown;
-    expect(
-      (StyleSheet.flatten(style({ pressed: true }) as never) as { backgroundColor?: string })
-        .backgroundColor,
-    ).toBeUndefined();
-    fireEvent(row, 'pressOut');
-    expect(background(container)).toBeUndefined();
+    const touch = {
+      currentTarget: { measure: jest.fn() },
+      nativeEvent: { pageX: 0, pageY: 0, target: 0 },
+      persist: jest.fn(),
+    };
+    jest.useFakeTimers();
+    try {
+      await fireEvent(row, 'responderGrant', touch);
+      expect(background(container)).toBe(pressedColor);
+      // A second tint on the button host would show a step in the surface.
+      expect(background(row)).toBeUndefined();
+      await fireEvent(row, 'responderRelease', touch);
+      await act(() => jest.runOnlyPendingTimers());
+      expect(background(container)).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   // A plain row keeps its active highlight while pressed; a wrapped one must
   // not trade it for the pressed tint, or the selection flickers on every tap.
-  it('keeps the active highlight while an active row with answers is pressed', () => {
-    render(
+  it('keeps the active highlight while an active row with answers is pressed', async () => {
+    await render(
       <Row
         title="Question"
         active
@@ -225,30 +231,34 @@ describe('Row', () => {
     );
     const row = screen.getByRole('button', { name: 'Question' });
     let container = row.parent!;
-    while (container.findAllByProps({ accessibilityLabel: 'Answer' }).length === 0) {
+    while (container.queryAll((node) => node.props.accessibilityLabel === 'Answer').length === 0) {
       container = container.parent!;
     }
-    fireEvent(row, 'pressIn');
+    await fireEvent(row, 'responderGrant', {
+      currentTarget: { measure: jest.fn() },
+      nativeEvent: { pageX: 0, pageY: 0, target: 0 },
+      persist: jest.fn(),
+    });
     expect(StyleSheet.flatten(container.props.style)).toMatchObject({
       backgroundColor: lightTheme.colors.surfaceAlt,
     });
   });
 
   // The chevron promises navigation; a row that only acts in place must not show it.
-  it('shows the chevron only for rows that navigate', () => {
+  it('shows the chevron only for rows that navigate', async () => {
     // Count the drawn glyph (the mocked Feather host), not the wrappers around it.
     const chevrons = () =>
-      screen
-        .UNSAFE_queryAllByProps({ name: 'chevron-right' })
+      screen.container
+        .queryAll((node) => node.props.name === 'chevron-right')
         .filter((node) => (node.type as unknown) === 'Feather');
-    const { rerender } = render(<Row title="Copy last recording" onPress={jest.fn()} />);
+    const { rerender } = await render(<Row title="Copy last recording" onPress={jest.fn()} />);
     expect(chevrons()).toHaveLength(0);
-    rerender(<Row title="Diagnostics" onPress={jest.fn()} navigates />);
+    await rerender(<Row title="Diagnostics" onPress={jest.fn()} navigates />);
     expect(chevrons()).toHaveLength(1);
   });
 
-  it('retains attention and success icon colors on navigable status rows', () => {
-    const { rerender } = render(
+  it('retains attention and success icon colors on navigable status rows', async () => {
+    const { rerender } = await render(
       <Row
         title="Finding"
         leading={{ icon: 'shield', intent: 'needsSetup' }}
@@ -257,11 +267,11 @@ describe('Row', () => {
       />,
     );
     const icon = () =>
-      screen
-        .UNSAFE_getAllByProps({ name: 'shield' })
+      screen.container
+        .queryAll((node) => node.props.name === 'shield')
         .find((node) => (node.type as unknown) === 'Feather')!;
     expect(icon().props.color).toBe(lightTheme.colors.attention);
-    rerender(
+    await rerender(
       <Row
         title="Fixed"
         leading={{ icon: 'shield', intent: 'ready' }}
@@ -274,8 +284,8 @@ describe('Row', () => {
 
   // VoiceOver hears a pressable row as one element; a status left out of its
   // label is a state nobody hears.
-  it('speaks the subtitle and trailing status as part of a pressable row', () => {
-    render(
+  it('speaks the subtitle and trailing status as part of a pressable row', async () => {
+    await render(
       <Row
         title="Server update"
         subtitle="4.36.0 available"
@@ -291,9 +301,9 @@ describe('Row', () => {
 
   // VoiceOver hears a pressable row as one element, so a button inside it is
   // an action nobody using VoiceOver can reach.
-  it('warns about a button inside a pressable row', () => {
+  it('warns about a button inside a pressable row', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
-    render(
+    await render(
       <Row
         title="Recording"
         onPress={jest.fn()}
@@ -306,8 +316,8 @@ describe('Row', () => {
 
   // A single-choice list must read as one control: the selected option is
   // announced as checked, and no option promises navigation.
-  it('announces an option of a single-choice list as a checked or unchecked radio', () => {
-    render(
+  it('announces an option of a single-choice list as a checked or unchecked radio', async () => {
+    await render(
       <>
         <Row title="Claude" selected onPress={jest.fn()} navigates />
         <Row title="Codex" selected={false} onPress={jest.fn()} trailing="Default" />
@@ -322,8 +332,8 @@ describe('Row', () => {
     });
     expect(screen.queryByText('Default')).toBeNull();
     const glyphs = (name: string) =>
-      screen
-        .UNSAFE_queryAllByProps({ name })
+      screen.container
+        .queryAll((node) => node.props.name === name)
         .filter((node) => (node.type as unknown) === 'Feather');
     expect(glyphs('check')).toHaveLength(1);
     expect(glyphs('chevron-right')).toHaveLength(0);
@@ -331,8 +341,8 @@ describe('Row', () => {
 
   // Several rights can hold at once: announced as radios, a screen reader would
   // promise that checking one clears the others.
-  it('announces an option of a multiple-choice list as a checkbox', () => {
-    render(
+  it('announces an option of a multiple-choice list as a checkbox', async () => {
+    await render(
       <>
         <Row title="Can edit" selected multiple onPress={jest.fn()} />
         <Row title="Can manage" selected={false} multiple onPress={jest.fn()} />
@@ -349,12 +359,12 @@ describe('Row', () => {
 
   // Cyan marks what can be tapped (docs/design-system.md § 2): a row icon in
   // the action color on a row that does nothing would promise an action.
-  it('colors the icon of a tappable row and leaves an inert row grey', () => {
+  it('colors the icon of a tappable row and leaves an inert row grey', async () => {
     const iconColor = (icon: string) =>
-      screen
-        .UNSAFE_queryAllByProps({ name: icon })
+      screen.container
+        .queryAll((node) => node.props.name === icon)
         .find((node) => (node.type as unknown) === 'Feather')?.props.color as string;
-    render(
+    await render(
       <>
         <Row title="Diagnostics" leading={{ icon: 'activity' }} onPress={jest.fn()} />
         <Row title="Version" leading={{ icon: 'info' }} />
@@ -381,35 +391,35 @@ describe('Row', () => {
     ['transient', <StatusDot key="t" intent="transient" label="Starting secure workspace…" />],
     ['ready', <StatusDot key="r" intent="ready" label="Starting secure workspace…" />],
     ['tag', <StatusTag key="g" intent="needsSetup" label="Starting secure workspace…" />],
-  ])('keeps a long %s status from crowding out the title', (_, status) => {
-    render(<Row title="Sandbox" trailing={status} onPress={jest.fn()} navigates />);
+  ])('keeps a long %s status from crowding out the title', async (_, status) => {
+    await render(<Row title="Sandbox" trailing={status} onPress={jest.fn()} navigates />);
     expect(screen.getByText('Starting secure workspace…').props.numberOfLines).toBe(1);
-    const trailing = screen
-      .UNSAFE_getAllByType(View)
-      .find((node) => StyleSheet.flatten(node.props.style)?.maxWidth === '45%');
+    const trailing = queryNativeHosts(screen, 'View').find(
+      (node) => StyleSheet.flatten(node.props.style)?.maxWidth === '45%',
+    );
     expect(trailing).toBeDefined();
   });
 
-  it('renders a plain trailing value as muted text', () => {
-    render(<Row title="Tasks" trailing="On" />);
+  it('renders a plain trailing value as muted text', async () => {
+    await render(<Row title="Tasks" trailing="On" />);
     expect(screen.getByText('On')).toBeOnTheScreen();
   });
 });
 
 describe('ToggleRow', () => {
-  it('is one switch for the whole row and reports its state', () => {
+  it('is one switch for the whole row and reports its state', async () => {
     const onValueChange = jest.fn();
-    render(<ToggleRow title="Online sharing" value onValueChange={onValueChange} />);
+    await render(<ToggleRow title="Online sharing" value onValueChange={onValueChange} />);
     const row = screen.getByRole('switch', { name: 'Online sharing' });
     expect(row.props.accessibilityState).toMatchObject({ checked: true });
-    fireEvent.press(row);
+    await fireEvent.press(row);
     expect(onValueChange).toHaveBeenCalledWith(false);
   });
 
-  it('cannot be flipped again while the server confirms the last change', () => {
+  it('cannot be flipped again while the server confirms the last change', async () => {
     const onValueChange = jest.fn();
-    render(<ToggleRow title="Remote access" value onValueChange={onValueChange} switching />);
-    fireEvent.press(screen.getByRole('switch', { name: 'Remote access' }));
+    await render(<ToggleRow title="Remote access" value onValueChange={onValueChange} switching />);
+    await fireEvent.press(screen.getByRole('switch', { name: 'Remote access' }));
     expect(onValueChange).not.toHaveBeenCalled();
   });
 });
@@ -417,40 +427,44 @@ describe('ToggleRow', () => {
 describe('TextField', () => {
   // Inline text sits in a card whose head already names it: a second visible
   // label repeats the head, but VoiceOver still needs the field's name.
-  it('drops the visible label and field chrome inline, but keeps the field named', () => {
-    render(
+  it('drops the visible label and field chrome inline, but keeps the field named', async () => {
+    await render(
       <TextField label="Project instructions" value="Rules" onChangeText={jest.fn()} inline />,
     );
     expect(screen.queryByText('Project instructions')).toBeNull();
     const input = screen.getByLabelText('Project instructions');
     let ancestor = input.parent;
-    while (ancestor && ancestor.type !== View) ancestor = ancestor.parent;
+    while (ancestor && ancestor.type !== 'RCTView' && ancestor.type !== 'View')
+      ancestor = ancestor.parent;
     const field = StyleSheet.flatten(ancestor!.props.style);
     expect(field.borderWidth).toBe(0);
     expect(field.backgroundColor).toBe('transparent');
-    fireEvent(input, 'focus');
+    await fireEvent(input, 'focus');
     expect(StyleSheet.flatten(ancestor!.props.style).borderWidth).toBe(0);
   });
 
-  it('keeps a native stacking context around the input before and after focus', () => {
-    render(<TextField label="Meeting link" value="" onChangeText={jest.fn()} keyboardType="url" />);
+  it('keeps a native stacking context around the input before and after focus', async () => {
+    await render(
+      <TextField label="Meeting link" value="" onChangeText={jest.fn()} keyboardType="url" />,
+    );
     const input = screen.getByLabelText('Meeting link');
     // Fabric otherwise reparents the input when the focus shadow first appears,
     // dismissing the native keyboard. Jest does not simulate native flattening.
     let ancestor = input.parent;
-    while (ancestor && ancestor.type !== View) ancestor = ancestor.parent;
+    while (ancestor && ancestor.type !== 'RCTView' && ancestor.type !== 'View')
+      ancestor = ancestor.parent;
     const container = ancestor!;
     expect(container.props.collapsable).toBe(false);
-    fireEvent(input, 'focus');
+    await fireEvent(input, 'focus');
     expect(screen.getByLabelText('Meeting link')).toBe(input);
     expect(container.props.collapsable).toBe(false);
-    fireEvent(input, 'blur');
+    await fireEvent(input, 'blur');
     expect(container.props.collapsable).toBe(false);
   });
 
   // The spec keeps invalid input in place so it can be corrected.
-  it('keeps the entered text and explains the error in a hint box', () => {
-    render(
+  it('keeps the entered text and explains the error in a hint box', async () => {
+    await render(
       <TextField
         label="Uplink subscription key"
         value="sk-9c10"
@@ -466,8 +480,8 @@ describe('TextField', () => {
   });
 
   // Autocorrect rewrites keys and addresses; it must stay on for prose.
-  it('turns off autocorrect only for literal input', () => {
-    render(
+  it('turns off autocorrect only for literal input', async () => {
+    await render(
       <>
         <TextField label="Notes" value="" onChangeText={jest.fn()} multiline />
         <TextField label="Server address" value="" onChangeText={jest.fn()} keyboardType="url" />
@@ -478,8 +492,10 @@ describe('TextField', () => {
   });
 
   // A pasted certificate corrected or capitalized by the keyboard no longer verifies.
-  it('turns off autocorrect for literal multiline input', () => {
-    render(<TextField label="Private key" value="" onChangeText={jest.fn()} multiline literal />);
+  it('turns off autocorrect for literal multiline input', async () => {
+    await render(
+      <TextField label="Private key" value="" onChangeText={jest.fn()} multiline literal />,
+    );
     expect(screen.getByLabelText('Private key').props.autoCorrect).toBe(false);
     expect(screen.getByLabelText('Private key').props.autoCapitalize).toBe('none');
     expect(screen.getByLabelText('Private key').props.spellCheck).toBe(false);
@@ -487,8 +503,8 @@ describe('TextField', () => {
 
   // Two fields both labelled "Token" would be indistinguishable to VoiceOver,
   // including the control that reveals one of them.
-  it('speaks the override label for the field and its reveal control', () => {
-    render(
+  it('speaks the override label for the field and its reveal control', async () => {
+    await render(
       <TextField
         label="Token"
         accessibilityLabel="Transcription token"
@@ -503,21 +519,21 @@ describe('TextField', () => {
 
   // A subscription key offered to the password manager ends up stored as a
   // password; the platform at least has to be told not to.
-  it('masks a secret, asks the platform to keep it out of autofill and reveals it', () => {
-    render(<TextField label="Key" value="secret" onChangeText={jest.fn()} secret />);
+  it('masks a secret, asks the platform to keep it out of autofill and reveals it', async () => {
+    await render(<TextField label="Key" value="secret" onChangeText={jest.fn()} secret />);
     const input = screen.getByLabelText('Key');
     expect(input.props.secureTextEntry).toBe(true);
     expect(input.props.textContentType).toBe('none');
     expect(input.props.autoComplete).toBe('off');
     expect(input.props.importantForAutofill).toBe('no');
-    fireEvent.press(screen.getByRole('button', { name: 'Show Key' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Show Key' }));
     expect(screen.getByLabelText('Key').props.secureTextEntry).toBe(false);
   });
 });
 
 describe('Status', () => {
-  it('always names the state in words, not just in color', () => {
-    render(
+  it('always names the state in words, not just in color', async () => {
+    await render(
       <>
         <StatusTag intent="ready" label="Active" />
         <StatusDot intent="needsSetup" label="Rejected" />
@@ -529,16 +545,16 @@ describe('Status', () => {
     expect(screen.getByLabelText('Rejected, needs attention')).toBeOnTheScreen();
   });
 
-  it('shows a spinner for transient states instead of a colored tag', () => {
-    render(<StatusTag intent="transient" label="Connecting" />);
+  it('shows a spinner for transient states instead of a colored tag', async () => {
+    await render(<StatusTag intent="transient" label="Connecting" />);
     expect(screen.getByLabelText('Connecting, in progress')).toBeOnTheScreen();
-    expect(screen.UNSAFE_getByType(require('react-native').ActivityIndicator)).toBeTruthy();
+    expect(screen.container.queryAll((node) => node.type === 'ActivityIndicator')[0]).toBeTruthy();
   });
 });
 
 describe('ConfirmSheet', () => {
-  function renderSheet(onConfirm: () => void | Promise<void>, onCancel = jest.fn()) {
-    render(
+  async function renderSheet(onConfirm: () => void | Promise<void>, onCancel = jest.fn()) {
+    await render(
       <ConfirmSheet
         visible
         title="Turn off Online sharing?"
@@ -553,17 +569,17 @@ describe('ConfirmSheet', () => {
   }
 
   // Dismissing must never be read as consent to the destructive action.
-  it('cancels when dismissed through the scrim and never confirms', () => {
+  it('cancels when dismissed through the scrim and never confirms', async () => {
     const onConfirm = jest.fn();
-    const onCancel = renderSheet(onConfirm);
-    fireEvent.press(screen.getByTestId('sheet-scrim'));
+    const onCancel = await renderSheet(onConfirm);
+    await fireEvent.press(screen.getByTestId('sheet-scrim'));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it('announces the question when it opens', () => {
+  it('announces the question when it opens', async () => {
     const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
-    renderSheet(jest.fn());
+    await renderSheet(jest.fn());
     expect(announce).toHaveBeenCalledWith(
       'Turn off Online sharing? Active public links will be revoked.',
     );
@@ -571,15 +587,15 @@ describe('ConfirmSheet', () => {
   });
 
   // Two taps in the same frame both see the unlocked state; only one may run.
-  it('starts the action once for two taps before the next render', () => {
+  it('starts the action once for two taps before the next render', async () => {
     const onConfirm = jest.fn(() => new Promise<void>(() => undefined));
-    renderSheet(onConfirm);
+    await renderSheet(onConfirm);
     // The Button component's own handler, called twice without a render between.
-    const press = screen.UNSAFE_getByProps({ label: 'Turn off' }).props.onPress as () => void;
+    const button = screen.getByRole('button', { name: 'Turn off' });
     // One act(): both taps land before React renders again.
-    act(() => {
-      press();
-      press();
+    await act(async () => {
+      await fireEvent.press(button);
+      await fireEvent.press(button);
     });
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
@@ -592,11 +608,11 @@ describe('ConfirmSheet', () => {
           fail = reject;
         }),
     );
-    const onCancel = renderSheet(onConfirm);
-    fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
+    const onCancel = await renderSheet(onConfirm);
+    await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Turn off' })).toBeDisabled();
-    fireEvent.press(screen.getByTestId('sheet-scrim'));
+    await fireEvent.press(screen.getByTestId('sheet-scrim'));
     expect(onCancel).not.toHaveBeenCalled();
     await act(async () => {
       fail(new Error('offline'));
@@ -630,32 +646,32 @@ describe('useConfirm', () => {
   // Asking is not doing: the action runs only from the sheet's own button.
   it('runs the action only after it is confirmed, then closes', async () => {
     const onConfirm = jest.fn();
-    render(<Screen onConfirm={onConfirm} />);
-    fireEvent.press(screen.getByRole('button', { name: 'Remove device' }));
+    await render(<Screen onConfirm={onConfirm} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove device' }));
     expect(screen.getByText('Remove paired device?')).toBeOnTheScreen();
     expect(onConfirm).not.toHaveBeenCalled();
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Remove' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Remove' }));
     });
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
   });
 
-  it('never runs the action when cancelled', () => {
+  it('never runs the action when cancelled', async () => {
     const onConfirm = jest.fn();
-    render(<Screen onConfirm={onConfirm} />);
-    fireEvent.press(screen.getByRole('button', { name: 'Remove device' }));
-    fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await render(<Screen onConfirm={onConfirm} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove device' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
   // A failed action keeps the question open for another try.
   it('stays open when the action fails', async () => {
     const onConfirm = jest.fn().mockRejectedValue(new Error('offline'));
-    render(<Screen onConfirm={onConfirm} />);
-    fireEvent.press(screen.getByRole('button', { name: 'Remove device' }));
+    await render(<Screen onConfirm={onConfirm} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove device' }));
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Remove' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Remove' }));
     });
     expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled();
   });
@@ -692,24 +708,24 @@ describe('useConfirm', () => {
   // reaches the action.
   it('hands the switch’s final value to the action', async () => {
     const onConfirm = jest.fn();
-    render(<Asking onConfirm={onConfirm} />);
-    fireEvent.press(screen.getByRole('button', { name: 'Delete session' }));
-    fireEvent.press(screen.getByText('Use for the Wiki'));
+    await render(<Asking onConfirm={onConfirm} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete session' }));
+    await fireEvent.press(screen.getByText('Use for the Wiki'));
     await act(async () => {
-      fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
     });
     expect(onConfirm).toHaveBeenCalledWith(false);
   });
 
   // Asked right after another sheet closed, it waits for that sheet's fade-out,
   // but it does appear even when the interaction never settles.
-  it('appears after a closing sheet has faded out', () => {
+  it('appears after a closing sheet has faded out', async () => {
     jest.useFakeTimers();
     try {
-      render(<Asking onConfirm={jest.fn()} afterSheet />);
-      fireEvent.press(screen.getByRole('button', { name: 'Delete session' }));
+      await render(<Asking onConfirm={jest.fn()} afterSheet />);
+      await fireEvent.press(screen.getByRole('button', { name: 'Delete session' }));
       expect(screen.queryByText('Delete session?')).toBeNull();
-      act(() => jest.advanceTimersByTime(400));
+      await act(() => jest.advanceTimersByTime(400));
       expect(screen.getByText('Delete session?')).toBeOnTheScreen();
     } finally {
       jest.useRealTimers();
@@ -795,25 +811,26 @@ describe('toneColor', () => {
 });
 
 describe('CardHead', () => {
-  it('shows an approval subject in full when requested', () => {
+  it('shows an approval subject in full when requested', async () => {
     const title = `Send to session ${'destination'.repeat(8)}?`;
-    const view = render(<CardHead title={title} wrapTitle />);
+    const view = await render(<CardHead title={title} wrapTitle />);
     expect(screen.getByText(title).props.numberOfLines).toBeUndefined();
-    view.rerender(<CardHead title={title} />);
+    await view.rerender(<CardHead title={title} />);
     expect(screen.getByText(title).props.numberOfLines).toBe(2);
   });
 
-  it('draws a leading mark in the same tile a row uses', () => {
-    render(<CardHead title="acme/api" leading={{ element: <View testID="host-mark" /> }} />);
+  it('draws a leading mark in the same tile a row uses', async () => {
+    await render(<CardHead title="acme/api" leading={{ element: <View testID="host-mark" /> }} />);
     let tile = screen.getByTestId('host-mark').parent;
-    while (tile && (tile.type !== View || tile.props.style === undefined)) tile = tile.parent;
+    while (tile && (!['RCTView', 'View'].includes(tile.type) || tile.props.style === undefined))
+      tile = tile.parent;
     expect(StyleSheet.flatten(tile!.props.style)).toMatchObject({ width: 32, height: 32 });
   });
 
   // Sharing the row's trailing rule (shrink, at most 45 %) cut a card's tag to
   // "PERMISSI…" beside the dismiss button; the tag is the card's verdict.
-  it('keeps the status tag whole and lets the title give way', () => {
-    render(
+  it('keeps the status tag whole and lets the title give way', async () => {
+    await render(
       <CardHead
         title="Run trusted command with 2 secrets?"
         trailing={<StatusTag intent="needsSetup" label="Permission" />}
@@ -828,8 +845,8 @@ describe('CardHead', () => {
 
 describe('SystemNotice', () => {
   // Raw diagnostics are never the explanation: they stay folded until asked for.
-  it('keeps technical output behind Details and names the state in words', () => {
-    render(
+  it('keeps technical output behind Details and names the state in words', async () => {
+    await render(
       <SystemNotice
         intent="needsSetup"
         title="Agent couldn’t start"
@@ -840,17 +857,17 @@ describe('SystemNotice', () => {
     expect(screen.getByText('Agent couldn’t start')).toBeOnTheScreen();
     expect(screen.getByLabelText('Agent couldn’t start, needs attention')).toBeOnTheScreen();
     expect(screen.queryByText('codex: refused')).toBeNull();
-    fireEvent.press(screen.getByRole('button', { name: 'Details' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByText('codex: refused')).toBeOnTheScreen();
-    fireEvent.press(screen.getByRole('button', { name: 'Hide details' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Hide details' }));
     expect(screen.queryByText('codex: refused')).toBeNull();
   });
 
-  it('shows progress with a spinner and opens its target when it links somewhere', () => {
+  it('shows progress with a spinner and opens its target when it links somewhere', async () => {
     const onPress = jest.fn();
-    const { rerender } = render(<SystemNotice intent="transient" title="Preparing" />);
+    const { rerender } = await render(<SystemNotice intent="transient" title="Preparing" />);
     expect(screen.getByLabelText('Preparing, in progress')).toBeOnTheScreen();
-    rerender(
+    await rerender(
       <SystemNotice
         intent="unknown"
         title="Agent planned 3 steps"
@@ -859,7 +876,9 @@ describe('SystemNotice', () => {
         accessibilityLabel="Agent planned 3 steps. Open Tasks"
       />,
     );
-    fireEvent.press(screen.getByRole('button', { name: 'Agent planned 3 steps. Open Tasks' }));
+    await fireEvent.press(
+      screen.getByRole('button', { name: 'Agent planned 3 steps. Open Tasks' }),
+    );
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 });

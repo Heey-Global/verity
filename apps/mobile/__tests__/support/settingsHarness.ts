@@ -32,7 +32,9 @@ const removeListeners = new Set<(event: RemoveEvent) => void>();
 export const mockNavigation = {
   addListener: (_type: 'beforeRemove', listener: (event: RemoveEvent) => void) => {
     removeListeners.add(listener);
-    return () => removeListeners.delete(listener);
+    return () => {
+      removeListeners.delete(listener);
+    };
   },
   // As in React Navigation, a dispatched removal asks the listeners again.
   dispatch: jest.fn<void, [unknown]>((action) => {
@@ -109,6 +111,14 @@ export function expoRouterMock(): Record<string, unknown> {
     useLocalSearchParams: () => searchParams,
     // `beforeRemove` listeners land here, so a test can play back or swipe.
     useNavigation: () => mockNavigation,
+    usePreventRemove: (prevent: boolean, onRemove: (options: { repeat: () => void }) => void) =>
+      react.useEffect(() => {
+        if (!prevent) return;
+        return mockNavigation.addListener('beforeRemove', (event) => {
+          event.preventDefault();
+          onRemove({ repeat: () => mockRemoved(event.data.action) });
+        });
+      }, [prevent, onRemove]),
   };
 }
 

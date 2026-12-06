@@ -24,9 +24,9 @@ it('changes the project default without revoking separate chat grants', async ()
     enableProjectGoogleConnection: jest.fn().mockResolvedValue({ enabled: true }),
     disableProjectGoogleConnection: jest.fn(),
   });
-  render(<ProjectGoogleServices client={client} projectId="p1" />);
+  await render(<ProjectGoogleServices client={client} projectId="p1" />);
   await screen.findAllByText('one@example.test');
-  fireEvent.press(screen.getAllByText('one@example.test')[0]!);
+  await fireEvent.press(screen.getAllByText('one@example.test')[0]!);
   await waitFor(() =>
     expect(client.enableProjectGoogleConnection).toHaveBeenCalledWith('p1', 'gmail', 'one'),
   );

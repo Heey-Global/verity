@@ -1,3 +1,4 @@
+import { queryNativeHosts } from '../__tests__/support/nativeHosts';
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('../lib/verityConversation', () => ({
   useVerity: jest.fn(),
@@ -35,7 +36,6 @@ jest.mock('../lib/attachments', () => ({
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import type { AssistantConversationItem } from '@verity/mobile';
 import { router } from 'expo-router';
-import { Modal } from 'react-native';
 
 import { pickFiles } from '../lib/attachments';
 
@@ -74,14 +74,14 @@ beforeEach(() => {
   jest.mocked(useVerity).mockReturnValue(ready);
 });
 
-it('starts listening when opened from a tap and sends with the project as context', () => {
-  const screen = render(<VerityPanel mode="voice" projectId="site" onClose={jest.fn()} />);
+it('starts listening when opened from a tap and sends with the project as context', async () => {
+  const screen = await render(<VerityPanel mode="voice" projectId="site" onClose={jest.fn()} />);
   expect(mockVoice.toggle).toHaveBeenCalledTimes(1);
   // A task is an outcome Verity reports, and saying so is part of the outcome.
   expect(screen.getByText('Task · no work started')).toBeTruthy();
   expect(screen.getByLabelText('Saved, ready')).toBeTruthy();
-  fireEvent.changeText(screen.getByLabelText('Message to Verity'), 'Is Hansen done?');
-  fireEvent.press(screen.getByLabelText('Send to Verity'));
+  await fireEvent.changeText(screen.getByLabelText('Message to Verity'), 'Is Hansen done?');
+  await fireEvent.press(screen.getByLabelText('Send to Verity'));
   expect(sendToVerity).toHaveBeenCalledWith({
     text: 'Is Hansen done?',
     input: 'text',
@@ -89,12 +89,12 @@ it('starts listening when opened from a tap and sends with the project as contex
   });
 });
 
-it('opens for typing without the microphone when held', () => {
-  render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+it('opens for typing without the microphone when held', async () => {
+  await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(mockVoice.toggle).not.toHaveBeenCalled();
 });
 
-it('answers her question with the question’s id, so a stale tap is caught', () => {
+it('answers her question with the question’s id, so a stale tap is caught', async () => {
   jest.mocked(useVerity).mockReturnValue({
     ...ready,
     conversation: {
@@ -108,12 +108,12 @@ it('answers her question with the question’s id, so a stale tap is caught', ()
       },
     },
   });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
-  fireEvent.press(screen.getByText('Müller'));
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  await fireEvent.press(screen.getByText('Müller'));
   expect(answerVerity).toHaveBeenCalledWith('q-4', ['Müller']);
 });
 
-it('sends an approval it cannot show in full to the conversation instead of deciding it', () => {
+it('sends an approval it cannot show in full to the conversation instead of deciding it', async () => {
   const onClose = jest.fn();
   jest.mocked(useVerity).mockReturnValue({
     ...ready,
@@ -124,14 +124,14 @@ it('sends an approval it cannot show in full to the conversation instead of deci
       approvals: [{ id: 'perm-1', tool: 'verity_gmail' }],
     },
   });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
   expect(screen.queryByText('Allow')).toBeNull();
-  fireEvent.press(screen.getByText('Review in session'));
+  await fireEvent.press(screen.getByText('Review in session'));
   expect(onClose).toHaveBeenCalled();
   expect(router.push).toHaveBeenCalledWith('/session/assistant');
 });
 
-it('says why Verity cannot listen and keeps unsent words with retry and discard', () => {
+it('says why Verity cannot listen and keeps unsent words with retry and discard', async () => {
   jest.mocked(useVerity).mockReturnValue({
     access: 'ready',
     notice: null,
@@ -149,51 +149,51 @@ it('says why Verity cannot listen and keeps unsent words with retry and discard'
       },
     ],
   });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(screen.getByText(/Verity is switched off\. What you say stays here/)).toBeTruthy();
   expect(screen.getByText('Call Jonas')).toBeTruthy();
   expect(screen.getByText('Retry')).toBeTruthy();
   expect(screen.getByText('Discard')).toBeTruthy();
 });
 
-it('tells a member who is not an administrator that Verity is not theirs to use', () => {
+it('tells a member who is not an administrator that Verity is not theirs to use', async () => {
   jest.mocked(useVerity).mockReturnValue({ ...ready, access: 'denied', conversation: null });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(screen.getByText(/available to administrators/)).toBeTruthy();
 });
 
-it('stops dictation on send and sends once the final words are in', () => {
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+it('stops dictation on send and sends once the final words are in', async () => {
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   mockVoice.state = 'recording';
-  fireEvent.changeText(screen.getByLabelText('Message to Verity'), 'Call Hansen');
-  fireEvent.press(screen.getByLabelText('Send to Verity'));
+  await fireEvent.changeText(screen.getByLabelText('Message to Verity'), 'Call Hansen');
+  await fireEvent.press(screen.getByLabelText('Send to Verity'));
   expect(mockVoice.toggle).toHaveBeenCalledTimes(1);
   expect(mockVoice.abort).not.toHaveBeenCalled();
   expect(sendToVerity).not.toHaveBeenCalled();
   // The recognizer delivered its final result and stopped.
-  fireEvent.changeText(screen.getByLabelText('Message to Verity'), 'Call Hansen tomorrow');
+  await fireEvent.changeText(screen.getByLabelText('Message to Verity'), 'Call Hansen tomorrow');
   mockVoice.state = 'idle';
-  screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  await screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(sendToVerity).toHaveBeenCalledWith(
     expect.objectContaining({ text: 'Call Hansen tomorrow' }),
   );
 });
 
-it('keeps the words instead of sending when dictation failed', () => {
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+it('keeps the words instead of sending when dictation failed', async () => {
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   mockVoice.state = 'recording';
-  fireEvent.changeText(screen.getByLabelText('Message to Verity'), 'Call Han');
-  fireEvent.press(screen.getByLabelText('Send to Verity'));
+  await fireEvent.changeText(screen.getByLabelText('Message to Verity'), 'Call Han');
+  await fireEvent.press(screen.getByLabelText('Send to Verity'));
   mockVoice.state = 'idle';
   mockVoice.error = 'Speech recognition stopped.';
-  screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  await screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(sendToVerity).not.toHaveBeenCalled();
   expect(screen.getByDisplayValue('Call Han')).toBeTruthy();
 });
 
 // The panel looked unlike Verity anywhere else: a bare title, "Listening" twice,
 // unmarked answers and a composer of its own (docs/design-system.md § 5.8).
-it('wears Verity’s identity, says listening once and marks her answers', () => {
+it('wears Verity’s identity, says listening once and marks her answers', async () => {
   mockVoice.state = 'recording';
   jest.mocked(useVerity).mockReturnValue({
     ...ready,
@@ -206,13 +206,13 @@ it('wears Verity’s identity, says listening once and marks her answers', () =>
     },
   });
   const onClose = jest.fn();
-  const screen = render(<VerityPanel mode="voice" projectId="site" onClose={onClose} />);
+  const screen = await render(<VerityPanel mode="voice" projectId="site" onClose={onClose} />);
   expect(screen.getAllByTestId('verity-mark').length).toBeGreaterThanOrEqual(2);
   expect(screen.queryByText('Listening')).toBeNull();
   expect(screen.getByLabelText('Message to Verity').props.placeholder).toBe('Listening…');
   expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeTruthy();
   expect(screen.getByTestId('verity-reply')).toHaveTextContent('Saved it for the Hansen project.');
-  fireEvent.press(screen.getByLabelText('Open full conversation'));
+  await fireEvent.press(screen.getByLabelText('Open full conversation'));
   expect(onClose).toHaveBeenCalled();
   expect(router.push).toHaveBeenCalledWith('/session/assistant');
 });
@@ -236,14 +236,14 @@ describe('meetings Verity prepares', () => {
     },
   });
 
-  it('opens the filled-in start screen once, when it is readied while the panel is open', () => {
+  it('opens the filled-in start screen once, when it is readied while the panel is open', async () => {
     const onClose = jest.fn();
     jest.mocked(useVerity).mockReturnValue(withItems({ ...prepared, state: 'pending' }));
-    const screen = render(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
+    const screen = await render(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
     expect(router.push).not.toHaveBeenCalled();
     jest.mocked(useVerity).mockReturnValue(withItems({ ...prepared, state: 'ready' }));
-    screen.rerender(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
-    screen.rerender(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
+    await screen.rerender(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
+    await screen.rerender(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
     expect(router.push).toHaveBeenCalledTimes(1);
     expect(router.push).toHaveBeenCalledWith({
       pathname: '/meeting/[sessionId]',
@@ -258,39 +258,39 @@ describe('meetings Verity prepares', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('does not pull the user into a meeting a turn they left was still readying', () => {
+  it('does not pull the user into a meeting a turn they left was still readying', async () => {
     jest
       .mocked(useVerity)
       .mockReturnValue(withItems({ ...prepared, at: Date.now() - 10 * 60_000, state: 'pending' }));
-    const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+    const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
     jest
       .mocked(useVerity)
       .mockReturnValue(withItems({ ...prepared, at: Date.now() - 10 * 60_000, state: 'ready' }));
-    screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+    await screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
     expect(router.push).not.toHaveBeenCalled();
   });
 
-  it('does not open a meeting readied long ago that a refresh brings in', () => {
-    const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  it('does not open a meeting readied long ago that a refresh brings in', async () => {
+    const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
     jest
       .mocked(useVerity)
       .mockReturnValue(withItems({ ...prepared, at: Date.now() - 10 * 60_000, state: 'ready' }));
-    screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+    await screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
     expect(router.push).not.toHaveBeenCalled();
   });
 
   // Reopening the panel later must not throw the user into an old meeting.
-  it('leaves meetings that were there before the panel opened to a tap', () => {
+  it('leaves meetings that were there before the panel opened to a tap', async () => {
     jest
       .mocked(useVerity)
       .mockReturnValue(
         withItems({ ...prepared, mode: 'in_person', eventKey: null, state: 'ready' }),
       );
-    const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
-    screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+    const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+    await screen.rerender(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
     expect(router.push).not.toHaveBeenCalled();
     expect(screen.getByText('Ready to start · in person')).toBeTruthy();
-    fireEvent.press(screen.getByText('Open start screen'));
+    await fireEvent.press(screen.getByText('Open start screen'));
     expect(router.push).toHaveBeenCalledWith({
       pathname: '/meeting/[sessionId]',
       params: {
@@ -302,7 +302,7 @@ describe('meetings Verity prepares', () => {
     });
   });
 
-  it('opens the running meeting Verity joined, and the start screen when she could not', () => {
+  it('opens the running meeting Verity joined, and the start screen when she could not', async () => {
     jest
       .mocked(useVerity)
       .mockReturnValue(
@@ -311,14 +311,14 @@ describe('meetings Verity prepares', () => {
           { ...prepared, id: 't-7', action: 'join', state: 'failed' },
         ),
       );
-    const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
-    fireEvent.press(screen.getByText('Open meeting'));
+    const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+    await fireEvent.press(screen.getByText('Open meeting'));
     expect(router.push).toHaveBeenLastCalledWith({
       pathname: '/meeting/[sessionId]',
       params: { sessionId: 'assistant' },
     });
     expect(screen.getByText('Verity could not join')).toBeTruthy();
-    fireEvent.press(screen.getByText('Open start screen'));
+    await fireEvent.press(screen.getByText('Open start screen'));
     expect(router.push).toHaveBeenLastCalledWith({
       pathname: '/meeting/[sessionId]',
       params: {
@@ -332,7 +332,7 @@ describe('meetings Verity prepares', () => {
   });
 });
 
-it('renders her replies as the session chat does, not as raw Markdown', () => {
+it('renders her replies as the session chat does, not as raw Markdown', async () => {
   jest.mocked(useVerity).mockReturnValue({
     ...ready,
     conversation: {
@@ -347,7 +347,7 @@ it('renders her replies as the session chat does, not as raw Markdown', () => {
       ],
     },
   });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   const reply = screen.getByTestId('verity-reply');
   // A plain Text showed the markers; the reply must read as a list with bold dates.
   expect(reply).not.toHaveTextContent(/\*\*/);
@@ -357,7 +357,7 @@ it('renders her replies as the session chat does, not as raw Markdown', () => {
   expect(screen.getByText('Wed, 11.11.:')).toBeTruthy();
 });
 
-it('shows the whole conversation, with a heading where a new day starts', () => {
+it('shows the whole conversation, with a heading where a new day starts', async () => {
   const now = new Date(2026, 10, 8, 12).getTime();
   const yesterday = new Date(2026, 10, 7, 9).getTime();
   const items: AssistantConversationItem[] = Array.from({ length: 12 }, (_, index) => ({
@@ -372,7 +372,7 @@ it('shows the whole conversation, with a heading where a new day starts', () => 
       ...ready,
       conversation: { ...ready.conversation!, items },
     });
-    const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+    const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
     // The panel used to cut the conversation to its last eight entries.
     expect(screen.getByText('Message 0')).toBeTruthy();
     expect(screen.getByText('Message 11')).toBeTruthy();
@@ -395,16 +395,16 @@ it('labels a day once, by name for today and yesterday', () => {
   expect(dayLabel(older, undefined, now)).not.toMatch(/Today|Yesterday/);
 });
 
-it('marks a waiting question as a normal next step, not as a problem', () => {
+it('marks a waiting question as a normal next step, not as a problem', async () => {
   jest.mocked(useVerity).mockReturnValue({
     ...ready,
     conversation: { ...ready.conversation!, state: 'needs_you' },
   });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(screen.getByLabelText('Needs you, waiting for you')).toBeTruthy();
 });
 
-it('shows a handoff’s published result on its card: Done, or Open with the blocker', () => {
+it('shows a handoff’s published result on its card: Done, or Open with the blocker', async () => {
   const card = (
     id: string,
     result: Extract<AssistantConversationItem, { kind: 'assignment' }>['result'],
@@ -435,7 +435,7 @@ it('shows a handoff’s published result on its card: Done, or Open with the blo
       ],
     },
   });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   // Without a result the card keeps saying where the work went.
   expect(screen.getByText('Handed over')).toBeTruthy();
   expect(screen.getByText('Done')).toBeTruthy();
@@ -447,7 +447,7 @@ it('shows a handoff’s published result on its card: Done, or Open with the blo
   expect(screen.getByText('Blocker: Needs your approval.')).toBeTruthy();
 });
 
-it('dates a result that arrived on another day than its handoff', () => {
+it('dates a result that arrived on another day than its handoff', async () => {
   const handedOff = new Date(2026, 10, 20, 9).getTime();
   const answered = new Date(2026, 10, 21, 14, 32).getTime();
   jest.mocked(useVerity).mockReturnValue({
@@ -468,7 +468,7 @@ it('dates a result that arrived on another day than its handoff', () => {
       ],
     },
   });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   const day = new Date(answered).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   expect(screen.getByText(new RegExp(`Result from the session · ${day}, `))).toBeTruthy();
 });
@@ -481,15 +481,15 @@ it('uses the session composer without an engine chip, its plus adding photos and
     data: 'JVBERi0=',
   } as const;
   jest.mocked(pickFiles).mockResolvedValue([lease]);
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(screen.queryByText(/sonnet|opus|codex/i)).toBeNull();
   // The unsent draft outlives the panel, so an earlier test's text may still be there.
-  fireEvent.changeText(screen.getByLabelText('Message to Verity'), '');
+  await fireEvent.changeText(screen.getByLabelText('Message to Verity'), '');
   expect(
     screen.getByRole('button', { name: 'Send to Verity' }).props.accessibilityState,
   ).toMatchObject({ disabled: true });
 
-  fireEvent.press(screen.getByRole('button', { name: 'Add content or connect a service' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Add content or connect a service' }));
   // The session chat's sources; meetings and connectors belong to a session.
   for (const label of ['Take photo', 'Choose photo', 'Choose file'])
     expect(screen.getByRole('button', { name: label })).toBeTruthy();
@@ -497,14 +497,16 @@ it('uses the session composer without an engine chip, its plus adding photos and
   expect(screen.queryByText('Transcribe audio file')).toBeNull();
   expect(screen.queryByText('Connectors')).toBeNull();
 
-  fireEvent.press(screen.getByRole('button', { name: 'Choose file' }));
-  // iOS opens the picker once the menu has gone, as in a session chat.
-  const menu = screen.UNSAFE_getAllByType(Modal).find((modal) => modal.props.onDismiss);
-  await act(async () => menu!.props.onDismiss());
+  // iOS calls onDismiss after the menu host is removed, which Jest does not simulate.
+  const dismiss = queryNativeHosts(screen, 'Modal').find((modal) => modal.props.onDismiss)?.props
+    .onDismiss;
+  expect(dismiss).toEqual(expect.any(Function));
+  await fireEvent.press(screen.getByRole('button', { name: 'Choose file' }));
+  await act(() => dismiss());
   await waitFor(() => expect(screen.getByLabelText('File Lease.pdf')).toBeTruthy());
 
   // A file needs no caption.
-  fireEvent.press(screen.getByRole('button', { name: 'Send to Verity' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Send to Verity' }));
   await waitFor(() =>
     expect(sendToVerity).toHaveBeenCalledWith({
       text: '',
@@ -516,7 +518,7 @@ it('uses the session composer without an engine chip, its plus adding photos and
   expect(screen.queryByLabelText('File Lease.pdf')).toBeNull();
 });
 
-it('shows what was attached to a message, as a session chat does', () => {
+it('shows what was attached to a message, as a session chat does', async () => {
   jest.mocked(useVerity).mockReturnValue({
     ...ready,
     conversation: {
@@ -540,7 +542,7 @@ it('shows what was attached to a message, as a session chat does', () => {
       ],
     },
   });
-  const screen = render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   expect(screen.getByText('Compare these')).toBeTruthy();
   expect(screen.getByLabelText('View attached image 1 full screen')).toBeTruthy();
   expect(screen.getByLabelText('File Lease.pdf')).toBeTruthy();

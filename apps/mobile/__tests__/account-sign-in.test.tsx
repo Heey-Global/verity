@@ -64,7 +64,7 @@ describe('for the administrator', () => {
         getSharedOpenCode: jest.fn().mockResolvedValue({ access: null, people }),
       },
     } as unknown as VerityClient;
-    render(<ManagedAiAccountsView client={client} />);
+    await render(<ManagedAiAccountsView client={client} />);
     expect(
       await screen.findByLabelText('Claude · Max 20x, Lena Hoffmann, Expired'),
     ).toBeOnTheScreen();
@@ -77,12 +77,12 @@ describe('for the administrator', () => {
         .fn()
         .mockResolvedValue({ accounts: [managed('a1', 'Max 20x', 'expired')], people }),
     };
-    render(
+    await render(
       <ManagedAiAccountView client={{ providerAccounts } as unknown as VerityClient} id="a1" />,
     );
     expect(await screen.findByText('Expired')).toBeOnTheScreen();
     expect(actions()).toEqual(['Sign in again', 'Rename']);
-    fireEvent.press(screen.getByText('Sign in again'));
+    await fireEvent.press(screen.getByText('Sign in again'));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/settings/ai-accounts/connect',
       params: { provider: 'claude', account: 'a1', managed: '1' },
@@ -95,7 +95,7 @@ describe('for the administrator', () => {
         .fn()
         .mockResolvedValue({ accounts: [managed('a1', 'Max 20x', 'ok')], people }),
     };
-    render(
+    await render(
       <ManagedAiAccountView client={{ providerAccounts } as unknown as VerityClient} id="a1" />,
     );
     expect(await screen.findByText('Connected')).toBeOnTheScreen();
@@ -105,7 +105,7 @@ describe('for the administrator', () => {
 
 describe('for the person', () => {
   it('marks expired accounts and says whom to ask for a managed one', async () => {
-    render(
+    await render(
       <AiAccountsView
         client={personal([
           own({ id: 'pro', label: 'Pro', isDefault: true, signIn: 'expired' }),
@@ -136,7 +136,7 @@ describe('for the person', () => {
   });
 
   it('leads their own expired account with signing it in again', async () => {
-    render(
+    await render(
       <AiAccountView
         client={personal([own({ id: 'pro', label: 'Pro', isDefault: true, signIn: 'expired' })])}
         id="pro"
@@ -147,7 +147,7 @@ describe('for the person', () => {
   });
 
   it('sends them to the administrator for an expired managed account', async () => {
-    render(
+    await render(
       <AiAccountView
         client={personal([own({ id: 'max', label: 'Max 20x', managed: true, signIn: 'expired' })])}
         id="max"

@@ -15,7 +15,15 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
-import { Modal, Platform, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import {
+  type ViewInstance,
+  Modal,
+  Platform,
+  Pressable,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import ReanimatedSwipeable, {
   type SwipeableMethods,
@@ -134,7 +142,7 @@ export function SwipeableSessionRow({
     if (on) void Haptics.selectionAsync().catch(() => undefined);
   }, []);
 
-  const container = useRef<View>(null);
+  const container = useRef<ViewInstance>(null);
   // Without any action the row has no menu to open.
   const hasMenu = (primary ?? onEdit ?? onDelete) !== undefined;
   const hasMenuRef = useRef(hasMenu);
@@ -216,8 +224,8 @@ export function SwipeableSessionRow({
         friction={1}
         leftThreshold={SWIPE_ACTION_WIDTH / 2}
         rightThreshold={SWIPE_ACTION_WIDTH / 2}
-        dragOffsetFromLeftEdge={12}
-        dragOffsetFromRightEdge={12}
+        dragOffsetFromLeft={12}
+        dragOffsetFromRight={-12}
         // The row slides over the action lanes, so it needs its own opaque
         // surface: on narrow screens it is a `<Link asChild>`, which drops the
         // row's style — background included — and would let the lanes and their
@@ -481,7 +489,7 @@ function SwipeAction({
 
 /** Opens the menu on a browser right-click; native has no secondary click here. */
 function useContextMenu(
-  target: React.RefObject<View | null>,
+  target: React.RefObject<ViewInstance | null>,
   open: (at: { x: number; y: number }) => void,
 ): void {
   useEffect(() => {

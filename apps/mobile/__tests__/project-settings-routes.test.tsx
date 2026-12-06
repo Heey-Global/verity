@@ -58,21 +58,17 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-it('cleans up the previous focus effect before refocusing and unmounting', () => {
+it('cleans up the previous focus effect before refocusing and unmounting', async () => {
   // A refocus that drops the previous cleanup leaves polling intervals alive
   // after unmount, so every assertion passes while Jest never exits.
   const cleanup = jest.fn();
   const effect = jest.fn(() => cleanup);
-  function FocusedScreen() {
-    useFocusEffect(effect);
-    return null;
-  }
-  const view = render(<FocusedScreen />);
+  const view = await renderHook(() => useFocusEffect(effect));
   expect(effect).toHaveBeenCalledTimes(1);
-  act(() => refocus());
+  await act(() => refocus());
   expect(cleanup).toHaveBeenCalledTimes(1);
   expect(effect).toHaveBeenCalledTimes(2);
-  view.unmount();
+  await view.unmount();
   expect(cleanup).toHaveBeenCalledTimes(2);
 });
 
@@ -86,7 +82,7 @@ describe('project settings index — destinations', () => {
           detail: { ...detail, project: { ...detail.project, kind } },
         }),
       );
-      render(<ProjectSettingsIndexScreen />);
+      await render(<ProjectSettingsIndexScreen />);
       await screen.findByLabelText(rowLabel('Sandbox'));
       expect(screen.queryByLabelText(rowLabel('Vulnerability scan'))).toBeNull();
       expect(screen.queryByText('Security')).toBeNull();
@@ -100,9 +96,9 @@ describe('project settings index — destinations', () => {
     ['Agents', '/project/[id]/settings/model'],
   ])('routes %s to %s', async (label, pathname) => {
     mockCreateVerityClient.mockReturnValue(makeClient());
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
 
-    fireEvent.press(await screen.findByLabelText(rowLabel(label)));
+    await fireEvent.press(await screen.findByLabelText(rowLabel(label)));
     expect(mockPush).toHaveBeenCalledWith({ pathname, params: { id: 'p/1' } });
   });
 
@@ -112,10 +108,10 @@ describe('project settings index — destinations', () => {
       mockCreateVerityClient.mockReturnValue(
         makeClient({ listHttpMcpConnections: jest.fn().mockResolvedValue([{ id: 'mcp-one' }]) }),
       );
-      render(<ProjectSettingsIndexScreen />);
+      await render(<ProjectSettingsIndexScreen />);
 
       const label = section === 'drive' ? 'Google Drive' : section === 'mcp' ? 'MCP' : 'Doppler';
-      fireEvent.press(await screen.findByLabelText(rowLabel(label)));
+      await fireEvent.press(await screen.findByLabelText(rowLabel(label)));
       expect(mockPush).toHaveBeenCalledWith({
         pathname: '/project/[id]/settings/services',
         params: { id: 'p/1', section },
@@ -132,8 +128,8 @@ describe('project settings index — destinations', () => {
         doppler: { listConnections: jest.fn().mockResolvedValue([]) },
       }),
     );
-    render(<ProjectSettingsIndexScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Add connection(,|$)/));
+    await render(<ProjectSettingsIndexScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Add connection(,|$)/));
     expect(mockPush).toHaveBeenCalledWith('/settings/services');
     expect(screen.queryByLabelText(/^Doppler(,|$)/)).toBeNull();
     expect(screen.queryByLabelText(/^Google Drive(,|$)/)).toBeNull();
@@ -144,7 +140,7 @@ describe('project settings index — destinations', () => {
     mockNewDesignChoice = true;
     const detail = { ...makeDetail({ description: 'Old line' }), viewer: { canManage: true } };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
     await screen.findByLabelText(rowLabel('Sandbox'));
     expect(screen.queryByLabelText(rowLabel('Description'))).toBeNull();
     expect(screen.queryByText('Old line')).toBeNull();
@@ -170,8 +166,8 @@ describe('project settings index — destinations', () => {
         .mockImplementation((_title, _message, callback) => {
           (callback as (value: string) => void)('Agent workspace');
         });
-      render(<ProjectSettingsIndexScreen />);
-      fireEvent.press(await screen.findByLabelText(/^Description, Old line/));
+      await render(<ProjectSettingsIndexScreen />);
+      await fireEvent.press(await screen.findByLabelText(/^Description, Old line/));
       expect(prompt.mock.calls[0]?.[4]).toBe('Old line');
       // Managers save through the profile route; only a server without it (no
       // `viewer`) takes the description through the administrator's settings.
@@ -189,7 +185,7 @@ describe('project settings index — destinations', () => {
         detail: makeDetail({ defaultModel: 'codex/default', allowedAgents: ['codex'] }),
       }),
     );
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
 
     expect(await screen.findByLabelText(/^Sandbox(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^GitHub(,|$)/)).toBeNull();
@@ -232,7 +228,7 @@ describe('project settings index — destinations', () => {
         detail: { ...detail, viewer: { ...rights, isAdministrator: false, canDelete: false } },
       }),
     );
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
     for (const title of rows.shown)
       expect(await screen.findByLabelText(rowLabel(title))).toBeOnTheScreen();
     const administrators = ['Sandbox', 'GitHub repository', 'Design', 'Add connection'];
@@ -257,7 +253,7 @@ describe('project settings index — destinations', () => {
 
   it('drops the Connectors group for a member without Code', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient({ detail: memberDetail(false) }));
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
     expect(await screen.findByLabelText(rowLabel('Agents'))).toBeOnTheScreen();
     expect(screen.queryByText('Connectors')).toBeNull();
   });
@@ -274,15 +270,15 @@ describe('project settings index — destinations', () => {
         listHttpMcpConnections,
       }),
     );
-    render(<ProjectSettingsIndexScreen />);
-    fireEvent.press(await screen.findByLabelText(rowLabel('MCP')));
+    await render(<ProjectSettingsIndexScreen />);
+    await fireEvent.press(await screen.findByLabelText(rowLabel('MCP')));
     expect(mockPush).toHaveBeenLastCalledWith({
       pathname: '/project/[id]/settings/services',
       params: { id: 'p/1', section: 'mcp' },
     });
 
     setSearchParams({ id: 'p/1', section: 'mcp' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
     expect(await screen.findByText('Docs')).toBeOnTheScreen();
     expect(screen.queryByRole('switch')).toBeNull();
     expect(screen.queryByText('Connections unavailable')).toBeNull();
@@ -291,7 +287,7 @@ describe('project settings index — destinations', () => {
   it('explains an administrator’s connector to a member instead of loading it', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient({ detail: memberDetail(true) }));
     setSearchParams({ id: 'p/1', section: 'matrix' });
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
     expect(await screen.findByText('Set up by an administrator')).toBeOnTheScreen();
   });
 
@@ -311,7 +307,7 @@ describe('project settings index — destinations', () => {
         },
       }),
     );
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
     expect(await screen.findByRole('button', { name: 'Delete project' })).toBeOnTheScreen();
     // Starting and repairing the sandbox are a manager's (POST /projects/:id/repair).
     expect(screen.getByLabelText(rowLabel('Sandbox'))).toBeOnTheScreen();
@@ -319,9 +315,9 @@ describe('project settings index — destinations', () => {
 
   it('keeps the repository connection action for local projects', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient({ detail: makeDetail({ kind: 'local' }) }));
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Connect repository, GitHub(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Connect repository, GitHub(,|$)/));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: '/project/[id]/settings/repository',
       params: { id: 'p/1' },
@@ -332,7 +328,7 @@ describe('project settings index — destinations', () => {
 
   it('keeps every editable field off the index', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient());
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
 
     await screen.findByLabelText(/^Doppler(,|$)/);
     expect(screen.queryByLabelText(/^Choose Doppler binding(,|$)/)).toBeNull();
@@ -350,9 +346,9 @@ describe('project settings index — destinations', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
       buttons?.find((button) => button.text === 'Delete')?.onPress?.();
     });
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Delete project(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Delete project(,|$)/));
 
     await waitFor(() => expect(deleteProject).toHaveBeenCalledWith('p/1'));
     await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith('/'));
@@ -365,9 +361,9 @@ describe('project settings index — destinations', () => {
   it('warns that the project sessions go with the project', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient({}));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Delete project(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Delete project(,|$)/));
 
     const [title, message] = alert.mock.calls[0];
     expect(title).toBe('Delete project?');
@@ -404,7 +400,7 @@ describe('project settings — sandbox', () => {
       },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     // Not "Running": Verity is recreating this container onto the new image, and
     // the pill reads the same badge the overview dot pulses on. A green settled
@@ -450,11 +446,11 @@ describe('project settings — sandbox', () => {
     };
     const recreateProjectContainer = jest.fn().mockResolvedValue(detail.project);
     mockCreateVerityClient.mockReturnValue(makeClient({ detail, recreateProjectContainer }));
-    render(<ProjectSandboxScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Update project sandbox(,|$)/));
+    await render(<ProjectSandboxScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Update project sandbox(,|$)/));
     expect(recreateProjectContainer).not.toHaveBeenCalled();
     expect(screen.getByText('Update sandbox now?')).toBeOnTheScreen();
-    fireEvent.press(screen.getAllByRole('button', { name: 'Update now' }).at(-1)!);
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Update now' }).at(-1)!);
     await waitFor(() =>
       expect(recreateProjectContainer).toHaveBeenCalledWith('p/1', {
         confirmWarnings: true,
@@ -496,7 +492,7 @@ describe('project settings — sandbox', () => {
       },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(
       await screen.findByText('Update pending — Verity is rebuilding this sandbox'),
@@ -547,16 +543,18 @@ describe('project settings — sandbox', () => {
         }),
       );
       const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-      render(<ProjectSandboxScreen />);
+      await render(<ProjectSandboxScreen />);
 
       expect(
         await screen.findByText('Update waiting for a turn to finish — cancel it to update now'),
       ).toBeOnTheScreen();
-      fireEvent.press(screen.getByLabelText(/^Update project sandbox(,|$)/));
+      await fireEvent.press(screen.getByLabelText(/^Update project sandbox(,|$)/));
       expect(recreateProjectContainer).not.toHaveBeenCalled();
       if (supported) {
         expect(screen.getByText('Cancel turn and update?')).toBeOnTheScreen();
-        fireEvent.press(screen.getAllByRole('button', { name: 'Cancel turn and update' }).at(-1)!);
+        await fireEvent.press(
+          screen.getAllByRole('button', { name: 'Cancel turn and update' }).at(-1)!,
+        );
         await waitFor(() =>
           expect(recreateProjectContainer).toHaveBeenCalledWith('p/1', {
             confirmWarnings: true,
@@ -589,7 +587,7 @@ describe('project settings — sandbox', () => {
       },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(
       await screen.findByText(/attestation verdict no longer holds and needs re-checking/),
@@ -609,7 +607,7 @@ describe('project settings — sandbox', () => {
       },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByText(/only a rebuilt base image fixes it/)).toBeOnTheScreen();
   });
@@ -624,7 +622,7 @@ describe('project settings — sandbox', () => {
       },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Paused(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByText(/needs re-checking/)).toBeNull();
@@ -642,7 +640,7 @@ describe('project settings — sandbox', () => {
       },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(
       await screen.findByText('Runner supervisor is disabled after boundary attestation failed.'),
@@ -661,7 +659,7 @@ describe('project settings — sandbox', () => {
       },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Rebuilding secure workspace…(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Running(,|$)/)).toBeNull();
@@ -678,15 +676,15 @@ describe('project settings — sandbox', () => {
     const detail: ProjectDetail = { ...base, project: { ...base.project, state: 'active' } };
     const deprovisionProject = jest.fn().mockResolvedValue({ ...detail.project, state: 'absent' });
     mockCreateVerityClient.mockReturnValue(makeClient({ detail, deprovisionProject }));
-    const shared = renderHook(() => useOverviewStore(getVerityBaseUrl()));
-    render(<ProjectSandboxScreen />);
+    const shared = await renderHook(() => useOverviewStore(getVerityBaseUrl()));
+    await render(<ProjectSandboxScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Pause project(,|$)/));
-    fireEvent.press(screen.getByRole('button', { name: 'Pause sandbox' }));
+    await fireEvent.press(await screen.findByLabelText(/^Pause project(,|$)/));
+    await fireEvent.press(screen.getByRole('button', { name: 'Pause sandbox' }));
     await waitFor(() => expect(deprovisionProject).toHaveBeenCalledWith('p/1', { purge: false }));
     await waitFor(() => expect(shared.result.current.project('p/1')?.state).toBe('absent'));
     expect(await screen.findByLabelText(/^Start project(,|$)/)).toBeOnTheScreen();
-    shared.unmount();
+    await shared.unmount();
   });
 
   // Every stacked screen sees the same `pending` status on load; without a
@@ -706,7 +704,7 @@ describe('project settings — sandbox', () => {
         }),
     );
     mockCreateVerityClient.mockReturnValue(makeClient({ detail, setProjectSetupStatus }));
-    render(
+    await render(
       <>
         <ProjectSettingsIndexScreen />
         <ProjectSandboxScreen />
@@ -728,7 +726,7 @@ describe('project settings — sandbox', () => {
   it('offers Start for a paused sandbox and hides the update row', async () => {
     // The default fixture is `absent` (paused) with no sandbox update.
     mockCreateVerityClient.mockReturnValue(makeClient({ detail: makeDetail() }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Paused(,|$)/)).toBeOnTheScreen();
     expect(screen.getByLabelText(/^Start project(,|$)/)).toBeOnTheScreen();
@@ -739,7 +737,7 @@ describe('project settings — sandbox', () => {
     const base = makeDetail();
     const detail: ProjectDetail = { ...base, project: { ...base.project, state: 'failed' } };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Needs repair(,|$)/)).toBeOnTheScreen();
     expect(screen.getByLabelText(/^Repair project(,|$)/)).toBeOnTheScreen();
@@ -752,7 +750,7 @@ describe('project settings — sandbox', () => {
       project: { ...base.project, state: 'container_starting', setupStatus: 'complete' },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Starting secure workspace…(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^container_starting(,|$)/)).toBeNull();
@@ -777,11 +775,11 @@ describe('project settings — sandbox', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient({ detail, recreateProjectContainer, getHealth: healthWithRebuild() }),
     );
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Rebuild project image(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Rebuild project image(,|$)/));
     expect(screen.getByText('Rebuild image?')).toBeOnTheScreen();
-    fireEvent.press(screen.getByRole('button', { name: 'Rebuild' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Rebuild' }));
 
     await waitFor(() =>
       expect(recreateProjectContainer).toHaveBeenCalledWith('p/1', {
@@ -807,7 +805,7 @@ describe('project settings — sandbox', () => {
       },
     };
     mockCreateVerityClient.mockReturnValue(makeClient({ detail, getHealth: healthWithRebuild() }));
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Repair project(,|$)/)).toBeOnTheScreen();
     expect(await screen.findByLabelText(/^Rebuild project image(,|$)/)).toBeOnTheScreen();
@@ -828,11 +826,11 @@ describe('project settings — sandbox', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient({ detail: pulled, getHealth: healthWithRebuild() }),
     );
-    const view = render(<ProjectSandboxScreen />);
+    const view = await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Pause project(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Rebuild project image(,|$)/)).toBeNull();
-    view.unmount();
+    await view.unmount();
 
     const paused: ProjectDetail = {
       ...base,
@@ -841,7 +839,7 @@ describe('project settings — sandbox', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient({ detail: paused, getHealth: healthWithRebuild() }),
     );
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Start project(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Rebuild project image(,|$)/)).toBeNull();
@@ -868,7 +866,7 @@ describe('project settings — sandbox', () => {
         getHealth: jest.fn().mockResolvedValue({ status: 'ok' }),
       }),
     );
-    render(<ProjectSandboxScreen />);
+    await render(<ProjectSandboxScreen />);
 
     expect(await screen.findByLabelText(/^Pause project(,|$)/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Rebuild project image(,|$)/)).toBeNull();
@@ -883,7 +881,7 @@ describe('project settings — connected services', () => {
   ])('shows only the %s project binding', async (section, visible, hiddenA, hiddenB) => {
     setSearchParams({ id: 'p/1', section });
     mockCreateVerityClient.mockReturnValue(makeClient());
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
     expect(await screen.findByText(visible)).toBeOnTheScreen();
     expect(screen.queryByText(hiddenA)).toBeNull();
@@ -900,16 +898,16 @@ describe('project settings — connected services', () => {
         setProjectMcpBinding,
       }),
     );
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Linear(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Linear(,|$)/));
     await waitFor(() => expect(setProjectMcpBinding).toHaveBeenCalledWith('p/1', 'c1', true));
   });
 
   it('keeps MCP creation out of project settings when no connections exist', async () => {
     setSearchParams({ id: 'p/1', section: 'mcp' });
     mockCreateVerityClient.mockReturnValue(makeClient());
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
     expect(
       await screen.findByText(/Add and authorize MCP servers in Verity settings/),
@@ -920,7 +918,7 @@ describe('project settings — connected services', () => {
 
   it('offers Matrix account setup from project room settings', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient());
-    render(<ProjectServicesScreen />);
+    await render(<ProjectServicesScreen />);
 
     expect(await screen.findByText('Secrets')).toBeOnTheScreen();
     expect(await screen.findByText('Matrix rooms')).toBeOnTheScreen();
@@ -935,7 +933,7 @@ describe('project settings — agents', () => {
     const getProject = client.getProject as jest.Mock;
     let finishRefresh: (() => void) | undefined;
     mockCreateVerityClient.mockReturnValue(client);
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
     expect(await screen.findByLabelText(/^Use model Codex, codex\/default(,|$)/)).toBeOnTheScreen();
     const initialLoads = getProject.mock.calls.length;
@@ -945,10 +943,10 @@ describe('project settings — agents', () => {
           finishRefresh = () => resolve(before);
         }),
     );
-    act(() => refocus());
+    await act(() => refocus());
     await waitFor(() => expect(getProject).toHaveBeenCalledTimes(initialLoads + 1));
 
-    fireEvent.press(screen.getByLabelText(/^Use model Codex, codex\/default(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Use model Codex, codex\/default(,|$)/));
     await waitFor(() =>
       expect(
         screen.getByLabelText(/^Use model Codex, codex\/default(,|$)/).props.accessibilityState
@@ -964,7 +962,7 @@ describe('project settings — agents', () => {
 
   it('offers Automatic plus the models the project can spawn', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient());
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
     const serverDefault = await screen.findByLabelText(/^Use the first allowed model(,|$)/);
     expect(serverDefault.props.accessibilityState.checked).toBe(true);
@@ -986,9 +984,9 @@ describe('project settings — agents', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient({ updateProjectSettings, setOwnProjectDefaultModel }),
     );
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Use model Codex, codex\/default(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Use model Codex, codex\/default(,|$)/));
     await waitFor(() =>
       expect(setOwnProjectDefaultModel).toHaveBeenCalledWith('p/1', 'codex/default'),
     );
@@ -998,7 +996,7 @@ describe('project settings — agents', () => {
         .accessibilityState.checked,
     ).toBe(true);
 
-    fireEvent.press(screen.getByLabelText(/^Use the first allowed model(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Use the first allowed model(,|$)/));
     await waitFor(() => expect(setOwnProjectDefaultModel).toHaveBeenLastCalledWith('p/1', null));
   });
 
@@ -1011,12 +1009,12 @@ describe('project settings — agents', () => {
         Promise.resolve({ ...makeDetail().settings, ...patch }),
       );
     mockCreateVerityClient.mockReturnValue(makeClient({ updateProjectSettings }));
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
     for (const agent of ['Claude', 'Codex', 'OpenCode']) {
       expect((await screen.findByLabelText(agent)).props.accessibilityState.checked).toBe(true);
     }
-    fireEvent.press(screen.getByLabelText(/^Codex(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Codex(,|$)/));
     await waitFor(() =>
       expect(updateProjectSettings).toHaveBeenCalledWith('p/1', {
         allowedAgents: ['claude', 'opencode'],
@@ -1025,7 +1023,7 @@ describe('project settings — agents', () => {
     await waitFor(() =>
       expect(screen.getByLabelText(/^Codex(,|$)/).props.accessibilityState.checked).toBe(false),
     );
-    fireEvent.press(screen.getByLabelText(/^Codex(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Codex(,|$)/));
     await waitFor(() =>
       expect(updateProjectSettings).toHaveBeenLastCalledWith('p/1', { allowedAgents: null }),
     );
@@ -1045,13 +1043,13 @@ describe('project settings — agents', () => {
         Promise.resolve({ ...makeDetail().settings, ...patch }),
       );
     mockCreateVerityClient.mockReturnValue(makeClient({ listModels, updateProjectSettings }));
-    render(<ProjectModelScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Codex(,|$)/));
+    await render(<ProjectModelScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Codex(,|$)/));
     await waitFor(() => expect(pending).toHaveLength(1));
     await waitFor(() =>
       expect(screen.getByLabelText(/^Claude(,|$)/).props.accessibilityState.disabled).toBe(false),
     );
-    fireEvent.press(screen.getByLabelText(/^Claude(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Claude(,|$)/));
     await waitFor(() => expect(pending).toHaveLength(2));
     await act(async () => pending[1]?.({ models: ['verity/kimi-k2'] }));
     expect(
@@ -1070,11 +1068,11 @@ describe('project settings — agents', () => {
       listModels: jest.fn().mockResolvedValue({ models: ['claude-sonnet-4-6'] }),
     });
     mockCreateVerityClient.mockReturnValue(client);
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
     const codex = await screen.findByLabelText(/^Codex(,|$)/);
     expect(codex.props.accessibilityState.disabled).toBe(true);
-    fireEvent.press(codex);
+    await fireEvent.press(codex);
     expect(client.updateProjectSettings).not.toHaveBeenCalled();
   });
 
@@ -1089,9 +1087,9 @@ describe('project settings — agents', () => {
         }),
     );
     mockCreateVerityClient.mockReturnValue(makeClient({ updateProjectSettings }));
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Codex(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Codex(,|$)/));
     expect(screen.getByLabelText(/^Codex(,|$)/).props.accessibilityState).toMatchObject({
       checked: false,
       disabled: false,
@@ -1112,10 +1110,10 @@ describe('project settings — agents', () => {
         }),
     );
     mockCreateVerityClient.mockReturnValue(makeClient({ updateProjectSettings }));
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^Codex(,|$)/));
-    fireEvent.press(screen.getByLabelText(/^OpenCode(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Codex(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^OpenCode(,|$)/));
     expect(screen.getByLabelText(/^OpenCode(,|$)/).props.accessibilityState.checked).toBe(false);
     expect(updateProjectSettings).toHaveBeenCalledTimes(1);
 
@@ -1137,11 +1135,11 @@ describe('project settings — agents', () => {
         }),
     );
     mockCreateVerityClient.mockReturnValue(makeClient({ updateProjectSettings }));
-    render(<ProjectModelScreen />);
-    fireEvent.press(await screen.findByLabelText(/^Codex(,|$)/));
+    await render(<ProjectModelScreen />);
+    await fireEvent.press(await screen.findByLabelText(/^Codex(,|$)/));
     const model = screen.getByLabelText(/^Use model Codex, codex\/default(,|$)/);
     expect(model.props.accessibilityState.disabled).toBe(true);
-    fireEvent.press(model);
+    await fireEvent.press(model);
     expect(updateProjectSettings).toHaveBeenCalledTimes(1);
     await act(async () => finish?.());
     expect(updateProjectSettings).toHaveBeenCalledTimes(1);
@@ -1156,11 +1154,11 @@ describe('project settings — agents', () => {
         }),
     );
     mockCreateVerityClient.mockReturnValue(makeClient({ updateProjectSettings }));
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
-    fireEvent.press(await screen.findByLabelText(/^OpenCode(,|$)/));
-    fireEvent.press(screen.getByLabelText(/^Use model Codex, codex\/default(,|$)/));
-    fireEvent.press(screen.getByLabelText(/^Codex(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^OpenCode(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Use model Codex, codex\/default(,|$)/));
+    await fireEvent.press(screen.getByLabelText(/^Codex(,|$)/));
     await act(async () => finishers[0]?.());
     await waitFor(() =>
       expect(updateProjectSettings).toHaveBeenLastCalledWith('p/1', {
@@ -1187,7 +1185,7 @@ describe('project settings — agents', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient({ detail: makeDetail({ allowedAgents: ['claude'] }), listModels }),
     );
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
     expect((await screen.findByLabelText(/^Claude(,|$)/)).props.accessibilityState.disabled).toBe(
       true,
@@ -1208,7 +1206,7 @@ describe('project settings — agents', () => {
     mockCreateVerityClient.mockReturnValue(
       makeClient({ detail: makeDetail({ defaultModel: 'claude-opus-4-8' }) }),
     );
-    render(<ProjectModelScreen />);
+    await render(<ProjectModelScreen />);
 
     expect(
       (await screen.findByLabelText(/^Use model Claude Opus 4\.8, claude-opus-4-8(,|$)/)).props
@@ -1223,7 +1221,7 @@ describe('project settings — agents', () => {
 describe('project settings — repository', () => {
   it('shows the bound repository for a GitHub project', async () => {
     mockCreateVerityClient.mockReturnValue(makeClient());
-    render(<ProjectRepositoryScreen />);
+    await render(<ProjectRepositoryScreen />);
 
     expect(await screen.findByText('heey-global/verity')).toBeOnTheScreen();
     expect(screen.getByText('No published release')).toBeOnTheScreen();
@@ -1235,11 +1233,11 @@ describe('project settings — repository', () => {
       .fn()
       .mockResolvedValue({ project: { ...makeDetail().project, kind: 'local' } });
     mockCreateVerityClient.mockReturnValue(makeClient({ disconnectProjectFromGitHub }));
-    render(<ProjectRepositoryScreen />);
-    fireEvent.press(await screen.findByRole('button', { name: 'Disconnect GitHub' }));
+    await render(<ProjectRepositoryScreen />);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Disconnect GitHub' }));
     expect(disconnectProjectFromGitHub).not.toHaveBeenCalled();
     expect(screen.getByText(/Documents, code, commits and session history stay/)).toBeOnTheScreen();
-    fireEvent.press(screen.getByRole('button', { name: 'Disconnect' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Disconnect' }));
     await waitFor(() =>
       expect(disconnectProjectFromGitHub).toHaveBeenCalledWith(makeDetail().project.id),
     );
@@ -1258,14 +1256,14 @@ describe('project settings — repository', () => {
         linkProjectToGitHub,
       }),
     );
-    render(<ProjectRepositoryScreen />);
+    await render(<ProjectRepositoryScreen />);
 
     // Linking pushes history, so nothing is preselected for a single tap.
     expect(await screen.findByLabelText(/^Connect project to GitHub(,|$)/)).toBeDisabled();
-    fireEvent.press(await screen.findByText('acme/site'));
-    fireEvent.press(screen.getByLabelText(/^Connect project to GitHub(,|$)/));
+    await fireEvent.press(await screen.findByText('acme/site'));
+    await fireEvent.press(screen.getByLabelText(/^Connect project to GitHub(,|$)/));
     expect(linkProjectToGitHub).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
     await waitFor(() => expect(linkProjectToGitHub).toHaveBeenCalledWith('p/1', 'acme/site'));
   });
 
@@ -1288,15 +1286,15 @@ describe('project settings — repository', () => {
         linkProject,
       }),
     );
-    render(<ProjectRepositoryScreen />);
+    await render(<ProjectRepositoryScreen />);
 
-    fireEvent.press(await screen.findByText('acme/site'));
-    fireEvent.press(await screen.findByLabelText(/^Forgejo, git\.example\.org/));
+    await fireEvent.press(await screen.findByText('acme/site'));
+    await fireEvent.press(await screen.findByLabelText(/^Forgejo, git\.example\.org/));
     // The GitHub choice must not travel with the Forgejo connection.
     expect(screen.getByLabelText(/^Connect project to Forgejo(,|$)/)).toBeDisabled();
-    fireEvent.press(await screen.findByText('team/website'));
-    fireEvent.press(screen.getByLabelText(/^Connect project to Forgejo(,|$)/));
-    fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+    await fireEvent.press(await screen.findByText('team/website'));
+    await fireEvent.press(screen.getByLabelText(/^Connect project to Forgejo(,|$)/));
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
     await waitFor(() =>
       expect(linkProject).toHaveBeenCalledWith('p/1', 'team/website', 'forgejo-1'),
     );
@@ -1312,7 +1310,7 @@ describe('project settings — repository', () => {
         listConnectionRepositories: jest.fn().mockResolvedValue([]),
       }),
     );
-    render(<ProjectRepositoryScreen />);
+    await render(<ProjectRepositoryScreen />);
 
     expect(await screen.findByLabelText(/^Forgejo, git\.example\.org/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^GitHub, github\.com/)).toBeNull();
@@ -1331,10 +1329,10 @@ describe('project settings — repository', () => {
         listConnectionRepositories: jest.fn().mockResolvedValue([]),
       }),
     );
-    render(<ProjectRepositoryScreen />);
-    fireEvent.press(await screen.findByText('Open Connectors'));
+    await render(<ProjectRepositoryScreen />);
+    await fireEvent.press(await screen.findByText('Open Connectors'));
     connections.mockResolvedValue(forgejoConnections());
-    act(() => refocus());
+    await act(() => refocus());
     expect(await screen.findByLabelText(/^Forgejo, git\.example\.org/)).toBeOnTheScreen();
   });
 
@@ -1346,25 +1344,25 @@ describe('project settings — repository', () => {
         listAvailableRepositories: jest.fn().mockResolvedValue([]),
       }),
     );
-    render(<ProjectRepositoryScreen />);
+    await render(<ProjectRepositoryScreen />);
 
-    fireEvent.press(await screen.findByText('Open Connectors'));
+    await fireEvent.press(await screen.findByText('Open Connectors'));
     expect(mockPush).toHaveBeenCalledWith('/settings/services');
   });
 
   it('shows a Forgejo project with its instance and opens it there', async () => {
-    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
     mockCreateVerityClient.mockReturnValue(
       makeClient({
         detail: makeDetail({ kind: 'forgejo' }),
         listConnections: jest.fn().mockResolvedValue(forgejoConnections()),
       }),
     );
-    render(<ProjectRepositoryScreen />);
+    await render(<ProjectRepositoryScreen />);
 
     expect(await screen.findByText('Forgejo (git.example.org)')).toBeOnTheScreen();
     expect(screen.queryByText('Latest release')).toBeNull();
-    fireEvent.press(screen.getByText('Open in browser'));
+    await fireEvent.press(screen.getByText('Open in browser'));
     expect(openURL).toHaveBeenCalledWith('https://git.example.org/heey-global/verity');
   });
 });
@@ -1378,7 +1376,7 @@ describe('project settings index — code hosts', () => {
         listConnections: jest.fn().mockResolvedValue(forgejoConnections()),
       }),
     );
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
     expect(await screen.findByLabelText(/^Connect repository, Forgejo(,|$)/)).toBeOnTheScreen();
   });
 
@@ -1390,7 +1388,7 @@ describe('project settings index — code hosts', () => {
         listConnections: jest.fn().mockResolvedValue(forgejoConnections(false)),
       }),
     );
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
     expect(await screen.findByLabelText(/^Google Drive,/)).toBeOnTheScreen();
     expect(screen.queryByLabelText(/^Connect repository/)).toBeNull();
   });
@@ -1402,7 +1400,7 @@ describe('project settings index — code hosts', () => {
         listConnections: jest.fn().mockResolvedValue(forgejoConnections()),
       }),
     );
-    render(<ProjectSettingsIndexScreen />);
+    await render(<ProjectSettingsIndexScreen />);
     expect(
       await screen.findByLabelText(/^Forgejo repository, heey-global\/verity · git\.example\.org/),
     ).toBeOnTheScreen();
@@ -1429,10 +1427,10 @@ it('changes only the selected account-bound project Drive folder mode', async ()
     connectProjectGoogleDriveFolder,
   });
   mockCreateVerityClient.mockReturnValue(client);
-  render(<ProjectServicesScreen />);
-  fireEvent.press(await screen.findByText('Google Drive folders'));
-  fireEvent.press(await screen.findByText('Documents'));
-  fireEvent.press(await screen.findByLabelText(/^Allow changes to Google Drive files(,|$)/));
+  await render(<ProjectServicesScreen />);
+  await fireEvent.press(await screen.findByText('Google Drive folders'));
+  await fireEvent.press(await screen.findByText('Documents'));
+  await fireEvent.press(await screen.findByLabelText(/^Allow changes to Google Drive files(,|$)/));
   await waitFor(() =>
     expect(connectProjectGoogleDriveFolder).toHaveBeenCalledWith(
       'p/1',

@@ -78,8 +78,6 @@ separately by \`TRADEMARKS.md\`.
 
 ## Reviewed non-code material
 
-- Material Symbols is supplied by \`@expo-google-fonts/material-symbols\`; its
-  package code is MIT and its bundled font files are Apache-2.0.
 - The product website bundles Inter locally under
   \`docs/website/site/assets/inter-latin-variable.woff2\`. Inter is licensed
   under the SIL Open Font License 1.1; its license text is stored alongside the

@@ -57,23 +57,23 @@ afterEach(() => jest.clearAllMocks());
 
 it('uses SpeechTranscriber exclusively and corrects finals before task/chat consumption', async () => {
   const change = jest.fn();
-  const hook = renderHook(() => useVoiceInput('Typed github', change));
-  act(() => hook.result.current.toggle());
+  const hook = await renderHook(() => useVoiceInput('Typed github', change));
+  await act(() => hook.result.current.toggle());
   await waitFor(() => expect(mockNative.startDictation).toHaveBeenCalled());
   expect(ExpoSpeechRecognitionModule.start).not.toHaveBeenCalled();
   expect(ExpoSpeechRecognitionModule.requestPermissionsAsync).not.toHaveBeenCalled();
-  act(() => segment('github', false));
+  await act(() => segment('github', false));
   expect(change).toHaveBeenLastCalledWith('Typed github github');
-  act(() => segment('github', true));
+  await act(() => segment('github', true));
   expect(change).toHaveBeenLastCalledWith('Typed github GitHub');
   expect(correctVoiceText).toHaveBeenCalledTimes(1);
-  act(() => segment('github', true));
+  await act(() => segment('github', true));
   expect(change).toHaveBeenCalledTimes(2);
-  act(() => segment('github', true, 1));
+  await act(() => segment('github', true, 1));
   expect(change).toHaveBeenLastCalledWith('Typed github GitHub GitHub');
-  act(() => hook.result.current.abort());
+  await act(() => hook.result.current.abort());
   await waitFor(() => expect(hook.result.current.state).toBe('idle'));
-  hook.unmount();
+  await hook.unmount();
 });
 
 it('drains final text on stop and ignores late results after abort', async () => {
@@ -85,31 +85,31 @@ it('drains final text on stop and ignores late results after abort', async () =>
       }),
   );
   const change = jest.fn();
-  const hook = renderHook(() => useVoiceInput('', change));
-  act(() => hook.result.current.toggle());
+  const hook = await renderHook(() => useVoiceInput('', change));
+  await act(() => hook.result.current.toggle());
   await waitFor(() => expect(mockNative.startDictation).toHaveBeenCalled());
-  act(() => segment('git', false));
-  act(() => hook.result.current.toggle());
+  await act(() => segment('git', false));
+  await act(() => hook.result.current.toggle());
   expect(hook.result.current.state).toBe('recording');
-  act(() => segment('github', true));
+  await act(() => segment('github', true));
   expect(change).toHaveBeenLastCalledWith('GitHub');
   await act(async () => finish());
   expect(hook.result.current.state).toBe('idle');
-  act(() => hook.result.current.toggle());
+  await act(() => hook.result.current.toggle());
   await waitFor(() => expect(mockNative.startDictation).toHaveBeenCalledTimes(2));
-  act(() => hook.result.current.abort());
-  act(() => segment('late', true));
+  await act(() => hook.result.current.abort());
+  await act(() => segment('late', true));
   expect(change).toHaveBeenLastCalledWith('GitHub');
   await act(async () => {});
-  hook.unmount();
+  await hook.unmount();
 });
 
 it('preserves manual edits and reports preparation and unsupported languages', async () => {
   const change = jest.fn();
-  const hook = renderHook(() => useVoiceInput('', change));
-  act(() => hook.result.current.toggle());
+  const hook = await renderHook(() => useVoiceInput('', change));
+  await act(() => hook.result.current.toggle());
   await waitFor(() => expect(mockNative.startDictation).toHaveBeenCalled());
-  act(() =>
+  await act(() =>
     listener({
       kind: 'status',
       state: 'downloading',
@@ -117,18 +117,18 @@ it('preserves manual edits and reports preparation and unsupported languages', a
     }),
   );
   expect(hook.result.current.preparation).toBe('downloading');
-  act(() => segment('github', false));
-  act(() => hook.result.current.onComposerEdit('My edit'));
-  act(() => segment('github', true));
+  await act(() => segment('github', false));
+  await act(() => hook.result.current.onComposerEdit('My edit'));
+  await act(() => segment('github', true));
   expect(change).toHaveBeenCalledTimes(1);
-  act(() => hook.result.current.abort());
+  await act(() => hook.result.current.abort());
   await act(async () => {});
   mockNative.dictationLocales.mockResolvedValueOnce([]);
-  act(() => hook.result.current.toggle());
+  await act(() => hook.result.current.toggle());
   await waitFor(() => expect(hook.result.current.error).toMatch(/unavailable/));
   expect(hook.result.current.state).toBe('idle');
   expect(ExpoSpeechRecognitionModule.start).not.toHaveBeenCalled();
-  hook.unmount();
+  await hook.unmount();
 });
 
 it('does not restart an abandoned preparation after a new attempt begins', async () => {
@@ -139,63 +139,63 @@ it('does not restart an abandoned preparation after a new attempt begins', async
         resolve = done;
       }),
   );
-  const hook = renderHook(() => useVoiceInput('', jest.fn()));
-  act(() => hook.result.current.toggle());
+  const hook = await renderHook(() => useVoiceInput('', jest.fn()));
+  await act(() => hook.result.current.toggle());
   await waitFor(() => expect(mockNative.dictationLocales).toHaveBeenCalled());
-  act(() => hook.result.current.toggle());
+  await act(() => hook.result.current.toggle());
   expect(hook.result.current.state).toBe('idle');
-  act(() => hook.result.current.toggle());
+  await act(() => hook.result.current.toggle());
   await waitFor(() => expect(mockNative.startDictation).toHaveBeenCalledTimes(1));
   await act(async () => resolve(['de-DE']));
   expect(mockNative.startDictation).toHaveBeenCalledTimes(1);
-  act(() => hook.result.current.abort());
+  await act(() => hook.result.current.abort());
   await act(async () => {});
-  hook.unmount();
+  await hook.unmount();
 });
 
 it('rejects competing chat/task recordings and never falls back when a meeting owns the mic', async () => {
   mockNative.startDictation.mockRejectedValueOnce(new Error('Another voice recording is active.'));
-  const first = renderHook(() => useVoiceInput('', jest.fn()));
-  const second = renderHook(() => useVoiceInput('', jest.fn()));
-  act(() => {
+  const first = await renderHook(() => useVoiceInput('', jest.fn()));
+  const second = await renderHook(() => useVoiceInput('', jest.fn()));
+  await act(() => {
     first.result.current.toggle();
     second.result.current.toggle();
   });
   expect(second.result.current.error).toMatch(/Another voice/);
   await waitFor(() => expect(first.result.current.error).toMatch(/Another voice/));
   expect(ExpoSpeechRecognitionModule.start).not.toHaveBeenCalled();
-  first.unmount();
-  second.unmount();
+  await first.unmount();
+  await second.unmount();
 });
 
 it('sends corrected final text automatically and discards foreign-session events', async () => {
   jest.useFakeTimers();
   const change = jest.fn();
   const send = jest.fn(async () => true);
-  const hook = renderHook(() => useVoiceInput('', change, send));
-  act(() => hook.result.current.startAuto());
+  const hook = await renderHook(() => useVoiceInput('', change, send));
+  await act(() => hook.result.current.startAuto());
   await act(async () => {});
   expect(mockNative.startDictation).toHaveBeenCalled();
-  act(() => segment('wrong', true, 0, 'old-session'));
+  await act(() => segment('wrong', true, 0, 'old-session'));
   expect(change).not.toHaveBeenCalled();
-  act(() => segment('github', true));
+  await act(() => segment('github', true));
   expect(change).toHaveBeenCalledWith('GitHub');
   expect(hook.result.current.autoMode).toBe(true);
   expect(hook.result.current.countdown).toBe(3);
   await act(async () => jest.advanceTimersByTime(5400));
   expect(send).toHaveBeenCalledWith('GitHub');
-  act(() => hook.result.current.abort());
+  await act(() => hook.result.current.abort());
   await act(async () => {});
-  hook.unmount();
+  await hook.unmount();
   jest.useRealTimers();
 });
 
 it('rejects unmatched preferred languages even when another model is supported', async () => {
   mockNative.dictationLocales.mockResolvedValueOnce(['en-US']);
-  const hook = renderHook(() => useVoiceInput('', jest.fn()));
-  act(() => hook.result.current.toggle());
+  const hook = await renderHook(() => useVoiceInput('', jest.fn()));
+  await act(() => hook.result.current.toggle());
   await waitFor(() => expect(hook.result.current.error).toMatch(/unavailable/));
   expect(mockNative.startDictation).not.toHaveBeenCalled();
   expect(ExpoSpeechRecognitionModule.start).not.toHaveBeenCalled();
-  hook.unmount();
+  await hook.unmount();
 });
