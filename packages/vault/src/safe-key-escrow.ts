@@ -162,9 +162,11 @@ async function readPin(path: string): Promise<SafeKeyEscrowPin | undefined> {
     throw error;
   }
   // A damaged pin must not turn into "no pin": that would trust the next recipient.
-  if (raw.length > PIN_MAX_BYTES) throw new SafeKeyringError();
-  const parsed = pinSchema.safeParse(safeJson(raw.toString('utf8')));
-  if (!parsed.success) throw new SafeKeyringError();
+  // Like a refusal, only a deliberate reset on the host resolves it.
+  const parsed =
+    raw.length > PIN_MAX_BYTES ? undefined : pinSchema.safeParse(safeJson(raw.toString('utf8')));
+  if (parsed?.success !== true)
+    throw new SafeKeyEscrowRefusedError('The Safe escrow pin is damaged.');
   return parsed.data;
 }
 

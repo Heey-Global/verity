@@ -150,7 +150,7 @@ describe('Safe master key escrow', () => {
     await writeFile(pinPath, '{"format":1,');
     await expect(
       escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 1 }),
-    ).rejects.toBeInstanceOf(SafeKeyringError);
+    ).rejects.toBeInstanceOf(SafeKeyEscrowRefusedError);
   });
 
   it('refuses recipients that are not native age X25519 keys', async () => {
