@@ -15,7 +15,7 @@ import { decodeRecoveryKey } from './crypto.js';
  */
 
 /** Where the installer mounts the restored installation's gateway state volume. */
-export const RESTORE_GATEWAY_STATE = '/restore-gateway-state';
+const RESTORE_GATEWAY_STATE = '/restore-gateway-state';
 /** The gateway runs as the image's `node` user. */
 const GATEWAY_OWNER = { uid: 1000, gid: 1000 };
 const MAX_ENVELOPE_BASE64 = 4096;
@@ -34,7 +34,7 @@ interface Queryable {
  * - `failed`: the escrow could not be opened or written;
  * - `unavailable`: the installer did not provide the Safe's volume.
  */
-export type SafeKeyRestoreStatus =
+type SafeKeyRestoreStatus =
   'none' | 'restorable' | 'missing' | 'other-key' | 'restored' | 'failed' | 'unavailable';
 
 export interface SafeKeyRestoreOutcome {
