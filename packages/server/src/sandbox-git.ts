@@ -222,7 +222,12 @@ interface SleepingGitFallback {
 interface SleepingSessionGitOptions {
   docker: Pick<
     DockerClient,
-    'inspectContainer' | 'createContainer' | 'startContainer' | 'removeContainer'
+    | 'inspectContainer'
+    | 'createContainer'
+    | 'startContainer'
+    | 'removeContainer'
+    | 'pullImage'
+    | 'imageExists'
   >;
   templateContainer: string;
   admitImage?: ((ref: string) => Promise<string>) | undefined;
