@@ -98,6 +98,7 @@ function ProjectSettingsIndexView({
     shareFolders,
     forgeConnections,
     mcpServers,
+    secretCount,
     refresh: refreshConnections,
   } = useProjectConnections(client, projectId);
   const [deleting, remove] = useDeleteProject(client, setError);
@@ -156,7 +157,7 @@ function ProjectSettingsIndexView({
       (project.kind === 'github' ||
         project.kind === 'forgejo' ||
         (project.kind === 'local' && (available.github || available.forgejo)))) ||
-    (access.code && (project.kind === 'github' || available.doppler)) ||
+    (access.code && (project.kind === 'github' || available.doppler || secretCount !== null)) ||
     ownMcpServers.length > 0;
 
   return (
@@ -284,7 +285,21 @@ function ProjectSettingsIndexView({
             {!access.administrator && access.code && project.kind === 'github' ? (
               <MyGitHubRow client={client} />
             ) : null}
-            {available.doppler && access.code ? (
+            {/* With Verity's own secret storage, Doppler lives inside Secrets (ADR 0035). */}
+            {access.code && secretCount !== null ? (
+              <SettingsNavRow
+                icon="key"
+                title="Secrets"
+                subtitle="Keys and tokens your agents can use"
+                value={String(secretCount)}
+                onPress={() =>
+                  router.push({
+                    pathname: '/project/[id]/settings/secrets',
+                    params: { id: projectId, doppler: available.doppler ? '1' : '0' },
+                  })
+                }
+              />
+            ) : available.doppler && access.code ? (
               <SettingsNavRow
                 icon="key"
                 title="Doppler"

@@ -212,6 +212,8 @@ describe('secrets stored in Verity', () => {
         'createdBy',
         'id',
         'name',
+        'owner',
+        'ownedByYou',
         'reference',
         'sharedWith',
         'storage',
@@ -484,6 +486,32 @@ describe('secrets stored in Verity', () => {
     ]);
   });
 
+  it('lists an "Only me" secret to its owner and to managers, never to other members', async () => {
+    const app = await server();
+    const created = await call(app, 'manager', 'POST', '/projects/p1/safe-secrets', {
+      id: 'mine',
+      name: 'MY_TOKEN',
+      usage: 'owner',
+      importKeyId: 'imp_1',
+      envelope,
+    });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toMatchObject({ owner: 'person', ownedByYou: true });
+    const listed = await call(app, 'manager', 'GET', '/projects/p1/safe-secrets');
+    expect(listed.json()).toMatchObject({
+      viewerId: 'manager',
+      secrets: [{ id: 'mine', owner: 'person', ownedByYou: true }],
+    });
+    // A member with Code but without Manage does not learn the name.
+    const coder = await call(app, 'coder', 'GET', '/projects/p1/safe-secrets');
+    expect(coder.json()).toEqual({ viewerId: 'coder', secrets: [] });
+    // An administrator may delete it, so it is listed, but not as theirs.
+    const admin = await call(app, 'admin', 'GET', '/projects/p1/safe-secrets');
+    expect(admin.json().secrets).toEqual([
+      expect.objectContaining({ id: 'mine', ownedByYou: false }),
+    ]);
+  });
+
   it('deletes only the version the person saw, and records it', async () => {
     const app = await server();
     await add(app, 'TOKEN', 'secret-1');
@@ -493,6 +521,7 @@ describe('secrets stored in Verity', () => {
     expect((await remove('p1', 2)).json()).toMatchObject({ code: 'secret_changed' });
     expect((await remove('p1', 1)).statusCode).toBe(204);
     expect((await call(app, 'manager', 'GET', '/projects/p1/safe-secrets')).json()).toEqual({
+      viewerId: 'manager',
       secrets: [],
     });
     expect((await auditChanges('p1')).at(-1)).toEqual({

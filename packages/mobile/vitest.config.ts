@@ -12,6 +12,9 @@ export default defineConfig({
       '@verity/events': fileURLToPath(
         new URL('../../packages/events/src/index.ts', import.meta.url),
       ),
+      '@verity/secret-contracts': fileURLToPath(
+        new URL('../../packages/secret-contracts/src/index.ts', import.meta.url),
+      ),
     },
   },
   test: {

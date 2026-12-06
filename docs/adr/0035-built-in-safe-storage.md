@@ -61,7 +61,10 @@ change increments the version, invalidates approvals bound to the old version
 and records both rules on a `rule_changed` event.
 An `owner` secret belongs to the member who chose "Only me", whether they
 created it or switched it later. Only that member changes its rule again or
-replaces its value; another member with Manage may still delete it. The rule choice is offered
+replaces its value; another member with Manage may still delete it. The
+project's list shows someone else's "Only me" secret only to members with
+Manage there, who may delete it or, for a shared secret, remove it from the
+project. The rule choice is offered
 when adding a secret only if the project has other members; the detail page
 always shows it. The invitation screen states how many secrets the invited
 person could use with the chosen rights.

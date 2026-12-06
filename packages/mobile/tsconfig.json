@@ -8,6 +8,9 @@
     // build time in the operator's Expo environment.
     "types": ["node"]
   },
-  "references": [{ "path": "../../packages/events" }],
+  "references": [
+    { "path": "../../packages/events" },
+    { "path": "../../packages/secret-contracts" }
+  ],
   "include": ["src/**/*.ts"]
 }

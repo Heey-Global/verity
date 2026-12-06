@@ -125,12 +125,15 @@ export function createDefaultDopplerNames(options: {
 }
 
 /** What members see of a secret: never its ciphertext, its data key or its owner key. */
-function view(secret: SafeSecretRow) {
+function view(secret: SafeSecretRow, viewer: string) {
   return {
     id: secret.id,
     name: secret.name,
     storage: 'builtin' as const,
     usage: secret.usage,
+    // Whose key encrypts it; the app binds a replacement of its own "Only me" value to it.
+    owner: secret.owner.kind,
+    ownedByYou: secret.owner.kind === 'person' && secret.owner.personId === viewer,
     version: secret.version,
     // How agents address it (ADR 0035): the bare name.
     reference: secret.name,
@@ -234,12 +237,23 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     const shares = await ctx.store.safeSecrets.sharesOf(
       available.filter((secret) => secret.projectId === projectId).map(({ id }) => id),
     );
+    const viewer = viewerId(request);
+    // Someone else's "Only me" secret is listed only to those who manage this project:
+    // they may delete it, or, when another project shares it, remove it from this one.
+    const manages =
+      (await ctx.store.isActiveAdministrator(viewer)) ||
+      (await ctx.store.hasProjectPermission(viewer, projectId, 'manage'));
+    const visible = available.filter(
+      (secret) => manages || secret.owner.kind !== 'person' || secret.owner.personId === viewer,
+    );
     // Shared secrets are listed where they are used, but managed in their own project.
     return {
-      secrets: available.map((secret) =>
+      // The app binds "Only me" values to the person saving them.
+      viewerId: viewer,
+      secrets: visible.map((secret) =>
         secret.projectId === projectId
-          ? { ...view(secret), sharedWith: shares.get(secret.id) ?? [] }
-          : { ...view(secret), sharedFrom: secret.projectId },
+          ? { ...view(secret, viewer), sharedWith: shares.get(secret.id) ?? [] }
+          : { ...view(secret, viewer), sharedFrom: secret.projectId },
       ),
     };
   });
@@ -317,7 +331,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           record: recorder(userId, { action: 'created' }),
         });
         reply.code(201);
-        return view(created);
+        return view(created, userId);
       } catch (error) {
         if (error instanceof SafeOwnerKeyChangedError) {
           if (attempt === 0) continue;
@@ -393,6 +407,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           sealed: imported.sealed,
           record: recorder(userId, { action: 'replaced' }),
         }),
+        userId,
       );
     } catch (error) {
       if (error instanceof SafeSecretChangedError || error instanceof SafeOwnerKeyChangedError)
@@ -430,7 +445,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         'Only the person who chose "Only me" can change this usage rule.',
       );
     if (current.version !== version) return changed();
-    if (current.usage === usage) return view(current);
+    if (current.usage === usage) return view(current, userId);
     const owner = keyOwner(usage, projectId, userId);
     const ownerKey = await ctx.store.safeSecrets.ownerKeyById(current.keyId);
     if (ownerKey === undefined) return changed();
@@ -471,6 +486,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
               usage,
             }),
           }),
+          userId,
         );
       } catch (error) {
         if (error instanceof SafeOwnerKeyChangedError) {

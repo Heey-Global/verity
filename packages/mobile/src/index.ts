@@ -653,6 +653,7 @@ export {
   type PersonalDopplerTokens,
   type ProjectDopplerBinding,
 } from './doppler-api.js';
+export * from './safe-secrets-api.js';
 export {
   networkShareConnectionSchema,
   projectNetworkShareFolderSchema,
