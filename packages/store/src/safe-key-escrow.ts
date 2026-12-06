@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import type { Database } from './schema.js';
 
 export type SafeKeyEscrowReason = 'initial' | 'unchanged' | 'replacement';
@@ -66,6 +66,8 @@ export class SafeKeyEscrowStore {
     input: EscrowIdentity & { reason: SafeKeyEscrowReason; envelope: string },
   ): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
+      // A missing row cannot be locked; serialize first escrows of concurrent writers.
+      await sql`select pg_advisory_xact_lock(hashtext('safe_key_escrow'))`.execute(tx);
       const stored = await tx
         .selectFrom('safe_key_escrow')
         .select(['master_key_id', 'key_generation', 'recipient_fingerprint'])

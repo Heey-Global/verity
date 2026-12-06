@@ -589,7 +589,7 @@ export class BackupService {
           ?.status(current.host.recipient, current.keyGeneration)
           .catch((error: unknown) => {
             this.options.onError(error);
-            return { escrowedAt: null, current: false, replacedAt: null, refused: false };
+            return undefined;
           })
       : undefined;
     // The Safe may come up, gain its master key, or have its pin reset on the host after

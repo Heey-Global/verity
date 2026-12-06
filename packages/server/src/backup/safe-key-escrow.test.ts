@@ -151,9 +151,33 @@ describe('Safe key escrow for backups', () => {
     const socketPath = await startSafe(false);
     const records = memoryRecords();
     const sync = createSafeKeyEscrowSync({ socketPath, records, log: () => undefined });
+    // An escrow left from a replaced recovery key must leave the next snapshot even
+    // when the Safe has nothing to escrow now.
+    await records.record({
+      reason: 'initial',
+      masterKeyId: 'msk_0000000000000000',
+      keyGeneration: 1,
+      recipientFingerprint: '0'.repeat(64),
+      envelope: 'eA==',
+    });
     const only = await recipient();
-    await sync.sync(only, 1);
-    expect(await sync.status(only, 1)).toBeUndefined();
+    await sync.sync(only, 2);
+    expect(await sync.status(only, 2)).toBeUndefined();
+    expect(await records.current()).toBeUndefined();
+  });
+
+  it('reports unreadable records as a missing escrow only where one is expected', async () => {
+    const records = memoryRecords();
+    records.current = () => Promise.reject(new Error('database unavailable'));
+    const quiet = createSafeKeyEscrowSync({
+      socketPath: join(root, 'missing.sock'),
+      records,
+      log: () => undefined,
+    });
+    const first = await recipient();
+    expect(await quiet.status(first, 1)).toBeUndefined();
+    await quiet.sync(first, 1);
+    expect(await quiet.status(first, 1)).toMatchObject({ current: false });
   });
 
   it('reports an escrow as not current while the Safe cannot be reached', async () => {

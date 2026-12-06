@@ -83,7 +83,9 @@ export function createSafeKeyEscrowSync(options: {
         },
       );
       if (builtin) throw error;
-      // No master key, or a gateway from an earlier release: nothing to escrow yet.
+      // No master key, or a gateway from an earlier release: nothing to escrow now. An
+      // escrow for an earlier recovery key must still leave the next snapshot.
+      await options.records.discardUnless(recipientFingerprint(recipient));
       offered = false;
       failed = false;
       refused = false;
@@ -140,12 +142,20 @@ export function createSafeKeyEscrowSync(options: {
     },
     async status(recipient, keyGeneration, now = Date.now()) {
       if (offered === false) return undefined;
-      const stored = await options.records.current();
+      let stored: SafeKeyEscrowRecord | undefined;
+      let events: SafeKeyEscrowEvent[];
+      try {
+        stored = await options.records.current();
+        events = await options.records.events(20);
+      } catch {
+        // Unreadable records count as a missing escrow only where one is expected.
+        if (offered === undefined && !failed) return undefined;
+        options.log('verity: the escrow of the Secret Safe master key could not be read');
+        return { escrowedAt: null, current: false, replacedAt: null, refused: false };
+      }
       // A Safe that could never be reached still has to show up as a missing escrow.
       if (offered === undefined && stored === undefined && !failed) return undefined;
-      const replacement = (await options.records.events(20)).find(
-        (event) => event.reason === 'replacement',
-      );
+      const replacement = events.find((event) => event.reason === 'replacement');
       const replacedAt = replacement?.recordedAt.getTime() ?? null;
       return {
         escrowedAt: stored?.escrowedAt.getTime() ?? null,
