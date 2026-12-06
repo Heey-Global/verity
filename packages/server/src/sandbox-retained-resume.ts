@@ -108,7 +108,8 @@ export async function resumeRetainedSandbox<T>(
       host.opts.admitImageOverride !== undefined
     ) {
       const admitted = await host.opts.admitImageOverride(inspect.image);
-      if (admitted !== inspect.image) {
+      const digest = admitted.split('@')[1];
+      if (admitted !== inspect.image && (!digest || inspect.image.split('@')[1] !== digest)) {
         throw new Error('Retained Sandbox image is not pinned to its verified digest');
       }
     }
