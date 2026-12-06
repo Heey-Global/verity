@@ -1135,15 +1135,14 @@ describe('deploy/bin/verity-compose', () => {
     },
   );
 
-  it.each([false, true])(
-    'repairs the promoted Server with bootstrap residue=%s',
-    async (residue) => {
+  it.each(['single', 'residue', 'filter failure'])(
+    'validates the promoted Server inventory during Repair (%s)',
+    async (layout) => {
+      const residue = layout === 'residue';
       tempRoot = mkdtempSync(join(tmpdir(), 'verity-compose-test-'));
       const bin = join(tempRoot, 'bin');
       const calls = join(tempRoot, 'calls.txt');
       const token = join(tempRoot, 'updater-token');
-      mkdirSync(bin);
-      writeFileSync(token, 'a'.repeat(64), { mode: 0o600 });
       const authority = join(tempRoot, 'authority');
       const gateway = join(tempRoot, 'gateway');
       const activeId = 'b'.repeat(64);
@@ -1154,29 +1153,26 @@ describe('deploy/bin/verity-compose', () => {
           ...value,
           checksum: `sha256:${createHash('sha256').update(JSON.stringify(value)).digest('hex')}`,
         });
-      mkdirSync(authority);
-      mkdirSync(gateway);
+      for (const directory of [bin, authority, gateway]) mkdirSync(directory);
+      writeFileSync(token, 'a'.repeat(64), { mode: 0o600 });
       writeFileSync(join(authority, '.update-journal.lock'), '');
+      const writeRecord = (name: string, value: object) =>
+        writeFileSync(join(authority, name), record(value));
+      writeRecord('server-deployment.json', { deploymentId: 'managed-test-1', image });
+      writeRecord('update-journal.json', {
+        schemaVersion: 2,
+        deploymentId: 'managed-test-1',
+        phase: 'completed',
+        generation: 7,
+        targetDigest: image,
+        candidate: { containerId: activeId, containerName: 'verity-managed-server-g7' },
+      });
       writeFileSync(
-        join(authority, 'server-deployment.json'),
-        record({ deploymentId: 'managed-test-1', image }),
+        join(gateway, 'backend.json'),
+        '{"host":"verity-managed-server-g7","publicPort":8082,"internalPort":8083}',
       );
-      writeFileSync(
-        join(authority, 'update-journal.json'),
-        record({
-          schemaVersion: 2,
-          deploymentId: 'managed-test-1',
-          phase: 'completed',
-          generation: 7,
-          targetDigest: image,
-          candidate: { containerId: activeId, containerName: 'verity-managed-server-g7' },
-        }),
-      );
-      const backend = '{"host":"verity-managed-server-g7","publicPort":8082,"internalPort":8083}';
-      writeFileSync(join(gateway, 'backend.json'), backend);
       writeFileSync(
         join(bin, 'docker'),
-        // Ignore an unrelated prefix match and a generation outside Gateway bounds.
         `#!/bin/sh
 printf '%s\\n' "$*" >> '${calls}'
 ${existingDatabaseMock}
@@ -1200,11 +1196,10 @@ esac
       );
       const repair = () =>
         execFileAsync('deploy/bin/verity-compose', ['managed-up'], {
-          cwd: process.cwd(),
           env: {
             ...process.env,
             PATH: `${bin}:${process.env.PATH ?? ''}`,
-            VERITY_SERVER_IMAGE: `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`,
+            VERITY_SERVER_IMAGE: image,
             VERITY_MANAGED_DEPLOYMENT_ID: 'managed-test-1',
             VERITY_UPDATER_TOKEN_HOST_PATH: token,
             VERITY_HOST_ARCHITECTURE: 'amd64',
@@ -1213,6 +1208,12 @@ esac
             VERITY_SECRET_MATERIALIZATION_ROOT: join(tempRoot, 'secrets'),
           },
         });
+      if (layout === 'filter failure') {
+        writeFileSync(join(bin, 'awk'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+        await expect(repair()).rejects.toThrow('Docker state could not be inspected');
+        expect(readFileSync(calls, 'utf8')).not.toContain('run --rm managed-bootstrap');
+        return;
+      }
       await repair();
       if (residue) await repair();
       const invocations = readFileSync(calls, 'utf8');
@@ -1227,7 +1228,6 @@ esac
       }
     },
   );
-
   it('preserves existing managed ownership when Repair readiness fails', async () => {
     tempRoot = mkdtempSync(join(tmpdir(), 'verity-compose-test-'));
     const bin = join(tempRoot, 'bin');

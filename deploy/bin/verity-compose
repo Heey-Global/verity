@@ -434,10 +434,11 @@ EOF
     names="$(docker ps -a --filter name=^/verity-managed-server --format '{{.Names}}')" || return 1
     # Match the Gateway's routable generation names and ignore unrelated
     # containers sharing the prefix. Compare in stable order across bootstrap.
-    printf '%s\n' "$names" | awk -F '-g' '
+    names="$(printf '%s\n' "$names" | awk -F '-g' '
       /^verity-managed-server$/ { print }
       /^verity-managed-server-g[1-9][0-9]*$/ && $2 + 0 <= 2147483647 { print }
-    ' | sort
+    ')" || return 1
+    printf '%s\n' "$names" | sort
   }
   if ! managed_candidates="$(managed_inventory)"; then
     printf '%s\n' 'verity-compose: Docker state could not be inspected; refusing managed migration' >&2

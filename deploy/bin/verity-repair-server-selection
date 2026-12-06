@@ -73,8 +73,8 @@ repair_select_server() {
   inventory="$(printf '%s\n' "$inventory" | awk -F '-g' '
     /^verity-managed-server$/ { print }
     /^verity-managed-server-g[1-9][0-9]*$/ && $2 + 0 <= 2147483647 { print }
-  ' | sort)"
-  if [ "$inventory" != "$(printf '%s\n' verity-managed-server "$selected" | sort)" ]; then
+  ')" || return 1
+  if [ "$(printf '%s\n' "$inventory" | sort)" != "$(printf '%s\n' verity-managed-server "$selected" | sort)" ]; then
     repair_authority_error 'the Server inventory changed or contains another generation'
     return 1
   fi
