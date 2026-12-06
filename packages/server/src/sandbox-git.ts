@@ -271,7 +271,7 @@ export async function withSleepingSessionGit<T>(
   const image = admitted === parent.image ? (parent.imageId ?? parent.image) : admitted;
   if (
     image &&
-    admitted !== parent.image &&
+    (admitted !== parent.image || (!parent.image && image.includes('@sha256:'))) &&
     opts.docker.pullImage &&
     !(await opts.docker.imageExists?.(image))
   ) {
