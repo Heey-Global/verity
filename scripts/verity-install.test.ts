@@ -75,6 +75,9 @@ esac
       );
       const select = (overrides = {}) =>
         execFileAsync('sh', [helper, image], { env: { ...env, ...overrides } });
+      await expect(
+        execFileAsync('sh', [helper, image, 'install-1', 'with-container-ids'], { env }),
+      ).resolves.toMatchObject({ stdout: `${generation} ${activeId} ${staleId}\n` });
       await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
       await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
       await expect(select({ STALE_STATE: 'running' })).rejects.toThrow(

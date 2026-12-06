@@ -141,8 +141,8 @@ repair_select_server() {
         { repair_authority_error 'no completed update matches the active Server identity'; return 1; }
       ;;
   esac
-  if [ "${3:-}" = with-stale-id ]; then
-    printf '%s %s\n' "$selected" "${stale%%|*}"
+  if [ "${3:-}" = with-container-ids ]; then
+    printf '%s %s %s\n' "$selected" "$active_id" "$stale_id"
   else
     printf '%s\n' "$selected"
   fi

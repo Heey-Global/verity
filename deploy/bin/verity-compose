@@ -456,7 +456,7 @@ EOF
       printf '%s\n' 'verity-compose: could not lock the update journal; check whether an update is running' >&2
       exit 70
     fi
-    if ! repair_selection="$(repair_select_server "$VERITY_SERVER_IMAGE" "$VERITY_MANAGED_DEPLOYMENT_ID" with-stale-id)"; then
+    if ! repair_selection="$(repair_select_server "$VERITY_SERVER_IMAGE" "$VERITY_MANAGED_DEPLOYMENT_ID" with-container-ids)"; then
       exit 70
     fi
   fi
@@ -464,13 +464,13 @@ EOF
   prepare_host_dirs
   compose_base --profile managed-migration run --rm managed-bootstrap
   if [ "$multiple_servers" -eq 1 ]; then
-    if ! refreshed_selection="$(repair_select_server "$VERITY_SERVER_IMAGE" "$VERITY_MANAGED_DEPLOYMENT_ID" with-stale-id)" ||
+    if ! refreshed_selection="$(repair_select_server "$VERITY_SERVER_IMAGE" "$VERITY_MANAGED_DEPLOYMENT_ID" with-container-ids)" ||
       [ "$refreshed_selection" != "$repair_selection" ]; then
       printf '%s\n' 'verity-compose: managed Server identity changed during bootstrap; refusing Repair' >&2
       exit 70
     fi
     managed_name="${repair_selection%% *}"
-    repair_stale_id="${repair_selection#* }"
+    repair_stale_id="${repair_selection##* }"
     # Preserve the old container and evidence while preventing a daemon
     # restart from starting it. Address the validated immutable container ID.
     if ! docker update --restart=no "$repair_stale_id" >/dev/null; then
