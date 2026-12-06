@@ -304,7 +304,8 @@ jobs:
           # No -sdk: it would force the iOS SDK onto the embedded Apple Watch
           # target too. The destination picks the iOS simulator for the app and
           # lets the watch target build against its own watchOS simulator SDK.
-          xcodebuild \
+          # Keep compiler diagnostics visible when GitHub truncates long build logs.
+          xcodebuild -quiet \
             -workspace "$workspace" \
             -scheme "$scheme" \
             -configuration Release \
