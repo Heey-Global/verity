@@ -108,7 +108,6 @@ async function reachesSafe(
   const pid = text(host.PidMode) ?? '';
   if (pid !== '' && pid !== 'private') return 'it shares another process namespace';
   if (host.UsernsMode === 'host') return "it uses the host's user namespace";
-  if (host.CgroupnsMode === 'host') return "it uses the host's cgroup namespace";
   // A writable /proc/sys lets container root set kernel.core_pattern and run on the host.
   const securityOpt = Array.isArray(host.SecurityOpt) ? host.SecurityOpt.map(String) : [];
   if (securityOpt.some((option) => /^systempaths[=:]unconfined$/u.test(option)))

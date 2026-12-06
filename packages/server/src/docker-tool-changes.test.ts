@@ -239,7 +239,6 @@ describe('verity_docker changing operations', () => {
       { HostConfig: { ReadonlyPaths: [], MaskedPaths: ['/proc/kcore'] } },
     ],
     ['cleared masked paths', { HostConfig: { ReadonlyPaths: ['/proc/sys'], MaskedPaths: [] } }],
-    ['the host cgroup namespace', { HostConfig: { CgroupnsMode: 'host' } }],
     [
       'the host process tree',
       { Mounts: [{ Type: 'bind', Source: '/proc', Destination: '/host/proc', RW: false }] },
@@ -336,6 +335,19 @@ describe('verity_docker changing operations', () => {
         ),
         write,
       )({ operation: 'exec', container: 'runner', command: ['ls'] }),
+    ).resolves.toMatchObject({ exitCode: 0 });
+  });
+
+  // cgroup v1 hosts report the host cgroup namespace for every container by default.
+  it('keeps exec where the host cgroup namespace is only the platform default', async () => {
+    await expect(
+      tool(
+        reader(
+          { State: { Running: true }, Mounts: [], HostConfig: { CgroupnsMode: 'host' } },
+          { Running: false, ExitCode: 0 },
+        ),
+        transport(),
+      )({ operation: 'exec', container: 'runner', command: ['id'] }),
     ).resolves.toMatchObject({ exitCode: 0 });
   });
 

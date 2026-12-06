@@ -696,7 +696,7 @@ receives only the result:
     since a cron entry or setuid binary there would make a command host root;
   - runs privileged, without seccomp or AppArmor, or with host devices, device
     rules, capabilities beyond Docker's defaults or a writable `/proc/sys`;
-  - shares the host's or another container's process, IPC, user, cgroup or
+  - shares the host's or another container's process, IPC, user or
     network namespace, or any other container shares one of its own.
 
   When Verity cannot complete these checks, it refuses. Project containers,
