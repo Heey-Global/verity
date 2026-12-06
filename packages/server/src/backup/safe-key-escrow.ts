@@ -61,7 +61,8 @@ export function createSafeKeyEscrowSync(options: {
   let masterKeyId: string | undefined;
   let failed = false;
   let refused = false;
-  let running: Promise<void> | undefined;
+  /** The last queued sync; each waits for the one before, so results land in order. */
+  let queue: Promise<void> = Promise.resolve();
 
   const attempt = async (recipient: string, keyGeneration: number): Promise<void> => {
     try {
@@ -107,26 +108,26 @@ export function createSafeKeyEscrowSync(options: {
 
   return {
     async sync(recipient, keyGeneration) {
-      // Calls arrive from setup, replacement and capture; one at a time is enough.
-      while (running) await running.catch(() => undefined);
-      const work = attempt(recipient, keyGeneration).catch(async (error: unknown) => {
-        failed = true;
-        refused = error instanceof SafeKeyEscrowRefusedError;
-        // An escrow for an earlier recovery key, possibly an exposed one, must not reach
-        // the next snapshot just because the Safe could not be asked for a new one.
-        await options.records.discardUnless(recipientFingerprint(recipient)).catch(() => undefined);
-        options.log(
-          error instanceof SafeKeyEscrowRefusedError
-            ? 'verity: the Secret Safe refused to escrow its master key for the current recovery key; it escrows for another recovery key only after a replacement'
-            : 'verity: the Secret Safe master key could not be escrowed for backups; built-in secrets may not be recoverable from new snapshots',
-        );
-      });
-      running = work;
-      try {
-        await work;
-      } finally {
-        if (running === work) running = undefined;
-      }
+      // Calls arrive from setup, replacement, capture and status. Chained, the last one
+      // started is the last to set the shared state the status reports.
+      const run = () =>
+        attempt(recipient, keyGeneration).catch(async (error: unknown) => {
+          failed = true;
+          refused = error instanceof SafeKeyEscrowRefusedError;
+          // An escrow for an earlier recovery key, possibly an exposed one, must not reach
+          // the next snapshot just because the Safe could not be asked for a new one.
+          await options.records
+            .discardUnless(recipientFingerprint(recipient))
+            .catch(() => undefined);
+          options.log(
+            error instanceof SafeKeyEscrowRefusedError
+              ? 'verity: the Secret Safe refused to escrow its master key for the current recovery key; it escrows for another recovery key only after a replacement'
+              : 'verity: the Secret Safe master key could not be escrowed for backups; built-in secrets may not be recoverable from new snapshots',
+          );
+        });
+      const work = queue.then(run);
+      queue = work.catch(() => undefined);
+      await work;
     },
     async status(recipient, keyGeneration, now = Date.now()) {
       if (offered === false) return undefined;
