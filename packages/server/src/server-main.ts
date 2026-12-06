@@ -663,10 +663,7 @@ async function main(): Promise<void> {
     );
     return official === undefined ? ref : await official.resolve(ref, forceRefresh);
   };
-  const configuredSandboxImage = rejectLatestImageRef(
-    process.env.VERITY_DEFAULT_PROJECT_IMAGE ?? '',
-    'VERITY_DEFAULT_PROJECT_IMAGE',
-  );
+  const configuredSandboxImage = process.env.VERITY_DEFAULT_PROJECT_IMAGE?.trim();
   const defaultProjectImage =
     sandboxReleasePin === undefined
       ? createPublishedDefaultResolver(
@@ -675,8 +672,14 @@ async function main(): Promise<void> {
           DEFAULT_SANDBOX_IMAGE_FALLBACK,
           'default project image',
         )
-      : (forceRefresh?: boolean) =>
-          admitSandboxImage(configuredSandboxImage || sandboxReleasePin, forceRefresh);
+      : async (forceRefresh?: boolean) =>
+          admitSandboxImage(
+            rejectLatestImageRef(
+              configuredSandboxImage || sandboxReleasePin,
+              'VERITY_DEFAULT_PROJECT_IMAGE',
+            ),
+            forceRefresh,
+          );
   const resolveSignedPreview = createSignedReleaseImageResolver({
     repository: PREVIEW_CONNECTOR_IMAGE_REPO,
     label: 'Preview connector image',

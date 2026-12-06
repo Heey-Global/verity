@@ -3658,8 +3658,7 @@ export class ProvisionerImpl implements Provisioner {
     return done;
   }
 
-  /** Bring back repairs a previous Server process still owed. Only the
-   *  bookkeeping is restored: whether a recreate happens is decided afresh by
+  /** Restore repair bookkeeping after restart. Recreate is decided afresh by
    *  the reconcile pass from Docker state, project state and activity, exactly
    *  as it is for a failure this process observed itself. A retry time further
    *  out than the longest backoff (a clock that moved) is brought back in. */
@@ -3680,8 +3679,9 @@ export class ProvisionerImpl implements Provisioner {
           await intents.clear(intent.projectId);
           continue;
         }
-        const target = project.imageOverrideRef ?? (await this.defaultImageRef());
-        if (intent.version !== 1 || intent.targetImageRef !== target) {
+        const target =
+          project.imageOverrideRef ?? (await this.defaultImageRef().catch(() => undefined));
+        if (intent.version !== 1 || (target !== undefined && intent.targetImageRef !== target)) {
           await intents.clear(intent.projectId);
           continue;
         }
