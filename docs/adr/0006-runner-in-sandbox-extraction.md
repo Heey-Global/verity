@@ -688,11 +688,16 @@ receives only the result:
   contains or lies within Docker's storage (as the daemon reports it) or a
   runtime socket directory, `/proc` or `/sys`, directly or through a local volume whose device is
   a host path; nor may it run privileged, with host devices, device rules or
-  capabilities beyond Docker's defaults, or share the host's or another
-  container's process, IPC, user or network namespace. When Verity cannot
+  capabilities beyond Docker's defaults or a writable `/proc/sys`, or share the host's or another
+  container's process, IPC, user, cgroup or network namespace. When Verity cannot
   complete these checks, it refuses. Project containers, which mount their
   worktree and named volumes, keep `exec`. Status, logs, stats, `inspect` and
-  restarts of refused containers stay possible.
+  restarts of refused containers stay possible. Stopping the Server or the Safe
+  gateway is refused, because nothing could start Verity again from the tool;
+  restarting them is allowed. `exec` in other containers can still print
+  credentials from their environment (for example `env`) that redaction does
+  not recognise. There the card, which shows the exact argument list, is the
+  only guard.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.

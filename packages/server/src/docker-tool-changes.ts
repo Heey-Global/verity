@@ -70,6 +70,14 @@ const DEFAULT_CAPABILITIES = new Set([
   'SYS_CHROOT',
 ]);
 
+/** The Safe gateway and the Server: containers with the Safe's volumes at their own paths. */
+function holdsSafeMount(inspected: Json): boolean {
+  const mounts = Array.isArray(inspected.Mounts) ? (inspected.Mounts as unknown[]) : [];
+  return mounts.some((entry) =>
+    SAFE_MOUNTS.includes(normal(text(object(entry).Destination) ?? '')),
+  );
+}
+
 function normal(path: string): string {
   return path.replace(/\/+$/u, '') || '/';
 }
@@ -98,6 +106,11 @@ async function reachesSafe(
   const pid = text(host.PidMode) ?? '';
   if (pid !== '' && pid !== 'private') return 'it shares another process namespace';
   if (host.UsernsMode === 'host') return "it uses the host's user namespace";
+  if (host.CgroupnsMode === 'host') return "it uses the host's cgroup namespace";
+  // A writable /proc/sys lets container root set kernel.core_pattern and run on the host.
+  const securityOpt = Array.isArray(host.SecurityOpt) ? host.SecurityOpt.map(String) : [];
+  if (securityOpt.some((option) => /^systempaths[=:]unconfined$/u.test(option)))
+    return "it can write the kernel's settings";
   if (Array.isArray(host.Devices) && host.Devices.length > 0) return 'it has host devices';
   // With the default MKNOD capability a device rule lets a command create the host's disk.
   if (Array.isArray(host.DeviceCgroupRules) && host.DeviceCgroupRules.length > 0)
@@ -354,6 +367,11 @@ export function createDockerChanges(deps: {
     const name = text(inspected.Name)?.replace(/^\//u, '') ?? id.slice(0, 12);
 
     if (request.operation !== 'exec') {
+      // Stopping the Server or the Safe stops Verity, which then cannot start them again.
+      if (request.operation === 'stop_container' && holdsSafeMount(inspected))
+        throw new ControlPlaneSessionToolError(
+          `Stopping ${name} would stop Verity itself, and nothing could start it again from here. Restart it instead.`,
+        );
       const outcome = OUTCOMES[request.operation];
       // Stopping waits up to ten seconds for the process to exit, restarting up to that plus a start.
       const { status } = await transport

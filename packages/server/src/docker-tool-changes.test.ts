@@ -90,6 +90,21 @@ describe('verity_docker changing operations', () => {
     ).resolves.toMatchObject({ outcome: 'already_stopped' });
   });
 
+  it('refuses to stop the Server or the Safe but still restarts them', async () => {
+    const server = {
+      State: { Running: true },
+      Mounts: [{ Destination: '/run/verity-agent-gateway' }],
+    };
+    const write = transport();
+    await expect(
+      tool(reader(server), write)({ operation: 'stop_container', container: 'verity-server' }),
+    ).rejects.toThrow('would stop Verity itself');
+    expect(write.post).not.toHaveBeenCalled();
+    await expect(
+      tool(reader(server), write)({ operation: 'restart_container', container: 'verity-server' }),
+    ).resolves.toMatchObject({ outcome: 'restarted' });
+  });
+
   it('says a change that timed out may still take effect', async () => {
     const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
     const write = transport({ post: vi.fn(() => Promise.reject(timeout)) });
@@ -141,6 +156,8 @@ describe('verity_docker changing operations', () => {
     ['the host user namespace', { HostConfig: { UsernsMode: 'host' } }],
     ['host devices', { HostConfig: { Devices: [{ PathOnHost: '/dev/sda' }] } }],
     ['device rules', { HostConfig: { DeviceCgroupRules: ['b *:* rwm'] } }],
+    ['writable kernel settings', { HostConfig: { SecurityOpt: ['systempaths=unconfined'] } }],
+    ['the host cgroup namespace', { HostConfig: { CgroupnsMode: 'host' } }],
     [
       'the host process tree',
       { Mounts: [{ Type: 'bind', Source: '/proc', Destination: '/host/proc' }] },
