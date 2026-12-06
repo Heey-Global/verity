@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises';
 import { Decrypter, identityToRecipient } from 'age-encryption';
 import {
   SafeKeyEscrowRefusedError,
+  SafeKeyringError,
   recipientFingerprint,
   restoreSafeMasterKey,
   safeMasterKeyId,
@@ -153,8 +154,10 @@ export async function restoreSafeKeyFromEscrow(options: {
     });
     return { ...plan, status: 'restored' };
   } catch (error) {
-    // Another key or recovery key already on the volume: retrying cannot change that.
-    if (error instanceof SafeKeyEscrowRefusedError) return { ...plan, status: 'failed' };
+    // Another key or recovery key on the volume, or a recipient or generation the Safe
+    // refuses: retrying cannot change either.
+    if (error instanceof SafeKeyEscrowRefusedError || error instanceof SafeKeyringError)
+      return { ...plan, status: 'failed' };
     throw error;
   } finally {
     key.fill(0);

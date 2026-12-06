@@ -181,6 +181,21 @@ describe('stored secrets on a restored host', () => {
     expect(await readFile(join(directory, 'safe-master.key'))).toEqual(Buffer.alloc(32, 7));
   });
 
+  // Only host-side causes may block acceptance; a value the Safe refuses never changes.
+  it('reports a generation the Safe refuses instead of blocking acceptance', async () => {
+    const { recoveryKey, host } = await generateBackupKeys();
+    await escrowFor(host.recipient);
+    const outcome = await restoreSafeKeyFromEscrow({
+      client,
+      recoveryKey,
+      recipient: host.recipient,
+      keyGeneration: 0,
+      directory,
+      owner,
+    });
+    expect(outcome.status).toBe('failed');
+  });
+
   // The escrow opens with the recovery key; the Safe pins what the restored backup uses.
   it('decides by the recovery key and pins the restored installation recipient', async () => {
     const { recoveryKey, host } = await generateBackupKeys();
