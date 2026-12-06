@@ -684,7 +684,7 @@ receives only the result:
 Results are projections, not the daemon's documents. `inspect` returns the
 names of environment variables without their values, because Verity's own
 containers receive their credentials there. Logs, commands, labels and event
-actions pass through the same credential redaction as process diagnostics, and
+actions pass through the credential patterns used for process diagnostics, and
 logs are cut to their newest whole lines. Host paths of mounts and volumes,
 image names and container names stay visible, because diagnosis needs them.
 Logs of project containers can still

@@ -148,6 +148,12 @@ describe('verity_docker', () => {
     await expect(tool({ operation: 'read_logs', container: 'big' })).rejects.toThrow(
       'more than 512 KiB',
     );
+    const unreachable = createDockerTool({
+      read: () => Promise.reject(new TypeError('fetch failed')),
+    });
+    await expect(unreachable({ operation: 'list_images' })).rejects.toThrow(
+      'Docker could not be reached',
+    );
     // Only an operation that names a container can be missing one.
     await expect(tool({ operation: 'list_images' })).rejects.toThrow('status 404');
   });

@@ -95,7 +95,8 @@ export function installEmbeddedDockerExecDiagnostics(app: FastifyInstance): void
   app.addHook('onClose', () => clearInterval(dockerExecDiagnosticTimer));
 }
 
-/** `verity_docker` reads through the same GET-only transport as the diagnostics snapshot. */
+/** `verity_docker` reads through the same GET-only transport as the diagnostics snapshot.
+ *  Without a deadline that transport still bounds every single read at five seconds. */
 export function createEmbeddedDockerTool(dockerBaseUrl: string | undefined) {
   return dockerBaseUrl === undefined
     ? undefined

@@ -193,9 +193,22 @@ function bounded<T>(items: readonly T[]) {
   return { items: items.slice(0, MAX_ITEMS), truncated: items.length > MAX_ITEMS };
 }
 
+/** The daemon did not answer: a refused connection, a timeout, or `fetch failed`. */
+class DockerUnreachable extends Error {}
+
 export function createDockerTool(deps: { read: DockerRead; now?: () => number }) {
+  // Transport failures are classified here, where they happen: `fetch` reports an unreachable
+  // daemon as a TypeError, which elsewhere means a defect in this module.
+  const read: DockerRead = async (path) => {
+    try {
+      return await deps.read(path);
+    } catch (error) {
+      if (error instanceof DockerDiagnosticReadError) throw error;
+      throw new DockerUnreachable();
+    }
+  };
   const json = async (path: string): Promise<unknown> => {
-    const { bytes } = await deps.read(path);
+    const { bytes } = await read(path);
     return JSON.parse(bytes.toString('utf8')) as unknown;
   };
   const windowOf = (window: z.infer<typeof runtimeWindowSchema> | undefined) => {
@@ -254,7 +267,7 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
           query.set('since', String(Date.parse(window.since) / 1000));
           query.set('until', String(Date.parse(window.until) / 1000));
         }
-        const { bytes } = await deps.read(
+        const { bytes } = await read(
           `/containers/${encodeURIComponent(request.container)}/logs?${query.toString()}`,
         );
         // Redact before cutting, then keep only whole newest lines: a cut inside a line could
@@ -290,7 +303,7 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
           until: String(Math.floor(Date.parse(window.until) / 1000)),
           filters: JSON.stringify(filters),
         });
-        const { bytes } = await deps.read(`/events?${query.toString()}`);
+        const { bytes } = await read(`/events?${query.toString()}`);
         const records = bytes
           .toString('utf8')
           .split('\n')
@@ -386,9 +399,10 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
               : `Docker refused the request (status ${error.reason}).`,
         );
       }
-      // A defect in the projection is Verity's, not the daemon's; let the gateway report it.
-      if (error instanceof TypeError || error instanceof RangeError) throw error;
-      throw new ControlPlaneSessionToolError('Docker could not be reached.');
+      if (error instanceof DockerUnreachable)
+        throw new ControlPlaneSessionToolError('Docker could not be reached.');
+      // Anything else is a defect in this module, not the daemon's; the gateway reports it.
+      throw error;
     }
   };
 }
