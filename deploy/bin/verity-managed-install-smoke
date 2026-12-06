@@ -41,13 +41,20 @@ isolated_docker image inspect "$image" >/dev/null
 inside_host test ! -e /etc/verity
 inside_host test ! -e /opt/verity-install
 
+smoke_stage=initial-install
 cleanup() {
   status=$?
   trap - EXIT
   if [[ "$status" != 0 ]]; then
     # Installer output contains pairing credentials; never print that log.
+    echo "Managed installation acceptance failed in $smoke_stage (exit $status)." >&2
     isolated_docker ps -a --format '{{.Names}} {{.Status}}' >&2 || true
-    echo 'Managed installation acceptance failed; private installer output remains only inside the disposable daemon.' >&2
+    if [[ "$smoke_stage" != initial-install ]]; then
+      inside_host sh -ec '
+        root="$(docker volume inspect --format "{{.Mountpoint}}" verity-managed-deployment)"
+        jq -r "[.phase, .failure.code] | .[] | strings | select(test(\"^[a-z0-9-]{1,80}$\"))" "$root/update-journal.json"
+      ' 2>/dev/null | sed 's/^/Update journal: /' >&2 || true
+    fi
   fi
   # The initial empty-daemon and identity checks authorize only this daemon.
   assert_isolated_daemon
@@ -161,6 +168,7 @@ install_provider_fixture
 run_driver verify-repair
 run_broker_acceptance
 
+smoke_stage=promotion
 echo '--- managed installation: promote a new digest on the installed deployment'
 target_ref="$repo:managed-install-repair-target"
 target_version=99.0.1
@@ -222,10 +230,12 @@ verify_promoted_repair() {
   [[ "$(postgres_probe 'SELECT value FROM managed_repair_ci;')" == before-update ]]
 }
 for attempt in 1 2; do
+  smoke_stage="repair-$attempt"
   inside_host sh -ec 'umask 077; exec env VERITY_PAIRING_IPS=127.0.0.1 VERITY_API_HOST_PORT=0 /opt/verity-install/deploy/bin/verity-install > /opt/verity-managed-install-smoke/promoted-repair.log 2>&1'
   verify_promoted_repair "$active_id"
 done
 
+smoke_stage=daemon-restart
 echo '--- managed installation: restart isolated Docker after Repair'
 assert_isolated_daemon
 host_docker restart "$dind" >/dev/null
