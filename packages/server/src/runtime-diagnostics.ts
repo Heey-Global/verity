@@ -376,7 +376,7 @@ export const runtimeDiagnosticSnapshotSchema = z.object({
 });
 export type RuntimeDiagnosticSnapshot = z.infer<typeof runtimeDiagnosticSnapshotSchema>;
 type Evidence = z.infer<typeof runtimeEvidenceSchema>;
-type DockerRead = (path: string) => Promise<{ bytes: Buffer; truncated: boolean }>;
+export type DockerRead = (path: string) => Promise<{ bytes: Buffer; truncated: boolean }>;
 const MAX_BYTES = 512 * 1024;
 const MAX_WINDOW_MS = 24 * 60 * 60_000;
 
@@ -392,6 +392,18 @@ export function resolveRuntimeWindow(window: RuntimeWindow = {}, now = Date.now(
   )
     throw new Error('Diagnostic window must be ordered, at most 24 hours, and not in the future');
   return { since: new Date(since).toISOString(), until: new Date(until).toISOString() };
+}
+
+/** A failed diagnostic read: the daemon's status, or `too_large` past the byte cap. */
+export class DockerDiagnosticReadError extends Error {
+  constructor(readonly reason: number | 'too_large') {
+    super(
+      reason === 'too_large'
+        ? 'Docker diagnostic response exceeded limit'
+        : 'Docker diagnostic read failed',
+    );
+    this.name = 'DockerDiagnosticReadError';
+  }
 }
 
 /** A fixed GET-only transport. Stop retaining bytes before parsing untrusted daemon output. */
@@ -417,12 +429,12 @@ export function createDiagnosticDockerRead(baseUrl: string, deadline?: AbortSign
             let size = 0;
             if ((res.statusCode ?? 500) >= 400) {
               res.resume();
-              reject(new Error('Docker diagnostic read failed'));
+              reject(new DockerDiagnosticReadError(res.statusCode ?? 500));
               return;
             }
             res.on('data', (chunk: Buffer) => {
               if (size + chunk.length > MAX_BYTES) {
-                req.destroy(new Error('Docker diagnostic response exceeded limit'));
+                req.destroy(new DockerDiagnosticReadError('too_large'));
                 return;
               }
               size += chunk.length;
@@ -439,7 +451,7 @@ export function createDiagnosticDockerRead(baseUrl: string, deadline?: AbortSign
     const response = await fetch(`${base}${path}`, { method: 'GET', signal, redirect: 'error' });
     if (!response.ok || response.body === null) {
       await response.body?.cancel();
-      throw new Error('Docker diagnostic read failed');
+      throw new DockerDiagnosticReadError(response.status);
     }
     const reader = response.body.getReader();
     const chunks: Buffer[] = [];
@@ -451,7 +463,7 @@ export function createDiagnosticDockerRead(baseUrl: string, deadline?: AbortSign
         const chunk: unknown = part.value;
         if (!(chunk instanceof Uint8Array)) throw new Error('Invalid Docker response chunk');
         size += chunk.length;
-        if (size > MAX_BYTES) throw new Error('Docker diagnostic response exceeded limit');
+        if (size > MAX_BYTES) throw new DockerDiagnosticReadError('too_large');
         chunks.push(Buffer.from(chunk));
       }
       return { bytes: Buffer.concat(chunks), truncated: false };

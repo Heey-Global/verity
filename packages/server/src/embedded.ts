@@ -174,6 +174,7 @@ import { createEmbeddedModels, installEmbeddedModels } from './embedded-models.j
 import { buildControlPlane } from './app.js';
 import {
   createEmbeddedRuntimeDiagnostics,
+  createEmbeddedDockerTool,
   installEmbeddedDockerExecDiagnostics,
 } from './embedded-runtime-diagnostics.js';
 import {
@@ -1198,6 +1199,7 @@ export async function buildEmbeddedServer(
       provisioner,
       getLastDockerGcReport: () => lastDockerGcReport,
     }),
+    dockerTool: createEmbeddedDockerTool(config.dockerBaseUrl),
     ...(secretJobRuntimeReadiness !== undefined ? { secretJobRuntimeReadiness } : {}),
     ...(config.pushEnabled === true
       ? {

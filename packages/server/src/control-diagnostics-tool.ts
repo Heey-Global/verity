@@ -10,6 +10,8 @@ import {
 import { importDiagnosticSchema } from './integrations/routes.js';
 import { GITHUB_CALLER_CATEGORIES } from './github-rate-budget.js';
 import type { createControlPlaneSessionTools } from './session-handoff-tool.js';
+import { readMatrixDiagnosticSnapshot } from './matrix-diagnostic-snapshot.js';
+import type { ServerDeps } from './server-deps.js';
 
 type ControlPlaneSessionCall = Parameters<
   ReturnType<typeof createControlPlaneSessionTools>['progress']
@@ -129,7 +131,7 @@ const githubDiagnosticSchema = z.object({
 });
 
 /** Server-wide evidence sources the Control diagnostics snapshot reads. */
-export function diagnosticSources(deps: {
+function diagnosticSources(deps: {
   secretJobRuntimeReadiness?: (() => Promise<void>) | undefined;
   uplinkDiagnostics?: (() => unknown) | undefined;
   githubDiagnostics?: (() => unknown) | undefined;
@@ -302,4 +304,50 @@ export function createControlDiagnosticsTool(deps: {
       ],
     };
   };
+}
+
+export type ControlPlaneSessionTools = ReturnType<typeof createControlPlaneSessionTools>;
+
+/** The Control diagnostics tool over the Server's own evidence sources. */
+export function createServerControlDiagnosticsTool(
+  deps: Pick<
+    ServerDeps,
+    | 'eventStore'
+    | 'runtimeDiagnostics'
+    | 'pushEnabled'
+    | 'previewShareManager'
+    | 'secretJobRuntimeReadiness'
+    | 'uplinkDiagnostics'
+    | 'githubDiagnostics'
+    | 'serverMonitor'
+  >,
+  sessionTools: ControlPlaneSessionTools,
+  version: string,
+) {
+  const runtimeDiagnostics = deps.runtimeDiagnostics;
+  return createControlDiagnosticsTool({
+    authorizeCaller: (input) => sessionTools.authorizeCaller(input),
+    readProgress: (input) => sessionTools.progress(input),
+    readMatrixDiagnostics: (projectId, selectedEvent) =>
+      readMatrixDiagnosticSnapshot(
+        deps.eventStore.integrations,
+        (target) => sessionTools.authorizeDiagnosticProject(target),
+        projectId,
+        selectedEvent,
+      ),
+    authorizeDiagnosticProject: (projectId) => sessionTools.authorizeDiagnosticProject(projectId),
+    ...(runtimeDiagnostics === undefined
+      ? {}
+      : {
+          readRuntimeDiagnostics: async (projectId, window) => {
+            const project =
+              projectId === undefined ? undefined : await deps.eventStore.getProject(projectId);
+            return runtimeDiagnostics({ projectId, window, containerName: project?.containerName });
+          },
+        }),
+    version,
+    pushEnabled: deps.pushEnabled === true,
+    publicPreviewsEnabled: () => deps.previewShareManager?.isAvailable() === true,
+    ...diagnosticSources(deps),
+  });
 }

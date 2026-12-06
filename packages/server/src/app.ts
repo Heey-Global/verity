@@ -169,6 +169,7 @@ export interface ControlPlaneDeps {
   uplinkDiagnostics?: ServerDeps['uplinkDiagnostics'];
   recheckUplink?: ServerDeps['recheckUplink'];
   runtimeDiagnostics?: ServerDeps['runtimeDiagnostics'];
+  dockerTool?: ServerDeps['dockerTool'];
   /** Reconnect the Uplink after its encrypted credential changes. */
   onUplinkCredentialsChanged?: ServerDeps['onUplinkCredentialsChanged'];
   /** Apply the premium feature switches after either of them changed. */
@@ -533,6 +534,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
     ...(deps.runtimeDiagnostics !== undefined
       ? { runtimeDiagnostics: deps.runtimeDiagnostics }
       : {}),
+    ...(deps.dockerTool !== undefined ? { dockerTool: deps.dockerTool } : {}),
     ...(deps.uplinkDiagnostics !== undefined ? { uplinkDiagnostics: deps.uplinkDiagnostics } : {}),
     ...(deps.recheckUplink !== undefined ? { recheckUplink: deps.recheckUplink } : {}),
     ...(deps.onUplinkCredentialsChanged !== undefined

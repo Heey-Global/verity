@@ -207,6 +207,7 @@ export function createMcpGatewayToolExecutor(options: {
     if (
       toolName === 'verity_memory_append' ||
       toolName === 'verity_diagnostics' ||
+      toolName === 'verity_docker' ||
       toolName === 'verity_list_sessions' ||
       toolName === 'verity_session_handoff' ||
       toolName === 'verity_session_progress' ||

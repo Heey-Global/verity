@@ -1,6 +1,6 @@
 # ADR 0006 — Runner-in-Sandbox Extraction and Server-Restart Survival
 
-**Status:** Accepted · **Date:** 2026-07-13 · **Amended:** 2026-08-18
+**Status:** Accepted · **Date:** 2026-07-13 · **Amended:** 2026-08-18, 2026-12-06
 
 > **Read [Amendment 1](#amendment-1-2026-08-18--the-control-plane-runner-holds-the-docker-socket)
 > before relying on D1 or on the anti-forgery invariant.** The operator has
@@ -9,6 +9,11 @@
 > for that one container; until it does they still hold, and the amendment is
 > here so that nobody builds on them meanwhile. For project Sandboxes they hold
 > in full, unchanged, and are still gated by CI.
+>
+> [Amendment 2](#amendment-2-2026-12-06--an-approval-gated-docker-tool-replaces-the-socket)
+> reverses that grant: an approval-gated `verity_docker` tool takes over the
+> diagnostics, and the socket leaves the control-plane Runner once it does.
+> Until that last step ships, Amendment 1 still describes the deployment.
 
 ## Context
 
@@ -636,6 +641,85 @@ having the fleet diagnostics console back now.
   turn. Neither mechanism is applied here: daemon access is unmediated. A future
   reader looking for the gate should know there is none, rather than assume the
   0014 pattern was reused.
+
+## Amendment 2 (2026-12-06) — an approval-gated Docker tool replaces the socket
+
+**Decided by the operator on 2026-12-06.** The control-plane Runner loses the
+Docker socket. Its diagnostics move to `verity_docker`, a tool the Server
+executes on the agent's behalf after an approval card, which is the
+brokered-tool alternative Amendment 1 weighed and set aside.
+
+**Status: decided, being built in steps.** Until the last step ships,
+Amendment 1 still describes what is deployed.
+
+### Why the trade changed
+
+Amendment 1 accepted a host-takeover path for one container in exchange for
+fleet diagnostics. [ADR 0035](0035-built-in-safe-storage.md) has since put the
+Safe's master key on a volume that every holder of the Docker socket can read.
+The same prompt injection that Amendment 1 accepted would now also reveal every
+secret stored in Verity, without leaving the host. The diagnostics are still
+needed. Unmediated daemon access is not.
+
+### The tool
+
+`verity_docker` is advertised only to the Control project. Like the other
+Control tools, the caller is checked before the card and again before the call
+runs. The agent names an operation. The Server performs it, and the agent
+receives only the result:
+
+- **Reading:** list containers, inspect one, read logs (the newest lines,
+  at most 1,000, in a window of at most 24 hours), one stats sample, events in a
+  window, and the lists of images, volumes and networks plus disk usage. These
+  go through the GET-only transport of the diagnostics snapshot, capped at
+  512 KiB per answer.
+- **Changing**, in a later step: restart, stop and start a container, and `exec`
+  with an argument list (no shell string) under a time limit. `exec` in the
+  Safe's container, `verity-agent-gateway`, is always refused, even when
+  approved, because that container holds the master key.
+- **Not offered:** creating containers, mounting volumes or host paths,
+  privileged containers, copying files, deleting containers, images or volumes,
+  and prune.
+
+Results are projections, not the daemon's documents. `inspect` returns the
+names of environment variables without their values, because Verity's own
+containers receive their credentials there. Logs, commands, labels and event
+actions pass through the credential patterns used for process diagnostics, and
+logs are cut to their newest whole lines. Host paths of mounts and volumes,
+image names and container names stay visible, because diagnosis needs them.
+Logs of project containers can still
+contain session content, and so can carry a prompt injection. The card keeps
+such an injection from reaching the daemon unseen.
+
+### Approval
+
+Every call shows the approval card of [ADR 0014](0014-acp-secret-tools-approval-gated.md).
+For read operations, the card also offers to allow read-only Docker commands for
+the rest of the session. That grant belongs to the person who gives it, covers
+only that session and ends with it. Changing operations always need a card.
+The audit chain records each call with its decision (card or grant), as it does
+for every gateway tool.
+
+### Removing direct access
+
+Once the tool covers diagnostics, both topologies stop mounting the socket into
+the control-plane Runner and stop granting the Docker group to its agent. The
+`VERITY_CONTROL_PLANE_RUNNER_DOCKER` switch, the grant script and the broker's
+`--groups` substitution go with it. The Control session's agent guidance then
+describes the tool, not the socket. Anything beyond the tool stays with a shell
+on the host. From then on the retraction in Amendment 1 no longer applies, and
+the control-plane Runner is held to D1 like every other Runner. The Server
+still holds the socket, as it always has.
+
+### Rollout
+
+1. This amendment, the contract entry, and the tool with its read operations
+   and redaction.
+2. Changing operations and `exec`.
+3. The app's card for the tool and the session grant for read operations.
+4. Removal of direct access and the updated agent guidance.
+
+Each step stands on its own, so the diagnostics never disappear in between.
 
 ## Rollout
 

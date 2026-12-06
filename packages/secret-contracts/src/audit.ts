@@ -135,6 +135,7 @@ export const gatewayToolNameSchema = z.enum([
   'verity_google_contacts',
   'verity_google_drive',
   'verity_network_shares',
+  'verity_docker',
 ]);
 export type GatewayToolName = z.infer<typeof gatewayToolNameSchema>;
 

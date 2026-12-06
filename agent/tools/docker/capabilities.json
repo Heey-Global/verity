@@ -1,0 +1,110 @@
+[
+  {
+    "name": "verity_docker_list_containers",
+    "title": "Verity · Docker · List Containers",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "list_containers"
+    }
+  },
+  {
+    "name": "verity_docker_inspect_container",
+    "title": "Verity · Docker · Inspect Container",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "inspect_container"
+    }
+  },
+  {
+    "name": "verity_docker_read_logs",
+    "title": "Verity · Docker · Read Logs",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "read_logs"
+    }
+  },
+  {
+    "name": "verity_docker_read_stats",
+    "title": "Verity · Docker · Read Stats",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "read_stats"
+    }
+  },
+  {
+    "name": "verity_docker_list_events",
+    "title": "Verity · Docker · List Events",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "list_events"
+    }
+  },
+  {
+    "name": "verity_docker_list_images",
+    "title": "Verity · Docker · List Images",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "list_images"
+    }
+  },
+  {
+    "name": "verity_docker_list_volumes",
+    "title": "Verity · Docker · List Volumes",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "list_volumes"
+    }
+  },
+  {
+    "name": "verity_docker_list_networks",
+    "title": "Verity · Docker · List Networks",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "list_networks"
+    }
+  },
+  {
+    "name": "verity_docker_read_disk_usage",
+    "title": "Verity · Docker · Read Disk Usage",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "read_disk_usage"
+    }
+  }
+]
