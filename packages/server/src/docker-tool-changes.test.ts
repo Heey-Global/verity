@@ -215,6 +215,11 @@ describe('verity_docker changing operations', () => {
       },
     ],
     ['writable kernel settings', { HostConfig: { SecurityOpt: ['systempaths=unconfined'] } }],
+    [
+      'cleared read-only paths',
+      { HostConfig: { ReadonlyPaths: [], MaskedPaths: ['/proc/kcore'] } },
+    ],
+    ['cleared masked paths', { HostConfig: { ReadonlyPaths: ['/proc/sys'], MaskedPaths: [] } }],
     ['the host cgroup namespace', { HostConfig: { CgroupnsMode: 'host' } }],
     [
       'the host process tree',

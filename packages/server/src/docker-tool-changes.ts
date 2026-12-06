@@ -112,6 +112,12 @@ async function reachesSafe(
   const securityOpt = Array.isArray(host.SecurityOpt) ? host.SecurityOpt.map(String) : [];
   if (securityOpt.some((option) => /^systempaths[=:]unconfined$/u.test(option)))
     return "it can write the kernel's settings";
+  // The same, set through the API: Docker reports both lists for every container it runs.
+  if (
+    (Array.isArray(host.ReadonlyPaths) && !host.ReadonlyPaths.map(String).includes('/proc/sys')) ||
+    (Array.isArray(host.MaskedPaths) && host.MaskedPaths.length === 0)
+  )
+    return "it can write the kernel's settings";
   if (Array.isArray(host.Devices) && host.Devices.length > 0) return 'it has host devices';
   // With the default MKNOD capability a device rule lets a command create the host's disk.
   if (Array.isArray(host.DeviceCgroupRules) && host.DeviceCgroupRules.length > 0)
