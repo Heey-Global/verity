@@ -23,7 +23,6 @@ export * from './restricted-http-json-connector.js';
 export * from './secret-http-service.js';
 export {
   SafeKeyringError,
-  createSafeKeyring,
   type SafeValueIdentity,
   type SealedValue,
   type WrappedOwnerKey,

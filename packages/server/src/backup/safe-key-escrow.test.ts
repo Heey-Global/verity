@@ -6,12 +6,12 @@ import type { SafeKeyEscrowEvent, SafeKeyEscrowRecord } from '@verity/store';
 import { generateIdentity, identityToRecipient } from 'age-encryption';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  createSafeKeyring,
   safeKeyEscrowPinPath,
   secretHttpSocketPath,
   startSecretHttpServer,
   type SecretHttpServer,
 } from '@verity/vault';
+import { createSafeKeyring } from '@verity/vault/testing';
 
 import { createSafeKeyEscrowSync, type SafeKeyEscrowRecords } from './safe-key-escrow.js';
 

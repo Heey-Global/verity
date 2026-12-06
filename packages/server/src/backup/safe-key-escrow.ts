@@ -150,7 +150,9 @@ export function createSafeKeyEscrowSync(options: {
       } catch {
         // Unreadable records count as a missing escrow only where one is expected.
         if (offered === undefined && !failed) return undefined;
-        options.log('verity: the escrow of the Secret Safe master key could not be read');
+        const message = 'verity: the escrow of the Secret Safe master key could not be read';
+        if (message !== logged) options.log(message);
+        logged = message;
         return { escrowedAt: null, current: false, replacedAt: null, refused: false };
       }
       // A Safe that could never be reached still has to show up as a missing escrow.
