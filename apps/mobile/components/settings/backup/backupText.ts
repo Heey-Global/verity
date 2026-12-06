@@ -90,7 +90,7 @@ export function backupAlertText(code: string): { title: string; message: string 
       return {
         title: 'Stored secrets not backed up',
         message:
-          'The key for secrets stored in Verity is not in the latest backup. Check that the agent gateway is running.',
+          'The key for secrets stored in Verity is not in the latest backup. Check that the agent gateway is running and up to date.',
       };
     case 'secrets-key-escrow-refused':
       return {
