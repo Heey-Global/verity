@@ -1,0 +1,13 @@
+{
+  "schema": 2,
+  "product": "mobile-native",
+  "version": "1.100.0",
+  "source": "5e2c651296f7fead619e22f470bd739d747670d5",
+  "appId": "6807746931",
+  "buildNumber": "96",
+  "artifact": {
+    "sha256": "21f802a4c25feaca6612dccf69ee69d83cd4fedaeba7db61050d95d1c2e2edfd",
+    "id": 15977642891
+  },
+  "releasePr": 3323
+}
