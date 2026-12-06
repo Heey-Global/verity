@@ -22,11 +22,15 @@ socket="${isolated_socket#unix://}"
 [[ "$isolated_socket" == unix:///*/verity-managed-install-dind-*/docker.sock ]] || refuse 'unexpected isolated socket path'
 [[ -S "$socket" ]] || refuse 'isolated socket is absent'
 [[ "$dind" == verity-managed-install-dind-* ]] || refuse 'unexpected daemon container name'
-host_id="$(host_docker info --format '{{.ID}}')"
-isolated_id="$(isolated_docker info --format '{{.ID}}')"
-inside_id="$(inside_host docker info --format '{{.ID}}')"
-[[ -n "$host_id" && -n "$isolated_id" && "$host_id" != "$isolated_id" ]] || refuse 'cannot prove daemon isolation'
-[[ "$inside_id" == "$isolated_id" && "$isolated_id" == "$VERITY_MANAGED_INSTALL_DAEMON_ID" ]] || refuse 'daemon identities do not match'
+assert_isolated_daemon() {
+  local host_id isolated_id inside_id
+  host_id="$(host_docker info --format '{{.ID}}')" || refuse 'host daemon did not answer'
+  isolated_id="$(isolated_docker info --format '{{.ID}}')" || refuse 'isolated daemon did not answer'
+  inside_id="$(inside_host docker info --format '{{.ID}}')" || refuse 'fixture daemon did not answer'
+  [[ -n "$host_id" && -n "$isolated_id" && "$host_id" != "$isolated_id" ]] || refuse 'cannot prove daemon isolation'
+  [[ "$inside_id" == "$isolated_id" && "$isolated_id" == "$VERITY_MANAGED_INSTALL_DAEMON_ID" ]] || refuse 'daemon identities do not match'
+}
+assert_isolated_daemon
 [[ -z "$(isolated_docker ps -aq)" ]] || refuse 'isolated daemon contains containers'
 [[ -z "$(isolated_docker volume ls -q)" ]] || refuse 'isolated daemon contains volumes'
 [[ -z "$(isolated_docker network ls --format '{{.Name}}' | awk '$0 != "bridge" && $0 != "host" && $0 != "none"')" ]] || refuse 'isolated daemon contains custom networks'
@@ -46,6 +50,7 @@ cleanup() {
     echo 'Managed installation acceptance failed; private installer output remains only inside the disposable daemon.' >&2
   fi
   # The initial empty-daemon and identity checks authorize only this daemon.
+  assert_isolated_daemon
   ids="$(isolated_docker ps -aq)" || ids=''
   if [[ -n "$ids" ]]; then isolated_docker rm -f $ids >/dev/null 2>&1 || true; fi
   volumes="$(isolated_docker volume ls -q)" || volumes=''
@@ -89,7 +94,7 @@ run_driver() {
     --env VERITY_SMOKE_BASE_URL=https://verity-managed-gateway:8082 \
     --env VERITY_SMOKE_TLS_SERVERNAME=localhost \
     --env VERITY_SMOKE_STATE_PATH=/state/state.json \
-    --entrypoint node "$digest" /driver.mjs "$1"
+    --entrypoint node "$digest" /driver.mjs "$@"
 }
 
 run_broker_acceptance() {
@@ -155,5 +160,76 @@ wait_for_runner
 install_provider_fixture
 run_driver verify-repair
 run_broker_acceptance
+
+echo '--- managed installation: promote a new digest on the installed deployment'
+target_ref="$repo:managed-install-repair-target"
+target_version=0.0.1-managed-repair-ci
+template="$(isolated_docker create "$digest")"
+isolated_docker commit --change "ENV VERITY_SERVER_VERSION=$target_version" "$template" "$target_ref" >/dev/null
+isolated_docker rm "$template" >/dev/null
+isolated_docker push --quiet "$target_ref" >/dev/null
+target_digest="$(isolated_docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$target_ref" |
+  awk -v prefix="$repo@sha256:" 'index($0, prefix) == 1 { print; exit }')"
+[[ "$target_digest" =~ ^ghcr\.io/heey-global/verity/verity-server@sha256:[a-f0-9]{64}$ && "$target_digest" != "$digest" ]]
+updater_id="$(isolated_docker ps -q --filter "label=com.docker.compose.project=$compose_project" --filter 'label=com.docker.compose.service=verity-updater')"
+[[ "$updater_id" =~ ^[a-f0-9]+$ ]]
+isolated_docker cp "$repo_root/scripts/fixtures/managed-install-repair-update.mjs" "$updater_id:/tmp/managed-install-repair-update.mjs"
+
+postgres_probe() {
+  local database
+  database="$(isolated_docker ps -q --filter "label=com.docker.compose.project=$compose_project" --filter 'label=com.docker.compose.service=postgres')"
+  [[ "$database" =~ ^[a-f0-9]+$ ]]
+  isolated_docker exec "$database" psql -X -v ON_ERROR_STOP=1 -At -U verity -d verity -c "$1"
+}
+postgres_probe "CREATE TABLE managed_repair_ci (value text NOT NULL); INSERT INTO managed_repair_ci VALUES ('before-update');" >/dev/null
+# Keep diagnostics inside the disposable host because Updater output can
+# include installation configuration. The journal remains the phase authority.
+inside_host sh -ec 'umask 077; docker exec "$1" node /tmp/managed-install-repair-update.mjs "$2" "$3" > /opt/verity-managed-install-smoke/update.log 2>&1' sh \
+  "$updater_id" "$target_digest" "$VERITY_MANAGED_INSTALL_DAEMON_ID"
+promotion="$(inside_host sh -ec 'root="$(docker volume inspect --format "{{.Mountpoint}}" verity-managed-deployment)"; jq -er ".candidate.containerName" "$root/update-journal.json"')"
+[[ "$promotion" =~ ^verity-managed-server-g[1-9][0-9]*$ ]]
+active_id="$(isolated_docker inspect --format '{{.Id}}' "$promotion")"
+[[ -z "$(isolated_docker ps -aq --filter 'name=^/verity-managed-server$')" ]]
+
+echo '--- managed installation: repair twice with an exited bootstrap Server'
+deployment_id="$(inside_host cat /etc/verity/deployment-id)"
+# The residue uses the old image and real ownership labels, but its process
+# only exits. If it restarts, it cannot contend for the test database.
+stale_id="$(isolated_docker create --name verity-managed-server \
+  --label "verity.managed-deployment-id=$deployment_id" --label verity.managed-role=server \
+  --entrypoint /bin/true "$digest")"
+isolated_docker start --attach "$stale_id" >/dev/null
+isolated_docker update --restart=always "$stale_id" >/dev/null
+[[ "$(isolated_docker inspect --format '{{.State.Status}} {{.HostConfig.RestartPolicy.Name}}' "$stale_id")" == 'exited always' ]]
+
+verify_promoted_repair() {
+  local expected_id="${1:-}" observed_id status
+  run_driver verify-promoted-repair "$target_version"
+  observed_id="$(isolated_docker inspect --format '{{.Id}}' "$promotion")"
+  [[ -z "$expected_id" || "$observed_id" == "$expected_id" ]]
+  status="$(isolated_docker inspect --format '{{.State.Running}} {{.Config.Image}}' "$observed_id")"
+  [[ "$status" == "true $target_digest" ]]
+  [[ "$(isolated_docker inspect --format '{{.Id}} {{.State.Status}} {{.HostConfig.RestartPolicy.Name}}' verity-managed-server)" == "$stale_id exited no" ]]
+  [[ "$(isolated_docker ps --no-trunc -q --filter label=verity.managed-role=server)" == "$observed_id" ]]
+  [[ "$(postgres_probe 'SELECT value FROM managed_repair_ci;')" == before-update ]]
+}
+for attempt in 1 2; do
+  inside_host sh -ec 'umask 077; exec env VERITY_PAIRING_IPS=127.0.0.1 VERITY_API_HOST_PORT=0 /opt/verity-install/deploy/bin/verity-install > /opt/verity-managed-install-smoke/promoted-repair.log 2>&1'
+  verify_promoted_repair "$active_id"
+done
+
+echo '--- managed installation: restart isolated Docker after Repair'
+assert_isolated_daemon
+host_docker restart "$dind" >/dev/null
+for attempt in $(seq 1 120); do
+  if [[ "$(inside_host docker info --format '{{.ID}}' 2>/dev/null || true)" == "$VERITY_MANAGED_INSTALL_DAEMON_ID" ]]; then
+    inside_host chmod 0666 "$socket"
+    break
+  fi
+  [[ "$attempt" != 120 ]] || refuse 'the disposable daemon did not recover'
+  sleep 1
+done
+assert_isolated_daemon
+verify_promoted_repair
 
 echo 'managed installation acceptance passed'

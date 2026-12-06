@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
  * @typedef {{ seq: number, event: import('../packages/events/src/index.js').AgentEvent }} HistoryEvent
  * @typedef {{
  *   status?: string,
+ *   version?: string,
  *   sealed?: boolean,
  *   masterPasswordSet?: boolean,
  *   hasProject?: boolean,
@@ -274,7 +275,13 @@ async function main() {
   const phase = process.argv[2];
   assert.ok(typeof phase === 'string', 'expected an acceptance phase');
   assert.ok(
-    ['initialize', 'exercise', 'verify-restart', 'verify-repair'].includes(phase),
+    [
+      'initialize',
+      'exercise',
+      'verify-restart',
+      'verify-repair',
+      'verify-promoted-repair',
+    ].includes(phase),
     'expected an acceptance phase',
   );
   const statePath = process.env.VERITY_SMOKE_STATE_PATH ?? '/state/state.json';
@@ -283,16 +290,23 @@ async function main() {
     ca: await readFile('/tls-ca-cert.pem'),
     servername: process.env.VERITY_SMOKE_TLS_SERVERNAME ?? 'localhost',
   });
+  const expectedVersion = phase === 'verify-promoted-repair' ? process.argv[3] : undefined;
+  if (phase === 'verify-promoted-repair') assert.ok(expectedVersion, 'expected a promoted version');
   let ready = false;
   for (let attempt = 0; attempt < 180; attempt += 1) {
     const health = await api('/healthz').catch(() => undefined);
-    if (health?.status === 200 && health.body.status === 'ok') {
+    if (
+      health?.status === 200 &&
+      health.body.status === 'ok' &&
+      (expectedVersion === undefined || health.body.version === expectedVersion)
+    ) {
       ready = true;
       break;
     }
     await delay(1000);
   }
-  assert.ok(ready, 'installed TLS gateway did not become healthy');
+  assert.ok(ready, 'installed TLS gateway did not become healthy on the expected version');
+  if (phase === 'verify-promoted-repair') return;
   const state =
     phase === 'initialize'
       ? undefined
