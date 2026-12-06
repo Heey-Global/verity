@@ -157,8 +157,10 @@ function installLocked(id, override, bundleRoot, env) {
   // the adapter's own config. Session options/rewind add no policy overrides.
   // Audited 2.12.0 -> 2.12.1: bundled adapter code is unchanged; only its
   // version metadata and @openai/codex dependency range change (to ^0.172.0).
-  if (id === 'codex-acp' && version !== '2.12.1')
-    throw new Error('Codex ACP security hardening requires audited adapter version 2.12.1');
+  // Audited 2.12.1 -> 2.13.0: session config, hook handling and both initial
+  // option sites retain their controls. Session reads replay stored history.
+  if (id === 'codex-acp' && version !== '2.13.0')
+    throw new Error('Codex ACP security hardening requires audited adapter version 2.13.0');
   if (!/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?(?:\+[\da-zA-Z.-]+)?$/.test(version)) {
     throw new Error('CLI version must be exact');
   }

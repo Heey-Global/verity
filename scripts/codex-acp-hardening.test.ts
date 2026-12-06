@@ -62,6 +62,7 @@ it.each([
   '2.11.0',
   '2.11.1',
   '2.12.0',
+  '2.12.1',
   '2.12.2',
   '99.0.0',
 ])('requires the pinned adapter to match the audited security version (rejects %s)', (version) => {
