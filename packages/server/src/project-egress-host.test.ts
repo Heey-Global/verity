@@ -1,3 +1,4 @@
+import { ProjectEgressHealthError } from './project-egress-health.js';
 import { DockerError } from './docker.js';
 import { ProjectEgressInventoryError } from './project-egress-inventory-error.js';
 import { createProjectEgressHostClient } from './project-egress-host-client.js';
@@ -1366,4 +1367,45 @@ it('keeps an address-pool refusal on the build route parseable with its correlat
   } finally {
     warn.mockRestore();
   }
+});
+
+it('keeps the writable layer of a retired retained sandbox out of host cleanup', async () => {
+  const f = fixture({
+    version: 1,
+    records: [
+      {
+        binding,
+        retired: false,
+        allocationExpiresAt: Date.now() - 1,
+        containers: { sandbox: id, relay: 'c'.repeat(64) },
+      },
+    ],
+  });
+  const cleanupNetwork = vi.fn(async () => false);
+  const deps = { ...f.deps, cleanupNetwork };
+  const host = new ProjectEgressHost(f.saved(), deps);
+  const retire = {
+    operation: 'retire',
+    projectId: binding.projectId,
+    generation: binding.generation,
+  };
+  deps.stopContainer.mockRejectedValueOnce(new Error('Docker stop interrupted'));
+  await expect(host.execute({ ...retire, preserveSandbox: true })).rejects.toThrow(
+    'Generation retired; container stop failed',
+  );
+  const recovered = new ProjectEgressHost(f.saved(), deps);
+  await recovered.cleanupNetworks();
+  expect(deps.stopContainer).toHaveBeenCalledTimes(4);
+  expect(cleanupNetwork).toHaveBeenCalledWith(binding, { relay: 'c'.repeat(64) }, undefined);
+  await expect(recovered.execute(retire)).resolves.toMatchObject({ state: 'retired' });
+  expect(f.saved().records[0]?.cleanupContainers).toBe(false);
+  await expect(recovered.execute(start)).rejects.toThrow('Retired generation');
+});
+
+it('reports uncertainty when Docker start times out even if containment commands return', async () => {
+  const { host, deps } = fixture();
+  await host.execute({ operation: 'register', binding });
+  deps.startContainer.mockRejectedValueOnce(new ProjectEgressHealthError('timeout'));
+  await expect(host.execute(start)).rejects.toMatchObject({ containmentConfirmed: false });
+  expect(deps.stopContainer).toHaveBeenCalledWith(id);
 });

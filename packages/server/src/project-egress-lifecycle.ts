@@ -1,4 +1,8 @@
-import { projectEgressFailure, type ProjectEgressHealth } from './project-egress-health.js';
+import {
+  ProjectEgressHealthError,
+  projectEgressFailure,
+  type ProjectEgressHealth,
+} from './project-egress-health.js';
 import type { DockerClient } from './docker.js';
 import type { SandboxGenerationRef } from './internal-listener.js';
 import type {
@@ -174,6 +178,30 @@ export class ProjectEgressLifecycle {
     if (result.directAuthority === true && this.renewDirect) await this.renew(identity);
     return result.relayAddress;
   }
+  async startSandbox(identity: SandboxGenerationRef, containerId: string): Promise<string> {
+    try {
+      await this.start(identity, 'sandbox', containerId);
+      return await this.connect(identity);
+    } catch (error) {
+      if (
+        !(error instanceof ProjectEgressHealthError) ||
+        !error.outcomeUnknown ||
+        !['start', 'connect'].includes(error.operation ?? '')
+      )
+        throw error;
+      // The serialized host read follows any in-flight mutation. It verifies
+      // the admitted endpoints without replaying either start or connect.
+      const observed = await this.command({
+        operation: 'inspect-start',
+        ...this.reference(identity),
+        containerId,
+      }).catch(() => undefined);
+      if (observed?.state !== 'connected' || observed.generation !== identity.containerGeneration)
+        throw error;
+      if (observed.directAuthority === true && this.renewDirect) await this.renew(identity);
+      return observed.relayAddress;
+    }
+  }
   async refreshDirect(identity: SandboxGenerationRef): Promise<void> {
     const reply = await this.command({ operation: 'refresh-direct', ...this.reference(identity) });
     if (reply.state !== 'direct-refreshed' || reply.generation !== identity.containerGeneration)
@@ -202,10 +230,14 @@ export class ProjectEgressLifecycle {
       throw new Error('Direct name answer was not acknowledged');
     return { addresses: reply.addresses, ttlSeconds: reply.ttlSeconds };
   }
-  async retire(identity: SandboxGenerationRef): Promise<void> {
+  async retire(identity: SandboxGenerationRef, preserveSandbox = false): Promise<void> {
     this.stopRenewal(identity);
     await this.acknowledge(
-      { operation: 'retire', ...this.reference(identity) },
+      {
+        operation: 'retire',
+        ...this.reference(identity),
+        ...(preserveSandbox ? { preserveSandbox: true as const } : {}),
+      },
       'retired',
       identity.containerGeneration,
     );

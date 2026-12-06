@@ -1,3 +1,4 @@
+import { ProjectEgressHealthError } from './project-egress-health.js';
 import { readEgressDocker } from './project-egress-docker-read.js';
 import { inspectEgressRelay, type EgressRelayPolicy } from './project-egress-relay-policy.js';
 import { execFile } from 'node:child_process';
@@ -14,13 +15,32 @@ import {
 } from './project-egress-host.js';
 const exec = promisify(execFile);
 const dockerOptions = {
-  timeout: 5000,
   maxBuffer: 2 * 1024 * 1024,
   env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin', DOCKER_HOST: 'unix:///var/run/docker.sock' },
 };
 export async function projectEgressHostDocker(...args: string[]): Promise<string> {
-  if (args[0] === 'container' && (args[1] === 'start' || args[1] === 'stop'))
-    return (await exec('/usr/bin/docker', args, dockerOptions)).stdout;
+  if (args[0] === 'container' && (args[1] === 'start' || args[1] === 'stop')) {
+    try {
+      return (
+        await exec('/usr/bin/docker', args, {
+          ...dockerOptions,
+          // The serialized host queue also refreshes short-lived packet leases.
+          timeout: 5_000,
+        })
+      ).stdout;
+    } catch (error) {
+      // Killing the CLI does not cancel a Docker daemon request already in flight.
+      if (
+        args[1] === 'start' &&
+        typeof error === 'object' &&
+        error !== null &&
+        'killed' in error &&
+        error.killed === true
+      )
+        throw new ProjectEgressHealthError('timeout', { operation: 'start' });
+      throw error;
+    }
+  }
   return readEgressDocker(...args);
 }
 const network = z

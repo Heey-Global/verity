@@ -7,6 +7,7 @@ import { request } from 'node:http';
 import {
   ProjectEgressHealthError,
   type ProjectEgressHealthReason,
+  type ProjectEgressOperationContext,
 } from './project-egress-health.js';
 import { isAbsolute } from 'node:path';
 import {
@@ -25,13 +26,13 @@ export function createProjectEgressHostClient(options: {
   token: string | (() => string);
   timeoutMs?: number;
 }): (input: ProjectEgressHostRequest) => Promise<ProjectEgressHostResponse> {
-  const timeoutMs = options.timeoutMs ?? 5000;
+  const defaultTimeoutMs = options.timeoutMs ?? 5000;
   if (
     !isAbsolute(options.socketPath) ||
     (typeof options.token === 'string' && !/^[a-f0-9]{64}$/u.test(options.token)) ||
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > 30_000
+    !Number.isInteger(defaultTimeoutMs) ||
+    defaultTimeoutMs < 1 ||
+    defaultTimeoutMs > 30_000
   )
     throw new ProjectEgressHealthError('invalid_configuration');
   return async (input) => {
@@ -43,6 +44,13 @@ export function createProjectEgressHostClient(options: {
     }
     if (!/^[a-f0-9]{64}$/u.test(token)) throw new ProjectEgressHealthError('invalid_configuration');
     const command = projectEgressHostRequest.parse(input);
+    const timeoutMs =
+      options.timeoutMs ??
+      (['start', 'connect', 'inspect-start', 'retire', 'refresh-direct', 'revoke-direct'].includes(
+        command.operation,
+      )
+        ? 30_000
+        : defaultTimeoutMs);
     const body = JSON.stringify(command);
     const context = {
       operation: command.operation,
@@ -57,10 +65,13 @@ export function createProjectEgressHostClient(options: {
       const abort = new AbortController();
       // A total deadline, including response reads, not an inactivity timeout.
       const timer = setTimeout(() => fail('timeout'), timeoutMs);
-      const fail = (reason: ProjectEgressHealthReason) => {
+      const fail = (
+        reason: ProjectEgressHealthReason,
+        outcome: Pick<ProjectEgressOperationContext, 'completed' | 'rejectedBeforeDispatch'> = {},
+      ) => {
         clearTimeout(timer);
         abort.abort();
-        reject(new ProjectEgressHealthError(reason, context));
+        reject(new ProjectEgressHealthError(reason, { ...context, ...outcome }));
       };
       const call = request(
         {
@@ -78,7 +89,9 @@ export function createProjectEgressHostClient(options: {
         },
         (response) => {
           if (response.statusCode !== 200 && response.statusCode !== 409) {
-            fail(response.statusCode === 401 ? 'authentication_failed' : 'host_not_ready');
+            fail(response.statusCode === 401 ? 'authentication_failed' : 'host_not_ready', {
+              rejectedBeforeDispatch: response.statusCode === 401 || response.statusCode === 503,
+            });
             return;
           }
           const chunks: Buffer[] = [];
@@ -96,6 +109,23 @@ export function createProjectEgressHostClient(options: {
             try {
               if (response.statusCode === 409) {
                 const refused: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                if (
+                  (command.operation === 'start' || command.operation === 'connect') &&
+                  (typeof refused !== 'object' ||
+                    refused === null ||
+                    !('error' in refused) ||
+                    typeof refused.error !== 'string' ||
+                    ('outcomeUnknown' in refused && typeof refused.outcomeUnknown !== 'boolean'))
+                ) {
+                  fail('protocol_mismatch');
+                  return;
+                }
+                // Older hosts omit outcome metadata even when containment fails.
+                const completed =
+                  typeof refused === 'object' &&
+                  refused !== null &&
+                  'outcomeUnknown' in refused &&
+                  refused.outcomeUnknown === false;
                 const reason =
                   typeof refused === 'object' && refused !== null && 'reason' in refused
                     ? refused.reason
@@ -135,6 +165,7 @@ export function createProjectEgressHostClient(options: {
                   command.operation === 'health' && reason === 'mandatory_inventory_incomplete'
                     ? reason
                     : 'host_not_ready',
+                  { completed },
                 );
                 return;
               }
@@ -184,15 +215,17 @@ export function createProjectEgressHostClient(options: {
                     ? ['started-denied', 'started-connected']
                     : command.operation === 'connect'
                       ? ['connected']
-                      : command.operation === 'refresh-direct'
-                        ? ['direct-refreshed']
-                        : command.operation === 'revoke-direct'
-                          ? ['direct-revoked']
-                          : command.operation === 'retire'
-                            ? ['retired']
-                            : command.operation === 'resolve-direct'
-                              ? ['resolved', 'unresolved']
-                              : ['denied'];
+                      : command.operation === 'inspect-start'
+                        ? ['connected', 'denied']
+                        : command.operation === 'refresh-direct'
+                          ? ['direct-refreshed']
+                          : command.operation === 'revoke-direct'
+                            ? ['direct-revoked']
+                            : command.operation === 'retire'
+                              ? ['retired']
+                              : command.operation === 'resolve-direct'
+                                ? ['resolved', 'unresolved']
+                                : ['denied'];
                 if (
                   !expectedStates.includes(result.state) ||
                   result.state === 'current' ||

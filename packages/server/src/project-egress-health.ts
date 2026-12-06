@@ -34,17 +34,40 @@ export interface ProjectEgressHealth {
 export interface ProjectEgressOperationContext {
   operation?: string | undefined;
   projectId?: string | undefined;
+  completed?: boolean;
+  rejectedBeforeDispatch?: boolean;
 }
 export class ProjectEgressHealthError extends Error {
   /** Enumerable so a logged `err` names the operation and project it belongs to;
    *  without them a timed-out start cannot be told apart from inventory upkeep. */
   declare readonly operation?: string;
   declare readonly projectId?: string;
+  #completed: boolean;
+  #rejectedBeforeDispatch: boolean;
+  get rejectedBeforeDispatch(): boolean {
+    return this.#rejectedBeforeDispatch;
+  }
+  get outcomeUnknown(): boolean {
+    return (
+      !this.#completed &&
+      !this.#rejectedBeforeDispatch &&
+      (this.reason === 'timeout' ||
+        this.reason === 'service_unreachable' ||
+        this.reason === 'host_not_ready' ||
+        this.reason === 'protocol_mismatch')
+    );
+  }
   constructor(
     readonly reason: ProjectEgressHealthReason,
     context: ProjectEgressOperationContext = {},
   ) {
-    super('Host control operation failed; execution outcome may be unknown');
+    super(
+      context.operation === undefined
+        ? 'Host control operation failed; execution outcome may be unknown'
+        : `Host control ${context.operation} failed (${reason}); execution outcome may be unknown`,
+    );
+    this.#completed = context.completed === true;
+    this.#rejectedBeforeDispatch = context.rejectedBeforeDispatch === true;
     if (context.operation !== undefined) this.operation = context.operation;
     if (context.projectId !== undefined) this.projectId = context.projectId;
   }

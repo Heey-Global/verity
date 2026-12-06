@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectRecord } from '@verity/store';
 import { DockerError, type ContainerInspect, type DockerClient } from './docker.js';
+import { ProjectEgressHealthError } from './project-egress-health.js';
+import { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import { projectRelayContainerName } from './project-relay-identity.js';
 import { defaultProjectRelay } from './provisioner.test-helper.js';
 import {
@@ -106,7 +108,7 @@ describe('resumeRetainedSandbox', () => {
     expect((error as RetainedResumeError).relayMissing).toBe(true);
     expect((error as RetainedResumeError).cleanupFailures).toEqual([]);
     expect(h.startContainer).not.toHaveBeenCalled();
-    expect(h.stopContainer).toHaveBeenCalledWith('dev-p');
+    expect(h.stopContainer).toHaveBeenCalledWith('cid');
     // Never awake, so there is nothing to put back to sleep.
     expect(h.sleep).not.toHaveBeenCalled();
   });
@@ -131,7 +133,98 @@ describe('resumeRetainedSandbox', () => {
     }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(RetainedResumeError);
     expect(h.startContainer).toHaveBeenCalledWith('cid');
-    expect(h.stopContainer).toHaveBeenCalledWith('dev-p');
+    expect(h.stopContainer).toHaveBeenCalledWith('cid');
     expect(h.sleep).toHaveBeenCalledOnce();
   });
 });
+
+it.each(['acknowledged', 'lost', 'relay start'] as const)(
+  'tears down the retired relay when the retirement reply is %s',
+  async (reply) => {
+    const identity = { projectId: 'p', containerGeneration: 'g1' };
+    const cause = new ProjectEgressHealthError('timeout', { operation: 'start' });
+    const failure =
+      reply === 'relay start'
+        ? new AggregateError([cause], 'Relay activation and rollback failed', { cause })
+        : cause;
+    const h = host(async () => {
+      if (reply === 'relay start') throw failure;
+      return {
+        identity: { ...identity, userId: 'u', projectDefault: true },
+        signingCapability: 's',
+        githubCapability: 'g',
+      };
+    });
+    const commands: string[] = [];
+    const lost = new ProjectEgressHealthError('timeout', { operation: 'retire' });
+    const egress = new ProjectEgressLifecycle(async (command) => {
+      const { operation } = command;
+      commands.push(operation);
+      if (operation === 'start') throw cause;
+      if (operation === 'inspect-start') return { state: 'denied', generation: 'g1' };
+      if (operation === 'retire') {
+        expect(command.preserveSandbox).toBe(true);
+        if (reply === 'lost') throw lost;
+        return { state: 'retired', generation: 'g1' };
+      }
+      if (operation === 'current') return { state: 'current', projectId: 'p', binding: null };
+      throw new Error('Unexpected host operation');
+    }, {});
+    const stop = vi.spyOn(h.value.opts.projectRelay, 'stop').mockImplementation(async () => {
+      expect(commands.at(-1)).toBe(reply === 'lost' ? 'current' : 'retire');
+    });
+    const commit = vi.fn();
+    await expect(
+      resumeRetainedSandbox(h.value, { project, inspect, generation: 'g1', egress, commit }),
+    ).rejects.toMatchObject({
+      cause: failure,
+      cleanupFailures: reply === 'lost' ? [lost] : [],
+      generationRetired: true,
+    });
+    expect(stop).toHaveBeenCalledWith({ projectId: 'p', projectDefault: true });
+    expect(h.sleep).not.toHaveBeenCalled();
+    expect(h.stopContainer).toHaveBeenCalledExactlyOnceWith('cid');
+    expect(commit).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['timeout', 'authentication_failed', 'host_not_ready'] as const)(
+  'keeps the generation retryable when start was not accepted (%s)',
+  async (reason) => {
+    const cause = new ProjectEgressHealthError(reason, {
+      operation: reason === 'timeout' ? 'prepare' : 'start',
+      rejectedBeforeDispatch: reason === 'host_not_ready',
+    });
+    const h = host(async () => {
+      if (reason === 'timeout') throw cause;
+      return {
+        identity: { projectId: 'p', containerGeneration: 'g1', userId: 'u', projectDefault: true },
+        signingCapability: 's',
+        githubCapability: 'g',
+      };
+    });
+    const egress = new ProjectEgressLifecycle(async (command) => {
+      if (command.operation === 'start') throw cause;
+      throw new Error('Unexpected host operation');
+    }, {});
+    const prepare = vi.spyOn(egress, 'prepare').mockResolvedValue({
+      projectId: 'p',
+      generation: 'g1',
+      networkId: 'a'.repeat(64),
+      networkName: 'test-egress',
+      bridge: 'vep0123456789ab',
+    });
+    const retire = vi.spyOn(egress, 'retire');
+    await expect(
+      resumeRetainedSandbox(h.value, {
+        project,
+        inspect,
+        generation: 'g1',
+        egress,
+        commit: vi.fn(),
+      }),
+    ).rejects.toMatchObject({ cause, cleanupFailures: [], generationRetired: false });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(retire).not.toHaveBeenCalled();
+  },
+);

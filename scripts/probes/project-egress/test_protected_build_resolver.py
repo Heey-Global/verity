@@ -148,6 +148,15 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(outside.read_text(), 'unchanged')
 
     def test_daemon_cleanup_and_redacted_build_failure_after_resolver_setup(self):
+        self.assert_redacted_attempt_failure(daemon_exits=False)
+
+    def test_daemon_exit_exports_stderr_and_stops_the_other_daemon(self):
+        self.assert_redacted_attempt_failure(daemon_exits=True)
+
+    def test_removes_credentials_even_when_diagnostic_write_fails(self):
+        self.assert_redacted_attempt_failure(daemon_exits=True, diagnostic_write_fails=True)
+
+    def assert_redacted_attempt_failure(self, daemon_exits, diagnostic_write_fails=False):
         self.resolver.write_text('host unchanged')
         secret = 'fixture-private-registry-token'
         encoded = base64.b64encode(('x-access-token:' + secret).encode()).decode()
@@ -164,14 +173,20 @@ class ResolverTests(unittest.TestCase):
             raise AssertionError(path)
         self.g['load'] = load
         self.g['start_dns'] = lambda path: []
+        if diagnostic_write_fails:
+            def failed_write(*args):
+                raise OSError(errno.ENOSPC, 'diagnostic disk full')
+            self.g['record_failure'] = failed_write
         class Child:
             def __init__(self, client):
                 self.client = client
                 self.stdout = io.BytesIO(('build error ' + encoded + ' ' + secret).encode())
+                self.stderr = io.BytesIO(('daemon diagnostic ' + encoded + ' ' + secret + '\npartial ' + secret[:15]).encode())
                 self.stopped = False
-            def poll(self): return 1 if self.client or self.stopped else None
+                self.exited = daemon_exits and not children
+            def poll(self): return 1 if self.client or self.exited or self.stopped else None
             def terminate(self): self.stopped = True
-            def wait(self, **kwargs): return 1 if self.client else 0
+            def wait(self, **kwargs): return 1 if self.client or self.exited else 0
         children = []
         def popen(command, **kwargs):
             child = Child('devcontainer.js' in str(command))
@@ -180,19 +195,27 @@ class ResolverTests(unittest.TestCase):
         with patch.object(os, 'readlink', lambda path: 'net:[fixture]'), \
              patch.object(Path, 'is_socket', lambda path: True), \
              patch.object(subprocess, 'Popen', popen):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(OSError if diagnostic_write_fails else RuntimeError):
                 self.g['run_attempt'](self.attempt, self.root, self.root,
                     {'image': 'fixture', 'noCache': False}, 'feature',
                     {'nodeFeature': 'node', 'nodeOptions': {}, 'toolkitOptions': {}})
-        log = (self.attempt / 'build.log').read_text()
-        self.assertIn('phase=image_build', log)
-        self.assertIn('build error', log)
-        self.assertNotIn(secret, log)
-        self.assertNotIn(encoded, log)
-        self.assertTrue(all(child.stopped for child in children[:2]))
         self.assertFalse((self.attempt / 'registry.json').exists())
         self.assertFalse((self.attempt / 'docker-config/config.json').exists())
-
+        if diagnostic_write_fails:
+            return
+        log = (self.attempt / 'build.log').read_text()
+        if daemon_exits:
+            self.assertIn('phase=daemon_ready failed: daemon_exit=dockerd:exit=1', log)
+            self.assertIn('dockerd stderr:\ndaemon diagnostic [redacted] [redacted]', log)
+            self.assertIn('buildkitd stderr:', log)
+            self.assertNotIn('partial ' + secret[:15], log)
+            self.assertEqual(len(children), 2)
+        else:
+            self.assertIn('phase=image_build', log)
+            self.assertIn('build error', log)
+        self.assertNotIn(secret, log)
+        self.assertNotIn(encoded, log)
+        self.assertTrue(all(child.stopped or child.exited for child in children[:2]))
 
 
 if __name__ == '__main__':
