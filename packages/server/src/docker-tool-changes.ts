@@ -464,8 +464,13 @@ export function createDockerChangeTransport(baseUrl: string): DockerChangeTransp
         const read = (source: Readable | Duplex): void => {
           stream = source;
           source.on('data', (chunk: Buffer) => onChunk(chunk));
-          source.once('end', () => finish(true));
-          source.once('close', () => finish(true));
+          let complete = false;
+          source.once('end', () => {
+            complete = true;
+            finish(true);
+          });
+          // A close without an end is a connection the daemon dropped, not a finished command.
+          source.once('close', () => finish(complete, !complete));
           source.once('error', () => finish(false, true));
         };
         const req = httpRequest({

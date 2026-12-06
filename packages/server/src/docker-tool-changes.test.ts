@@ -514,6 +514,10 @@ describe('verity_docker changing operations', () => {
       { Mounts: [{ Type: 'volume', Name: 'remote', Destination: '/r', RW: false }] },
     ],
     [
+      'a network share volume',
+      { Mounts: [{ Type: 'volume', Name: 'share', Destination: '/s', RW: false }] },
+    ],
+    [
       'a read-only volume on a host disk',
       { Mounts: [{ Type: 'volume', Name: 'disk', Destination: '/d', RW: false }] },
     ],
@@ -585,6 +589,10 @@ describe('verity_docker changing operations', () => {
               Options: { type: 'overlay', o: 'lowerdir=/,upperdir=/u' },
             },
             '/volumes/remote': { Driver: 'some-plugin', Options: null },
+            '/volumes/share': {
+              Driver: 'local',
+              Options: { type: 'cifs', device: '//nas/backup', o: 'username=x' },
+            },
             '/volumes/storage': {
               Options: { type: 'none', o: 'rbind', device: '/var/lib/docker' },
             },
@@ -922,6 +930,17 @@ describe('the Docker socket transport for changes', () => {
     expect(outcome).toEqual({ ended: true });
     expect(tail.result().text).toBe('hello\nworld\n');
     expect(seen).toEqual([`POST /containers/${ID}/restart?t=10`, `POST /exec/${EXEC}/start`]);
+  });
+
+  it('reports a connection the daemon drops mid-stream as broken', async () => {
+    const write = await daemon((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/vnd.docker.raw-stream' });
+      res.write(frame('half\n'));
+      setTimeout(() => res.socket?.destroy(), 20);
+    });
+    await expect(
+      write.execStart(EXEC, AbortSignal.timeout(5_000), () => undefined),
+    ).resolves.toEqual({ ended: false, broken: true });
   });
 
   it('stops waiting at the deadline', async () => {
