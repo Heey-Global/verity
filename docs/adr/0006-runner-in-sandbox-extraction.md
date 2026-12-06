@@ -689,7 +689,8 @@ receives only the result:
   runtime socket directory, `/proc` or `/sys`, directly or through a local volume whose device is
   a host path; nor may it run privileged, with host devices, device rules or
   capabilities beyond Docker's defaults or a writable `/proc/sys`, or share the host's or another
-  container's process, IPC, user, cgroup or network namespace. When Verity cannot
+  container's process, IPC, user, cgroup or network namespace, or have a
+  container holding the Safe join one of its own. When Verity cannot
   complete these checks, it refuses. Project containers, which mount their
   worktree and named volumes, keep `exec`. Status, logs, stats, `inspect` and
   restarts of refused containers stay possible. Stopping the Server or the Safe

@@ -129,6 +129,7 @@ async function reachesSafe(
   const dockerRoot = text(object(await json('/info')).DockerRootDir) ?? '/var/lib/docker';
   // The Safe's volumes as the containers that hold them mount them, whatever they are named.
   const safeVolumes = new Set<string>();
+  const holders = new Set<string>();
   for (const container of await list('/containers/json?all=1')) {
     const mounts = object(container).Mounts;
     for (const entry of Array.isArray(mounts) ? (mounts as unknown[]) : []) {
@@ -136,7 +137,24 @@ async function reachesSafe(
       if (!SAFE_MOUNTS.includes(normal(text(mount.Destination) ?? ''))) continue;
       for (const key of [text(mount.Name), text(mount.Source)])
         if (key !== null && key !== '') safeVolumes.add(normal(key));
+      const holder = text(object(container).Id);
+      if (holder !== null && CONTAINER_ID.test(holder)) holders.add(holder);
     }
+  }
+  // The other direction: a Safe holder that joined this container's namespace is visible
+  // from it, processes and loopback listeners included.
+  const targets = new Set(
+    [text(inspected.Id), text(inspected.Name)?.replace(/^\//u, '')].flatMap((value) =>
+      value === null || value === undefined ? [] : [`container:${value}`],
+    ),
+  );
+  for (const holder of holders) {
+    if (holder === text(inspected.Id)) continue;
+    const config = object((await json(`/containers/${holder}/json`)).HostConfig);
+    if (
+      [config.PidMode, config.IpcMode, config.NetworkMode].some((mode) => targets.has(String(mode)))
+    )
+      return "a container holding the Safe shares this container's namespace";
   }
   const guarded = [
     dockerRoot,

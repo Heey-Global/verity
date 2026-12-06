@@ -90,6 +90,25 @@ describe('verity_docker changing operations', () => {
     ).resolves.toMatchObject({ outcome: 'already_stopped' });
   });
 
+  it('refuses exec in a container whose namespace a Safe holder joined', async () => {
+    const holder = 'b'.repeat(64);
+    const read = reader(
+      running,
+      {},
+      {
+        '/containers/json': [
+          { Id: holder, Mounts: [{ Name: 'state', Destination: '/var/lib/verity-agent-gateway' }] },
+        ],
+        [`/containers/${holder}/json`]: { HostConfig: { PidMode: `container:${ID}` } },
+      },
+    );
+    const write = transport();
+    await expect(
+      tool(read, write)({ operation: 'exec', container: 'runner', command: ['ps'] }),
+    ).rejects.toThrow("shares this container's namespace");
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
   it('refuses to stop the Server or the Safe but still restarts them', async () => {
     const server = {
       State: { Running: true },
