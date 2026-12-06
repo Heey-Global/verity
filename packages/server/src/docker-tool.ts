@@ -291,18 +291,20 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
         const { bytes } = await deps.read(
           `/containers/${encodeURIComponent(request.container)}/logs?${query.toString()}`,
         );
-        const output = demultiplexDockerLogs(bytes);
-        // Keep the newest lines whole: a cut inside a line could split a credential in two.
+        // Redact before cutting, then keep only whole newest lines: a cut inside a line could
+        // leave a credential without the prefix that identifies it.
+        const output = redact(demultiplexDockerLogs(bytes));
         let kept = output;
         if (kept.length > MAX_LOG_CHARS) {
-          kept = kept.slice(-MAX_LOG_CHARS);
-          kept = kept.slice(kept.indexOf('\n') + 1);
+          const tail = kept.slice(-MAX_LOG_CHARS);
+          const start = tail.indexOf('\n');
+          kept = start === -1 ? '' : tail.slice(start + 1);
         }
         return {
           container: request.container,
           ...(window === undefined ? {} : { window }),
           truncated: kept.length < output.length,
-          logs: redact(kept),
+          logs: kept,
         };
       }
       case 'read_stats':
@@ -407,9 +409,11 @@ export function createDockerTool(deps: { read: DockerRead; now?: () => number })
       return await run(request);
     } catch (error) {
       if (error instanceof ControlPlaneSessionToolError) throw error;
+      if (error instanceof SyntaxError)
+        throw new ControlPlaneSessionToolError('Docker returned an answer Verity cannot read.');
       if (error instanceof DockerDiagnosticReadError) {
         throw new ControlPlaneSessionToolError(
-          error.reason === 404
+          error.reason === 404 && 'container' in request && request.container !== undefined
             ? 'No such container on this host.'
             : error.reason === 'too_large'
               ? 'Docker returned more than 512 KiB. Ask for fewer lines or a shorter window.'

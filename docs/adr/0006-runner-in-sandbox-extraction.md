@@ -685,7 +685,9 @@ Results are projections, not the daemon's documents. `inspect` returns the
 names of environment variables without their values, because Verity's own
 containers receive their credentials there. Logs, commands, labels and event
 actions pass through the same credential redaction as process diagnostics, and
-logs are cut to their newest whole lines. Logs of project containers can still
+logs are cut to their newest whole lines. Host paths of mounts and volumes,
+image names and container names stay visible, because diagnosis needs them.
+Logs of project containers can still
 contain session content, and so can carry a prompt injection. The card keeps
 such an injection from reaching the daemon unseen.
 

@@ -97,6 +97,35 @@ describe('verity_docker', () => {
     expect(result.logs).toContain('ready');
   });
 
+  // The daemon prefixes every line with its timestamp. A redaction pattern anchored at the
+  // start of a line would miss every credential behind that prefix.
+  it('redacts timestamped lines as the daemon sends them', async () => {
+    const read = reader({
+      '/containers/runner/logs': frame(
+        1,
+        '2026-12-06T11:59:59.123456789Z API_TOKEN=plain-value-123\n2026-12-06T12:00:00Z ok\n',
+      ),
+    });
+    const result = (await createDockerTool({ read })({
+      operation: 'read_logs',
+      container: 'runner',
+    })) as { logs: string };
+    expect(result.logs).not.toContain('plain-value-123');
+    expect(result.logs).toContain('2026-12-06T11:59:59.123456789Z [REDACTED');
+    expect(result.logs).toContain('2026-12-06T12:00:00Z ok');
+  });
+
+  it('drops a single line too long to keep whole instead of cutting into it', async () => {
+    const read = reader({
+      '/containers/runner/logs': frame(1, 'x'.repeat(70 * 1024)),
+    });
+    const result = (await createDockerTool({ read })({
+      operation: 'read_logs',
+      container: 'runner',
+    })) as { logs: string; truncated: boolean };
+    expect(result).toMatchObject({ logs: '', truncated: true });
+  });
+
   it('reads plain log streams of containers with a TTY unchanged', () => {
     expect(demultiplexDockerLogs(Buffer.from('plain line\n'))).toBe('plain line\n');
   });
@@ -120,6 +149,8 @@ describe('verity_docker', () => {
     await expect(tool({ operation: 'read_logs', container: 'big' })).rejects.toThrow(
       'more than 512 KiB',
     );
+    // Only an operation that names a container can be missing one.
+    await expect(tool({ operation: 'list_images' })).rejects.toThrow('status 404');
   });
 
   it('bounds the event window and keeps the newest events', async () => {
