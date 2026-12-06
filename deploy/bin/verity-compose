@@ -424,11 +424,6 @@ EOF
     if [ "$transition_active" -eq 1 ]; then rollback_managed || true; fi
     exit 130
   }
-  # Bootstrap is fail-closed and idempotent. The legacy Server remains running if
-  # validation or authority sealing fails; only a successful bootstrap reaches
-  # the ownership-changing Compose invocation below.
-  prepare_host_dirs
-  compose_base --profile managed-migration run --rm managed-bootstrap
   # Match the bootstrap name and the generation names the Updater promotes to
   # (`verity-managed-server-g<n>`), because after a self-update the live Server is
   # one of the latter. Treating that host as a first migration would fence the
@@ -439,6 +434,7 @@ EOF
     exit 70
   fi
   managed_name=''
+  multiple_servers=0
   for candidate in $managed_candidates; do
     suffix="${candidate#verity-managed-server}"
     case "$suffix" in
@@ -456,11 +452,41 @@ EOF
       *) continue ;;
     esac
     if [ -n "$managed_name" ]; then
-      printf '%s\n' 'verity-compose: managed Server name lookup returned conflicting containers' >&2
-      exit 70
+      multiple_servers=1
+      break
     fi
     managed_name="$candidate"
   done
+  if [ "$multiple_servers" -eq 1 ]; then
+    . "$script_dir/verity-repair-server-selection"
+    if ! repair_lock_update_journal; then
+      printf '%s\n' 'verity-compose: could not lock the update journal; check whether an update is running' >&2
+      exit 70
+    fi
+    if ! repair_selection="$(repair_select_server "$VERITY_SERVER_IMAGE" "$VERITY_MANAGED_DEPLOYMENT_ID" with-stale-id)"; then
+      exit 70
+    fi
+    managed_name="${repair_selection%% *}"
+    repair_stale_id="${repair_selection#* }"
+    # Keep the old container and its evidence, but prevent Docker from starting
+    # it again on a daemon restart. Use the validated immutable container ID.
+    if ! docker update --restart=no "$repair_stale_id" >/dev/null; then
+      printf '%s\n' 'verity-compose: could not disable restart for the exited bootstrap Server' >&2
+      exit 70
+    fi
+    prepare_host_dirs
+  else
+    # Bootstrap is fail-closed and idempotent. The legacy Server remains running if
+    # validation or authority sealing fails; only a successful bootstrap reaches
+    # the ownership-changing Compose invocation below.
+    prepare_host_dirs
+    compose_base --profile managed-migration run --rm managed-bootstrap
+    if ! refreshed_candidates="$(docker ps -a --filter name=^/verity-managed-server --format '{{.Names}}')" ||
+      [ "$refreshed_candidates" != "$managed_candidates" ]; then
+      printf '%s\n' 'verity-compose: managed Server inventory changed during bootstrap; retry after checking update status' >&2
+      exit 70
+    fi
+  fi
   if [ -n "$managed_name" ]; then
     managed_server_name="$managed_name"
     remove_managed_on_rollback=0
