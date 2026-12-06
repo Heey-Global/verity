@@ -197,7 +197,9 @@ pin the recipient at the first escrow after the update. A refused escrow raises
 its own backup alert. Resetting the pin is a deliberate action on the host:
 removing the pin file from the Safe's state volume, after which the next escrow
 is trusted again. The backup status shows such a reset as a replacement as
-well, because it moves the escrow to another recovery key.
+well, because it moves the escrow to another recovery key. The reset also
+removes the Safe's log; only root on the host can do it, which is outside this
+boundary already.
 
 On restore, the host decrypts the escrow with the recovery key and writes the
 master key to the Safe's state volume before the Safe starts. Without an

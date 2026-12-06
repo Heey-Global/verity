@@ -345,9 +345,13 @@ export class BackupService {
           await this.state.create(current);
           await this.options.store.setBackupJournaling(true);
         });
-        await this.escrowSafeKey();
+        await this.escrowSafeKeyAfterCommit();
       }),
     );
+  }
+  /** After a committed setup or replacement: a failure here must not undo its success. */
+  private async escrowSafeKeyAfterCommit(): Promise<void> {
+    await this.escrowSafeKey().catch(this.options.onError);
   }
   /** Brings the escrow of the Safe master key in line with the current recovery key. */
   private async escrowSafeKey(): Promise<void> {
@@ -381,7 +385,7 @@ export class BackupService {
       const pending = await this.replacement.load();
       if (pending?.id === id) {
         await this.resumeReplacement();
-        await this.escrowSafeKey();
+        await this.escrowSafeKeyAfterCommit();
         return;
       }
       if (pending && !pending.complete) throw new Error('Confirmed replacement requires retry');
@@ -418,7 +422,7 @@ export class BackupService {
         });
         await this.resumeReplacement();
       });
-      await this.escrowSafeKey();
+      await this.escrowSafeKeyAfterCommit();
     });
   }
   private async resumeReplacement(): Promise<void> {
