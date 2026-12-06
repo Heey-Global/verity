@@ -156,6 +156,23 @@ async function reachesSafe(
     const names = Array.isArray(container.Names) ? container.Names.map(String) : [];
     return self !== '' && (containerId.startsWith(self) || names.includes(`/${self}`));
   });
+  // Verity's own services carry credentials in their environment (database passwords,
+  // connector tokens) that redaction cannot recognise: they are part of the deployment the
+  // Server belongs to, or marked as one of its components. Project sandboxes are neither.
+  const labels = object(object(inspected.Config).Labels);
+  const selfLabels = object(selfSummary?.Labels);
+  if (
+    typeof labels['verity.component'] === 'string' ||
+    typeof labels['verity.managed-role'] === 'string'
+  )
+    return "it is one of Verity's own services";
+  for (const key of ['com.docker.compose.project', 'verity.managed-deployment-id']) {
+    const value = labels[key];
+    if (typeof value !== 'string' || value === '') continue;
+    // Without its own container the Server cannot tell its deployment from another one.
+    if (selfSummary === undefined || selfLabels[key] === value)
+      return "it is one of Verity's own services";
+  }
   const selfMounts = selfSummary?.Mounts;
   for (const socket of protectedPaths) {
     for (const entry of Array.isArray(selfMounts) ? (selfMounts as unknown[]) : []) {

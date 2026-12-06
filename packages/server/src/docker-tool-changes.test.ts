@@ -133,6 +133,68 @@ describe('verity_docker changing operations', () => {
     expect(write.post).not.toHaveBeenCalled();
   });
 
+  // Verity's services hold passwords in their environment that no pattern recognises.
+  it.each([
+    ['a Verity component', { 'verity.component': 'public-preview-connector' }, undefined],
+    ['the database of its deployment', { 'com.docker.compose.project': 'verity' }, 'verity'],
+    [
+      'a compose service while the Server cannot find itself',
+      { 'com.docker.compose.project': 'shop' },
+      null,
+    ],
+  ])('refuses exec in %s', async (_label, labels, serverProject) => {
+    const write = transport();
+    const docker = createDockerTool({
+      read: reader(
+        { State: { Running: true }, Mounts: [], Config: { Labels: labels } },
+        {},
+        {
+          '/containers/json':
+            serverProject === null
+              ? []
+              : [
+                  {
+                    Id: 'c'.repeat(64),
+                    Names: ['/verity'],
+                    Labels: { 'com.docker.compose.project': serverProject ?? 'verity' },
+                  },
+                ],
+        },
+      ),
+      changes: createDockerChanges({ transport: write, selfContainer: 'verity' }),
+    });
+    await expect(
+      docker({ operation: 'exec', container: 'target', command: ['env'] }),
+    ).rejects.toThrow("one of Verity's own services");
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps exec in another compose project and in project sandboxes', async () => {
+    for (const labels of [
+      { 'com.docker.compose.project': 'shop' },
+      { 'verity.project-id': 'p1' },
+    ]) {
+      await expect(
+        createDockerTool({
+          read: reader(
+            { State: { Running: true }, Mounts: [], Config: { Labels: labels } },
+            { Running: false, ExitCode: 0 },
+            {
+              '/containers/json': [
+                {
+                  Id: 'c'.repeat(64),
+                  Names: ['/verity'],
+                  Labels: { 'com.docker.compose.project': 'verity' },
+                },
+              ],
+            },
+          ),
+          changes: createDockerChanges({ transport: transport(), selfContainer: 'verity' }),
+        })({ operation: 'exec', container: 'target', command: ['ls'] }),
+      ).resolves.toMatchObject({ exitCode: 0 });
+    }
+  });
+
   it("follows the Server's socket directory to its host path", async () => {
     const write = transport();
     const server = 'c'.repeat(64);

@@ -679,9 +679,15 @@ receives only the result:
   the command may still run. These operations act on the container ID the
   daemon reported for the name, through a fixed set of paths on the Docker
   socket; a Server that reaches Docker through a proxy does not offer them.
-  `exec` is always refused, even when approved, in any container from which a
-  command could reach stored secrets. The rule protects places, not container
-  names. A container is refused when it:
+  `exec` is always refused, even when approved, in Verity's own services and
+  in any container from which a command could reach stored secrets. The rule
+  goes by labels and places, not container names. A container is refused when
+  it:
+  - is one of Verity's own services: it carries a `verity.component` or
+    `verity.managed-role` label, or belongs to the Server's Compose project or
+    managed deployment (the database, connectors, updater and Runner). These
+    hold passwords in their environment that redaction cannot recognise. When
+    the Server cannot find its own container, every Compose service counts;
   - mounts the Safe's state or control volume, found by where the Safe's
     containers mount them, whatever they are called. The Safe gateway holds
     the master key; the Server's control socket can ask the Safe to release
@@ -706,10 +712,11 @@ receives only the result:
   the Server or the Safe gateway is refused, because nothing could start
   Verity again from the tool; restarting them is allowed. Stopping other
   containers Verity depends on, such as the control-plane Runner or the
-  database, has only the card as its guard. `exec` in other
-  containers can still print credentials from their environment (for example
-  `env`) that redaction does not recognise. There the card, which shows the
-  exact argument list, is the only guard; until the tool's own card ships, the
+  database, has only the card as its guard. `exec` in the remaining
+  containers, project sandboxes and containers outside Verity, can still print
+  credentials from their environment (for example `env`) that redaction does
+  not recognise. There the card, which shows the exact argument list, is the
+  only guard; until the tool's own card ships, the
   generic approval card shows the full request, argument list included.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
