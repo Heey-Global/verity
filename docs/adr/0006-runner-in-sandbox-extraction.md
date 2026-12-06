@@ -686,7 +686,7 @@ receives only the result:
   gateway holds the master key, and the Server's control socket can ask the
   Safe to release values), a path ending in `.sock`, or a host path that
   contains or lies within Docker's storage (as the daemon reports it) or a
-  runtime socket directory, directly or through a local volume whose device is
+  runtime socket directory, `/proc` or `/sys`, directly or through a local volume whose device is
   a host path; nor may it run privileged, with host devices, device rules or
   capabilities beyond Docker's defaults, or share the host's or another
   container's process, IPC, user or network namespace. When Verity cannot

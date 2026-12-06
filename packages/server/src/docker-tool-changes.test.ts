@@ -141,6 +141,10 @@ describe('verity_docker changing operations', () => {
     ['the host user namespace', { HostConfig: { UsernsMode: 'host' } }],
     ['host devices', { HostConfig: { Devices: [{ PathOnHost: '/dev/sda' }] } }],
     ['device rules', { HostConfig: { DeviceCgroupRules: ['b *:* rwm'] } }],
+    [
+      'the host process tree',
+      { Mounts: [{ Type: 'bind', Source: '/proc', Destination: '/host/proc' }] },
+    ],
     ['a shared IPC namespace', { HostConfig: { IpcMode: 'container:verity-agent-gateway' } }],
     ['tracing capabilities', { HostConfig: { CapAdd: ['BPF', 'PERFMON'] } }],
     ['network administration', { HostConfig: { CapAdd: ['net_admin'] } }],

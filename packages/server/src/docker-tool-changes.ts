@@ -50,6 +50,8 @@ const SAFE_MOUNTS = ['/var/lib/verity-agent-gateway', '/run/verity-agent-gateway
 const SAFE_VOLUME = /agent-gateway-(?:state|control)(?:\/|$)/u;
 /** Where container runtimes keep their sockets on the host. */
 const RUNTIME_PATHS = ['/run', '/var/run'];
+/** Through these a process reaches other processes' files and memory, the Safe's included. */
+const KERNEL_PATHS = ['/proc', '/sys'];
 /** Docker's default capability set. Adding any other one can reach past the container. */
 const DEFAULT_CAPABILITIES = new Set([
   'AUDIT_WRITE',
@@ -123,7 +125,13 @@ async function reachesSafe(
         if (key !== null && key !== '') safeVolumes.add(normal(key));
     }
   }
-  const guarded = [dockerRoot, '/var/lib/docker', ...RUNTIME_PATHS, ...SAFE_MOUNTS];
+  const guarded = [
+    dockerRoot,
+    '/var/lib/docker',
+    ...RUNTIME_PATHS,
+    ...KERNEL_PATHS,
+    ...SAFE_MOUNTS,
+  ];
   for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
     const mount = object(entry);
     const name = text(mount.Name) ?? '';
@@ -182,8 +190,12 @@ export function createFrameTail(limit = EXEC_TAIL_BYTES) {
         }
       }
       if (pending.length > MAX_PENDING_BYTES) {
+        // Frame sync is lost: no later output can be placed, and the kept output is no
+        // longer the newest, so none of it is returned.
         overflow = true;
         pending = Buffer.alloc(0);
+        kept.length = 0;
+        size = 0;
       }
     },
     /** The kept output; `dropped` when older output had to go. */
@@ -361,7 +373,7 @@ export function createDockerChanges(deps: {
     // A failed check refuses: these reads decide whether the command may run at all.
     const reason = await reachesSafe(inspected, about(json), async (path) => {
       const value: unknown = JSON.parse((await about(read)(path)).bytes.toString('utf8'));
-      return Array.isArray(value) ? value : [];
+      return Array.isArray(value) ? (value as unknown[]) : [];
     }).catch((error: unknown) => {
       if (error instanceof ControlPlaneSessionToolError) throw error;
       throw new ControlPlaneSessionToolError(
