@@ -233,6 +233,7 @@ describe('verity_docker changing operations', () => {
       },
     ],
     ['writable kernel settings', { HostConfig: { SecurityOpt: ['systempaths=unconfined'] } }],
+    ['no seccomp profile', { HostConfig: { SecurityOpt: ['seccomp=unconfined'] } }],
     [
       'cleared read-only paths',
       { HostConfig: { ReadonlyPaths: [], MaskedPaths: ['/proc/kcore'] } },

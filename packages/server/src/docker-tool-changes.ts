@@ -113,6 +113,9 @@ async function reachesSafe(
   const securityOpt = Array.isArray(host.SecurityOpt) ? host.SecurityOpt.map(String) : [];
   if (securityOpt.some((option) => /^systempaths[=:]unconfined$/u.test(option)))
     return "it can write the kernel's settings";
+  // Without seccomp or AppArmor the kernel's whole surface is open to the default capabilities.
+  if (securityOpt.some((option) => /^(?:seccomp|apparmor)[=:]unconfined$/u.test(option)))
+    return 'it runs without seccomp or AppArmor';
   // The same, set through the API: Docker reports both lists for every container it runs.
   if (
     (Array.isArray(host.ReadonlyPaths) && !host.ReadonlyPaths.map(String).includes('/proc/sys')) ||

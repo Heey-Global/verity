@@ -694,8 +694,8 @@ receives only the result:
     through a local volume whose device is a host path;
   - can write a host path outside the root Verity keeps project worktrees in,
     since a cron entry or setuid binary there would make a command host root;
-  - runs privileged, or with host devices, device rules, capabilities beyond
-    Docker's defaults or a writable `/proc/sys`;
+  - runs privileged, without seccomp or AppArmor, or with host devices, device
+    rules, capabilities beyond Docker's defaults or a writable `/proc/sys`;
   - shares the host's or another container's process, IPC, user, cgroup or
     network namespace, or any other container shares one of its own.
 
@@ -703,7 +703,9 @@ receives only the result:
   which mount their worktree and named volumes, keep `exec`. Status, logs,
   stats, `inspect` and restarts of refused containers stay possible. Stopping
   the Server or the Safe gateway is refused, because nothing could start
-  Verity again from the tool; restarting them is allowed. `exec` in other
+  Verity again from the tool; restarting them is allowed. Stopping other
+  containers Verity depends on, such as the control-plane Runner or the
+  database, has only the card as its guard. `exec` in other
   containers can still print credentials from their environment (for example
   `env`) that redaction does not recognise. There the card, which shows the
   exact argument list, is the only guard; until the tool's own card ships, the
