@@ -391,6 +391,14 @@ describe('verity_docker changing operations', () => {
     ['no seccomp profile', { HostConfig: { SecurityOpt: ['seccomp=unconfined'] } }],
     ['no SELinux label', { HostConfig: { SecurityOpt: ['label=disable'] } }],
     [
+      'an overlay volume',
+      { Mounts: [{ Type: 'volume', Name: 'layers', Destination: '/l', RW: false }] },
+    ],
+    [
+      'a plugin volume',
+      { Mounts: [{ Type: 'volume', Name: 'remote', Destination: '/r', RW: false }] },
+    ],
+    [
       'a read-only volume on a host disk',
       { Mounts: [{ Type: 'volume', Name: 'disk', Destination: '/d', RW: false }] },
     ],
@@ -457,6 +465,11 @@ describe('verity_docker changing operations', () => {
             ],
             '/volumes/rootfs': { Options: { type: 'none', o: 'bind', device: '/' } },
             '/volumes/disk': { Options: { type: 'ext4', device: '/dev/sda1' } },
+            '/volumes/layers': {
+              Driver: 'local',
+              Options: { type: 'overlay', o: 'lowerdir=/,upperdir=/u' },
+            },
+            '/volumes/remote': { Driver: 'some-plugin', Options: null },
             '/volumes/storage': {
               Options: { type: 'none', o: 'rbind', device: '/var/lib/docker' },
             },

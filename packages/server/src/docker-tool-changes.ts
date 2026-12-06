@@ -285,12 +285,19 @@ async function reachesSafe(
     const sources = [normal(text(mount.Source) ?? '')];
     if (mount.Type === 'volume' && name !== '') {
       // A local volume can itself be a bind of any host path; its real source is an option.
-      const options = object(object(await json(`/volumes/${encodeURIComponent(name)}`)).Options);
+      const volume = object(await json(`/volumes/${encodeURIComponent(name)}`));
+      // A volume plugin can serve anything; only Docker's own driver can be checked.
+      if (typeof volume.Driver === 'string' && volume.Driver !== 'local')
+        return 'it mounts a volume of another driver';
+      const options = object(volume.Options);
       const device = text(options.device);
       // Whatever the mount options say (bind, rbind), an absolute device is a host path.
       // A block device holds a whole host filesystem, Docker's storage possibly included.
       if (device?.startsWith('/dev/') === true) return 'it mounts a host device';
       if (device?.startsWith('/') === true) sources.push(normal(device));
+      // Other options (overlay layers, network shares) point somewhere this check cannot see.
+      else if (Object.keys(options).length > 0)
+        return 'it mounts a volume backed by storage Verity cannot check';
     }
     if (
       SAFE_MOUNTS.some((path) => target === path) ||

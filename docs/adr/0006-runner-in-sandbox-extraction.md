@@ -700,7 +700,8 @@ receives only the result:
     daemon reports it), a runtime socket directory, `/proc`, `/sys`, or a host
     path another container binds for the Safe or a runtime socket, or the
     Server's own daemon socket, directly or
-    through a local volume whose device is a host path;
+    through a local volume whose device is a host path; volumes of other drivers
+    or with other storage options are refused outright;
   - can write a host path outside the root Verity keeps project worktrees in,
     since a cron entry or setuid binary there would make a command host root;
   - runs privileged, without seccomp, AppArmor or SELinux confinement, or with
