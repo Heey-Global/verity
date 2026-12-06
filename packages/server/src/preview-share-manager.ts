@@ -861,7 +861,7 @@ export class PreviewShareManager {
         continue;
       }
       try {
-        await this.replaceConnector(share, true, undefined, true);
+        await this.replaceConnector(share, true);
       } catch (error) {
         if (!removedUnreadyConnectorFailures.has(error as object)) throw error;
         this.options.log?.warn(
@@ -1300,22 +1300,20 @@ export class PreviewShareManager {
     share: PublicPreviewShareRecord,
     offline: boolean,
     staticMount?: ReturnType<PreviewShareManager['staticMount']>,
-    disconnectOnImageFailure = false,
   ): Promise<void> {
     const current = await this.options.store.getPublicPreviewShare(share.id);
     if (current?.state !== 'active') return;
     const project = await this.options.store.getProject(share.projectId);
     if (!project) return;
     const oldConnector = share.connectorContainerId ?? share.connectorContainerName;
-    const image = await this.resolveConnectorImage().catch(async (error: unknown) => {
-      if (disconnectOnImageFailure) {
-        await removeContainer(this.options.docker, oldConnector);
-        if (typeof error === 'object' && error !== null) removedUnreadyConnectorFailures.add(error);
-      }
+    if (offline) await removeContainer(this.options.docker, oldConnector);
+    const image = await this.resolveConnectorImage().catch((error: unknown) => {
+      if (offline && typeof error === 'object' && error !== null)
+        removedUnreadyConnectorFailures.add(error);
       throw error;
     });
     if ((await this.options.store.getPublicPreviewShare(share.id))?.state !== 'active') return;
-    await removeContainer(this.options.docker, oldConnector);
+    if (!offline) await removeContainer(this.options.docker, oldConnector);
     const id = await this.createConnector(
       share,
       (await this.previewSandbox(project, share.managedInstanceId)).containerName,

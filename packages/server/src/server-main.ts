@@ -133,6 +133,7 @@ import {
   createSignedReleaseImageResolver,
   isImageFromRepository,
 } from './signed-release-images.js';
+import { rejectLatestImageRef } from './embedded-support.js';
 import { PreviewShareConflictError } from './preview-network-policy.js';
 import { devicePairingFromEnv, serverStartupRequiresPairing } from './pairing-env.js';
 
@@ -662,19 +663,20 @@ async function main(): Promise<void> {
     );
     return official === undefined ? ref : await official.resolve(ref, forceRefresh);
   };
+  const configuredSandboxImage = rejectLatestImageRef(
+    process.env.VERITY_DEFAULT_PROJECT_IMAGE ?? '',
+    'VERITY_DEFAULT_PROJECT_IMAGE',
+  );
   const defaultProjectImage =
     sandboxReleasePin === undefined
       ? createPublishedDefaultResolver(
-          process.env.VERITY_DEFAULT_PROJECT_IMAGE,
+          configuredSandboxImage,
           DEFAULT_SANDBOX_IMAGE_TAG,
           DEFAULT_SANDBOX_IMAGE_FALLBACK,
           'default project image',
         )
       : (forceRefresh?: boolean) =>
-          admitSandboxImage(
-            process.env.VERITY_DEFAULT_PROJECT_IMAGE?.trim() || sandboxReleasePin,
-            forceRefresh,
-          );
+          admitSandboxImage(configuredSandboxImage || sandboxReleasePin, forceRefresh);
   const resolveSignedPreview = createSignedReleaseImageResolver({
     repository: PREVIEW_CONNECTOR_IMAGE_REPO,
     label: 'Preview connector image',

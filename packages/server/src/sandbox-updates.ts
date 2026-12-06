@@ -230,14 +230,10 @@ export function createSandboxUpdateChecker(args: {
         cachedTarget = { target, at: Date.now() };
         return target;
       })
-      .catch((error: unknown) => {
-        // A REJECTED resolution paces like a resolved one: without this the
-        // entry stays stale, so a registry that is down is retried on every poll
-        // by every client — the load the cache exists to prevent, arriving
-        // precisely when the far end is already failing. Nothing to stamp on a
-        // cold cache: there is no answer to serve, so the next call must retry.
-        if (cachedTarget !== undefined) cachedTarget = { ...cachedTarget, at: Date.now() };
-        throw error;
+      .catch(() => {
+        // Keep the last target on refresh failure and pace retries even on a cold cache.
+        cachedTarget = { target: cachedTarget?.target, at: Date.now() };
+        return cachedTarget.target;
       })
       .finally(() => {
         inFlight = undefined;
@@ -245,10 +241,10 @@ export function createSandboxUpdateChecker(args: {
     return inFlight;
   };
   const resolveTarget = async (): Promise<SandboxUpdateTarget | undefined> => {
-    if (ttl <= 0) return resolveTargetUncached();
+    if (ttl <= 0) return refreshTarget();
     const cached = cachedTarget;
     if (cached === undefined) return refreshTarget();
-    if (Date.now() - cached.at >= ttl) void refreshTarget().catch(() => undefined);
+    if (Date.now() - cached.at >= ttl) void refreshTarget();
     return cached.target;
   };
 
