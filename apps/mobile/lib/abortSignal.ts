@@ -2,7 +2,7 @@
 // and with cancellation signals that do not provide a reason.
 
 /** Rejection used when a signal without a `reason` has been aborted. */
-export class AbortError extends Error {
+class AbortError extends Error {
   constructor() {
     super('The operation was aborted.');
     this.name = 'AbortError';
