@@ -9,9 +9,10 @@ import {
   SafeKeyEscrowRefusedError,
   escrowSafeMasterKey,
   recipientFingerprint,
+  restoreSafeMasterKey,
   safeKeyEscrowPinPath,
 } from './safe-key-escrow.js';
-import { SafeKeyringError, createSafeKeyring } from './safe-keyring.js';
+import { SafeKeyringError, createSafeKeyring, loadSafeKeyring } from './safe-keyring.js';
 import {
   SecretSafeOutdatedError,
   assertSecretSafeOperation,
@@ -215,5 +216,74 @@ describe('escrow over the Safe socket', () => {
     await expect(assertSecretSafeOperation(socketPath, 'escrow')).rejects.toBeInstanceOf(
       SecretSafeOutdatedError,
     );
+  });
+});
+
+describe('restoring a master key from an escrow', () => {
+  const owner = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
+
+  // The Safe that starts on the restored host must open the old values, and its first
+  // escrow must treat the recovery key that was used as its own, not as a replacement.
+  it('hands the Safe the key and pins the recovery key that opened it', async () => {
+    const first = await pair();
+    const { masterKeyId } = await restoreSafeMasterKey({
+      directory: root,
+      key: master,
+      recipient: first.recipient,
+      keyGeneration: 1,
+      owner,
+    });
+    expect(masterKeyId).toBe(keyring.masterKeyId);
+    const loaded = await loadSafeKeyring(join(root, 'safe-master.key'));
+    expect(loaded).toMatchObject({ created: false });
+    expect(loaded.keyring.masterKeyId).toBe(keyring.masterKeyId);
+    const escrow = await escrowSafeMasterKey({
+      pinPath,
+      keyring: loaded.keyring,
+      recipient: first.recipient,
+      keyGeneration: 1,
+    });
+    expect(escrow.reason).toBe('unchanged');
+    // An interrupted restore retries; the same key and recipient change nothing.
+    await expect(
+      restoreSafeMasterKey({
+        directory: root,
+        key: master,
+        recipient: first.recipient,
+        keyGeneration: 1,
+        owner,
+      }),
+    ).resolves.toEqual({ masterKeyId });
+  });
+
+  // Values sealed under a key already in place would be lost with it.
+  it('never replaces another key or another pinned recovery key', async () => {
+    const first = await pair();
+    await restoreSafeMasterKey({
+      directory: root,
+      key: master,
+      recipient: first.recipient,
+      keyGeneration: 1,
+      owner,
+    });
+    await expect(
+      restoreSafeMasterKey({
+        directory: root,
+        key: new Uint8Array(32).fill(9),
+        recipient: first.recipient,
+        keyGeneration: 1,
+        owner,
+      }),
+    ).rejects.toBeInstanceOf(SafeKeyEscrowRefusedError);
+    expect(await readFile(join(root, 'safe-master.key'))).toEqual(Buffer.from(master));
+    await expect(
+      restoreSafeMasterKey({
+        directory: root,
+        key: master,
+        recipient: (await pair()).recipient,
+        keyGeneration: 2,
+        owner,
+      }),
+    ).rejects.toBeInstanceOf(SafeKeyEscrowRefusedError);
   });
 });

@@ -1,0 +1,143 @@
+import { stat } from 'node:fs/promises';
+import { Decrypter, identityToRecipient } from 'age-encryption';
+import { recipientFingerprint, restoreSafeMasterKey, safeMasterKeyId } from '@verity/vault';
+import { decodeRecoveryKey } from './crypto.js';
+
+/**
+ * Secrets stored in Verity on a restored host (ADR 0035). The snapshot carries the
+ * Safe master key escrowed for the recovery key; the installer restore, which holds that
+ * key, opens the escrow and hands the master key to the new Safe before it first starts.
+ */
+
+/** Where the installer mounts the restored installation's gateway state volume. */
+export const RESTORE_GATEWAY_STATE = '/restore-gateway-state';
+/** The gateway runs as the image's `node` user. */
+const GATEWAY_OWNER = { uid: 1000, gid: 1000 };
+const MAX_ENVELOPE_BASE64 = 4096;
+
+interface Queryable {
+  query<R extends object>(text: string, values?: unknown[]): Promise<{ rows: R[] }>;
+}
+
+/**
+ * What restore can do for stored secrets:
+ * - `none`: the snapshot holds no secrets stored in Verity;
+ * - `restorable`: an escrow for this recovery key is there;
+ * - `missing`: secrets exist, but no escrow was taken before this snapshot;
+ * - `other-key`: the escrow is for another recovery key;
+ * - `restored`: the key is on the restored Safe's volume;
+ * - `failed`: the escrow could not be opened or written;
+ * - `unavailable`: the installer did not provide the Safe's volume.
+ */
+export type SafeKeyRestoreStatus =
+  'none' | 'restorable' | 'missing' | 'other-key' | 'restored' | 'failed' | 'unavailable';
+
+export interface SafeKeyRestoreOutcome {
+  status: SafeKeyRestoreStatus;
+  /** Secrets stored in Verity in the snapshot, whatever the status. */
+  secrets: number;
+}
+
+interface EscrowRow {
+  master_key_id: string;
+  recipient_fingerprint: string;
+  envelope: string;
+}
+
+/** Snapshots from releases before built-in storage have neither table. */
+async function readEscrowFacts(
+  client: Queryable,
+): Promise<{ secrets: number; escrow: EscrowRow | undefined }> {
+  const tables = await client.query<{ secrets: boolean; escrow: boolean }>(
+    `SELECT to_regclass('public.safe_secrets') IS NOT NULL AS secrets,
+            to_regclass('public.safe_key_escrow') IS NOT NULL AS escrow`,
+  );
+  const present = tables.rows[0];
+  let secrets = 0;
+  if (present?.secrets) {
+    const counted = await client.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM safe_secrets',
+    );
+    secrets = Number(counted.rows[0]?.count ?? 0);
+  }
+  let escrow: EscrowRow | undefined;
+  if (present?.escrow) {
+    const rows = await client.query<EscrowRow>(
+      'SELECT master_key_id, recipient_fingerprint, envelope FROM safe_key_escrow WHERE id = 1',
+    );
+    escrow = rows.rows[0];
+  }
+  return { secrets, escrow };
+}
+
+async function recoveryRecipient(recoveryKey: string): Promise<string> {
+  return identityToRecipient(decodeRecoveryKey(recoveryKey).identity);
+}
+
+function planned(
+  facts: { secrets: number; escrow: EscrowRow | undefined },
+  recipient: string,
+): SafeKeyRestoreOutcome {
+  const { secrets, escrow } = facts;
+  if (escrow === undefined) return { status: secrets === 0 ? 'none' : 'missing', secrets };
+  if (escrow.recipient_fingerprint !== recipientFingerprint(recipient))
+    return { status: 'other-key', secrets };
+  return { status: 'restorable', secrets };
+}
+
+/** Before acceptance: says whether the snapshot's stored secrets can come back. */
+export async function inspectSafeKeyEscrow(
+  client: Queryable,
+  recoveryKey: string,
+): Promise<SafeKeyRestoreOutcome> {
+  return planned(await readEscrowFacts(client), await recoveryRecipient(recoveryKey));
+}
+
+/**
+ * After acceptance: opens the escrow with the recovery key, checks the key against the
+ * recorded identity and writes it with the pin into the Safe's state directory. Every
+ * failure is an outcome, not an error: the rest of the installation is restored by now,
+ * and the operator learns which secrets have to be entered again.
+ */
+export async function restoreSafeKeyFromEscrow(options: {
+  client: Queryable;
+  recoveryKey: string;
+  /** The restored backup state's recipient and key generation, which the Safe pins. */
+  recipient: string;
+  keyGeneration: number;
+  directory?: string;
+  /** Test seam; the gateway's `node` user otherwise. */
+  owner?: { uid: number; gid: number };
+}): Promise<SafeKeyRestoreOutcome> {
+  const facts = await readEscrowFacts(options.client);
+  const plan = planned(facts, options.recipient);
+  if (plan.status !== 'restorable' || facts.escrow === undefined) return plan;
+  const directory = options.directory ?? RESTORE_GATEWAY_STATE;
+  try {
+    if (!(await stat(directory)).isDirectory()) return { ...plan, status: 'unavailable' };
+  } catch {
+    return { ...plan, status: 'unavailable' };
+  }
+  let key: Uint8Array | undefined;
+  try {
+    const envelope = facts.escrow.envelope;
+    if (envelope.length > MAX_ENVELOPE_BASE64) throw new Error('Escrow envelope too large');
+    const decrypter = new Decrypter();
+    decrypter.addIdentity(decodeRecoveryKey(options.recoveryKey).identity);
+    key = await decrypter.decrypt(Buffer.from(envelope, 'base64'));
+    if (key.length !== 32 || safeMasterKeyId(key) !== facts.escrow.master_key_id)
+      throw new Error('Escrowed key does not match its record');
+    await restoreSafeMasterKey({
+      directory,
+      key,
+      recipient: options.recipient,
+      keyGeneration: options.keyGeneration,
+      owner: options.owner ?? GATEWAY_OWNER,
+    });
+    return { ...plan, status: 'restored' };
+  } catch {
+    return { ...plan, status: 'failed' };
+  } finally {
+    key?.fill(0);
+  }
+}

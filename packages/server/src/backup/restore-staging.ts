@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { inspectSafeKeyEscrow } from './restore-safe-key.js';
 import { mkdir, rename, rm, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
@@ -206,6 +207,12 @@ export class InstallerRestoreStaging {
               newIdentity: job.selection.newIdentity,
             });
             await createRestoreDatabaseAuthority(client, job);
+            // Read before acceptance, so the trial can say whether stored secrets return.
+            await writeDurable(
+              join(root, 'safe-key'),
+              Buffer.from(JSON.stringify(await inspectSafeKeyEscrow(client, key))),
+              false,
+            );
             await writeDurable(
               join(root, 'devices'),
               Buffer.from(

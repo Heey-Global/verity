@@ -1,8 +1,13 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { open, readFile, rename, unlink } from 'node:fs/promises';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmod, chown, link, open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { AGE_X25519_RECIPIENT, SafeKeyringError, type SafeKeyring } from './safe-keyring.js';
+import {
+  AGE_X25519_RECIPIENT,
+  SafeKeyringError,
+  safeMasterKeyId,
+  type SafeKeyring,
+} from './safe-keyring.js';
 
 /**
  * Escrow of the Safe master key for the backup recovery key (ADR 0035).
@@ -184,12 +189,17 @@ function safeJson(text: string): unknown {
   }
 }
 
-async function writePin(path: string, pin: SafeKeyEscrowPin): Promise<void> {
+async function writePin(
+  path: string,
+  pin: SafeKeyEscrowPin,
+  owner?: { uid: number; gid: number },
+): Promise<void> {
   const temporary = join(dirname(path), `.safe-escrow-${randomBytes(8).toString('hex')}`);
   try {
     const handle = await open(temporary, 'wx', 0o600);
     try {
       await handle.writeFile(`${JSON.stringify(pin)}\n`);
+      if (owner !== undefined) await handle.chown(owner.uid, owner.gid);
       await handle.sync();
     } finally {
       await handle.close();
@@ -204,5 +214,96 @@ async function writePin(path: string, pin: SafeKeyEscrowPin): Promise<void> {
     await directory.sync().catch(() => undefined);
   } finally {
     await directory.close();
+  }
+}
+
+/** The file name of the master key beside the pin; `main.ts` uses the same default. */
+const MASTER_KEY_FILE = 'safe-master.key';
+
+/**
+ * Hands a master key recovered from an escrow to a Safe that has not started yet (ADR
+ * 0035): the installer restore writes it, and the pin for the recovery key that opened
+ * it, into the Safe's empty state directory, owned by the Safe's user. A different key
+ * already in place is never replaced, because values sealed under it would be lost;
+ * writing the same key again changes nothing, so an interrupted restore can retry.
+ */
+export async function restoreSafeMasterKey(options: {
+  directory: string;
+  key: Uint8Array;
+  recipient: string;
+  keyGeneration: number;
+  owner: { uid: number; gid: number };
+  now?: () => Date;
+}): Promise<{ masterKeyId: string }> {
+  const { directory, key, recipient, keyGeneration, owner } = options;
+  if (!AGE_X25519_RECIPIENT.test(recipient)) throw new SafeKeyringError();
+  if (!Number.isSafeInteger(keyGeneration) || keyGeneration < 1 || keyGeneration > MAX_GENERATION)
+    throw new SafeKeyringError();
+  const masterKeyId = safeMasterKeyId(key);
+  await chown(directory, owner.uid, owner.gid);
+  await chmod(directory, 0o700);
+  const keyPath = join(directory, MASTER_KEY_FILE);
+  let existing: Buffer | undefined;
+  try {
+    existing = await readFile(keyPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  if (existing !== undefined) {
+    const same = existing.length === key.length && timingSafeEqual(existing, key);
+    existing.fill(0);
+    if (!same) throw new SafeKeyEscrowRefusedError('The Safe already holds another master key.');
+  } else {
+    const temporary = join(directory, `.safe-master-${randomBytes(8).toString('hex')}`);
+    try {
+      const handle = await open(temporary, 'wx', 0o600);
+      try {
+        await handle.writeFile(key);
+        await handle.chown(owner.uid, owner.gid);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      // A link, like the Safe's own first start: it never replaces a key in place.
+      await link(temporary, keyPath);
+    } finally {
+      await unlink(temporary).catch(() => undefined);
+    }
+  }
+  const pinPath = join(directory, 'safe-escrow.json');
+  const pin = await readPin(pinPath);
+  if (pin === undefined) {
+    await writePin(
+      pinPath,
+      {
+        format: 1,
+        recipient,
+        keyGeneration,
+        history: [
+          {
+            at: (options.now?.() ?? new Date()).toISOString(),
+            reason: 'initial',
+            keyGeneration,
+            recipientFingerprint: recipientFingerprint(recipient),
+            masterKeyId,
+          },
+        ],
+      },
+      owner,
+    );
+  } else if (pin.recipient !== recipient) {
+    throw new SafeKeyEscrowRefusedError('The Safe is already pinned to another recovery key.');
+  } else {
+    await syncDirectory(directory);
+  }
+  return { masterKeyId };
+}
+
+async function syncDirectory(path: string): Promise<void> {
+  const handle = await open(path, 'r');
+  try {
+    await handle.sync().catch(() => undefined);
+  } finally {
+    await handle.close();
   }
 }

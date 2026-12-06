@@ -253,7 +253,9 @@ could not rebuild.
   outside `VERITY_ROOT`. The manifest names project and mount; the status shows
   "Verity state complete, in-container services not covered" for that project.
 - The agent gateway state volume with spilled provider tokens. Restore asks for
-  a fresh Claude and Codex sign-in.
+  a fresh Claude and Codex sign-in. The Secret Safe's master key is the
+  exception: its escrow is in the database, and restore writes it back into the
+  new gateway volume, so secrets stored in Verity open again (ADR 0035).
 
 ### Size visibility
 

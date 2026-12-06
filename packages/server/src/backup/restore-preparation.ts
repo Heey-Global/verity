@@ -96,7 +96,7 @@ export function createRestorePreparation(options: {
       await rm(join(options.root, job.id, 'host'), { recursive: true, force: true });
       await rm(join(options.root, job.id, 'trial'), { recursive: true, force: true });
       await rm(join(options.root, job.id, 'verification'), { recursive: true, force: true });
-      for (const name of ['database', 'host-keys', 'devices', 'database-canonicalized'])
+      for (const name of ['database', 'host-keys', 'devices', 'database-canonicalized', 'safe-key'])
         await rm(join(options.root, job.id, name), { force: true });
       try {
         for (const name of await readdir(join(options.root, job.id))) {

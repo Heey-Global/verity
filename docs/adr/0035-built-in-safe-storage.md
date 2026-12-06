@@ -201,10 +201,17 @@ well, because it moves the escrow to another recovery key. The reset also
 removes the Safe's log; only root on the host can do it, which is outside this
 boundary already.
 
-On restore, the host decrypts the escrow with the recovery key and writes the
-master key to the Safe's state volume before the Safe starts. Without an
-escrow record, restore warns beforehand that built-in secrets cannot be
-recovered. The secrets screen shows a warning while no backup is set up.
+The installer restore holds the recovery key, so it opens the escrow. While
+staging, it records whether the snapshot holds secrets stored in Verity and
+whether its escrow is for this recovery key; when they cannot come back, the
+trial says how many secrets will have to be entered again, before acceptance.
+After acceptance it reads the escrow from the restored database, checks the
+decrypted key against the recorded master key identity and writes the key, with
+a pin for the restored installation's recovery key and key generation, into the
+restored installation's gateway state volume before the Safe first starts. It
+never replaces a different key already there. A failure leaves the rest of the
+restore in place and is reported with the number of secrets to enter again. The
+secrets screen shows a warning while no backup is set up.
 
 ### Deferred
 

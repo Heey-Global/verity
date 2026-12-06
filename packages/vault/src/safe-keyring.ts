@@ -172,11 +172,20 @@ function derive(master: Buffer, info: string, bytes: number): Buffer {
   return Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), info, bytes));
 }
 
+/**
+ * The non-secret identity of a master key. Restore compares it with the escrow record
+ * before it hands a recovered key to the Safe.
+ */
+export function safeMasterKeyId(master: Uint8Array): string {
+  if (master.length !== KEY_BYTES) throw new SafeKeyringError();
+  return `msk_${derive(Buffer.from(master), 'verity-safe-master-id/v1', 8).toString('hex')}`;
+}
+
 /** Exported for tests and restore: a keyring over a given 32-byte master key. */
 export function createSafeKeyring(master: Uint8Array): SafeKeyring {
   if (master.length !== KEY_BYTES) throw new SafeKeyringError();
   const masterKey = Buffer.from(master);
-  const masterKeyId = `msk_${derive(masterKey, 'verity-safe-master-id/v1', 8).toString('hex')}`;
+  const masterKeyId = safeMasterKeyId(masterKey);
   const importSecret = derive(
     masterKey,
     `verity-safe-import-key/v1\ngeneration=${String(IMPORT_KEY_GENERATION)}`,
