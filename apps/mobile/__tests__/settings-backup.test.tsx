@@ -51,6 +51,7 @@ import BackupNewKeyScreen from '../app/settings/backup-new-key';
 import BackupOptionsScreen from '../app/settings/backup-options';
 import BackupTestScreen from '../app/settings/backup-test';
 import {
+  backupAlertText,
   backupRowSummary,
   backupStatusRows,
   formatBackupTime,
@@ -348,6 +349,8 @@ describe('backup status', () => {
     expect(await screen.findByText('Stored secrets not backed up')).toBeOnTheScreen();
     expect(screen.getByText('Not included')).toBeOnTheScreen();
     expect(screen.queryByText(/^Recovery key replaced/)).toBeNull();
+    // A refusal is fixed on the server, not by restarting the gateway; say so.
+    expect(backupAlertText('secrets-key-escrow-refused').message).toMatch(/administrator/);
     expect(backupStatusRows(configured()).map((row) => row.title)).not.toContain('Stored secrets');
   });
 

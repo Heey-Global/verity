@@ -192,7 +192,9 @@ the Server presents a higher key generation, which is what a key replacement
 does. It records the first escrow and every change of recipient in a log on its
 volume, keeping the first entry and the latest 31 changes, and the backup status shows a replacement to administrators for 30
 days. Installations that set up backup before this change pin the recipient at
-the first escrow after the update.
+the first escrow after the update. A refused escrow raises its own backup alert.
+Resetting the pin is a deliberate action on the host: removing the pin file
+from the Safe's state volume, after which the next escrow is trusted again.
 
 On restore, the host decrypts the escrow with the recovery key and writes the
 master key to the Safe's state volume before the Safe starts. Without an

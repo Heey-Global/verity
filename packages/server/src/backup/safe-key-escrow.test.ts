@@ -105,11 +105,46 @@ describe('Safe key escrow for backups', () => {
 
     const refused = await recipient();
     await sync.sync(refused, 2);
-    expect(await sync.status(refused, 2)).toMatchObject({ current: false });
+    expect(await sync.status(refused, 2)).toMatchObject({ current: false, refused: true });
     expect(log.at(-1)).toContain('refused');
     expect(records.events_).toHaveLength(2);
     // The refused request named another recipient, so the stored escrow goes with it.
     expect(await records.current()).toBeUndefined();
+  });
+
+  // The Safe pins the new recipient before its answer reaches the Server. If that
+  // answer is lost, the retry reads `unchanged`; the notice must survive anyway.
+  it('records a replacement whose first answer was lost', async () => {
+    const socketPath = await startSafe(true);
+    const records = memoryRecords();
+    const sync = createSafeKeyEscrowSync({ socketPath, records, log: () => undefined });
+    await sync.sync(await recipient(), 1);
+    const record = records.record.bind(records);
+    records.record = () => Promise.reject(new Error('database unavailable'));
+    const second = await recipient();
+    await sync.sync(second, 2);
+    expect(await sync.status(second, 2)).toMatchObject({ current: false, refused: false });
+    records.record = record;
+    await sync.sync(second, 2);
+    expect(records.events_.map((event) => event.reason)).toEqual(['replacement', 'initial']);
+    expect((await sync.status(second, 2))?.replacedAt).toEqual(expect.any(Number));
+  });
+
+  it('reports a Safe that stores secrets but cannot escrow them', async () => {
+    const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+    server = await startSecretHttpServer({
+      socketPath,
+      keyring: createSafeKeyring(new Uint8Array(32).fill(3)),
+      resolveSecret: () => Promise.reject(new Error('unused')),
+    });
+    const sync = createSafeKeyEscrowSync({
+      socketPath,
+      records: memoryRecords(),
+      log: () => undefined,
+    });
+    const only = await recipient();
+    await sync.sync(only, 1);
+    expect(await sync.status(only, 1)).toMatchObject({ current: false, refused: false });
   });
 
   it('reports nothing for a Safe without built-in storage', async () => {
@@ -159,6 +194,7 @@ describe('Safe key escrow for backups', () => {
       escrowedAt: null,
       current: false,
       replacedAt: null,
+      refused: false,
     });
   });
 });

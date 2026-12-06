@@ -69,6 +69,7 @@ it('commits only after identity confirmation, skips abandoned repositories and s
         escrowedAt: null,
         current: false,
         replacedAt: null,
+        refused: false,
       })),
     };
     const options: BackupServiceOptions = {
@@ -142,9 +143,25 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     };
     expect(safeKeyEscrow.sync).toHaveBeenCalledWith(confirmed.host.recipient, 2);
     const status = await service!.status();
-    expect(status.secretsKey).toEqual({ escrowedAt: null, current: false, replacedAt: null });
+    expect(status.secretsKey).toMatchObject({ current: false });
     expect(status.alerts).toContain('secrets-key-not-escrowed');
-    safeKeyEscrow.status.mockResolvedValue({ escrowedAt: 1, current: true, replacedAt: null });
+    safeKeyEscrow.status.mockResolvedValueOnce({
+      escrowedAt: null,
+      current: false,
+      replacedAt: null,
+      refused: true,
+    });
+    // A refusal needs a host-side decision, so it must not read like a gateway outage.
+    expect((await service!.status()).alerts).toEqual(
+      expect.arrayContaining(['secrets-key-escrow-refused']),
+    );
+    expect((await service!.status()).alerts).not.toContain('secrets-key-escrow-refused');
+    safeKeyEscrow.status.mockResolvedValue({
+      escrowedAt: 1,
+      current: true,
+      replacedAt: null,
+      refused: false,
+    });
     await service!.setPolicy({ intervalMs: 3600000 });
     await service!.setPaused(true);
     await expect(service!.setPolicy({ intervalMs: 1 })).rejects.toThrow();

@@ -35,6 +35,7 @@ export const backupStatusSchema = z.discriminatedUnion('available', [
         escrowedAt: z.number().nullable(),
         current: z.boolean(),
         replacedAt: z.number().nullable(),
+        refused: z.boolean().optional(),
       })
       .optional()
       .catch(undefined),

@@ -594,7 +594,9 @@ export class BackupService {
           lastProbe: current.lastProbe,
           probe: this.probes?.status() ?? null,
           alerts: [
-            ...(secretsKey?.current === false ? ['secrets-key-not-escrowed'] : []),
+            ...(secretsKey?.current === false
+              ? [secretsKey.refused ? 'secrets-key-escrow-refused' : 'secrets-key-not-escrowed']
+              : []),
             ...backupScheduleAlerts(current.schedule, Date.now(), current.confirmedAt),
             ...probeVerificationAlerts(current.confirmedAt, current.lastProbe, Date.now()),
             ...this.alerts

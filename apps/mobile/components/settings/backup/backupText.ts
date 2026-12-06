@@ -92,6 +92,12 @@ export function backupAlertText(code: string): { title: string; message: string 
         message:
           'The key for secrets stored in Verity is not in the latest backup. Check that the agent gateway is running.',
       };
+    case 'secrets-key-escrow-refused':
+      return {
+        title: 'Stored secrets not backed up',
+        message:
+          'The agent gateway keeps the key for an earlier recovery key and refuses the current one. Only an administrator on the server can reset this.',
+      };
     case 'maintenance-failed':
       return {
         title: 'Old backups not cleaned up',

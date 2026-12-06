@@ -40,6 +40,9 @@ export interface SafeKeyEscrowStatus {
   current: boolean;
   /** When the Safe last moved the escrow to a new recovery key, within the notice window. */
   replacedAt: number | null;
+  /** The Safe refused the current recovery key: it pinned another one under a key
+   *  generation at least as high. Only a deliberate reset on the host clears this. */
+  refused: boolean;
 }
 
 export interface SafeKeyEscrowSync {
@@ -62,6 +65,7 @@ export function createSafeKeyEscrowSync(options: {
   /** The Safe's master key as of the last successful escrow. */
   let masterKeyId: string | undefined;
   let failed = false;
+  let refused = false;
   let running: Promise<void> | undefined;
 
   const attempt = async (recipient: string, keyGeneration: number): Promise<void> => {
@@ -69,13 +73,18 @@ export function createSafeKeyEscrowSync(options: {
       await assertSecretSafeOperation(options.socketPath, 'escrow');
       offered = true;
     } catch (error) {
-      if (error instanceof SecretSafeOutdatedError) {
-        // No master key, or a gateway from an earlier release: nothing to escrow yet.
-        offered = false;
-        failed = false;
-        return;
-      }
-      throw error;
+      if (!(error instanceof SecretSafeOutdatedError)) throw error;
+      // A Safe that stores secrets but cannot escrow them leaves them out of backups.
+      const builtin = await assertSecretSafeOperation(options.socketPath, 'builtin').then(
+        () => true,
+        () => false,
+      );
+      if (builtin) throw error;
+      // No master key, or a gateway from an earlier release: nothing to escrow yet.
+      offered = false;
+      failed = false;
+      refused = false;
+      return;
     }
     const result = await escrowSafeKey({
       socketPath: options.socketPath,
@@ -83,12 +92,22 @@ export function createSafeKeyEscrowSync(options: {
       keyGeneration,
     });
     masterKeyId = result.masterKeyId;
-    const changed = await options.records.record(result);
-    if (changed && result.reason === 'replacement')
+    // The Safe says `replacement` only once: if that answer was lost, a retry reads
+    // `unchanged`. The Server's own history decides, so the notice is not lost with it.
+    const [previous] = await options.records.events(1);
+    const reason =
+      previous === undefined
+        ? 'initial'
+        : previous.recipientFingerprint !== result.recipientFingerprint
+          ? 'replacement'
+          : result.reason;
+    const changed = await options.records.record({ ...result, reason });
+    if (changed && reason === 'replacement')
       options.log(
         `verity: the Secret Safe escrowed its master key for a replaced recovery key (key generation ${String(keyGeneration)})`,
       );
     failed = false;
+    refused = false;
   };
 
   return {
@@ -97,6 +116,7 @@ export function createSafeKeyEscrowSync(options: {
       while (running) await running.catch(() => undefined);
       const work = attempt(recipient, keyGeneration).catch(async (error: unknown) => {
         failed = true;
+        refused = error instanceof SafeKeyEscrowRefusedError;
         // An escrow for an earlier recovery key, possibly an exposed one, must not reach
         // the next snapshot just because the Safe could not be asked for a new one.
         await options.records.discardUnless(recipientFingerprint(recipient)).catch(() => undefined);
@@ -132,6 +152,7 @@ export function createSafeKeyEscrowSync(options: {
           (masterKeyId === undefined || stored.masterKeyId === masterKeyId),
         replacedAt:
           replacedAt !== null && now - replacedAt <= REPLACEMENT_NOTICE_MS ? replacedAt : null,
+        refused: failed && refused,
       };
     },
   };

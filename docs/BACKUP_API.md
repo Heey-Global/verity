@@ -74,7 +74,13 @@ escrow is refreshed after setup, after a key replacement, at start and before
 every capture. `current` is false while the escrow does not match the current key
 generation and recovery key or the last attempt failed; the alert
 `secrets-key-not-escrowed` then appears, and an escrow for an earlier recovery
-key is removed so later snapshots do not carry it. `replacedAt` is the time the Safe moved its escrow to a replaced recovery
+key is removed so later snapshots do not carry it. When the Safe refuses the
+current recovery key because it pinned another one under a key generation at
+least as high, `refused` is true and the alert is `secrets-key-escrow-refused`
+instead. This happens, for example, when backup is set up again on a new
+destination whose key generation starts over; removing `safe-escrow.json` from
+the gateway's state volume on the host resets the pin, and the next escrow
+trusts the current recovery key. `replacedAt` is the time the Safe moved its escrow to a replaced recovery
 key, reported for 30 days. The Safe accepts a new recovery key only with a higher
 key generation, so this time also shows a replacement the administrator did not
 make. `secretsKey` is absent when the Safe has no built-in storage.
