@@ -54,7 +54,10 @@ describe('public Verity installer', () => {
       const journalPath = join(authority, 'update-journal.json');
       await writeFile(journalPath, record(journal));
       const backendPath = join(gateway, 'backend.json');
-      await writeFile(backendPath, JSON.stringify({ host: generation }));
+      await writeFile(
+        backendPath,
+        JSON.stringify({ host: generation, publicPort: 8082, internalPort: 8083 }),
+      );
       await writeFile(
         join(root, 'docker'),
         `#!/bin/bash
@@ -119,6 +122,10 @@ esac
         record({ ...laterAttempt, phase: 'preflight' }),
       );
       await expect(select()).rejects.toThrow('no completed update');
+      await writeFile(backendPath, JSON.stringify({ host: generation, publicPort: 8082 }));
+      await expect(select()).rejects.toThrow(
+        'Gateway does not identify a valid promoted Server backend',
+      );
       await rm(backendPath);
       await expect(select()).rejects.toThrow('authority is missing');
 

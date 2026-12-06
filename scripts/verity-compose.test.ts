@@ -1138,9 +1138,6 @@ describe('deploy/bin/verity-compose', () => {
   it.each([false, true])(
     'repairs the promoted Server with bootstrap residue=%s',
     async (residue) => {
-      // After a self-update the live Server is `verity-managed-server-g<n>`; the
-      // unsuffixed bootstrap name is gone. Reading that host as a fresh migration
-      // would fence the legacy Server beside a running managed one.
       tempRoot = mkdtempSync(join(tmpdir(), 'verity-compose-test-'));
       const bin = join(tempRoot, 'bin');
       const calls = join(tempRoot, 'calls.txt');
@@ -1157,35 +1154,29 @@ describe('deploy/bin/verity-compose', () => {
           ...value,
           checksum: `sha256:${createHash('sha256').update(JSON.stringify(value)).digest('hex')}`,
         });
-      if (residue) {
-        mkdirSync(authority);
-        mkdirSync(gateway);
-        writeFileSync(join(authority, '.update-journal.lock'), '');
-        writeFileSync(
-          join(authority, 'server-deployment.json'),
-          record({ deploymentId: 'managed-test-1', image }),
-        );
-        writeFileSync(
-          join(authority, 'update-journal.json'),
-          record({
-            schemaVersion: 2,
-            deploymentId: 'managed-test-1',
-            phase: 'completed',
-            generation: 7,
-            targetDigest: image,
-            candidate: { containerId: activeId, containerName: 'verity-managed-server-g7' },
-          }),
-        );
-        writeFileSync(
-          join(gateway, 'backend.json'),
-          JSON.stringify({ host: 'verity-managed-server-g7' }),
-        );
-      }
+      mkdirSync(authority);
+      mkdirSync(gateway);
+      writeFileSync(join(authority, '.update-journal.lock'), '');
+      writeFileSync(
+        join(authority, 'server-deployment.json'),
+        record({ deploymentId: 'managed-test-1', image }),
+      );
+      writeFileSync(
+        join(authority, 'update-journal.json'),
+        record({
+          schemaVersion: 2,
+          deploymentId: 'managed-test-1',
+          phase: 'completed',
+          generation: 7,
+          targetDigest: image,
+          candidate: { containerId: activeId, containerName: 'verity-managed-server-g7' },
+        }),
+      );
+      const backend = '{"host":"verity-managed-server-g7","publicPort":8082,"internalPort":8083}';
+      writeFileSync(join(gateway, 'backend.json'), backend);
       writeFileSync(
         join(bin, 'docker'),
-        // The extra names share the prefix but are not shapes this deployment owns:
-        // an operator's backup, and a generation past the bound managed-gateway.ts:84
-        // routes to. Counting either would read as a conflict and refuse the run.
+        // Ignore an unrelated prefix match and a generation outside Gateway bounds.
         `#!/bin/sh
 printf '%s\\n' "$*" >> '${calls}'
 ${existingDatabaseMock}
@@ -1207,7 +1198,6 @@ esac
         `#!/bin/sh\ncase "$2:$3" in\n  %a:'${token}') printf 600 ;;\n  %a:*) printf 755 ;;\n  %u:*) printf 0 ;;\n  *) exec /usr/bin/stat "$@" ;;\nesac\n`,
         { mode: 0o755 },
       );
-
       const repair = () =>
         execFileAsync('deploy/bin/verity-compose', ['managed-up'], {
           cwd: process.cwd(),
@@ -1226,15 +1216,11 @@ esac
       await repair();
       if (residue) await repair();
       const invocations = readFileSync(calls, 'utf8');
-      // The identity is read off the generation container, and the run stays on the
-      // reconciliation path: no legacy fencing, no orphan removal.
       expect(invocations).toContain('verity-managed-server-g7');
       expect(invocations).not.toContain('stop verity\n');
       expect(invocations).not.toContain('--remove-orphans');
       if (residue) {
-        expect(invocations.match(new RegExp(`update --restart=no ${staleId}`, 'g'))).toHaveLength(
-          2,
-        );
+        expect(invocations.split(`update --restart=no ${staleId}`)).toHaveLength(3);
         expect(invocations.match(/run --rm managed-bootstrap/gu)).toHaveLength(2);
         expect(invocations).not.toContain('start verity-managed-server');
         expect(invocations).not.toMatch(/^rm\b/mu);

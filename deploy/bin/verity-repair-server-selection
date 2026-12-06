@@ -55,8 +55,12 @@ repair_select_server() {
     repair_authority_error 'the sealed deployment failed its integrity check'
     return 1
   fi
-  selected="$(jq -er '.host | strings | select(test("^verity-managed-server-g[1-9][0-9]{0,9}$"))' "$gateway/backend.json")" ||
-    { repair_authority_error 'Gateway does not identify a promoted Server'; return 1; }
+  selected="$(jq -er '
+    def port: if type == "number" then . >= 1 and . <= 65535 and floor == . else false end;
+    select((.publicPort | port) and (.internalPort | port))
+    | .host | strings | select(test("^verity-managed-server-g[1-9][0-9]{0,9}$"))
+  ' "$gateway/backend.json")" ||
+    { repair_authority_error 'Gateway does not identify a valid promoted Server backend'; return 1; }
   generation="${selected#verity-managed-server-g}"
   [ "$generation" -le 2147483647 ] ||
     { repair_authority_error 'the Gateway Server generation is out of range'; return 1; }
