@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { COSIGN_SHA256, COSIGN_VERSION } from '../packages/server/src/self-update/cosign-binary.js';
+import { generationOperationId } from '../packages/server/src/self-update/docker-update-preparation.js';
 
 const execFileAsync = promisify(execFile);
 const installerPath = 'docs/website/site/install.sh';
@@ -87,7 +88,11 @@ esac
       await writeFile(journalPath, record(journal));
       await writeFile(journalPath, record(journal));
       await expect(
-        select({ ACTIVE: staleId, STALE: 'd'.repeat(64), REBUILT_LABELS: '22|update-22' }),
+        select({
+          ACTIVE: staleId,
+          STALE: 'd'.repeat(64),
+          REBUILT_LABELS: `22|${generationOperationId(22)}`,
+        }),
       ).resolves.toMatchObject({ stdout: `${generation}\n` });
       await expect(
         select({ ACTIVE: staleId, STALE: 'd'.repeat(64), REBUILT_LABELS: '22|other' }),
