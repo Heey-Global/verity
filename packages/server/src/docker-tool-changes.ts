@@ -100,6 +100,7 @@ async function reachesSafe(
   inspected: Json,
   json: (path: string) => Promise<Json>,
   list: (path: string) => Promise<unknown[]>,
+  writableRoots: readonly string[],
 ): Promise<string | undefined> {
   const host = object(inspected.HostConfig);
   if (host.Privileged === true) return 'it runs privileged';
@@ -190,6 +191,15 @@ async function reachesSafe(
     const hostPaths = mount.Type === 'bind' ? sources : sources.slice(1);
     if (hostPaths.some((source) => guarded.some((path) => overlaps(source, path))))
       return "it mounts the host's root, Docker's storage or a runtime directory";
+    // Writing elsewhere on the host (a cron entry, a unit, a setuid binary) makes a command
+    // host root, so only the roots Verity keeps project worktrees in may be written.
+    if (
+      mount.RW !== false &&
+      hostPaths.some(
+        (source) => !writableRoots.some((root) => source === root || source.startsWith(`${root}/`)),
+      )
+    )
+      return 'it can write a host path outside the project worktrees';
   }
   return undefined;
 }
@@ -367,9 +377,14 @@ export type DockerChanges = (request: DockerChangeRequest, read: DockerRead) => 
 
 export function createDockerChanges(deps: {
   transport: DockerChangeTransport | undefined;
+  /** Host directories whose subpaths containers may write: the project worktree root. */
+  writableBindRoots?: readonly (string | undefined)[];
   /** Pause between reads of an exec that has ended but is not yet reported finished. */
   settleMs?: number;
 }): DockerChanges {
+  const writableRoots = (deps.writableBindRoots ?? []).flatMap((root) =>
+    root === undefined || root === '' ? [] : [normal(root)],
+  );
   return async (request, read) => {
     const json = async (path: string): Promise<Json> =>
       object(JSON.parse((await read(path)).bytes.toString('utf8')));
@@ -407,10 +422,15 @@ export function createDockerChanges(deps: {
     }
 
     // A failed check refuses: these reads decide whether the command may run at all.
-    const reason = await reachesSafe(inspected, about(json), async (path) => {
-      const value: unknown = JSON.parse((await about(read)(path)).bytes.toString('utf8'));
-      return Array.isArray(value) ? (value as unknown[]) : [];
-    }).catch((error: unknown) => {
+    const reason = await reachesSafe(
+      inspected,
+      about(json),
+      async (path) => {
+        const value: unknown = JSON.parse((await about(read)(path)).bytes.toString('utf8'));
+        return Array.isArray(value) ? (value as unknown[]) : [];
+      },
+      writableRoots,
+    ).catch((error: unknown) => {
       if (error instanceof ControlPlaneSessionToolError) throw error;
       throw new ControlPlaneSessionToolError(
         `exec is refused: Verity could not check what ${name} can reach.`,
@@ -464,7 +484,12 @@ export function createDockerChanges(deps: {
     }
     const running = state.Running === true;
     const collected = tail.result();
-    const output = redact(collected.text);
+    // Cut off mid-line by the deadline, the last line may hold the start of a credential
+    // too short for any pattern to recognise.
+    const whole = ended
+      ? collected.text
+      : collected.text.slice(0, collected.text.lastIndexOf('\n') + 1);
+    const output = redact(whole);
     const kept = newestWholeLines(output);
     return {
       container: name,
@@ -475,7 +500,8 @@ export function createDockerChanges(deps: {
       // The daemon has no way to stop an exec; a timed-out command may still be running.
       timedOut: !ended,
       ...(ended ? {} : { timeoutSeconds }),
-      truncated: collected.dropped || kept.length < output.length,
+      truncated:
+        collected.dropped || whole.length < collected.text.length || kept.length < output.length,
       output: kept,
     };
   };

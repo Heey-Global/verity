@@ -65,7 +65,11 @@ const running = { State: { Running: true }, Mounts: [] };
 function tool(read: DockerRead, write: DockerChangeTransport | undefined) {
   return createDockerTool({
     read,
-    changes: createDockerChanges({ transport: write, settleMs: 1 }),
+    changes: createDockerChanges({
+      transport: write,
+      writableBindRoots: ['/srv/verity/worktrees'],
+      settleMs: 1,
+    }),
   });
 }
 
@@ -175,6 +179,18 @@ describe('verity_docker changing operations', () => {
     ['the host user namespace', { HostConfig: { UsernsMode: 'host' } }],
     ['host devices', { HostConfig: { Devices: [{ PathOnHost: '/dev/sda' }] } }],
     ['device rules', { HostConfig: { DeviceCgroupRules: ['b *:* rwm'] } }],
+    [
+      'a writable bind of /etc',
+      { Mounts: [{ Type: 'bind', Source: '/etc', Destination: '/e', RW: true }] },
+    ],
+    [
+      'a writable bind beside the worktrees',
+      {
+        Mounts: [
+          { Type: 'bind', Source: '/srv/verity/worktrees-old', Destination: '/w', RW: true },
+        ],
+      },
+    ],
     ['writable kernel settings', { HostConfig: { SecurityOpt: ['systempaths=unconfined'] } }],
     ['the host cgroup namespace', { HostConfig: { CgroupnsMode: 'host' } }],
     [
@@ -331,6 +347,24 @@ describe('verity_docker changing operations', () => {
     await expect(
       tool(read, transport())({ operation: 'exec', container: 'runner', command: ['true'] }),
     ).resolves.toMatchObject({ exitCode: 0, running: false, timedOut: false });
+  });
+
+  it('drops a line the deadline cut off before redacting', async () => {
+    const write = transport({
+      execStart: vi.fn(async (_id: string, _signal: AbortSignal, onChunk: (c: Buffer) => void) => {
+        onChunk(frame('ready\ntoken ghp_abc'));
+        return { ended: false };
+      }),
+    });
+    const result = await tool(
+      reader(running, { Running: true }),
+      write,
+    )({
+      operation: 'exec',
+      container: 'runner',
+      command: ['sh'],
+    });
+    expect(result).toMatchObject({ output: 'ready\n', truncated: true, timedOut: true });
   });
 
   it('says a timed-out command may still be running', async () => {

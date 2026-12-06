@@ -681,24 +681,30 @@ receives only the result:
   socket; a Server that reaches Docker through a proxy does not offer them.
   `exec` is always refused, even when approved, in any container from which a
   command could reach stored secrets. The rule protects places, not container
-  names: a container may not mount the Safe's state or control volume (found by
-  where the Safe's containers mount them, whatever they are called; the Safe
-  gateway holds the master key, and the Server's control socket can ask the
-  Safe to release values), a path ending in `.sock`, or a host path that
-  contains or lies within Docker's storage (as the daemon reports it) or a
-  runtime socket directory, `/proc` or `/sys`, directly or through a local volume whose device is
-  a host path; nor may it run privileged, with host devices, device rules or
-  capabilities beyond Docker's defaults or a writable `/proc/sys`, or share the host's or another
-  container's process, IPC, user, cgroup or network namespace, or have a
-  container holding the Safe join one of its own. When Verity cannot
-  complete these checks, it refuses. Project containers, which mount their
-  worktree and named volumes, keep `exec`. Status, logs, stats, `inspect` and
-  restarts of refused containers stay possible. Stopping the Server or the Safe
-  gateway is refused, because nothing could start Verity again from the tool;
-  restarting them is allowed. `exec` in other containers can still print
-  credentials from their environment (for example `env`) that redaction does
-  not recognise. There the card, which shows the exact argument list, is the
-  only guard.
+  names. A container is refused when it:
+  - mounts the Safe's state or control volume, found by where the Safe's
+    containers mount them, whatever they are called. The Safe gateway holds
+    the master key; the Server's control socket can ask the Safe to release
+    values;
+  - mounts a path ending in `.sock`;
+  - mounts a host path that contains or lies within Docker's storage (as the
+    daemon reports it), a runtime socket directory, `/proc` or `/sys`,
+    directly or through a local volume whose device is a host path;
+  - can write a host path outside the root Verity keeps project worktrees in,
+    since a cron entry or setuid binary there would make a command host root;
+  - runs privileged, or with host devices, device rules, capabilities beyond
+    Docker's defaults or a writable `/proc/sys`;
+  - shares the host's or another container's process, IPC, user, cgroup or
+    network namespace, or a container holding the Safe shares one of its own.
+
+  When Verity cannot complete these checks, it refuses. Project containers,
+  which mount their worktree and named volumes, keep `exec`. Status, logs,
+  stats, `inspect` and restarts of refused containers stay possible. Stopping
+  the Server or the Safe gateway is refused, because nothing could start
+  Verity again from the tool; restarting them is allowed. `exec` in other
+  containers can still print credentials from their environment (for example
+  `env`) that redaction does not recognise. There the card, which shows the
+  exact argument list, is the only guard.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.
