@@ -163,8 +163,16 @@ run_broker_acceptance
 
 echo '--- managed installation: promote a new digest on the installed deployment'
 target_ref="$repo:managed-install-repair-target"
-target_version=0.0.1-managed-repair-ci
+target_version=99.0.1
 template="$(isolated_docker create "$digest")"
+# The Server prefers its baked version stamp over the compatibility env var.
+# Copy into an unstarted container so the image keeps its shipped entry point.
+inside_host sh -ec '
+  stamp=/opt/verity-managed-install-smoke/.verity-server-version
+  printf "%s\n" "$2" >"$stamp"
+  chmod 0444 "$stamp"
+  docker cp "$stamp" "$1:/app/.verity-server-version"
+' sh "$template" "$target_version"
 isolated_docker commit --change "ENV VERITY_SERVER_VERSION=$target_version" "$template" "$target_ref" >/dev/null
 isolated_docker rm "$template" >/dev/null
 isolated_docker push --quiet "$target_ref" >/dev/null
