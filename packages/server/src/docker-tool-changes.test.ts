@@ -235,6 +235,41 @@ describe('verity_docker changing operations', () => {
     expect(write.post).not.toHaveBeenCalled();
   });
 
+  // The project label alone must not open Verity's data: only the subpath Verity hands out.
+  it('refuses exec in a labelled sandbox that mounts a whole Verity volume', async () => {
+    const write = transport();
+    await expect(
+      createDockerTool({
+        read: reader(
+          {
+            State: { Running: true },
+            Config: { Labels: { 'verity.project-id': 'p1' } },
+            Mounts: [{ Type: 'volume', Name: 'verity_pgdata', Destination: '/data' }],
+          },
+          {},
+          {
+            '/containers/json': [
+              {
+                Id: 'c'.repeat(64),
+                Names: ['/verity'],
+                Labels: { 'com.docker.compose.project': 'verity' },
+              },
+              {
+                Id: 'd'.repeat(64),
+                Labels: { 'com.docker.compose.project': 'verity' },
+                Mounts: [
+                  { Type: 'volume', Name: 'verity_pgdata', Destination: '/var/lib/postgresql' },
+                ],
+              },
+            ],
+          },
+        ),
+        changes: createDockerChanges({ transport: write, selfContainer: 'verity' }),
+      })({ operation: 'exec', container: 'sandbox', command: ['ls'] }),
+    ).rejects.toThrow('exec is refused');
+    expect(write.post).not.toHaveBeenCalled();
+  });
+
   it("keeps exec in a project sandbox on a subpath of Verity's data volume", async () => {
     await expect(
       createDockerTool({
@@ -242,6 +277,15 @@ describe('verity_docker changing operations', () => {
           {
             State: { Running: true },
             Config: { Labels: { 'verity.project-id': 'p1' } },
+            HostConfig: {
+              Mounts: [
+                {
+                  Type: 'volume',
+                  Source: 'verity-data',
+                  VolumeOptions: { Subpath: 'projects/p1' },
+                },
+              ],
+            },
             Mounts: [{ Type: 'volume', Name: 'verity-data', Destination: '/work' }],
           },
           { Running: false, ExitCode: 0 },

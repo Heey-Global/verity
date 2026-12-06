@@ -282,6 +282,22 @@ async function reachesSafe(
     ...protectedPaths,
     ...daemonHostPaths,
   ];
+  // A project sandbox may use Verity's data only as Verity gives it: a subpath of a volume,
+  // or a bind inside the worktree root. Anything more is no exception, label or not.
+  const isProject = typeof labels['verity.project-id'] === 'string';
+  const requested = object(inspected.HostConfig).Mounts;
+  const subpathVolumes = new Set(
+    (Array.isArray(requested) ? (requested as unknown[]) : []).flatMap((entry) => {
+      const mount = object(entry);
+      const subpath = text(object(mount.VolumeOptions).Subpath);
+      const source = text(mount.Source);
+      return mount.Type === 'volume' && source !== null && subpath !== null && subpath !== ''
+        ? [source]
+        : [];
+    }),
+  );
+  const inWorktrees = (path: string): boolean =>
+    writableRoots.some((root) => path === root || path.startsWith(`${root}/`));
   for (const entry of Array.isArray(inspected.Mounts) ? inspected.Mounts : []) {
     const mount = object(entry);
     const name = text(mount.Name) ?? '';
@@ -308,7 +324,7 @@ async function reachesSafe(
       SAFE_VOLUME.test(name) ||
       safeVolumes.has(name) ||
       // Project sandboxes receive their worktree as a subpath of Verity's data volume.
-      (verityVolumes.has(name) && typeof labels['verity.project-id'] !== 'string') ||
+      (verityVolumes.has(name) && !(isProject && subpathVolumes.has(name))) ||
       sources.some((source) => safeVolumes.has(source)) ||
       sources.some((source) => SAFE_VOLUME.test(source))
     )
@@ -323,8 +339,10 @@ async function reachesSafe(
     // Host paths Verity's services keep their data in; project sandboxes get their worktree
     // from such a path and are exempt, as for Verity's volumes.
     if (
-      typeof labels['verity.project-id'] !== 'string' &&
-      hostPaths.some((source) => verityBinds.some((path) => overlaps(source, path)))
+      hostPaths.some(
+        (source) =>
+          verityBinds.some((path) => overlaps(source, path)) && !(isProject && inWorktrees(source)),
+      )
     )
       return "it mounts a host path one of Verity's services uses";
     // Writing elsewhere on the host (a cron entry, a unit, a setuid binary) makes a command

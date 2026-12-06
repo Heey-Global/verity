@@ -689,8 +689,9 @@ receives only the result:
     hold passwords in their environment that redaction cannot recognise. When
     the Server cannot find its own container, every Compose service counts;
   - mounts a volume or host path one of Verity's services uses, such as the
-    database's data; project sandboxes, which receive their worktree from
-    Verity's data volume, are exempt from this point only;
+    database's data. A project sandbox may use such a volume only as the
+    subpath Verity mounts for it, and such a host path only inside the
+    worktree root;
   - mounts the Safe's state or control volume, found by where the Safe's
     containers mount them, whatever they are called. The Safe gateway holds
     the master key; the Server's control socket can ask the Safe to release
