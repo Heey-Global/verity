@@ -24,7 +24,7 @@ import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
  * volume: from there a process can read the master key, or ask the Safe to release values.
  */
 
-export type DockerChangeRequest = Extract<
+type DockerChangeRequest = Extract<
   DockerToolRequest,
   { operation: 'restart_container' | 'stop_container' | 'start_container' | 'exec' }
 >;
