@@ -3428,7 +3428,9 @@ export class ProvisionerImpl implements Provisioner {
         current.labels?.[PROJECT_ID_LABEL] === projectId &&
         intent &&
         (containerGenerationOf(current) ?? null) === intent.sourceGeneration &&
-        (project.imageOverrideRef ?? (await this.defaultImageRef())) === intent.targetImageRef
+        (project.imageOverrideRef ??
+          (await this.defaultImageRef().catch(() => intent.targetImageRef))) ===
+          intent.targetImageRef
       )
         return true;
       this.forgetSandboxRepairIntent(projectId);
@@ -7068,8 +7070,6 @@ export class ProvisionerImpl implements Provisioner {
     forceRebuild = false,
     initiator: AuditInitiator = UNKNOWN_INITIATOR,
   ): Promise<ProjectImage> {
-    // Resolve the configured image before using either the build or Docker cache.
-    // image_ref records the previous attempt and is not configuration.
     const configuredOverride = await this.opts.db
       .selectFrom('projects')
       .select('image_override_ref')
