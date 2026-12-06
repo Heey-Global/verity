@@ -318,7 +318,10 @@ async function reachesSafe(
       // Whatever the mount options say (bind, rbind), an absolute device is a host path.
       // A block device holds a whole host filesystem, Docker's storage possibly included.
       if (device?.startsWith('/dev/') === true) return 'it mounts a host device';
-      if (device?.startsWith('/') === true) sources.push(normal(device));
+      // Only a plain bind (type none) makes the device a host path; `//server/share` is CIFS.
+      const plainBind = (text(options.type) ?? 'none') === 'none';
+      if (plainBind && device?.startsWith('/') === true && !device.startsWith('//'))
+        sources.push(normal(device));
       // Other options (overlay layers, network shares) point somewhere this check cannot see.
       else if (Object.keys(options).length > 0)
         return 'it mounts a volume backed by storage Verity cannot check';
