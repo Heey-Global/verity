@@ -180,7 +180,8 @@ after backup setup, after a key replacement, at start and before every capture,
 and stores the result in the database, which places it in every snapshot. It
 keeps one current escrow and a history of changes without ciphertext, so an
 envelope for a replaced, possibly exposed recovery key does not reach later
-snapshots.
+snapshots. When a new escrow fails, the Server removes an escrow for an
+earlier recipient rather than keep it.
 
 The recipient comes from the Server. The Server creates the recovery key, so
 the host holds no copy that the Server could not also change, and no read-only
@@ -189,7 +190,7 @@ recipient it is asked for and pins it, together with the backup key generation,
 on its own state volume. Afterwards it encrypts for another recipient only when
 the Server presents a higher key generation, which is what a key replacement
 does. It records the first escrow and every change of recipient in a log on its
-volume, and the backup status shows a replacement to administrators for 30
+volume, keeping the first entry and the latest 31 changes, and the backup status shows a replacement to administrators for 30
 days. Installations that set up backup before this change pin the recipient at
 the first escrow after the update.
 

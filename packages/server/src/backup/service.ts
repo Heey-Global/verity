@@ -580,7 +580,7 @@ export class BackupService {
   }> {
     const current = await this.state.load();
     const secretsKey = current
-      ? await this.options.safeKeyEscrow?.status(current.keyGeneration)
+      ? await this.options.safeKeyEscrow?.status(current.host.recipient, current.keyGeneration)
       : undefined;
     return current
       ? {

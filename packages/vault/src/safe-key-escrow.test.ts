@@ -118,6 +118,23 @@ describe('Safe master key escrow', () => {
     ]);
   });
 
+  // The first entry names the recipient trusted on first use; a Server claiming many
+  // replacements must not be able to push it out of the Safe's own log.
+  it('keeps the first entry when the log reaches its bound', async () => {
+    const first = await pair();
+    await escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 1 });
+    for (let keyGeneration = 2; keyGeneration <= 40; keyGeneration++) {
+      const next = await pair();
+      await escrowSafeMasterKey({ pinPath, keyring, recipient: next.recipient, keyGeneration });
+    }
+    const pin = JSON.parse(await readFile(pinPath, 'utf8')) as {
+      history: { reason: string; keyGeneration: number }[];
+    };
+    expect(pin.history).toHaveLength(32);
+    expect(pin.history[0]).toMatchObject({ reason: 'initial', keyGeneration: 1 });
+    expect(pin.history.at(-1)).toMatchObject({ reason: 'replacement', keyGeneration: 40 });
+  });
+
   it('pins only one of two concurrent first requests', async () => {
     const [a, b] = await Promise.all([pair(), pair()]);
     const results = await Promise.allSettled([

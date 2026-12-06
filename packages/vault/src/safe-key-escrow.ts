@@ -132,7 +132,7 @@ async function escrowLocked(options: {
       format: 1,
       recipient,
       keyGeneration,
-      history: [...(pin?.history ?? []), entry].slice(-HISTORY_LIMIT),
+      history: boundedHistory([...(pin?.history ?? []), entry]),
     });
     console.warn(
       `verity-agent-gateway: escrowed the Safe master key for backup key generation ${String(keyGeneration)} (${reason}, recipient ${fingerprint.slice(0, 16)})`,
@@ -145,6 +145,12 @@ async function escrowLocked(options: {
     recipientFingerprint: fingerprint,
     envelope,
   };
+}
+
+/** The first entry stays: it names the recipient trusted on first use. */
+function boundedHistory<T>(entries: T[]): T[] {
+  if (entries.length <= HISTORY_LIMIT) return entries;
+  return [entries[0]!, ...entries.slice(-(HISTORY_LIMIT - 1))];
 }
 
 async function readPin(path: string): Promise<SafeKeyEscrowPin | undefined> {

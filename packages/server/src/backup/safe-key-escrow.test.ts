@@ -40,6 +40,12 @@ function memoryRecords(): SafeKeyEscrowRecords & { events_: SafeKeyEscrowEvent[]
       return Promise.resolve(true);
     },
     events: () => Promise.resolve([...events]),
+    discardUnless: (fingerprint) => {
+      if (current === undefined || current.recipientFingerprint === fingerprint)
+        return Promise.resolve(false);
+      current = undefined;
+      return Promise.resolve(true);
+    },
   };
 }
 
@@ -77,9 +83,10 @@ describe('Safe key escrow for backups', () => {
     await sync.sync(first, 1);
     await sync.sync(first, 1);
     expect(records.events_.map((event) => event.reason)).toEqual(['initial']);
-    expect(await sync.status(1)).toMatchObject({ current: true, replacedAt: null });
-    // A status for another generation means the recovery key changed without an escrow.
-    expect(await sync.status(2)).toMatchObject({ current: false });
+    expect(await sync.status(first, 1)).toMatchObject({ current: true, replacedAt: null });
+    // Another generation or recipient means the recovery key changed without an escrow.
+    expect(await sync.status(first, 2)).toMatchObject({ current: false });
+    expect(await sync.status(await recipient(), 1)).toMatchObject({ current: false });
     expect(log).toEqual([]);
   });
 
@@ -89,24 +96,29 @@ describe('Safe key escrow for backups', () => {
     const log: string[] = [];
     const sync = createSafeKeyEscrowSync({ socketPath, records, log: (line) => log.push(line) });
     await sync.sync(await recipient(), 1);
-    await sync.sync(await recipient(), 2);
-    const status = await sync.status(2);
+    const second = await recipient();
+    await sync.sync(second, 2);
+    const status = await sync.status(second, 2);
     expect(status).toMatchObject({ current: true });
     expect(status?.replacedAt).toEqual(expect.any(Number));
     expect(log).toEqual([expect.stringContaining('replaced recovery key')]);
 
-    await sync.sync(await recipient(), 2);
-    expect(await sync.status(2)).toMatchObject({ current: false });
+    const refused = await recipient();
+    await sync.sync(refused, 2);
+    expect(await sync.status(refused, 2)).toMatchObject({ current: false });
     expect(log.at(-1)).toContain('refused');
     expect(records.events_).toHaveLength(2);
+    // The refused request named another recipient, so the stored escrow goes with it.
+    expect(await records.current()).toBeUndefined();
   });
 
   it('reports nothing for a Safe without built-in storage', async () => {
     const socketPath = await startSafe(false);
     const records = memoryRecords();
     const sync = createSafeKeyEscrowSync({ socketPath, records, log: () => undefined });
-    await sync.sync(await recipient(), 1);
-    expect(await sync.status(1)).toBeUndefined();
+    const only = await recipient();
+    await sync.sync(only, 1);
+    expect(await sync.status(only, 1)).toBeUndefined();
   });
 
   it('reports an escrow as not current while the Safe cannot be reached', async () => {
@@ -124,8 +136,29 @@ describe('Safe key escrow for backups', () => {
       recipientFingerprint: '0'.repeat(64),
       envelope: 'eA==',
     });
-    await sync.sync(await recipient(), 1);
-    expect(await sync.status(1)).toMatchObject({ current: false });
+    const replaced = await recipient();
+    await sync.sync(replaced, 2);
+    expect(await sync.status(replaced, 2)).toMatchObject({ current: false, escrowedAt: null });
     expect(log).toEqual([expect.stringContaining('could not be escrowed')]);
+    // The escrow for the earlier recovery key must not ride along into the next snapshot.
+    expect(await records.current()).toBeUndefined();
+  });
+
+  // An upgraded installation whose gateway never comes up has nothing stored yet; the
+  // status must still say that stored secrets are missing from the backup.
+  it('reports a missing escrow when the Safe was never reached', async () => {
+    const sync = createSafeKeyEscrowSync({
+      socketPath: join(root, 'missing.sock'),
+      records: memoryRecords(),
+      log: () => undefined,
+    });
+    const first = await recipient();
+    expect(await sync.status(first, 1)).toBeUndefined();
+    await sync.sync(first, 1);
+    expect(await sync.status(first, 1)).toEqual({
+      escrowedAt: null,
+      current: false,
+      replacedAt: null,
+    });
   });
 });

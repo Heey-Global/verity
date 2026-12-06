@@ -48,6 +48,15 @@ it('keeps one current escrow and records each change without its envelope', asyn
   for (const event of events) expect(event).not.toHaveProperty('envelope');
 });
 
+it('discards the current escrow only when it is for another recipient', async () => {
+  await escrow.record({ ...first, reason: 'initial' });
+  expect(await escrow.discardUnless(first.recipientFingerprint)).toBe(false);
+  expect(await escrow.current()).toBeDefined();
+  expect(await escrow.discardUnless('c'.repeat(64))).toBe(true);
+  expect(await escrow.current()).toBeUndefined();
+  expect(await escrow.events()).toHaveLength(1);
+});
+
 it('records a new master key under the same recipient', async () => {
   await escrow.record({ ...first, reason: 'initial' });
   expect(

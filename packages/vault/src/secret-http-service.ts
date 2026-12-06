@@ -41,6 +41,7 @@ import {
 import {
   SafeKeyEscrowRefusedError,
   escrowSafeMasterKey,
+  recipientFingerprint,
   type SafeKeyEscrow,
 } from './safe-key-escrow.js';
 
@@ -978,7 +979,11 @@ export async function escrowSafeKey(options: {
     },
   );
   const frame = escrowedFrameSchema.safeParse(answer);
-  if (frame.success && frame.data.keyGeneration === options.keyGeneration) {
+  if (
+    frame.success &&
+    frame.data.keyGeneration === options.keyGeneration &&
+    frame.data.recipientFingerprint === recipientFingerprint(options.recipient)
+  ) {
     const { reason, masterKeyId, keyGeneration, recipientFingerprint, envelope } = frame.data;
     return { reason, masterKeyId, keyGeneration, recipientFingerprint, envelope };
   }

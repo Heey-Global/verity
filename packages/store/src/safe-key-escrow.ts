@@ -108,6 +108,19 @@ export class SafeKeyEscrowStore {
     });
   }
 
+  /**
+   * Removes the current escrow unless it is for this recipient. The events stay. Used
+   * when a new escrow failed, so a snapshot never carries one for a replaced key.
+   */
+  async discardUnless(recipientFingerprint: string): Promise<boolean> {
+    const removed = await this.db
+      .deleteFrom('safe_key_escrow')
+      .where('id', '=', 1)
+      .where('recipient_fingerprint', '<>', recipientFingerprint)
+      .executeTakeFirst();
+    return removed.numDeletedRows > 0n;
+  }
+
   /** The newest changes first. */
   async events(limit = 20): Promise<SafeKeyEscrowEvent[]> {
     const rows = await this.db

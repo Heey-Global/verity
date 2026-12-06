@@ -1,4 +1,5 @@
 import type { SafeKeyEscrowEvent, SafeKeyEscrowReason, SafeKeyEscrowRecord } from '@verity/store';
+import { createHash } from 'node:crypto';
 import {
   SafeKeyEscrowRefusedError,
   SecretSafeOutdatedError,
@@ -16,12 +17,19 @@ import {
 /** How long the app points out a replaced recovery key next to the backup status. */
 const REPLACEMENT_NOTICE_MS = 30 * 24 * 60 * 60 * 1000;
 
+/** As the Safe computes it: SHA-256 of the recipient string, hex. */
+function recipientFingerprint(recipient: string): string {
+  return createHash('sha256').update(recipient, 'utf8').digest('hex');
+}
+
 export interface SafeKeyEscrowRecords {
   current(): Promise<SafeKeyEscrowRecord | undefined>;
   record(
     input: Omit<SafeKeyEscrowRecord, 'escrowedAt'> & { reason: SafeKeyEscrowReason },
   ): Promise<boolean>;
   events(limit?: number): Promise<SafeKeyEscrowEvent[]>;
+  /** Drops the current escrow unless it is for this recipient; returns whether it did. */
+  discardUnless(recipientFingerprint: string): Promise<boolean>;
 }
 
 /** What the backup status reports about the escrow; absent without built-in storage. */
@@ -37,7 +45,11 @@ export interface SafeKeyEscrowStatus {
 export interface SafeKeyEscrowSync {
   /** Never throws; a failure shows in {@link SafeKeyEscrowSync.status} as not current. */
   sync(recipient: string, keyGeneration: number): Promise<void>;
-  status(keyGeneration: number, now?: number): Promise<SafeKeyEscrowStatus | undefined>;
+  status(
+    recipient: string,
+    keyGeneration: number,
+    now?: number,
+  ): Promise<SafeKeyEscrowStatus | undefined>;
 }
 
 export function createSafeKeyEscrowSync(options: {
@@ -83,8 +95,11 @@ export function createSafeKeyEscrowSync(options: {
     async sync(recipient, keyGeneration) {
       // Calls arrive from setup, replacement and capture; one at a time is enough.
       while (running) await running.catch(() => undefined);
-      const work = attempt(recipient, keyGeneration).catch((error: unknown) => {
+      const work = attempt(recipient, keyGeneration).catch(async (error: unknown) => {
         failed = true;
+        // An escrow for an earlier recovery key, possibly an exposed one, must not reach
+        // the next snapshot just because the Safe could not be asked for a new one.
+        await options.records.discardUnless(recipientFingerprint(recipient)).catch(() => undefined);
         options.log(
           error instanceof SafeKeyEscrowRefusedError
             ? 'verity: the Secret Safe refused to escrow its master key for the current recovery key; it escrows for another recovery key only after a replacement'
@@ -98,10 +113,11 @@ export function createSafeKeyEscrowSync(options: {
         if (running === work) running = undefined;
       }
     },
-    async status(keyGeneration, now = Date.now()) {
+    async status(recipient, keyGeneration, now = Date.now()) {
       if (offered === false) return undefined;
       const stored = await options.records.current();
-      if (offered === undefined && stored === undefined) return undefined;
+      // A Safe that could never be reached still has to show up as a missing escrow.
+      if (offered === undefined && stored === undefined && !failed) return undefined;
       const replacement = (await options.records.events(20)).find(
         (event) => event.reason === 'replacement',
       );
@@ -112,6 +128,7 @@ export function createSafeKeyEscrowSync(options: {
           !failed &&
           stored !== undefined &&
           stored.keyGeneration === keyGeneration &&
+          stored.recipientFingerprint === recipientFingerprint(recipient) &&
           (masterKeyId === undefined || stored.masterKeyId === masterKeyId),
         replacedAt:
           replacedAt !== null && now - replacedAt <= REPLACEMENT_NOTICE_MS ? replacedAt : null,

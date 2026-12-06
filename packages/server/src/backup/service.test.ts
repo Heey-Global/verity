@@ -65,7 +65,11 @@ it('commits only after identity confirmation, skips abandoned repositories and s
     });
     const safeKeyEscrow = {
       sync: vi.fn(async () => undefined),
-      status: vi.fn(async () => ({ escrowedAt: null, current: false, replacedAt: null })),
+      status: vi.fn<NonNullable<BackupServiceOptions['safeKeyEscrow']>['status']>(async () => ({
+        escrowedAt: null,
+        current: false,
+        replacedAt: null,
+      })),
     };
     const options: BackupServiceOptions = {
       root,
