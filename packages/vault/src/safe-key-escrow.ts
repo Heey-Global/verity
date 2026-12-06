@@ -222,8 +222,10 @@ const MASTER_KEY_FILE = 'safe-master.key';
 
 /**
  * Hands a master key recovered from an escrow to a Safe that has not started yet (ADR
- * 0035): the installer restore writes it, and the pin for the recovery key that opened
- * it, into the Safe's empty state directory, owned by the Safe's user. A different key
+ * 0035): the installer restore writes it, and a pin for the restored installation's
+ * recovery key and key generation, into the Safe's empty state directory, owned by the
+ * Safe's user. Every later escrow encrypts the key anew for the recipient it is asked
+ * for, so the Server's next record opens with that recovery key. A different key
  * already in place is never replaced, because values sealed under it would be lost;
  * writing the same key again changes nothing, so an interrupted restore can retry.
  */
