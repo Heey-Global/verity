@@ -256,6 +256,23 @@ describe('restoring a master key from an escrow', () => {
     ).resolves.toEqual({ masterKeyId });
   });
 
+  it('leaves the volume untouched when another recovery key is pinned', async () => {
+    const first = await pair();
+    await escrowSafeMasterKey({ pinPath, keyring, recipient: first.recipient, keyGeneration: 1 });
+    await expect(
+      restoreSafeMasterKey({
+        directory: root,
+        key: master,
+        recipient: (await pair()).recipient,
+        keyGeneration: 1,
+        owner,
+      }),
+    ).rejects.toBeInstanceOf(SafeKeyEscrowRefusedError);
+    await expect(readFile(join(root, 'safe-master.key'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
+  });
+
   // Values sealed under a key already in place would be lost with it.
   it('never replaces another key or another pinned recovery key', async () => {
     const first = await pair();

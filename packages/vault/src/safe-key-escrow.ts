@@ -240,6 +240,11 @@ export async function restoreSafeMasterKey(options: {
   if (!Number.isSafeInteger(keyGeneration) || keyGeneration < 1 || keyGeneration > MAX_GENERATION)
     throw new SafeKeyringError();
   const masterKeyId = safeMasterKeyId(key);
+  // A pin for another recovery key refuses the whole handover, before anything is written.
+  const pinPath = join(directory, 'safe-escrow.json');
+  const pin = await readPin(pinPath);
+  if (pin !== undefined && pin.recipient !== recipient)
+    throw new SafeKeyEscrowRefusedError('The Safe is already pinned to another recovery key.');
   await chown(directory, owner.uid, owner.gid);
   await chmod(directory, 0o700);
   const keyPath = join(directory, MASTER_KEY_FILE);
@@ -270,8 +275,6 @@ export async function restoreSafeMasterKey(options: {
       await unlink(temporary).catch(() => undefined);
     }
   }
-  const pinPath = join(directory, 'safe-escrow.json');
-  const pin = await readPin(pinPath);
   if (pin === undefined) {
     await writePin(
       pinPath,
@@ -291,8 +294,6 @@ export async function restoreSafeMasterKey(options: {
       },
       owner,
     );
-  } else if (pin.recipient !== recipient) {
-    throw new SafeKeyEscrowRefusedError('The Safe is already pinned to another recovery key.');
   } else {
     await syncDirectory(directory);
   }

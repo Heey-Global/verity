@@ -105,7 +105,10 @@ verity_restore_install() {
       restored_project=$(read_state "$root/$job_id/host/compose-project")
       [[ $restored_project =~ ^[a-z0-9][a-z0-9_-]{0,127}$ ]] || die 'invalid restored Compose project'
       gateway_volume="${restored_project}_verity-agent-gateway-state"
-      if ! docker volume inspect "$gateway_volume" >/dev/null 2>&1; then
+      if docker volume inspect "$gateway_volume" >/dev/null 2>&1; then
+        [[ $(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$gateway_volume") = "$restored_project" ]] \
+          || die 'restored agent gateway volume belongs to another project'
+      else
         docker volume create --label "com.docker.compose.project=$restored_project" \
           --label com.docker.compose.volume=verity-agent-gateway-state "$gateway_volume" >/dev/null \
           || die 'cannot create the restored agent gateway volume'

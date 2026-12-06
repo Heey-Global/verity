@@ -211,11 +211,13 @@ a pin for the restored installation's recovery key and key generation, into the
 restored installation's gateway state volume before the Safe first starts. It
 never replaces a different key already there. A failure to write the volume
 stops acceptance so the installer retries it, because a Safe that started
-without the key would create one of its own. An escrow that does not open or
-match, a different key on the volume, or an installer that did not mount the
-volume leaves the rest of the restore in place and is reported with the number
-of secrets to enter again; the snapshot keeps its escrow for another attempt.
-The secrets screen shows a warning while no backup is set up.
+without the key would create one of its own. When the cause lies on the host,
+such as a full disk or a volume driver that refuses ownership changes, the same
+installer action completes the restore once it is fixed. An escrow that does
+not open or match, a different key on the volume, or an installer that did not
+mount the volume leaves the rest of the restore in place and is reported with
+the number of secrets to enter again; the snapshot keeps its escrow for another
+attempt. The secrets screen shows a warning while no backup is set up.
 
 ### Deferred
 
