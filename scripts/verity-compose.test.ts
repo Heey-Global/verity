@@ -1235,9 +1235,9 @@ esac
         expect(invocations.match(new RegExp(`update --restart=no ${staleId}`, 'g'))).toHaveLength(
           2,
         );
-        expect(invocations).not.toContain('run --rm managed-bootstrap');
+        expect(invocations.match(/run --rm managed-bootstrap/gu)).toHaveLength(2);
         expect(invocations).not.toContain('start verity-managed-server');
-        expect(invocations).not.toMatch(/\brm\b/u);
+        expect(invocations).not.toMatch(/^rm\b/mu);
       }
     },
   );

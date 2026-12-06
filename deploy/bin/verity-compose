@@ -466,21 +466,25 @@ EOF
     if ! repair_selection="$(repair_select_server "$VERITY_SERVER_IMAGE" "$VERITY_MANAGED_DEPLOYMENT_ID" with-stale-id)"; then
       exit 70
     fi
+  fi
+  # Bootstrap also applies sealed deployment migrations during Repair.
+  prepare_host_dirs
+  compose_base --profile managed-migration run --rm managed-bootstrap
+  if [ "$multiple_servers" -eq 1 ]; then
+    if ! refreshed_selection="$(repair_select_server "$VERITY_SERVER_IMAGE" "$VERITY_MANAGED_DEPLOYMENT_ID" with-stale-id)" ||
+      [ "$refreshed_selection" != "$repair_selection" ]; then
+      printf '%s\n' 'verity-compose: managed Server identity changed during bootstrap; refusing Repair' >&2
+      exit 70
+    fi
     managed_name="${repair_selection%% *}"
     repair_stale_id="${repair_selection#* }"
-    # Keep the old container and its evidence, but prevent Docker from starting
-    # it again on a daemon restart. Use the validated immutable container ID.
+    # Preserve the old container and evidence while preventing a daemon
+    # restart from starting it. Address the validated immutable container ID.
     if ! docker update --restart=no "$repair_stale_id" >/dev/null; then
       printf '%s\n' 'verity-compose: could not disable restart for the exited bootstrap Server' >&2
       exit 70
     fi
-    prepare_host_dirs
   else
-    # Bootstrap is fail-closed and idempotent. The legacy Server remains running if
-    # validation or authority sealing fails; only a successful bootstrap reaches
-    # the ownership-changing Compose invocation below.
-    prepare_host_dirs
-    compose_base --profile managed-migration run --rm managed-bootstrap
     if ! refreshed_candidates="$(docker ps -a --filter name=^/verity-managed-server --format '{{.Names}}')" ||
       [ "$refreshed_candidates" != "$managed_candidates" ]; then
       printf '%s\n' 'verity-compose: managed Server inventory changed during bootstrap; retry after checking update status' >&2

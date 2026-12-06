@@ -83,6 +83,19 @@ esac
       );
       await expect(select()).rejects.toThrow('no completed update');
       await writeFile(journalPath, record(journal));
+      await writeFile(join(authority, 'update-journal-g22.json'), record(journal));
+      const laterAttempt = {
+        ...journal,
+        previousDigest: image,
+        generation: 23,
+        phase: 'failed',
+        candidate: null,
+      };
+      await writeFile(journalPath, record(laterAttempt));
+      await expect(select()).resolves.toMatchObject({ stdout: `${generation}\n` });
+      await writeFile(journalPath, record({ ...laterAttempt, phase: 'preflight' }));
+      await expect(select()).rejects.toThrow('no completed update');
+      await writeFile(journalPath, record(journal));
       await rm(backendPath);
       await expect(select()).rejects.toThrow('authority is missing');
 

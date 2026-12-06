@@ -88,6 +88,20 @@ repair_select_server() {
     repair_authority_error 'expected one running sealed Server and one exited bootstrap Server of the same installation'
     return 1
   fi
+  local journal="$authority/update-journal.json"
+  # A newer attempt may fail before promotion or roll back to the same Server.
+  # An archived promotion is evidence only when the current journal proves the
+  # later attempt is terminal and refers to this deployment and prior image.
+  if jq -e --arg deployment "$deployment" --arg image "$image" --argjson generation "$generation" '
+    .schemaVersion == 2 and .deploymentId == $deployment and .previousDigest == $image and
+    .generation > $generation and ((.phase == "failed" and .candidate == null) or .phase == "rolled-back")
+  ' "$journal" >/dev/null; then
+    journal="$authority/update-journal-g$generation.json"
+    if [ ! -f "$journal" ] || [ -L "$journal" ] || ! repair_record_checksum_matches -cj "$journal"; then
+      repair_authority_error 'the archived Server promotion is missing or failed its integrity check'
+      return 1
+    fi
+  fi
   jq -e --arg deployment "$deployment" --arg server "$selected" --arg id "$active_id" \
     --arg image "$image" --argjson generation "$generation" '
     .schemaVersion == 2 and .deploymentId == $deployment and .phase == "completed" and
@@ -95,7 +109,7 @@ repair_select_server() {
     .candidate.containerName == $server and
     (.candidate.containerId as $candidate | ($candidate | type) == "string" and
       ($candidate | test("^[a-f0-9]{12,64}$")) and ($id | startswith($candidate)))
-  ' "$authority/update-journal.json" >/dev/null ||
+  ' "$journal" >/dev/null ||
     { repair_authority_error 'no completed update matches the active Server; check update status before retrying'; return 1; }
   if [ "${3:-}" = with-stale-id ]; then
     printf '%s %s\n' "$selected" "${stale%%|*}"
