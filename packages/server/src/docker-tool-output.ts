@@ -64,7 +64,10 @@ const SECRET_FLAG =
  *  credential flag, which no pattern recognises on its own. */
 export function redactArgv(argv: readonly string[]): string[] {
   return argv.map((part, index) =>
-    index > 0 && SECRET_FLAG.test(argv[index - 1]!) ? '[REDACTED]' : redact(part),
+    // Flags are short; bounding the length keeps the pattern linear on agent input.
+    index > 0 && argv[index - 1]!.length <= 64 && SECRET_FLAG.test(argv[index - 1]!)
+      ? '[REDACTED]'
+      : redact(part),
   );
 }
 

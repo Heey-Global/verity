@@ -85,7 +85,10 @@ function matchesId(id: string, ref: string): boolean {
 }
 
 function normal(path: string): string {
-  return path.replace(/\/+$/u, '') || '/';
+  // A loop, not /\/+$/: on a long run of slashes the regex backtracks quadratically.
+  let end = path.length;
+  while (end > 0 && path[end - 1] === '/') end -= 1;
+  return path.slice(0, end) || '/';
 }
 /** One path contains the other: a bind of either reaches what the other holds. */
 function overlaps(path: string, protectedPath: string): boolean {

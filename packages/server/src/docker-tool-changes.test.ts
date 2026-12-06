@@ -647,6 +647,21 @@ describe('verity_docker changing operations', () => {
     ).rejects.toThrow('cannot change containers');
   });
 
+  it('checks a mount path made of many slashes without stalling', async () => {
+    const started = Date.now();
+    await tool(
+      reader(
+        {
+          State: { Running: true },
+          Mounts: [{ Type: 'volume', Name: 'v', Destination: `${'/'.repeat(50_000)}x` }],
+        },
+        { Running: false, ExitCode: 0 },
+      ),
+      transport(),
+    )({ operation: 'exec', container: 'runner', command: ['ls'] });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
   it('keeps the newest output of a stream split across chunks', () => {
     const tail = createFrameTail(16);
     const stream = Buffer.concat([frame('first line\n'), frame('second\n'), frame('third\n')]);
