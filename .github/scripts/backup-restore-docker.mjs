@@ -7,6 +7,7 @@ import {
 } from './backup-restore-content.mjs';
 import { certificatePin, pinnedApi, verifyPairingProof } from './backup-restore-device-trust.mjs';
 import { formatRestoreFailure, formatRestoreLog } from './backup-restore-diagnostics.mjs';
+import { assertRestoredSafeKey, seedSafeKeyEscrow } from './backup-restore-safe-key.mjs';
 import { execFile } from 'node:child_process';
 import {
   createHash,
@@ -184,6 +185,7 @@ async function capture() {
     ['Recovery fixture', createSecretCipher(key).encrypt('recovered-synthetic-credential')],
   );
   const keys = await generateBackupKeys();
+  const safeMasterKeySha256 = await seedSafeKeyEscrow(pool, keys.host.recipient);
   const installationId = randomUUID();
   await writeBackupIdentityFixture(join(root, 'original-identity'), keys.host, installationId);
   const originalIdentityKey = createPublicKey(
@@ -322,6 +324,7 @@ async function capture() {
       expectedContent,
       recoveryKey: keys.recoveryKey,
       masterPassword,
+      safeMasterKeySha256,
       token,
       deniedTokens,
       originalTrust,
@@ -1013,6 +1016,7 @@ async function restore() {
         'previous container must remain retained and fenced',
       );
     const project = (await readFile(join(hostRoot, 'compose-project'), 'utf8')).trim();
+    await assertRestoredSafeKey({ exec, stateRoot, job, project, input });
     const gateway = (await docker.listContainers()).find(
       (container) =>
         container.labels?.['com.docker.compose.project'] === project &&

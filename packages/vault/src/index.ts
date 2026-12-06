@@ -23,6 +23,7 @@ export * from './restricted-http-json-connector.js';
 export * from './secret-http-service.js';
 export {
   SafeKeyringError,
+  safeMasterKeyId,
   type SafeValueIdentity,
   type SealedValue,
   type WrappedOwnerKey,
@@ -30,6 +31,7 @@ export {
 export {
   SafeKeyEscrowRefusedError,
   recipientFingerprint,
+  restoreSafeMasterKey,
   safeKeyEscrowPinPath,
   type SafeKeyEscrowReason,
 } from './safe-key-escrow.js';

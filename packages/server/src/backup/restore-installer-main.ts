@@ -9,6 +9,7 @@ import { createRestoreLifecycle } from './restore-lifecycle.js';
 import { readBounded, writeDurable } from './repository.js';
 import { BackupDestination } from './destination.js';
 import { initializeRestoredBackup } from './restore-backup.js';
+import { restoreSafeKeyFromEscrow } from './restore-safe-key.js';
 import { reviewRestoreDevices } from './restore-review-client.js';
 import { restoreDatabaseResources } from './restore-database-runtime.js';
 import {
@@ -102,6 +103,20 @@ export function createInstallerRestoreInitializer(
           });
         },
       });
+      // Before the restored Safe first starts: hand it the escrowed master key.
+      const safeKey = await withCanonicalRestoreClient(runtime, (client) =>
+        restoreSafeKeyFromEscrow({
+          client,
+          recoveryKey,
+          recipient: state.host.recipient,
+          keyGeneration: state.keyGeneration,
+        }),
+      );
+      await writeDurable(
+        join(config.root, job.id, 'safe-key'),
+        Buffer.from(JSON.stringify(safeKey)),
+        false,
+      );
       await ownTree(join(live, 'backup-state'), signal);
       await ownTree(
         join(

@@ -9,6 +9,7 @@ import { stageSnapshot } from './staging.js';
 import { prepareRestoredGit } from './restore-git.js';
 import { verifyRestoredIdentity } from './restore-identity.js';
 import { assertRestorableIdentity } from './restore-identity-history.js';
+import { inspectSafeKeyEscrow } from './restore-safe-key.js';
 import { readRevocations } from './revocations.js';
 import { importDatabaseExport, type BackupDatabaseCatalog } from './database.js';
 import { openBackupPath } from './git.js';
@@ -206,6 +207,12 @@ export class InstallerRestoreStaging {
               newIdentity: job.selection.newIdentity,
             });
             await createRestoreDatabaseAuthority(client, job);
+            // Read before acceptance, so the trial can say whether stored secrets return.
+            await writeDurable(
+              join(root, 'safe-key'),
+              Buffer.from(JSON.stringify(await inspectSafeKeyEscrow(client, key))),
+              false,
+            );
             await writeDurable(
               join(root, 'devices'),
               Buffer.from(

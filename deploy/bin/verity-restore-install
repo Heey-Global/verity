@@ -99,6 +99,21 @@ verity_restore_install() {
       [[ -z $opt_backup_dir || $opt_backup_dir = "$staged_target" ]] || die 'backup destination differs from the staged restore; abort and stage again to change it'
       backup_directory=$staged_target
       mounts+=(--mount type=volume,src=verity-data,dst=/restore-live)
+      # The restored Safe's state volume, created as Compose will name and own it, so the
+      # escrowed key is in place before the Safe first starts (ADR 0035).
+      local restored_project gateway_volume
+      restored_project=$(read_state "$root/$job_id/host/compose-project")
+      [[ $restored_project =~ ^[a-z0-9][a-z0-9_-]{0,127}$ ]] || die 'invalid restored Compose project'
+      gateway_volume="${restored_project}_verity-agent-gateway-state"
+      if docker volume inspect "$gateway_volume" >/dev/null 2>&1; then
+        [[ $(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}' "$gateway_volume") = "$restored_project" ]] \
+          || die 'restored agent gateway volume belongs to another project'
+      else
+        docker volume create --label "com.docker.compose.project=$restored_project" \
+          --label com.docker.compose.volume=verity-agent-gateway-state "$gateway_volume" >/dev/null \
+          || die 'cannot create the restored agent gateway volume'
+      fi
+      mounts+=(--mount "type=volume,src=$gateway_volume,dst=/restore-gateway-state")
       mkdir -p -- "$backup_directory"
       [[ ! -L $backup_directory && $(readlink -f -- "$backup_directory") = "$backup_directory" ]] || die 'backup destination changed'
       mounts+=(--mount "type=bind,src=$backup_directory,dst=$backup_directory")
@@ -117,6 +132,19 @@ verity_restore_install() {
           --network host --user 0:0 --read-only --tmpfs /tmp:rw,nosuid,nodev,size=64m "${mounts[@]}" "$worker_image" backup-restore-installer) \
       || die 'restore operation failed; use status, retry the same action, or abort before acceptance'
   }
+  # What happens to secrets stored in Verity, as the controller recorded it.
+  _verity_restore_safe_key_notice() {
+    local file="$root/$job_id/safe-key" status secrets
+    [[ -f $file && ! -L $file ]] || return 0
+    status=$(jq -er '.status' "$file") || return 0
+    secrets=$(jq -er '.secrets' "$file") || return 0
+    case "$1:$status" in
+      final:restored) printf '%s\n' 'Secrets stored in Verity were restored.' ;;
+      *:missing) printf 'Warning: %s secret(s) stored in Verity have no backed-up key in this snapshot. They cannot be recovered and must be entered again.\n' "$secrets" >&2 ;;
+      *:other-key) printf 'Warning: the key for %s secret(s) stored in Verity was backed up for a different recovery key. They cannot be recovered with this one and must be entered again.\n' "$secrets" >&2 ;;
+      final:failed|final:unavailable) printf 'Warning: the key for %s secret(s) stored in Verity could not be restored (%s). They must be entered again.\n' "$secrets" "$status" >&2 ;;
+    esac
+  }
   if [[ $opt_restore_action = status ]]; then _verity_restore_call status; printf '%s\n' "$response"; return; fi
   if [[ -z $job_id || $(jq -er '.phase' "$job_file") = aborted || ( $opt_restore_action = trial && -n $opt_restore_repository && $(jq -er '.phase' "$job_file") = accepted ) ]]; then
     [[ $opt_restore_action = trial ]] || die 'begin a restore trial first'
@@ -132,7 +160,8 @@ verity_restore_install() {
         phase=$(jq -er '.phase' "$job_file")
         case "$phase" in verifying|verified|staging|staged|starting-trial) _verity_restore_call advance ;; trial) break ;; *) die 'trial already passed; use status, review, accept or abort' ;; esac
       done
-      printf '%s\n' 'Restricted recovery trial is ready. Inspect devices, then explicitly review them before acceptance.' ;;
+      printf '%s\n' 'Restricted recovery trial is ready. Inspect devices, then explicitly review them before acceptance.'
+      _verity_restore_safe_key_notice trial ;;
     devices) _verity_restore_call devices; printf '%s\n' "$response" ;;
     review) _verity_restore_call review; _verity_restore_call advance; printf '%s\n' "$response" ;;
     abort) _verity_restore_call abort; _verity_restore_services resume; printf '%s\n' "$response" ;;
@@ -141,6 +170,7 @@ verity_restore_install() {
         phase=$(jq -er '.phase' "$job_file")
         case "$phase" in reviewed|promoting|promoted|accepting) _verity_restore_call advance ;; accepted) _verity_restore_call advance; break ;; *) die 'complete device review before acceptance' ;; esac
       done
+      _verity_restore_safe_key_notice final
       opt_image=$(jq -er '.verified.image' "$job_file")
       # Use the authenticated release's deployment files and host runtime pins.
       local payload="$root/$job_id/activation-payload" payload_name="verity-restore-${job_id//-/}-payload" payload_id
@@ -162,5 +192,6 @@ verity_restore_install() {
   esac
   recovery_key=''; master_password=''
   unset -f _verity_restore_call
+  unset -f _verity_restore_safe_key_notice
   unset -f _verity_restore_services
 }

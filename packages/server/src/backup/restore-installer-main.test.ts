@@ -11,6 +11,7 @@ const f = vi.hoisted(() => ({
   save: vi.fn(),
   query: vi.fn(),
   remove: vi.fn(),
+  safeKey: vi.fn(),
 }));
 vi.mock('node:fs/promises', () => ({
   chmod: vi.fn(),
@@ -44,11 +45,12 @@ vi.mock('./restore-backup.js', () => ({ initializeRestoredBackup: f.initialize }
 vi.mock('./restore-canonical-runtime.js', () => ({
   startCanonicalRestoreDatabase: f.start,
   stopRestoreTrialRuntime: f.stop,
-  withCanonicalRestoreClient: async (_: unknown, run: (client: unknown) => Promise<void>) => {
+  withCanonicalRestoreClient: async (_: unknown, run: (client: unknown) => Promise<unknown>) => {
     if (f.stopped) throw new Error('database stopped');
-    await run({ query: f.query });
+    return run({ query: f.query });
   },
 }));
+vi.mock('./restore-safe-key.js', () => ({ restoreSafeKeyFromEscrow: f.safeKey }));
 import { createInstallerRestoreInitializer } from './restore-installer-main.js';
 
 it('resumes initialization after the previous successful attempt stopped its database', async () => {
@@ -61,8 +63,9 @@ it('resumes initialization after the previous successful attempt stopped its dat
   f.query.mockResolvedValue({ rows: [{ id: 1 }] });
   f.initialize.mockImplementation(async ({ enable }: { enable: () => Promise<void> }) => {
     await enable();
-    return { repositoryNumber: 1, keyGeneration: 1 };
+    return { repositoryNumber: 1, keyGeneration: 1, host: { recipient: 'age1restored' } };
   });
+  f.safeKey.mockResolvedValue({ status: 'restored', secrets: 2 });
   const job = { id: randomUUID(), installationId: randomUUID(), phase: 'accepted' } as RestoreJob;
   f.marker = job.id;
   const initialize = createInstallerRestoreInitializer(
@@ -84,6 +87,20 @@ it('resumes initialization after the previous successful attempt stopped its dat
   expect(f.query).toHaveBeenCalledTimes(2);
   expect(f.start).toHaveBeenCalledTimes(2);
   expect(f.stop).toHaveBeenCalledTimes(2);
+  // The Safe key is handed over against the restored database, with the recovery key and
+  // the new installation's recipient, and its outcome kept for the installer to report.
+  expect(f.safeKey).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      recoveryKey: 'private-key',
+      recipient: 'age1restored',
+      keyGeneration: 1,
+    }),
+  );
+  expect(f.save).toHaveBeenCalledWith(
+    '/restore-state/' + job.id + '/safe-key',
+    Buffer.from(JSON.stringify({ status: 'restored', secrets: 2 })),
+    false,
+  );
   expect(f.save).toHaveBeenLastCalledWith(
     '/restore-state/' + job.id + '/data-accepted',
     Buffer.from(job.id),
