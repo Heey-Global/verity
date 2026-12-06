@@ -136,6 +136,7 @@ export default tseslint.config(
       '.github/scripts/backup-restore-docker.mjs',
       '.github/scripts/backup-restore-diagnostics.mjs',
       '.github/scripts/backup-restore-device-trust.mjs',
+      '.github/scripts/backup-restore-safe-key.mjs',
       '.github/scripts/postgres-upgrade-smoke.mjs',
     ],
     extends: [tseslint.configs.disableTypeChecked],

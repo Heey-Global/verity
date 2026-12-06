@@ -111,6 +111,7 @@ prepare_host() {
   host_docker cp "$repo_root/.github/scripts/backup-restore-diagnostics.mjs" "$daemon_name:$root/backup-restore-diagnostics.mjs"
   host_docker cp "$repo_root/scripts/backup-restore-content.mjs" "$daemon_name:$root/backup-restore-content.mjs"
   host_docker cp "$repo_root/.github/scripts/backup-restore-device-trust.mjs" "$daemon_name:$root/backup-restore-device-trust.mjs"
+  host_docker cp "$repo_root/.github/scripts/backup-restore-safe-key.mjs" "$daemon_name:$root/backup-restore-safe-key.mjs"
   printf '%s\n%s\n' "$daemon_id" "$digest" >"$socket_dir.ready"
 }
 begin_host() {

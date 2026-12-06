@@ -7,6 +7,7 @@ import {
 } from './backup-restore-content.mjs';
 import { certificatePin, pinnedApi, verifyPairingProof } from './backup-restore-device-trust.mjs';
 import { formatRestoreFailure, formatRestoreLog } from './backup-restore-diagnostics.mjs';
+import { assertRestoredSafeKey, seedSafeKeyEscrow } from './backup-restore-safe-key.mjs';
 import { execFile } from 'node:child_process';
 import {
   createHash,
@@ -32,8 +33,6 @@ import {
   createSealableSecretCipher,
 } from '/app/packages/store/dist/index.js';
 import { createDockerClient } from '/app/packages/server/dist/docker.js';
-import { recipientFingerprint, safeMasterKeyId } from '/app/packages/vault/dist/index.js';
-import { Encrypter } from '/app/node_modules/age-encryption/dist/index.js';
 import { CONTROL_PLANE_PROJECT_ID } from '/app/packages/server/dist/control-plane-project.js';
 import { captureInstallation } from '/app/packages/server/dist/backup/capture.js';
 import { readCaptureInventory } from '/app/packages/server/dist/backup/inventory.js';
@@ -186,21 +185,7 @@ async function capture() {
     ['Recovery fixture', createSecretCipher(key).encrypt('recovered-synthetic-credential')],
   );
   const keys = await generateBackupKeys();
-  // The Safe master key escrowed for the recovery key, as a running Server keeps it: the
-  // accepted host must find exactly this key on its new gateway volume (ADR 0035).
-  const safeMasterKey = randomBytes(32);
-  const safeEscrow = new Encrypter();
-  safeEscrow.addRecipient(keys.host.recipient);
-  await pool.query(
-    'INSERT INTO safe_key_escrow(id,master_key_id,key_generation,recipient_fingerprint,envelope) VALUES (1,$1,1,$2,$3)',
-    [
-      safeMasterKeyId(safeMasterKey),
-      recipientFingerprint(keys.host.recipient),
-      Buffer.from(await safeEscrow.encrypt(safeMasterKey)).toString('base64'),
-    ],
-  );
-  const safeMasterKeySha256 = createHash('sha256').update(safeMasterKey).digest('hex');
-  safeMasterKey.fill(0);
+  const safeMasterKeySha256 = await seedSafeKeyEscrow(pool, keys.host.recipient);
   const installationId = randomUUID();
   await writeBackupIdentityFixture(join(root, 'original-identity'), keys.host, installationId);
   const originalIdentityKey = createPublicKey(
@@ -1031,26 +1016,7 @@ async function restore() {
         'previous container must remain retained and fenced',
       );
     const project = (await readFile(join(hostRoot, 'compose-project'), 'utf8')).trim();
-    // The restored Safe started with the escrowed master key, not a new one of its own.
-    assert.deepEqual(JSON.parse(await readFile(join(stateRoot, job.id, 'safe-key'), 'utf8')), {
-      status: 'restored',
-      secrets: 0,
-    });
-    const safeKey = await exec('docker', [
-      'run',
-      '--rm',
-      '--network',
-      'none',
-      '--user',
-      '1000:1000',
-      '--mount',
-      `type=volume,src=${project}_verity-agent-gateway-state,dst=/state,readonly`,
-      '--entrypoint',
-      'sha256sum',
-      job.verified.image,
-      '/state/safe-master.key',
-    ]);
-    assert.equal(safeKey.stdout.split(' ')[0], input.safeMasterKeySha256);
+    await assertRestoredSafeKey({ exec, stateRoot, job, project, input });
     const gateway = (await docker.listContainers()).find(
       (container) =>
         container.labels?.['com.docker.compose.project'] === project &&
