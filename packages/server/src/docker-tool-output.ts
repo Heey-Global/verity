@@ -56,6 +56,18 @@ export function demultiplexDockerLogs(bytes: Buffer): string {
   return Buffer.concat(parts).toString('utf8');
 }
 
+/** A flag whose next argument is a credential, as in `--password value`. */
+const SECRET_FLAG =
+  /^-{1,2}(?:[a-z0-9-]*(?:pass(?:word)?|secret|token|api-?key|auth|credential)[a-z0-9-]*)$/iu;
+
+/** An argument list with each credential replaced, including the value that follows a
+ *  credential flag, which no pattern recognises on its own. */
+export function redactArgv(argv: readonly string[]): string[] {
+  return argv.map((part, index) =>
+    index > 0 && SECRET_FLAG.test(argv[index - 1]!) ? '[REDACTED]' : redact(part),
+  );
+}
+
 /** Redacted text cut to its newest whole lines: a cut inside a line could leave a credential
  *  without the prefix that identifies it, so redaction runs first and a partial line goes. */
 export function newestWholeLines(output: string): string {

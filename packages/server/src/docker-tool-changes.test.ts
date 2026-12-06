@@ -140,6 +140,13 @@ describe('verity_docker changing operations', () => {
     ['a namespace of another container', { HostConfig: { PidMode: 'container:verity-server' } }],
     ['the host user namespace', { HostConfig: { UsernsMode: 'host' } }],
     ['host devices', { HostConfig: { Devices: [{ PathOnHost: '/dev/sda' }] } }],
+    ['device rules', { HostConfig: { DeviceCgroupRules: ['b *:* rwm'] } }],
+    ['the host network', { HostConfig: { NetworkMode: 'host' } }],
+    ['the Server network', { HostConfig: { NetworkMode: 'container:verity-server' } }],
+    [
+      'a volume that rbinds Docker storage',
+      { Mounts: [{ Type: 'volume', Name: 'storage', Destination: '/s' }] },
+    ],
     [
       'a volume that binds the host root',
       {
@@ -163,6 +170,9 @@ describe('verity_docker changing operations', () => {
           {
             '/info': { DockerRootDir: '/data/docker' },
             '/volumes/rootfs': { Options: { type: 'none', o: 'bind', device: '/' } },
+            '/volumes/storage': {
+              Options: { type: 'none', o: 'rbind', device: '/var/lib/docker' },
+            },
           },
         ),
         write,
@@ -279,6 +289,27 @@ describe('verity_docker changing operations', () => {
     for (let offset = 0; offset < stream.length; offset += 5)
       tail.push(stream.subarray(offset, offset + 5));
     expect(tail.result()).toEqual({ text: 'third\n', dropped: true });
+  });
+
+  it('drops a kept fragment that has lost the start of its line', () => {
+    const tail = createFrameTail(4);
+    tail.push(frame('Bearer abc'));
+    tail.push(frame('defgh'));
+    expect(tail.result()).toEqual({ text: '', dropped: true });
+  });
+
+  it('hides the value after a credential flag in the command it reports', async () => {
+    const result = await tool(
+      reader(running, { Running: false, ExitCode: 0 }),
+      transport(),
+    )({
+      operation: 'exec',
+      container: 'runner',
+      command: ['psql', '--password', 'hunter2', '-c', 'select 1'],
+    });
+    expect(result).toMatchObject({
+      command: ['psql', '--password', '[REDACTED]', '-c', 'select 1'],
+    });
   });
 });
 

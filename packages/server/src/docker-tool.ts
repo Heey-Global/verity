@@ -19,6 +19,7 @@ import {
   newestWholeLines,
   object,
   redact,
+  redactArgv,
   seconds,
   text,
   type Json,
@@ -61,9 +62,11 @@ function inspectProjection(value: Json) {
       health: text(object(state.Health).Status),
     },
     restartCount: count(value.RestartCount),
-    command: [text(value.Path), ...list(value.Args).map(text)]
-      .filter((part): part is string => part !== null)
-      .map(redact),
+    command: redactArgv(
+      [text(value.Path), ...list(value.Args).map(text)].filter(
+        (part): part is string => part !== null,
+      ),
+    ),
     // Names only: Verity's own containers receive their credentials through the environment.
     environment: list(config.Env)
       .map((entry) => (typeof entry === 'string' ? entry.split('=', 1)[0]! : ''))

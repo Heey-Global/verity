@@ -1,7 +1,15 @@
 import { request as httpRequest } from 'node:http';
 import type { Duplex, Readable } from 'node:stream';
 import { isUnixBaseUrl, parseUnixBaseUrl } from './docker.js';
-import { count, newestWholeLines, object, redact, text, type Json } from './docker-tool-output.js';
+import {
+  count,
+  newestWholeLines,
+  object,
+  redact,
+  redactArgv,
+  text,
+  type Json,
+} from './docker-tool-output.js';
 import type { DockerToolRequest } from './docker-tool-request.js';
 import type { DockerRead } from './runtime-diagnostics.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
@@ -79,6 +87,12 @@ async function reachesSafe(
   if (pid !== '' && pid !== 'private') return 'it shares another process namespace';
   if (host.UsernsMode === 'host') return "it uses the host's user namespace";
   if (Array.isArray(host.Devices) && host.Devices.length > 0) return 'it has host devices';
+  // With the default MKNOD capability a device rule lets a command create the host's disk.
+  if (Array.isArray(host.DeviceCgroupRules) && host.DeviceCgroupRules.length > 0)
+    return 'it may create host devices';
+  const network = text(host.NetworkMode) ?? '';
+  if (network === 'host' || network.startsWith('container:'))
+    return "it shares the host's or another container's network";
   const caps = Array.isArray(host.CapAdd) ? host.CapAdd : [];
   if (caps.some((cap) => HOST_CAPABILITIES.has(String(cap).replace(/^CAP_/u, ''))))
     return 'it holds host capabilities';
@@ -93,7 +107,8 @@ async function reachesSafe(
       // A local volume can itself be a bind of any host path; its real source is an option.
       const options = object(object(await json(`/volumes/${encodeURIComponent(name)}`)).Options);
       const device = text(options.device);
-      if (device !== null && /\bbind\b/u.test(text(options.o) ?? '')) sources.push(normal(device));
+      // Whatever the mount options say (bind, rbind), an absolute device is a host path.
+      if (device?.startsWith('/') === true) sources.push(normal(device));
     }
     if (
       SAFE_MOUNTS.some((path) => target === path) ||
@@ -147,7 +162,8 @@ export function createFrameTail(limit = EXEC_TAIL_BYTES) {
     result(): { text: string; dropped: boolean } {
       const all = Buffer.concat(kept).toString('utf8');
       // Older output went: the first kept line may be the end of a longer one.
-      const text = dropped ? all.slice(all.indexOf('\n') + 1) : all;
+      const start = all.indexOf('\n');
+      const text = !dropped ? all : start === -1 ? '' : all.slice(start + 1);
       return { text, dropped: dropped || overflow };
     },
   };
@@ -352,7 +368,7 @@ export function createDockerChanges(deps: {
     return {
       container: name,
       id,
-      command: request.command.map(redact),
+      command: redactArgv(request.command),
       exitCode: running ? null : count(state.ExitCode),
       running,
       // The daemon has no way to stop an exec; a timed-out command may still be running.

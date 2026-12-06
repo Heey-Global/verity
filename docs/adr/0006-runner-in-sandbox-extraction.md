@@ -683,13 +683,14 @@ receives only the result:
   command could reach stored secrets. The rule protects places, not container
   names: a container may not mount the Safe's state or control volume (the
   Safe gateway holds the master key; the Server's control socket can ask the
-  Safe to release values), any socket file, or a host path that contains or
-  lies within Docker's storage (as the daemon reports it) or a runtime socket
-  directory, directly or through a local volume bound to a host path; nor may
-  it run privileged, with host devices or host capabilities, or in the host's
-  or another container's process or user namespace. Project containers, which
-  mount their worktree and named volumes, keep `exec`. Status, logs, stats,
-  `inspect` and restarts of refused containers stay possible.
+  Safe to release values), a path ending in `.sock`, or a host path that
+  contains or lies within Docker's storage (as the daemon reports it) or a
+  runtime socket directory, directly or through a local volume whose device is
+  a host path; nor may it run privileged, with host devices, device rules or
+  host capabilities, or share the host's or another container's process, user
+  or network namespace. Project containers, which mount their worktree and
+  named volumes, keep `exec`. Status, logs, stats, `inspect` and restarts of
+  refused containers stay possible.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.
