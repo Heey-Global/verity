@@ -372,8 +372,24 @@ while IFS= read -r name; do
   fi
 done <<<"$managed_output"
 
+duplicate_repair=''
 if [ "${#managed_names[@]}" -gt 1 ]; then
-  die 'more than one managed Server exists; wait for the in-flight update to finish'
+  [ "${#managed_names[@]}" -eq 2 ] && [ "$REQUEST_REINSTALL$REQUEST_UPDATE" = 00 ] &&
+    [ -z "$source_image_override" ] ||
+    die 'the installer cannot change releases while multiple managed Servers exist; check update status and the recovery runbook'
+  stopped_bootstrap=0
+  for name in "${managed_names[@]}"; do
+    state=$(run_docker inspect --format '{{.State.Status}}' "$name") ||
+      die 'could not inspect both managed Servers'
+    case "$name:$state" in
+      verity-managed-server:exited) stopped_bootstrap=1 ;;
+      verity-managed-server-g*:running) duplicate_repair="$name" ;;
+      *) die 'expected one running generation and one exited bootstrap Server; check update status' ;;
+    esac
+  done
+  [ -n "$duplicate_repair" ] && [ "$stopped_bootstrap" = 1 ] ||
+    die 'expected one running generation and one exited bootstrap Server; check update status'
+  managed_names=("$duplicate_repair")
 fi
 if [ "$REQUEST_REINSTALL" = 1 ] && [ "$REQUEST_UPDATE" = 1 ]; then
   die '--update and --reinstall cannot be used together'
@@ -412,7 +428,7 @@ elif [ "$REQUEST_UPDATE" = 1 ]; then
   source_image="$IMAGE_REPOSITORY:$IMAGE_TAG"
   printf 'verity-install: updating the unpaired installation to the latest release\n'
 elif [ "${#managed_names[@]}" -eq 1 ]; then
-  if managed_server_is_unpaired "${managed_names[0]}"; then
+  if [ -z "$duplicate_repair" ] && managed_server_is_unpaired "${managed_names[0]}"; then
     previous_image=$(run_docker inspect --format '{{.Config.Image}}' "${managed_names[0]}")
     valid_image_override "$previous_image" ||
       die 'the unpaired managed Server does not use an official digest-pinned image'
@@ -493,6 +509,15 @@ as_root test ! -L "$privileged_root/deploy/bin/verity-install" || die 'release i
 as_root test -x "$privileged_root/deploy/bin/verity-install" || die 'release installer is not executable'
 as_root test -f "$privileged_root/deploy/bin/verity-compose" || die 'release image has no Compose wrapper'
 as_root test ! -L "$privileged_root/deploy/bin/verity-compose" || die 'release Compose wrapper must not be a symlink'
+
+if [ -n "$duplicate_repair" ]; then
+  selection="$privileged_root/deploy/bin/verity-repair-server-selection"
+  as_root test -f "$selection" && as_root test ! -L "$selection" ||
+    die 'the installed signed release cannot repair this two-Server layout; check the update status and recovery runbook'
+  selected=$(as_root bash "$selection" "$image_digest") ||
+    die 'the two-Server layout could not be verified for Repair'
+  [ "$selected" = "$duplicate_repair" ] || die 'the active Server changed while preparing Repair'
+fi
 
 # A paired recovery deliberately extracts the installer from the sealed release.
 # Payloads published before the recovery-only contract still offer an interactive

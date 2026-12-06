@@ -158,8 +158,13 @@ sudo deploy/bin/verity-install
 ```
 
 It reads the digest off the running managed Server, reuses the persisted identity,
-token and project name, and repairs the bootstrap topology. If it finds two Server
-containers it stops and tells you to wait because a cutover is mid-flight.
+token and project name, and repairs the bootstrap topology. If the Gateway, sealed
+deployment, and completed update journal agree on a running promoted Server, Repair
+can also handle a stopped bootstrap Server from that installation. It preserves the
+stopped container and disables its automatic restart. Repair refuses conflicting
+Server identities or an update in progress. The public bootstrap also refuses if
+the installed signed release lacks this Repair support. Installer-driven release
+changes require a single managed Server container.
 
 On a host installed before this script existed there is no state file, so it adopts
 the Compose project off the containers that are running. If none of them carries a
