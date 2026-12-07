@@ -91,7 +91,7 @@ describe('managed first-use acceptance evidence', () => {
     const state = { password: 'synthetic', token: 'synthetic-token', sessionId: 'session' };
     const created = ['p-target', 'p-control'];
     const requests: string[] = [];
-    let visible = [{ id: 'p-control' }];
+    let visible = [{ id: 'p-target' }, { id: 'p-control' }];
     const api = async (path: string, options?: { method?: string; token?: string }) => {
       expect(options?.token).toBe(state.token);
       requests.push(`${options?.method ?? 'GET'} ${path}`);
@@ -99,6 +99,7 @@ describe('managed first-use acceptance evidence', () => {
         return { status: 201, body: { project: { id: created.shift()! } } };
       }
       if (options?.method === 'DELETE') {
+        visible = [{ id: 'p-control' }];
         return { status: 200, body: { projectId: 'p-target' } };
       }
       return { status: 200, body: visible };
@@ -109,6 +110,7 @@ describe('managed first-use acceptance evidence', () => {
     expect(requests).toEqual([
       'POST /projects',
       'POST /projects',
+      'GET /projects',
       'DELETE /projects/p-target',
       'GET /projects',
     ]);

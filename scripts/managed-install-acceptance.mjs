@@ -104,6 +104,16 @@ async function json(api, path, options = {}) {
   return response.body;
 }
 
+/** @param {Api} api @param {string} token */
+async function readProjectIds(api, token) {
+  const response = await api('/projects', { token });
+  assert.ok(
+    response.status === 200 && Array.isArray(response.body),
+    'expected a project overview array',
+  );
+  return new Set(response.body.map((row) => row.id));
+}
+
 /** @param {Api} api @param {string} token @param {string} sessionId */
 export async function readHistory(api, token, sessionId) {
   /** @type {HistoryEvent[]} */
@@ -241,6 +251,8 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
     const target = await create('Managed cleanup target');
     const control = await create('Managed cleanup control');
     assert.notEqual(target, control, 'cleanup projects must have distinct IDs');
+    const ids = await readProjectIds(api, token);
+    assert.ok(ids.has(target) && ids.has(control), 'cleanup projects are not both visible');
     return { ...state, cleanup: { target, control } };
   }
   if (phase === 'delete-cleanup-project') {
@@ -255,12 +267,7 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
   }
   if (phase === 'verify-cleanup-projects') {
     assert.ok(state.cleanup, 'cleanup projects are missing');
-    const response = await api('/projects', { token: state.token });
-    assert.ok(
-      response.status === 200 && Array.isArray(response.body),
-      'expected a project overview array',
-    );
-    const ids = new Set(response.body.map((row) => row.id));
+    const ids = await readProjectIds(api, state.token);
     assert.ok(!ids.has(state.cleanup.target), 'deleted project is still visible');
     assert.ok(ids.has(state.cleanup.control), 'control project disappeared');
     return state;
@@ -353,8 +360,9 @@ async function main() {
   });
   const expectedVersion = phase === 'verify-promoted-repair' ? process.argv[3] : undefined;
   if (phase === 'verify-promoted-repair') assert.ok(expectedVersion, 'expected a promoted version');
-  let ready = false;
-  for (let attempt = 0; attempt < 180; attempt += 1) {
+  // DELETE is issued immediately while the fixture holds the queue lock.
+  let ready = phase === 'delete-cleanup-project';
+  for (let attempt = 0; !ready && attempt < 180; attempt += 1) {
     const health = await api('/healthz').catch(() => undefined);
     if (
       health?.status === 200 &&
