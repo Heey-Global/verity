@@ -228,9 +228,17 @@ describe('DELETE /projects/:id', () => {
         const competingWorker = createPendingProjectCleanup(options);
         await competingWorker.scan();
         expect(removeVolume).toHaveBeenCalledTimes(1);
-        expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
-        expect(staged).toBe(1);
-        expect(await ctx.store.getSession(sessionId)).toBeUndefined();
+        const unavailable = vi
+          .spyOn(ctx.store, 'listSessions')
+          .mockRejectedValueOnce(new Error('session store unavailable'));
+        try {
+          expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(
+            500,
+          );
+          expect(staged).toBe(1);
+        } finally {
+          unavailable.mockRestore();
+        }
       } finally {
         resumeScan();
         await scan;
@@ -269,6 +277,12 @@ describe('DELETE /projects/:id', () => {
       const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
       try {
         const restarted = createPendingProjectCleanup(options);
+        await restarted.scan();
+        expect(await readFile(pending, 'utf8')).toContain('"resourcesRemoved":true');
+        expect(await cleanup.canRestore(id, null)).toBe(false);
+        expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
+        expect(await ctx.store.getSession(sessionId)).toBeUndefined();
+        expect(staged).toBe(1);
         await restarted.scan();
         await expect(stat(pending)).rejects.toMatchObject({ code: 'ENOENT' });
       } finally {

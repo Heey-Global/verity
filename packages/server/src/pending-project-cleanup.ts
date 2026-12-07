@@ -25,6 +25,7 @@ const pendingSchema = z.object({
   failures: z.number().int().nonnegative(),
   retryAt: z.number(),
   reason: z.string().optional(),
+  resourcesRemoved: z.boolean().optional(),
 });
 type Pending = z.infer<typeof pendingSchema>;
 const maxAttempts = 8;
@@ -259,10 +260,22 @@ export function createPendingProjectCleanup(options: {
         project.hiddenAt.getTime() < record.queuedAt
       )
         continue;
-      attempted++;
+      if (!record.resourcesRemoved) attempted++;
       try {
-        await clean(record, project.containerName);
-        await rm(path, { force: true });
+        if (!record.resourcesRemoved) {
+          await clean(record, project.containerName);
+          record = { ...record, resourcesRemoved: true, failures: 0, retryAt: 0 };
+          await writeRecord(path, record);
+        }
+        // An interrupted DELETE can leave session rows behind after hideProject.
+        // Keep the old ID fenced until a retry reaps them.
+        const session = await db
+          .selectFrom('sessions')
+          .select('session_id')
+          .where('project_id', '=', id)
+          .limit(1)
+          .executeTakeFirst();
+        if (!session) await rm(path, { force: true });
       } catch (error) {
         const failures = record.failures + 1;
         const reason = error instanceof Error ? error.message : 'Project cleanup failed';
