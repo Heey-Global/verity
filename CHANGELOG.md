@@ -6,6 +6,38 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.125.0](https://github.com/Heey-Global/verity/compare/v4.124.0...v4.125.0) (2026-12-07)
+
+
+### Features
+
+* **backup:** restore the Safe master key from its escrow ([#3330](https://github.com/Heey-Global/verity/issues/3330)) ([e73fb3e](https://github.com/Heey-Global/verity/commit/e73fb3e8cca5dcd2d7ea04cf6458d3afd7e636ac))
+* **mobile:** add the verity_docker approval card and a session allowance for reads ([#3347](https://github.com/Heey-Global/verity/issues/3347)) ([0d81370](https://github.com/Heey-Global/verity/commit/0d81370e95449a7186e8c249636c3cf324d978be))
+* **mobile:** manage secrets stored in Verity with on-device encryption ([#3326](https://github.com/Heey-Global/verity/issues/3326)) ([dfe82b5](https://github.com/Heey-Global/verity/commit/dfe82b53f738583095f7215d745f5cddc7aeb5cf))
+* **secret-contracts:** add destinations and placeholders for project secrets (ADR 0036) ([#3354](https://github.com/Heey-Global/verity/issues/3354)) ([9b42a37](https://github.com/Heey-Global/verity/commit/9b42a37aaac95d5b76fc6ed34271a600b01a0178))
+* **secrets:** use a secret stored in Verity in further projects ([#3314](https://github.com/Heey-Global/verity/issues/3314)) ([745f653](https://github.com/Heey-Global/verity/commit/745f653a9967d14d146c0347d1bdd528b9efee92))
+* **security:** sign preview connector images and expose update digests ([#3334](https://github.com/Heey-Global/verity/issues/3334)) ([514a4f6](https://github.com/Heey-Global/verity/commit/514a4f68158a41c3731abec25396d64c7ba7bb19))
+* **security:** verify sandbox and preview connector images before use ([#3340](https://github.com/Heey-Global/verity/issues/3340)) ([4f5c10c](https://github.com/Heey-Global/verity/commit/4f5c10c1e3a2d01d6d53fb65b818f89abae29678))
+* **security:** withdraw the Docker socket from the control-plane Runner ([#3348](https://github.com/Heey-Global/verity/issues/3348)) ([1db1084](https://github.com/Heey-Global/verity/commit/1db10843c34d18a8f907e284af9f716a6d51911b))
+* **server:** add an approval-gated verity_docker tool for Control diagnostics ([#3333](https://github.com/Heey-Global/verity/issues/3333)) ([a14bcee](https://github.com/Heey-Global/verity/commit/a14bcee1b31e181b9dce973d47d0da395d58476d))
+* **server:** add restart, stop, start and exec to verity_docker ([#3337](https://github.com/Heey-Global/verity/issues/3337)) ([054adf7](https://github.com/Heey-Global/verity/commit/054adf7854364dd43760aafcae9ee47cf8c0fa11))
+* **vault:** escrow the Safe master key for the backup recovery key ([#3329](https://github.com/Heey-Global/verity/issues/3329)) ([e017d1a](https://github.com/Heey-Global/verity/commit/e017d1abd11d51d28ebcbad2c9de7ec348708f3b))
+* **vault:** record plaintext releases of built-in secrets on the Safe volume ([#3352](https://github.com/Heey-Global/verity/issues/3352)) ([847d379](https://github.com/Heey-Global/verity/commit/847d379631ccd8c39d20cbb99248baa1df6b8191))
+
+
+### Bug Fixes
+
+* **backup:** check the escrowed Safe key against the snapshot's data keys ([#3350](https://github.com/Heey-Global/verity/issues/3350)) ([6f94300](https://github.com/Heey-Global/verity/commit/6f94300ae07730f8d2af77432d862663646b2bd0))
+* **deps:** update agent clis ([#3321](https://github.com/Heey-Global/verity/issues/3321)) ([4572b96](https://github.com/Heey-Global/verity/commit/4572b96948385de3b3c426e233ad80ff7e1cd79b))
+* **deps:** update agent clis ([#3344](https://github.com/Heey-Global/verity/issues/3344)) ([1a0c3cb](https://github.com/Heey-Global/verity/commit/1a0c3cb35d666fe9f358d67937a00ed23e9701a9))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.12.1 ([#3343](https://github.com/Heey-Global/verity/issues/3343)) ([108f29f](https://github.com/Heey-Global/verity/commit/108f29f16ec099b57a953b1cca44855760e8f8f2))
+* **deps:** update gvisor runtime to release-20261123.2 ([#3172](https://github.com/Heey-Global/verity/issues/3172)) ([814d99d](https://github.com/Heey-Global/verity/commit/814d99dfb169a6a9ca6e8806bbe720e5b29a3f0b))
+* **deps:** update gvisor runtime to v20261130 ([#3322](https://github.com/Heey-Global/verity/issues/3322)) ([2451ba9](https://github.com/Heey-Global/verity/commit/2451ba9569b20068e9b3ba91e7afc3d2dcdc59d2))
+* **installer:** repair a promoted server with a stopped bootstrap container ([#3335](https://github.com/Heey-Global/verity/issues/3335)) ([da0661d](https://github.com/Heey-Global/verity/commit/da0661d7b805f8c4a2651d52a9d07768e0174db1))
+* **sandbox:** diagnose protected builds and reconcile host starts ([#3332](https://github.com/Heey-Global/verity/issues/3332)) ([4e9a483](https://github.com/Heey-Global/verity/commit/4e9a483d2e34deddf3fbc3b56dcf70b58e887ece))
+* **server:** retry runner resource cleanup after project deletion ([#3349](https://github.com/Heey-Global/verity/issues/3349)) ([80b7577](https://github.com/Heey-Global/verity/commit/80b7577ae844b84fb5724d0dba8ab8382981dd17))
+* **vault:** harden the Safe container and create its key only on a mounted volume ([#3351](https://github.com/Heey-Global/verity/issues/3351)) ([b4d7c2f](https://github.com/Heey-Global/verity/commit/b4d7c2f538d711d8eafe7b87eb9ff1ab95b9d838))
+
 ## [4.124.0](https://github.com/Heey-Global/verity/compare/v4.123.0...v4.124.0) (2026-12-05)
 
 
