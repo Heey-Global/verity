@@ -26,7 +26,10 @@ import { ProvisioningError, projectClonePath, type ProjectRelayControl } from '.
  *  bind-mount clone path (irreversibly — the operator explicitly chose this;
  *  the design says keep is the default, force-clean is explicit). */
 export interface Deprovisioner {
-  deprovision(projectId: string, opts: { purge: boolean }): Promise<ProjectRecord>;
+  deprovision(
+    projectId: string,
+    opts: { purge: boolean; deleting?: boolean },
+  ): Promise<ProjectRecord>;
 }
 
 /** Run `task` under a deadline. A task that never settles keeps running — there
@@ -110,9 +113,16 @@ export class DeprovisionerImpl implements Deprovisioner {
      *  so every step is bounded and the deprovision moves on. Generous by
      *  design: the Docker client already caps its own calls at 30s. */
     private readonly teardownStepTimeoutMs: number = 60_000,
+    private readonly stageDeletionCleanup?: (
+      project: ProjectRecord,
+      personTags: string[],
+    ) => Promise<void>,
   ) {}
 
-  async deprovision(projectId: string, opts: { purge: boolean }): Promise<ProjectRecord> {
+  async deprovision(
+    projectId: string,
+    opts: { purge: boolean; deleting?: boolean },
+  ): Promise<ProjectRecord> {
     // Read the row up front (unlocked) to know what to tear down.
     const project = await this.store.getProject(projectId);
     if (project === undefined) {
@@ -127,7 +137,7 @@ export class DeprovisionerImpl implements Deprovisioner {
   private async deprovisionProject(
     projectId: string,
     project: ProjectRecord,
-    opts: { purge: boolean },
+    opts: { purge: boolean; deleting?: boolean },
   ): Promise<ProjectRecord> {
     // A failed or interrupted deletion must never look like an accidentally lost container.
     await withProjectWrite(this.store, this.db, projectId, async (tx) => {
@@ -224,6 +234,13 @@ export class DeprovisionerImpl implements Deprovisioner {
     const personalSandboxes = (await this.store.projectSandboxes.list(project.id))
       .filter((sandbox) => !sandbox.projectDefault)
       .map((sandbox) => sandboxIdentity(project, sandbox));
+    const deferredCleanup = opts.purge && opts.deleting && this.stageDeletionCleanup !== undefined;
+    if (deferredCleanup) {
+      await this.stageDeletionCleanup?.(
+        project,
+        personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
+      );
+    }
     for (const sandbox of personalSandboxes) {
       const tag = sandboxPersonTag(sandbox.userId);
       await bestEffort(
@@ -265,30 +282,32 @@ export class DeprovisionerImpl implements Deprovisioner {
       await bestEffort('clone-purge', () => {
         if (this.isDir(clonePath)) this.removeDir(clonePath);
       });
-      if (this.runnerRuntimeRoot !== undefined) {
-        const runtimePath = join(this.runnerRuntimeRoot, project.id);
-        await bestEffort('runner-runtime-purge', () => {
-          if (this.isDir(runtimePath)) this.removeDir(runtimePath);
-        });
-      }
-      // After container-remove above: the daemon refuses to remove a volume a
-      // container still references. Named, so the disk GC never reclaims it —
-      // this is its only way out.
-      await bestEffort('node-modules-volume-remove', () =>
-        this.docker.removeVolume?.(projectNodeModulesVolumeName(project.id)),
-      );
-      for (const sandbox of personalSandboxes) {
-        const tag = sandboxPersonTag(sandbox.userId);
+      if (!deferredCleanup) {
         if (this.runnerRuntimeRoot !== undefined) {
-          // `<runners>/<tag>/<projectId>`: the person's other projects stay.
-          const runtimePath = join(this.runnerRuntimeRoot, tag, project.id);
-          await bestEffort(`personal-runner-runtime-purge ${tag}`, () => {
+          const runtimePath = join(this.runnerRuntimeRoot, project.id);
+          await bestEffort('runner-runtime-purge', () => {
             if (this.isDir(runtimePath)) this.removeDir(runtimePath);
           });
         }
-        await bestEffort(`personal-node-modules-volume-remove ${tag}`, () =>
-          this.docker.removeVolume?.(sandbox.nodeModulesVolume),
+        // After container-remove above: the daemon refuses to remove a volume a
+        // container still references. Named, so the disk GC never reclaims it —
+        // this is its only way out.
+        await bestEffort('node-modules-volume-remove', () =>
+          this.docker.removeVolume?.(projectNodeModulesVolumeName(project.id)),
         );
+        for (const sandbox of personalSandboxes) {
+          const tag = sandboxPersonTag(sandbox.userId);
+          if (this.runnerRuntimeRoot !== undefined) {
+            // `<runners>/<tag>/<projectId>`: the person's other projects stay.
+            const runtimePath = join(this.runnerRuntimeRoot, tag, project.id);
+            await bestEffort(`personal-runner-runtime-purge ${tag}`, () => {
+              if (this.isDir(runtimePath)) this.removeDir(runtimePath);
+            });
+          }
+          await bestEffort(`personal-node-modules-volume-remove ${tag}`, () =>
+            this.docker.removeVolume?.(sandbox.nodeModulesVolume),
+          );
+        }
       }
     }
 

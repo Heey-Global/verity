@@ -1,5 +1,5 @@
 import type { ProjectRecord } from '@verity/store';
-import type { FastifyBaseLogger } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { EmbeddedServerConfig } from './embedded-types.js';
@@ -9,6 +9,7 @@ import {
   type DevcontainerFeatureSource,
 } from './provisioner.js';
 import { DeprovisionerImpl } from './deprovisioner.js';
+import { createPendingProjectCleanup } from './pending-project-cleanup.js';
 import type { createEmbeddedGitHub } from './embedded-github.js';
 import type { createEmbeddedForgeProxy } from './embedded-forge-proxy.js';
 import type { createEmbeddedPreviewMutations } from './embedded-preview-mutations.js';
@@ -345,6 +346,16 @@ export function createEmbeddedProvisioning({
     // devcontainer keep using the default sandbox image.
     ...devcontainerProvisionerOptionsForDockerBaseUrl(dockerBaseUrl, devcontainerFeature),
   });
+  const projectCleanup =
+    config.dataVolumeRoot === undefined
+      ? undefined
+      : createPendingProjectCleanup({
+          db,
+          docker,
+          root: config.dataVolumeRoot,
+          ...(config.dataVolume === undefined ? {} : { dataVolume: config.dataVolume }),
+          warn: (fields, message) => runtime.log.warn(fields, message),
+        });
   const deprovisioner = new DeprovisionerImpl(
     eventStore,
     db,
@@ -371,6 +382,19 @@ export function createEmbeddedProvisioning({
     // Revoked fail-closed on teardown: `relay.stop` above is best-effort, so
     // its capability revocation is repeated here where a failure is fatal.
     signingCapabilities,
+    undefined,
+    projectCleanup?.stage,
   );
-  return { provisioner, deprovisioner };
+  function installProjectCleanup(app: FastifyInstance): void {
+    if (!projectCleanup) return;
+    app.addHook('onReady', (done) => {
+      projectCleanup.worker.start();
+      done();
+    });
+    app.addHook('onClose', async () => {
+      projectCleanup.worker.stop();
+      await projectCleanup.worker.settled();
+    });
+  }
+  return { provisioner, deprovisioner, installProjectCleanup };
 }

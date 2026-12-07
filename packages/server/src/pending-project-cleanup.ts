@@ -1,0 +1,258 @@
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir } from 'node:fs/promises';
+import { hostname } from 'node:os';
+import { dirname, join } from 'node:path';
+import type { Database } from '@verity/store';
+import type { Kysely } from 'kysely';
+import { z } from 'zod';
+import { backupLifecycle } from './backup/lifecycle.js';
+import type { DockerClient } from './docker.js';
+import { createSessionCleanupWorker } from './pending-session-cleanup.js';
+import { getProjectInTx, withProjectLock } from './project-persistence.js';
+import { projectNodeModulesVolumeName } from './sandbox-identity.js';
+
+const projectIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/);
+const pendingSchema = z.object({
+  projectId: projectIdSchema.refine((id) => !/^u[a-f0-9]{16}$/.test(id)),
+  createdAt: z.number(),
+  queuedAt: z.number(),
+  personTags: z.array(z.string().regex(/^u[a-f0-9]{16}$/)),
+  failures: z.number().int().nonnegative(),
+  retryAt: z.number(),
+  reason: z.string().optional(),
+});
+type Pending = z.infer<typeof pendingSchema>;
+const maxAttempts = 8;
+
+async function writeRecord(path: string, record: Pending): Promise<void> {
+  const temp = `${path}.${randomUUID()}`;
+  try {
+    const file = await open(temp, 'wx', 0o600);
+    try {
+      await file.writeFile(JSON.stringify(record));
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await rename(temp, path);
+    const parent = await open(dirname(path), 'r');
+    try {
+      await parent.sync();
+    } finally {
+      await parent.close();
+    }
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+async function directoryExists(path: string): Promise<boolean> {
+  const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (stat === undefined) return false;
+  if (!stat.isDirectory()) throw new Error('Runner path is not a directory');
+  return true;
+}
+
+export function createPendingProjectCleanup(options: {
+  db: Kysely<Database>;
+  docker: DockerClient;
+  root: string;
+  dataVolume?: string;
+  warn: (fields: Record<string, unknown>, message: string) => void;
+}) {
+  const { db, docker, root, dataVolume, warn } = options;
+  const records = join(root, 'pending-project-cleanup');
+  const runners = join(root, 'runners');
+  const pathFor = (id: string) => join(records, `${id}.json`);
+
+  async function removeRunner(projectId: string, personTag?: string): Promise<void> {
+    const parent = personTag === undefined ? runners : join(runners, personTag);
+    const path = join(parent, projectId);
+    if (
+      !(await directoryExists(root)) ||
+      !(await directoryExists(runners)) ||
+      !(await directoryExists(parent)) ||
+      !(await directoryExists(path))
+    )
+      return;
+    try {
+      await rm(path, { recursive: true, force: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code !== 'EACCES' && code !== 'EPERM') || !dataVolume || !docker.waitContainer)
+        throw error;
+      // Use the installed Server image, never a project-selected image. The
+      // maintenance container sees only this Runner's directory and has no network.
+      const self = await docker.inspectContainer(hostname());
+      if (!self.imageId || !/^sha256:[a-f0-9]{64}$/.test(self.imageId))
+        throw new Error('Trusted maintenance image unavailable', { cause: error });
+      const name = `verity-query-${randomUUID()}`;
+      const subpath =
+        personTag === undefined ? `runners/${projectId}` : `runners/${personTag}/${projectId}`;
+      const { id } = await docker.createContainer({
+        name,
+        image: self.imageId,
+        restartPolicy: 'no',
+        user: '0:0',
+        network: 'none',
+        readOnlyRootfs: true,
+        capDrop: ['ALL'],
+        capAdd: ['DAC_OVERRIDE'],
+        securityOpt: ['no-new-privileges=true'],
+        pidsLimit: 16,
+        entrypoint: ['/bin/sh', '-ec'],
+        command: ['timeout 10 find /runner -xdev -mindepth 1 -delete'],
+        volumeMounts: [{ volume: dataVolume, subpath, target: '/runner' }],
+        labels: { 'verity.project-id': projectId, 'verity.component': 'storage-maintenance' },
+      });
+      try {
+        await docker.startContainer(id);
+        if ((await docker.waitContainer(id, { timeoutMs: 15_000 })) !== 0)
+          throw new Error('Runner maintenance failed', { cause: error });
+      } finally {
+        await docker.removeContainer(id);
+      }
+      if (await directoryExists(path)) await rmdir(path);
+    }
+    if (await directoryExists(path)) throw new Error('Runner directory is still present');
+  }
+
+  async function clean(record: Pending): Promise<void> {
+    const { projectId } = record;
+    if (!docker.listContainers || !docker.listVolumes || !docker.removeVolume)
+      throw new Error('Docker cleanup inventory unavailable');
+    const containers = await docker.listContainers();
+    if (
+      containers.some(
+        (container) =>
+          container.labels?.['verity.project-id'] === projectId &&
+          !['exited', 'dead'].includes(container.state ?? ''),
+      )
+    )
+      throw new Error('Project still has a live or startable container');
+    const baseVolume = projectNodeModulesVolumeName(projectId);
+    const failures: string[] = [];
+    for (const tag of [undefined, ...record.personTags]) {
+      try {
+        await removeRunner(projectId, tag);
+      } catch {
+        failures.push('Runner directory could not be removed');
+      }
+      const name = tag === undefined ? baseVolume : `${baseVolume}--${tag}`;
+      const volume = (await docker.listVolumes()).find((entry) => entry.name === name);
+      if (!volume) continue;
+      const createdAt = Date.parse(volume.createdAt ?? '');
+      if (
+        volume.labels['verity.project-id'] !== projectId ||
+        volume.labels['verity.sandbox-person'] !== tag ||
+        !Number.isFinite(createdAt) ||
+        createdAt > record.queuedAt
+      ) {
+        failures.push('Volume ownership could not be confirmed');
+        continue;
+      }
+      try {
+        await docker.removeVolume(name);
+        if ((await docker.listVolumes()).some((entry) => entry.name === name))
+          failures.push('Volume is still present');
+      } catch {
+        failures.push('Volume could not be removed (it may still be attached)');
+      }
+    }
+    if (failures.length > 0) throw new Error([...new Set(failures)].join('; '));
+  }
+
+  async function scan(): Promise<void> {
+    if (!(await directoryExists(records))) return;
+    let attempted = 0;
+    for (const name of await readdir(records)) {
+      if (!name.endsWith('.json')) continue;
+      const id = name.slice(0, -5);
+      if (!projectIdSchema.safeParse(id).success) continue;
+      await backupLifecycle.mutate([id], () =>
+        withProjectLock(db, id, async (tx) => {
+          const path = pathFor(id);
+          let record: Pending;
+          try {
+            if (!(await lstat(path)).isFile()) return;
+            record = pendingSchema.parse(JSON.parse(await readFile(path, 'utf8')) as unknown);
+          } catch (error) {
+            warn(
+              { projectId: id, err: error },
+              'Project resource cleanup record could not be read',
+            );
+            return;
+          }
+          if (
+            record.projectId !== id ||
+            record.retryAt > Date.now() ||
+            record.failures >= maxAttempts
+          )
+            return;
+          const project = await getProjectInTx(tx, id);
+          // A visible (possibly restored) project cannot authorize deferred
+          // removal. The row lock also fences a restore during the deletion.
+          if (
+            !(project?.hiddenAt instanceof Date) ||
+            !Number.isFinite(project.hiddenAt.getTime()) ||
+            project.state !== 'absent' ||
+            project.createdAt.getTime() !== record.createdAt ||
+            project.hiddenAt.getTime() < record.queuedAt
+          )
+            return;
+          attempted++;
+          try {
+            await clean(record);
+            await rm(path, { force: true });
+          } catch (error) {
+            const failures = record.failures + 1;
+            const reason = error instanceof Error ? error.message : 'Project cleanup failed';
+            await writeRecord(path, {
+              ...record,
+              failures,
+              reason,
+              retryAt: Date.now() + Math.min(30_000 * 2 ** (failures - 1), 3_600_000),
+            });
+            warn({ projectId: id, failures, reason }, 'Project resource cleanup did not complete');
+          }
+        }),
+      );
+      if (attempted >= 4) break;
+    }
+  }
+
+  const worker = createSessionCleanupWorker(scan, (err) =>
+    warn({ err }, 'Project resource cleanup scan failed'),
+  );
+  return {
+    worker,
+    scan,
+    async stage(this: void, project: { id: string; createdAt: Date }, personTags: string[]) {
+      const parsed = pendingSchema.safeParse({
+        projectId: project.id,
+        createdAt: project.createdAt.getTime(),
+        queuedAt: Date.now(),
+        personTags,
+        failures: 0,
+        retryAt: 0,
+      });
+      // A person-runtime parent can share the namespace of an old project ID.
+      if (!parsed.success) {
+        warn(
+          { projectId: project.id },
+          'Project resource cleanup cannot confirm a safe Runner path',
+        );
+        return;
+      }
+      await withProjectLock(db, project.id, async () => {
+        await mkdir(records, { recursive: true, mode: 0o700 });
+        if (!(await directoryExists(records)))
+          throw new Error('Project cleanup directory unavailable');
+        await writeRecord(pathFor(project.id), parsed.data);
+      });
+    },
+  };
+}

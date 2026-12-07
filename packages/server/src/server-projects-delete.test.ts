@@ -1,3 +1,6 @@
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Backend } from '@verity/session';
 import { type ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
@@ -14,6 +17,10 @@ import {
   dispatchTurn,
   isBusy,
 } from './server-fixture.test-helper.js';
+import { DeprovisionerImpl } from './deprovisioner.js';
+import { createPendingProjectCleanup } from './pending-project-cleanup.js';
+import { fakeDocker } from './provisioner.test-helper.js';
+import { projectNodeModulesVolumeName, sandboxPersonTag } from './sandbox-identity.js';
 import { buildServer } from './server.js';
 
 describe('DELETE /projects/:id', () => {
@@ -40,6 +47,179 @@ describe('DELETE /projects/:id', () => {
       })),
     };
   }
+
+  it('resumes permission and volume cleanup after deletion and restart', async () => {
+    const id = 'p-durable-resource-cleanup';
+    const root = await mkdtemp(join(tmpdir(), 'verity-project-cleanup-'));
+    const runner = join(root, 'runners', id);
+    const protectedDirectory = join(runner, 'private');
+    const tag = sandboxPersonTag('cleanup-member');
+    const personalRunner = join(root, 'runners', tag, id);
+    const unrelated = join(root, 'runners', tag, 'other-project');
+    const name = projectNodeModulesVolumeName(id);
+    const volume = {
+      name,
+      labels: { 'verity.project-id': id },
+      createdAt: new Date(0).toISOString(),
+    };
+    let volumes = [
+      volume,
+      {
+        ...volume,
+        name: `${name}--${tag}`,
+        labels: { ...volume.labels, 'verity.sandbox-person': tag },
+      },
+      { ...volume, name: 'other-volume' },
+    ];
+    let busy = true;
+    const removeVolume = vi.fn(async (volumeName: string) => {
+      if (busy) throw new Error('volume is in use');
+      volumes = volumes.filter((entry) => entry.name !== volumeName);
+    });
+    const { client: docker, calls } = fakeDocker({
+      listVolumes: async () => volumes,
+      removeVolume,
+      inspectContainer: async (container) => ({
+        id: container,
+        running: true,
+        imageId: `sha256:${'a'.repeat(64)}`,
+      }),
+      waitContainer: async () => {
+        await chmod(protectedDirectory, 0o700);
+        await rm(protectedDirectory, { recursive: true });
+        return 0;
+      },
+    });
+    const warn = vi.fn();
+    const options = { root, db: ctx.db, docker, warn, dataVolume: 'test-data' };
+    const cleanup = createPendingProjectCleanup(options);
+    const deprovisioner = new DeprovisionerImpl(
+      ctx.store,
+      ctx.db,
+      docker,
+      root,
+      undefined,
+      undefined,
+      undefined,
+      join(root, 'runners'),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      cleanup.stage,
+    );
+    const a = buildServer({ eventStore: ctx.store, bus, conductor, deprovisioner });
+    const pending = join(root, 'pending-project-cleanup', `${id}.json`);
+    try {
+      await ctx.store.upsertProject({
+        id,
+        owner: 'org',
+        repo: 'durable-cleanup',
+        containerName: 'dev-cleanup',
+        state: 'active',
+      });
+      await mkdir(protectedDirectory, { recursive: true });
+      await ctx.db
+        .insertInto('users')
+        .values({ id: 'cleanup-member', role: 'member', status: 'active' })
+        .execute();
+      await ctx.store.projectSandboxes.ensure(id, 'cleanup-member');
+      await mkdir(personalRunner, { recursive: true });
+      await mkdir(unrelated);
+      await writeFile(join(protectedDirectory, 'runner-state'), 'fixture');
+      await chmod(protectedDirectory, 0);
+      expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
+      expect(await stat(runner)).toBeDefined();
+      expect(removeVolume).not.toHaveBeenCalled();
+
+      await cleanup.scan();
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          failures: 1,
+          reason: expect.stringContaining('Volume could not be removed'),
+        }),
+        expect.any(String),
+      );
+      expect(await readFile(pending, 'utf8')).toContain('"failures":1');
+      expect(calls.filter((call) => call.method === 'createContainer')).toEqual(
+        process.getuid?.() === 0
+          ? []
+          : [
+              expect.objectContaining({
+                payload: expect.objectContaining({
+                  network: 'none',
+                  volumeMounts: [
+                    { volume: 'test-data', subpath: `runners/${id}`, target: '/runner' },
+                  ],
+                }),
+              }),
+            ],
+      );
+      await expect(stat(runner)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(stat(personalRunner)).rejects.toMatchObject({ code: 'ENOENT' });
+
+      busy = false;
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      try {
+        const restarted = createPendingProjectCleanup(options);
+        await restarted.scan();
+        await expect(stat(pending)).rejects.toMatchObject({ code: 'ENOENT' });
+      } finally {
+        clock.mockRestore();
+      }
+      expect(await stat(unrelated)).toBeDefined();
+      expect(volumes.map((entry) => entry.name)).toEqual(['other-volume']);
+    } finally {
+      await a.close();
+      await chmod(protectedDirectory, 0o700).catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps restored Runner data and a volume without matching ownership', async () => {
+    const id = 'p-cleanup-restored';
+    const root = await mkdtemp(join(tmpdir(), 'verity-project-cleanup-'));
+    const runner = join(root, 'runners', id);
+    const volume = {
+      name: projectNodeModulesVolumeName(id),
+      labels: { 'verity.project-id': 'another-project' },
+      createdAt: new Date(0).toISOString(),
+    };
+    const removeVolume = vi.fn(async () => {});
+    const { client: docker } = fakeDocker({ listVolumes: async () => [volume], removeVolume });
+    const cleanup = createPendingProjectCleanup({ root, db: ctx.db, docker, warn: vi.fn() });
+    const pending = join(root, 'pending-project-cleanup', `${id}.json`);
+    try {
+      await ctx.store.upsertProject({
+        id,
+        owner: 'org',
+        repo: 'restored',
+        containerName: 'dev-restored',
+        state: 'absent',
+      });
+      const project = await ctx.store.getProject(id);
+      if (!project) throw new Error('missing fixture project');
+      await cleanup.stage(project, []);
+      await ctx.store.hideProject(id);
+      await cleanup.scan();
+      expect(await readFile(pending, 'utf8')).toContain('Volume ownership could not be confirmed');
+      await ctx.db.updateTable('projects').set({ hidden_at: null }).where('id', '=', id).execute();
+      await mkdir(runner, { recursive: true });
+
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      try {
+        await cleanup.scan();
+      } finally {
+        clock.mockRestore();
+      }
+      expect(await stat(runner)).toBeDefined();
+      expect(removeVolume).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   it.each([false, true])(
     'runs image cleanup only after hiding, without making cleanup failure undo deletion (%s)',
@@ -125,7 +305,7 @@ describe('DELETE /projects/:id', () => {
       const res = await a.inject({ method: 'DELETE', url: '/projects/p-delete' });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ projectId: 'p-delete' });
-      expect(d.deprovision).toHaveBeenCalledWith('p-delete', { purge: true });
+      expect(d.deprovision).toHaveBeenCalledWith('p-delete', { purge: true, deleting: true });
       // Soft-delete: the row survives (hidden) so the installation-sync can't
       // resurrect it, but it drops out of the picker's listProjects.
       expect((await ctx.store.getProject('p-delete'))?.hiddenAt).toBeInstanceOf(Date);
@@ -917,7 +1097,10 @@ describe('DELETE /projects/:id', () => {
       // make the project undeletable again.
       expect(res.statusCode).toBe(200);
       expect((await ctx.store.getProject('p-session-stuck'))?.hiddenAt).toBeInstanceOf(Date);
-      expect(d.deprovision).toHaveBeenCalledWith('p-session-stuck', { purge: true });
+      expect(d.deprovision).toHaveBeenCalledWith('p-session-stuck', {
+        purge: true,
+        deleting: true,
+      });
     } finally {
       await a.close();
       await ctx.store.deleteSession('s-stuck');

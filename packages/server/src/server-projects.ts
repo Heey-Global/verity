@@ -673,7 +673,7 @@ export function installProjects(
       }
       if (deps.deprovisioner) {
         try {
-          await deps.deprovisioner.deprovision(id, { purge: true });
+          await deps.deprovisioner.deprovision(id, { purge: true, deleting: true });
         } catch (error) {
           request.log.error({ err: error, projectId: id }, 'verity: project delete cleanup failed');
           throw error;

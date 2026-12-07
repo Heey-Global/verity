@@ -134,7 +134,7 @@ export async function updateProjectStateInTx(
  *  wrapper gives a tx-scoped connection; the SELECT … FOR UPDATE runs through
  *  raw `sql` (kysely's typed query DSL doesn't expose `FOR UPDATE` on a
  *  `selectFrom`). */
-async function withProjectLock<T>(
+export async function withProjectLock<T>(
   db: Kysely<Database>,
   projectId: string,
   work: (tx: Kysely<Database>) => Promise<T>,
