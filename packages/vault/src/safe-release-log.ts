@@ -48,7 +48,9 @@ const logSchema = z
     total: z.number().int().min(0),
     entries: z.array(entrySchema).max(SAFE_RELEASE_LOG_LIMIT),
   })
-  .strict();
+  .strict()
+  // A count below the kept entries was lowered by hand, which would hide a flood.
+  .refine((log) => log.total >= log.entries.length);
 
 export type SafeReleaseLogEntry = z.infer<typeof entrySchema>;
 export type SafeReleaseLog = z.infer<typeof logSchema>;

@@ -74,7 +74,12 @@ describe('Safe release log', () => {
 
   // Starting over would erase what the log showed, which is what a tamperer wants.
   it('refuses to append to a damaged log and leaves it in place', async () => {
-    for (const damaged of ['{"format":1', '{"format":1,"since":"x","total":0,"entries":[]}']) {
+    const entry = { at: '2026-12-07T10:00:00.000Z', ...release(1) };
+    for (const damaged of [
+      '{"format":1',
+      '{"format":1,"since":"x","total":0,"entries":[]}',
+      JSON.stringify({ format: 1, since: entry.at, total: 0, entries: [entry] }),
+    ]) {
       await writeFile(path, damaged);
       await expect(recordSafeRelease(path, release(1))).rejects.toBeInstanceOf(
         SafeReleaseLogDamagedError,
