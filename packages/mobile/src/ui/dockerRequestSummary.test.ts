@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { dockerRequestSummary } from './dockerRequestSummary.js';
+import { dockerRequestSummary, quoteDockerCommand } from './dockerRequestSummary.js';
 import { permissionSummary } from './permissionSummary.js';
 
 /** The server's own lists, read from its source: the app must not offer a session
@@ -50,6 +50,20 @@ describe('dockerRequestSummary', () => {
       readOnly: false,
     });
     expect(summary?.detail).toContain('90 seconds');
+  });
+
+  // The card is the only guard on `exec`; arguments that read alike would let a command run
+  // that the approver did not see.
+  it('keeps argument boundaries visible', () => {
+    expect(quoteDockerCommand(['ls', 'a b'])).not.toBe(quoteDockerCommand(['ls', 'a', 'b']));
+    expect(quoteDockerCommand(['sh', '-c', 'rm -rf /tmp/x'])).toBe("sh -c 'rm -rf /tmp/x'");
+    expect(quoteDockerCommand(['echo', "it's"])).toBe("echo 'it'\\''s'");
+    expect(quoteDockerCommand(['printf', 'a\nrm -rf /'])).toBe("printf $'a\\nrm -rf /'");
+    expect(quoteDockerCommand(['true', ''])).toBe("true ''");
+    expect(
+      dockerRequestSummary({ operation: 'exec', container: 'web', command: ['ls', 'a b'] })
+        ?.commandLine,
+    ).toBe("docker exec web ls 'a b'");
   });
 
   it('describes the log window and line count', () => {

@@ -1,4 +1,8 @@
-import { spellOutBidiControls, type DockerRequestSummary } from '@verity/mobile';
+import {
+  quoteDockerCommand,
+  spellOutBidiControls,
+  type DockerRequestSummary,
+} from '@verity/mobile';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -91,7 +95,7 @@ export function DockerApprovalCard({
             <View style={styles.nodeText}>
               {summary.command !== undefined ? (
                 <Text variant="code" style={styles.compactCode} selectable>
-                  {spellOutBidiControls(summary.command.join(' '))}
+                  {spellOutBidiControls(quoteDockerCommand(summary.command))}
                 </Text>
               ) : (
                 <Text variant="bodySmall" style={styles.emphasis}>

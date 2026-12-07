@@ -820,6 +820,7 @@ export { sameSnapshotValue, reuseSnapshotRecords } from './snapshotIdentity.js';
 export { matrixSendSummary, type MatrixSendSummary } from './ui/matrixSendSummary.js';
 export {
   dockerRequestSummary,
+  quoteDockerCommand,
   type DockerRequestOperation,
   type DockerRequestSummary,
 } from './ui/dockerRequestSummary.js';

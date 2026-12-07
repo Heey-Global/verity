@@ -87,6 +87,34 @@ function summary(
   };
 }
 
+/**
+ * One argument as a shell would need it written, so the approver sees where each argument
+ * begins and ends: `['ls', 'a b']` and `['ls', 'a', 'b']` must not read alike. Control
+ * characters are spelled out, so a newline cannot push part of an argument out of view.
+ */
+function quoteDockerArgument(argument: string): string {
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/u.test(argument)) return argument;
+  // eslint-disable-next-line no-control-regex -- control characters are what this spells out
+  if (!/[\u0000-\u001f\u007f]/u.test(argument)) return `'${argument.replaceAll("'", `'\\''`)}'`;
+  const escaped = [...argument]
+    .map((char) => {
+      const code = char.codePointAt(0) ?? 0;
+      if (char === '\\') return '\\\\';
+      if (char === "'") return "\\'";
+      if (char === '\n') return '\\n';
+      if (char === '\t') return '\\t';
+      if (char === '\r') return '\\r';
+      return code < 0x20 || code === 0x7f ? `\\x${code.toString(16).padStart(2, '0')}` : char;
+    })
+    .join('');
+  return `$'${escaped}'`;
+}
+
+/** An argument list written as one shell-quoted line. */
+export function quoteDockerCommand(command: readonly string[]): string {
+  return command.map(quoteDockerArgument).join(' ');
+}
+
 export function dockerRequestSummary(input: unknown): DockerRequestSummary | null {
   const value = record(input);
   if (value === null) return null;
@@ -161,11 +189,16 @@ export function dockerRequestSummary(input: unknown): DockerRequestSummary | nul
         typeof timeout !== 'number'
       )
         return null;
-      return summary(operation, 'Run command', `docker exec ${container} ${command.join(' ')}`, {
-        container,
-        command,
-        detail: `Verity stops waiting after ${String(timeout)} seconds`,
-      });
+      return summary(
+        operation,
+        'Run command',
+        `docker exec ${container} ${quoteDockerCommand(command)}`,
+        {
+          container,
+          command,
+          detail: `Verity stops waiting after ${String(timeout)} seconds`,
+        },
+      );
     }
     default:
       return null;
