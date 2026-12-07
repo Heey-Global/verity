@@ -192,7 +192,24 @@ describe('DELETE /projects/:id', () => {
       await mkdir(unrelated);
       await writeFile(join(protectedDirectory, 'runner-state'), 'fixture');
       await chmod(protectedDirectory, 0);
-      expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
+      const sessionId = 's-durable-cleanup';
+      await ctx.store.createSession({
+        sessionId,
+        worktree: '/wt/cleanup',
+        model: 'm',
+        projectId: id,
+      });
+      const listSessions = ctx.store.listSessions.bind(ctx.store);
+      const interrupted = vi.spyOn(ctx.store, 'listSessions').mockImplementation(async () => {
+        if ((await ctx.store.getProject(id))?.hiddenAt) throw new Error('interrupted after hiding');
+        return listSessions();
+      });
+      try {
+        expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(500);
+        expect(await ctx.store.getSession(sessionId)).toBeDefined();
+      } finally {
+        interrupted.mockRestore();
+      }
       expect(await stat(runner)).toBeDefined();
       expect(removeVolume).not.toHaveBeenCalled();
 
@@ -210,6 +227,7 @@ describe('DELETE /projects/:id', () => {
         await Promise.race([scanReachedVolume, scan]);
         expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
         expect(staged).toBe(1);
+        expect(await ctx.store.getSession(sessionId)).toBeUndefined();
       } finally {
         resumeScan();
         await scan;

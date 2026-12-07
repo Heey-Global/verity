@@ -564,9 +564,8 @@ export function installProjects(
     if (project === undefined) {
       return { code: 404, body: { error: `project ${id} not found` } };
     }
-    // A hidden project already handed off resource removal to the cleanup worker.
-    if (project.hiddenAt !== null) return { code: 200, body: { projectId: id } };
-    if (!deps.deprovisioner && project.state !== 'absent') {
+    const alreadyHidden = project.hiddenAt !== null;
+    if (!alreadyHidden && !deps.deprovisioner && project.state !== 'absent') {
       return { code: 503, body: { error: 'multi-repo provisioning is not configured' } };
     }
     // The project's sessions have to go with it. They are bound by
@@ -651,66 +650,73 @@ export function installProjects(
     projectsBeingDeleted.add(id);
     const quiesced = new Set<string>();
     try {
-      // The flag turns new spawns away; one already past it is mid-worktree and
-      // has to land (or fail) before the purge removes the clone root under it.
-      // Unlike a session that will not quiesce — which the deprovision kills
-      // anyway — a spawn still writing into the clone root has no such backstop,
-      // so if it does not settle in time the delete gives up instead of purging
-      // underneath it. Nothing is torn down yet at this point, so the project is
-      // simply still there and the operator can delete it again.
-      if (!(await settleProjectSpawns(id, request.log))) {
-        return {
-          code: 409,
-          body: { error: `project ${id} still has a session spawn in flight; try again` },
-        };
-      }
-      for (const sessionId of await listProjectSessionIds()) {
-        // Retried once: the steps are ordinary store/conductor calls, and a
-        // transient failure is worth a second attempt while stopping the work
-        // still means something. A session that stays unquiesced does NOT abort
-        // the delete — the deprovision below stops the container the agent runs
-        // in, which is the actual kill, and refusing would put the project back
-        // in the undeletable state a wedged conductor used to leave it in. It
-        // does cost the session its row (see the second pass).
-        if ((await quiesce(sessionId)) || (await quiesce(sessionId))) quiesced.add(sessionId);
-      }
-      if (deps.deprovisioner) {
-        try {
-          await deps.deprovisioner.deprovision(id, { purge: true, deleting: true });
-        } catch (error) {
-          request.log.error({ err: error, projectId: id }, 'verity: project delete cleanup failed');
-          throw error;
+      // A retry can finish reaping sessions after an interrupted delete. Resource
+      // teardown was already handed off when the project was hidden.
+      if (!alreadyHidden) {
+        // The flag turns new spawns away; one already past it is mid-worktree and
+        // has to land (or fail) before the purge removes the clone root under it.
+        // Unlike a session that will not quiesce — which the deprovision kills
+        // anyway — a spawn still writing into the clone root has no such backstop,
+        // so if it does not settle in time the delete gives up instead of purging
+        // underneath it. Nothing is torn down yet at this point, so the project is
+        // simply still there and the operator can delete it again.
+        if (!(await settleProjectSpawns(id, request.log))) {
+          return {
+            code: 409,
+            body: { error: `project ${id} still has a session spawn in flight; try again` },
+          };
         }
-      }
-      // Soft-delete: the row (and its stable id/settings) stays, marked hidden,
-      // so the GitHub-installation sync can't resurrect it on the next
-      // `GET /projects`. The container is already gone via the deprovision
-      // above, whose resource cleanup is best-effort by design: a wedged relay
-      // or an unremovable clone directory reports itself in the log rather than
-      // leaving the project stuck in the overview forever. Its credential
-      // revocation is not — a deprovision that could not revoke the project's
-      // capabilities throws, and we never reach this line, so no project is
-      // hidden while a leaked capability still redeems.
-      // Re-adding the same repo (POST /projects, restore) un-hides it.
-      const hidden = await projectDeleteStore(deps.eventStore).hideProject(id);
-      if (!hidden) {
-        return { code: 404, body: { error: `project ${id} not found` } };
-      }
-      // Before the image cleanup, so the trail reads deletion first, removals second.
-      // Best-effort: the deletion has happened, and a lost record becomes a write gap.
-      try {
-        await deps.audit?.recorder.projectDeleted({
-          projectId: id,
-          projectLabel: `${project.owner}/${project.repo}`,
-          initiator: { kind: 'user', userId: request.localUserId },
-        });
-      } catch (error) {
-        request.log.warn({ err: error, projectId: id }, 'project deletion not audited');
-      }
-      try {
-        await deps.onProjectHidden?.(id);
-      } catch (error) {
-        request.log.warn({ err: error, projectId: id }, 'project image cleanup deferred to GC');
+        for (const sessionId of await listProjectSessionIds()) {
+          // Retried once: the steps are ordinary store/conductor calls, and a
+          // transient failure is worth a second attempt while stopping the work
+          // still means something. A session that stays unquiesced does NOT abort
+          // the delete — the deprovision below stops the container the agent runs
+          // in, which is the actual kill, and refusing would put the project back
+          // in the undeletable state a wedged conductor used to leave it in. It
+          // does cost the session its row (see the second pass).
+          if ((await quiesce(sessionId)) || (await quiesce(sessionId))) quiesced.add(sessionId);
+        }
+        if (deps.deprovisioner) {
+          try {
+            await deps.deprovisioner.deprovision(id, { purge: true, deleting: true });
+          } catch (error) {
+            request.log.error(
+              { err: error, projectId: id },
+              'verity: project delete cleanup failed',
+            );
+            throw error;
+          }
+        }
+        // Soft-delete: the row (and its stable id/settings) stays, marked hidden,
+        // so the GitHub-installation sync can't resurrect it on the next
+        // `GET /projects`. The container is already gone via the deprovision
+        // above, whose resource cleanup is best-effort by design: a wedged relay
+        // or an unremovable clone directory reports itself in the log rather than
+        // leaving the project stuck in the overview forever. Its credential
+        // revocation is not — a deprovision that could not revoke the project's
+        // capabilities throws, and we never reach this line, so no project is
+        // hidden while a leaked capability still redeems.
+        // Re-adding the same repo (POST /projects, restore) un-hides it.
+        const hidden = await projectDeleteStore(deps.eventStore).hideProject(id);
+        if (!hidden) {
+          return { code: 404, body: { error: `project ${id} not found` } };
+        }
+        // Before the image cleanup, so the trail reads deletion first, removals second.
+        // Best-effort: the deletion has happened, and a lost record becomes a write gap.
+        try {
+          await deps.audit?.recorder.projectDeleted({
+            projectId: id,
+            projectLabel: `${project.owner}/${project.repo}`,
+            initiator: { kind: 'user', userId: request.localUserId },
+          });
+        } catch (error) {
+          request.log.warn({ err: error, projectId: id }, 'project deletion not audited');
+        }
+        try {
+          await deps.onProjectHidden?.(id);
+        } catch (error) {
+          request.log.warn({ err: error, projectId: id }, 'project image cleanup deferred to GC');
+        }
       }
       // The deprovision succeeded and the project is hidden, so the rows can go
       // now. Re-list rather than reusing the set from before: a spawn that raced
@@ -728,7 +734,14 @@ export function installProjects(
       const purgeBudget: SessionArtifactPurgeBudget = {
         remainingMs: SESSION_ARTIFACT_PURGE_TIMEOUT_MS,
       };
-      for (const sessionId of await listProjectSessionIds()) {
+      const sessionIds = await listProjectSessionIds();
+      if (alreadyHidden) {
+        const current = await deps.eventStore.getProject(id);
+        if (!current?.hiddenAt || current.hiddenAt.getTime() !== project.hiddenAt?.getTime()) {
+          return { code: 200, body: { projectId: id } };
+        }
+      }
+      for (const sessionId of sessionIds) {
         // A late arrival was never quiesced; a session whose first attempt
         // failed gets one more.
         if (!quiesced.has(sessionId) && !(await quiesce(sessionId))) {
@@ -743,17 +756,6 @@ export function installProjects(
           );
           continue;
         }
-        // Each delete also purges the session's backend transcripts, which for codex
-        // means resolving a thread against the runtime's dated rollout archive — a walk
-        // one might expect to repeat per session here. It does not: the `deprovision`
-        // above ran with `purge: true`, which already removed
-        // `<dataVolumeRoot>/runners/<projectId>` whole, so every lookup below reads an
-        // absent directory and returns immediately. The archive that survives is the
-        // shared control-plane runtime's, and only a control-plane project's sessions
-        // are searched in it — where the walk IS per session, and a deprovision that
-        // failed to purge puts the project's own runtime back in that position too. Both
-        // are the O(sessions x rollouts) case `session-artifacts.ts` names the fix for;
-        // neither is on the ordinary path, which is why it has not been paid for yet.
         await bestEffort(sessionId, 'delete-session', () =>
           ctx.deleteSession(sessionId, purgeBudget),
         );
