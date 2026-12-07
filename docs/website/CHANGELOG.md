@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.10.1](https://github.com/Heey-Global/verity/compare/website-v2.10.0...website-v2.10.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **installer:** repair a promoted server with a stopped bootstrap container ([#3335](https://github.com/Heey-Global/verity/issues/3335)) ([da0661d](https://github.com/Heey-Global/verity/commit/da0661d7b805f8c4a2651d52a9d07768e0174db1))
+
 ## [2.10.0](https://github.com/Heey-Global/verity/compare/website-v2.9.1...website-v2.10.0) (2026-12-02)
 
 
