@@ -98,6 +98,7 @@ describe('managed first-use acceptance evidence', () => {
       if (options?.method === 'POST') {
         return { status: 201, body: { project: { id: created.shift()! } } };
       }
+      if (options?.method === 'PATCH') return { status: 200, body: {} };
       if (options?.method === 'DELETE') {
         visible = [{ id: 'p-control' }];
         return { status: 200, body: { projectId: 'p-target' } };
@@ -109,15 +110,17 @@ describe('managed first-use acceptance evidence', () => {
     await runAcceptance('verify-cleanup-projects', { api, state: fixture });
     expect(requests).toEqual([
       'POST /projects',
+      'PATCH /projects/p-target/setup-status',
       'POST /projects',
+      'PATCH /projects/p-control/setup-status',
       'GET /projects',
       'DELETE /projects/p-target',
       'GET /projects',
     ]);
     visible = [];
-    await expect(runAcceptance('verify-cleanup-projects', { api, state: fixture })).rejects.toThrow(
-      'control project disappeared',
-    );
+    await expect(
+      runAcceptance('verify-cleanup-projects', { api, state: fixture, pause: async () => {} }),
+    ).rejects.toThrow('project overview did not reflect cleanup');
   });
 
   it('refuses cleartext gateway verification', () => {

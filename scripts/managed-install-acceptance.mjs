@@ -104,14 +104,30 @@ async function json(api, path, options = {}) {
   return response.body;
 }
 
-/** @param {Api} api @param {string} token */
-async function readProjectIds(api, token) {
-  const response = await api('/projects', { token });
-  assert.ok(
-    response.status === 200 && Array.isArray(response.body),
-    'expected a project overview array',
+/**
+ * @param {Api} api
+ * @param {string} token
+ * @param {{ target: string, control: string }} projects
+ * @param {boolean} targetVisible
+ * @param {Pause} pause
+ */
+async function waitForCleanupProjects(api, token, projects, targetVisible, pause) {
+  // The installation-backed project overview has a short cache window.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const response = await api('/projects', { token });
+    assert.ok(
+      response.status === 200 && Array.isArray(response.body),
+      'expected a project overview array',
+    );
+    const ids = new Set(response.body.map((row) => row.id));
+    if (ids.has(projects.target) === targetVisible && ids.has(projects.control)) return;
+    if (attempt < 7) await pause(1000);
+  }
+  throw new Error(
+    targetVisible
+      ? 'cleanup projects are not both visible'
+      : 'project overview did not reflect cleanup',
   );
-  return new Set(response.body.map((row) => row.id));
 }
 
 /** @param {Api} api @param {string} token @param {string} sessionId */
@@ -246,14 +262,19 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
       });
       const id = result.project?.id;
       assert.ok(id && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id), 'invalid fixture project ID');
+      await json(api, `/projects/${encodeURIComponent(id)}/setup-status`, {
+        method: 'PATCH',
+        token,
+        body: { status: 'complete' },
+      });
       return id;
     }
     const target = await create('Managed cleanup target');
     const control = await create('Managed cleanup control');
     assert.notEqual(target, control, 'cleanup projects must have distinct IDs');
-    const ids = await readProjectIds(api, token);
-    assert.ok(ids.has(target) && ids.has(control), 'cleanup projects are not both visible');
-    return { ...state, cleanup: { target, control } };
+    const cleanup = { target, control };
+    await waitForCleanupProjects(api, token, cleanup, true, pause);
+    return { ...state, cleanup };
   }
   if (phase === 'delete-cleanup-project') {
     assert.ok(state.cleanup, 'cleanup projects are missing');
@@ -267,9 +288,7 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
   }
   if (phase === 'verify-cleanup-projects') {
     assert.ok(state.cleanup, 'cleanup projects are missing');
-    const ids = await readProjectIds(api, state.token);
-    assert.ok(!ids.has(state.cleanup.target), 'deleted project is still visible');
-    assert.ok(ids.has(state.cleanup.control), 'control project disappeared');
+    await waitForCleanupProjects(api, state.token, state.cleanup, false, pause);
     return state;
   }
   if (phase === 'exercise') {
