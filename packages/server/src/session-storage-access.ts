@@ -42,6 +42,7 @@ export function sessionStorageAccess(deps: {
     | undefined;
   preparedWorktreeImages: Map<string, string>;
   defaultProjectImage: ProjectImageRefSource;
+  admitImage?: ((ref: string) => Promise<string>) | undefined;
   maintenanceImages: MaintenanceImages | undefined;
   projectTokenMint: (project: ProjectRecord) => Promise<string | undefined>;
   hostCloneRoot: string;
@@ -206,6 +207,7 @@ export function sessionStorageAccess(deps: {
           {
             docker: projectDocker,
             templateContainer: containerName,
+            admitImage: deps.admitImage,
             projectId: project.id,
             hostRoot,
             dockerBaseUrl: config.dockerBaseUrl,

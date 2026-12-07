@@ -1826,6 +1826,7 @@ jobs:
         publish-project-relay,
         publish-matrix-connector,
         publish-sandbox,
+        publish-preview-images,
         publish-toolkit,
         build-server,
       ]
@@ -2659,11 +2660,9 @@ jobs:
           done
 
   build-preview-images:
-    # Preview images are not inputs to the stable Server image. Keep them behind
-    # its signed channel publication so they cannot occupy the limited dev-server
-    # runner slots needed by sandbox, toolkit, relay and Server. They still ship
-    # in this release run, but update availability is no longer delayed by them.
-    needs: [release-please, self-update-gate, publish-server]
+    # Keep the Server build first on shared runners. Its version tag waits
+    # until the preview connector index has been signed and verified.
+    needs: [release-please, self-update-gate, build-server]
     if: needs.release-please.outputs.backend-release-created == 'true'
     runs-on: ${{ matrix.runner }}
     # Bounded below the janitor's cache grace period — see the note on
@@ -2769,7 +2768,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ matrix.image }}:buildcache-${{ matrix.architecture }},mode=min,ignore-error=true
 
   publish-preview-images:
-    needs: [release-please, self-update-gate, publish-server, build-preview-images]
+    needs: [release-please, self-update-gate, build-preview-images]
     if: needs.release-please.outputs.backend-release-created == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20

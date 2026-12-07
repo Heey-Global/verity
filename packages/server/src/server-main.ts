@@ -125,9 +125,16 @@ import {
   DEFAULT_SANDBOX_IMAGE_FALLBACK,
   DEFAULT_TOOLKIT_FEATURE_FALLBACK,
   SANDBOX_IMAGE_REPO,
+  OFFICIAL_SANDBOX_IMAGE_REPOS,
   TOOLKIT_FEATURE_REPO,
 } from './sandbox-artifacts.js';
 import { uplinkDiagnosticEndpoint } from './uplink-diagnostic-endpoint.js';
+import {
+  createSignedReleaseImageResolver,
+  isImageFromRepository,
+} from './signed-release-images.js';
+import { rejectLatestImageRef } from './embedded-support.js';
+import { PreviewShareConflictError } from './preview-network-policy.js';
 import { devicePairingFromEnv, serverStartupRequiresPairing } from './pairing-env.js';
 
 /** Fixed internal port for the non-published `/internal/*` (signing-broker)
@@ -642,26 +649,57 @@ async function main(): Promise<void> {
   // available" signal now follows the Server upgrade rather than a sandbox image
   // published ahead of it — which is the point: an image newer than this
   // Server's bundled toolkit is precisely the one it cannot attest.
-  const sandboxImageTag = releasePinnedRef(SANDBOX_IMAGE_REPO, 'v') ?? DEFAULT_SANDBOX_IMAGE_TAG;
+  const sandboxReleasePin = releasePinnedRef(SANDBOX_IMAGE_REPO, 'v', SERVER_VERSION);
+  const previewReleasePin = releasePinnedRef(PREVIEW_CONNECTOR_IMAGE_REPO, 'v', SERVER_VERSION);
   const toolkitFeatureTag =
     releasePinnedRef(TOOLKIT_FEATURE_REPO, '') ?? DEFAULT_TOOLKIT_FEATURE_TAG;
-  // The fallbacks stay on artifacts that are known to EXIST once the train has
-  // cut its first release, and deliberately do not follow the pin. A pinned tag
-  // is only ever unresolvable when its release job did not produce it —
-  // `release.yml` gates the server publish on both siblings so that should not
-  // happen, but if it ever does, repeating the same missing tag as the fallback
-  // would turn one failed publish into a deployment that cannot provision at
-  // all. An existing image from another release still
-  // runs; its toolkit mismatch is caught by the boundary attestation and named
-  // in the startup drift report, which is a loud failure rather than a silent
-  // one. And it is reached only on a cold start during a registry outage:
-  // otherwise the resolver hands back the digest it last resolved.
-  const defaultProjectImage = createPublishedDefaultResolver(
-    process.env.VERITY_DEFAULT_PROJECT_IMAGE,
-    sandboxImageTag,
-    DEFAULT_SANDBOX_IMAGE_FALLBACK,
-    'default project image',
-  );
+  const sandboxRepositories = OFFICIAL_SANDBOX_IMAGE_REPOS.map((repository) => ({
+    repository,
+    resolve: createSignedReleaseImageResolver({ repository, label: 'Sandbox image' }),
+  }));
+  const admitSandboxImage = async (ref: string, forceRefresh?: boolean): Promise<string> => {
+    const official = sandboxRepositories.find(({ repository }) =>
+      isImageFromRepository(ref, repository),
+    );
+    return official === undefined ? ref : await official.resolve(ref, forceRefresh);
+  };
+  const configuredSandboxImage = process.env.VERITY_DEFAULT_PROJECT_IMAGE?.trim();
+  const defaultProjectImage =
+    sandboxReleasePin === undefined
+      ? createPublishedDefaultResolver(
+          configuredSandboxImage,
+          DEFAULT_SANDBOX_IMAGE_TAG,
+          DEFAULT_SANDBOX_IMAGE_FALLBACK,
+          'default project image',
+        )
+      : async (forceRefresh?: boolean) =>
+          admitSandboxImage(
+            rejectLatestImageRef(
+              configuredSandboxImage || sandboxReleasePin,
+              'VERITY_DEFAULT_PROJECT_IMAGE',
+            ),
+            forceRefresh,
+          );
+  const resolveSignedPreview = createSignedReleaseImageResolver({
+    repository: PREVIEW_CONNECTOR_IMAGE_REPO,
+    label: 'Preview connector image',
+  });
+  const resolvePreviewConnectorImage = async (): Promise<string | undefined> => {
+    if (previewReleasePin === undefined) {
+      return await resolveWithTimeout(
+        () => resolvePublicOciTagDigest(`${PREVIEW_CONNECTOR_IMAGE_REPO}:latest`),
+        10_000,
+      ).catch(() => undefined);
+    }
+    try {
+      return await resolveSignedPreview(previewReleasePin);
+    } catch (cause) {
+      throw new PreviewShareConflictError(
+        cause instanceof Error ? cause.message : 'Preview connector image verification failed',
+        { cause },
+      );
+    }
+  };
   // Cached and timeout-bounded like the two resolvers around it. As a bare
   // passthrough this was the one registry reader on the request path with
   // neither: the update checker asks for it while serializing a project, and
@@ -873,25 +911,9 @@ async function main(): Promise<void> {
       diagnosticServerContainerId: process.env.VERITY_DIAGNOSTIC_SERVER_CONTAINER_ID,
       hostDiagnosticSnapshotPath:
         process.env.VERITY_HOST_DIAGNOSTIC_SNAPSHOT ?? '/run/verity-host-diagnostics/snapshot.json',
-      resolvePreviewConnectorImage: () =>
-        resolveWithTimeout(
-          () =>
-            resolvePublicOciTagDigest(
-              releasePinnedRef(PREVIEW_CONNECTOR_IMAGE_REPO, 'v') ??
-                `${PREVIEW_CONNECTOR_IMAGE_REPO}:latest`,
-            ),
-          10_000,
-        ).catch(() => undefined),
+      resolvePreviewConnectorImage,
       publicPreviews: {
-        resolveConnectorImage: () =>
-          resolveWithTimeout(
-            () =>
-              resolvePublicOciTagDigest(
-                releasePinnedRef(PREVIEW_CONNECTOR_IMAGE_REPO, 'v') ??
-                  `${PREVIEW_CONNECTOR_IMAGE_REPO}:latest`,
-              ),
-            10_000,
-          ).catch(() => undefined),
+        resolveConnectorImage: resolvePreviewConnectorImage,
         ...uplinkDiagnosticEndpoint(process.env),
         serverVersion: SERVER_VERSION,
         ...(remoteControlIngress === undefined ? {} : { remoteControl: remoteControlIngress }),
@@ -971,6 +993,7 @@ async function main(): Promise<void> {
       // configured (started below). Kept in sync via the single VERITY_INTERNAL_PORT.
       internalPort,
       defaultProjectImage,
+      ...(sandboxReleasePin === undefined ? {} : { admitProjectImageOverride: admitSandboxImage }),
       defaultProjectImageVersion,
       devcontainerFeatureRef,
       // The resolver above hides which of the two it is; say it out loud, or the

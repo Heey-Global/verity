@@ -58,6 +58,27 @@ describe('resumeRetainedSandbox', () => {
     expect(h.sandboxStarted).toHaveBeenCalledWith(project);
   });
 
+  it('blocks an unverified wake but rolls back to the exact parked container', async () => {
+    const h = host(async () => ({
+      identity: { projectId: 'p', userId: 'u', projectDefault: true, containerGeneration: 'g1' },
+      signingCapability: 's',
+      githubCapability: 'g',
+    }));
+    h.value.opts.admitImageOverride = vi.fn().mockRejectedValue(new Error('signature failed'));
+    const target = {
+      project,
+      inspect: { ...inspect, image: 'ghcr.io/heey-global/verity/verity-sandbox:v1.2.3' },
+      generation: 'g1',
+      egress: undefined,
+      commit: async () => undefined,
+    };
+    await expect(resumeRetainedSandbox(h.value, target)).rejects.toThrow('signature failed');
+    expect(h.startContainer).not.toHaveBeenCalled();
+    await resumeRetainedSandbox(h.value, { ...target, reason: 'replacement-rollback' });
+    expect(h.startContainer).toHaveBeenCalledWith('cid');
+    expect(h.value.opts.admitImageOverride).toHaveBeenCalledOnce();
+  });
+
   it('rewrites the shared DNS projection for the retained relay before starting', async () => {
     const h = host(async () => ({
       identity: { projectId: 'p', userId: 'u', projectDefault: true, containerGeneration: 'g1' },

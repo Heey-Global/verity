@@ -449,10 +449,11 @@ export function createDiagnosticDockerRead(baseUrl: string, deadline?: AbortSign
       });
     }
     const response = await fetch(`${base}${path}`, { method: 'GET', signal, redirect: 'error' });
-    if (!response.ok || response.body === null) {
+    if (!response.ok) {
       await response.body?.cancel();
       throw new DockerDiagnosticReadError(response.status);
     }
+    if (response.body === null) throw new Error('Docker diagnostic response had no body');
     const reader = response.body.getReader();
     const chunks: Buffer[] = [];
     let size = 0;

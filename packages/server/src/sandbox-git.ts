@@ -222,15 +222,21 @@ interface SleepingGitFallback {
 interface SleepingSessionGitOptions {
   docker: Pick<
     DockerClient,
-    'inspectContainer' | 'createContainer' | 'startContainer' | 'removeContainer'
+    | 'inspectContainer'
+    | 'createContainer'
+    | 'startContainer'
+    | 'removeContainer'
+    | 'pullImage'
+    | 'imageExists'
   >;
   templateContainer: string;
+  admitImage?: ((ref: string) => Promise<string>) | undefined;
   /** Storage maintenance holds the project lifecycle barrier and needs Git writes/fetches. */
   maintenance?: {
     fallback?: SleepingGitFallback;
   };
   /** Current sandbox policy when GC has retired the template container. */
-  fallback?: SleepingGitFallback;
+  fallback?: SleepingGitFallback | (() => Promise<SleepingGitFallback>);
   projectId: string;
   hostRoot: string;
   dataVolume?: { name: string; root: string };
@@ -252,13 +258,27 @@ export async function withSleepingSessionGit<T>(
     throw new Error('Metadata checkout escapes data volume');
   const parent: ContainerInspect = await opts.docker
     .inspectContainer(opts.templateContainer)
-    .catch((error: unknown) => {
+    .catch(async (error: unknown) => {
       const fallback = opts.fallback ?? opts.maintenance?.fallback;
-      if (fallback && error instanceof DockerError && error.kind === 'container_not_found')
-        return { ...fallback, running: false, id: opts.templateContainer };
+      if (fallback && error instanceof DockerError && error.kind === 'container_not_found') {
+        const image = typeof fallback === 'function' ? await fallback() : fallback;
+        return { ...image, running: false, id: opts.templateContainer };
+      }
       throw error;
     });
-  const image = parent.imageId ?? parent.image;
+  const admitted =
+    parent.image && opts.admitImage ? await opts.admitImage(parent.image) : parent.image;
+  const image = admitted === parent.image ? (parent.imageId ?? parent.image) : admitted;
+  if (
+    image &&
+    (admitted !== parent.image || (!parent.image && image.includes('@sha256:'))) &&
+    opts.docker.pullImage &&
+    !(await opts.docker.imageExists?.(image))
+  ) {
+    // Older templates can name a tag. Use the verified digest, never the ID
+    // of the image that the tag used to name.
+    await opts.docker.pullImage(image);
+  }
   if (!image) throw new Error('Metadata query image is unavailable');
   const name = `verity-query-${randomUUID()}`;
   await opts.docker.createContainer({

@@ -1,5 +1,6 @@
 import { PermissionDecisionInProgressError, type Conductor } from '@verity/session';
 import { viewerId } from './view-state-routes.js';
+import type { DockerSessionGrants } from './docker-session-grants.js';
 import type { EventStore } from '@verity/store';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -30,6 +31,8 @@ export interface SessionControlRouteDeps {
   mayAllowPermission?:
     | ((request: FastifyRequest, sessionId: string, toolUseId: string) => Promise<boolean>)
     | undefined;
+  /** Where "Allow read-only Docker this session" is recorded (ADR 0006 Amendment 2). */
+  dockerSessionGrants?: Pick<DockerSessionGrants, 'offered' | 'grant'> | undefined;
   decidePendingLinkedMessage?: (
     sessionId: string,
     toolUseId: string,
@@ -93,6 +96,12 @@ export function registerSessionControlRoutes(
         : { behavior: 'deny' as const, message: body.message ?? 'Denied by the operator.' };
     let scopeSaved: boolean | undefined;
     let actionContinued: boolean | undefined;
+    // Read before the decision: settling the card withdraws its note.
+    const dockerReads =
+      body.behavior === 'allow' &&
+      body.scope === 'session' &&
+      body.updatedInput === undefined &&
+      deps.dockerSessionGrants?.offered(id, toolUseId) === true;
     let decided: boolean;
     try {
       decided =
@@ -134,6 +143,12 @@ export function registerSessionControlRoutes(
     if (!decided) {
       reply.code(404);
       return { error: `no pending permission ${toolUseId} for session ${id}` };
+    }
+    if (dockerReads) {
+      // Only the person answering consents; the gateway applies it to their turns alone.
+      deps.dockerSessionGrants?.grant(id, viewerId(request));
+      scopeSaved = true;
+      actionContinued = true;
     }
     deps.permissionResolved?.(id, toolUseId);
     return {

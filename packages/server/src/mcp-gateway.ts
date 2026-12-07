@@ -30,6 +30,7 @@ import {
 import { GOOGLE_DRIVE_TOOL_DESCRIPTION, googleDriveRequestSchema } from './google-drive-request.js';
 import { googleContactsRequestSchema } from './google-contacts.js';
 import * as networkShare from './network-share-request.js';
+import { isDockerReadRequest } from './docker-session-grants.js';
 import { DOCKER_TOOL_DESCRIPTION, dockerToolRequestSchema } from './docker-tool-request.js';
 import { googleCalendarRequestSchema } from './google-calendar.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1063,10 +1064,11 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         );
       }
     }
-    // Matrix sends always require a card, even if a future permission provider returns a grant.
-    const matrixSend =
-      toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send';
-    if (matrixSend) standingAuthorization = false;
+    // Matrix sends and Docker changes always need a card, whatever a permission provider says.
+    const cardOnly =
+      (toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send') ||
+      (toolName === 'verity_docker' && !isDockerReadRequest(request.data));
+    if (cardOnly) standingAuthorization = false;
     const approvalStore = deps.detachedApprovals;
     if (approvalStore && secretTool) {
       if (authorizationSnapshot === undefined)
@@ -1179,7 +1181,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         );
       }
     }
-    if (answer.decision.behavior !== 'allow' || (matrixSend && answer.decidedBy !== 'card')) {
+    if (answer.decision.behavior !== 'allow' || (cardOnly && answer.decidedBy !== 'card')) {
       return reject(
         projectId,
         callId,
@@ -1190,7 +1192,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
           id,
           answer.decision.behavior === 'deny'
             ? answer.decision.message
-            : 'Each Matrix send requires explicit card approval.',
+            : 'This call requires explicit card approval.',
         ),
       );
     }

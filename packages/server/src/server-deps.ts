@@ -164,7 +164,7 @@ export interface ServerDeps {
   remoteControlDescriptor?: (() => RemoteControlDescriptor) | undefined;
   runtimeDiagnostics?: ReturnType<typeof createRuntimeDiagnostics> | undefined;
   /** `verity_docker`'s executor (ADR 0006 Amendment 2); absent without a Docker daemon. */
-  dockerTool?: ((request: unknown) => Promise<unknown>) | undefined;
+  dockerTool?: ReturnType<typeof import('./docker-tool.js').createDockerTool> | undefined;
   uplinkDiagnostics?:
     | (() => import('./uplink-control-client.js').UplinkDiagnostics & {
         remoteStreams?: import('./remote-control-connector.js').RemoteStreamRecord[];

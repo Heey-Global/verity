@@ -819,6 +819,12 @@ export { sameSnapshotValue, reuseSnapshotRecords } from './snapshotIdentity.js';
 
 export { matrixSendSummary, type MatrixSendSummary } from './ui/matrixSendSummary.js';
 export {
+  dockerRequestSummary,
+  quoteDockerCommand,
+  type DockerRequestOperation,
+  type DockerRequestSummary,
+} from './ui/dockerRequestSummary.js';
+export {
   NETWORK_SHARE_DELETE_WARNING,
   NETWORK_SHARE_FOLDER_DELETE_WARNING,
   networkShareDeleteScope,

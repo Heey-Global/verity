@@ -673,10 +673,55 @@ receives only the result:
   window, and the lists of images, volumes and networks plus disk usage. These
   go through the GET-only transport of the diagnostics snapshot, capped at
   512 KiB per answer.
-- **Changing**, in a later step: restart, stop and start a container, and `exec`
-  with an argument list (no shell string) under a time limit. `exec` in the
-  Safe's container, `verity-agent-gateway`, is always refused, even when
-  approved, because that container holds the master key.
+- **Changing:** restart, stop and start a container, and `exec` with an
+  argument list, without a TTY, under a time limit of at most two minutes. The
+  daemon cannot stop an `exec`, so at the limit Verity stops waiting and says
+  the command may still run. These operations act on the container ID the
+  daemon reported for the name, through a fixed set of paths on the Docker
+  socket; a Server that reaches Docker through a proxy does not offer them.
+  `exec` is always refused, even when approved, in Verity's own services and
+  in any container from which a command could reach stored secrets. The rule
+  goes by labels and places, not container names. A container is refused when
+  it:
+  - is one of Verity's own services: it carries a `verity.component` or
+    `verity.managed-role` label, or belongs to the Server's Compose project or
+    managed deployment (the database, connectors, updater and Runner). These
+    hold passwords in their environment that redaction cannot recognise. When
+    the Server cannot find its own container, every Compose service counts;
+  - mounts a volume or host path one of Verity's services uses, such as the
+    database's data. A project sandbox may use such a volume only as the
+    subpath Verity mounts for it, and such a host path only inside the
+    worktree root;
+  - mounts the Safe's state or control volume, found by where the Safe's
+    containers mount them, whatever they are called. The Safe gateway holds
+    the master key; the Server's control socket can ask the Safe to release
+    values;
+  - mounts a path ending in `.sock`;
+  - mounts a host path that contains or lies within Docker's storage (as the
+    daemon reports it), a runtime socket directory, `/proc`, `/sys`, or a host
+    path another container binds for the Safe or a runtime socket, or the
+    Server's own daemon socket, directly or
+    through a local volume whose device is a host path; volumes of other drivers
+    or with other storage options are refused outright;
+  - can write a host path outside the root Verity keeps project worktrees in,
+    since a cron entry or setuid binary there would make a command host root;
+  - runs privileged, without seccomp, AppArmor or SELinux confinement, or with
+    host devices (also as a volume's device), device rules, capabilities
+    beyond Docker's defaults or a writable `/proc/sys`;
+  - shares the host's or another container's process, IPC, user or
+    network namespace, or any other container shares one of its own.
+
+  When Verity cannot complete these checks, it refuses. Project containers,
+  which mount their worktree and named volumes, keep `exec`. Status, logs,
+  stats, `inspect` and restarts of refused containers stay possible. Stopping
+  the Server or the Safe gateway is refused, because nothing could start
+  Verity again from the tool; restarting them is allowed. Stopping other
+  containers Verity depends on, such as the control-plane Runner or the
+  database, has only the card as its guard. `exec` in the remaining
+  containers, project sandboxes and containers outside Verity, can still print
+  credentials from their environment (for example `env`) that redaction does
+  not recognise. There the card, which shows the exact argument list, is the
+  only guard.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.
@@ -696,9 +741,12 @@ such an injection from reaching the daemon unseen.
 Every call shows the approval card of [ADR 0014](0014-acp-secret-tools-approval-gated.md).
 For read operations, the card also offers to allow read-only Docker commands for
 the rest of the session. That grant belongs to the person who gives it, covers
-only that session and ends with it. Changing operations always need a card.
-The audit chain records each call with its decision (card or grant), as it does
-for every gateway tool.
+only that session and ends with it. The Server keeps it in memory, so after a
+restart the next read asks again. Changing operations always need a card: the
+gateway refuses a change answered by anything but a card, whatever a permission
+provider reports. A request the app cannot read falls back to the generic card,
+which shows the raw input. The audit chain records each call with its decision
+(card or grant), as it does for every gateway tool.
 
 ### Removing direct access
 

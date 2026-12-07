@@ -268,7 +268,7 @@ describe('PreviewShareManager', () => {
     expect(resolveConnectorImage).not.toHaveBeenCalled();
   });
 
-  it('retries transient connector image resolution and caches a successful digest', async () => {
+  it('resolves the connector image for each new share', async () => {
     const { manager, resolveConnectorImage, store } = fixture();
     resolveConnectorImage.mockResolvedValueOnce(undefined).mockResolvedValue(digest);
     await expect(
@@ -279,7 +279,7 @@ describe('PreviewShareManager', () => {
     expect(resolveConnectorImage).toHaveBeenCalledTimes(2);
     store.listPublicPreviewShares.mockResolvedValueOnce([]);
     await manager.create({ devServerId: 'dev-1', pin: '123456', ttlSeconds: 3600 });
-    expect(resolveConnectorImage).toHaveBeenCalledTimes(2);
+    expect(resolveConnectorImage).toHaveBeenCalledTimes(3);
   });
   it('creates edge then a hardened generation-bound connector and activates the share', async () => {
     const { manager, docker, edge, store } = fixture();
@@ -1791,24 +1791,23 @@ describe('PreviewShareManager', () => {
     expect(mutation).toHaveBeenCalledOnce();
   });
 
-  it('still runs a project change when the edge refuses the offline connector', async () => {
-    // An edge that no longer knows the share rejects the tunnel upgrade, so the
-    // offline connector never logs readiness. That used to abort every Repair of
-    // the project before its sandbox was created.
-    const f = fixture();
-    retainShare(f, { connectorContainerId: 'old-connector' });
-    f.docker.containerLogs.mockResolvedValue(
-      '{"event":"connect.failed","cause":"upgrade_rejected","statusCode":404}\n',
-    );
-    const mutation = vi.fn(async () => 'repaired');
-
-    await expect(f.manager.withProjectMutation('p1', mutation)).resolves.toBe('repaired');
-
-    expect(mutation).toHaveBeenCalledOnce();
-    // Neither the old nor the unready connector is left running.
-    expect(f.docker.removeContainer).toHaveBeenCalledWith('old-connector');
-    expect(f.docker.removeContainer).toHaveBeenCalledWith('connector-id');
-  });
+  it.each(['edge refused', 'signature failed'])(
+    'allows project change when %s',
+    async (failure) => {
+      const f = fixture();
+      retainShare(f, { connectorContainerId: 'old-connector' });
+      if (failure === 'signature failed')
+        f.resolveConnectorImage.mockRejectedValueOnce(new Error(failure));
+      f.docker.containerLogs.mockResolvedValue(
+        '{"event":"connect.failed","cause":"upgrade_rejected","statusCode":404}\n',
+      );
+      const mutation = vi.fn(async () => 'repaired');
+      await expect(f.manager.withProjectMutation('p1', mutation)).resolves.toBe('repaired');
+      expect(mutation).toHaveBeenCalledOnce();
+      expect(f.docker.removeContainer).toHaveBeenCalledWith('old-connector');
+      expect(f.docker.removeContainer).toHaveBeenCalledTimes(failure === 'edge refused' ? 2 : 1);
+    },
+  );
 
   it('aborts a project change when an unready offline connector cannot be removed', async () => {
     // Skipping past it would leave a connector that collides by name with every

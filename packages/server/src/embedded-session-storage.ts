@@ -24,6 +24,7 @@ export function createEmbeddedSessionStorage(ctx: {
   log: () => FastifyInstance['log'];
   config: Pick<
     EmbeddedServerConfig,
+    | 'admitProjectImageOverride'
     | 'hostCloneRoot'
     | 'dockerBaseUrl'
     | 'dataVolume'
@@ -79,6 +80,7 @@ export function createEmbeddedSessionStorage(ctx: {
             localPreviews: localPreviewManager,
             preparedWorktreeImages,
             defaultProjectImage,
+            admitImage: config.admitProjectImageOverride,
             maintenanceImages,
             projectTokenMint: cachedProjectTokenMint,
             hostCloneRoot: config.hostCloneRoot,

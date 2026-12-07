@@ -10,6 +10,8 @@ import type { SessionStorage } from './session-storage.js';
 import type { RunnerCacheStorage } from './runner-cache-storage.js';
 import { createDiagnosticDockerRead, createRuntimeDiagnostics } from './runtime-diagnostics.js';
 import { createDockerTool } from './docker-tool.js';
+import { isUnixBaseUrl, parseUnixBaseUrl } from './docker.js';
+import { createDockerChanges, createDockerChangeTransport } from './docker-tool-changes.js';
 import { databaseStorageBytes } from './embedded-build-storage.js';
 import { readNativeReclamation } from './storage-reclamation.js';
 import { sessionStorageDiagnostics } from './session-storage.js';
@@ -97,8 +99,25 @@ export function installEmbeddedDockerExecDiagnostics(app: FastifyInstance): void
 
 /** `verity_docker` reads through the same GET-only transport as the diagnostics snapshot.
  *  Without a deadline that transport still bounds every single read at five seconds. */
-export function createEmbeddedDockerTool(dockerBaseUrl: string | undefined) {
+export function createEmbeddedDockerTool(
+  config: Pick<
+    EmbeddedServerConfig,
+    'dockerBaseUrl' | 'hostCloneRoot' | 'diagnosticServerContainerId'
+  >,
+) {
+  const { dockerBaseUrl } = config;
   return dockerBaseUrl === undefined
     ? undefined
-    : createDockerTool({ read: createDiagnosticDockerRead(dockerBaseUrl) });
+    : createDockerTool({
+        read: createDiagnosticDockerRead(dockerBaseUrl),
+        changes: createDockerChanges({
+          transport: createDockerChangeTransport(dockerBaseUrl),
+          writableBindRoots: [config.hostCloneRoot],
+          daemonSocket: isUnixBaseUrl(dockerBaseUrl)
+            ? parseUnixBaseUrl(dockerBaseUrl).socketPath
+            : undefined,
+          // The same identity the diagnostics snapshot uses for the Server's container.
+          selfContainer: config.diagnosticServerContainerId?.trim() || hostname(),
+        }),
+      });
 }
