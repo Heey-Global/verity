@@ -203,10 +203,30 @@ cleanup_filters=(
   --filter label=verity.component=storage-maintenance
   --filter label=verity.cleanup-kind=project-runner
 )
-cleanup_events="$(isolated_docker events --since "$cleanup_since" --until 0s \
-  --filter type=container --filter event=die "${cleanup_filters[@]}" \
-  --format '{{index .Actor.Attributes "exitCode"}}')"
-[[ "$cleanup_events" == 0 ]] || { echo 'expected one successful Runner maintenance container exit' >&2; exit 1; }
+# The daemon may publish the helper's `die` event after the Server has already
+# removed the Runner directory, so a single read can come back empty. Read until
+# an exit shows up, then once more so a second exit is not missed.
+cleanup_event_read() {
+  isolated_docker events --since "$cleanup_since" --until "$(inside_host date +%s)" \
+    --filter type=container --filter event=die "${cleanup_filters[@]}" \
+    --format '{{index .Actor.Attributes "exitCode"}}'
+}
+cleanup_events=''
+for attempt in $(seq 1 20); do
+  cleanup_events="$(cleanup_event_read)"
+  [[ -z "$cleanup_events" ]] || break
+  sleep 1
+done
+if [[ -n "$cleanup_events" ]]; then
+  sleep 2
+  cleanup_events="$(cleanup_event_read)"
+fi
+[[ "$cleanup_events" == 0 ]] || {
+  echo 'expected one successful Runner maintenance container exit' >&2
+  printf 'Runner maintenance exit codes since %s: [%s]\n' "$cleanup_since" \
+    "$(tr '\n' ' ' <<< "$cleanup_events")" >&2
+  exit 1
+}
 cleanup_helpers="$(isolated_docker ps -aq "${cleanup_filters[@]}")"
 [[ -z "$cleanup_helpers" ]] || { echo 'Runner maintenance container was retained' >&2; exit 1; }
 [[ "$(server_exec cat "$control_runner/control")" == retained ]] || { echo 'control Runner was modified' >&2; exit 1; }
