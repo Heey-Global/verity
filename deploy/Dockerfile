@@ -349,9 +349,6 @@ COPY deploy/bin/verity-control-plane-git-sign /usr/local/bin/verity-control-plan
 COPY deploy/bin/verity-control-plane-memory /usr/local/bin/verity-memory
 COPY deploy/bin/verity-control-plane-knowledge-init /usr/local/bin/verity-control-plane-knowledge-init
 RUN chmod 0755 /usr/local/bin/verity-memory /usr/local/bin/verity-control-plane-knowledge-init
-# The launcher calls this one and treats a non-zero exit as fatal, so an image
-# that forgets it does not degrade quietly — it refuses to start the
-# control-plane Runner. `verity-compose.test.ts` pins the pair for that reason.
 RUN chmod 0755 /usr/local/bin/verity-control-plane-runner-start /usr/local/bin/verity-control-plane-git-sign
 
 WORKDIR /app

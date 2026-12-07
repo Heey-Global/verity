@@ -35,8 +35,9 @@ describe('VERITY_CONTROL_SYSTEM_PROMPT', () => {
         'utf8',
       ),
     ) as { readonly compatibility: { readonly name: string; readonly operation: string } }[];
-    const [tool] = new Set(capabilities.map((entry) => entry.compatibility.name));
-    expect(tool).toBe('verity_docker');
+    const tools = new Set(capabilities.map((entry) => entry.compatibility.name));
+    expect(tools).toEqual(new Set(['verity_docker']));
+    const [tool] = tools;
     expect(VERITY_CONTROL_SYSTEM_PROMPT).toContain(`\`${tool}\``);
     // Every operation the prompt names in code spans must be one the tool serves.
     const operations = new Set(capabilities.map((entry) => entry.compatibility.operation));
