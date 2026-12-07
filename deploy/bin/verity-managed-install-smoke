@@ -207,7 +207,7 @@ cleanup_filters=(
 # removed the Runner directory, so a single read can come back empty. Read until
 # an exit shows up, then once more so a second exit is not missed.
 cleanup_event_read() {
-  isolated_docker events --since "$cleanup_since" --until "$(inside_host date +%s)" \
+  isolated_docker events --since "$cleanup_since" --until 0s \
     --filter type=container --filter event=die "${cleanup_filters[@]}" \
     --format '{{index .Actor.Attributes "exitCode"}}'
 }
