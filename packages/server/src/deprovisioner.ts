@@ -26,6 +26,7 @@ import { ProvisioningError, projectClonePath, type ProjectRelayControl } from '.
  *  bind-mount clone path (irreversibly — the operator explicitly chose this;
  *  the design says keep is the default, force-clean is explicit). */
 export interface Deprovisioner {
+  readonly canRestore?: ((projectId: string) => Promise<boolean>) | undefined;
   deprovision(
     projectId: string,
     opts: { purge: boolean; deleting?: boolean },
@@ -117,6 +118,7 @@ export class DeprovisionerImpl implements Deprovisioner {
       project: ProjectRecord,
       personTags: string[],
     ) => Promise<void>,
+    readonly canRestore?: (projectId: string) => Promise<boolean>,
   ) {}
 
   async deprovision(

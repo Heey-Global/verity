@@ -200,54 +200,49 @@ export function createPendingProjectCleanup(options: {
       if (!name.endsWith('.json')) continue;
       const id = name.slice(0, -5);
       if (!projectIdSchema.safeParse(id).success) continue;
-      await backupLifecycle.mutate([id], () =>
-        withProjectLock(db, id, async (tx) => {
-          const path = pathFor(id);
-          let record: Pending;
-          try {
-            if (!(await lstat(path)).isFile()) return;
-            record = pendingSchema.parse(JSON.parse(await readFile(path, 'utf8')) as unknown);
-          } catch (error) {
-            warn(
-              { projectId: id, err: error },
-              'Project resource cleanup record could not be read',
-            );
-            return;
-          }
-          if (
-            record.projectId !== id ||
-            record.retryAt > Date.now() ||
-            record.failures >= maxAttempts
-          )
-            return;
-          const project = await getProjectInTx(tx, id);
-          // A visible (possibly restored) project cannot authorize deferred
-          // removal. The row lock also fences a restore during the deletion.
-          if (
-            !(project?.hiddenAt instanceof Date) ||
-            !Number.isFinite(project.hiddenAt.getTime()) ||
-            project.state !== 'absent' ||
-            project.createdAt.getTime() !== record.createdAt ||
-            project.hiddenAt.getTime() < record.queuedAt
-          )
-            return;
-          attempted++;
-          try {
-            await clean(record);
-            await rm(path, { force: true });
-          } catch (error) {
-            const failures = record.failures + 1;
-            const reason = error instanceof Error ? error.message : 'Project cleanup failed';
-            await writeRecord(path, {
-              ...record,
-              failures,
-              reason,
-              retryAt: Date.now() + Math.min(30_000 * 2 ** (failures - 1), 3_600_000),
-            });
-            warn({ projectId: id, failures, reason }, 'Project resource cleanup did not complete');
-          }
-        }),
-      );
+      await backupLifecycle.mutate([id], async () => {
+        const path = pathFor(id);
+        let record: Pending;
+        try {
+          if (!(await lstat(path)).isFile()) return;
+          record = pendingSchema.parse(JSON.parse(await readFile(path, 'utf8')) as unknown);
+        } catch (error) {
+          warn({ projectId: id, err: error }, 'Project resource cleanup record could not be read');
+          return;
+        }
+        if (
+          record.projectId !== id ||
+          record.retryAt > Date.now() ||
+          record.failures >= maxAttempts
+        )
+          return;
+        const project = await getProjectInTx(db, id);
+        // The durable record keeps repository re-adds on a distinct ID
+        // throughout cleanup, even if a DB connection is interrupted.
+        if (
+          !(project?.hiddenAt instanceof Date) ||
+          !Number.isFinite(project.hiddenAt.getTime()) ||
+          project.state !== 'absent' ||
+          project.createdAt.getTime() !== record.createdAt ||
+          project.hiddenAt.getTime() < record.queuedAt
+        )
+          return;
+        attempted++;
+        try {
+          await clean(record);
+          await rm(path, { force: true });
+        } catch (error) {
+          const failures = record.failures + 1;
+          const reason = error instanceof Error ? error.message : 'Project cleanup failed';
+          await writeRecord(path, {
+            ...record,
+            failures,
+            reason,
+            retryAt: Date.now() + Math.min(30_000 * 2 ** (failures - 1), 3_600_000),
+          });
+          warn({ projectId: id, failures, reason }, 'Project resource cleanup did not complete');
+        }
+      });
       if (attempted >= 4) break;
     }
   }
@@ -258,6 +253,16 @@ export function createPendingProjectCleanup(options: {
   return {
     worker,
     scan,
+    async canRestore(this: void, projectId: string): Promise<boolean> {
+      if (!projectIdSchema.safeParse(projectId).success) return false;
+      try {
+        await lstat(pathFor(projectId));
+        return false;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+        throw error;
+      }
+    },
     async stage(this: void, project: { id: string; createdAt: Date }, personTags: string[]) {
       const parsed = pendingSchema.safeParse({
         projectId: project.id,

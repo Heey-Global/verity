@@ -372,6 +372,7 @@ export function installProjects(
   });
   registerProjectCollectionRoutes(app, {
     store: deps.eventStore,
+    ...(deps.deprovisioner?.canRestore ? { canRestore: deps.deprovisioner.canRestore } : {}),
     listOverview: async (userId, viewer) => {
       const projects = await measureLatencyPhase('project_list', () =>
         deps.listProjects ? deps.listProjects() : deps.eventStore.listProjects(),

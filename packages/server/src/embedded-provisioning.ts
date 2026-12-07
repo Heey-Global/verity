@@ -386,6 +386,7 @@ export function createEmbeddedProvisioning({
     signingCapabilities,
     undefined,
     projectCleanup?.stage,
+    projectCleanup?.canRestore,
   );
   function installProjectCleanup(app: FastifyInstance): void {
     if (!projectCleanup) return;

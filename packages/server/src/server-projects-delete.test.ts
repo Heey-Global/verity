@@ -129,6 +129,7 @@ describe('DELETE /projects/:id', () => {
         expect(calls.some((call) => call.method === 'stopContainer')).toBe(false);
         await cleanup.stage(project, tags);
       },
+      cleanup.canRestore,
     );
     const a = buildServer({ eventStore: ctx.store, bus, conductor, deprovisioner });
     const pending = join(root, 'pending-project-cleanup', `${id}.json`);
@@ -153,6 +154,15 @@ describe('DELETE /projects/:id', () => {
       expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
       expect(await stat(runner)).toBeDefined();
       expect(removeVolume).not.toHaveBeenCalled();
+
+      const readded = await a.inject({
+        method: 'POST',
+        url: '/projects',
+        payload: { repo: 'org/durable-cleanup' },
+      });
+      expect(readded.statusCode).toBe(201);
+      expect(readded.json<{ project: ProjectRecord }>().project.id).not.toBe(id);
+      expect((await ctx.store.getProject(id))?.hiddenAt).toBeInstanceOf(Date);
 
       await cleanup.scan();
       expect(removeContainer).toHaveBeenCalledWith(abandonedHelper.id);
