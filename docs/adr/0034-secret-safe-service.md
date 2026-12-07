@@ -38,7 +38,8 @@ triggers an automatic downgrade.
 3. Add built-in storage, scoped keys and membership policy. Review gateway key
    storage, control-channel authentication, authenticated database field
    bindings and audit-chain integrity.
-4. Add destination-bound placeholders for project secrets and supported tools.
+4. Add destination-bound placeholders for project secrets and supported tools
+   ([ADR 0036](0036-destination-bound-secret-placeholders.md)).
 5. Add per-use device approval for selected secrets, canaries and an emergency
    stop.
 6. Support a separate Safe host and short-lived provider credentials via OIDC.

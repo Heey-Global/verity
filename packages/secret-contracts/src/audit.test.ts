@@ -359,3 +359,58 @@ describe('secret_used with built-in secrets (ADR 0035)', () => {
     expect(secretAuditEventInputSchema.parse(used(usage)).usage).toStrictEqual(usage);
   });
 });
+
+describe('destinations in the audit chain (ADR 0036)', () => {
+  const event = (fields: Record<string, unknown>) => ({
+    projectId: 'p1',
+    aliases: [],
+    providerBindings: [],
+    recordedAt: '2026-12-07T00:00:00.000Z',
+    ...fields,
+  });
+
+  it('records placeholder destinations for commands and dev servers, never for HTTP', () => {
+    const usage = { references: ['API_KEY'], delivery: 'cli', destinations: ['api.stripe.com'] };
+    expect(
+      secretAuditEventInputSchema.parse(event({ kind: 'secret_used', usage })).usage,
+    ).toStrictEqual(usage);
+    // Brokered HTTP names one host; a destination list there would read as a placeholder
+    // delivery that never happened.
+    expect(() =>
+      secretAuditEventInputSchema.parse(
+        event({
+          kind: 'secret_used',
+          usage: { ...usage, delivery: 'http', targetHost: 'api.stripe.com' },
+        }),
+      ),
+    ).toThrow(/destinations/);
+  });
+
+  it('records a destination change for built-in and Doppler secrets', () => {
+    for (const change of [
+      {
+        action: 'destination_added',
+        reference: 'API_KEY',
+        secretId: 'sec_1',
+        destination: '*.api.mailchimp.com',
+      },
+      {
+        action: 'destination_removed',
+        reference: 'portal/prd/API_KEY',
+        destination: 'a.example.com',
+      },
+    ]) {
+      expect(
+        secretAuditEventInputSchema.parse(event({ kind: 'secret_changed', change })).change,
+      ).toStrictEqual(change);
+    }
+    expect(() =>
+      secretAuditEventInputSchema.parse(
+        event({
+          kind: 'secret_changed',
+          change: { action: 'destination_added', reference: 'API_KEY', destination: '*.com' },
+        }),
+      ),
+    ).toThrow();
+  });
+});

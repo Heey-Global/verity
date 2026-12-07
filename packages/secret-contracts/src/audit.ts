@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { secretDestinationSchema } from './placeholder.js';
 import { safeSecretNameSchema, safeSecretUsageSchema } from './safe-storage.js';
 import { brokeredSecretReferenceSchema } from './tool.js';
 import {
@@ -228,9 +229,17 @@ const secretAuditUsageSchema = z
       .min(1)
       .max(16)
       .optional(),
+    /** A command or dev server received placeholders bound to these hosts instead of
+     *  plaintext (ADR 0036). Absent on a plaintext delivery, so earlier events hash as
+     *  they always did and keep meaning what they meant. */
+    destinations: z.array(secretDestinationSchema).min(1).max(16).optional(),
   })
   .strict()
   .refine((usage) => (usage.delivery === 'http') === (usage.targetHost !== undefined))
+  .refine((usage) => usage.delivery !== 'http' || usage.destinations === undefined, {
+    path: ['destinations'],
+    message: 'brokered HTTP names its host, not placeholder destinations',
+  })
   .refine(
     (usage) =>
       usage.builtinSecrets?.every((secret) => usage.references.includes(secret.reference)) ?? true,
@@ -255,6 +264,17 @@ const secretAuditChangeSchema = z.discriminatedUnion('action', [
       action: z.enum(['shared', 'unshared']),
       /** The other project of the share; both projects' chains record it. */
       sharedProjectId: secretContractIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.enum(['destination_added', 'destination_removed']),
+      /** The reference the destination belongs to: a built-in secret's name or a Doppler
+       *  reference, which has no secret id. */
+      reference: brokeredSecretReferenceSchema,
+      /** Present for a built-in secret. */
+      secretId: secretContractIdSchema.optional(),
+      destination: secretDestinationSchema,
     })
     .strict(),
   z
