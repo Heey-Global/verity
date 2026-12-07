@@ -721,8 +721,7 @@ receives only the result:
   containers, project sandboxes and containers outside Verity, can still print
   credentials from their environment (for example `env`) that redaction does
   not recognise. There the card, which shows the exact argument list, is the
-  only guard; until the tool's own card ships, the
-  generic approval card shows the full request, argument list included.
+  only guard.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.
@@ -742,9 +741,12 @@ such an injection from reaching the daemon unseen.
 Every call shows the approval card of [ADR 0014](0014-acp-secret-tools-approval-gated.md).
 For read operations, the card also offers to allow read-only Docker commands for
 the rest of the session. That grant belongs to the person who gives it, covers
-only that session and ends with it. Changing operations always need a card.
-The audit chain records each call with its decision (card or grant), as it does
-for every gateway tool.
+only that session and ends with it. The Server keeps it in memory, so after a
+restart the next read asks again. Changing operations always need a card: the
+gateway refuses a change answered by anything but a card, whatever a permission
+provider reports. A request the app cannot read falls back to the generic card,
+which shows the raw input. The audit chain records each call with its decision
+(card or grant), as it does for every gateway tool.
 
 ### Removing direct access
 

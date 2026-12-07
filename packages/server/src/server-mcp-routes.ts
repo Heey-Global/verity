@@ -55,7 +55,9 @@ import {
 } from './assistant-tool.js';
 import { type GitBranchService } from './branches.js';
 import { createServerControlDiagnosticsTool } from './control-diagnostics-tool.js';
+import type { DockerSessionGrants } from './docker-session-grants.js';
 import { createServerDockerTool } from './docker-tool.js';
+import { qaApprovalPresentation } from './qa-approval-presentation.js';
 import { documentViewForSession } from './document-workspace.js';
 import './fastify-augmentation.js';
 import { gmailHasStandingAuthorization } from './gmail-tool.js';
@@ -132,6 +134,7 @@ export interface ServerMcpRouteDeps {
   /** Absent without a knowledge folder; proposing then fails like other knowledge writes. */
   wikiProposals: WikiProposals | undefined;
   coordinationSpawn: () => SpawnSession;
+  dockerSessionGrants: Pick<DockerSessionGrants, 'offer' | 'covers'>;
   inquiryTool: (sessionId: string, userId: string | null, request: unknown) => Promise<unknown>;
   app: FastifyInstance;
   conductor: Conductor;
@@ -195,6 +198,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
     coordinationSpawn,
     app,
     conductor,
+    dockerSessionGrants,
     assistantToolDeps,
     summarizeSession,
     sessionResumable,
@@ -1229,6 +1233,10 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
         const { turnId, projectId, sessionId, toolName, request, invocationId } = call;
         if (toolName === 'verity_http_request' || toolName === 'verity_secret_run')
           return brokeredSecrets.covers(call);
+        if (toolName === 'verity_docker') {
+          const person = (await runningTurnInitiator(sessionId, turnId))?.userId;
+          return dockerSessionGrants.covers(sessionId, person, request);
+        }
         if (
           toolName === 'verity_qa_analysis' &&
           (request as { action: string }).action === 'request_repair'
@@ -2002,6 +2010,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           toolName === 'verity_session_coordinate'
             ? await coordination.presentation({ projectId, sessionId, turnId, request: input })
             : undefined;
+        const withdrawDockerNote = dockerSessionGrants.offer(sessionId, callId, toolName, input);
         let answer;
         try {
           answer = await conductor.requestExternalPermission({
@@ -2013,24 +2022,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               ...coordinationPresentation,
               ...(googleAccount ? { googleAccount } : {}),
               ...presentation,
-              ...(toolName === 'verity_qa_analysis' &&
-              (input as { action?: string }).action === 'request_assignment' &&
-              authorizationSnapshot
-                ? {
-                    assignment: JSON.parse(authorizationSnapshot) as Record<string, unknown>,
-                    scope:
-                      'One project assignment, one executing session, at most two follow-ups within the same goal. No merge, deployment, additional access, or future automatic work.',
-                  }
-                : {}),
-              ...(toolName === 'verity_qa_analysis' &&
-              (input as { action?: string }).action === 'request_repair' &&
-              authorizationSnapshot
-                ? {
-                    repair: JSON.parse(authorizationSnapshot) as Record<string, unknown>,
-                    scope:
-                      'One repair of this PR revision in this session. Does not enable future automatic repairs.',
-                  }
-                : {}),
+              ...qaApprovalPresentation(toolName, input, authorizationSnapshot),
             },
             channel: 'acp',
             ...((toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
@@ -2050,6 +2042,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           if (linked && !signal.aborted)
             await deps.eventStore.deletePendingSessionLinkMessage(sessionId, callId);
           throw error;
+        } finally {
+          withdrawDockerNote();
         }
         if (linked) {
           if (answer.decision.behavior === 'allow')

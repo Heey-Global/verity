@@ -62,6 +62,7 @@ import type { ServerDeps } from './server-deps.js';
 import { registerServerMcpRoutes } from './server-mcp-routes.js';
 import { type ServerContext } from './server-context.js';
 import { createSessionDeletion, installSessionDeletion } from './server-session-deletion.js';
+import { createDockerSessionGrants } from './docker-session-grants.js';
 import { installProjects } from './server-projects.js';
 import { installPeople, peopleDirectQueries, sharedProjectPeople } from './server-people.js';
 import { installSafeSecretShares } from './safe-secret-share-routes.js';
@@ -186,6 +187,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     projectsBeingDeleted,
     sessionsBeingReaped,
     deleteSession: createSessionDeletion({ app, deps }),
+    dockerSessionGrants: createDockerSessionGrants(),
   };
   registerLiveSessionHints(app, ctx);
   installOverviewEvents(app, ctx);
@@ -355,6 +357,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     deps,
     app,
     conductor,
+    dockerSessionGrants: ctx.dockerSessionGrants,
     assistantToolDeps,
     summarizeSession,
     sessionResumable,

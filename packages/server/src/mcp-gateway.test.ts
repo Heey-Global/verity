@@ -1116,6 +1116,28 @@ it('never invokes a Matrix send after deny, edited content, edited room or a non
   }
 });
 
+// The session allowance for Docker reads is one permission provider among several; one that
+// answered for a change would run `exec` or `stop` without anyone seeing the command.
+it('requires a real card for every Docker change even when a standing provider allows it', async () => {
+  for (const request of [
+    { operation: 'exec', container: 'runner', command: ['id'] },
+    { operation: 'stop_container', container: 'runner' },
+  ]) {
+    const { gateway, invokeTool } = harness({
+      servedTools: ['verity_docker'],
+      hasStandingAuthorization: async () => true,
+      requestApproval: async () => ({ decision: { behavior: 'allow' }, decidedBy: 'grant' }),
+    });
+    const answer = await gateway.handle({
+      projectId: 'p1',
+      token: 'session-token',
+      body: call(request, 'verity_docker'),
+    });
+    expect(JSON.stringify(answer)).toContain('requires explicit card approval');
+    expect(invokeTool).not.toHaveBeenCalled();
+  }
+});
+
 it('rejects caller-supplied Matrix approval fields before showing a card', async () => {
   const { gateway, invokeTool, requestApproval } = harness({ servedTools: ['verity_matrix'] });
   await gateway.handle({
