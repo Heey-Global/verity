@@ -20,7 +20,7 @@ describe('Safe state mount detection', () => {
   it('finds a volume or bind mount by its mount point, escapes included', async () => {
     const state = join(dir, 'gateway state');
     await mkdir(state);
-    const table = [entry('/'), entry(state.replace(' ', '\\040'))].join('\n');
+    const table = [entry('/'), entry(state.replaceAll(' ', '\\040'))].join('\n');
     expect(await isMountPoint(state, async () => table)).toBe(true);
   });
 

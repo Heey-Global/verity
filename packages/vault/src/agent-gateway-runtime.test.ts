@@ -1,6 +1,6 @@
 import { Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -62,6 +62,28 @@ describe('standalone agent gateway runtime', () => {
       codexPort: 9444,
     });
     expect(startCodexGateway).toHaveBeenCalledOnce();
+  });
+
+  // A gateway started without its state volume must keep running for Doppler and the
+  // provider gateways; only built-in storage stays off, with the cause in the log.
+  it('keeps running without built-in storage when its state is not a mounted volume', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
+    roots.push(root);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const runtime = await startAgentGatewayRuntime({
+        ...runtimeOptions(root),
+        safeMasterKeyPath: join(root, 'safe-master.key'),
+        requireMountedSafeState: true,
+      });
+      runtimes.push(runtime);
+      // Unconfigured, it answers 503; what matters is that it started and answers.
+      await expect(health(runtime.healthPort, 503)).resolves.toBeDefined();
+      expect(logged.mock.calls.flat().join('\n')).toContain('state volume not mounted');
+      await expect(stat(join(root, 'safe-master.key'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it('serves health independently and reflects control-plane configuration', async () => {
