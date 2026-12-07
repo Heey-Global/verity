@@ -74,7 +74,7 @@ describe('DELETE /projects/:id', () => {
     const abandonedHelper = {
       id: 'abandoned-project-cleanup',
       imageId: 'test',
-      state: 'created',
+      state: 'running',
       names: ['verity-query-8f72ff36-f077-4e88-83d2-c091b03f0def'],
       labels: {
         'verity.project-id': id,
@@ -220,7 +220,13 @@ describe('DELETE /projects/:id', () => {
   it('allows deletion during queue failure and fences storage left by the fallback', async () => {
     const id = 'p-cleanup-queue-full';
     const root = await mkdtemp(join(tmpdir(), 'verity-project-cleanup-'));
+    const volume = {
+      name: projectNodeModulesVolumeName(id),
+      labels: { 'verity.project-id': id },
+      createdAt: new Date(0).toISOString(),
+    };
     const { client: docker } = fakeDocker({
+      listVolumes: async () => [volume],
       removeVolume: async () => {
         throw new Error('volume is in use');
       },
@@ -245,6 +251,7 @@ describe('DELETE /projects/:id', () => {
         throw new Error('ENOSPC');
       },
       cleanup.canRestore,
+      cleanup.cleanWithoutRecord,
     );
     const a = buildServer({ eventStore: ctx.store, bus, conductor, deprovisioner });
     try {

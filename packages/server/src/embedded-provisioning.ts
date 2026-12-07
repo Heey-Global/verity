@@ -387,6 +387,7 @@ export function createEmbeddedProvisioning({
     undefined,
     projectCleanup?.stage,
     projectCleanup?.canRestore,
+    projectCleanup?.cleanWithoutRecord,
   );
   function installProjectCleanup(app: FastifyInstance): void {
     if (!projectCleanup) return;

@@ -9,7 +9,7 @@ import { sql, type Kysely } from 'kysely';
 import { z } from 'zod';
 import type { DockerClient } from './docker.js';
 import { createSessionCleanupWorker } from './pending-session-cleanup.js';
-import { getProjectInTx, withProjectLock } from './project-persistence.js';
+import { getProjectInTx } from './project-persistence.js';
 import { projectNodeModulesVolumeName } from './sandbox-identity.js';
 
 const projectIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/);
@@ -177,7 +177,7 @@ export function createPendingProjectCleanup(options: {
         (removable || container.state === 'running') &&
         (tag === undefined || record.personTags.includes(tag)) &&
         container.names?.includes(expectedName);
-      if (ownedSandbox || (ownedHelper && removable)) {
+      if (ownedSandbox || (ownedHelper && (removable || container.state === 'running'))) {
         if (container.state === 'running') await docker.stopContainer(container.id);
         await docker.removeContainer(container.id);
       } else if (!['exited', 'dead'].includes(container.state ?? '')) {
@@ -283,9 +283,25 @@ export function createPendingProjectCleanup(options: {
         await lstat(pathFor(projectId));
         return false;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
-        throw error;
+        return (error as NodeJS.ErrnoException).code === 'ENOENT';
       }
+    },
+    async cleanWithoutRecord(
+      this: void,
+      project: { id: string; createdAt: Date; containerName: string },
+      personTags: string[],
+    ) {
+      const now = Date.now();
+      const record = pendingSchema.parse({
+        projectId: project.id,
+        createdAt: project.createdAt.getTime(),
+        queuedAt: now,
+        volumeCutoff: now,
+        personTags,
+        failures: 0,
+        retryAt: 0,
+      });
+      await clean(record, project.containerName);
     },
     async stage(this: void, project: { id: string; createdAt: Date }, personTags: string[]) {
       const parsed = pendingSchema.safeParse({
@@ -300,16 +316,14 @@ export function createPendingProjectCleanup(options: {
       // A person-runtime parent can share the namespace of an old project ID.
       if (!parsed.success)
         throw new UnsafeProjectRunnerPathError('Project Runner path is ambiguous');
-      await withProjectLock(db, project.id, async (tx) => {
-        const { rows } = await sql<{ stamp: Date }>`select now() as stamp`.execute(tx);
-        const stamp = rows[0]?.stamp;
-        if (!(stamp instanceof Date)) throw new Error('Project cleanup database time unavailable');
-        await mkdir(records, { recursive: true, mode: 0o700 });
-        await syncDirectory(root);
-        if (!(await directoryExists(records)))
-          throw new Error('Project cleanup directory unavailable');
-        await writeRecord(pathFor(project.id), { ...parsed.data, queuedAt: stamp.getTime() });
-      });
+      const { rows } = await sql<{ stamp: Date }>`select now() as stamp`.execute(db);
+      const stamp = rows[0]?.stamp;
+      if (!(stamp instanceof Date)) throw new Error('Project cleanup database time unavailable');
+      await mkdir(records, { recursive: true, mode: 0o700 });
+      await syncDirectory(root);
+      if (!(await directoryExists(records)))
+        throw new Error('Project cleanup directory unavailable');
+      await writeRecord(pathFor(project.id), { ...parsed.data, queuedAt: stamp.getTime() });
     },
   };
 }

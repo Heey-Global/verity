@@ -124,6 +124,10 @@ export class DeprovisionerImpl implements Deprovisioner {
       personTags: string[],
     ) => Promise<void>,
     readonly canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
+    private readonly cleanWithoutRecord?: (
+      project: ProjectRecord,
+      personTags: string[],
+    ) => Promise<void>,
   ) {}
 
   async deprovision(
@@ -152,8 +156,9 @@ export class DeprovisionerImpl implements Deprovisioner {
     const personalSandboxes = (await this.store.projectSandboxes.list(project.id))
       .filter((sandbox) => !sandbox.projectDefault)
       .map((sandbox) => sandboxIdentity(project, sandbox));
-    let deferredCleanup = opts.purge && opts.deleting && this.stageDeletionCleanup !== undefined;
+    const deferredCleanup = opts.purge && opts.deleting && this.stageDeletionCleanup !== undefined;
     let cleanupQueueFailed = false;
+    let tryUnqueuedCleanup = false;
     let cleanupFailed = false;
     if (deferredCleanup) {
       try {
@@ -164,8 +169,9 @@ export class DeprovisionerImpl implements Deprovisioner {
       } catch (error) {
         // With an ambiguous Runner path, leave the resources and preserve a
         // restore fence. Other queue failures can try the old inline purge.
-        deferredCleanup = error instanceof UnsafeProjectRunnerPathError;
-        cleanupFailed = deferredCleanup;
+        tryUnqueuedCleanup =
+          !(error instanceof UnsafeProjectRunnerPathError) && this.cleanWithoutRecord !== undefined;
+        cleanupFailed = !tryUnqueuedCleanup;
         cleanupQueueFailed = true;
         try {
           this.onTeardownFailure?.(project, 'stage-project-cleanup', error);
@@ -305,6 +311,14 @@ export class DeprovisionerImpl implements Deprovisioner {
       await bestEffort('clone-purge', () => {
         if (this.isDir(clonePath)) this.removeDir(clonePath);
       });
+      if (tryUnqueuedCleanup) {
+        await bestEffort('unqueued-resource-purge', () =>
+          this.cleanWithoutRecord?.(
+            project,
+            personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
+          ),
+        );
+      }
       if (!deferredCleanup) {
         if (this.runnerRuntimeRoot !== undefined) {
           const runtimePath = join(this.runnerRuntimeRoot, project.id);
