@@ -221,7 +221,9 @@ is only what the Server wrote beside the envelope, so the key must also open a
 data key in the snapshot; a key that opens none of them is refused. One is
 enough: a Safe that lost its volume and created a new key leaves data keys of
 the lost key beside its own, and the current key still restores its own
-values. An escrow that does
+values. If such a Safe had stored nothing under its new key before the backup,
+restore refuses that key as well; no value is lost by this, but the restored
+Safe creates another key, and the app warns about the changed import key. An escrow that does
 not open or match, a different key on the volume, or an installer that did not
 mount the volume leaves the rest of the restore in place and is reported with
 the number of secrets to enter again; the snapshot keeps its escrow for another
