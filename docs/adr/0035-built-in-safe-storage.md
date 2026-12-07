@@ -248,11 +248,12 @@ nothing in this step uses them. Owner keys keep room for a system owner.
 - Until then the Safe records every plaintext release of a built-in value in
   `safe-releases.json` beside its master key: time, secret ID, the secret's
   project, the project it was used in, name and version, never the value. The
-  entry is on disk before the value leaves the Safe; when the log is missing,
-  damaged or cannot be written, the Safe releases nothing built-in and says so
-  in its container log instead of starting a new one. Each release is also
-  written to the container log. The file keeps the newest 256 entries, and its
-  `total` counts every release since `since`, so flooding the log still shows.
+  entry is on disk before the value leaves the Safe; when the Safe has no log
+  path or the log is damaged or cannot be written, it releases nothing built-in
+  and says so in its container log instead of starting a new one. A deleted
+  file does start over, with a new `since`. Each release is also written to the
+  container log. The file keeps the newest 256 entries, and its `total` counts
+  every release since `since`, so flooding the log still shows.
   Doppler releases are not recorded: the Server holds the token that reads
   them. Values injected into brokered HTTP are not released in plaintext and
   are not recorded either. The log is outside the Safe socket's reach, not

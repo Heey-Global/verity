@@ -542,13 +542,14 @@ async function logRelease(
         ? 'the log is damaged'
         : ((error as NodeJS.ErrnoException).code ?? 'write failed');
     console.error(
-      `verity-agent-gateway: refused to release built-in secret ${secret.id}; the release log at ${context.releaseLogPath} could not be written (${reason})`,
+      `verity-agent-gateway: refused to release built-in secret ${JSON.stringify(secret.id)}; the release log at ${context.releaseLogPath} could not be written (${reason})`,
     );
     throw new RestrictedHttpJsonRejectedError();
   }
-  // The container log is a second record outside the Server's reach.
+  // A second record in the container log. The Server names these fields, so they are
+  // quoted: a line break in one must not forge a log line of its own.
   console.warn(
-    `verity-agent-gateway: released built-in secret ${secret.id} (project ${secret.projectId}, version ${String(secret.version)}) in plaintext for project ${usedInProjectId}`,
+    `verity-agent-gateway: released built-in secret ${JSON.stringify(secret.id)} (project ${JSON.stringify(secret.projectId)}, version ${String(secret.version)}) in plaintext for project ${JSON.stringify(usedInProjectId)}`,
   );
 }
 

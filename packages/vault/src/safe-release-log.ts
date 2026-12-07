@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import {
+  positiveVersionSchema,
+  safeSecretNameSchema,
+  secretContractIdSchema,
+} from '@verity/secret-contracts';
 import { z } from 'zod';
 
 /**
@@ -9,10 +14,12 @@ import { z } from 'zod';
  * `release` opens whatever stored ciphertext and wrapped owner key the Server sends, so
  * a compromised Server can read built-in values. Until device-signed approvals exist
  * (ADR 0034 step 5), the Safe at least writes down every such release on its state
- * volume before the value leaves it. The Server cannot reach that volume, so it can
- * neither remove an entry nor release a value without one. The log keeps the newest
- * entries; its counters are never reduced, so pushing entries out by flooding the log
- * still shows as a jump in `total`.
+ * volume before the value leaves it. The Safe socket offers no way to change the log,
+ * so a Server that only speaks to the Safe cannot release a value without an entry or
+ * remove one. A Server that uses its Docker socket can still rewrite the volume: the log
+ * is a record to check after an incident, not a control. It keeps the newest entries;
+ * `total` is never reduced, so flooding the log still shows, and a deleted file starts
+ * over with a new `since`.
  */
 
 /** Entries kept, newest last. */
@@ -23,13 +30,13 @@ const idSchema = z.string().min(1).max(256);
 const entrySchema = z
   .object({
     at: z.string().datetime(),
-    secretId: idSchema,
+    secretId: secretContractIdSchema,
     /** The project the secret belongs to. */
-    projectId: idSchema,
+    projectId: secretContractIdSchema,
     /** The project the Server named for this use; differs for a shared secret. */
     usedInProjectId: idSchema,
-    name: idSchema,
-    version: z.number().int().min(1),
+    name: safeSecretNameSchema,
+    version: positiveVersionSchema,
   })
   .strict();
 const logSchema = z
@@ -46,7 +53,7 @@ const logSchema = z
 export type SafeReleaseLogEntry = z.infer<typeof entrySchema>;
 export type SafeReleaseLog = z.infer<typeof logSchema>;
 
-/** The log is unreadable; the Safe releases nothing built-in until it is repaired. */
+/** The log is unreadable or would grow too large; the Safe releases nothing built-in. */
 export class SafeReleaseLogDamagedError extends Error {
   constructor() {
     super('The Safe release log is damaged.');
@@ -123,11 +130,15 @@ function safeJson(text: string): unknown {
 }
 
 async function writeLog(path: string, log: SafeReleaseLog): Promise<void> {
+  const text = `${JSON.stringify(log)}\n`;
+  // A log the next read would reject must not be written: it would stop every later
+  // release instead of only this one.
+  if (Buffer.byteLength(text) > LOG_MAX_BYTES) throw new SafeReleaseLogDamagedError();
   const temporary = join(dirname(path), `.safe-releases-${randomBytes(8).toString('hex')}`);
   try {
     const handle = await open(temporary, 'wx', 0o600);
     try {
-      await handle.writeFile(`${JSON.stringify(log)}\n`);
+      await handle.writeFile(text);
       await handle.sync();
     } finally {
       await handle.close();
