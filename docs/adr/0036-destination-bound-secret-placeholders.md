@@ -104,8 +104,10 @@ request's host all match:
 It never replaces inside a request body, the path or the `Cookie` header. A
 request that mentions the placeholder prefix anywhere the Safe does not replace
 it, or carries a placeholder it cannot use, is refused rather than forwarded
-with the placeholder. The Safe redacts the value from response
-headers and bodies and does not follow redirects. Issuing a placeholder is
+with the placeholder. The Safe removes `Accept-Encoding` from
+the request, refuses a response in an encoding it cannot read, and redacts the
+value from response headers and bodies in its plain, base64 and JSON-escaped
+forms. It does not follow redirects. Issuing a placeholder is
 recorded in the project audit chain as `secret_used` with the CLI or dev server
 delivery, naming each reference delivered as a placeholder with the
 destinations it is bound to; single requests through it are not, so a busy dev
@@ -130,6 +132,10 @@ among its placeholders was delivered in plaintext.
 - A process holding a live placeholder can still make any request to a bound
   destination, including harmful ones, and can read the responses. Destinations
   limit where a secret goes, not what is done there.
+- Redaction catches the forms of the value listed above. A destination that
+  reflects the value in another form, for example an error message that
+  quotes part of it or a transformation of it, can still return it to the
+  process.
 - The Server still issues placeholders and decides destinations. A compromised
   Server can issue a placeholder for any secret and host, or add a
   destination, and so use a value without the person's approval. Placeholders
