@@ -72,7 +72,9 @@ describe('standalone agent gateway runtime', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const runtime = await startAgentGatewayRuntime({
-        ...runtimeOptions(root),
+        ...runtimeOptions(root, async () => {
+          throw new Error('Unconfigured Claude listener must not start');
+        }),
         safeMasterKeyPath: join(root, 'safe-master.key'),
         requireMountedSafeState: true,
       });
