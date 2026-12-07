@@ -87,6 +87,37 @@ describe('managed first-use acceptance evidence', () => {
     ).rejects.toThrow(/did not advance/);
   });
 
+  it('deletes only the target project and requires the control project to remain visible', async () => {
+    const state = { password: 'synthetic', token: 'synthetic-token', sessionId: 'session' };
+    const created = ['p-target', 'p-control'];
+    const requests: string[] = [];
+    let visible = [{ id: 'p-control' }];
+    const api = async (path: string, options?: { method?: string; token?: string }) => {
+      expect(options?.token).toBe(state.token);
+      requests.push(`${options?.method ?? 'GET'} ${path}`);
+      if (options?.method === 'POST') {
+        return { status: 201, body: { project: { id: created.shift()! } } };
+      }
+      if (options?.method === 'DELETE') {
+        return { status: 200, body: { projectId: 'p-target' } };
+      }
+      return { status: 200, body: visible };
+    };
+    const fixture = await runAcceptance('create-cleanup-projects', { api, state });
+    await runAcceptance('delete-cleanup-project', { api, state: fixture });
+    await runAcceptance('verify-cleanup-projects', { api, state: fixture });
+    expect(requests).toEqual([
+      'POST /projects',
+      'POST /projects',
+      'DELETE /projects/p-target',
+      'GET /projects',
+    ]);
+    visible = [];
+    await expect(runAcceptance('verify-cleanup-projects', { api, state: fixture })).rejects.toThrow(
+      'control project disappeared',
+    );
+  });
+
   it('refuses cleartext gateway verification', () => {
     expect(() =>
       createApi({ baseUrl: 'http://localhost:8082', ca: Buffer.from('unused') }),

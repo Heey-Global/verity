@@ -19,14 +19,15 @@ import { setTimeout as delay } from 'node:timers/promises';
  *   token?: string,
  *   sessionId?: string,
  *   projectId?: string,
+ *   project?: { id: string },
  *   settings?: { advancedModeEnabled?: boolean },
  *   events?: HistoryEvent[],
  *   hasMore?: boolean
  * }} ResponseBody
  * @typedef {{ method?: string, body?: unknown, token?: string, pairing?: string }} RequestOptions
- * @typedef {{ status: number, body: ResponseBody }} ApiResponse
+ * @typedef {{ status: number, body: ResponseBody | { id: string }[] }} ApiResponse
  * @typedef {(path: string, options?: RequestOptions) => Promise<ApiResponse>} Api
- * @typedef {{ password: string, token: string, sessionId: string }} AcceptanceState
+ * @typedef {{ password: string, token: string, sessionId: string, cleanup?: { target: string, control: string } }} AcceptanceState
  * @typedef {(milliseconds: number) => Promise<unknown>} Pause
  */
 
@@ -99,6 +100,7 @@ async function json(api, path, options = {}) {
     response.status >= 200 && response.status < 300,
     `${options.method ?? 'GET'} ${path}: HTTP ${response.status}`,
   );
+  assert.ok(!Array.isArray(response.body), `expected a JSON object at ${path}`);
   return response.body;
 }
 
@@ -223,6 +225,46 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
     return { password, token: auth.token, sessionId: randomUUID() };
   }
   assert.ok(state?.token && state?.password && state?.sessionId, 'acceptance state is missing');
+  if (phase === 'create-cleanup-projects') {
+    const { token } = state;
+    /** @param {string} name */
+    async function create(name) {
+      const result = await json(api, '/projects', {
+        method: 'POST',
+        token,
+        body: { kind: 'local', name },
+      });
+      const id = result.project?.id;
+      assert.ok(id && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id), 'invalid fixture project ID');
+      return id;
+    }
+    const target = await create('Managed cleanup target');
+    const control = await create('Managed cleanup control');
+    assert.notEqual(target, control, 'cleanup projects must have distinct IDs');
+    return { ...state, cleanup: { target, control } };
+  }
+  if (phase === 'delete-cleanup-project') {
+    assert.ok(state.cleanup, 'cleanup projects are missing');
+    const { target } = state.cleanup;
+    const deleted = await json(api, `/projects/${encodeURIComponent(target)}`, {
+      method: 'DELETE',
+      token: state.token,
+    });
+    assert.equal(deleted.projectId, target, 'DELETE must confirm the cleanup target');
+    return state;
+  }
+  if (phase === 'verify-cleanup-projects') {
+    assert.ok(state.cleanup, 'cleanup projects are missing');
+    const response = await api('/projects', { token: state.token });
+    assert.ok(
+      response.status === 200 && Array.isArray(response.body),
+      'expected a project overview array',
+    );
+    const ids = new Set(response.body.map((row) => row.id));
+    assert.ok(!ids.has(state.cleanup.target), 'deleted project is still visible');
+    assert.ok(ids.has(state.cleanup.control), 'control project disappeared');
+    return state;
+  }
   if (phase === 'exercise') {
     const created = await json(api, '/sessions', {
       method: 'POST',
@@ -293,6 +335,9 @@ async function main() {
   assert.ok(
     [
       'initialize',
+      'create-cleanup-projects',
+      'delete-cleanup-project',
+      'verify-cleanup-projects',
       'exercise',
       'verify-restart',
       'verify-repair',
@@ -313,6 +358,7 @@ async function main() {
     const health = await api('/healthz').catch(() => undefined);
     if (
       health?.status === 200 &&
+      !Array.isArray(health.body) &&
       health.body.status === 'ok' &&
       (expectedVersion === undefined || health.body.version === expectedVersion)
     ) {
@@ -330,7 +376,11 @@ async function main() {
     phase === 'initialize' ? (await readFile('/pairing-code', 'utf8')).trim() : undefined;
   const next = await runAcceptance(phase, { api, state, pairingCode });
   await writeFile(statePath, JSON.stringify(next), { mode: 0o600 });
-  process.stdout.write(`Managed installation ${phase} passed\n`);
+  if (phase === 'create-cleanup-projects' && next.cleanup) {
+    process.stdout.write(`${next.cleanup.target} ${next.cleanup.control}\n`);
+  } else {
+    process.stdout.write(`Managed installation ${phase} passed\n`);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
