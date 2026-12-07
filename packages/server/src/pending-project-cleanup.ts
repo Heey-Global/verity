@@ -6,7 +6,7 @@ import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir } from 'node:f
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Database } from '@verity/store';
-import type { Kysely } from 'kysely';
+import { sql, type Kysely } from 'kysely';
 import { z } from 'zod';
 import { backupLifecycle } from './backup/lifecycle.js';
 import type { DockerClient } from './docker.js';
@@ -19,6 +19,7 @@ const pendingSchema = z.object({
   projectId: projectIdSchema.refine((id) => !/^u[a-f0-9]{16}$/.test(id)),
   createdAt: z.number(),
   queuedAt: z.number(),
+  volumeCutoff: z.number(),
   personTags: z.array(z.string().regex(/^u[a-f0-9]{16}$/)),
   failures: z.number().int().nonnegative(),
   retryAt: z.number(),
@@ -143,7 +144,7 @@ export function createPendingProjectCleanup(options: {
     if (await directoryExists(path)) throw new Error('Runner directory is still present');
   }
 
-  async function clean(record: Pending): Promise<void> {
+  async function clean(record: Pending, containerName: string): Promise<void> {
     const { projectId } = record;
     if (!docker.listContainers || !docker.listVolumes || !docker.removeVolume)
       throw new Error('Docker cleanup inventory unavailable');
@@ -155,7 +156,14 @@ export function createPendingProjectCleanup(options: {
         container.labels?.['verity.component'] === 'storage-maintenance' &&
         container.labels['verity.cleanup-kind'] === 'project-runner' &&
         container.names?.some((name) => /^verity-query-[a-f0-9-]{36}$/.test(name));
-      if (ownedHelper && ['created', 'exited', 'dead'].includes(container.state ?? '')) {
+      const stopped = ['exited', 'dead'].includes(container.state ?? '');
+      const tag = container.labels?.['verity.sandbox-person'];
+      const expectedName = tag === undefined ? containerName : `${containerName}--${tag}`;
+      const ownedSandbox =
+        stopped &&
+        (tag === undefined || record.personTags.includes(tag)) &&
+        container.names?.includes(expectedName);
+      if (ownedSandbox || (ownedHelper && (stopped || container.state === 'created'))) {
         await docker.removeContainer(container.id);
       } else if (!['exited', 'dead'].includes(container.state ?? '')) {
         throw new Error('Project still has a live or startable container');
@@ -177,7 +185,7 @@ export function createPendingProjectCleanup(options: {
         volume.labels['verity.project-id'] !== projectId ||
         volume.labels['verity.sandbox-person'] !== tag ||
         !Number.isFinite(createdAt) ||
-        createdAt > record.queuedAt
+        createdAt > record.volumeCutoff
       ) {
         failures.push('Volume ownership could not be confirmed');
         continue;
@@ -229,7 +237,7 @@ export function createPendingProjectCleanup(options: {
           return;
         attempted++;
         try {
-          await clean(record);
+          await clean(record, project.containerName);
           await rm(path, { force: true });
         } catch (error) {
           const failures = record.failures + 1;
@@ -267,7 +275,8 @@ export function createPendingProjectCleanup(options: {
       const parsed = pendingSchema.safeParse({
         projectId: project.id,
         createdAt: project.createdAt.getTime(),
-        queuedAt: Date.now(),
+        queuedAt: 0,
+        volumeCutoff: Date.now(),
         personTags,
         failures: 0,
         retryAt: 0,
@@ -280,11 +289,14 @@ export function createPendingProjectCleanup(options: {
         );
         return;
       }
-      await withProjectLock(db, project.id, async () => {
+      await withProjectLock(db, project.id, async (tx) => {
+        const { rows } = await sql<{ stamp: Date }>`select now() as stamp`.execute(tx);
+        const stamp = rows[0]?.stamp;
+        if (!(stamp instanceof Date)) throw new Error('Project cleanup database time unavailable');
         await mkdir(records, { recursive: true, mode: 0o700 });
         if (!(await directoryExists(records)))
           throw new Error('Project cleanup directory unavailable');
-        await writeRecord(pathFor(project.id), parsed.data);
+        await writeRecord(pathFor(project.id), { ...parsed.data, queuedAt: stamp.getTime() });
       });
     },
   };

@@ -872,8 +872,11 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   }
 
   /** Explicit tour replay restores only the recorded starter, never a name match. */
-  async ensureReplayStarterProject(input: ProjectUpsertInput): Promise<ProjectRecord> {
-    return this.starterProjects.ensureReplayStarterProject(input);
+  async ensureReplayStarterProject(
+    input: ProjectUpsertInput,
+    canRestore?: (projectId: string) => Promise<boolean>,
+  ): Promise<ProjectRecord> {
+    return this.starterProjects.ensureReplayStarterProject(input, canRestore);
   }
 
   async getStarterWelcomeSessionId(): Promise<string | undefined> {

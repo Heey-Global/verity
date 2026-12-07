@@ -201,6 +201,7 @@ export function registerWelcomeRoutes(
     eventStore: WelcomeStore;
     secretCipher: SealableSecretCipher | undefined;
     spawn: SpawnSession;
+    canRestore?: (projectId: string) => Promise<boolean>;
     notifySessionCreated: (sessionId: string, projectId: string) => void;
   },
 ): void {
@@ -233,6 +234,7 @@ export function registerWelcomeRoutes(
               ? STARTER_PROJECT_SLUG
               : `getting-started-tour-${randomUUID().slice(0, 8)}`,
           ),
+          deps.canRestore,
         )
       : starterProjectId === undefined
         ? undefined

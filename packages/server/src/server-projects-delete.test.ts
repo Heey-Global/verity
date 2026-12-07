@@ -82,6 +82,13 @@ describe('DELETE /projects/:id', () => {
         'verity.cleanup-kind': 'project-runner',
       },
     };
+    const stoppedSandbox = {
+      id: 'stopped-project-sandbox',
+      imageId: 'test',
+      state: 'exited',
+      names: ['dev-cleanup'],
+      labels: { 'verity.project-id': id },
+    };
     const removeContainer = vi.fn(async (_id: string) => {});
     let busy = true;
     const removeVolume = vi.fn(async (volumeName: string) => {
@@ -90,9 +97,9 @@ describe('DELETE /projects/:id', () => {
     });
     const { client: docker, calls } = fakeDocker({
       listContainers: async () =>
-        removeContainer.mock.calls.some(([id]) => id === abandonedHelper.id)
-          ? []
-          : [abandonedHelper],
+        [abandonedHelper, stoppedSandbox].filter(
+          (entry) => !removeContainer.mock.calls.some(([id]) => id === entry.id),
+        ),
       removeContainer,
       listVolumes: async () => volumes,
       removeVolume,
@@ -166,6 +173,7 @@ describe('DELETE /projects/:id', () => {
 
       await cleanup.scan();
       expect(removeContainer).toHaveBeenCalledWith(abandonedHelper.id);
+      expect(removeContainer).toHaveBeenCalledWith(stoppedSandbox.id);
       expect(warn).toHaveBeenCalledWith(
         expect.objectContaining({
           failures: 1,
