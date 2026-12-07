@@ -38,7 +38,7 @@
   "packages/session/src/acp-backend.ts": 1663,
   "packages/session/src/acp-claude-backend.test.ts": 2232,
   "packages/session/src/acp-codex-backend.test.ts": 1710,
-  "packages/session/src/broker-spawner.test.ts": 1798,
+  "packages/session/src/broker-spawner.test.ts": 1686,
   "packages/session/src/conductor.test.ts": 9986,
   "packages/session/src/conductor.ts": 4745,
   "packages/session/src/runner-supervisor-client.test.ts": 3693,

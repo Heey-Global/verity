@@ -20,7 +20,7 @@ import {
   lockSessionHome,
   managedDirectory,
   policyWrite,
-  privilegeDropFlags,
+  PRIVILEGE_DROP_FLAGS,
   resolveAgentWorktreeRoots,
   runnerEgressReadiness,
   runnerStackHealth,
@@ -458,7 +458,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
   const managedSecrets = createManagedSecretServers({
     uid: identity.uid,
     gid: identity.gid,
-    privilegeDropFlags: privilegeDropFlags(options.dockerGid, options.runnerGid),
+    privilegeDropFlags: [...PRIVILEGE_DROP_FLAGS],
     setprivPath: options.setprivPath,
     env: options.env,
     spawnChild,

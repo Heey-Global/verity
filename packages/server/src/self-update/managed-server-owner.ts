@@ -202,6 +202,10 @@ export const RETIRED_MANAGED_SERVER_ENVIRONMENT: readonly string[] = [
   'VERITY_PREVIEW_GATEWAY_NAME',
   'VERITY_PREVIEW_GATEWAY_NAMESPACE',
   'VERITY_PREVIEW_GATEWAY_SECTION',
+  // The control-plane Runner's Docker socket switch (ADR 0006). The Runner no longer
+  // receives the socket at all, so the switch has nothing left to decide; sealed specs
+  // from the releases that carried it keep naming the source.
+  'VERITY_CONTROL_PLANE_RUNNER_DOCKER',
 ];
 
 /**

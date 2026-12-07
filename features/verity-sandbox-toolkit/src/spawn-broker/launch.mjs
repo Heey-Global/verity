@@ -25,7 +25,7 @@ import {
   isObject,
   isSafeTrustedCliEnvName,
   npmCachePath,
-  privilegeDropFlags,
+  PRIVILEGE_DROP_FLAGS,
   validateIdentity,
   validateImmutablePath,
   validateTrustedCliExecutable,
@@ -129,10 +129,7 @@ export function agentLaunchSpec(request, options) {
   const { uid, gid } = validateIdentity(options);
   const setprivPath = options.setprivPath ?? '/usr/bin/setpriv';
   const normalConfinement =
-    !!request.managedHome &&
-    !request.planning &&
-    !request.knowledgeIsolation &&
-    options.dockerGid === undefined;
+    !!request.managedHome && !request.planning && !request.knowledgeIsolation;
   // One entry per accepted `command`, and no fallback: the chain this replaces ended
   // in a default that resolved anything unrecognized to the native `claude` binary,
   // which is exactly the transport ADR 0012 retired. An unmapped command must fail
@@ -165,14 +162,8 @@ export function agentLaunchSpec(request, options) {
       // Never `options.runnerGid`, and never a shorter list than this one: these
       // flags ARE the ADR 0006 anti-forgery boundary for a PROJECT Sandbox — the
       // case the boundary exists for, since that is where repository code runs.
-      // See PRIVILEGE_DROP_FLAGS, including what ADR 0006 Amendment 1 takes away
-      // from the control-plane Runner and why this argv does not restore it.
-      // `options.dockerGid` is that one sanctioned variation, and it swaps
-      // `--clear-groups` for `--groups=<docker>` — never the runtime GID.
-      ...privilegeDropFlags(
-        request.knowledgeIsolation || request.planning ? undefined : options.dockerGid,
-        options.runnerGid,
-      ),
+      // See PRIVILEGE_DROP_FLAGS.
+      ...PRIVILEGE_DROP_FLAGS,
       ...(request.knowledgeIsolation || request.planning || normalConfinement
         ? [
             options.scriptSandboxPath ?? DEFAULT_SCRIPT_SANDBOX_PATH,
@@ -1232,11 +1223,9 @@ export function trustedCliLaunchSpec(request, options) {
       `--reuid=${String(uid)}`,
       `--regid=${String(gid)}`,
       // The same boundary as `agentLaunchSpec`, from the same list, for the same
-      // reason: a trusted CLI is reached THROUGH an agent turn — so it gets the
-      // ADR 0006 Amendment 1 Docker grant too. Withholding it here would buy nothing (the
-      // agent can already run `docker` directly) while making the two argv
-      // prefixes differ, which is precisely the drift the shared list prevents.
-      ...privilegeDropFlags(options.dockerGid, options.runnerGid),
+      // reason: a trusted CLI is reached THROUGH an agent turn, so the two argv
+      // prefixes must not differ.
+      ...PRIVILEGE_DROP_FLAGS,
       ...command,
     ],
     spawnOptions: {
