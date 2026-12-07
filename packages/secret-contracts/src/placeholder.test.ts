@@ -36,6 +36,10 @@ describe('secret destinations (ADR 0036)', () => {
       'localhost',
       '10.0.0.1',
       '*.10.0.0.1',
+      '127.1',
+      '*.0.0.1',
+      '0x7f.1',
+      'api.example.123',
       'api.stripe.com:8443',
       'api.stripe.com/v1',
       'API.Stripe.com',
@@ -99,6 +103,7 @@ describe('secret placeholders (ADR 0036)', () => {
     // A longer token that merely starts like a placeholder is not one; exchanging its
     // prefix would splice a value into a string the tool never meant as a secret.
     expect(findSecretPlaceholders(`${one}x`)).toEqual([]);
+    expect(findSecretPlaceholders(`x${one}`)).toEqual([]);
   });
 
   it('never binds a placeholder for longer than its maximum lifetime', () => {

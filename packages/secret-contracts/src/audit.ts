@@ -229,17 +229,39 @@ const secretAuditUsageSchema = z
       .min(1)
       .max(16)
       .optional(),
-    /** A command or dev server received placeholders bound to these hosts instead of
-     *  plaintext (ADR 0036). Absent on a plaintext delivery, so earlier events hash as
-     *  they always did and keep meaning what they meant. */
-    destinations: secretDestinationsSchema.optional(),
+    /** The references a command or dev server received as placeholders, each bound to
+     *  its secret's destinations (ADR 0036). Every other reference went out in plaintext.
+     *  Absent when none did, so earlier events hash as they always did and keep meaning
+     *  what they meant. */
+    placeholders: z
+      .array(
+        z
+          .object({
+            reference: brokeredSecretReferenceSchema,
+            destinations: secretDestinationsSchema,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(16)
+      .optional(),
   })
   .strict()
   .refine((usage) => (usage.delivery === 'http') === (usage.targetHost !== undefined))
-  .refine((usage) => usage.delivery !== 'http' || usage.destinations === undefined, {
-    path: ['destinations'],
-    message: 'brokered HTTP names its host, not placeholder destinations',
+  .refine((usage) => usage.delivery !== 'http' || usage.placeholders === undefined, {
+    path: ['placeholders'],
+    message: 'brokered HTTP names its host and hands out no placeholders',
   })
+  .refine(
+    (usage) => {
+      const named = usage.placeholders?.map((entry) => entry.reference) ?? [];
+      return (
+        new Set(named).size === named.length &&
+        named.every((reference) => usage.references.includes(reference))
+      );
+    },
+    { path: ['placeholders'], message: 'each placeholder names one reference of the use' },
+  )
   .refine(
     (usage) =>
       usage.builtinSecrets?.every((secret) => usage.references.includes(secret.reference)) ?? true,
@@ -272,7 +294,9 @@ const secretAuditChangeSchema = z.discriminatedUnion('action', [
       /** The reference the destination belongs to: a built-in secret's name or a Doppler
        *  reference, which has no secret id. */
       reference: brokeredSecretReferenceSchema,
-      /** Present for a built-in secret. */
+      /** Present exactly for a built-in secret, so a change survives delete and re-create
+       *  under the same name. A bare name can name either storage, so only the Server,
+       *  which resolved it, can require it. */
       secretId: secretContractIdSchema.optional(),
       destination: secretDestinationSchema,
     })

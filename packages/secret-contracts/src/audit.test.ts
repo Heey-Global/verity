@@ -369,8 +369,12 @@ describe('destinations in the audit chain (ADR 0036)', () => {
     ...fields,
   });
 
-  it('records placeholder destinations for commands and dev servers, never for HTTP', () => {
-    const usage = { references: ['API_KEY'], delivery: 'cli', destinations: ['api.stripe.com'] };
+  it('records which references went out as placeholders, and to which hosts', () => {
+    const usage = {
+      references: ['API_KEY', 'DB_PASSWORD'],
+      delivery: 'cli',
+      placeholders: [{ reference: 'API_KEY', destinations: ['api.stripe.com'] }],
+    };
     expect(
       secretAuditEventInputSchema.parse(event({ kind: 'secret_used', usage })).usage,
     ).toStrictEqual(usage);
@@ -383,15 +387,23 @@ describe('destinations in the audit chain (ADR 0036)', () => {
           usage: { ...usage, delivery: 'http', targetHost: 'api.stripe.com' },
         }),
       ),
-    ).toThrow(/destinations/);
-    expect(() =>
-      secretAuditEventInputSchema.parse(
-        event({
-          kind: 'secret_used',
-          usage: { ...usage, destinations: ['api.stripe.com', 'api.stripe.com'] },
-        }),
-      ),
-    ).toThrow();
+    ).toThrow(/placeholders/);
+    // A placeholder for a reference the use never named, or two entries for one, would
+    // let a plaintext release read as a placeholder delivery.
+    for (const placeholders of [
+      [{ reference: 'OTHER', destinations: ['api.stripe.com'] }],
+      [
+        { reference: 'API_KEY', destinations: ['api.stripe.com'] },
+        { reference: 'API_KEY', destinations: ['a.example.com'] },
+      ],
+      [{ reference: 'API_KEY', destinations: ['api.stripe.com', 'api.stripe.com'] }],
+    ]) {
+      expect(() =>
+        secretAuditEventInputSchema.parse(
+          event({ kind: 'secret_used', usage: { ...usage, placeholders } }),
+        ),
+      ).toThrow();
+    }
   });
 
   it('records a destination change for built-in and Doppler secrets', () => {

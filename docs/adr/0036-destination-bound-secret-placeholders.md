@@ -30,8 +30,11 @@ Each project secret, built-in or a Doppler reference, can have up to 16
 exact host (`api.stripe.com`) or a wildcard whose first label is `*`
 (`*.api.mailchimp.com`), which matches every host below that name but not the
 name itself. A wildcard needs at least two labels after `*`, so `*.com` is
-refused. IP addresses, ports and paths are not destinations. Host names are
-compared in lowercase without a trailing dot.
+refused. IP addresses, ports and paths are not destinations; the last label must start
+with a letter, so numeric forms such as `127.1` that URL parsers read as IPv4
+are refused too. There is no public-suffix check, so `*.github.io` is
+accepted and left to the confirming person. Host names are compared in
+lowercase without a trailing dot.
 
 Members with Manage add and remove destinations on the secret's detail page.
 Known providers are suggested from a small catalog. Each change is recorded as
@@ -99,8 +102,9 @@ A request that carries a placeholder the Safe cannot use is refused rather than
 forwarded with the placeholder. The Safe redacts the value from response
 headers and bodies and does not follow redirects. Issuing a placeholder is
 recorded in the project audit chain as `secret_used` with the CLI or dev server
-delivery and the destinations it is bound to; single requests through it are
-not, so a busy dev server does not flood the chain.
+delivery, naming each reference delivered as a placeholder with the
+destinations it is bound to; single requests through it are not, so a busy dev
+server does not flood the chain.
 
 ### Plaintext only by its own approval
 
@@ -109,8 +113,8 @@ value only through a separate plaintext approval. Its card states that the
 process can read, copy and save the value. Plaintext is never delivered
 silently, and a failed placeholder path never falls back to plaintext. The Safe
 keeps recording plaintext releases of built-in secrets on its volume (ADR
-0035). A `secret_used` event for the CLI or a dev server without destinations
-records a plaintext delivery.
+0035). A reference of a CLI or dev server `secret_used` event that is not listed
+among its placeholders was delivered in plaintext.
 
 ## Security boundary
 

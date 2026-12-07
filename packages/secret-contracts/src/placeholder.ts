@@ -8,8 +8,9 @@ import { isoUtcTimestampSchema, sha256HexSchema } from './common.js';
  */
 
 const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
-const HOST = new RegExp(`^(?:${LABEL}\\.)+${LABEL}$`);
-const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+/** The last label starts with a letter, as every top-level domain does. That also refuses
+ *  `10.0.0.1`, `127.1` and `0x7f.1`, which URL parsers read as IPv4 addresses. */
+const HOST = new RegExp(`^(?:${LABEL}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`);
 
 /** The most destinations one secret has. */
 export const SECRET_DESTINATIONS_MAX = 16;
@@ -26,7 +27,7 @@ export const secretDestinationSchema = z
   .max(253)
   .refine((value) => {
     const host = value.startsWith('*.') ? value.slice(2) : value;
-    return HOST.test(host) && !IPV4.test(host) && host.length <= 251;
+    return HOST.test(host) && host.length <= 251;
   }, 'destination must be a lowercase host name, optionally starting with "*."');
 export type SecretDestination = z.infer<typeof secretDestinationSchema>;
 
@@ -41,7 +42,7 @@ export const secretDestinationsSchema = z
  *  could never match a destination. */
 export function normalizeDestinationHost(host: string): string | undefined {
   const lower = host.toLowerCase().replace(/\.$/u, '');
-  return HOST.test(lower) && !IPV4.test(lower) ? lower : undefined;
+  return HOST.test(lower) ? lower : undefined;
 }
 
 /**
@@ -68,7 +69,7 @@ export const secretPlaceholderSchema = z
   .string()
   .regex(new RegExp(`^${SECRET_PLACEHOLDER_PREFIX}[A-Za-z0-9_-]{43}$`));
 
-const PLACEHOLDER_IN_TEXT = `${SECRET_PLACEHOLDER_PREFIX}[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])`;
+const PLACEHOLDER_IN_TEXT = `(?<![A-Za-z0-9_-])${SECRET_PLACEHOLDER_PREFIX}[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])`;
 
 /** Placeholder-shaped text in `text`, in order; the Safe still checks each one's binding.
  *  A fresh expression per call, so no shared `lastIndex` skips a match. */
