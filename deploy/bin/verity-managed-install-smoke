@@ -160,9 +160,35 @@ server_exec node --input-type=module -e '
   }
 ' "$cleanup_runner"
 isolated_docker exec --user 0:0 verity-managed-server test -f "$cleanup_runner/protected/sentinel"
+# Park the worker until DELETE has durably staged the record. Otherwise a fast
+# scan (or inline fallback on staging failure) could leave only negative evidence.
+cleanup_queue=/srv/verity/pending-project-cleanup
+cleanup_gate="/tmp/verity-cleanup-$cleanup_target"
+server_exec sh -ec 'mkdir -p -m 0700 -- "$1"; mkdir -m 0700 -- "$2"' sh "$cleanup_queue" "$cleanup_gate"
+isolated_docker exec -d verity-managed-server flock --exclusive --timeout 10 "$cleanup_queue" \
+  sh -ec '
+    touch "$1/locked"
+    for attempt in $(seq 1 60); do
+      test ! -f "$1/release" || exit 0
+      sleep 1
+    done
+    exit 1
+  ' sh "$cleanup_gate"
+cleanup_locked=0
+for attempt in $(seq 1 15); do
+  if server_exec test -f "$cleanup_gate/locked"; then
+    cleanup_locked=1
+    break
+  fi
+  sleep 1
+done
+[[ "$cleanup_locked" == 1 ]] || { echo 'could not park the project cleanup worker' >&2; exit 1; }
 cleanup_since="$(inside_host date +%s)"
 run_driver delete-cleanup-project
-cleanup_pending="/srv/verity/pending-project-cleanup/$cleanup_target.json"
+cleanup_pending="$cleanup_queue/$cleanup_target.json"
+server_exec test -f "$cleanup_pending"
+server_exec test -d "$cleanup_runner"
+server_exec touch "$cleanup_gate/release"
 cleanup_ready=0
 for attempt in $(seq 1 90); do
   if server_exec sh -ec 'test ! -e "$1" && test ! -e "$2"' sh "$cleanup_runner" "$cleanup_pending"; then
