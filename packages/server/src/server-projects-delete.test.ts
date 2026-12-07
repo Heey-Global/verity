@@ -19,6 +19,7 @@ import {
 } from './server-fixture.test-helper.js';
 import { DeprovisionerImpl } from './deprovisioner.js';
 import { createPendingProjectCleanup } from './pending-project-cleanup.js';
+import { projectRelayContainerName } from './project-relay-identity.js';
 import { fakeDocker } from './provisioner.test-helper.js';
 import { projectNodeModulesVolumeName, sandboxPersonTag } from './sandbox-identity.js';
 import { buildServer } from './server.js';
@@ -89,15 +90,45 @@ describe('DELETE /projects/:id', () => {
       names: ['dev-cleanup'],
       labels: { 'verity.project-id': id },
     };
+    const containerGeneration = 'old-generation';
+    const oldRelay = {
+      id: 'old-relay',
+      imageId: 'test',
+      state: 'running',
+      names: [projectRelayContainerName({ projectId: id, containerGeneration })],
+      labels: {
+        'verity.project-id': id,
+        'verity.component': 'project-broker-relay',
+        'verity.container-generation': containerGeneration,
+      },
+    };
+    const unrelatedRelay = {
+      ...oldRelay,
+      id: 'unrelated-relay',
+      labels: { ...oldRelay.labels, 'verity.project-id': 'another-project' },
+    };
+    let signalVolumeRemoval: () => void = () => undefined;
+    let resumeScan: () => void = () => undefined;
+    const scanReachedVolume = new Promise<void>((resolve) => {
+      signalVolumeRemoval = resolve;
+    });
+    const scanGate = new Promise<void>((resolve) => {
+      resumeScan = resolve;
+    });
     const removeContainer = vi.fn<(id: string) => Promise<void>>(async () => {});
     let busy = true;
+    let staged = 0;
     const removeVolume = vi.fn(async (volumeName: string) => {
-      if (busy) throw new Error('volume is in use');
+      if (busy) {
+        signalVolumeRemoval();
+        await scanGate;
+        throw new Error('volume is in use');
+      }
       volumes = volumes.filter((entry) => entry.name !== volumeName);
     });
     const { client: docker, calls } = fakeDocker({
       listContainers: async () =>
-        [abandonedHelper, stoppedSandbox].filter(
+        [abandonedHelper, stoppedSandbox, oldRelay, unrelatedRelay].filter(
           (entry) => !removeContainer.mock.calls.some(([id]) => id === entry.id),
         ),
       removeContainer,
@@ -133,7 +164,10 @@ describe('DELETE /projects/:id', () => {
       undefined,
       undefined,
       async (project, tags) => {
-        expect(calls.some((call) => call.method === 'stopContainer')).toBe(false);
+        staged++;
+        if (staged === 1) {
+          expect(calls.some((call) => call.method === 'stopContainer')).toBe(false);
+        }
         await cleanup.stage(project, tags);
       },
       cleanup.canRestore,
@@ -171,7 +205,17 @@ describe('DELETE /projects/:id', () => {
       expect(readded.json<{ project: ProjectRecord }>().project.id).not.toBe(id);
       expect((await ctx.store.getProject(id))?.hiddenAt).toBeInstanceOf(Date);
 
-      await cleanup.scan();
+      const scan = cleanup.scan();
+      try {
+        await Promise.race([scanReachedVolume, scan]);
+        expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
+        expect(staged).toBe(1);
+      } finally {
+        resumeScan();
+        await scan;
+      }
+      expect(removeContainer).toHaveBeenCalledWith(oldRelay.id);
+      expect(removeContainer).not.toHaveBeenCalledWith(unrelatedRelay.id);
       expect(removeContainer).toHaveBeenCalledWith(abandonedHelper.id);
       expect(removeContainer).toHaveBeenCalledWith(stoppedSandbox.id);
       expect(warn).toHaveBeenCalledWith(
@@ -189,6 +233,7 @@ describe('DELETE /projects/:id', () => {
               expect.objectContaining({
                 payload: expect.objectContaining({
                   network: 'none',
+                  capAdd: ['DAC_OVERRIDE', 'FOWNER'],
                   volumeMounts: [
                     { volume: 'test-data', subpath: `runners/${id}`, target: '/runner' },
                   ],

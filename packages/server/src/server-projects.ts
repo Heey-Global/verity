@@ -564,6 +564,8 @@ export function installProjects(
     if (project === undefined) {
       return { code: 404, body: { error: `project ${id} not found` } };
     }
+    // A hidden project already handed off resource removal to the cleanup worker.
+    if (project.hiddenAt !== null) return { code: 200, body: { projectId: id } };
     if (!deps.deprovisioner && project.state !== 'absent') {
       return { code: 503, body: { error: 'multi-repo provisioning is not configured' } };
     }

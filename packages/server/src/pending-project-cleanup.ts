@@ -10,6 +10,8 @@ import { z } from 'zod';
 import type { DockerClient } from './docker.js';
 import { createSessionCleanupWorker } from './pending-session-cleanup.js';
 import { getProjectInTx } from './project-persistence.js';
+import { projectRelayContainerName } from './project-relay-identity.js';
+import { CONTAINER_GENERATION_LABEL } from './project-relay-migration.js';
 import { projectNodeModulesVolumeName } from './sandbox-identity.js';
 
 const projectIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/);
@@ -133,7 +135,7 @@ export function createPendingProjectCleanup(options: {
         network: 'none',
         readOnlyRootfs: true,
         capDrop: ['ALL'],
-        capAdd: ['DAC_OVERRIDE'],
+        capAdd: ['DAC_OVERRIDE', 'FOWNER'],
         securityOpt: ['no-new-privileges=true'],
         pidsLimit: 16,
         entrypoint: ['/bin/sh', '-ec'],
@@ -177,7 +179,17 @@ export function createPendingProjectCleanup(options: {
         (removable || container.state === 'running') &&
         (tag === undefined || record.personTags.includes(tag)) &&
         container.names?.includes(expectedName);
-      if (ownedSandbox || (ownedHelper && (removable || container.state === 'running'))) {
+      const component = container.labels?.['verity.component'];
+      const containerGeneration = container.labels?.[CONTAINER_GENERATION_LABEL];
+      const ownedRelay =
+        (component === 'project-relay' || component === 'project-broker-relay') &&
+        containerGeneration !== undefined &&
+        containerGeneration.length > 0 &&
+        container.names?.includes(projectRelayContainerName({ projectId, containerGeneration }));
+      if (
+        ownedSandbox ||
+        ((ownedHelper || ownedRelay) && (removable || container.state === 'running'))
+      ) {
         if (container.state === 'running') await docker.stopContainer(container.id);
         await docker.removeContainer(container.id);
       } else if (!['exited', 'dead'].includes(container.state ?? '')) {
