@@ -19,14 +19,15 @@ import { setTimeout as delay } from 'node:timers/promises';
  *   token?: string,
  *   sessionId?: string,
  *   projectId?: string,
+ *   project?: { id: string },
  *   settings?: { advancedModeEnabled?: boolean },
  *   events?: HistoryEvent[],
  *   hasMore?: boolean
  * }} ResponseBody
  * @typedef {{ method?: string, body?: unknown, token?: string, pairing?: string }} RequestOptions
- * @typedef {{ status: number, body: ResponseBody }} ApiResponse
+ * @typedef {{ status: number, body: ResponseBody | { id: string }[] }} ApiResponse
  * @typedef {(path: string, options?: RequestOptions) => Promise<ApiResponse>} Api
- * @typedef {{ password: string, token: string, sessionId: string }} AcceptanceState
+ * @typedef {{ password: string, token: string, sessionId: string, cleanup?: { target: string, control: string } }} AcceptanceState
  * @typedef {(milliseconds: number) => Promise<unknown>} Pause
  */
 
@@ -99,7 +100,34 @@ async function json(api, path, options = {}) {
     response.status >= 200 && response.status < 300,
     `${options.method ?? 'GET'} ${path}: HTTP ${response.status}`,
   );
+  assert.ok(!Array.isArray(response.body), `expected a JSON object at ${path}`);
   return response.body;
+}
+
+/**
+ * @param {Api} api
+ * @param {string} token
+ * @param {{ target: string, control: string }} projects
+ * @param {boolean} targetVisible
+ * @param {Pause} pause
+ */
+async function waitForCleanupProjects(api, token, projects, targetVisible, pause) {
+  // The installation-backed project overview has a short cache window.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const response = await api('/projects', { token });
+    assert.ok(
+      response.status === 200 && Array.isArray(response.body),
+      'expected a project overview array',
+    );
+    const ids = new Set(response.body.map((row) => row.id));
+    if (ids.has(projects.target) === targetVisible && ids.has(projects.control)) return;
+    if (attempt < 7) await pause(1000);
+  }
+  throw new Error(
+    targetVisible
+      ? 'cleanup projects are not both visible'
+      : 'project overview did not reflect cleanup',
+  );
 }
 
 /** @param {Api} api @param {string} token @param {string} sessionId */
@@ -223,6 +251,46 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
     return { password, token: auth.token, sessionId: randomUUID() };
   }
   assert.ok(state?.token && state?.password && state?.sessionId, 'acceptance state is missing');
+  if (phase === 'create-cleanup-projects') {
+    const { token } = state;
+    /** @param {string} name */
+    async function create(name) {
+      const result = await json(api, '/projects', {
+        method: 'POST',
+        token,
+        body: { kind: 'local', name },
+      });
+      const id = result.project?.id;
+      assert.ok(id && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id), 'invalid fixture project ID');
+      await json(api, `/projects/${encodeURIComponent(id)}/setup-status`, {
+        method: 'PATCH',
+        token,
+        body: { status: 'complete' },
+      });
+      return id;
+    }
+    const target = await create('Managed cleanup target');
+    const control = await create('Managed cleanup control');
+    assert.notEqual(target, control, 'cleanup projects must have distinct IDs');
+    const cleanup = { target, control };
+    await waitForCleanupProjects(api, token, cleanup, true, pause);
+    return { ...state, cleanup };
+  }
+  if (phase === 'delete-cleanup-project') {
+    assert.ok(state.cleanup, 'cleanup projects are missing');
+    const { target } = state.cleanup;
+    const deleted = await json(api, `/projects/${encodeURIComponent(target)}`, {
+      method: 'DELETE',
+      token: state.token,
+    });
+    assert.equal(deleted.projectId, target, 'DELETE must confirm the cleanup target');
+    return state;
+  }
+  if (phase === 'verify-cleanup-projects') {
+    assert.ok(state.cleanup, 'cleanup projects are missing');
+    await waitForCleanupProjects(api, state.token, state.cleanup, false, pause);
+    return state;
+  }
   if (phase === 'exercise') {
     const created = await json(api, '/sessions', {
       method: 'POST',
@@ -293,6 +361,9 @@ async function main() {
   assert.ok(
     [
       'initialize',
+      'create-cleanup-projects',
+      'delete-cleanup-project',
+      'verify-cleanup-projects',
       'exercise',
       'verify-restart',
       'verify-repair',
@@ -308,11 +379,13 @@ async function main() {
   });
   const expectedVersion = phase === 'verify-promoted-repair' ? process.argv[3] : undefined;
   if (phase === 'verify-promoted-repair') assert.ok(expectedVersion, 'expected a promoted version');
-  let ready = false;
-  for (let attempt = 0; attempt < 180; attempt += 1) {
+  // DELETE is issued immediately while the fixture holds the queue lock.
+  let ready = phase === 'delete-cleanup-project';
+  for (let attempt = 0; !ready && attempt < 180; attempt += 1) {
     const health = await api('/healthz').catch(() => undefined);
     if (
       health?.status === 200 &&
+      !Array.isArray(health.body) &&
       health.body.status === 'ok' &&
       (expectedVersion === undefined || health.body.version === expectedVersion)
     ) {
@@ -330,7 +403,11 @@ async function main() {
     phase === 'initialize' ? (await readFile('/pairing-code', 'utf8')).trim() : undefined;
   const next = await runAcceptance(phase, { api, state, pairingCode });
   await writeFile(statePath, JSON.stringify(next), { mode: 0o600 });
-  process.stdout.write(`Managed installation ${phase} passed\n`);
+  if (phase === 'create-cleanup-projects' && next.cleanup) {
+    process.stdout.write(`${next.cleanup.target} ${next.cleanup.control}\n`);
+  } else {
+    process.stdout.write(`Managed installation ${phase} passed\n`);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
