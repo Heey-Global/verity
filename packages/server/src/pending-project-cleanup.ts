@@ -29,6 +29,8 @@ export const PROJECT_CLEANUP_UNRECORDED = 'Project resources could not be fully 
 
 // A recursive walk can stall inside the filesystem. Keep it out of the Server
 // process and wait for the worker to exit before releasing the restore fence.
+export class UnsafeProjectRunnerPathError extends Error {}
+
 const removeRunnerScript = `
   const { rm } = require('node:fs/promises');
   rm(process.argv[1], { recursive: true, force: true }).catch((error) => {
@@ -53,6 +55,15 @@ async function removeRunnerLocally(path: string): Promise<number | null> {
   }
 }
 
+async function syncDirectory(path: string): Promise<void> {
+  const directory = await open(path, 'r');
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close();
+  }
+}
+
 async function writeRecord(path: string, record: Pending): Promise<void> {
   const temp = `${path}.${randomUUID()}`;
   try {
@@ -64,12 +75,7 @@ async function writeRecord(path: string, record: Pending): Promise<void> {
       await file.close();
     }
     await rename(temp, path);
-    const parent = await open(dirname(path), 'r');
-    try {
-      await parent.sync();
-    } finally {
-      await parent.close();
-    }
+    await syncDirectory(dirname(path));
   } finally {
     await rm(temp, { force: true });
   }
@@ -292,18 +298,14 @@ export function createPendingProjectCleanup(options: {
         retryAt: 0,
       });
       // A person-runtime parent can share the namespace of an old project ID.
-      if (!parsed.success) {
-        warn(
-          { projectId: project.id },
-          'Project resource cleanup cannot confirm a safe Runner path',
-        );
-        return;
-      }
+      if (!parsed.success)
+        throw new UnsafeProjectRunnerPathError('Project Runner path is ambiguous');
       await withProjectLock(db, project.id, async (tx) => {
         const { rows } = await sql<{ stamp: Date }>`select now() as stamp`.execute(tx);
         const stamp = rows[0]?.stamp;
         if (!(stamp instanceof Date)) throw new Error('Project cleanup database time unavailable');
         await mkdir(records, { recursive: true, mode: 0o700 });
+        await syncDirectory(root);
         if (!(await directoryExists(records)))
           throw new Error('Project cleanup directory unavailable');
         await writeRecord(pathFor(project.id), { ...parsed.data, queuedAt: stamp.getTime() });

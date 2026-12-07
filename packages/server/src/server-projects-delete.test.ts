@@ -89,7 +89,7 @@ describe('DELETE /projects/:id', () => {
       names: ['dev-cleanup'],
       labels: { 'verity.project-id': id },
     };
-    const removeContainer = vi.fn(async (_id: string) => {});
+    const removeContainer = vi.fn<(id: string) => Promise<void>>(async () => {});
     let busy = true;
     const removeVolume = vi.fn(async (volumeName: string) => {
       if (busy) throw new Error('volume is in use');
@@ -213,6 +213,61 @@ describe('DELETE /projects/:id', () => {
     } finally {
       await a.close();
       await chmod(protectedDirectory, 0o700).catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('allows deletion during queue failure and fences storage left by the fallback', async () => {
+    const id = 'p-cleanup-queue-full';
+    const root = await mkdtemp(join(tmpdir(), 'verity-project-cleanup-'));
+    const { client: docker } = fakeDocker({
+      removeVolume: async () => {
+        throw new Error('volume is in use');
+      },
+    });
+    const cleanup = createPendingProjectCleanup({ root, db: ctx.db, docker, warn: vi.fn() });
+    const deprovisioner = new DeprovisionerImpl(
+      ctx.store,
+      ctx.db,
+      docker,
+      root,
+      undefined,
+      undefined,
+      undefined,
+      join(root, 'runners'),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => {
+        throw new Error('ENOSPC');
+      },
+      cleanup.canRestore,
+    );
+    const a = buildServer({ eventStore: ctx.store, bus, conductor, deprovisioner });
+    try {
+      await ctx.store.upsertProject({
+        id,
+        owner: 'org',
+        repo: 'queue-full',
+        containerName: 'dev-queue-full',
+        state: 'active',
+      });
+      expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
+      const old = await ctx.store.getProject(id);
+      expect(old?.hiddenAt).toBeInstanceOf(Date);
+      expect(old?.provisionWarning).toContain('could not be fully removed or queued');
+      const readded = await a.inject({
+        method: 'POST',
+        url: '/projects',
+        payload: { repo: 'org/queue-full' },
+      });
+      expect(readded.statusCode).toBe(201);
+      expect(readded.json<{ project: ProjectRecord }>().project.id).not.toBe(id);
+    } finally {
+      await a.close();
       await rm(root, { recursive: true, force: true });
     }
   });

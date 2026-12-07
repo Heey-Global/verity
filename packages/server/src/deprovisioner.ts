@@ -17,7 +17,10 @@ import type { GhTokenCapabilityRegistry } from './github-token-broker.js';
 import type { ClaudeEgressIdentityService } from './claude-egress-identity.js';
 import type { SigningCapabilityRegistry } from './signing-capability.js';
 import type { Database, EventStore, ProjectRecord } from '@verity/store';
-import { PROJECT_CLEANUP_UNRECORDED } from './pending-project-cleanup.js';
+import {
+  PROJECT_CLEANUP_UNRECORDED,
+  UnsafeProjectRunnerPathError,
+} from './pending-project-cleanup.js';
 import { DockerError, type DockerClient } from './docker.js';
 import { getProjectInTx, updateProjectStateInTx, withProjectWrite } from './project-persistence.js';
 import { ProvisioningError, projectClonePath, type ProjectRelayControl } from './provisioner.js';
@@ -159,7 +162,10 @@ export class DeprovisionerImpl implements Deprovisioner {
           personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
         );
       } catch (error) {
-        deferredCleanup = false;
+        // With an ambiguous Runner path, leave the resources and preserve a
+        // restore fence. Other queue failures can try the old inline purge.
+        deferredCleanup = error instanceof UnsafeProjectRunnerPathError;
+        cleanupFailed = deferredCleanup;
         cleanupQueueFailed = true;
         try {
           this.onTeardownFailure?.(project, 'stage-project-cleanup', error);
