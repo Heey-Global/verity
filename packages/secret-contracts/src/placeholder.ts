@@ -24,8 +24,9 @@ export const SECRET_DESTINATIONS_MAX = 16;
  * One destination: a lowercase host name of at least two labels, or `*.` followed by
  * one of at least two labels. Port 443 is implied; IP addresses, ports and paths are
  * not destinations. `*.com` is refused so a wildcard never spans a whole top-level
- * domain. There is no public-suffix check: `*.github.io` is accepted, and the person
- * confirming it decides (ADR 0036).
+ * domain. There is no public-suffix check: `*.co.uk` and `*.github.io`, where anyone
+ * can register a host, are accepted, and the person confirming them decides (ADR 0036).
+ * Callers lowercase and trim typed input before parsing.
  */
 export const secretDestinationSchema = z
   .string()
@@ -131,7 +132,8 @@ export type SecretPlaceholderIssued = z.infer<typeof secretPlaceholderIssuedSche
  * secret's current destinations, and the Safe keeps only those of them the placeholder
  * was issued for: a renewal narrows the binding after a destination was removed and
  * never widens it. When none of them remain, the Safe revokes the placeholder and
- * refuses the renewal.
+ * refuses the renewal. A Server whose secret has no destination left revokes the
+ * placeholder instead of renewing it.
  */
 export const secretPlaceholderRenewSchema = z
   .object({

@@ -32,7 +32,8 @@ exact host (`api.stripe.com`) or a wildcard whose first label is `*`
 name itself. A wildcard needs at least two labels after `*`, so `*.com` is
 refused. IP addresses, ports and paths are not destinations; the last label must start
 with a letter, so numeric forms such as `127.1` that URL parsers read as IPv4
-are refused too. There is no public-suffix check, so `*.github.io` is
+are refused too. There is no public-suffix check, so wildcards over zones
+where anyone can register a host, such as `*.co.uk` or `*.github.io`, are
 accepted and left to the confirming person. Host names are compared in
 lowercase without a trailing dot.
 
@@ -44,7 +45,8 @@ the secret's version or invalidate approvals. Removing a destination revokes
 the secret's live placeholders at once; each renewal also carries the secret's
 current destinations, and the Safe narrows a placeholder to those it was issued
 for and never widens it. When none remain, the Safe revokes the placeholder and
-refuses the renewal.
+refuses the renewal. When the secret has no destination left, the Server
+revokes its placeholders instead of renewing them.
 
 Once a secret has destinations, brokered HTTP refuses any other host for it,
 before an approval card is shown. A secret without destinations keeps today's

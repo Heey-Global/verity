@@ -28,7 +28,7 @@ describe('secret destinations (ADR 0036)', () => {
 
   it('refuses what would widen a destination beyond one confirmed host or zone', () => {
     // Each of these would let the Safe hand the value to hosts nobody confirmed:
-    // a whole top-level domain, a single-label name resolved by search domains, an IP
+    // a whole single-label top-level domain, a single-label name resolved by search domains, an IP
     // that names no TLS identity, a port or path the Safe does not bind, or a wildcard
     // in the middle that matches more than it reads like.
     for (const value of [
