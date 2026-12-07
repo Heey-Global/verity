@@ -12,16 +12,13 @@ import { createMcpGatewayToolExecutor, createTrustedCliPreflight } from './mcp-g
 import type { McpGatewayDeps } from './mcp-gateway.js';
 import { createBrokeredToolApprovalStore } from './brokered-tool-approval-store.js';
 import type { Kysely } from 'kysely';
-import type { Database } from '@verity/store';
+import { SecretDestinationStore, type Database } from '@verity/store';
 import { CONTROL_PLANE_RUNNER_PROJECT_ID } from './embedded-support.js';
-import { brokeredHttpHost } from './secret-destination-policy.js';
+import { brokeredHttpHost, createSecretDestinationPolicy } from './secret-destination-policy.js';
 
 type EmbeddedMcpGatewayContext = Pick<
   ReturnType<typeof createEmbeddedBrokeredHttp>,
-  | 'getBrokeredProjectBindings'
-  | 'brokeredHttpTool'
-  | 'authorizeBuiltinSnapshot'
-  | 'secretDestinationPolicy'
+  'getBrokeredProjectBindings' | 'brokeredHttpTool' | 'authorizeBuiltinSnapshot'
 > &
   ReturnType<typeof createEmbeddedTrustedCli> &
   Pick<
@@ -47,7 +44,6 @@ export function createEmbeddedMcpGateway(
     gatewayRequestMacKeys,
     getBrokeredProjectBindings,
     authorizeBuiltinSnapshot,
-    secretDestinationPolicy,
     brokeredHttpTool,
     trustedCliTool,
     trustedCliOutput,
@@ -69,6 +65,10 @@ export function createEmbeddedMcpGateway(
     },
   });
   const mcpProxyTokens = createMcpGatewayTokens();
+  // Destinations (ADR 0036) are read fresh for every call, before any card is shown.
+  const secretDestinationPolicy = createSecretDestinationPolicy({
+    secretDestinations: new SecretDestinationStore(db),
+  });
   const mcpGateway: Omit<McpGatewayDeps, 'requestApproval'> = {
     detachedApprovals: createBrokeredToolApprovalStore(db),
     hasSecretExecutionClaim: createBrokeredHttpConsumptionStore(db).has,

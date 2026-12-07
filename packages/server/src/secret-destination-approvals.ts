@@ -1,0 +1,145 @@
+import {
+  brokeredHttpRequestAliases,
+  brokeredHttpRequestSchema,
+  secretDestinationSchema,
+} from '@verity/secret-contracts';
+import {
+  SafeSecretManageRequiredError,
+  type EventStore,
+  type SecretDestinationTarget,
+} from '@verity/store';
+import { z } from 'zod';
+
+import { resolveSecretReference, type ProjectSecretSource } from './doppler-secret-reference.js';
+import type { SecretAuditLog } from './secret-audit-log.js';
+import { permissionEvent } from './permission-decision-authority.js';
+import { recordSecretDestinationChange } from './secret-destination-routes.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
+
+/**
+ * What an approval card shows when a brokered HTTP request uses secrets that have no
+ * destination yet (ADR 0036): the host, and the secrets "Remember this destination"
+ * would bind to it. The Server writes it into the card's event; a decision reads it
+ * back from there, never from the app.
+ */
+export const secretDestinationPresentationSchema = z
+  .object({
+    host: secretDestinationSchema,
+    references: z.array(z.string().min(1).max(200)).min(1).max(16),
+  })
+  .strict();
+export type SecretDestinationPresentation = z.infer<typeof secretDestinationPresentationSchema>;
+
+export function createSecretDestinationApprovals(deps: {
+  store: Pick<EventStore, 'secretDestinations' | 'safeSecrets'>;
+  getProjectBindings: (projectId: string) => Promise<readonly ProjectSecretSource[]>;
+  audit?: Pick<SecretAuditLog, 'append'>;
+}) {
+  const policy = createSecretDestinationPolicy(deps.store);
+
+  return {
+    /** The card's destination field, or nothing when every secret already has destinations. */
+    async presentation(
+      projectId: string,
+      toolName: string,
+      request: unknown,
+    ): Promise<{ secretDestination?: SecretDestinationPresentation }> {
+      if (toolName !== 'verity_http_request') return {};
+      const parsed = brokeredHttpRequestSchema.safeParse(request);
+      if (!parsed.success) return {};
+      const host = secretDestinationSchema.safeParse(new URL(parsed.data.url).hostname);
+      // An IP address or a single-label host can never become a destination.
+      if (!host.success) return {};
+      const references = brokeredHttpRequestAliases(parsed.data);
+      const sources = await deps.getProjectBindings(projectId);
+      const destinations = await policy.destinationsOf(sources, references);
+      const open = references.filter(
+        (reference) => (destinations.get(reference) ?? []).length === 0,
+      );
+      return open.length === 0
+        ? {}
+        : { secretDestination: { host: host.data, references: [...new Set(open)] } };
+    },
+
+    /**
+     * Stores the card's host as a destination of each secret it named, for the approving
+     * person. The store checks Manage in each secret's own project and records every
+     * addition; the first refusal stops before the decision is made.
+     */
+    async remember(input: {
+      projectId: string;
+      presentation: unknown;
+      userId: string;
+    }): Promise<void> {
+      const { host, references } = secretDestinationPresentationSchema.parse(input.presentation);
+      const sources = await deps.getProjectBindings(input.projectId);
+      for (const reference of references) {
+        const resolved = resolveSecretReference(sources, reference);
+        let target: SecretDestinationTarget;
+        let secretId: string | undefined;
+        let name = reference;
+        if (resolved.builtin !== undefined) {
+          // A shared secret's destinations belong to its home project.
+          const secret = await deps.store.safeSecrets.getAvailable(
+            input.projectId,
+            resolved.builtin.secretId,
+          );
+          if (secret === undefined) throw new Error('secret not found');
+          target = { kind: 'builtin', projectId: secret.projectId, secretId: secret.id };
+          secretId = secret.id;
+          name = secret.name;
+        } else {
+          target = {
+            kind: 'doppler',
+            projectId: input.projectId,
+            bindingId: resolved.binding.id,
+            secretName: resolved.name,
+          };
+        }
+        await deps.store.secretDestinations.add({
+          target,
+          destination: host,
+          addedBy: input.userId,
+          record: recordSecretDestinationChange(deps.audit, input.userId, {
+            projectId: target.projectId,
+            reference: name,
+            ...(secretId === undefined ? {} : { secretId }),
+          }),
+        });
+      }
+    },
+  };
+}
+
+export type SecretDestinationApprovals = ReturnType<typeof createSecretDestinationApprovals>;
+
+/**
+ * "Remember this destination" from a pending card: reads the destination the Server
+ * wrote into the card's event and stores it for the approving person.
+ */
+export async function rememberCardDestination(
+  deps: {
+    approvals: SecretDestinationApprovals;
+    store: Pick<EventStore, 'getSession' | 'getEventsBeforeSeq'>;
+    /** Only an open card can remember; a decided one must not change destinations. */
+    isPending: (sessionId: string, toolUseId: string) => boolean;
+  },
+  userId: string,
+  sessionId: string,
+  toolUseId: string,
+): Promise<'saved' | 'manage_required' | 'unavailable'> {
+  if (!deps.isPending(sessionId, toolUseId)) return 'unavailable';
+  const session = await deps.store.getSession(sessionId);
+  const event = await permissionEvent({ store: deps.store }, sessionId, toolUseId);
+  const presentation = (event?.input as { secretDestination?: unknown } | undefined)
+    ?.secretDestination;
+  if (session?.projectId == null || event?.tool !== 'verity_http_request' || !presentation)
+    return 'unavailable';
+  try {
+    await deps.approvals.remember({ projectId: session.projectId, presentation, userId });
+    return 'saved';
+  } catch (error) {
+    if (error instanceof SafeSecretManageRequiredError) return 'manage_required';
+    throw error;
+  }
+}

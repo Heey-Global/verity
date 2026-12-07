@@ -15,6 +15,8 @@ const permissionDecisionBody = z.discriminatedUnion('behavior', [
     behavior: z.literal('allow'),
     updatedInput: z.record(z.string(), z.unknown()).optional(),
     scope: z.enum(['once', 'session', 'project', 'forever']).optional(),
+    /** Store the card's host as the secret's destination (ADR 0036). */
+    rememberDestination: z.literal(true).optional(),
   }),
   z.object({ behavior: z.literal('deny'), message: z.string().min(1).optional() }),
 ]);
@@ -27,6 +29,16 @@ export interface SessionControlRouteDeps {
   >;
   cancelMeetingJobs: (sessionId: string) => boolean;
   permissionResolved?: (sessionId: string, toolUseId: string) => void;
+  /**
+   * "Remember this destination" (ADR 0036), run before the decision so a refusal leaves
+   * the card open: `manage_required` when the approver lacks Manage, `unavailable` when
+   * the card offers no destination.
+   */
+  rememberDestination?: (
+    request: FastifyRequest,
+    sessionId: string,
+    toolUseId: string,
+  ) => Promise<'saved' | 'manage_required' | 'unavailable'>;
   /** Whether the requester may allow this prompt. Denying stays with execute. */
   mayAllowPermission?:
     | ((request: FastifyRequest, sessionId: string, toolUseId: string) => Promise<boolean>)
@@ -86,6 +98,19 @@ export function registerSessionControlRoutes(
       return {
         error: 'You do not have permission for one or more requested secrets or resources.',
       };
+    }
+    if (body.behavior === 'allow' && body.rememberDestination === true) {
+      const remembered = await (deps.rememberDestination?.(request, id, toolUseId) ??
+        'unavailable');
+      if (remembered !== 'saved') {
+        reply.code(remembered === 'manage_required' ? 403 : 409);
+        return remembered === 'manage_required'
+          ? {
+              code: 'destination_manage_required',
+              error: 'Only people with Manage access can remember this destination.',
+            }
+          : { code: 'destination_unavailable', error: 'This request offers no destination.' };
+      }
     }
     const decision =
       body.behavior === 'allow'

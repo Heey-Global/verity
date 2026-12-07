@@ -125,6 +125,36 @@ describe('Session control routes', () => {
     });
   });
 
+  it('remembers a destination before deciding, and leaves the card open when refused', async () => {
+    // ADR 0036: a refused "Remember" must not quietly turn into a one-off approval.
+    const outcomes = ['manage_required', 'unavailable', 'saved'] as const;
+    const rememberDestination = vi.fn(
+      async () => outcomes[rememberDestination.mock.calls.length - 1]!,
+    );
+    const routes = Fastify();
+    registerSessionControlRoutes(routes, { ...deps, rememberDestination });
+    const allow = () =>
+      routes.inject({
+        method: 'POST',
+        url: '/sessions/s1/permissions/tool-1',
+        payload: { behavior: 'allow', rememberDestination: true },
+      });
+    const refused = await allow();
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ code: 'destination_manage_required' });
+    expect((await allow()).statusCode).toBe(409);
+    expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
+    expect((await allow()).statusCode).toBe(200);
+    expect(deps.conductor.decidePermission).toHaveBeenCalledOnce();
+    // Without the flag nothing is remembered.
+    await routes.inject({
+      method: 'POST',
+      url: '/sessions/s1/permissions/tool-2',
+      payload: { behavior: 'allow' },
+    });
+    expect(rememberDestination).toHaveBeenCalledTimes(3);
+  });
+
   it('refuses to allow a prompt the requester may not allow, but lets them deny it', async () => {
     const restricted = Fastify();
     const mayAllowPermission = vi.fn(async () => false);

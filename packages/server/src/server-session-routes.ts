@@ -64,6 +64,8 @@ import type { createServerSessionOverview } from './server-session-overview.js';
 import type { registerServerMcpRoutes } from './server-mcp-routes.js';
 import type { PrRepairTurns } from './server-pr-repair.js';
 import type { SessionIssueLinks } from './session-issue-links.js';
+import { rememberCardDestination } from './secret-destination-approvals.js';
+import { viewerId } from './view-state-routes.js';
 
 type SessionOverview = ReturnType<typeof createServerSessionOverview>;
 
@@ -420,6 +422,22 @@ export function installSessionRoutes(
     permissionResolved: (id, toolUseId) => pushFirePoints?.permissionResolved(id, toolUseId),
     mayAllowPermission: (request, id, toolUseId) =>
       mayAllowPermission({ store: deps.eventStore, conductor }, request, id, toolUseId),
+    ...(deps.secretDestinationApprovals === undefined
+      ? {}
+      : {
+          rememberDestination: (request, id, toolUseId) =>
+            rememberCardDestination(
+              {
+                approvals: deps.secretDestinationApprovals!,
+                store: deps.eventStore,
+                isPending: (sessionId, callId) =>
+                  conductor.pendingPermissions(sessionId).includes(callId),
+              },
+              viewerId(request),
+              id,
+              toolUseId,
+            ),
+        }),
     ...(decidePendingLinkedMessage === undefined ? {} : { decidePendingLinkedMessage }),
     dockerSessionGrants: ctx.dockerSessionGrants,
   });

@@ -2005,7 +2005,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             ? await networkShareTool.presentation(sharePresentationInput, authorizationSnapshot)
             : toolName === 'verity_scheduling'
               ? await schedulingTool.presentation({ projectId, sessionId, request: input })
-              : undefined;
+              : await deps.secretDestinationApprovals?.presentation(projectId, toolName, input);
         const coordinationPresentation =
           toolName === 'verity_session_coordinate'
             ? await coordination.presentation({ projectId, sessionId, turnId, request: input })
@@ -2027,9 +2027,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             channel: 'acp',
             ...((toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
             authorizationSnapshot !== undefined
-              ? {
-                  brokeredGrantBindingId: authorizationSnapshot,
-                }
+              ? { brokeredGrantBindingId: authorizationSnapshot }
               : {}),
             // Secret tools reuse consent for their bound request shape, and only the
             // calling turn's person's own consent (ADR 0023 §3).

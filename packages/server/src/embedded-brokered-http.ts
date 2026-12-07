@@ -24,6 +24,7 @@ import {
 import { secretHttpSocketPath } from '@verity/vault';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import { createSecretDestinationPolicy } from './secret-destination-policy.js';
+import { createSecretDestinationApprovals } from './secret-destination-approvals.js';
 
 export function createEmbeddedBrokeredHttp(
   db: Kysely<Database>,
@@ -149,7 +150,6 @@ export function createEmbeddedBrokeredHttp(
     brokeredGrantBindingIdFor,
     secretAccess,
     brokeredHttpTool,
-    secretDestinationPolicy,
     /** What the control plane serves from these: standing grants and built-in secrets. */
     serverDeps: {
       listBrokeredGrants: async (projectId: string) =>
@@ -157,6 +157,11 @@ export function createEmbeddedBrokeredHttp(
       revokeBrokeredGrant: (projectId: string, grantId: string) =>
         brokeredHttpGrants.revoke(projectId, grantId),
       safeSecrets,
+      secretDestinationApprovals: createSecretDestinationApprovals({
+        store: eventStore,
+        getProjectBindings: getBrokeredProjectBindings,
+        audit: secretAudit,
+      }),
     },
   };
 }

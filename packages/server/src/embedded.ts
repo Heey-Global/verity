@@ -308,7 +308,6 @@ export async function buildEmbeddedServer(
     brokeredGrantBindingIdFor,
     secretAccess,
     brokeredHttpTool,
-    secretDestinationPolicy,
     serverDeps: brokeredServerDeps,
   } = createEmbeddedBrokeredHttp(db, eventStore, dopplerCredentialFor, dopplerPersonId, config);
   const { trustedCliOutput, trustedCliTool } = createEmbeddedTrustedCli(db, secretCipher, {
@@ -336,7 +335,6 @@ export async function buildEmbeddedServer(
     gatewayRequestMacKeys,
     authorizeBuiltinSnapshot,
     getBrokeredProjectBindings,
-    secretDestinationPolicy,
     brokeredHttpTool,
     trustedCliTool,
     trustedCliOutput,
