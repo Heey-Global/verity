@@ -41,6 +41,7 @@ it('adds a suggested destination for a known provider', async () => {
       client={verity}
       projectId="p1"
       secret={secret}
+      canManage
       confirm={jest.fn()}
       onChanged={onChanged}
       onError={jest.fn()}
@@ -66,11 +67,29 @@ it('shows a shared secret destinations without changing them', async () => {
       projectId="p2"
       secret={secret}
       managedIn="Website"
+      canManage
       confirm={jest.fn()}
       onChanged={jest.fn()}
       onError={jest.fn()}
     />,
   );
   expect(screen.getByText(/Managed in Website/)).toBeTruthy();
+  expect(screen.queryByText('Add destination')).toBeNull();
+});
+
+it('lists destinations without changing them for people without Manage', async () => {
+  const { client: verity } = client();
+  await render(
+    <SecretDestinations
+      client={verity}
+      projectId="p1"
+      secret={secret}
+      canManage={false}
+      confirm={jest.fn()}
+      onChanged={jest.fn()}
+      onError={jest.fn()}
+    />,
+  );
+  expect(screen.getByText('api.stripe.com')).toBeTruthy();
   expect(screen.queryByText('Add destination')).toBeNull();
 });

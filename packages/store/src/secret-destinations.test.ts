@@ -121,6 +121,31 @@ describe('SecretDestinationStore', () => {
     expect(await destinations.ofBuiltin(['secret-1'])).toEqual(new Map());
   });
 
+  it('adds to several secrets at once or to none', async () => {
+    const other = await new SafeSecretStore(ctx.db).create({
+      id: 'secret-2',
+      projectId: 'p2',
+      name: 'OTHER_KEY',
+      usage: 'code',
+      owner: { kind: 'project', projectId: 'p2' },
+      createdBy: 'lena',
+      ownerKey: { keyId: 'key-p2', wrapped: 'wrapped-p2' },
+      sealed: { keyId: 'key-p2', nonce: 'AAAAAAAAAAAAAAAA', ciphertext: `${'b'.repeat(24)}==` },
+    });
+    // lena manages p1 but not p2: neither secret may end up with the host.
+    await expect(
+      destinations.addAll({
+        entries: [
+          { target: builtin, record },
+          { target: { kind: 'builtin', projectId: 'p2', secretId: other.id }, record },
+        ],
+        destination: 'api.stripe.com',
+        addedBy: 'lena',
+      }),
+    ).rejects.toBeInstanceOf(SafeSecretManageRequiredError);
+    expect(await destinations.ofBuiltin(['secret-1', 'secret-2'])).toEqual(new Map());
+  });
+
   it('refuses a secret named through another project', async () => {
     // Manage in p2 must not reach a secret that lives in p1.
     await ctx.db

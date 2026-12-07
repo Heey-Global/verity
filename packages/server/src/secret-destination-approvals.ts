@@ -45,13 +45,14 @@ export function createSecretDestinationApprovals(deps: {
       projectId: string,
       toolName: string,
       request: unknown,
-    ): Promise<{ secretDestination?: SecretDestinationPresentation }> {
-      if (toolName !== 'verity_http_request') return {};
+    ): Promise<{ secretDestination: SecretDestinationPresentation | undefined }> {
+      // Always set, so a field of that name in the agent's input never reaches the card.
+      if (toolName !== 'verity_http_request') return { secretDestination: undefined };
       const parsed = brokeredHttpRequestSchema.safeParse(request);
-      if (!parsed.success) return {};
+      if (!parsed.success) return { secretDestination: undefined };
       const host = secretDestinationSchema.safeParse(new URL(parsed.data.url).hostname);
       // An IP address or a single-label host can never become a destination.
-      if (!host.success) return {};
+      if (!host.success) return { secretDestination: undefined };
       const references = brokeredHttpRequestAliases(parsed.data);
       const sources = await deps.getProjectBindings(projectId);
       const destinations = await policy.destinationsOf(sources, references);
@@ -59,7 +60,7 @@ export function createSecretDestinationApprovals(deps: {
         (reference) => (destinations.get(reference) ?? []).length === 0,
       );
       return open.length === 0
-        ? {}
+        ? { secretDestination: undefined }
         : { secretDestination: { projectId, host: host.data, references: [...new Set(open)] } };
     },
 
@@ -79,6 +80,7 @@ export function createSecretDestinationApprovals(deps: {
       // The card's own project, never another one named in its event.
       if (projectId !== input.projectId) throw new Error('destination is for another project');
       const sources = await deps.getProjectBindings(input.projectId);
+      const entries = [];
       for (const reference of references) {
         const resolved = resolveSecretReference(sources, reference);
         let target: SecretDestinationTarget;
@@ -102,10 +104,8 @@ export function createSecretDestinationApprovals(deps: {
             secretName: resolved.name,
           };
         }
-        await deps.store.secretDestinations.add({
+        entries.push({
           target,
-          destination: host,
-          addedBy: input.userId,
           record: recordSecretDestinationChange(deps.audit, input.userId, {
             projectId: target.projectId,
             reference: name,
@@ -113,6 +113,12 @@ export function createSecretDestinationApprovals(deps: {
           }),
         });
       }
+      // All secrets of the card or none, so a refusal never leaves some remembered.
+      await deps.store.secretDestinations.addAll({
+        entries,
+        destination: host,
+        addedBy: input.userId,
+      });
     },
   };
 }

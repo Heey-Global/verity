@@ -87,26 +87,63 @@ export class SecretDestinationStore {
     addedBy: string;
     record: SecretDestinationChangeRecorder;
   }): Promise<boolean> {
-    return this.db.transaction().execute(async (tx) => {
-      await this.prepare(tx, input.target, input.addedBy);
-      const existing = await scoped(tx, input.target).select('destination').forUpdate().execute();
-      if (existing.some((row) => row.destination === input.destination)) return false;
-      if (existing.length >= SECRET_DESTINATION_LIMIT) throw new SecretDestinationLimitError();
-      const { target } = input;
-      await tx
-        .insertInto('secret_destinations')
-        .values({
-          project_id: target.projectId,
-          secret_id: target.kind === 'builtin' ? target.secretId : null,
-          binding_id: target.kind === 'doppler' ? target.bindingId : null,
-          secret_name: target.kind === 'doppler' ? target.secretName : null,
+    return this.db.transaction().execute(async (tx) => this.addIn(tx, input));
+  }
+
+  /**
+   * Adds one destination to several secrets at once, or to none: a refusal for any of
+   * them, such as missing Manage in a shared secret's own project, rolls back the rest.
+   */
+  async addAll(input: {
+    entries: readonly {
+      target: SecretDestinationTarget;
+      record: SecretDestinationChangeRecorder;
+    }[];
+    destination: string;
+    addedBy: string;
+  }): Promise<void> {
+    // Projects are locked in one order, so two concurrent calls cannot deadlock.
+    const entries = [...input.entries].sort((a, b) =>
+      a.target.projectId.localeCompare(b.target.projectId),
+    );
+    await this.db.transaction().execute(async (tx) => {
+      for (const { target, record } of entries)
+        await this.addIn(tx, {
+          target,
+          record,
           destination: input.destination,
-          created_by: input.addedBy,
-        })
-        .execute();
-      await input.record(tx, { action: 'destination_added', destination: input.destination });
-      return true;
+          addedBy: input.addedBy,
+        });
     });
+  }
+
+  private async addIn(
+    tx: Tx,
+    input: {
+      target: SecretDestinationTarget;
+      destination: string;
+      addedBy: string;
+      record: SecretDestinationChangeRecorder;
+    },
+  ): Promise<boolean> {
+    await this.prepare(tx, input.target, input.addedBy);
+    const existing = await scoped(tx, input.target).select('destination').forUpdate().execute();
+    if (existing.some((row) => row.destination === input.destination)) return false;
+    if (existing.length >= SECRET_DESTINATION_LIMIT) throw new SecretDestinationLimitError();
+    const { target } = input;
+    await tx
+      .insertInto('secret_destinations')
+      .values({
+        project_id: target.projectId,
+        secret_id: target.kind === 'builtin' ? target.secretId : null,
+        binding_id: target.kind === 'doppler' ? target.bindingId : null,
+        secret_name: target.kind === 'doppler' ? target.secretName : null,
+        destination: input.destination,
+        created_by: input.addedBy,
+      })
+      .execute();
+    await input.record(tx, { action: 'destination_added', destination: input.destination });
+    return true;
   }
 
   /** Removes a destination; returns `false`, recording nothing, when it was not there. */

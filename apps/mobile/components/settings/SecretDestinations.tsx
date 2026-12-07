@@ -20,6 +20,7 @@ export function SecretDestinations({
   projectId,
   secret,
   managedIn,
+  canManage,
   confirm,
   onChanged,
   onError,
@@ -29,13 +30,15 @@ export function SecretDestinations({
   secret: SafeSecret;
   /** Set for a secret shared from another project, whose destinations are managed there. */
   managedIn?: string;
+  /** Manage in this project; without it the destinations are only listed. */
+  canManage: boolean;
   confirm: ReturnType<typeof useConfirm>[0];
   onChanged: (destinations: string[]) => void;
   onError: (message: string | undefined) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const destinations = secret.destinations ?? [];
-  const editable = managedIn === undefined;
+  const editable = managedIn === undefined && canManage;
 
   const remove = (destination: string) =>
     confirm({
