@@ -21,6 +21,7 @@ import {
 } from './internal-listener.js';
 import { createMcpGatewayTokens } from './mcp-gateway-tokens.js';
 import type { McpGatewayAuditRecord, McpGatewayDeps } from './mcp-gateway.js';
+import type { ServerDeps } from './server-deps.js';
 
 export const SANDBOX_USER = '00000000-0000-4000-8000-000000000001';
 
@@ -91,7 +92,7 @@ export function build(
     sessionTools?: boolean;
     projectSpawns?: boolean;
     runtimeDiagnostics?: ReturnType<typeof createRuntimeDiagnostics>;
-    dockerTool?: (request: unknown) => Promise<unknown>;
+    dockerTool?: ServerDeps['dockerTool'];
     linkedTools?: boolean;
     planningTools?: boolean;
     vulnerabilityTools?: boolean;

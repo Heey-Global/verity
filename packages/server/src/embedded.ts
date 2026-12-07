@@ -1199,7 +1199,7 @@ export async function buildEmbeddedServer(
       provisioner,
       getLastDockerGcReport: () => lastDockerGcReport,
     }),
-    dockerTool: createEmbeddedDockerTool(config.dockerBaseUrl),
+    dockerTool: createEmbeddedDockerTool(config),
     ...(secretJobRuntimeReadiness !== undefined ? { secretJobRuntimeReadiness } : {}),
     ...(config.pushEnabled === true
       ? {
