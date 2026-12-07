@@ -357,7 +357,7 @@ export function planImageRetention(input: ImageSweepInput): {
     if (input.inUseImageIds.has(image.id)) return;
     const entry = retained.get(image.id);
     // A project reference outranks a generation slot: it holds regardless of retention.
-    if (entry === undefined || (entry.reason === 'generation' && reason !== 'generation')) {
+    if (entry === undefined || (entry.reason === 'generation' && reason === 'project-reference')) {
       retained.set(image.id, {
         imageId: image.id,
         reason,
