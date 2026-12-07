@@ -140,17 +140,21 @@ describe('remembering a destination from the approval card (ADR 0036)', () => {
     );
     // The app's request carries only the flag; the host comes from the card's own event.
     await cardEvent({ ...request('https://api.stripe.com/v1/charges'), ...presentation });
-    const remember = (userId: string, pending = true) =>
+    const remember = (userId: string, phase: 'check' | 'save', pending = true) =>
       rememberCardDestination(
         { approvals: approvals(), store, isPending: () => pending },
         userId,
         's1',
         'tool-1',
+        phase,
       );
-    expect(await remember('member')).toBe('manage_required');
+    expect(await remember('member', 'check')).toBe('manage_required');
+    expect(await remember('manager', 'check', false)).toBe('unavailable');
+    // The check changes and records nothing.
+    expect(await remember('manager', 'check')).toBe('ok');
     expect(await store.secretDestinations.ofBuiltin(['secret-1'])).toEqual(new Map());
-    expect(await remember('manager', false)).toBe('unavailable');
-    expect(await remember('manager')).toBe('saved');
+    expect(await createPostgresSecretAuditLog(ctx.db).query({ projectId: 'p1' })).toEqual([]);
+    expect(await remember('manager', 'save', false)).toBe('ok');
     expect(await store.secretDestinations.ofBuiltin(['secret-1'])).toEqual(
       new Map([['secret-1', ['api.stripe.com']]]),
     );
@@ -182,6 +186,7 @@ describe('remembering a destination from the approval card (ADR 0036)', () => {
         'manager',
         's1',
         'tool-1',
+        'check',
       ),
     ).toBe('unavailable');
     expect(await store.secretDestinations.ofBuiltin(['secret-1'])).toEqual(new Map());
@@ -195,6 +200,7 @@ describe('remembering a destination from the approval card (ADR 0036)', () => {
         'manager',
         's1',
         'tool-1',
+        'check',
       ),
     ).toBe('unavailable');
   });

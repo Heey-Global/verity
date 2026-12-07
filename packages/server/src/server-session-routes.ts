@@ -425,7 +425,7 @@ export function installSessionRoutes(
     ...(deps.secretDestinationApprovals === undefined
       ? {}
       : {
-          rememberDestination: (request, id, toolUseId) =>
+          rememberDestination: (request, id, toolUseId, phase) =>
             rememberCardDestination(
               {
                 approvals: deps.secretDestinationApprovals!,
@@ -436,6 +436,7 @@ export function installSessionRoutes(
               viewerId(request),
               id,
               toolUseId,
+              phase,
             ),
         }),
     ...(decidePendingLinkedMessage === undefined ? {} : { decidePendingLinkedMessage }),

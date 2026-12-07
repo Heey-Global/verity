@@ -30,15 +30,17 @@ export interface SessionControlRouteDeps {
   cancelMeetingJobs: (sessionId: string) => boolean;
   permissionResolved?: (sessionId: string, toolUseId: string) => void;
   /**
-   * "Remember this destination" (ADR 0036), run before the decision so a refusal leaves
-   * the card open: `manage_required` when the approver lacks Manage, `unavailable` when
-   * the card offers no destination.
+   * "Remember this destination" (ADR 0036). `check` runs before the decision, so a
+   * refusal leaves the card open: `manage_required` when the approver lacks Manage,
+   * `unavailable` when the card offers no destination. `save` runs once the card was
+   * allowed, so a card decided elsewhere never changes a secret's destinations.
    */
   rememberDestination?: (
     request: FastifyRequest,
     sessionId: string,
     toolUseId: string,
-  ) => Promise<'saved' | 'manage_required' | 'unavailable'>;
+    phase: 'check' | 'save',
+  ) => Promise<'ok' | 'manage_required' | 'unavailable'>;
   /** Whether the requester may allow this prompt. Denying stays with execute. */
   mayAllowPermission?:
     | ((request: FastifyRequest, sessionId: string, toolUseId: string) => Promise<boolean>)
@@ -108,9 +110,9 @@ export function registerSessionControlRoutes(
           error: 'A changed request cannot remember its destination.',
         };
       }
-      const remembered = await (deps.rememberDestination?.(request, id, toolUseId) ??
+      const remembered = await (deps.rememberDestination?.(request, id, toolUseId, 'check') ??
         'unavailable');
-      if (remembered !== 'saved') {
+      if (remembered !== 'ok') {
         reply.code(remembered === 'manage_required' ? 403 : 409);
         return remembered === 'manage_required'
           ? {
@@ -184,10 +186,17 @@ export function registerSessionControlRoutes(
       actionContinued = true;
     }
     deps.permissionResolved?.(id, toolUseId);
+    // Stored only now that this person's allow decided the card; a rare change in
+    // between (a removed right, a full secret) is reported, the allow stands.
+    const destinationRemembered =
+      body.behavior === 'allow' && body.rememberDestination === true
+        ? (await deps.rememberDestination?.(request, id, toolUseId, 'save')) === 'ok'
+        : undefined;
     return {
       sessionId: id,
       toolUseId,
       decided: true,
+      ...(destinationRemembered === undefined ? {} : { destinationRemembered }),
       ...(scopeSaved === undefined ? {} : { scopeSaved }),
       ...(actionContinued === undefined ? {} : { actionContinued }),
     };

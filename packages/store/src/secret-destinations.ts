@@ -101,6 +101,8 @@ export class SecretDestinationStore {
     }[];
     destination: string;
     addedBy: string;
+    /** Checks Manage, the secrets and the limit, and changes and records nothing. */
+    check?: true;
   }): Promise<void> {
     // Projects are locked in one order, so two concurrent calls cannot deadlock.
     const entries = [...input.entries].sort((a, b) =>
@@ -113,6 +115,7 @@ export class SecretDestinationStore {
           record,
           destination: input.destination,
           addedBy: input.addedBy,
+          ...(input.check ? { check: true as const } : {}),
         });
     });
   }
@@ -124,12 +127,14 @@ export class SecretDestinationStore {
       destination: string;
       addedBy: string;
       record: SecretDestinationChangeRecorder;
+      check?: true;
     },
   ): Promise<boolean> {
     await this.prepare(tx, input.target, input.addedBy);
     const existing = await scoped(tx, input.target).select('destination').forUpdate().execute();
     if (existing.some((row) => row.destination === input.destination)) return false;
     if (existing.length >= SECRET_DESTINATION_LIMIT) throw new SecretDestinationLimitError();
+    if (input.check) return true;
     const { target } = input;
     await tx
       .insertInto('secret_destinations')

@@ -125,40 +125,42 @@ describe('Session control routes', () => {
     });
   });
 
-  it('remembers a destination before deciding, and leaves the card open when refused', async () => {
-    // ADR 0036: a refused "Remember" must not quietly turn into a one-off approval.
-    const outcomes = ['manage_required', 'unavailable', 'saved'] as const;
+  it('checks a remembered destination before deciding and stores it only after', async () => {
+    // ADR 0036: a refused "Remember" must not quietly turn into a one-off approval, and a
+    // card decided elsewhere must never change a secret's destinations.
+    let check: 'ok' | 'manage_required' | 'unavailable' = 'manage_required';
     const rememberDestination = vi.fn(
-      async () => outcomes[rememberDestination.mock.calls.length - 1]!,
+      async (_request: unknown, _id: string, _tool: string, phase: 'check' | 'save') =>
+        phase === 'check' ? check : ('ok' as const),
     );
     const routes = Fastify();
     registerSessionControlRoutes(routes, { ...deps, rememberDestination });
-    const allow = () =>
+    const allow = (payload: object = {}) =>
       routes.inject({
         method: 'POST',
         url: '/sessions/s1/permissions/tool-1',
-        payload: { behavior: 'allow', rememberDestination: true },
+        payload: { behavior: 'allow', rememberDestination: true, ...payload },
       });
     const refused = await allow();
     expect(refused.statusCode).toBe(403);
     expect(refused.json()).toMatchObject({ code: 'destination_manage_required' });
+    check = 'unavailable';
     expect((await allow()).statusCode).toBe(409);
+    expect((await allow({ updatedInput: { url: 'x' } })).statusCode).toBe(400);
     expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
-    expect((await allow()).statusCode).toBe(200);
-    expect(deps.conductor.decidePermission).toHaveBeenCalledOnce();
-    const edited = await routes.inject({
-      method: 'POST',
-      url: '/sessions/s1/permissions/tool-1',
-      payload: { behavior: 'allow', rememberDestination: true, updatedInput: { url: 'x' } },
-    });
-    expect(edited.statusCode).toBe(400);
-    // Without the flag nothing is remembered.
-    await routes.inject({
-      method: 'POST',
-      url: '/sessions/s1/permissions/tool-2',
-      payload: { behavior: 'allow' },
-    });
-    expect(rememberDestination).toHaveBeenCalledTimes(3);
+    expect(rememberDestination.mock.calls.map((call) => call[3])).toEqual(['check', 'check']);
+
+    check = 'ok';
+    const saved = await allow();
+    expect(saved.json()).toMatchObject({ decided: true, destinationRemembered: true });
+    expect(rememberDestination.mock.calls.map((call) => call[3]).slice(2)).toEqual([
+      'check',
+      'save',
+    ]);
+    // A card someone else decided first is not this allow: nothing is stored.
+    vi.mocked(deps.conductor.decidePermission).mockResolvedValueOnce(false);
+    expect((await allow()).statusCode).toBe(404);
+    expect(rememberDestination.mock.calls.at(-1)?.[3]).toBe('check');
   });
 
   it('refuses to allow a prompt the requester may not allow, but lets them deny it', async () => {

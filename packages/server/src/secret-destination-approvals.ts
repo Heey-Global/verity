@@ -83,6 +83,8 @@ export function createSecretDestinationApprovals(deps: {
       projectId: string;
       presentation: unknown;
       userId: string;
+      /** Only checks that the person may remember it; stores and records nothing. */
+      check?: true;
     }): Promise<void> {
       const { projectId, host, references } = secretDestinationPresentationSchema.parse(
         input.presentation,
@@ -125,6 +127,7 @@ export function createSecretDestinationApprovals(deps: {
       }
       // All secrets of the card or none, so a refusal never leaves some remembered.
       await deps.store.secretDestinations.addAll({
+        ...(input.check ? { check: true as const } : {}),
         entries,
         destination: host,
         addedBy: input.userId,
@@ -150,14 +153,16 @@ export async function rememberCardDestination(
   deps: {
     approvals: SecretDestinationApprovals;
     store: Pick<EventStore, 'getSession' | 'getEventsBeforeSeq'>;
-    /** Only an open card can remember; a decided one must not change destinations. */
+    /** Only an open card is checked; `save` follows its own allow. */
     isPending: (sessionId: string, toolUseId: string) => boolean;
   },
   userId: string,
   sessionId: string,
   toolUseId: string,
-): Promise<'saved' | 'manage_required' | 'unavailable'> {
-  if (!deps.isPending(sessionId, toolUseId)) return 'unavailable';
+  /** `check` before the decision, on the open card; `save` once the card was allowed. */
+  phase: 'check' | 'save',
+): Promise<'ok' | 'manage_required' | 'unavailable'> {
+  if (phase === 'check' && !deps.isPending(sessionId, toolUseId)) return 'unavailable';
   const session = await deps.store.getSession(sessionId);
   const event = await permissionEvent({ store: deps.store }, sessionId, toolUseId);
   const presentation = (event?.input as { secretDestination?: unknown } | undefined)
@@ -172,8 +177,13 @@ export async function rememberCardDestination(
   if (canonicalOffer(current.secretDestination) !== canonicalOffer(presentation))
     return 'unavailable';
   try {
-    await deps.approvals.remember({ projectId: session.projectId, presentation, userId });
-    return 'saved';
+    await deps.approvals.remember({
+      projectId: session.projectId,
+      presentation,
+      userId,
+      ...(phase === 'check' ? { check: true as const } : {}),
+    });
+    return 'ok';
   } catch (error) {
     if (error instanceof SafeSecretManageRequiredError) return 'manage_required';
     // A full or vanished secret cannot take the host; the card stays open.
