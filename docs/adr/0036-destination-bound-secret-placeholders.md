@@ -85,8 +85,9 @@ servers as a **placeholder** instead of its value:
   delivery; an older Safe gets no fallback to plaintext.
 
 The process receives `HTTPS_PROXY` pointing at the sandbox egress connector,
-and `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` with the project's public egress
-CA. The connector forwards `CONNECT` for hosts that match a destination of a
+`NODE_EXTRA_CA_CERTS` with the project's public egress CA, and `SSL_CERT_FILE`
+with a bundle of the system roots and that CA, because `SSL_CERT_FILE` replaces
+the trust store of OpenSSL-based tools instead of adding to it. The connector forwards `CONNECT` for hosts that match a destination of a
 live placeholder to the Safe over the project's mutually authenticated
 channel. Every other host goes direct, still under the project's normal egress
 admission.
