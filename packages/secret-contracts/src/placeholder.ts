@@ -87,6 +87,15 @@ export function findSecretPlaceholders(text: string): string[] {
   return text.match(new RegExp(PLACEHOLDER_IN_TEXT, 'g')) ?? [];
 }
 
+/**
+ * Whether `text` mentions the placeholder prefix at all. The Safe refuses a request where
+ * it does but {@link findSecretPlaceholders} finds no usable placeholder there, such as
+ * one glued to other token characters, rather than forward the placeholder upstream.
+ */
+export function mentionsSecretPlaceholder(text: string): boolean {
+  return text.toLowerCase().includes(SECRET_PLACEHOLDER_PREFIX);
+}
+
 /** No placeholder lives longer than this without a renewal. */
 export const SECRET_PLACEHOLDER_MAX_TTL_SECONDS = 15 * 60;
 /** How often the Server renews a placeholder while its command or dev server runs. */

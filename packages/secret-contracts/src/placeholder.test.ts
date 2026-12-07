@@ -6,6 +6,7 @@ import {
   destinationMatches,
   destinationsCover,
   findSecretPlaceholders,
+  mentionsSecretPlaceholder,
   secretDestinationSchema,
   secretDestinationsSchema,
   secretPlaceholderIssueSchema,
@@ -119,6 +120,12 @@ describe('secret placeholders (ADR 0036)', () => {
     // prefix would splice a value into a string the tool never meant as a secret.
     expect(findSecretPlaceholders(`${one}x`)).toEqual([]);
     expect(findSecretPlaceholders(`x${one}`)).toEqual([]);
+    // Such a glued placeholder is still noticed, so the Safe refuses the request instead
+    // of forwarding the placeholder to the provider.
+    for (const glued of [`${one}x`, `x${one}`, `${one}${two}`, 'VERITY-PH-short']) {
+      expect(mentionsSecretPlaceholder(glued), glued).toBe(true);
+    }
+    expect(mentionsSecretPlaceholder('Bearer sk_live_abc')).toBe(false);
   });
 
   it('never binds a placeholder for longer than its maximum lifetime', () => {

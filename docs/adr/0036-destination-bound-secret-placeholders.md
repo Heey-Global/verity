@@ -100,9 +100,10 @@ request's host all match:
   base64 decoding;
 - in query parameter values.
 
-It never replaces inside a request body, a path or a cookie for another host.
-A request that carries a placeholder the Safe cannot use is refused rather than
-forwarded with the placeholder. The Safe redacts the value from response
+It never replaces inside a request body, the path or the `Cookie` header. A
+request that mentions the placeholder prefix anywhere the Safe does not replace
+it, or carries a placeholder it cannot use, is refused rather than forwarded
+with the placeholder. The Safe redacts the value from response
 headers and bodies and does not follow redirects. Issuing a placeholder is
 recorded in the project audit chain as `secret_used` with the CLI or dev server
 delivery, naming each reference delivered as a placeholder with the

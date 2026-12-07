@@ -271,6 +271,7 @@ export {
   destinationMatches,
   destinationsCover,
   findSecretPlaceholders,
+  mentionsSecretPlaceholder,
   normalizeDestinationHost,
   secretDestinationSchema,
   secretDestinationsSchema,
