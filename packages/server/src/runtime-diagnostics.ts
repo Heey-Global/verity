@@ -178,7 +178,17 @@ const storageReclamationSchema = z.object({
         estimatedBytes: number,
       }),
       keptImageReasons: z
-        .array(z.object({ imageId: z.string(), containers: z.array(z.string()).max(100) }))
+        .array(
+          z.object({
+            imageId: z.string(),
+            containers: z.array(z.string()).max(100),
+            reason: z
+              .enum(['stopped-container', 'generation', 'project-reference', 'recent-untagged'])
+              .optional(),
+            refs: z.array(z.string()).max(10).optional(),
+            size: number.optional(),
+          }),
+        )
         .max(100),
     })
     .nullable(),
