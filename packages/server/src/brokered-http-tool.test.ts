@@ -108,4 +108,57 @@ describe('brokered HTTP tool integration', () => {
       },
     ]);
   });
+
+  it('refuses a host outside the secret destinations, also after the card', async () => {
+    // ADR 0036: the gateway refuses before the card; the tool checks again at use, so a
+    // destination removed while the card was open still stops the request.
+    let allowed = ['api.example.com'];
+    const sent: string[] = [];
+    const refusals: string[] = [];
+    const tool = createBrokeredHttpTool({
+      getProjectBindings: async () => [
+        {
+          id: 'default',
+          connectionId: 'conn',
+          isDefault: true,
+          dopplerProject: 'acme-api',
+          dopplerConfig: 'prod',
+        },
+      ],
+      secretAccess: createLocalSecretAccess(async () => Buffer.from('doppler-secret-marker')),
+      consumeApproval: async () => true,
+      destinations: {
+        assertHost: async (_sources, _references, host) => {
+          if (!allowed.includes(host)) {
+            refusals.push(host);
+            throw new Error(`refused ${host}`);
+          }
+          return new Map();
+        },
+      },
+      transport: async (input) => {
+        // A manager removes the destination while the request waits for its approval.
+        if (input.hostname === 'api.example.com') allowed = ['other.example.com'];
+        await input.authorizeRequest();
+        sent.push('sent');
+        return { status: 200, body: '{}' };
+      },
+    });
+    const call = (url: string) =>
+      tool('project-1', 'session-1', 'turn-1', {
+        id: `call-${url}`,
+        name: 'verity_http_request',
+        input: {
+          method: 'GET',
+          url,
+          secretAlias: 'API_TOKEN',
+          auth: { header: 'authorization', scheme: 'Bearer' },
+        },
+      });
+    await expect(call('https://evil.example.com/v1')).rejects.toThrow('refused evil.example.com');
+    // The local transport reports its own refusal; what matters is why and that nothing left.
+    await expect(call('https://api.example.com/v1')).rejects.toThrow();
+    expect(refusals).toEqual(['evil.example.com', 'api.example.com']);
+    expect(sent).toEqual([]);
+  });
 });

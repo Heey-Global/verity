@@ -1,4 +1,5 @@
 import { capacityLeasesMigration } from './capacity-leases-migration.js';
+import { secretDestinationsMigration } from './secret-destinations-migration.js';
 import { brokeredToolApprovalMigration } from './brokered-tool-approval-migration.js';
 import { projectQAMigration } from './project-qa-migration.js';
 import { sessionMessageRecencyMigration } from './session-message-recency-migration.js';
@@ -809,3 +810,4 @@ migrations['0262_shared_opencode_turn_identity'] = sharedOpenCodeTurnIdentityMig
 migrations['0263_restrict_safe_secret_deletion'] = restrictSafeSecretDeletionMigration;
 migrations['0264_safe_secret_shares'] = safeSecretSharesMigration;
 migrations['0265_safe_key_escrow'] = safeKeyEscrowMigration;
+migrations['0266_secret_destinations'] = secretDestinationsMigration;

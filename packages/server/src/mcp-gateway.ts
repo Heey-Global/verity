@@ -87,6 +87,7 @@ import {
   ControlPlaneSessionAuthorityError,
   ControlPlaneSessionToolError,
 } from './session-handoff-tool.js';
+import { SecretDestinationRefusedError } from './secret-destination-policy.js';
 
 const DOPPLER_RESOLUTION_PHASES = new Set([
   'project configuration',
@@ -1016,7 +1017,9 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         error instanceof DopplerSecretResolutionError &&
         error.phase === 'Doppler binding'
           ? dopplerResolutionMessage(error)
-          : undefined;
+          : error instanceof SecretDestinationRefusedError
+            ? error.message
+            : undefined;
       return reject(
         projectId,
         callId,

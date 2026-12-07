@@ -167,7 +167,7 @@ function ownerId(owner: SafeKeyOwnerRef): string {
 }
 
 /** Serializes writes in one project with each other and with the project's deletion. */
-async function lockProject(tx: Tx, projectId: string): Promise<boolean> {
+export async function lockProject(tx: Tx, projectId: string): Promise<boolean> {
   const rows = await tx
     .selectFrom('projects')
     .select('id')
@@ -748,7 +748,7 @@ async function nameTakenIn(tx: Tx, projectId: string, name: string): Promise<boo
 }
 
 /** The project lock serializes this check with member removal and its secret deletions. */
-async function requireManage(tx: Tx, projectId: string, userId: string): Promise<void> {
+export async function requireManage(tx: Tx, projectId: string, userId: string): Promise<void> {
   const user = await tx
     .selectFrom('users')
     .select(['role', 'status'])

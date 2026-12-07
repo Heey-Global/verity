@@ -11,6 +11,7 @@ import {
   type BrokeredDopplerBinding,
 } from './brokered-doppler-binding.js';
 import { referencedBindings, type ProjectSecretSource } from './doppler-secret-reference.js';
+import type { SecretDestinationPolicy } from './secret-destination-policy.js';
 import {
   restrictedHttpJsonRequestSchema,
   type RestrictedHttpJsonTransport,
@@ -88,6 +89,8 @@ export function createBrokeredHttpTool(options: {
   }) => Promise<boolean>;
   /** Local delivery only; the Safe service brings its own transport. */
   transport?: RestrictedHttpJsonTransport;
+  /** Refuses hosts outside a secret's destinations (ADR 0036). */
+  destinations?: Pick<SecretDestinationPolicy, 'assertHost'>;
 }) {
   return async (
     projectId: string,
@@ -107,6 +110,8 @@ export function createBrokeredHttpTool(options: {
     const bindings = await options.getProjectBindings(projectId);
     const binding = referencedSnapshot(bindings, references);
     assertBrokeredDopplerBinding(binding, call.approvedBinding);
+    const host = new URL(request.url).hostname;
+    await options.destinations?.assertHost(bindings, references, host);
     const result = await options.secretAccess.useHttp({
       request,
       projectId,
@@ -116,6 +121,12 @@ export function createBrokeredHttpTool(options: {
       ...(options.transport === undefined ? {} : { transport: options.transport }),
       consumeApproval: async (requestHash) => {
         assertBrokeredDopplerBinding(await current(), binding);
+        // A destination removed after the card was shown still stops the request.
+        await options.destinations?.assertHost(
+          await options.getProjectBindings(projectId),
+          references,
+          host,
+        );
         const consumed = await options.consumeApproval({
           projectId,
           sessionId,
@@ -130,7 +141,7 @@ export function createBrokeredHttpTool(options: {
             person: { sessionId, turnId },
             references,
             delivery: 'http',
-            targetHost: new URL(request.url).hostname,
+            targetHost: host,
             sources: bindings,
           });
           assertBrokeredDopplerBinding(await current(), binding);

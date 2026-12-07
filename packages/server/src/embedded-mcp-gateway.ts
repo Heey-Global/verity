@@ -14,10 +14,14 @@ import { createBrokeredToolApprovalStore } from './brokered-tool-approval-store.
 import type { Kysely } from 'kysely';
 import type { Database } from '@verity/store';
 import { CONTROL_PLANE_RUNNER_PROJECT_ID } from './embedded-support.js';
+import { brokeredHttpHost } from './secret-destination-policy.js';
 
 type EmbeddedMcpGatewayContext = Pick<
   ReturnType<typeof createEmbeddedBrokeredHttp>,
-  'getBrokeredProjectBindings' | 'brokeredHttpTool' | 'authorizeBuiltinSnapshot'
+  | 'getBrokeredProjectBindings'
+  | 'brokeredHttpTool'
+  | 'authorizeBuiltinSnapshot'
+  | 'secretDestinationPolicy'
 > &
   ReturnType<typeof createEmbeddedTrustedCli> &
   Pick<
@@ -43,6 +47,7 @@ export function createEmbeddedMcpGateway(
     gatewayRequestMacKeys,
     getBrokeredProjectBindings,
     authorizeBuiltinSnapshot,
+    secretDestinationPolicy,
     brokeredHttpTool,
     trustedCliTool,
     trustedCliOutput,
@@ -153,10 +158,12 @@ export function createEmbeddedMcpGateway(
     // An approval is bound to the Doppler bindings the call reads from (ADR 0031).
     authorizationSnapshot: async ({ projectId, sessionId, turnId, toolName, request }) => {
       if (toolName !== 'verity_http_request' && toolName !== 'verity_secret_run') return undefined;
-      const snapshot = referencedSnapshot(
-        await getBrokeredProjectBindings(projectId),
-        brokeredSecretReferences(toolName, request),
-      );
+      const sources = await getBrokeredProjectBindings(projectId);
+      const references = brokeredSecretReferences(toolName, request);
+      const snapshot = referencedSnapshot(sources, references);
+      // A host outside a secret's destinations is refused before any card (ADR 0036).
+      if (toolName === 'verity_http_request')
+        await secretDestinationPolicy.assertHost(sources, references, brokeredHttpHost(request));
       // Detached history also compares the snapshot, without impersonating a live turn.
       if (turnId) await authorizeBuiltinSnapshot(projectId, snapshot, { sessionId, turnId });
       return JSON.stringify(snapshot);

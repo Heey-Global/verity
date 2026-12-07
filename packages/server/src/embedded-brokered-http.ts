@@ -23,6 +23,7 @@ import {
 } from './brokered-http-tool.js';
 import { secretHttpSocketPath } from '@verity/vault';
 import type { EmbeddedServerConfig } from './embedded-types.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 
 export function createEmbeddedBrokeredHttp(
   db: Kysely<Database>,
@@ -33,6 +34,7 @@ export function createEmbeddedBrokeredHttp(
     | 'hasProjectPermission'
     | 'projectSandboxes'
     | 'projectTeam'
+    | 'secretDestinations'
   >,
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
@@ -128,11 +130,13 @@ export function createEmbeddedBrokeredHttp(
     }),
     audit: secretAudit,
   };
+  const secretDestinationPolicy = createSecretDestinationPolicy(eventStore);
   const brokeredHttpTool = createBrokeredHttpTool({
     requireApprovalBinding: true,
     getProjectBindings: getBrokeredProjectBindings,
     secretAccess,
     consumeApproval: (input) => brokeredHttpConsumptions.consume(input),
+    destinations: secretDestinationPolicy,
   });
 
   return {
@@ -145,6 +149,7 @@ export function createEmbeddedBrokeredHttp(
     brokeredGrantBindingIdFor,
     secretAccess,
     brokeredHttpTool,
+    secretDestinationPolicy,
     /** What the control plane serves from these: standing grants and built-in secrets. */
     serverDeps: {
       listBrokeredGrants: async (projectId: string) =>
