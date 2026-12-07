@@ -131,6 +131,88 @@ wait_for_runner
 isolated_docker exec verity-managed-server sh -ec \
   'test "$(id -u)" != 0; directory=$(mktemp -d /srv/verity/runners/acceptance.XXXXXX); rmdir "$directory"'
 
+smoke_stage=project-runner-cleanup
+echo '--- managed installation: remove a project Runner after a local permission failure'
+assert_isolated_daemon
+cleanup_projects="$(run_driver create-cleanup-projects)"
+read -r cleanup_target cleanup_control <<< "$cleanup_projects"
+[[ "$cleanup_target" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$ &&
+   "$cleanup_control" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$ &&
+   "$cleanup_target" != "$cleanup_control" ]] || refuse 'invalid cleanup fixture project IDs'
+cleanup_runner="/srv/verity/runners/$cleanup_target"
+control_runner="/srv/verity/runners/$cleanup_control"
+server_exec() { isolated_docker exec verity-managed-server "$@"; }
+server_exec sh -ec '
+  mkdir -- "$1" "$2"
+  printf "%s\n" retained > "$2/control"
+' sh "$cleanup_runner" "$control_runner"
+isolated_docker exec --user 0:0 verity-managed-server sh -ec '
+  mkdir -m 0700 -- "$1/protected"
+  printf "%s\n" fixture > "$1/protected/sentinel"
+' sh "$cleanup_runner"
+server_exec node --input-type=module -e '
+  import { rm } from "node:fs/promises";
+  try {
+    await rm(process.argv[1], { recursive: true, force: true });
+    throw new Error("local Runner removal unexpectedly succeeded");
+  } catch (error) {
+    if (error.code !== "EACCES" && error.code !== "EPERM") throw error;
+  }
+' "$cleanup_runner"
+isolated_docker exec --user 0:0 verity-managed-server test -f "$cleanup_runner/protected/sentinel"
+# Park the worker until DELETE has durably staged the record. Otherwise a fast
+# scan (or inline fallback on staging failure) could leave only negative evidence.
+cleanup_queue=/srv/verity/pending-project-cleanup
+cleanup_gate="/tmp/verity-cleanup-$cleanup_target"
+server_exec sh -ec 'mkdir -p -m 0700 -- "$1"; mkdir -m 0700 -- "$2"' sh "$cleanup_queue" "$cleanup_gate"
+isolated_docker exec -d verity-managed-server flock --exclusive --timeout 10 "$cleanup_queue" \
+  sh -ec '
+    touch "$1/locked"
+    for attempt in $(seq 1 60); do
+      test ! -f "$1/release" || exit 0
+      sleep 1
+    done
+    exit 1
+  ' sh "$cleanup_gate"
+cleanup_locked=0
+for attempt in $(seq 1 15); do
+  if server_exec test -f "$cleanup_gate/locked"; then
+    cleanup_locked=1
+    break
+  fi
+  sleep 1
+done
+[[ "$cleanup_locked" == 1 ]] || { echo 'could not park the project cleanup worker' >&2; exit 1; }
+cleanup_since="$(inside_host date +%s)"
+run_driver delete-cleanup-project
+cleanup_pending="$cleanup_queue/$cleanup_target.json"
+server_exec test -f "$cleanup_pending"
+server_exec test -d "$cleanup_runner"
+server_exec touch "$cleanup_gate/release"
+cleanup_ready=0
+for attempt in $(seq 1 90); do
+  if server_exec sh -ec 'test ! -e "$1" && test ! -e "$2"' sh "$cleanup_runner" "$cleanup_pending"; then
+    cleanup_ready=1
+    break
+  fi
+  sleep 1
+done
+[[ "$cleanup_ready" == 1 ]] || { echo 'project Runner cleanup did not complete' >&2; exit 1; }
+cleanup_filters=(
+  --filter "label=verity.project-id=$cleanup_target"
+  --filter label=verity.component=storage-maintenance
+  --filter label=verity.cleanup-kind=project-runner
+)
+cleanup_events="$(isolated_docker events --since "$cleanup_since" --until 0s \
+  --filter type=container --filter event=die "${cleanup_filters[@]}" \
+  --format '{{index .Actor.Attributes "exitCode"}}')"
+[[ "$cleanup_events" == 0 ]] || { echo 'expected one successful Runner maintenance container exit' >&2; exit 1; }
+cleanup_helpers="$(isolated_docker ps -aq "${cleanup_filters[@]}")"
+[[ -z "$cleanup_helpers" ]] || { echo 'Runner maintenance container was retained' >&2; exit 1; }
+[[ "$(server_exec cat "$control_runner/control")" == retained ]] || { echo 'control Runner was modified' >&2; exit 1; }
+run_driver verify-cleanup-projects
+
+smoke_stage=first-use
 # Replace only the ACP provider in this disposable Runner. The real launcher,
 # supervisor, broker, Server and gateway still carry every request.
 install_provider_fixture() {
