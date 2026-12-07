@@ -181,7 +181,8 @@ cleanup_events="$(isolated_docker events --since "$cleanup_since" --until 0s \
   --filter type=container --filter event=die "${cleanup_filters[@]}" \
   --format '{{index .Actor.Attributes "exitCode"}}')"
 [[ "$cleanup_events" == 0 ]] || { echo 'expected one successful Runner maintenance container exit' >&2; exit 1; }
-[[ -z "$(isolated_docker ps -aq "${cleanup_filters[@]}")" ]] || { echo 'Runner maintenance container was retained' >&2; exit 1; }
+cleanup_helpers="$(isolated_docker ps -aq "${cleanup_filters[@]}")"
+[[ -z "$cleanup_helpers" ]] || { echo 'Runner maintenance container was retained' >&2; exit 1; }
 [[ "$(server_exec cat "$control_runner/control")" == retained ]] || { echo 'control Runner was modified' >&2; exit 1; }
 run_driver verify-cleanup-projects
 
