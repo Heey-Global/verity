@@ -285,16 +285,14 @@ describe('stored secrets on a restored host', () => {
       });
     });
 
-    // A forger who also inserts data keys of its own must not pass on those alone.
-    it('refuses a key that opens only some of the data keys', async () => {
+    // A Safe that lost its volume and created a new key leaves data keys of the lost
+    // one in the database; the current key must still come back with its own values.
+    it('restores the current key beside data keys of a key that was lost', async () => {
       const { recoveryKey, host } = await generateBackupKeys();
-      const forged = new Uint8Array(32).fill(9);
-      await seedDataKeys({ master, owner: 'p1' }, { master: forged, owner: 'lena' });
-      await escrowFor(host.recipient, forged, safeMasterKeyId(forged));
-      expect((await restore(recoveryKey, host.recipient)).status).toBe('failed');
-      await expect(readFile(join(directory, 'safe-master.key'))).rejects.toMatchObject({
-        code: 'ENOENT',
-      });
+      const lost = new Uint8Array(32).fill(9);
+      await seedDataKeys({ master: lost, owner: 'p1' }, { master, owner: 'lena' });
+      await escrowFor(host.recipient);
+      expect((await restore(recoveryKey, host.recipient)).status).toBe('restored');
     });
 
     // The operator must hear it while they can still decline the snapshot.

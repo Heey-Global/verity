@@ -217,10 +217,11 @@ stops acceptance so the installer retries it, because a Safe that started
 without the key would create one of its own. When the cause lies on the host,
 such as a full disk or a volume driver that refuses ownership changes, the same
 installer action completes the restore once it is fixed. The recorded identity
-is only what the Server wrote beside the envelope, so the key must also open
-every data key in the snapshot. The master key never changes, so each of them
-opens on an intact snapshot; a key that opens none or only some of them is
-refused. An escrow that does
+is only what the Server wrote beside the envelope, so the key must also open a
+data key in the snapshot; a key that opens none of them is refused. One is
+enough: a Safe that lost its volume and created a new key leaves data keys of
+the lost key beside its own, and the current key still restores its own
+values. An escrow that does
 not open or match, a different key on the volume, or an installer that did not
 mount the volume leaves the rest of the restore in place and is reported with
 the number of secrets to enter again; the snapshot keeps its escrow for another
@@ -269,10 +270,10 @@ nothing in this step uses them. Owner keys keep room for a system owner.
 - Restore checks the escrowed key against the snapshot's data keys, already
   during the trial. The data keys come from the same database, so a Server
   compromised before a backup can still escrow a key of its own if it also
-  replaces or removes every data key, or if the snapshot holds none yet. It
-  then gives up every stored value, which no longer opens, and the restored
-  Safe uses its key for values entered afterwards. A forged key and readable
-  existing secrets do not come together.
+  stores a data key wrapped with it, or if the snapshot holds none yet. Its key
+  opens none of the values stored before, which are lost on restore, and the
+  restored Safe uses it for values entered afterwards. A forged key and
+  readable existing secrets do not come together.
 - Replacing the recovery key does not replace the master key. Snapshots taken
   before the replacement keep the escrow for the earlier key, like the rest of
   their data, which that key opens under ADR 0025. Only later snapshots leave

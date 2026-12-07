@@ -33,8 +33,8 @@ interface Queryable {
  * - `missing`: secrets exist, but no escrow was taken before this snapshot;
  * - `other-key`: the escrow is for another recovery key;
  * - `restored`: the key is on the restored Safe's volume;
- * - `failed`: the escrow does not open, does not match its record or the snapshot's data
- *   keys, or could not be written;
+ * - `failed`: the escrow does not open, does not match its record or opens none of the
+ *   snapshot's data keys, or could not be written;
  * - `unavailable`: the installer did not provide the Safe's volume.
  */
 type SafeKeyRestoreStatus =
@@ -60,16 +60,18 @@ interface OwnerKeyRow {
 }
 
 /**
- * Whether `key` wrapped every data key in the snapshot. The escrow row's key ID is only
- * what the Server recorded beside the envelope, so a Server compromised before the
- * backup could escrow a key of its own under a matching ID; the data keys are what the
- * real key sealed. The master key never changes, so on an intact snapshot each of them
- * opens: a key that opens none is not the snapshot's, and one that opens only some sits
- * beside rows the real key never wrapped.
+ * Whether `key` opens a data key of the snapshot, or the snapshot has none. The escrow
+ * row's key ID is only what the Server recorded beside the envelope, so a Server
+ * compromised before the backup could escrow a key of its own under a matching ID; the
+ * data keys are what the real key sealed, and a key that opens none of them is not the
+ * snapshot's.
  *
- * The rows come from the same database, so this cannot stop a Server that replaces or
- * removes every data key. It can only get its key in by giving up every stored value,
- * which then no longer opens; a forged key and readable secrets do not come together.
+ * One is enough. A Safe that lost its volume and created a new key leaves data keys of
+ * the lost one beside its own, and the current key is still the one worth restoring:
+ * the others no longer opened before the backup either. Requiring all of them would add
+ * nothing against a Server that controls these rows, which can write a data key of its
+ * own as easily as it can replace every other one; either way its key opens none of the
+ * values that were stored before.
  */
 async function opensSnapshotDataKeys(client: Queryable, key: Uint8Array): Promise<boolean> {
   const table = await client.query<{ present: boolean }>(
@@ -79,9 +81,10 @@ async function opensSnapshotDataKeys(client: Queryable, key: Uint8Array): Promis
   const rows = await client.query<OwnerKeyRow>(
     'SELECT key_id, project_id, person_id, wrapped FROM safe_owner_keys',
   );
-  return rows.rows.every((row) => {
-    // The table's check constraint makes exactly one of the two set; anything else is
-    // not a data key this release can verify, and refusing keeps the check closed.
+  if (rows.rows.length === 0) return true;
+  return rows.rows.some((row) => {
+    // The table's check constraint sets exactly one of the two; a row with neither is
+    // no data key this release can verify and does not count.
     const owner =
       row.project_id !== null
         ? { kind: 'project' as const, projectId: row.project_id }
