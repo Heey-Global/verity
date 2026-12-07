@@ -68,6 +68,7 @@ export interface ProjectCollectionRouteDeps {
     | 'forgeConnections'
     | 'isActiveAdministrator'
   >;
+  createRepositoryProject?: EventStore['createRepositoryProject'];
   forgejoEnabled?: boolean;
   /** `viewer` owns the fold state and dismissed Home items in the answer. */
   listOverview: (userId: string | null, viewer: string) => Promise<unknown[]>;
@@ -259,7 +260,7 @@ export function registerProjectCollectionRoutes(
     } else {
       // A repository may back several projects, so a link in flight to the same
       // repository is no reason to refuse: the store gives each its own instance.
-      project = await deps.store.createRepositoryProject({
+      const input: ProjectUpsertInput = {
         id: randomUUID(),
         owner: parsed.owner,
         repo: parsed.repo,
@@ -272,7 +273,10 @@ export function registerProjectCollectionRoutes(
         restore: true,
         overviewVisible: true,
         ...imageRef,
-      });
+      };
+      project = deps.createRepositoryProject
+        ? await deps.createRepositoryProject(input)
+        : await deps.store.createRepositoryProject(input);
       // Choosing a repository can restore its removed first project, which
       // keeps its stored name; the name given now is the one meant.
       if (body.name !== undefined && project.name !== body.name)

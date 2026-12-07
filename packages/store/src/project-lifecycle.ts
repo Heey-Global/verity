@@ -270,7 +270,10 @@ export class ProjectLifecycleStore {
    * next instance, with its own ID, clone directory and container. An existing
    * project is never returned or reset for another project's request.
    */
-  async createRepositoryProject(input: ProjectUpsertInput): Promise<ProjectRecord> {
+  async createRepositoryProject(
+    input: ProjectUpsertInput,
+    canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
+  ): Promise<ProjectRecord> {
     const owner = input.owner.toLowerCase();
     const repo = input.repo.toLowerCase();
     const scope = input.forgeConnectionId ?? 'legacy-github';
@@ -279,7 +282,15 @@ export class ProjectLifecycleStore {
       const [primary, claim] = await Promise.all([
         tx
           .selectFrom('projects')
-          .select(['id', 'kind', 'state', 'overview_visible', 'hidden_at', 'archived'])
+          .select([
+            'id',
+            'kind',
+            'state',
+            'overview_visible',
+            'hidden_at',
+            'archived',
+            'provision_warning',
+          ])
           .where('forge_scope', '=', scope)
           .where('owner', '=', owner)
           .where('repo', '=', repo)
@@ -314,7 +325,15 @@ export class ProjectLifecycleStore {
           .where('repo', '=', repo)
           .orderBy('repository_instance', 'asc')
           .executeTakeFirst());
-      if (adoptable)
+      // Pending cleanup still owns the hidden project's Runner and volumes.
+      // Allocate a fresh instance until that ownership has been released.
+      if (
+        adoptable &&
+        (primary === undefined ||
+          primary.hidden_at === null ||
+          canRestore === undefined ||
+          (await canRestore(primary.id, primary.provision_warning)))
+      )
         return this.upsertPrimaryProject(tx, {
           ...input,
           archived: input.archived ?? repositoryArchive?.archived ?? false,

@@ -555,6 +555,8 @@ export async function buildEmbeddedServer(
     () => config.projectEgressProvisioningPending === true,
   );
   let provisioner: ProvisionerImpl | undefined;
+  let installProjectCleanup:
+    ReturnType<typeof createEmbeddedProvisioning>['installProjectCleanup'] | undefined;
   let stopNativeEvidence: (() => void) | undefined;
   let buildStorage: BuildStorage | undefined;
   let dependencyCapacity: ReturnType<typeof createEmbeddedBuildStorage>['dependencyCapacity'];
@@ -759,7 +761,7 @@ export async function buildEmbeddedServer(
       config,
       eventStore,
     ));
-    ({ provisioner, deprovisioner } = createEmbeddedProvisioning({
+    ({ provisioner, deprovisioner, installProjectCleanup } = createEmbeddedProvisioning({
       config,
       dockerBaseUrl,
       buildStorage,
@@ -1428,7 +1430,7 @@ export async function buildEmbeddedServer(
     eventStore,
     managedLinkEnded,
   });
-
+  installProjectCleanup?.(app);
   app.addHook('onClose', () => stopNativeEvidence?.());
 
   installEmbeddedDockerGc(app, {

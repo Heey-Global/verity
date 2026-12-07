@@ -17,6 +17,10 @@ import type { GhTokenCapabilityRegistry } from './github-token-broker.js';
 import type { ClaudeEgressIdentityService } from './claude-egress-identity.js';
 import type { SigningCapabilityRegistry } from './signing-capability.js';
 import type { Database, EventStore, ProjectRecord } from '@verity/store';
+import {
+  PROJECT_CLEANUP_UNRECORDED,
+  UnsafeProjectRunnerPathError,
+} from './pending-project-cleanup.js';
 import { DockerError, type DockerClient } from './docker.js';
 import { getProjectInTx, updateProjectStateInTx, withProjectWrite } from './project-persistence.js';
 import { ProvisioningError, projectClonePath, type ProjectRelayControl } from './provisioner.js';
@@ -26,7 +30,12 @@ import { ProvisioningError, projectClonePath, type ProjectRelayControl } from '.
  *  bind-mount clone path (irreversibly — the operator explicitly chose this;
  *  the design says keep is the default, force-clean is explicit). */
 export interface Deprovisioner {
-  deprovision(projectId: string, opts: { purge: boolean }): Promise<ProjectRecord>;
+  readonly canRestore?:
+    ((projectId: string, warning: string | null) => Promise<boolean>) | undefined;
+  deprovision(
+    projectId: string,
+    opts: { purge: boolean; deleting?: boolean },
+  ): Promise<ProjectRecord>;
 }
 
 /** Run `task` under a deadline. A task that never settles keeps running — there
@@ -110,9 +119,21 @@ export class DeprovisionerImpl implements Deprovisioner {
      *  so every step is bounded and the deprovision moves on. Generous by
      *  design: the Docker client already caps its own calls at 30s. */
     private readonly teardownStepTimeoutMs: number = 60_000,
+    private readonly stageDeletionCleanup?: (
+      project: ProjectRecord,
+      personTags: string[],
+    ) => Promise<void>,
+    readonly canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
+    private readonly cleanWithoutRecord?: (
+      project: ProjectRecord,
+      personTags: string[],
+    ) => Promise<void>,
   ) {}
 
-  async deprovision(projectId: string, opts: { purge: boolean }): Promise<ProjectRecord> {
+  async deprovision(
+    projectId: string,
+    opts: { purge: boolean; deleting?: boolean },
+  ): Promise<ProjectRecord> {
     // Read the row up front (unlocked) to know what to tear down.
     const project = await this.store.getProject(projectId);
     if (project === undefined) {
@@ -127,8 +148,38 @@ export class DeprovisionerImpl implements Deprovisioner {
   private async deprovisionProject(
     projectId: string,
     project: ProjectRecord,
-    opts: { purge: boolean },
+    opts: { purge: boolean; deleting?: boolean },
   ): Promise<ProjectRecord> {
+    // Every person's own sandbox of the project goes with it (ADR 0023 §4): its
+    // container, relay and network now, its runtime and volume on purge below.
+    // Their capabilities and certificates are revoked project-wide further down.
+    const personalSandboxes = (await this.store.projectSandboxes.list(project.id))
+      .filter((sandbox) => !sandbox.projectDefault)
+      .map((sandbox) => sandboxIdentity(project, sandbox));
+    const deferredCleanup = opts.purge && opts.deleting && this.stageDeletionCleanup !== undefined;
+    let cleanupQueueFailed = false;
+    let tryUnqueuedCleanup = false;
+    let cleanupFailed = false;
+    if (deferredCleanup) {
+      try {
+        await this.stageDeletionCleanup?.(
+          project,
+          personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
+        );
+      } catch (error) {
+        // With an ambiguous Runner path, leave the resources and preserve a
+        // restore fence. Other queue failures can try the old inline purge.
+        tryUnqueuedCleanup =
+          !(error instanceof UnsafeProjectRunnerPathError) && this.cleanWithoutRecord !== undefined;
+        cleanupFailed = !tryUnqueuedCleanup;
+        cleanupQueueFailed = true;
+        try {
+          this.onTeardownFailure?.(project, 'stage-project-cleanup', error);
+        } catch {
+          // A failure reporter must not prevent the inline fallback.
+        }
+      }
+    }
     // A failed or interrupted deletion must never look like an accidentally lost container.
     await withProjectWrite(this.store, this.db, projectId, async (tx) => {
       await updateProjectStateInTx(tx, projectId, 'failed', PROJECT_TEARDOWN_REASON);
@@ -177,6 +228,7 @@ export class DeprovisionerImpl implements Deprovisioner {
         await bounded(step, run);
       } catch (cause) {
         if (ignore(cause)) return;
+        cleanupFailed = true;
         // The reporter is the last thing standing between a swallowed failure
         // and the log; a throwing logger must not resurrect the abort this
         // whole branch exists to prevent.
@@ -218,12 +270,6 @@ export class DeprovisionerImpl implements Deprovisioner {
     // showing up later as an unexplained hang.
     await bestEffort('relay-stop', () => this.projectRelay?.stop(originalSandbox(project.id)));
     await bestEffort('network-remove', () => removeLegacyProjectNetwork(this.docker, project.id));
-    // Every person's own sandbox of the project goes with it (ADR 0023 §4): its
-    // container, relay and network now, its runtime and volume on purge below.
-    // Their capabilities and certificates are revoked project-wide further down.
-    const personalSandboxes = (await this.store.projectSandboxes.list(project.id))
-      .filter((sandbox) => !sandbox.projectDefault)
-      .map((sandbox) => sandboxIdentity(project, sandbox));
     for (const sandbox of personalSandboxes) {
       const tag = sandboxPersonTag(sandbox.userId);
       await bestEffort(
@@ -265,30 +311,40 @@ export class DeprovisionerImpl implements Deprovisioner {
       await bestEffort('clone-purge', () => {
         if (this.isDir(clonePath)) this.removeDir(clonePath);
       });
-      if (this.runnerRuntimeRoot !== undefined) {
-        const runtimePath = join(this.runnerRuntimeRoot, project.id);
-        await bestEffort('runner-runtime-purge', () => {
-          if (this.isDir(runtimePath)) this.removeDir(runtimePath);
-        });
+      if (tryUnqueuedCleanup) {
+        await bestEffort('unqueued-resource-purge', () =>
+          this.cleanWithoutRecord?.(
+            project,
+            personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
+          ),
+        );
       }
-      // After container-remove above: the daemon refuses to remove a volume a
-      // container still references. Named, so the disk GC never reclaims it —
-      // this is its only way out.
-      await bestEffort('node-modules-volume-remove', () =>
-        this.docker.removeVolume?.(projectNodeModulesVolumeName(project.id)),
-      );
-      for (const sandbox of personalSandboxes) {
-        const tag = sandboxPersonTag(sandbox.userId);
+      if (!deferredCleanup) {
         if (this.runnerRuntimeRoot !== undefined) {
-          // `<runners>/<tag>/<projectId>`: the person's other projects stay.
-          const runtimePath = join(this.runnerRuntimeRoot, tag, project.id);
-          await bestEffort(`personal-runner-runtime-purge ${tag}`, () => {
+          const runtimePath = join(this.runnerRuntimeRoot, project.id);
+          await bestEffort('runner-runtime-purge', () => {
             if (this.isDir(runtimePath)) this.removeDir(runtimePath);
           });
         }
-        await bestEffort(`personal-node-modules-volume-remove ${tag}`, () =>
-          this.docker.removeVolume?.(sandbox.nodeModulesVolume),
+        // After container-remove above: the daemon refuses to remove a volume a
+        // container still references. Named, so the disk GC never reclaims it —
+        // this is its only way out.
+        await bestEffort('node-modules-volume-remove', () =>
+          this.docker.removeVolume?.(projectNodeModulesVolumeName(project.id)),
         );
+        for (const sandbox of personalSandboxes) {
+          const tag = sandboxPersonTag(sandbox.userId);
+          if (this.runnerRuntimeRoot !== undefined) {
+            // `<runners>/<tag>/<projectId>`: the person's other projects stay.
+            const runtimePath = join(this.runnerRuntimeRoot, tag, project.id);
+            await bestEffort(`personal-runner-runtime-purge ${tag}`, () => {
+              if (this.isDir(runtimePath)) this.removeDir(runtimePath);
+            });
+          }
+          await bestEffort(`personal-node-modules-volume-remove ${tag}`, () =>
+            this.docker.removeVolume?.(sandbox.nodeModulesVolume),
+          );
+        }
       }
     }
 
@@ -336,7 +392,13 @@ export class DeprovisionerImpl implements Deprovisioner {
       if (current === undefined) {
         throw new ProvisioningError('project gone mid-deprovision');
       }
-      const updated = await updateProjectStateInTx(tx, projectId, 'absent');
+      const updated = await updateProjectStateInTx(
+        tx,
+        projectId,
+        'absent',
+        null,
+        cleanupQueueFailed && cleanupFailed ? PROJECT_CLEANUP_UNRECORDED : null,
+      );
       return updated as ProjectRecord;
     });
   }

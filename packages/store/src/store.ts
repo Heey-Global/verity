@@ -660,7 +660,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     () => this.cipher,
     () => this.projectChanges,
   );
-  protected readonly projectLifecycle: ProjectLifecycleStore = new ProjectLifecycleStore(
+  readonly projectLifecycle: ProjectLifecycleStore = new ProjectLifecycleStore(
     () => this.db,
     (id) => this.getProject(id),
     this.projectChanges,
@@ -872,8 +872,11 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   }
 
   /** Explicit tour replay restores only the recorded starter, never a name match. */
-  async ensureReplayStarterProject(input: ProjectUpsertInput): Promise<ProjectRecord> {
-    return this.starterProjects.ensureReplayStarterProject(input);
+  async ensureReplayStarterProject(
+    input: ProjectUpsertInput,
+    canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
+  ): Promise<ProjectRecord> {
+    return this.starterProjects.ensureReplayStarterProject(input, canRestore);
   }
 
   async getStarterWelcomeSessionId(): Promise<string | undefined> {

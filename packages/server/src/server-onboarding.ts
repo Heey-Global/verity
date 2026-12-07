@@ -43,6 +43,7 @@ export function installOnboarding(
     eventStore: deps.eventStore,
     secretCipher: deps.secretCipher,
     spawn,
+    ...(deps.deprovisioner?.canRestore ? { canRestore: deps.deprovisioner.canRestore } : {}),
     notifySessionCreated: (sessionId, projectId) =>
       liveHub.notify({ sessionId, projectId, topics: ['session', 'status'] }),
   });
