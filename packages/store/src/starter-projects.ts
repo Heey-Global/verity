@@ -32,7 +32,7 @@ export class StarterProjectStore {
   /** Explicit tour replay restores only the recorded starter, never a name match. */
   async ensureReplayStarterProject(
     input: ProjectUpsertInput,
-    canRestore?: (projectId: string) => Promise<boolean>,
+    canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
   ): Promise<ProjectRecord> {
     const row = await this.db.transaction().execute(async (tx) => {
       await sql`select pg_advisory_xact_lock(1447383636, 18)`.execute(tx);
@@ -51,7 +51,7 @@ export class StarterProjectStore {
           existing &&
           (existing.hidden_at === null ||
             canRestore === undefined ||
-            (await canRestore(existing.id)))
+            (await canRestore(existing.id, existing.provision_warning)))
         ) {
           if (existing.hidden_at === null) return existing;
           const restored = await tx

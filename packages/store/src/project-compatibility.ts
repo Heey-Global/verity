@@ -120,7 +120,7 @@ export abstract class ProjectCompatibility extends GoogleConnectionCompatibility
    */
   async createRepositoryProject(
     input: ProjectUpsertInput,
-    canRestore?: (projectId: string) => Promise<boolean>,
+    canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
   ): Promise<ProjectRecord> {
     return this.projectLifecycle.createRepositoryProject(input, canRestore);
   }

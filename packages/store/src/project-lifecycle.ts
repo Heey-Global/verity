@@ -272,7 +272,7 @@ export class ProjectLifecycleStore {
    */
   async createRepositoryProject(
     input: ProjectUpsertInput,
-    canRestore?: (projectId: string) => Promise<boolean>,
+    canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
   ): Promise<ProjectRecord> {
     const owner = input.owner.toLowerCase();
     const repo = input.repo.toLowerCase();
@@ -282,7 +282,15 @@ export class ProjectLifecycleStore {
       const [primary, claim] = await Promise.all([
         tx
           .selectFrom('projects')
-          .select(['id', 'kind', 'state', 'overview_visible', 'hidden_at', 'archived'])
+          .select([
+            'id',
+            'kind',
+            'state',
+            'overview_visible',
+            'hidden_at',
+            'archived',
+            'provision_warning',
+          ])
           .where('forge_scope', '=', scope)
           .where('owner', '=', owner)
           .where('repo', '=', repo)
@@ -324,7 +332,7 @@ export class ProjectLifecycleStore {
         (primary === undefined ||
           primary.hidden_at === null ||
           canRestore === undefined ||
-          (await canRestore(primary.id)))
+          (await canRestore(primary.id, primary.provision_warning)))
       )
         return this.upsertPrimaryProject(tx, {
           ...input,

@@ -17,6 +17,7 @@ import type { GhTokenCapabilityRegistry } from './github-token-broker.js';
 import type { ClaudeEgressIdentityService } from './claude-egress-identity.js';
 import type { SigningCapabilityRegistry } from './signing-capability.js';
 import type { Database, EventStore, ProjectRecord } from '@verity/store';
+import { PROJECT_CLEANUP_UNRECORDED } from './pending-project-cleanup.js';
 import { DockerError, type DockerClient } from './docker.js';
 import { getProjectInTx, updateProjectStateInTx, withProjectWrite } from './project-persistence.js';
 import { ProvisioningError, projectClonePath, type ProjectRelayControl } from './provisioner.js';
@@ -26,7 +27,8 @@ import { ProvisioningError, projectClonePath, type ProjectRelayControl } from '.
  *  bind-mount clone path (irreversibly — the operator explicitly chose this;
  *  the design says keep is the default, force-clean is explicit). */
 export interface Deprovisioner {
-  readonly canRestore?: ((projectId: string) => Promise<boolean>) | undefined;
+  readonly canRestore?:
+    ((projectId: string, warning: string | null) => Promise<boolean>) | undefined;
   deprovision(
     projectId: string,
     opts: { purge: boolean; deleting?: boolean },
@@ -118,7 +120,7 @@ export class DeprovisionerImpl implements Deprovisioner {
       project: ProjectRecord,
       personTags: string[],
     ) => Promise<void>,
-    readonly canRestore?: (projectId: string) => Promise<boolean>,
+    readonly canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
   ) {}
 
   async deprovision(
@@ -147,12 +149,24 @@ export class DeprovisionerImpl implements Deprovisioner {
     const personalSandboxes = (await this.store.projectSandboxes.list(project.id))
       .filter((sandbox) => !sandbox.projectDefault)
       .map((sandbox) => sandboxIdentity(project, sandbox));
-    const deferredCleanup = opts.purge && opts.deleting && this.stageDeletionCleanup !== undefined;
+    let deferredCleanup = opts.purge && opts.deleting && this.stageDeletionCleanup !== undefined;
+    let cleanupQueueFailed = false;
+    let cleanupFailed = false;
     if (deferredCleanup) {
-      await this.stageDeletionCleanup?.(
-        project,
-        personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
-      );
+      try {
+        await this.stageDeletionCleanup?.(
+          project,
+          personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
+        );
+      } catch (error) {
+        deferredCleanup = false;
+        cleanupQueueFailed = true;
+        try {
+          this.onTeardownFailure?.(project, 'stage-project-cleanup', error);
+        } catch {
+          // A failure reporter must not prevent the inline fallback.
+        }
+      }
     }
     // A failed or interrupted deletion must never look like an accidentally lost container.
     await withProjectWrite(this.store, this.db, projectId, async (tx) => {
@@ -202,6 +216,7 @@ export class DeprovisionerImpl implements Deprovisioner {
         await bounded(step, run);
       } catch (cause) {
         if (ignore(cause)) return;
+        cleanupFailed = true;
         // The reporter is the last thing standing between a swallowed failure
         // and the log; a throwing logger must not resurrect the abort this
         // whole branch exists to prevent.
@@ -357,7 +372,13 @@ export class DeprovisionerImpl implements Deprovisioner {
       if (current === undefined) {
         throw new ProvisioningError('project gone mid-deprovision');
       }
-      const updated = await updateProjectStateInTx(tx, projectId, 'absent');
+      const updated = await updateProjectStateInTx(
+        tx,
+        projectId,
+        'absent',
+        null,
+        cleanupQueueFailed && cleanupFailed ? PROJECT_CLEANUP_UNRECORDED : null,
+      );
       return updated as ProjectRecord;
     });
   }

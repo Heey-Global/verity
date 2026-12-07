@@ -68,7 +68,7 @@ export interface ProjectCollectionRouteDeps {
     | 'forgeConnections'
     | 'isActiveAdministrator'
   >;
-  canRestore?: (projectId: string) => Promise<boolean>;
+  canRestore?: (projectId: string, warning: string | null) => Promise<boolean>;
   forgejoEnabled?: boolean;
   /** `viewer` owns the fold state and dismissed Home items in the answer. */
   listOverview: (userId: string | null, viewer: string) => Promise<unknown[]>;

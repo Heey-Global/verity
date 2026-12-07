@@ -201,7 +201,7 @@ export function registerWelcomeRoutes(
     eventStore: WelcomeStore;
     secretCipher: SealableSecretCipher | undefined;
     spawn: SpawnSession;
-    canRestore?: (projectId: string) => Promise<boolean>;
+    canRestore?: (projectId: string, warning: string | null) => Promise<boolean>;
     notifySessionCreated: (sessionId: string, projectId: string) => void;
   },
 ): void {
