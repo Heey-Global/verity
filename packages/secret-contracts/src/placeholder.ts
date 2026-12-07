@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isoUtcTimestampSchema, sha256HexSchema } from './common.js';
+import { isoUtcTimestampSchema, secretContractIdSchema, sha256HexSchema } from './common.js';
 
 /**
  * Destination-bound secret placeholders (ADR 0036). A secret's destinations name the
@@ -48,9 +48,9 @@ export const secretDestinationsSchema = z
 export function normalizeDestinationHost(host: string): string | undefined {
   // ASCII only, before lowercasing: `toLowerCase` folds some non-ASCII letters, such as
   // the Kelvin sign, into ASCII ones, which would let a different name match.
-  if (!/^[\x21-\x7e]+$/u.test(host)) return undefined;
+  if (host.length > 254 || !/^[\x21-\x7e]+$/u.test(host)) return undefined;
   const lower = host.toLowerCase().replace(/\.$/u, '');
-  return HOST.test(lower) ? lower : undefined;
+  return lower.length <= 253 && HOST.test(lower) ? lower : undefined;
 }
 
 /**
@@ -101,7 +101,7 @@ const ttlSecondsSchema = z.number().int().min(1).max(SECRET_PLACEHOLDER_MAX_TTL_
 export const secretPlaceholderIssueSchema = z
   .object({
     purpose: z.enum(['cli', 'dev-server']),
-    projectId: z.string().min(1).max(256),
+    projectId: secretContractIdSchema,
     /** SHA-256 of the project's egress client certificate: the only peer that may
      *  exchange the placeholder. */
     peerFingerprint: sha256HexSchema,
@@ -117,9 +117,18 @@ export const secretPlaceholderIssuedSchema = z
   .strict();
 export type SecretPlaceholderIssued = z.infer<typeof secretPlaceholderIssuedSchema>;
 
-/** Extends a live placeholder; an expired or revoked one is not revived. */
+/**
+ * Extends a live placeholder; an expired or revoked one is not revived. It carries the
+ * secret's current destinations, and the Safe keeps only those of them the placeholder
+ * was issued for: a renewal narrows the binding after a destination was removed and
+ * never widens it.
+ */
 export const secretPlaceholderRenewSchema = z
-  .object({ placeholder: secretPlaceholderSchema, ttlSeconds: ttlSecondsSchema })
+  .object({
+    placeholder: secretPlaceholderSchema,
+    destinations: secretDestinationsSchema,
+    ttlSeconds: ttlSecondsSchema,
+  })
   .strict();
 export type SecretPlaceholderRenew = z.infer<typeof secretPlaceholderRenewSchema>;
 

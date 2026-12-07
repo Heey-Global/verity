@@ -40,7 +40,10 @@ Members with Manage add and remove destinations on the secret's detail page.
 Known providers are suggested from a small catalog. Each change is recorded as
 `secret_changed` with the action `destination_added` or `destination_removed`,
 the secret reference and the host, never a value. A destination does not change
-the secret's version or invalidate approvals.
+the secret's version or invalidate approvals. Removing a destination revokes
+the secret's live placeholders at once; each renewal also carries the secret's
+current destinations, and the Safe narrows a placeholder to those it was issued
+for and never widens it.
 
 Once a secret has destinations, brokered HTTP refuses any other host for it,
 before an approval card is shown. A secret without destinations keeps today's

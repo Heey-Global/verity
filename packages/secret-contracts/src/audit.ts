@@ -298,7 +298,8 @@ const secretAuditChangeSchema = z.discriminatedUnion('action', [
     .object({
       action: z.enum(['destination_added', 'destination_removed']),
       /** The reference the destination belongs to: a built-in secret's name or a Doppler
-       *  reference, which has no secret id. */
+       *  reference. Not `secretAuditChangeIdentity`, because a Doppler reference has no
+       *  secret id or version and a destination change creates no version. */
       reference: brokeredSecretReferenceSchema,
       /** Present exactly for a built-in secret, so a change survives delete and re-create
        *  under the same name. A bare name can name either storage, so only the Server,

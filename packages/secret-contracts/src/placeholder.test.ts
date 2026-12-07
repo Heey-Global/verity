@@ -143,6 +143,7 @@ describe('secret placeholders (ADR 0036)', () => {
     expect(
       secretPlaceholderRenewSchema.safeParse({
         placeholder: placeholder(),
+        destinations: ['api.stripe.com'],
         ttlSeconds: SECRET_PLACEHOLDER_MAX_TTL_SECONDS + 1,
       }).success,
     ).toBe(false);
