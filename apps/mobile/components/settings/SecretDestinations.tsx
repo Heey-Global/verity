@@ -46,7 +46,7 @@ export function SecretDestinations({
       message:
         destinations.length === 1
           ? `It is the last destination: every web request with ${secret.name} then names its host on the approval card again.`
-          : `Agents can no longer send ${secret.name} to this host.`,
+          : `Web requests with ${secret.name} can no longer go to this host.`,
       confirmLabel: 'Remove',
       destructive: true,
       afterSheet: true,
