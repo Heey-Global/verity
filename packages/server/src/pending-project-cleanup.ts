@@ -1,6 +1,7 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import process from 'node:process';
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -229,8 +230,7 @@ export function createPendingProjectCleanup(options: {
   }
 
   let closing = false;
-  async function scan(): Promise<void> {
-    if (!(await directoryExists(records))) return;
+  async function scanRecords(): Promise<void> {
     let attempted = 0;
     for (const name of await readdir(records)) {
       if (closing) break;
@@ -278,14 +278,37 @@ export function createPendingProjectCleanup(options: {
     }
   }
 
+  async function scan(): Promise<void> {
+    if (closing || !(await directoryExists(records))) return;
+    // The inherited descriptor shares the directory's open file description.
+    // Keep it open until the scan finishes so competing workers cannot release
+    // a record's restore fence while this worker is still removing resources.
+    const directory = await open(
+      records,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      const lock = spawnSync('flock', ['--exclusive', '--nonblock', '3'], {
+        stdio: ['ignore', 'ignore', 'ignore', directory.fd],
+        timeout: 1_000,
+      });
+      if (lock.status === 1) return;
+      if (lock.status !== 0 || lock.error) throw new Error('Project cleanup lock unavailable');
+      await scanRecords();
+    } finally {
+      await directory.close();
+    }
+  }
+
   const worker = createSessionCleanupWorker(scan, (err) =>
     warn({ err }, 'Project resource cleanup scan failed'),
   );
   return {
     worker,
-    stop() {
+    async stop() {
       closing = true;
       worker.stop();
+      await worker.settled();
     },
     scan,
     async canRestore(this: void, projectId: string, warning: string | null): Promise<boolean> {

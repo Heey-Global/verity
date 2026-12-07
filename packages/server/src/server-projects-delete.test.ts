@@ -225,6 +225,9 @@ describe('DELETE /projects/:id', () => {
       const scan = cleanup.scan();
       try {
         await Promise.race([scanReachedVolume, scan]);
+        const competingWorker = createPendingProjectCleanup(options);
+        await competingWorker.scan();
+        expect(removeVolume).toHaveBeenCalledTimes(1);
         expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
         expect(staged).toBe(1);
         expect(await ctx.store.getSession(sessionId)).toBeUndefined();
@@ -382,6 +385,42 @@ describe('DELETE /projects/:id', () => {
       expect(removeVolume).not.toHaveBeenCalled();
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps new sessions when the project is restored during image cleanup', async () => {
+    const id = 'p-restored-during-delete';
+    const sessionId = 's-restored-during-delete';
+    await ctx.store.upsertProject({
+      id,
+      owner: 'org',
+      repo: 'restored-during-delete',
+      containerName: 'dev-restored-during-delete',
+      state: 'absent',
+    });
+    const a = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      onProjectHidden: async () => {
+        await ctx.db
+          .updateTable('projects')
+          .set({ hidden_at: null })
+          .where('id', '=', id)
+          .execute();
+        await ctx.store.createSession({
+          sessionId,
+          worktree: '/wt/restored',
+          model: 'm',
+          projectId: id,
+        });
+      },
+    });
+    try {
+      expect((await a.inject({ method: 'DELETE', url: `/projects/${id}` })).statusCode).toBe(200);
+      expect(await ctx.store.getSession(sessionId)).toBeDefined();
+    } finally {
+      await a.close();
     }
   });
 

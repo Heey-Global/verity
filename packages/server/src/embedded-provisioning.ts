@@ -395,9 +395,8 @@ export function createEmbeddedProvisioning({
       projectCleanup.worker.start();
       done();
     });
-    app.addHook('onClose', (_instance, done) => {
-      projectCleanup.stop();
-      done();
+    app.addHook('onClose', async () => {
+      await projectCleanup.stop();
     });
   }
   return { provisioner, deprovisioner, installProjectCleanup };

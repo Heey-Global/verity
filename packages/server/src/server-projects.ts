@@ -564,7 +564,11 @@ export function installProjects(
     if (project === undefined) {
       return { code: 404, body: { error: `project ${id} not found` } };
     }
-    const alreadyHidden = project.hiddenAt !== null;
+    const alreadyHidden =
+      project.hiddenAt instanceof Date && Number.isFinite(project.hiddenAt.getTime());
+    if (project.hiddenAt !== null && !alreadyHidden) {
+      return { code: 409, body: { error: `project ${id} is reserved for repository linking` } };
+    }
     if (!alreadyHidden && !deps.deprovisioner && project.state !== 'absent') {
       return { code: 503, body: { error: 'multi-repo provisioning is not configured' } };
     }
@@ -735,11 +739,15 @@ export function installProjects(
         remainingMs: SESSION_ARTIFACT_PURGE_TIMEOUT_MS,
       };
       const sessionIds = await listProjectSessionIds();
-      if (alreadyHidden) {
-        const current = await deps.eventStore.getProject(id);
-        if (!current?.hiddenAt || current.hiddenAt.getTime() !== project.hiddenAt?.getTime()) {
-          return { code: 200, body: { projectId: id } };
-        }
+      // A repository can be restored while image cleanup runs. Check after
+      // taking the session snapshot so the reaper never includes its new sessions.
+      const current = await deps.eventStore.getProject(id);
+      if (
+        !(current?.hiddenAt instanceof Date) ||
+        !Number.isFinite(current.hiddenAt.getTime()) ||
+        (alreadyHidden && current.hiddenAt.getTime() !== project.hiddenAt?.getTime())
+      ) {
+        return { code: 200, body: { projectId: id } };
       }
       for (const sessionId of sessionIds) {
         // A late arrival was never quiesced; a session whose first attempt
