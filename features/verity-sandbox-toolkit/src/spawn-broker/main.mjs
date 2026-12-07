@@ -1,13 +1,7 @@
 export { capacityLeaseRequest, ensureCapacityLeaseRoot } from './capacity-leases.mjs';
-import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  DEFAULT_CONTROL_DIR,
-  DEFAULT_RUNTIME_DIR,
-  SHARED_SESSION_ROOT,
-  resolveDockerGid,
-} from './request.mjs';
+import { DEFAULT_CONTROL_DIR, DEFAULT_RUNTIME_DIR, SHARED_SESSION_ROOT } from './request.mjs';
 import { packageCacheLeafMain, packageCacheMaintenanceMain } from './session-home.mjs';
 import { probeAgentSpawnBroker, runAgentSpawnBroker } from './process.mjs';
 
@@ -22,9 +16,7 @@ export {
   DEFAULT_WORKTREE_ROOT,
   PRIVILEGE_DROP_FLAGS,
   SHARED_SESSION_ROOT,
-  privilegeDropFlags,
   resolveAgentWorktreeRoots,
-  resolveDockerGid,
   runnerEgressReadiness,
   runnerStackHealth,
   sessionHomePath,
@@ -98,15 +90,6 @@ if (invokedPath === fileURLToPath(import.meta.url)) {
               agentGid: Number(process.env.VERITY_AGENT_GID ?? 1000),
               runnerUid: Number(process.env.VERITY_RUNNER_RUNTIME_UID ?? 1101),
               runnerGid: Number(process.env.VERITY_RUNNER_RUNTIME_GID ?? 1101),
-              // ADR 0006 Amendment 1. Set by `verity-control-plane-runner-start` and
-              // by nothing else — but a project image CAN declare the same name, so
-              // the value is re-checked against the mounted inode here rather than
-              // trusted. See {@link resolveDockerGid}: no socket owned by the claimed
-              // group, no grant, which is every project Sandbox.
-              ...(() => {
-                const dockerGid = resolveDockerGid(process.env, (path) => statSync(path).gid);
-                return dockerGid === undefined ? {} : { dockerGid };
-              })(),
               // Thread the broker's own (container-provided) environment into the
               // Claude child through the `childEnvironment` allowlist. The container
               // sets CLAUDE_CONFIG_DIR=/run/verity-runner/claude on the

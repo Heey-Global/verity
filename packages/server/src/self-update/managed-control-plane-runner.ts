@@ -1,5 +1,4 @@
 import { parseOomScoreAdj } from '../sandbox-memory-policy.js';
-import { stat } from 'node:fs/promises';
 import { CONTROL_PLANE_PROJECT_ID } from '../control-plane-project.js';
 import { STANDARD_MOUNTS, standardDataMountPaths } from '../sandbox-standard-mounts.js';
 import type {
@@ -75,9 +74,6 @@ export interface ReconcileManagedControlPlaneRunnerOptions {
   readonly startupSettlingMs?: number;
   readonly preparationTimeoutMs?: number;
   readonly sleep?: (ms: number) => Promise<void>;
-  /** Injection point for {@link resolveDockerSocket}'s `stat`, so the ADR 0006 Amendment 1
-   *  grant is testable without a real daemon socket on the test host. */
-  readonly socketGid?: (path: string) => Promise<number>;
 }
 
 const missing = (error: unknown): boolean =>
@@ -161,64 +157,6 @@ function enabled(
         mount.target === '/srv/verity/runners/verity-control',
     )
   );
-}
-
-/**
- * The ADR 0006 Amendment 1 kill switch: `VERITY_CONTROL_PLANE_RUNNER_DOCKER`.
- *
- * DEFAULT ON, which is the operator's decision and the reason the polarity is
- * inverted from every other flag in this file. `VERITY_CONTROL_PLANE_RUNNER` and
- * friends are opt-IN and so read `'1' | 'true'`; this one is opt-OUT and reads
- * the same vocabulary negated, rather than inventing a third spelling. Anything
- * else — unset, empty, a typo — leaves the grant on, so a fat-fingered value
- * cannot silently take the operator's diagnostics console away.
- */
-function dockerSocketEnabled(environment: NodeJS.ProcessEnv): boolean {
-  const flag = environment.VERITY_CONTROL_PLANE_RUNNER_DOCKER?.trim().toLowerCase();
-  return flag !== '0' && flag !== 'false';
-}
-
-/**
- * Where the daemon socket lives ON THE HOST, and which group owns it.
- *
- * Both are read from what the Server already has rather than from new
- * configuration, because a WRONG answer here is worse than no answer: it
- * produces a socket the agent cannot open, which presents as the feature simply
- * not working and is the failure mode this change exists to end.
- *
- * - The host path comes from the sealed Server deployment spec, which is required
- *   to carry exactly this bind (`deployment-spec.ts` rejects a spec without a
- *   `bind` at `/var/run/docker.sock`). So the Runner is mounted the same socket
- *   the Server was sealed with — it cannot name a different one, and a host that
- *   moves its socket moves both containers together.
- * - The GID comes from `stat`ing that socket through the Server's OWN mount of
- *   it. This is `deploy/bin/verity-compose`'s mechanism (`stat -c '%g'`) applied
- *   from inside the container, and it is authoritative in a way no environment
- *   variable is: it reads the group off the inode the Runner is about to be
- *   handed. `VERITY_DOCKER_SOCKET_GID` is deliberately NOT consulted — the
- *   managed Server resolves its groups from the sealed spec rather than from env,
- *   so that variable need not even be present in this process, and the sealed
- *   `supplementaryGids` list cannot be indexed safely (a deduped set of three
- *   unrelated GIDs, with no marker saying which one is Docker's).
- *
- * Returns `undefined` rather than throwing when the socket cannot be stat'ed: a
- * Runner without Docker is a degraded diagnostics console, while a reconcile that
- * throws is no control plane at all.
- */
-async function resolveDockerSocket(
-  options: ReconcileManagedControlPlaneRunnerOptions,
-  spec: { readonly mounts: readonly { source: { kind: string; path?: string }; target: string }[] },
-): Promise<{ hostPath: string; gid: string } | undefined> {
-  const mount = spec.mounts.find(
-    (entry) => entry.source.kind === 'bind' && entry.target === '/var/run/docker.sock',
-  );
-  const hostPath = mount?.source.path;
-  if (hostPath === undefined) return undefined;
-  const gid = await (options.socketGid ?? (async (path) => (await stat(path)).gid))(
-    '/var/run/docker.sock',
-  ).catch(() => undefined);
-  if (gid === undefined || !Number.isInteger(gid) || gid < 1) return undefined;
-  return { hostPath, gid: String(gid) };
 }
 
 /**
@@ -374,17 +312,12 @@ async function prepareVolumes(
  * machinery and mutation-checked it in four directions; this change extends it to
  * cover `binds` and Compose's `${VAR:-default}` interpolation, which a
  * named-volume-only mount list never needed.)
- *
- * `dockerSocket` is the ADR 0006 Amendment 1 grant. Absent — because the operator set the
- * kill switch, or because the socket's group could not be read — the returned
- * spec is byte-for-byte what it was before that ADR.
  */
 export function desiredSpec(
   image: string,
   deploymentId: string,
   architecture: 'amd64' | 'arm64',
   runtimeGid: string,
-  dockerSocket?: { readonly hostPath: string; readonly gid: string },
   oomScoreAdj = -250,
 ): ContainerSpec {
   return {
@@ -421,29 +354,11 @@ export function desiredSpec(
       'OPENCODE_CONFIG=/run/verity/opencode-config/opencode.json',
       'XDG_CONFIG_HOME=/run/verity/xdg',
       'VERITY_CLAUDE_CONNECTOR_RECONCILE_SECONDS=1',
-      // ADR 0006 Amendment 1, told to the launcher as a RESOLVED decision rather than as the
-      // operator's raw setting. On this topology the mount is dropped outright
-      // when the grant is off, so the launcher's own `-S /var/run/docker.sock`
-      // test would already fail closed; stating it anyway keeps the launcher's two
-      // inputs identical in both topologies, which is what stops the Compose
-      // overlay and this spec from growing separate behaviours.
-      `VERITY_CONTROL_PLANE_RUNNER_DOCKER=${dockerSocket === undefined ? '0' : '1'}`,
     ],
     user: 'root',
-    // The docker group is granted to the CONTAINER here, but that is not what
-    // makes the socket usable — the container's root process could open a 0660
-    // root:docker socket without any of it. What matters is the agent child, which
-    // `setpriv` drops to uid 1000; the launcher grants it the same group
-    // explicitly (`verity-control-plane-runner-start`). This entry keeps the
-    // container's own tooling working and mirrors `group_add` in the overlay.
-    groupAdd: dockerSocket === undefined ? [runtimeGid] : [runtimeGid, dockerSocket.gid],
-    // A BIND, not a `volumeMounts` entry: `ContainerSpec.volumeMounts` resolves
-    // its source by named volume, and the daemon socket is a host path. Never
-    // read-only — connecting to a Unix socket is a write on the inode, so a
-    // read-only mount refuses it even for root.
-    ...(dockerSocket === undefined
-      ? {}
-      : { binds: [`${dockerSocket.hostPath}:/var/run/docker.sock`] }),
+    groupAdd: [runtimeGid],
+    // No daemon socket and no docker group: the agent reaches Docker only through the
+    // approval-gated `verity_docker` tool, which the Server executes (ADR 0006).
     volumeMounts: [
       ...controlPlaneKnowledgeMounts(),
       { volume: 'verity-control-runner-runtime', target: '/run/verity-runner' },
@@ -519,64 +434,22 @@ export async function reconcileManagedControlPlaneRunner(
     ),
   );
 
-  // Resolved BEFORE the up-to-date check, not only at create time: the check
-  // below has to be able to notice that a running Runner disagrees with it.
-  const dockerSocket = dockerSocketEnabled(environment)
-    ? await resolveDockerSocket(options, deployment.spec)
-    : undefined;
-
   /**
-   * Does the RUNNING container already agree with the socket grant?
+   * Does the RUNNING container still carry the host Docker socket?
    *
-   * Until now this reconcile recreated on two conditions only — a changed image
-   * and a stopped container — so a change touching nothing but the mount list
-   * would have been invisible on every host that had already converged. The
-   * Runner would keep running, correct by both tests, and simply never acquire
-   * the socket: no error, no log line, and no way for the operator to tell "not
-   * deployed yet" from "deployed and broken". Turning the grant OFF would be
-   * worse — the kill switch would report success while the socket stayed
-   * mounted, which is a kill switch that does not kill.
-   *
-   * Deliberately NOT a general mount differ. Docker echoes mounts back
-   * normalized, and a VOLUME in particular gains a resolved `Source` under
-   * /var/lib/docker that matches nothing in the spec, so comparing the whole
-   * list would find a difference on every pass and recreate the Runner forever —
-   * killing the live control-plane session each time. This looks at one mount,
-   * and that mount is a BIND, whose `source` the daemon reports back as the host
-   * path it was given. `managed-server-owner.ts` already leans on exactly that
-   * distinction: `name` for volumes, because their source is unstable, `source`
-   * for binds, because it is not.
-   *
-   * Which is why the source is compared and not the destination alone. A stale
-   * bind and a correct one both have destination `/var/run/docker.sock`, so
-   * destination alone cannot see a host that MOVED its socket: the sealed spec
-   * would say `/run/docker.sock`, the running Runner would still carry the old
-   * host path, and reconcile would call that converged forever. The container is
-   * then bound to a path that no longer exists — a socket the agent cannot open,
-   * which is the "deployed and broken, indistinguishable from not deployed"
-   * failure this whole change exists to end.
-   *
-   * The GID is compared for the same reason, and it is a SEPARATE fact from the
-   * path: a host can keep its socket where it is and still renumber the group
-   * that owns it (a Docker reinstall does exactly that). The launcher reads the
-   * GID off the inode when the container STARTS, so a Runner that keeps running
-   * across the change holds the old number for the rest of its life and hands
-   * `--groups=<stale>` to every agent it spawns — EACCES on the socket, which
-   * reads as a broken daemon. Membership rather than list equality: what has to
-   * hold is that the resolved group is present, and pinning the whole list would
-   * churn on the runtime GID's spelling without protecting anything more.
+   * Runners created before the socket was withdrawn (ADR 0006) keep it mounted
+   * for as long as they run, and this reconcile otherwise recreates only on a
+   * changed image, a stopped container or a changed OOM score. Without this
+   * check, a host whose image did not change would keep handing its control-plane
+   * agent the daemon indefinitely. One BIND destination is inspected rather than
+   * the whole mount list, because Docker reports named volumes back with resolved
+   * sources that match nothing in the spec and would recreate the Runner forever.
    */
-  function socketMatches(current: {
+  function carriesDockerSocket(current: {
     mounts?:
       readonly { destination?: string | undefined; source?: string | undefined }[] | undefined;
-    groupAdd?: readonly string[] | undefined;
   }): boolean {
-    const socket = current.mounts?.find((mount) => mount.destination === '/var/run/docker.sock');
-    if (dockerSocket === undefined) return socket === undefined;
-    return (
-      socket?.source === dockerSocket.hostPath &&
-      current.groupAdd?.includes(dockerSocket.gid) === true
-    );
+    return current.mounts?.some((mount) => mount.destination === '/var/run/docker.sock') === true;
   }
 
   const summaries = await options.docker.listContainers();
@@ -595,7 +468,7 @@ export async function reconcileManagedControlPlaneRunner(
       current.image === deployment.spec.image &&
       current.running &&
       (current.oomScoreAdj ?? 0) === oomScoreAdj &&
-      socketMatches(current) &&
+      !carriesDockerSocket(current) &&
       knowledgeMatches(current)
     ) {
       // Reap here too, not only on the create path below. The supervisor lock is
@@ -618,7 +491,6 @@ export async function reconcileManagedControlPlaneRunner(
     deployment.spec.deploymentId,
     deployment.spec.platform.architecture,
     runtimeGid,
-    dockerSocket,
     oomScoreAdj,
   );
   const createdId = await create(options, desired);
