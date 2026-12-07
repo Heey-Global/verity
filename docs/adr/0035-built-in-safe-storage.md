@@ -204,7 +204,8 @@ boundary already.
 
 The installer restore holds the recovery key, so it opens the escrow. While
 staging, it records whether the snapshot holds secrets stored in Verity and
-whether its escrow is for this recovery key; when they cannot come back, the
+whether its escrow is for this recovery key and passes the checks below; when
+they cannot come back, the
 trial says how many secrets will have to be entered again, before acceptance.
 After acceptance it reads the escrow from the restored database, checks the
 decrypted key against the recorded master key identity and against the
@@ -265,10 +266,13 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   Server cannot change, and in the backup status, which a compromised Server
   could suppress. Creating the recovery key on the device would close this gap
   and needs a change to ADR 0025.
-- Restore checks the escrowed key against the snapshot's data keys. A Server
-  compromised before a backup can still escrow a key of its own when the
-  snapshot holds no data key yet, because nothing then shows which key is
-  real; the restored Safe would use that key for values entered afterwards.
+- Restore checks the escrowed key against the snapshot's data keys, already
+  during the trial. The data keys come from the same database, so a Server
+  compromised before a backup can still escrow a key of its own if it also
+  replaces or removes every data key, or if the snapshot holds none yet. It
+  then gives up every stored value, which no longer opens, and the restored
+  Safe uses its key for values entered afterwards. A forged key and readable
+  existing secrets do not come together.
 - Replacing the recovery key does not replace the master key. Snapshots taken
   before the replacement keep the escrow for the earlier key, like the rest of
   their data, which that key opens under ADR 0025. Only later snapshots leave

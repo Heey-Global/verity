@@ -33,7 +33,8 @@ interface Queryable {
  * - `missing`: secrets exist, but no escrow was taken before this snapshot;
  * - `other-key`: the escrow is for another recovery key;
  * - `restored`: the key is on the restored Safe's volume;
- * - `failed`: the escrow could not be opened or written;
+ * - `failed`: the escrow does not open, does not match its record or the snapshot's data
+ *   keys, or could not be written;
  * - `unavailable`: the installer did not provide the Safe's volume.
  */
 type SafeKeyRestoreStatus =
@@ -63,8 +64,12 @@ interface OwnerKeyRow {
  * what the Server recorded beside the envelope, so a Server compromised before the
  * backup could escrow a key of its own under a matching ID; the data keys are what the
  * real key sealed. The master key never changes, so on an intact snapshot each of them
- * opens: a key that opens none is not the snapshot's, and one that opens only some means
- * rows were added that the real key never wrapped.
+ * opens: a key that opens none is not the snapshot's, and one that opens only some sits
+ * beside rows the real key never wrapped.
+ *
+ * The rows come from the same database, so this cannot stop a Server that replaces or
+ * removes every data key. It can only get its key in by giving up every stored value,
+ * which then no longer opens; a forged key and readable secrets do not come together.
  */
 async function opensSnapshotDataKeys(client: Queryable, key: Uint8Array): Promise<boolean> {
   const table = await client.query<{ present: boolean }>(
@@ -75,6 +80,8 @@ async function opensSnapshotDataKeys(client: Queryable, key: Uint8Array): Promis
     'SELECT key_id, project_id, person_id, wrapped FROM safe_owner_keys',
   );
   return rows.rows.every((row) => {
+    // The table's check constraint makes exactly one of the two set; anything else is
+    // not a data key this release can verify, and refusing keeps the check closed.
     const owner =
       row.project_id !== null
         ? { kind: 'project' as const, projectId: row.project_id }
@@ -129,12 +136,58 @@ function planned(
   return { status: 'restorable', secrets };
 }
 
-/** Before acceptance: says whether the snapshot's stored secrets can come back. */
+/**
+ * Opens the escrow with the recovery key and returns the master key only if it matches
+ * the recorded identity and opens the snapshot's data keys; the caller wipes it. A
+ * database read that fails throws, so the step that asked can be retried.
+ */
+async function openEscrowedKey(
+  client: Queryable,
+  escrow: EscrowRow,
+  recoveryKey: string,
+): Promise<Uint8Array | undefined> {
+  let key: Uint8Array;
+  try {
+    if (escrow.envelope.length > MAX_ENVELOPE_BASE64) return undefined;
+    const decrypter = new Decrypter();
+    decrypter.addIdentity(decodeRecoveryKey(recoveryKey).identity);
+    key = await decrypter.decrypt(Buffer.from(escrow.envelope, 'base64'));
+  } catch {
+    return undefined;
+  }
+  try {
+    if (key.length !== 32 || safeMasterKeyId(key) !== escrow.master_key_id) {
+      key.fill(0);
+      return undefined;
+    }
+    if (!(await opensSnapshotDataKeys(client, key))) {
+      key.fill(0);
+      return undefined;
+    }
+    return key;
+  } catch (error) {
+    key.fill(0);
+    throw error;
+  }
+}
+
+/**
+ * Before acceptance: says whether the snapshot's stored secrets can come back. The trial
+ * holds the recovery key already, so it opens the escrow and runs the same checks as the
+ * restore itself; an escrow that would fail is reported while the operator can still
+ * decline the snapshot.
+ */
 export async function inspectSafeKeyEscrow(
   client: Queryable,
   recoveryKey: string,
 ): Promise<SafeKeyRestoreOutcome> {
-  return planned(await readEscrowFacts(client), await recoveryRecipient(recoveryKey));
+  const facts = await readEscrowFacts(client);
+  const plan = planned(facts, await recoveryRecipient(recoveryKey));
+  if (plan.status !== 'restorable' || facts.escrow === undefined) return plan;
+  const key = await openEscrowedKey(client, facts.escrow, recoveryKey);
+  if (key === undefined) return { ...plan, status: 'failed' };
+  key.fill(0);
+  return plan;
 }
 
 /**
@@ -169,30 +222,8 @@ export async function restoreSafeKeyFromEscrow(options: {
   } catch {
     return { ...plan, status: 'unavailable' };
   }
-  let key: Uint8Array;
-  try {
-    const envelope = facts.escrow.envelope;
-    if (envelope.length > MAX_ENVELOPE_BASE64) throw new Error('Escrow envelope too large');
-    const decrypter = new Decrypter();
-    decrypter.addIdentity(decodeRecoveryKey(options.recoveryKey).identity);
-    key = await decrypter.decrypt(Buffer.from(envelope, 'base64'));
-    if (key.length !== 32 || safeMasterKeyId(key) !== facts.escrow.master_key_id) {
-      key.fill(0);
-      throw new Error('Escrowed key does not match its record');
-    }
-  } catch {
-    return { ...plan, status: 'failed' };
-  }
-  try {
-    if (!(await opensSnapshotDataKeys(options.client, key))) {
-      key.fill(0);
-      return { ...plan, status: 'failed' };
-    }
-  } catch (error) {
-    // The database read failed; acceptance must wait for a retry, as for a write.
-    key.fill(0);
-    throw error;
-  }
+  const key = await openEscrowedKey(options.client, facts.escrow, options.recoveryKey);
+  if (key === undefined) return { ...plan, status: 'failed' };
   try {
     await restoreSafeMasterKey({
       directory,

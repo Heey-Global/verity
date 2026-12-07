@@ -296,5 +296,28 @@ describe('stored secrets on a restored host', () => {
         code: 'ENOENT',
       });
     });
+
+    // The operator must hear it while they can still decline the snapshot.
+    it('reports a forged escrow already in the trial', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      await seedDataKeys({ master, owner: 'p1' });
+      const forged = new Uint8Array(32).fill(9);
+      await escrowFor(host.recipient, forged, safeMasterKeyId(forged));
+      expect(await inspectSafeKeyEscrow(client, recoveryKey)).toEqual({
+        status: 'failed',
+        secrets: 0,
+      });
+      await escrowFor(host.recipient);
+      expect((await inspectSafeKeyEscrow(client, recoveryKey)).status).toBe('restorable');
+    });
+
+    // The residual ADR 0035 states: with no data key there is nothing to tell the
+    // real key from another, and no stored value is lost by accepting either.
+    it('accepts any self-consistent escrow when the snapshot holds no data key', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      const other = new Uint8Array(32).fill(9);
+      await escrowFor(host.recipient, other, safeMasterKeyId(other));
+      expect((await restore(recoveryKey, host.recipient)).status).toBe('restored');
+    });
   });
 });
