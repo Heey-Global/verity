@@ -54,7 +54,7 @@ it('tells everyone else this request is the only one', async () => {
   viewer(false);
   const decide = actions();
   await render(<SecretApprovalCard request={offered} actions={decide} />);
-  await screen.findByText('This request only');
+  await screen.findByText('Destination not remembered');
   expect(screen.queryByText('Remember this destination for the secret')).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
   expect(decide.allow).toHaveBeenCalledTimes(1);

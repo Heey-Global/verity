@@ -64,8 +64,8 @@ export function SecretDestinations({
         title="Destinations"
         description={
           managedIn === undefined
-            ? 'Hosts that can receive this secret over HTTPS.'
-            : `Hosts that can receive this secret over HTTPS. Managed in ${managedIn}.`
+            ? 'Web requests with this secret can only go to these hosts.'
+            : `Web requests with this secret can only go to these hosts. Managed in ${managedIn}.`
         }
       >
         <SettingsListPanel>

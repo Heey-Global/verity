@@ -43,8 +43,8 @@ export function SecretDestinationRemember({
   ) : (
     <Row
       leading={{ icon: 'info' }}
-      title="This request only"
-      subtitle="Only people with Manage access can remember this destination."
+      title="Destination not remembered"
+      subtitle="Only people with Manage access can remember this destination for the secret."
     />
   );
 }

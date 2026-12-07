@@ -5,6 +5,8 @@ import {
 } from '@verity/secret-contracts';
 import {
   SafeSecretManageRequiredError,
+  SecretDestinationLimitError,
+  SecretDestinationTargetGoneError,
   type EventStore,
   type SecretDestinationTarget,
 } from '@verity/store';
@@ -174,6 +176,12 @@ export async function rememberCardDestination(
     return 'saved';
   } catch (error) {
     if (error instanceof SafeSecretManageRequiredError) return 'manage_required';
+    // A full or vanished secret cannot take the host; the card stays open.
+    if (
+      error instanceof SecretDestinationLimitError ||
+      error instanceof SecretDestinationTargetGoneError
+    )
+      return 'unavailable';
     throw error;
   }
 }
