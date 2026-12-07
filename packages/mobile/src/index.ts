@@ -234,6 +234,11 @@ export {
 } from './ui/modelPicker.js';
 export { secretGrantScopes, type StandingSecretGrantScope } from './ui/secretGrantScopes.js';
 export {
+  secretDestinationOffer,
+  type SecretDestinationOffer,
+} from './ui/secretDestinationOffer.js';
+export { suggestDestinations, type DestinationSuggestion } from '@verity/secret-contracts';
+export {
   brokeredAuthSentence,
   brokeredHttpSummary,
   brokeredHttpTitle,

@@ -1,3 +1,5 @@
+// The card reads the approver's rights only when it offers a destination to remember.
+jest.mock('../lib/client', () => ({ createVerityClient: jest.fn(() => null) }));
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { hasToolApprovalCard, ToolApprovalCard } from './ToolApprovalCard';

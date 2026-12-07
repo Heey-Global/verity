@@ -31,6 +31,7 @@ import { projectNamesSpec } from './project-names';
 import { projectQASpec } from './project-qa';
 import { projectStatusSpec } from './project-status';
 import { repositoriesSpec } from './repositories';
+import { secretSafeSpec } from './secret-safe';
 import { sourceActionsSpec } from './source-actions';
 import { teamInvitationsSpec } from './team-invitations';
 import type { MockupScreen, MockupSpec } from './types';
@@ -41,6 +42,7 @@ import { wikiMaintenanceSpec } from './wiki-maintenance';
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
   accountSignInSpec,
   managedAiAccountsSpec,
+  secretSafeSpec,
   dockerToolSpec,
   homeServerWidgetSpec,
   permissionOverviewSpec,

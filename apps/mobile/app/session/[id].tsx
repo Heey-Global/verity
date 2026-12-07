@@ -6224,9 +6224,7 @@ function PermissionPrompt({
       pending.toolUseId,
       packageInstall !== null
         ? packageInstallDecision(packageInstall.supported, 'primary')
-        : scope === undefined
-          ? { behavior: 'allow' }
-          : { behavior: 'allow', scope },
+        : { behavior: 'allow', ...(scope === undefined ? {} : { scope }) },
     );
   };
   if (hasToolApprovalCard(pending)) {
@@ -6238,6 +6236,8 @@ function PermissionPrompt({
           disabled: !active || canAnswer !== true,
           deciding,
           allow,
+          allowAndRemember: () =>
+            onDecide(pending.toolUseId, { behavior: 'allow', rememberDestination: true }),
           deny: () => onDecide(pending.toolUseId, { behavior: 'deny' }),
         }}
         onDismiss={onDismiss}

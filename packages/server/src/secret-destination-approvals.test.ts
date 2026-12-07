@@ -107,7 +107,11 @@ describe('remembering a destination from the approval card (ADR 0036)', () => {
       request('https://API.stripe.com/v1/charges'),
     );
     expect(offered).toEqual({
-      secretDestination: { host: 'api.stripe.com', references: ['STRIPE_SECRET_KEY'] },
+      secretDestination: {
+        projectId: 'p1',
+        host: 'api.stripe.com',
+        references: ['STRIPE_SECRET_KEY'],
+      },
     });
     expect(
       await approvals().presentation('p1', 'verity_http_request', request('https://10.0.0.1/v1')),

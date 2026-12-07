@@ -1,0 +1,190 @@
+// Destinations of a secret stored in Verity (docs/adr/0036-destination-bound-secret-placeholders.md):
+// the HTTPS hosts it may reach. A shared secret's destinations are managed where it lives.
+import { suggestDestinations, type SafeSecret, type VerityClient } from '@verity/mobile';
+import { useEffect, useState } from 'react';
+import { View } from 'react-native';
+import { StyleSheet } from 'react-native-unistyles';
+
+import { safeSecretErrorMessage } from '../../lib/safeSecrets';
+import { Button, HintBox, Row, Sheet, TextField } from '../ui';
+import type { useConfirm } from '../ui';
+import { SettingsGroup, SettingsListPanel, SettingsNavRow } from './SettingsChrome';
+
+/** The most destinations a secret has; the Server refuses more. */
+const DESTINATION_LIMIT = 16;
+
+export function SecretDestinations({
+  client,
+  projectId,
+  secret,
+  managedIn,
+  confirm,
+  onChanged,
+  onError,
+}: {
+  client: VerityClient;
+  projectId: string;
+  secret: SafeSecret;
+  /** Set for a secret shared from another project, whose destinations are managed there. */
+  managedIn?: string;
+  confirm: ReturnType<typeof useConfirm>[0];
+  onChanged: (destinations: string[]) => void;
+  onError: (message: string | undefined) => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  const destinations = secret.destinations ?? [];
+  const editable = managedIn === undefined;
+
+  const remove = (destination: string) =>
+    confirm({
+      title: `Remove ${destination}?`,
+      message: `Agents can no longer send ${secret.name} to this host.`,
+      confirmLabel: 'Remove',
+      destructive: true,
+      afterSheet: true,
+      onConfirm: async () => {
+        onError(undefined);
+        try {
+          onChanged(await client.safeSecrets.removeDestination(projectId, secret.id, destination));
+        } catch (caught) {
+          onError(safeSecretErrorMessage(caught, 'Could not remove the destination'));
+          throw caught;
+        }
+      },
+    });
+
+  return (
+    <>
+      <SettingsGroup
+        title="Destinations"
+        description={
+          managedIn === undefined
+            ? 'Hosts that can receive this secret over HTTPS.'
+            : `Hosts that can receive this secret over HTTPS. Managed in ${managedIn}.`
+        }
+      >
+        <SettingsListPanel>
+          {destinations.map((destination) => (
+            <Row
+              key={destination}
+              leading={{ icon: 'globe' }}
+              title={destination}
+              {...(editable
+                ? {
+                    onPress: () => remove(destination),
+                    accessibilityHint: 'Asks whether to remove this destination.',
+                  }
+                : {})}
+            />
+          ))}
+          {editable && destinations.length < DESTINATION_LIMIT ? (
+            <SettingsNavRow icon="plus" title="Add destination" onPress={() => setAdding(true)} />
+          ) : null}
+          {!editable && destinations.length === 0 ? (
+            <Row leading={{ icon: 'globe' }} title="No destinations yet" />
+          ) : null}
+        </SettingsListPanel>
+      </SettingsGroup>
+      {editable ? (
+        <AddDestinationSheet
+          client={client}
+          projectId={projectId}
+          secret={secret}
+          visible={adding}
+          onClose={() => setAdding(false)}
+          onAdded={(next) => {
+            setAdding(false);
+            onChanged(next);
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function AddDestinationSheet({
+  client,
+  projectId,
+  secret,
+  visible,
+  onClose,
+  onAdded,
+}: {
+  client: VerityClient;
+  projectId: string;
+  secret: SafeSecret;
+  visible: boolean;
+  onClose: () => void;
+  onAdded: (destinations: string[]) => void;
+}) {
+  const [host, setHost] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  useEffect(() => {
+    if (!visible) return;
+    setHost('');
+    setError(undefined);
+  }, [visible]);
+  const suggestions = suggestDestinations(secret.name, secret.destinations ?? []);
+  const provider = suggestions[0]?.provider;
+
+  const add = async () => {
+    setSaving(true);
+    setError(undefined);
+    try {
+      onAdded(await client.safeSecrets.addDestination(projectId, secret.id, host.trim()));
+    } catch (caught) {
+      setError(safeSecretErrorMessage(caught, 'Could not add the destination'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Sheet
+      visible={visible}
+      title="Add destination"
+      onClose={onClose}
+      footer={
+        <Button
+          label="Add destination"
+          fullWidth
+          loading={saving}
+          disabled={saving || host.trim().length === 0}
+          onPress={() => void add()}
+        />
+      }
+    >
+      <View style={styles.fields}>
+        {error !== undefined ? <HintBox title="Not added" message={error} /> : null}
+        <TextField
+          label="Hostname"
+          placeholder="api.example.com"
+          value={host}
+          onChangeText={setHost}
+          literal
+          maxLength={253}
+        />
+        {provider !== undefined ? (
+          <SettingsGroup title={`Suggested for ${provider}`}>
+            <SettingsListPanel>
+              {suggestions.map((suggestion) => (
+                <Row
+                  key={suggestion.destination}
+                  leading={{ icon: 'globe' }}
+                  title={suggestion.destination}
+                  {...(suggestion.detail === undefined ? {} : { subtitle: suggestion.detail })}
+                  onPress={() => setHost(suggestion.destination)}
+                />
+              ))}
+            </SettingsListPanel>
+          </SettingsGroup>
+        ) : null}
+      </View>
+    </Sheet>
+  );
+}
+
+const styles = StyleSheet.create((theme) => ({
+  fields: { gap: theme.spacing.md },
+}));

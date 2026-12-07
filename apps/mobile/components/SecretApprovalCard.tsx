@@ -2,6 +2,7 @@ import type { AgentEvent } from '@verity/events';
 import {
   brokeredAuthSentence,
   brokeredHttpSummary,
+  secretDestinationOffer,
   secretGrantScopes,
   spellOutBidiControls,
   trustedCliCommandLine,
@@ -17,6 +18,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { Icon } from './Icon';
 import { PermissionRequestDetails } from './session/PermissionRequestDetails';
+import { SecretDestinationRemember, useMayRememberDestination } from './SecretDestinationRemember';
 import type { ReopenableStatus } from '../hooks/useReopenableSecretApprovals';
 import { Button, Card, IconButton, PinnedScroll, StatusTag, Text } from './ui';
 import { tint } from './ui/tint';
@@ -79,13 +81,19 @@ export function SecretApprovalCard({
   actions,
   reopen,
   onDismiss,
+  pendingDetails,
 }: {
+  pendingDetails?: ReactNode;
   request: Request;
   decision?: Decision;
   actions?: {
     disabled: boolean;
     deciding: boolean;
+    onceOnly?: boolean;
+    allowLabel?: string;
     allow: (scope?: StandingSecretGrantScope) => void;
+    /** Allow and store the card's host as its secrets' destination (ADR 0036). */
+    allowAndRemember?: () => void;
     deny: () => void;
   };
   /** Offered only for a request the server reports as reopenable: a denied one,
@@ -108,7 +116,15 @@ export function SecretApprovalCard({
   const isHttp = request.tool === 'verity_http_request';
   const http = isHttp ? brokeredHttpSummary(request.input) : null;
   const cli = isHttp ? null : trustedCliSummary(request.input);
-  const scopes = secretGrantScopes(request.tool);
+  // A host the Server offers to remember, only where the caller can send that decision.
+  const offer =
+    pending && actions?.allowAndRemember !== undefined
+      ? secretDestinationOffer(request.input)
+      : null;
+  const mayRemember = useMayRememberDestination(offer);
+  const [remember, setRemember] = useState(false);
+  const remembering = remember && mayRemember === true;
+  const scopes = offer === null ? secretGrantScopes(request.tool) : [];
   const aliases = http
     ? [http.secretAlias]
     : (cli?.secrets.map((secret) => secret.secretAlias) ?? []);
@@ -287,7 +303,7 @@ export function SecretApprovalCard({
             ) : null}
           </View>
         ) : null}
-        {pending && cli ? (
+        {pending && cli && pendingDetails === undefined ? (
           <View style={styles.hint}>
             <Icon name="info" size={16} color={theme.colors.textMuted} />
             <Text variant="subtitle" tone="default" style={styles.noteText}>
@@ -296,6 +312,16 @@ export function SecretApprovalCard({
           </View>
         ) : null}
       </Body>
+      {pending && pendingDetails !== undefined ? pendingDetails : null}
+      {offer !== null && mayRemember !== undefined ? (
+        <SecretDestinationRemember
+          offer={offer}
+          mayRemember={mayRemember}
+          remember={remember}
+          onRememberChange={setRemember}
+          disabled={actions?.disabled ?? true}
+        />
+      ) : null}
       {actions ? (
         <>
           <View style={styles.actions}>
@@ -308,15 +334,19 @@ export function SecretApprovalCard({
               onPress={actions.deny}
             />
             <Button
-              label="Allow once"
+              label={remembering ? 'Allow and remember' : (actions.allowLabel ?? 'Allow once')}
               size="small"
               icon="check"
               disabled={actions.disabled}
               loading={actions.deciding}
-              onPress={() => actions.allow()}
+              onPress={() =>
+                remembering && actions.allowAndRemember
+                  ? actions.allowAndRemember()
+                  : actions.allow()
+              }
             />
           </View>
-          {scopes.length > 0 ? (
+          {!actions.onceOnly && scopes.length > 0 ? (
             <View style={styles.actions}>
               {scopes.includes('session') ? (
                 <Button

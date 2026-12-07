@@ -24,6 +24,8 @@ import { createSecretDestinationPolicy } from './secret-destination-policy.js';
  */
 export const secretDestinationPresentationSchema = z
   .object({
+    /** The project the card's session runs in; the app reads the approver's rights there. */
+    projectId: z.string().min(1).max(200),
     host: secretDestinationSchema,
     references: z.array(z.string().min(1).max(200)).min(1).max(16),
   })
@@ -58,7 +60,7 @@ export function createSecretDestinationApprovals(deps: {
       );
       return open.length === 0
         ? {}
-        : { secretDestination: { host: host.data, references: [...new Set(open)] } };
+        : { secretDestination: { projectId, host: host.data, references: [...new Set(open)] } };
     },
 
     /**
@@ -71,7 +73,11 @@ export function createSecretDestinationApprovals(deps: {
       presentation: unknown;
       userId: string;
     }): Promise<void> {
-      const { host, references } = secretDestinationPresentationSchema.parse(input.presentation);
+      const { projectId, host, references } = secretDestinationPresentationSchema.parse(
+        input.presentation,
+      );
+      // The card's own project, never another one named in its event.
+      if (projectId !== input.projectId) throw new Error('destination is for another project');
       const sources = await deps.getProjectBindings(input.projectId);
       for (const reference of references) {
         const resolved = resolveSecretReference(sources, reference);

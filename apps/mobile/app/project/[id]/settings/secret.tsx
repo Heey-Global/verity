@@ -10,6 +10,7 @@ import {
   UsageChoice,
   useSafeSecretList,
 } from '../../../../components/settings/SafeSecretParts';
+import { SecretDestinations } from '../../../../components/settings/SecretDestinations';
 import {
   SettingsGroup,
   SettingsListPanel,
@@ -194,6 +195,15 @@ export function ProjectSecretView({
           )}
         </SettingsListPanel>
       </SettingsGroup>
+      <SecretDestinations
+        client={client}
+        projectId={projectId}
+        secret={secret}
+        {...(fromElsewhere ? { managedIn: projectName(secret.sharedFrom!) } : {})}
+        confirm={confirm}
+        onChanged={(destinations) => update({ ...secret, destinations })}
+        onError={setError}
+      />
       {fromElsewhere || ownersOnly ? (
         <SettingsGroup title="Who can use it">
           <SettingsListPanel>
