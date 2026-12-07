@@ -240,17 +240,17 @@ describe('stored secrets on a restored host', () => {
         state: 'active',
       });
       for (const entry of keys) {
-        const owner =
+        const keyOwner =
           entry.owner === 'p1'
             ? { kind: 'project' as const, projectId: 'p1' }
             : { kind: 'person' as const, personId: 'lena' };
-        const wrapped = createSafeKeyring(entry.master).createOwnerKey(owner);
+        const wrapped = createSafeKeyring(entry.master).createOwnerKey(keyOwner);
         await ctx.db
           .insertInto('safe_owner_keys')
           .values({
             key_id: wrapped.keyId,
-            project_id: owner.kind === 'project' ? owner.projectId : null,
-            person_id: owner.kind === 'person' ? owner.personId : null,
+            project_id: keyOwner.kind === 'project' ? keyOwner.projectId : null,
+            person_id: keyOwner.kind === 'person' ? keyOwner.personId : null,
             wrapped: wrapped.wrapped,
           })
           .execute();
@@ -266,7 +266,7 @@ describe('stored secrets on a restored host', () => {
         owner,
       });
 
-    it('restores a key that opens every project and personal data key', async () => {
+    it('restores the key that opens the snapshot project and personal data keys', async () => {
       const { recoveryKey, host } = await generateBackupKeys();
       await seedDataKeys({ master, owner: 'p1' }, { master, owner: 'lena' });
       await escrowFor(host.recipient);
@@ -316,6 +316,30 @@ describe('stored secrets on a restored host', () => {
       const other = new Uint8Array(32).fill(9);
       await escrowFor(host.recipient, other, safeMasterKeyId(other));
       expect((await restore(recoveryKey, host.recipient)).status).toBe('restored');
+    });
+
+    // A read that fails must stop acceptance for a retry, not pass as a refused key.
+    it('throws when the data keys cannot be read', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      await seedDataKeys({ master, owner: 'p1' });
+      await escrowFor(host.recipient);
+      const failing = {
+        query: async <R extends object>(text: string) => {
+          if (text.includes('FROM safe_owner_keys')) throw new Error('connection lost');
+          return client.query<R>(text);
+        },
+      };
+      await expect(inspectSafeKeyEscrow(failing, recoveryKey)).rejects.toThrow('connection lost');
+      await expect(
+        restoreSafeKeyFromEscrow({
+          client: failing,
+          recoveryKey,
+          recipient: host.recipient,
+          keyGeneration: 1,
+          directory,
+          owner,
+        }),
+      ).rejects.toThrow('connection lost');
     });
   });
 });

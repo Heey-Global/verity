@@ -142,7 +142,7 @@ verity_restore_install() {
       final:restored) printf '%s\n' 'Secrets stored in Verity were restored.' ;;
       *:missing) printf 'Warning: %s secret(s) stored in Verity have no backed-up key in this snapshot. They cannot be recovered and must be entered again.\n' "$secrets" >&2 ;;
       *:other-key) printf 'Warning: the key for %s secret(s) stored in Verity was backed up for a different recovery key. They cannot be recovered with this one and must be entered again.\n' "$secrets" >&2 ;;
-      trial:failed) if [[ $secrets != 0 ]]; then printf 'Warning: the backed-up key for %s secret(s) stored in Verity does not fit this snapshot. They cannot be restored and must be entered again.\n' "$secrets" >&2; fi ;;
+      trial:failed) if [[ $secrets != 0 ]]; then printf 'Warning: the backed-up key for %s secret(s) stored in Verity could not be verified for this snapshot. They cannot be restored and must be entered again.\n' "$secrets" >&2; fi ;;
       final:failed|final:unavailable) if [[ $secrets != 0 ]]; then printf 'Warning: the key for %s secret(s) stored in Verity could not be restored (%s). They must be entered again.\n' "$secrets" "$status" >&2; fi ;;
     esac
   }

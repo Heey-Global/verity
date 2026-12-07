@@ -8,6 +8,7 @@ import {
   safeMasterKeyId,
   safeMasterKeyOpensOwnerKey,
 } from '@verity/vault';
+import type { SafeKeyOwner } from '@verity/secret-contracts';
 import { decodeRecoveryKey } from './crypto.js';
 
 /**
@@ -81,21 +82,19 @@ async function opensSnapshotDataKeys(client: Queryable, key: Uint8Array): Promis
   const rows = await client.query<OwnerKeyRow>(
     'SELECT key_id, project_id, person_id, wrapped FROM safe_owner_keys',
   );
-  if (rows.rows.length === 0) return true;
-  return rows.rows.some((row) => {
-    // The table's check constraint sets exactly one of the two; a row with neither is
-    // no data key this release can verify and does not count.
-    const owner =
-      row.project_id !== null
-        ? { kind: 'project' as const, projectId: row.project_id }
-        : row.person_id !== null
-          ? { kind: 'person' as const, personId: row.person_id }
-          : undefined;
-    return (
-      owner !== undefined &&
-      safeMasterKeyOpensOwnerKey(key, { keyId: row.key_id, wrapped: row.wrapped }, owner)
-    );
-  });
+  // The table's check constraint sets exactly one of the two; a row with neither is no
+  // data key this release can verify, so it is left out like an absent one.
+  const verifiable = rows.rows.flatMap((row): { row: OwnerKeyRow; owner: SafeKeyOwner }[] =>
+    row.project_id !== null
+      ? [{ row, owner: { kind: 'project' as const, projectId: row.project_id } }]
+      : row.person_id !== null
+        ? [{ row, owner: { kind: 'person' as const, personId: row.person_id } }]
+        : [],
+  );
+  if (verifiable.length === 0) return true;
+  return verifiable.some(({ row, owner }) =>
+    safeMasterKeyOpensOwnerKey(key, { keyId: row.key_id, wrapped: row.wrapped }, owner),
+  );
 }
 
 /** Snapshots from releases before built-in storage have neither table. */
