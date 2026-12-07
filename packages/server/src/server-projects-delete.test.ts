@@ -71,12 +71,29 @@ describe('DELETE /projects/:id', () => {
       },
       { ...volume, name: 'other-volume' },
     ];
+    const abandonedHelper = {
+      id: 'abandoned-project-cleanup',
+      imageId: 'test',
+      state: 'created',
+      names: ['verity-query-8f72ff36-f077-4e88-83d2-c091b03f0def'],
+      labels: {
+        'verity.project-id': id,
+        'verity.component': 'storage-maintenance',
+        'verity.cleanup-kind': 'project-runner',
+      },
+    };
+    const removeContainer = vi.fn(async (_id: string) => {});
     let busy = true;
     const removeVolume = vi.fn(async (volumeName: string) => {
       if (busy) throw new Error('volume is in use');
       volumes = volumes.filter((entry) => entry.name !== volumeName);
     });
     const { client: docker, calls } = fakeDocker({
+      listContainers: async () =>
+        removeContainer.mock.calls.some(([id]) => id === abandonedHelper.id)
+          ? []
+          : [abandonedHelper],
+      removeContainer,
       listVolumes: async () => volumes,
       removeVolume,
       inspectContainer: async (container) => ({
@@ -108,7 +125,10 @@ describe('DELETE /projects/:id', () => {
       undefined,
       undefined,
       undefined,
-      cleanup.stage,
+      async (project, tags) => {
+        expect(calls.some((call) => call.method === 'stopContainer')).toBe(false);
+        await cleanup.stage(project, tags);
+      },
     );
     const a = buildServer({ eventStore: ctx.store, bus, conductor, deprovisioner });
     const pending = join(root, 'pending-project-cleanup', `${id}.json`);
@@ -135,6 +155,7 @@ describe('DELETE /projects/:id', () => {
       expect(removeVolume).not.toHaveBeenCalled();
 
       await cleanup.scan();
+      expect(removeContainer).toHaveBeenCalledWith(abandonedHelper.id);
       expect(warn).toHaveBeenCalledWith(
         expect.objectContaining({
           failures: 1,

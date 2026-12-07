@@ -139,6 +139,19 @@ export class DeprovisionerImpl implements Deprovisioner {
     project: ProjectRecord,
     opts: { purge: boolean; deleting?: boolean },
   ): Promise<ProjectRecord> {
+    // Every person's own sandbox of the project goes with it (ADR 0023 §4): its
+    // container, relay and network now, its runtime and volume on purge below.
+    // Their capabilities and certificates are revoked project-wide further down.
+    const personalSandboxes = (await this.store.projectSandboxes.list(project.id))
+      .filter((sandbox) => !sandbox.projectDefault)
+      .map((sandbox) => sandboxIdentity(project, sandbox));
+    const deferredCleanup = opts.purge && opts.deleting && this.stageDeletionCleanup !== undefined;
+    if (deferredCleanup) {
+      await this.stageDeletionCleanup?.(
+        project,
+        personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
+      );
+    }
     // A failed or interrupted deletion must never look like an accidentally lost container.
     await withProjectWrite(this.store, this.db, projectId, async (tx) => {
       await updateProjectStateInTx(tx, projectId, 'failed', PROJECT_TEARDOWN_REASON);
@@ -228,19 +241,6 @@ export class DeprovisionerImpl implements Deprovisioner {
     // showing up later as an unexplained hang.
     await bestEffort('relay-stop', () => this.projectRelay?.stop(originalSandbox(project.id)));
     await bestEffort('network-remove', () => removeLegacyProjectNetwork(this.docker, project.id));
-    // Every person's own sandbox of the project goes with it (ADR 0023 §4): its
-    // container, relay and network now, its runtime and volume on purge below.
-    // Their capabilities and certificates are revoked project-wide further down.
-    const personalSandboxes = (await this.store.projectSandboxes.list(project.id))
-      .filter((sandbox) => !sandbox.projectDefault)
-      .map((sandbox) => sandboxIdentity(project, sandbox));
-    const deferredCleanup = opts.purge && opts.deleting && this.stageDeletionCleanup !== undefined;
-    if (deferredCleanup) {
-      await this.stageDeletionCleanup?.(
-        project,
-        personalSandboxes.map((sandbox) => sandboxPersonTag(sandbox.userId)),
-      );
-    }
     for (const sandbox of personalSandboxes) {
       const tag = sandboxPersonTag(sandbox.userId);
       await bestEffort(

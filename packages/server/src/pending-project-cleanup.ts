@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process';
+import process from 'node:process';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir } from 'node:fs/promises';
 import { hostname } from 'node:os';
@@ -23,6 +26,16 @@ const pendingSchema = z.object({
 });
 type Pending = z.infer<typeof pendingSchema>;
 const maxAttempts = 8;
+const execFileAsync = promisify(execFile);
+
+// A recursive walk can stall inside the filesystem. Keep it out of the Server
+// process and wait for the worker to exit before releasing the restore fence.
+const removeRunnerScript = `
+  const { rm } = require('node:fs/promises');
+  rm(process.argv[1], { recursive: true, force: true }).catch((error) => {
+    process.exitCode = error.code === 'EACCES' || error.code === 'EPERM' ? 13 : 1;
+  });
+`;
 
 async function writeRecord(path: string, record: Pending): Promise<void> {
   const temp = `${path}.${randomUUID()}`;
@@ -79,11 +92,17 @@ export function createPendingProjectCleanup(options: {
     )
       return;
     try {
-      await rm(path, { recursive: true, force: true });
+      await execFileAsync(
+        process.execPath,
+        ['--input-type=commonjs', '-e', removeRunnerScript, path],
+        {
+          timeout: 10_000,
+          killSignal: 'SIGKILL',
+        },
+      );
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if ((code !== 'EACCES' && code !== 'EPERM') || !dataVolume || !docker.waitContainer)
-        throw error;
+      const code = (error as { code?: unknown }).code;
+      if (code !== 13 || !dataVolume || !docker.waitContainer) throw error;
       // Use the installed Server image, never a project-selected image. The
       // maintenance container sees only this Runner's directory and has no network.
       const self = await docker.inspectContainer(hostname());
@@ -106,7 +125,11 @@ export function createPendingProjectCleanup(options: {
         entrypoint: ['/bin/sh', '-ec'],
         command: ['timeout 10 find /runner -xdev -mindepth 1 -delete'],
         volumeMounts: [{ volume: dataVolume, subpath, target: '/runner' }],
-        labels: { 'verity.project-id': projectId, 'verity.component': 'storage-maintenance' },
+        labels: {
+          'verity.project-id': projectId,
+          'verity.component': 'storage-maintenance',
+          'verity.cleanup-kind': 'project-runner',
+        },
       });
       try {
         await docker.startContainer(id);
@@ -124,15 +147,20 @@ export function createPendingProjectCleanup(options: {
     const { projectId } = record;
     if (!docker.listContainers || !docker.listVolumes || !docker.removeVolume)
       throw new Error('Docker cleanup inventory unavailable');
-    const containers = await docker.listContainers();
-    if (
-      containers.some(
-        (container) =>
-          container.labels?.['verity.project-id'] === projectId &&
-          !['exited', 'dead'].includes(container.state ?? ''),
-      )
-    )
-      throw new Error('Project still has a live or startable container');
+    const containers = (await docker.listContainers()).filter(
+      (container) => container.labels?.['verity.project-id'] === projectId,
+    );
+    for (const container of containers) {
+      const ownedHelper =
+        container.labels?.['verity.component'] === 'storage-maintenance' &&
+        container.labels['verity.cleanup-kind'] === 'project-runner' &&
+        container.names?.some((name) => /^verity-query-[a-f0-9-]{36}$/.test(name));
+      if (ownedHelper && ['created', 'exited', 'dead'].includes(container.state ?? '')) {
+        await docker.removeContainer(container.id);
+      } else if (!['exited', 'dead'].includes(container.state ?? '')) {
+        throw new Error('Project still has a live or startable container');
+      }
+    }
     const baseVolume = projectNodeModulesVolumeName(projectId);
     const failures: string[] = [];
     for (const tag of [undefined, ...record.personTags]) {
