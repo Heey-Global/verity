@@ -190,7 +190,9 @@ export function registerSessionControlRoutes(
     // between (a removed right, a full secret) is reported, the allow stands.
     const destinationRemembered =
       body.behavior === 'allow' && body.rememberDestination === true
-        ? (await deps.rememberDestination?.(request, id, toolUseId, 'save')) === 'ok'
+        ? (await deps
+            .rememberDestination?.(request, id, toolUseId, 'save')
+            .catch(() => 'unavailable' as const)) === 'ok'
         : undefined;
     return {
       sessionId: id,

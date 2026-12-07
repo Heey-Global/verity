@@ -157,6 +157,11 @@ describe('Session control routes', () => {
       'check',
       'save',
     ]);
+    // A save that fails after the allow is reported; the allow stands.
+    rememberDestination
+      .mockImplementationOnce(async () => 'ok')
+      .mockRejectedValueOnce(new Error('audit unavailable'));
+    expect((await allow()).json()).toMatchObject({ decided: true, destinationRemembered: false });
     // A card someone else decided first is not this allow: nothing is stored.
     vi.mocked(deps.conductor.decidePermission).mockResolvedValueOnce(false);
     expect((await allow()).statusCode).toBe(404);
