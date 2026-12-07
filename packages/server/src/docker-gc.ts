@@ -241,7 +241,7 @@ export interface DockerGcDeps {
   heldRelays?: () => Iterable<{ projectId: string; containerGeneration: string }>;
 }
 
-export interface KeptImageReason {
+interface KeptImageReason {
   imageId: string;
   containers: string[];
   /** Absent in reports from servers that recorded stopped-container pins only. */
@@ -331,7 +331,7 @@ export function planImageSweep(input: ImageSweepInput): ImageSweepPlan[] {
 }
 
 /** Why the sweep kept a managed image that no container references. */
-export type RetainedImageReason = 'generation' | 'project-reference' | 'recent-untagged';
+type RetainedImageReason = 'generation' | 'project-reference' | 'recent-untagged';
 
 export interface RetainedImage {
   imageId: string;
