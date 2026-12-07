@@ -303,14 +303,6 @@ export interface AdvanceManagedDeploymentImageOptions {
 const CONTROL_RUNNER_ENVIRONMENT = [
   'VERITY_CONTROL_PLANE_RUNNER',
   'VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR',
-  // ADR 0006 Amendment 1's kill switch has to be sealed here too, not only into
-  // the Compose overlay. A managed Server resolves its environment from the
-  // sealed spec, so a spec written before the switch existed simply omits the
-  // name — and the switch defaults ON. An operator on an already-sealed host
-  // would set it to 0, see no error, and keep the socket. A switch that cannot
-  // be turned off on the topology it ships to is the same defect as one that
-  // reports a denial it is not delivering.
-  'VERITY_CONTROL_PLANE_RUNNER_DOCKER',
 ] as const;
 
 const CONTROL_RUNNER_MOUNTS: ServerDeploymentSpecBody['mounts'] = [

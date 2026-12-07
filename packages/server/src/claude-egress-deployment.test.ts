@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 const execFileAsync = promisify(execFile);
 
@@ -71,6 +72,52 @@ describe('Claude egress reference deployment', () => {
     expect(compose).not.toMatch(/^\s*- ['"]?9080:9080/m);
     expect(dockerfile).toContain('/run/verity-agent-gateway');
     expect(dockerfile).toContain('/var/lib/verity-agent-gateway');
+  });
+
+  // The Safe keeps the master key of built-in secrets in memory (ADR 0035). A read-only
+  // root is only safe if the files it writes lie on writable volumes: otherwise the write
+  // fails at runtime, or with a writable root lands in the container layer and is lost.
+  // Every absolute path the deployment or the entry point names is held to that.
+  it('runs the Safe without capabilities on a read-only root that its state survives', async () => {
+    const compose = parse(await readFile('deploy/docker-compose.yml', 'utf8')) as {
+      services: Record<string, Record<string, unknown>>;
+    };
+    const gateway = compose.services['verity-agent-gateway']!;
+    expect(gateway).toMatchObject({
+      read_only: true,
+      security_opt: ['no-new-privileges=true'],
+      cap_drop: ['ALL'],
+      ulimits: { core: 0 },
+    });
+    expect(gateway.cap_add).toBeUndefined();
+    expect(gateway.privileged).toBeUndefined();
+
+    // Short-form volumes and a mapping environment; another spelling must fail here
+    // rather than leave paths unchecked.
+    expect(gateway.volumes).toEqual(expect.arrayContaining([expect.any(String)]));
+    expect(gateway.environment).toEqual(expect.any(Object));
+    expect(Array.isArray(gateway.environment)).toBe(false);
+    const targets = (gateway.volumes as string[])
+      .map((volume) => volume.split(':'))
+      .filter((parts) => parts[2] !== 'ro')
+      .map((parts) => parts[1]!);
+    const environment = gateway.environment as Record<string, string>;
+    const main = await readFile('packages/vault/src/main.ts', 'utf8');
+    const written = [
+      ...Object.values(environment)
+        .map(String)
+        .filter((value) => value.startsWith('/')),
+      ...[...main.matchAll(/['"`](\/[^'"`$]+)['"`]/gu)].map((match) => match[1]!),
+    ];
+    const safeKey = written.find((path) => path.endsWith('/safe-master.key'));
+    expect(safeKey).toBeDefined();
+    // The deployed gateway creates the key only when its directory is itself a mount.
+    expect(targets).toContain(dirname(safeKey!));
+    for (const path of written)
+      expect(
+        targets.some((target) => path.startsWith(`${target}/`)),
+        path,
+      ).toBe(true);
   });
 
   it('ships an authenticated Canary and non-Canary isolation smoke check', async () => {

@@ -28,7 +28,6 @@ import {
   validateAgentSignalTraceLease,
   PRIVILEGE_DROP_FLAGS,
   resolveAgentWorktreeRoots,
-  resolveDockerGid,
   runAgentSpawnBroker,
   SHARED_SESSION_ROOT,
   trustedCliLaunchSpec,
@@ -49,7 +48,7 @@ import { requestRunnerSupervisor } from './runner-supervisor-client.js';
  * boundary either way.
  */
 function privilegeDropLaunches(
-  extra: { dockerGid?: string } = {},
+  extra: Record<string, unknown> = {},
 ): { path: string; args: string[]; executable: string }[] {
   const identity = { agentUid: 1000, agentGid: 1000, runnerUid: 1101, runnerGid: 1101, ...extra };
   const agent = (
@@ -917,119 +916,20 @@ describe('agent spawn broker', () => {
   });
 
   /**
-   * ADR 0006 Amendment 1: the control-plane agent gets the docker group, and NOTHING else
-   * changes.
-   *
-   * This is the only sanctioned variation on the privilege prefix, and it is a
-   * substitution rather than an addition — util-linux accepts exactly one of
-   * `--clear-groups`, `--groups`, `--keep-groups`, `--init-groups`, and
-   * `--groups` SETS the supplementary list rather than adding to it. That is
-   * what keeps ADR 0006 intact through the change: the child ends up holding one
-   * group, the docker one, and still not the runtime GID that owns
-   * `events.jsonl`, `control.sock` and `supervisor.sock`.
-   *
-   * Assert the runtime GID's absence explicitly rather than trusting the
-   * substitution: `--groups=1101,986` would satisfy every other expectation here
-   * while handing back exactly the forgery capability ADR 0006 forbids. The four
-   * capability flags must survive untouched too — swapping the group flag is not
-   * licence to relax the rest.
+   * The control-plane Runner once launched its agent with `--groups=<docker>` in place of
+   * `--clear-groups` (ADR 0006 Amendment 1). That grant is withdrawn: Docker is reached
+   * through the approval-gated `verity_docker` tool. A caller from that era can still pass
+   * the old option; it must not bring a supplementary group back.
    */
-  it('grants the docker group to a control-plane agent without restoring the runtime group', () => {
+  it('ignores a leftover docker grant from an older launcher', () => {
     for (const { path, args, executable } of privilegeDropLaunches({ dockerGid: '986' })) {
       expect(args.slice(0, args.indexOf(executable)), path).toEqual([
         '--reuid=1000',
         '--regid=1000',
-        '--groups=986',
-        '--no-new-privs',
-        '--inh-caps=-all',
-        '--ambient-caps=-all',
-        '--bounding-set=-all',
+        ...PRIVILEGE_DROP_FLAGS,
       ]);
-      expect(args, path).not.toContain('--clear-groups');
-      expect(
-        args.filter((argument) => argument.includes('1101')),
-        path,
-      ).toEqual([]);
     }
-  });
-
-  /**
-   * The escalation this grant would otherwise open, and why the variable is not
-   * trusted.
-   *
-   * A project Sandbox's image is built from that repository's own
-   * `.devcontainer`, and the Server pins only the env names it lists, so a name
-   * it does not list falls through from the image. A repo could ship
-   * `ENV VERITY_AGENT_DOCKER_GID=1101` and — if the broker took the variable at
-   * face value — hand its own agent the group that owns every turn journal. That
-   * is the ADR 0006 forgery boundary broken by a file in the repository under
-   * test, which is a far worse exposure than the control-plane grant itself.
-   *
-   * Two independent guards, because either alone leaves a gap: the value is
-   * checked against the mounted inode (no socket, no grant — every project
-   * Sandbox), and the runtime gid is refused outright whatever the inode says.
-   */
-  it('ignores a docker gid the mounted socket does not back', () => {
-    // The hostile-image case: a project Sandbox has no daemon socket at all, so
-    // a declared variable resolves to nothing.
-    expect(
-      resolveDockerGid({ VERITY_AGENT_DOCKER_GID: '1101' }, () => {
-        throw new Error('ENOENT');
-      }),
-    ).toBeUndefined();
-    // And a socket that exists but belongs to another group cannot be claimed by
-    // naming a different one.
-    expect(resolveDockerGid({ VERITY_AGENT_DOCKER_GID: '1101' }, () => 986)).toBeUndefined();
-    // The genuine control-plane case still resolves.
-    expect(resolveDockerGid({ VERITY_AGENT_DOCKER_GID: '986' }, () => 986)).toBe('986');
-    expect(resolveDockerGid({}, () => 986)).toBeUndefined();
-  });
-
-  it('refuses the Runner runtime gid as a docker grant on every launch path', () => {
-    // The second guard, independent of the inode: even a real socket owned by the
-    // runtime gid cannot buy the agent that group.
-    const identity = { agentUid: 1000, agentGid: 1000, runnerGid: 1101, dockerGid: '1101' };
-    for (const { path, build } of [
-      {
-        path: 'agentLaunchSpec',
-        build: () =>
-          agentLaunchSpec(
-            { command: 'claude-agent-acp' as const, args: [], cwd: '/work' },
-            identity,
-          ),
-      },
-      {
-        path: 'trustedCliLaunchSpec',
-        build: () =>
-          trustedCliLaunchSpec(
-            {
-              kind: 'trusted-cli' as const,
-              command: '/usr/bin/gh',
-              args: [],
-              cwd: '/work',
-              secrets: [],
-            },
-            identity,
-          ),
-      },
-    ]) {
-      expect(build, path).toThrow(/refuses the Runner runtime gid/);
-    }
-  });
-
-  // A value that cannot be a GID must not silently degrade to `--clear-groups`:
-  // that produces a socket the agent cannot open, which is indistinguishable
-  // from the feature not being deployed and is the exact failure ADR 0006 Amendment 1 exists
-  // to end. Fail closed and loudly instead.
-  it('refuses a docker group id that is not a positive integer', () => {
-    for (const bad of ['0', '-1', 'docker', '1.5']) {
-      expect(() =>
-        agentLaunchSpec(
-          { command: 'claude-agent-acp', args: [], cwd: '/work' },
-          { agentUid: 1000, agentGid: 1000, dockerGid: bad },
-        ),
-      ).toThrow(/positive docker group id/);
-    }
+    expect(PRIVILEGE_DROP_FLAGS).toContain('--clear-groups');
   });
 
   // `--clear-groups` is only the flag somebody has already proposed dropping.
@@ -1063,18 +963,6 @@ describe('agent spawn broker', () => {
   // fails whether a flag leaves the broker, leaves the script, or is added to
   // only one of them. The identity flags are interpolated there, so the match
   // requires them by position instead.
-  //
-  // What this parity does NOT cover, since ADR 0006 Amendment 1. It compares the
-  // CONSTANT, and the constant is what a project Sandbox launches with — the
-  // control-plane Runner launches with `privilegeDropFlags(dockerGid)`, whose
-  // first element is `--groups=<docker-gid>` instead. So the CI script proves the
-  // denials for project Sandboxes only; that is the scope the amendment assigns
-  // it ("its scope narrowed; its assertions did not"), and it is the scope that
-  // matters, because that is where repository code runs. The gap a reader should
-  // worry about — a broker that quietly started passing `dockerGid` on every
-  // launch, leaving this parity green while nothing launched with
-  // `--clear-groups` — is closed by the default-path test above, which pins the
-  // no-`dockerGid` argv to this same constant on every launch path.
   it('keeps the privilege flags identical to the CI forgery-boundary script', async () => {
     const boundary = await readFile(
       new URL('../../../scripts/test-runner-forgery-boundary.mjs', import.meta.url),

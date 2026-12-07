@@ -3,7 +3,8 @@
 - Status: accepted
 - Date: 2026-12-05
 - Amended: 2026-12-06 (escrow recipient comes from the Server and is pinned;
-  security review)
+  security review), 2026-12-07 (restore checks the snapshot's data keys;
+  gateway container hardened)
 - Implements: step 3 of [ADR 0034](0034-secret-safe-service.md)
 - Amends: [ADR 0023](0023-multi-user-projects-and-turn-identity.md) (who may
   approve secret use), [ADR 0034](0034-secret-safe-service.md) (ownership
@@ -204,17 +205,26 @@ boundary already.
 
 The installer restore holds the recovery key, so it opens the escrow. While
 staging, it records whether the snapshot holds secrets stored in Verity and
-whether its escrow is for this recovery key; when they cannot come back, the
+whether its escrow is for this recovery key and passes the checks below; when
+they cannot come back, the
 trial says how many secrets will have to be entered again, before acceptance.
 After acceptance it reads the escrow from the restored database, checks the
-decrypted key against the recorded master key identity and writes the key, with
+decrypted key against the recorded master key identity and against the
+snapshot's data keys, and writes the key, with
 a pin for the restored installation's recovery key and key generation, into the
 restored installation's gateway state volume before the Safe first starts. It
 never replaces a different key already there. A failure to write the volume
 stops acceptance so the installer retries it, because a Safe that started
 without the key would create one of its own. When the cause lies on the host,
 such as a full disk or a volume driver that refuses ownership changes, the same
-installer action completes the restore once it is fixed. An escrow that does
+installer action completes the restore once it is fixed. The recorded identity
+is only what the Server wrote beside the envelope, so the key must also open a
+data key in the snapshot; a key that opens none of them is refused. One is
+enough: a Safe that lost its volume and created a new key leaves data keys of
+the lost key beside its own, and the current key still restores its own
+values. If such a Safe had stored nothing under its new key before the backup,
+restore refuses that key as well; no value is lost by this, but the restored
+Safe creates another key, and the app warns about the changed import key. An escrow that does
 not open or match, a different key on the volume, or an installer that did not
 mount the volume leaves the rest of the restore in place and is reported with
 the number of secrets to enter again; the snapshot keeps its escrow for another
@@ -243,9 +253,9 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   device-held key belongs to the per-use device approval of ADR 0034 step 5.
 - The Server holds no key that opens built-in values. Root on the shared host
   can still read the Safe's volume and memory, as ADR 0034 notes, and so can
-  every process with the Docker socket: the Server, and agent turns on the
-  control-plane runner until [ADR 0006 Amendment 2](0006-runner-in-sandbox-extraction.md#amendment-2-2026-12-06--an-approval-gated-docker-tool-replaces-the-socket)
-  replaces their socket with an approval-gated tool.
+  every process with the Docker socket, which is the Server. Agent turns on
+  the control-plane runner no longer hold it since [ADR 0006 Amendment 2](0006-runner-in-sandbox-extraction.md#amendment-2-2026-12-06--an-approval-gated-docker-tool-replaces-the-socket)
+  replaced their socket with an approval-gated tool.
 - The import key's first fingerprint comes through the Server (trust on first
   use). An instance whose Server is already compromised at first contact is
   not protected by pinning.
@@ -260,10 +270,13 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   Server cannot change, and in the backup status, which a compromised Server
   could suppress. Creating the recovery key on the device would close this gap
   and needs a change to ADR 0025.
-- Restore checks that the escrowed key matches the identity recorded beside
-  it, not that it is the key that sealed the snapshot's values. A Server
-  compromised before a backup can record an escrow of a key it knows; the
-  restored Safe then uses that key for values entered afterwards.
+- Restore checks the escrowed key against the snapshot's data keys, already
+  during the trial. The data keys come from the same database, so a Server
+  compromised before a backup can still escrow a key of its own if it also
+  stores a data key wrapped with it, or if the snapshot holds none yet. Its key
+  opens none of the values stored before, which are lost on restore, and the
+  restored Safe uses it for values entered afterwards. A forged key and
+  readable existing secrets do not come together.
 - Replacing the recovery key does not replace the master key. Snapshots taken
   before the replacement keep the escrow for the earlier key, like the rest of
   their data, which that key opens under ADR 0025. Only later snapshots leave
@@ -291,10 +304,18 @@ records what was checked and what follows.
   gateway, the installer restore and uninstall mount the volume. Data keys,
   values, imports, escrow copies and a restored key are wiped after use; the
   review added wiping for the copy in the key identity and for the import key's
-  DER encoding. Errors leave the Safe without key material. Open: the gateway
-  container lacks the hardening of its peers (dropped capabilities,
-  `no-new-privileges`, a read-only root, no core dumps), and a gateway started
-  without its volume would create a key in its container layer.
+  DER encoding. Errors leave the Safe without key material. The gateway
+  container runs with all capabilities dropped, `no-new-privileges`, a
+  read-only root and no core dumps; it writes only its control and state
+  volumes. The deployed gateway creates a master key only when its state
+  directory is a mount of its own, so a gateway started without its volume
+  turns built-in storage off instead of keeping a key in its container layer;
+  a gateway run directly on a host opts out with
+  `VERITY_SAFE_ALLOW_UNMOUNTED_STATE=1`.
+  A key already present is used wherever it lies. Self-update replaces the
+  gateway's image and keeps its container settings, so an existing
+  installation receives the hardening when Compose next recreates the
+  container.
 - **Control-channel authentication.** Nothing but file permissions
   authenticates the Server: a `0700` directory and `0600` sockets on a volume
   only the Server and the gateway mount. Both run as the same user, so a peer
@@ -319,10 +340,11 @@ records what was checked and what follows.
   only the Safe's log counts.
 
 Follow-up work, each in its own change: the Docker tool of ADR 0006
-Amendment 2 and the removal of the runner's socket; a log of built-in
-releases on the Safe's volume until device-signed approvals exist; hardening
-of the gateway container and a refusal to start without its volume; and a
-restore check that the escrowed key opens the snapshot's data keys.
+Amendment 2 and the removal of the runner's socket, and a restore check that
+the escrowed key opens the snapshot's data keys, and hardening of the gateway
+container with a refusal to create a key without its volume, all done; and a
+log of built-in releases on the Safe's volume until device-signed approvals
+exist.
 
 ## References
 

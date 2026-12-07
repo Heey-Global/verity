@@ -416,6 +416,15 @@ services:
     memswap_limit: ${VERITY_AGENT_GATEWAY_MEMORY_SWAP:-512m}
     cpus: ${VERITY_AGENT_GATEWAY_CPUS:-1}
     pids_limit: ${VERITY_AGENT_GATEWAY_PIDS_LIMIT:-128}
+    # The Safe holds the master key of built-in secrets in memory (ADR 0035). It needs no
+    # capability, writes only its two volumes, and must not leave the key in a core dump.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    security_opt: [no-new-privileges=true]
+    cap_drop: [ALL]
+    ulimits:
+      core: 0
     entrypoint:
       - /usr/bin/tini
       - --
@@ -709,6 +718,10 @@ services:
       VERITY_PREVIEW_GATEWAY_NAME: ${VERITY_PREVIEW_GATEWAY_NAME:-}
       VERITY_PREVIEW_GATEWAY_NAMESPACE: ${VERITY_PREVIEW_GATEWAY_NAMESPACE:-}
       VERITY_PREVIEW_GATEWAY_SECTION: ${VERITY_PREVIEW_GATEWAY_SECTION:-}
+      # ADR 0006 — the control-plane Runner's Docker socket switch. The overlay that
+      # sealed it, deploy/docker-compose.runner-supervisor.yml, keeps supplying the
+      # value existing Servers were created with.
+      VERITY_CONTROL_PLANE_RUNNER_DOCKER: ${VERITY_CONTROL_PLANE_RUNNER_DOCKER:-}
       # #1553 — bundled local transcription sidecar. An empty value is also what a
       # Server image from before that removal would want: it read
       # VERITY_LOCAL_TRANSCRIBE_AVAILABLE as a flag, and the sidecar is gone.

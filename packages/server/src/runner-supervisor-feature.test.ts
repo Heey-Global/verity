@@ -371,19 +371,12 @@ describe('verity-runner supervisor runtime', () => {
     expect(overlay).toContain('memswap_limit: ${VERITY_CONTROL_PLANE_RUNNER_MEMORY_SWAP:-4g}');
     expect(overlay).toContain('cpus: ${VERITY_CONTROL_PLANE_RUNNER_CPUS:-4}');
     expect(overlay).toContain('pids_limit: ${VERITY_CONTROL_PLANE_RUNNER_PIDS_LIMIT:-512}');
-    // The daemon socket IS mounted here now — ADR 0006 Amendment 1, a deliberate operator
-    // decision restoring the fleet-diagnostics capability this container lost
-    // when control-plane turns left the Server process (#1478). It is the one
-    // property in this list that was traded away rather than kept, so assert it
-    // POSITIVELY rather than deleting the line: a silently vanished assertion
-    // would leave nothing recording that the mount is meant to be here, and this
-    // test is where a future reader looks to find out what this container is and
-    // is not allowed to reach.
-    expect(overlay).toContain(
-      '${VERITY_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock',
-    );
-    // Everything else it is kept away from still holds — Server credentials in
-    // particular do not ride along with the socket.
+    // No daemon socket (ADR 0006): Docker is reached through the approval-gated
+    // `verity_docker` tool, which the Server executes. The Server's own mount lives in
+    // the base Compose file, so nothing in this overlay may name the socket.
+    expect(overlay).not.toContain('docker.sock');
+    expect(overlay).not.toContain('VERITY_DOCKER_SOCKET_GID');
+    // Server credentials stay out as well.
     expect(overlay).not.toContain('/srv/verity/secrets');
     expect(overlay).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
     expect(launcher).toContain('VERITY_MCP_GATEWAY_URL');

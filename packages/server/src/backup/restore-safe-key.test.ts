@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { SafeKeyEscrowStore } from '@verity/store';
 import { recipientFingerprint, safeMasterKeyId } from '@verity/vault';
+import { createSafeKeyring } from '@verity/vault/testing';
 import { Encrypter } from 'age-encryption';
 import { sql } from 'kysely';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -37,12 +38,16 @@ const client = {
 const owner = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
 const master = new Uint8Array(32).fill(5);
 
-async function escrowFor(recipient: string, key: Uint8Array = master): Promise<void> {
+async function escrowFor(
+  recipient: string,
+  key: Uint8Array = master,
+  recordedKeyId: string = safeMasterKeyId(master),
+): Promise<void> {
   const encrypter = new Encrypter();
   encrypter.addRecipient(recipient);
   await new SafeKeyEscrowStore(ctx.db).record({
     reason: 'initial',
-    masterKeyId: safeMasterKeyId(master),
+    masterKeyId: recordedKeyId,
     keyGeneration: 3,
     recipientFingerprint: recipientFingerprint(recipient),
     envelope: Buffer.from(await encrypter.encrypt(key)).toString('base64'),
@@ -213,6 +218,128 @@ describe('stored secrets on a restored host', () => {
     expect(JSON.parse(await readFile(join(directory, 'safe-escrow.json'), 'utf8'))).toMatchObject({
       recipient: restoredRecipient,
       keyGeneration: 2,
+    });
+  });
+
+  /**
+   * ADR 0035 security review: the escrow row's key ID is the Server's own record, so a
+   * Server compromised before the backup can escrow a key it knows under a matching ID.
+   * Only the snapshot's data keys show which key really sealed its values.
+   */
+  describe('checks the escrowed key against the snapshot data keys', () => {
+    async function seedDataKeys(...keys: { master: Uint8Array; owner: 'p1' | 'lena' }[]) {
+      await ctx.db
+        .insertInto('users')
+        .values({ id: 'lena', role: 'member', status: 'active' })
+        .execute();
+      await ctx.store.upsertProject({
+        id: 'p1',
+        owner: 'acme',
+        repo: 'p1',
+        containerName: 'dev-acme-p1',
+        state: 'active',
+      });
+      for (const entry of keys) {
+        const keyOwner =
+          entry.owner === 'p1'
+            ? { kind: 'project' as const, projectId: 'p1' }
+            : { kind: 'person' as const, personId: 'lena' };
+        const wrapped = createSafeKeyring(entry.master).createOwnerKey(keyOwner);
+        await ctx.db
+          .insertInto('safe_owner_keys')
+          .values({
+            key_id: wrapped.keyId,
+            project_id: keyOwner.kind === 'project' ? keyOwner.projectId : null,
+            person_id: keyOwner.kind === 'person' ? keyOwner.personId : null,
+            wrapped: wrapped.wrapped,
+          })
+          .execute();
+      }
+    }
+    const restore = async (recoveryKey: string, recipient: string) =>
+      restoreSafeKeyFromEscrow({
+        client,
+        recoveryKey,
+        recipient,
+        keyGeneration: 1,
+        directory,
+        owner,
+      });
+
+    it('restores the key that opens the snapshot project and personal data keys', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      await seedDataKeys({ master, owner: 'p1' }, { master, owner: 'lena' });
+      await escrowFor(host.recipient);
+      expect((await restore(recoveryKey, host.recipient)).status).toBe('restored');
+    });
+
+    it('refuses a forged escrow whose record matches its own key', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      await seedDataKeys({ master, owner: 'p1' });
+      const forged = new Uint8Array(32).fill(9);
+      // Envelope and recorded ID agree, so the record check alone would pass this.
+      await escrowFor(host.recipient, forged, safeMasterKeyId(forged));
+      expect((await restore(recoveryKey, host.recipient)).status).toBe('failed');
+      await expect(readFile(join(directory, 'safe-master.key'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+    });
+
+    // A Safe that lost its volume and created a new key leaves data keys of the lost
+    // one in the database; the current key must still come back with its own values.
+    it('restores the current key beside data keys of a key that was lost', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      const lost = new Uint8Array(32).fill(9);
+      await seedDataKeys({ master: lost, owner: 'p1' }, { master, owner: 'lena' });
+      await escrowFor(host.recipient);
+      expect((await restore(recoveryKey, host.recipient)).status).toBe('restored');
+    });
+
+    // The operator must hear it while they can still decline the snapshot.
+    it('reports a forged escrow already in the trial', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      await seedDataKeys({ master, owner: 'p1' });
+      const forged = new Uint8Array(32).fill(9);
+      await escrowFor(host.recipient, forged, safeMasterKeyId(forged));
+      expect(await inspectSafeKeyEscrow(client, recoveryKey)).toEqual({
+        status: 'failed',
+        secrets: 0,
+      });
+      await escrowFor(host.recipient);
+      expect((await inspectSafeKeyEscrow(client, recoveryKey)).status).toBe('restorable');
+    });
+
+    // The residual ADR 0035 states: with no data key there is nothing to tell the
+    // real key from another, and no stored value is lost by accepting either.
+    it('accepts any self-consistent escrow when the snapshot holds no data key', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      const other = new Uint8Array(32).fill(9);
+      await escrowFor(host.recipient, other, safeMasterKeyId(other));
+      expect((await restore(recoveryKey, host.recipient)).status).toBe('restored');
+    });
+
+    // A read that fails must stop acceptance for a retry, not pass as a refused key.
+    it('throws when the data keys cannot be read', async () => {
+      const { recoveryKey, host } = await generateBackupKeys();
+      await seedDataKeys({ master, owner: 'p1' });
+      await escrowFor(host.recipient);
+      const failing = {
+        query: async <R extends object>(text: string) => {
+          if (text.includes('FROM safe_owner_keys')) throw new Error('connection lost');
+          return client.query<R>(text);
+        },
+      };
+      await expect(inspectSafeKeyEscrow(failing, recoveryKey)).rejects.toThrow('connection lost');
+      await expect(
+        restoreSafeKeyFromEscrow({
+          client: failing,
+          recoveryKey,
+          recipient: host.recipient,
+          keyGeneration: 1,
+          directory,
+          owner,
+        }),
+      ).rejects.toThrow('connection lost');
     });
   });
 });

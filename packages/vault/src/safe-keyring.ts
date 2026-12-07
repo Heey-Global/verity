@@ -24,6 +24,7 @@ import {
   type SafeImportKey,
   type SafeKeyOwner,
 } from '@verity/secret-contracts';
+import { SafeStateNotMountedError, isMountPoint } from './safe-state-mount.js';
 
 /**
  * The Safe's keys for built-in storage (ADR 0035). The master key never leaves this
@@ -98,8 +99,12 @@ export class SafeKeyringError extends Error {
  */
 export async function loadSafeKeyring(
   path: string,
+  options: {
+    /** Create a key only in a directory that is its own mount, as the gateway's volume is. */
+    requireMountedState?: boolean;
+  } = {},
 ): Promise<{ keyring: SafeKeyring; created: boolean }> {
-  const { key, created } = await loadOrCreateMasterKey(path);
+  const { key, created } = await loadOrCreateMasterKey(path, options.requireMountedState === true);
   try {
     return { keyring: createSafeKeyring(key), created };
   } finally {
@@ -107,9 +112,15 @@ export async function loadSafeKeyring(
   }
 }
 
-async function loadOrCreateMasterKey(path: string): Promise<{ key: Buffer; created: boolean }> {
+async function loadOrCreateMasterKey(
+  path: string,
+  requireMountedState: boolean,
+): Promise<{ key: Buffer; created: boolean }> {
   const existing = await readMasterKey(path);
   if (existing !== undefined) return { key: existing, created: false };
+  // An existing key is used wherever it lies: refusing it would not bring its values back.
+  if (requireMountedState && !(await isMountPoint(dirname(path))))
+    throw new SafeStateNotMountedError();
   const temporary = join(dirname(path), `.safe-master-${randomBytes(8).toString('hex')}`);
   const key = randomBytes(KEY_BYTES);
   let kept = false;
@@ -211,24 +222,8 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
     publicKey: importPublic.toString('base64'),
   };
 
-  const ownerKeyAad = (keyId: string, owner: SafeKeyOwner): Buffer =>
-    Buffer.from(
-      `verity-safe-owner-key/v1\n${canonicalJson({ keyId, masterKeyId, owner: ownerFields(owner) })}`,
-      'utf8',
-    );
-
-  const unwrap = (ownerKey: WrappedOwnerKey, owner: SafeKeyOwner): Buffer => {
-    const key = openSealed(
-      masterKey,
-      Buffer.from(ownerKey.wrapped, 'base64'),
-      ownerKeyAad(ownerKey.keyId, owner),
-    );
-    if (key.length !== KEY_BYTES) {
-      key.fill(0);
-      throw new SafeKeyringError();
-    }
-    return key;
-  };
+  const unwrap = (ownerKey: WrappedOwnerKey, owner: SafeKeyOwner): Buffer =>
+    unwrapOwnerKey(masterKey, masterKeyId, ownerKey, owner);
 
   return {
     masterKeyId,
@@ -239,7 +234,7 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
       try {
         return {
           keyId,
-          wrapped: seal(masterKey, key, ownerKeyAad(keyId, owner)).toString('base64'),
+          wrapped: seal(masterKey, key, ownerKeyAad(masterKeyId, keyId, owner)).toString('base64'),
         };
       } finally {
         key.fill(0);
@@ -339,6 +334,52 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
       }
     },
   };
+}
+
+/**
+ * Whether `master` is the key that wrapped `ownerKey` for `owner`. Restore asks this of
+ * the snapshot's own data keys before it hands an escrowed key to the Safe: the escrow
+ * row's key ID is recorded by the Server beside the envelope, so only the data keys
+ * show which key actually sealed the snapshot's values. The unwrapped key is wiped.
+ */
+export function safeMasterKeyOpensOwnerKey(
+  master: Uint8Array,
+  ownerKey: WrappedOwnerKey,
+  owner: SafeKeyOwner,
+): boolean {
+  if (master.length !== KEY_BYTES) return false;
+  try {
+    unwrapOwnerKey(master, safeMasterKeyId(master), ownerKey, owner).fill(0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ownerKeyAad(masterKeyId: string, keyId: string, owner: SafeKeyOwner): Buffer {
+  return Buffer.from(
+    `verity-safe-owner-key/v1\n${canonicalJson({ keyId, masterKeyId, owner: ownerFields(owner) })}`,
+    'utf8',
+  );
+}
+
+/** The caller owns and wipes the returned data key. */
+function unwrapOwnerKey(
+  master: Uint8Array,
+  masterKeyId: string,
+  ownerKey: WrappedOwnerKey,
+  owner: SafeKeyOwner,
+): Buffer {
+  const key = openSealed(
+    master,
+    Buffer.from(ownerKey.wrapped, 'base64'),
+    ownerKeyAad(masterKeyId, ownerKey.keyId, owner),
+  );
+  if (key.length !== KEY_BYTES) {
+    key.fill(0);
+    throw new SafeKeyringError();
+  }
+  return key;
 }
 
 function valueAad(identity: SafeValueIdentity, keyId: string): Buffer {

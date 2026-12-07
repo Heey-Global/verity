@@ -187,7 +187,6 @@ async function capacityLeaseRequest(request, options = {}) {
 }
 
 // features/verity-sandbox-toolkit/src/spawn-broker/main.mjs
-import { statSync } from "node:fs";
 import { resolve as resolve4 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
@@ -531,7 +530,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
   const managedSecrets = createManagedSecretServers({
     uid: identity2.uid,
     gid: identity2.gid,
-    privilegeDropFlags: privilegeDropFlags(options.dockerGid, options.runnerGid),
+    privilegeDropFlags: [...PRIVILEGE_DROP_FLAGS],
     setprivPath: options.setprivPath,
     env: options.env,
     spawnChild,
@@ -1990,7 +1989,7 @@ function agentLaunchSpec(request, options) {
     throw new Error("Native tool isolation requires broker-owned configuration");
   const { uid, gid } = validateIdentity(options);
   const setprivPath = options.setprivPath ?? "/usr/bin/setpriv";
-  const normalConfinement = !!request.managedHome && !request.planning && !request.knowledgeIsolation && options.dockerGid === void 0;
+  const normalConfinement = !!request.managedHome && !request.planning && !request.knowledgeIsolation;
   const agentPaths = Object.assign(/* @__PURE__ */ Object.create(null), {
     "codex-acp": options.codexAcpPath ?? "/usr/local/bin/codex-acp",
     "claude-agent-acp": options.claudeAcpPath ?? "/usr/local/bin/claude-agent-acp",
@@ -2015,14 +2014,8 @@ function agentLaunchSpec(request, options) {
       // Never `options.runnerGid`, and never a shorter list than this one: these
       // flags ARE the ADR 0006 anti-forgery boundary for a PROJECT Sandbox — the
       // case the boundary exists for, since that is where repository code runs.
-      // See PRIVILEGE_DROP_FLAGS, including what ADR 0006 Amendment 1 takes away
-      // from the control-plane Runner and why this argv does not restore it.
-      // `options.dockerGid` is that one sanctioned variation, and it swaps
-      // `--clear-groups` for `--groups=<docker>` — never the runtime GID.
-      ...privilegeDropFlags(
-        request.knowledgeIsolation || request.planning ? void 0 : options.dockerGid,
-        options.runnerGid
-      ),
+      // See PRIVILEGE_DROP_FLAGS.
+      ...PRIVILEGE_DROP_FLAGS,
       ...request.knowledgeIsolation || request.planning || normalConfinement ? [
         options.scriptSandboxPath ?? DEFAULT_SCRIPT_SANDBOX_PATH,
         "--root",
@@ -2762,11 +2755,9 @@ function trustedCliLaunchSpec(request, options) {
       `--reuid=${String(uid)}`,
       `--regid=${String(gid)}`,
       // The same boundary as `agentLaunchSpec`, from the same list, for the same
-      // reason: a trusted CLI is reached THROUGH an agent turn — so it gets the
-      // ADR 0006 Amendment 1 Docker grant too. Withholding it here would buy nothing (the
-      // agent can already run `docker` directly) while making the two argv
-      // prefixes differ, which is precisely the drift the shared list prevents.
-      ...privilegeDropFlags(options.dockerGid, options.runnerGid),
+      // reason: a trusted CLI is reached THROUGH an agent turn, so the two argv
+      // prefixes must not differ.
+      ...PRIVILEGE_DROP_FLAGS,
       ...command
     ],
     spawnOptions: {
@@ -3518,34 +3509,6 @@ var PRIVILEGE_DROP_FLAGS = Object.freeze([
   "--ambient-caps=-all",
   "--bounding-set=-all"
 ]);
-function privilegeDropFlags(dockerGid, runnerGid) {
-  if (dockerGid === void 0 || dockerGid === "") return [...PRIVILEGE_DROP_FLAGS];
-  const gid = Number(dockerGid);
-  if (!Number.isSafeInteger(gid) || gid < 1) {
-    throw new Error("agent spawn broker requires a positive docker group id");
-  }
-  if (runnerGid !== void 0 && gid === Number(runnerGid)) {
-    throw new Error("agent spawn broker refuses the Runner runtime gid as a docker grant");
-  }
-  return [`--groups=${String(gid)}`, ...PRIVILEGE_DROP_FLAGS.slice(1)];
-}
-function resolveDockerGid(env, statSocketGid) {
-  const declared = env.VERITY_AGENT_DOCKER_GID;
-  if (declared === void 0 || declared === "") return void 0;
-  let socketGid;
-  try {
-    socketGid = statSocketGid("/var/run/docker.sock");
-  } catch {
-    socketGid = void 0;
-  }
-  if (socketGid === void 0 || String(socketGid) !== String(declared)) {
-    process.stderr.write(
-      "verity-agent-spawn-broker: ignoring VERITY_AGENT_DOCKER_GID \u2014 no /var/run/docker.sock owned by that group\n"
-    );
-    return void 0;
-  }
-  return String(declared);
-}
 var activeSessionHomes = /* @__PURE__ */ new Set();
 var sessionHomeLocks = /* @__PURE__ */ new Map();
 var SESSION_HOME_WAIT_MS = 2e3;
@@ -3633,15 +3596,6 @@ if (invokedPath === fileURLToPath2(import.meta.url)) {
     agentGid: Number(process.env.VERITY_AGENT_GID ?? 1e3),
     runnerUid: Number(process.env.VERITY_RUNNER_RUNTIME_UID ?? 1101),
     runnerGid: Number(process.env.VERITY_RUNNER_RUNTIME_GID ?? 1101),
-    // ADR 0006 Amendment 1. Set by `verity-control-plane-runner-start` and
-    // by nothing else — but a project image CAN declare the same name, so
-    // the value is re-checked against the mounted inode here rather than
-    // trusted. See {@link resolveDockerGid}: no socket owned by the claimed
-    // group, no grant, which is every project Sandbox.
-    ...(() => {
-      const dockerGid = resolveDockerGid(process.env, (path) => statSync(path).gid);
-      return dockerGid === void 0 ? {} : { dockerGid };
-    })(),
     // Thread the broker's own (container-provided) environment into the
     // Claude child through the `childEnvironment` allowlist. The container
     // sets CLAUDE_CONFIG_DIR=/run/verity-runner/claude on the
@@ -3704,14 +3658,12 @@ export {
   materializeManagedAgentHome,
   materializeTrustedCliEntryScript,
   prepareSessionHome,
-  privilegeDropFlags,
   probeAgentSpawnBroker,
   probeScriptSandbox,
   reclaimPackageCaches,
   reclaimPackageCachesOffline,
   resetProcessTreeWarnings,
   resolveAgentWorktreeRoots,
-  resolveDockerGid,
   restrictedCodexModelCatalog,
   restrictedOpenCodePermissions,
   restrictedOpenCodePolicies,
