@@ -240,8 +240,8 @@ export function safeSecretsClient(request: Request) {
     },
     removeDestination: async (projectId: string, secretId: string, destination: string) => {
       const res = await request(
-        `${secret(projectId, secretId)}/destinations`,
-        json('DELETE', { destination }),
+        `${secret(projectId, secretId)}/destinations/${encodeURIComponent(destination)}`,
+        { method: 'DELETE' },
       );
       return destinationsSchema.parse(await res.json()).destinations;
     },

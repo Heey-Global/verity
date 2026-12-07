@@ -83,9 +83,17 @@ export function installSecretDestinations(
 ) {
   const change =
     (kind: 'add' | 'remove') => async (request: FastifyRequest, reply: FastifyReply) => {
-      const params = secretParams.safeParse(request.params);
+      const params = secretParams.safeParse({
+        id: (request.params as { id?: unknown }).id,
+        secretId: (request.params as { secretId?: unknown }).secretId,
+      });
       if (!params.success) return reply.code(400).send({ error: 'invalid secret' });
-      const input = destinationBody.safeParse(request.body);
+      // Removal names the host in the path: relays may drop a DELETE body.
+      const input = destinationBody.safeParse(
+        kind === 'add'
+          ? request.body
+          : { destination: (request.params as { destination?: unknown }).destination },
+      );
       if (!input.success)
         return refuse(
           reply,
@@ -140,5 +148,5 @@ export function installSecretDestinations(
     };
 
   app.post('/projects/:id/safe-secrets/:secretId/destinations', change('add'));
-  app.delete('/projects/:id/safe-secrets/:secretId/destinations', change('remove'));
+  app.delete('/projects/:id/safe-secrets/:secretId/destinations/:destination', change('remove'));
 }

@@ -100,6 +100,14 @@ export function registerSessionControlRoutes(
       };
     }
     if (body.behavior === 'allow' && body.rememberDestination === true) {
+      // The remembered host is the card's; an edited request could go elsewhere.
+      if (body.updatedInput !== undefined) {
+        reply.code(400);
+        return {
+          code: 'destination_unavailable',
+          error: 'A changed request cannot remember its destination.',
+        };
+      }
       const remembered = await (deps.rememberDestination?.(request, id, toolUseId) ??
         'unavailable');
       if (remembered !== 'saved') {

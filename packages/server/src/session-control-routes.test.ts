@@ -146,6 +146,12 @@ describe('Session control routes', () => {
     expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
     expect((await allow()).statusCode).toBe(200);
     expect(deps.conductor.decidePermission).toHaveBeenCalledOnce();
+    const edited = await routes.inject({
+      method: 'POST',
+      url: '/sessions/s1/permissions/tool-1',
+      payload: { behavior: 'allow', rememberDestination: true, updatedInput: { url: 'x' } },
+    });
+    expect(edited.statusCode).toBe(400);
     // Without the flag nothing is remembered.
     await routes.inject({
       method: 'POST',

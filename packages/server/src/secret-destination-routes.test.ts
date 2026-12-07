@@ -129,7 +129,7 @@ describe('secret destinations (ADR 0036)', () => {
     expect(
       listed.json<{ secrets: { destinations: string[] }[] }>().secrets[0]?.destinations,
     ).toEqual(['api.stripe.com']);
-    const removed = await call(app, 'manager', 'DELETE', url, { destination: 'api.stripe.com' });
+    const removed = await call(app, 'manager', 'DELETE', `${url}/api.stripe.com`);
     expect(removed.json()).toEqual({ destinations: [] });
 
     const events = await createPostgresSecretAuditLog(ctx.db).query({ projectId: 'p1' });

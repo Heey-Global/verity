@@ -54,8 +54,16 @@ export function createSecretDestinationApprovals(deps: {
       // An IP address or a single-label host can never become a destination.
       if (!host.success) return { secretDestination: undefined };
       const references = brokeredHttpRequestAliases(parsed.data);
-      const sources = await deps.getProjectBindings(projectId);
-      const destinations = await policy.destinationsOf(sources, references);
+      let destinations;
+      try {
+        destinations = await policy.destinationsOf(
+          await deps.getProjectBindings(projectId),
+          references,
+        );
+      } catch {
+        // The card still appears, only without the offer; use is checked again at the gateway.
+        return { secretDestination: undefined };
+      }
       const open = references.filter(
         (reference) => (destinations.get(reference) ?? []).length === 0,
       );
