@@ -130,7 +130,8 @@ export type SecretPlaceholderIssued = z.infer<typeof secretPlaceholderIssuedSche
  * Extends a live placeholder; an expired or revoked one is not revived. It carries the
  * secret's current destinations, and the Safe keeps only those of them the placeholder
  * was issued for: a renewal narrows the binding after a destination was removed and
- * never widens it.
+ * never widens it. When none of them remain, the Safe revokes the placeholder and
+ * refuses the renewal.
  */
 export const secretPlaceholderRenewSchema = z
   .object({

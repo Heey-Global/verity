@@ -43,7 +43,8 @@ the secret reference and the host, never a value. A destination does not change
 the secret's version or invalidate approvals. Removing a destination revokes
 the secret's live placeholders at once; each renewal also carries the secret's
 current destinations, and the Safe narrows a placeholder to those it was issued
-for and never widens it.
+for and never widens it. When none remain, the Safe revokes the placeholder and
+refuses the renewal.
 
 Once a secret has destinations, brokered HTTP refuses any other host for it,
 before an approval card is shown. A secret without destinations keeps today's
