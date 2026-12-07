@@ -24,6 +24,7 @@ export * from './secret-http-service.js';
 export {
   SafeKeyringError,
   safeMasterKeyId,
+  safeMasterKeyOpensOwnerKey,
   type SafeValueIdentity,
   type SealedValue,
   type WrappedOwnerKey,

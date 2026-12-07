@@ -8,6 +8,7 @@ import {
   SafeKeyringError,
   createSafeKeyring,
   loadSafeKeyring,
+  safeMasterKeyOpensOwnerKey,
   type SafeValueIdentity,
 } from './safe-keyring.js';
 import { sealForSafe } from './safe-import-test-seal.js';
@@ -194,5 +195,30 @@ describe('imports', () => {
   it('refuses an empty value', () => {
     const envelope = sealForSafe(keyring.importKey.publicKey, binding, new Uint8Array(0));
     expect(() => keyring.openImport(binding, envelope)).toThrow(SafeKeyringError);
+  });
+});
+
+describe('safeMasterKeyOpensOwnerKey', () => {
+  const master = new Uint8Array(32).fill(1);
+  const project = { kind: 'project' as const, projectId: 'p1' };
+
+  it('opens a data key only for the key and owner that wrapped it', () => {
+    const wrapped = createSafeKeyring(master).createOwnerKey(project);
+    expect(safeMasterKeyOpensOwnerKey(master, wrapped, project)).toBe(true);
+    expect(safeMasterKeyOpensOwnerKey(new Uint8Array(32).fill(2), wrapped, project)).toBe(false);
+    expect(safeMasterKeyOpensOwnerKey(master, wrapped, { kind: 'person', personId: 'p1' })).toBe(
+      false,
+    );
+    expect(safeMasterKeyOpensOwnerKey(master, { ...wrapped, keyId: 'dek_other' }, project)).toBe(
+      false,
+    );
+  });
+
+  it('answers false for malformed input instead of throwing', () => {
+    const wrapped = createSafeKeyring(master).createOwnerKey(project);
+    expect(safeMasterKeyOpensOwnerKey(master, { ...wrapped, wrapped: 'AA==' }, project)).toBe(
+      false,
+    );
+    expect(safeMasterKeyOpensOwnerKey(new Uint8Array(16), wrapped, project)).toBe(false);
   });
 });
