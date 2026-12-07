@@ -1,4 +1,5 @@
 import type { DomainEventBus } from './live/domain-events.js';
+import type { DockerSessionGrants } from './docker-session-grants.js';
 import type { Conductor } from '@verity/session';
 import type { FastifyInstance } from 'fastify';
 
@@ -84,6 +85,9 @@ export interface ServerContext {
    */
   readonly projectsBeingDeleted: ReadonlySet<string>;
   readonly sessionsBeingReaped: ReadonlySet<string>;
+  /** Session allowances for read-only `verity_docker` calls: granted where a card is
+   *  answered, consulted by the MCP gateway before it raises the next card. */
+  readonly dockerSessionGrants: DockerSessionGrants;
   /**
    * Delete a session with its artifacts. Deletes within one project are
    * serialized by this one instance, so modules use it rather than building

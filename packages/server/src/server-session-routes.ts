@@ -421,6 +421,7 @@ export function installSessionRoutes(
     mayAllowPermission: (request, id, toolUseId) =>
       mayAllowPermission({ store: deps.eventStore, conductor }, request, id, toolUseId),
     ...(decidePendingLinkedMessage === undefined ? {} : { decidePendingLinkedMessage }),
+    dockerSessionGrants: ctx.dockerSessionGrants,
   });
   registerSessionLinkRoutes(app, deps.eventStore);
   // The current + switchable + previewable branches of a session's worktree.

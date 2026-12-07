@@ -104,7 +104,10 @@ export function build(
     planningOnApproval?: boolean;
     revisePlanOnApproval?: boolean;
     planningTurn?: boolean;
-    onApprovalInput?: (input: unknown) => void;
+    /** A returned promise holds the card open until it settles, as a person answering would. */
+    onApprovalInput?: (input: { sessionId: string; toolUseId: string }) => void | Promise<unknown>;
+    /** Answers the decision route; without it no live prompt is found. */
+    decidePermission?: () => Promise<boolean>;
   } = {},
 ): Harness {
   const cipher = createSealableSecretCipher();
@@ -205,7 +208,7 @@ export function build(
       allowStandingGrant?: boolean;
       signal?: AbortSignal;
     }) => {
-      options.onApprovalInput?.(input);
+      const held = options.onApprovalInput?.(input);
       approvals.push({
         sessionId: input.sessionId,
         callId: input.toolUseId,
@@ -245,6 +248,8 @@ export function build(
           decidedBy: 'card',
         }));
       }
+      if (held instanceof Promise)
+        return held.then(() => ({ decision: { behavior: 'allow' }, decidedBy: 'card' }));
       // `'card'`, not a free-form word: `decidedBy` is a `PermissionDecisionSource` and
       // reaches the audit record as its `decision`, where the schema admits `card` or `grant`
       // and nothing else. The stub is cast to `Conductor` below, so only the parse in
@@ -265,7 +270,7 @@ export function build(
       ? {
           pendingPermissions: () => [],
           isBusy: () => false,
-          decidePermission: async () => false,
+          decidePermission: options.decidePermission ?? (async () => false),
           // Typed as the real method, so the four-argument call the route makes is checked
           // against `Conductor` at compile time rather than only at run time — the cast
           // below would otherwise let an arity change through silently.

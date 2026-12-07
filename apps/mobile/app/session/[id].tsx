@@ -8,7 +8,7 @@ import { TranscriptPositionCover } from '../../components/TranscriptPositionCove
 import { SessionPeopleProvider, useMessageSender } from '../../components/SessionPeople';
 import { NetworkApprovalPrompt } from '../../components/NetworkApprovalPrompt';
 import * as Requests from '../../components/session/SessionRequests';
-import { SecretApprovalCard } from '../../components/SecretApprovalCard';
+import { hasToolApprovalCard, ToolApprovalCard } from '../../components/ToolApprovalCard';
 import { mockupBarView, mockupRoundView, qaAssignmentView } from '@verity/mobile';
 import { connectionFailureKind, projectTitle } from '@verity/mobile';
 import { Card, CardHead } from '../../components/ui/Card';
@@ -6103,8 +6103,6 @@ function PermissionPrompt({
     allowTiming.current = beginSessionSwitch(sessionId, 'permission');
     markSessionSwitch(allowTiming.current, 'allow-js-touch-start', timestamp);
   };
-  const isBrokeredHttp = pending.tool === 'verity_http_request';
-  const isTrustedCli = pending.tool === 'verity_secret_run';
   const isSessionHandoff = pending.tool === 'verity_session_handoff';
   const isLinkedMessage = pending.tool === 'verity_send_session_message';
   const isListSessions = pending.tool === 'verity_list_sessions';
@@ -6231,9 +6229,9 @@ function PermissionPrompt({
           : { behavior: 'allow', scope },
     );
   };
-  if (isBrokeredHttp || isTrustedCli) {
+  if (hasToolApprovalCard(pending)) {
     return (
-      <SecretApprovalCard
+      <ToolApprovalCard
         key={pending.toolUseId}
         request={pending}
         actions={{
