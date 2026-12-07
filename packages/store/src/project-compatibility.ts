@@ -118,11 +118,8 @@ export abstract class ProjectCompatibility extends GoogleConnectionCompatibility
    * next instance, with its own ID, clone directory and container. An existing
    * project is never returned or reset for another project's request.
    */
-  async createRepositoryProject(
-    input: ProjectUpsertInput,
-    canRestore?: (projectId: string, warning: string | null) => Promise<boolean>,
-  ): Promise<ProjectRecord> {
-    return this.projectLifecycle.createRepositoryProject(input, canRestore);
+  async createRepositoryProject(input: ProjectUpsertInput): Promise<ProjectRecord> {
+    return this.projectLifecycle.createRepositoryProject(input);
   }
 
   /** Insert a project without adopting an existing `(owner, repo)` row. Used for

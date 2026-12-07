@@ -660,7 +660,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     () => this.cipher,
     () => this.projectChanges,
   );
-  protected readonly projectLifecycle: ProjectLifecycleStore = new ProjectLifecycleStore(
+  readonly projectLifecycle: ProjectLifecycleStore = new ProjectLifecycleStore(
     () => this.db,
     (id) => this.getProject(id),
     this.projectChanges,

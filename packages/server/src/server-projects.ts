@@ -370,9 +370,15 @@ export function installProjects(
     githubRepositories: async () => repositoryCatalog(await listAvailableRepositories()),
     forgejoProjectsAvailable: deps.forgejoEnabled === true,
   });
+  const canRestore = deps.deprovisioner?.canRestore;
   registerProjectCollectionRoutes(app, {
     store: deps.eventStore,
-    ...(deps.deprovisioner?.canRestore ? { canRestore: deps.deprovisioner.canRestore } : {}),
+    ...(canRestore
+      ? {
+          createRepositoryProject: (input) =>
+            deps.eventStore.projectLifecycle.createRepositoryProject(input, canRestore),
+        }
+      : {}),
     listOverview: async (userId, viewer) => {
       const projects = await measureLatencyPhase('project_list', () =>
         deps.listProjects ? deps.listProjects() : deps.eventStore.listProjects(),
