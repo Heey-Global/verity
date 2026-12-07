@@ -87,7 +87,10 @@ servers as a **placeholder** instead of its value:
 The process receives `HTTPS_PROXY` pointing at the sandbox egress connector,
 `NODE_EXTRA_CA_CERTS` with the project's public egress CA, and `SSL_CERT_FILE`
 with a bundle of the system roots and that CA, because `SSL_CERT_FILE` replaces
-the trust store of OpenSSL-based tools instead of adding to it. The connector forwards `CONNECT` for hosts that match a destination of a
+the trust store of OpenSSL-based tools instead of adding to it. It also gets
+`NODE_USE_ENV_PROXY=1`, without which Node's own `https` and `fetch` ignore the
+proxy. A tool that ignores the proxy anyway sends the placeholder directly to
+the provider, where it fails; such a tool needs the plaintext exception below. The connector forwards `CONNECT` for hosts that match a destination of a
 live placeholder to the Safe over the project's mutually authenticated
 channel. Every other host goes direct, still under the project's normal egress
 admission.
