@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -75,8 +75,9 @@ describe('Claude egress reference deployment', () => {
   });
 
   // The Safe keeps the master key of built-in secrets in memory (ADR 0035). A read-only
-  // root is only safe if every file it writes lies on a volume: otherwise the write fails
-  // at runtime, or with a writable root lands in the container layer and is lost.
+  // root is only safe if the files it writes lie on writable volumes: otherwise the write
+  // fails at runtime, or with a writable root lands in the container layer and is lost.
+  // Every absolute path the deployment or the entry point names is held to that.
   it('runs the Safe without capabilities on a read-only root that its state survives', async () => {
     const compose = parse(await readFile('deploy/docker-compose.yml', 'utf8')) as {
       services: Record<string, Record<string, unknown>>;
@@ -91,16 +92,25 @@ describe('Claude egress reference deployment', () => {
     expect(gateway.cap_add).toBeUndefined();
     expect(gateway.privileged).toBeUndefined();
 
-    const targets = (gateway.volumes as string[]).map((volume) => volume.split(':')[1]!);
+    // Short-form volumes and a mapping environment; another spelling must fail here
+    // rather than leave paths unchecked.
+    expect(gateway.volumes).toEqual(expect.arrayContaining([expect.any(String)]));
+    expect(gateway.environment).toEqual(expect.any(Object));
+    expect(Array.isArray(gateway.environment)).toBe(false);
+    const targets = (gateway.volumes as string[])
+      .map((volume) => volume.split(':'))
+      .filter((parts) => parts[2] !== 'ro')
+      .map((parts) => parts[1]!);
     const environment = gateway.environment as Record<string, string>;
     const main = await readFile('packages/vault/src/main.ts', 'utf8');
     const written = [
-      ...Object.entries(environment)
-        .filter(([name]) => /_(PATH|SOCKET)$/u.test(name))
-        .map(([, value]) => value),
-      ...[...main.matchAll(/\?\? '(\/var\/lib\/[^']+|\/run\/[^']+)'/gu)].map((match) => match[1]!),
+      ...Object.values(environment).filter((value) => value.startsWith('/')),
+      ...[...main.matchAll(/['"`](\/[^'"`$]+)['"`]/gu)].map((match) => match[1]!),
     ];
-    expect(written).toContain('/var/lib/verity-agent-gateway/safe-master.key');
+    const safeKey = written.find((path) => path.endsWith('/safe-master.key'));
+    expect(safeKey).toBeDefined();
+    // The deployed gateway creates the key only when its directory is itself a mount.
+    expect(targets).toContain(dirname(safeKey!));
     for (const path of written)
       expect(
         targets.some((target) => path.startsWith(`${target}/`)),
