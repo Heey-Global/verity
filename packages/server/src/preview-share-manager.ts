@@ -194,7 +194,6 @@ export class PreviewShareManager {
   private readonly creations = new Map<string, Promise<void>>();
   private readonly lifecycleTails = new Map<string, Promise<void>>();
   private readonly now: () => Date;
-  private connectorImage: string | undefined;
 
   /** Announces every write that can change a project's share list. */
   readonly changes: ReturnType<typeof createPreviewShareChanges>;
@@ -337,7 +336,6 @@ export class PreviewShareManager {
     try {
       sandbox = await this.options.docker.inspectContainer(project.containerName);
     } catch (error) {
-      // Project state can outlive its container after cleanup or replacement.
       if (error instanceof DockerError && error.kind === 'container_not_found') return [];
       throw error;
     }
@@ -853,7 +851,7 @@ export class PreviewShareManager {
     });
   }
 
-  /** Call only while this project's lifecycle fence is held. */
+  /** Requires the project lifecycle fence. */
   async retireProjectShares(projectId: string): Promise<void> {
     for (const share of await this.options.store.listPublicPreviewShares(projectId)) {
       if (!ACTIVE_STATES.includes(share.state)) continue;
@@ -864,13 +862,7 @@ export class PreviewShareManager {
       try {
         await this.replaceConnector(share, true);
       } catch (error) {
-        if (
-          typeof error !== 'object' ||
-          error === null ||
-          !removedUnreadyConnectorFailures.has(error)
-        )
-          throw error;
-        // An unavailable offline page must not prevent project repair.
+        if (!removedUnreadyConnectorFailures.has(error as object)) throw error;
         this.options.log?.warn(
           { shareId: share.id, projectId, err: error },
           'public preview stays unreachable during the project change: its offline connector did not start',
@@ -1012,7 +1004,6 @@ export class PreviewShareManager {
     const startedAt = performance.now();
     await this.creations.get(id);
     const waitedForCreationMs = Math.round(performance.now() - startedAt);
-    // Time parallel cleanup steps separately to identify the slower one.
     const timed = async (operation: () => Promise<void>): Promise<number> => {
       const began = performance.now();
       await operation();
@@ -1028,7 +1019,6 @@ export class PreviewShareManager {
       timed(() => this.options.edge.remove(id)),
     ]);
     const [connectorRemove, uplinkRemove] = cleanup;
-    // A durable queued Uplink removal can finish once the Uplink reconnects.
     const uplinkQueued =
       uplinkRemove?.status === 'rejected' &&
       uplinkRemove.reason instanceof PreviewShareRemovalQueuedError;
@@ -1187,7 +1177,6 @@ export class PreviewShareManager {
         await this.stop(share.id);
         return;
       }
-      // Missing storage or runtime during an update preserves the link offline.
       offline = true;
       staticMount = undefined;
     }
@@ -1222,6 +1211,7 @@ export class PreviewShareManager {
       { ...share, containerGeneration: generation },
       offline,
       staticMount,
+      wasOffline && !offline,
     );
   }
 
@@ -1300,6 +1290,8 @@ export class PreviewShareManager {
     await this.replaceConnector(
       { ...share, targetPort: instance.sandboxPort, containerGeneration: generation },
       offline,
+      undefined,
+      wasOffline && !offline,
     );
   }
 
@@ -1307,19 +1299,25 @@ export class PreviewShareManager {
     share: PublicPreviewShareRecord,
     offline: boolean,
     staticMount?: ReturnType<PreviewShareManager['staticMount']>,
+    keepOfflineUntilReady = false,
   ): Promise<void> {
-    await removeContainer(
-      this.options.docker,
-      share.connectorContainerId ?? share.connectorContainerName,
-    );
     const current = await this.options.store.getPublicPreviewShare(share.id);
     if (current?.state !== 'active') return;
     const project = await this.options.store.getProject(share.projectId);
     if (!project) return;
+    const previous = share.connectorContainerId ?? share.connectorContainerName;
+    if (!keepOfflineUntilReady) await removeContainer(this.options.docker, previous);
+    const image = await this.resolveConnectorImage().catch((error: unknown) => {
+      if (!keepOfflineUntilReady && typeof error === 'object' && error !== null)
+        removedUnreadyConnectorFailures.add(error);
+      throw error;
+    });
+    if ((await this.options.store.getPublicPreviewShare(share.id))?.state !== 'active') return;
+    if (keepOfflineUntilReady) await removeContainer(this.options.docker, previous);
     const id = await this.createConnector(
       share,
       (await this.previewSandbox(project, share.managedInstanceId)).containerName,
-      await this.resolveConnectorImage(),
+      image,
       staticMount,
       undefined,
       offline,
@@ -1421,12 +1419,10 @@ export class PreviewShareManager {
   }
 
   private async resolveConnectorImage(): Promise<string> {
-    if (this.connectorImage) return this.connectorImage;
     const image = await this.options.resolveConnectorImage();
     if (!image || !/@sha256:[a-f0-9]{64}$/i.test(image)) {
       throw new PreviewShareConflictError('preview connector image is temporarily unavailable');
     }
-    this.connectorImage = image;
     return image;
   }
 

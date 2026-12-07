@@ -180,6 +180,7 @@ export interface EmbeddedServerConfig {
   /** Default image ref for project containers (centrally pinned, §19.5). When
    * `dockerBaseUrl` is set but this is absent, a built-in default is used. */
   defaultProjectImage?: ProjectImageRefSource | undefined;
+  admitProjectImageOverride?: (ref: string, forceRefresh?: boolean) => Promise<string>;
   /** Display version for the resolved default image. This may be a semver tag
    * while `defaultProjectImage` remains pinned by digest for reproducibility. */
   defaultProjectImageVersion?: SandboxVersionSource | undefined;

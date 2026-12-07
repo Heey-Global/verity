@@ -25,6 +25,7 @@ const RUNNER_RUNTIME_TARGET = STANDARD_MOUNTS.runner.target;
 export interface RetainedResumeHost {
   opts: Pick<
     ProvisionerOptions,
+    | 'admitImageOverride'
     | 'sandboxDnsServers'
     | 'docker'
     | 'projectRelay'
@@ -86,6 +87,7 @@ export async function resumeRetainedSandbox<T>(
     inspect: ContainerInspect;
     generation: string;
     egress: ProjectEgressLifecycle | undefined;
+    reason?: 'replacement-rollback';
     /** Record the Sandbox as running. Inside the resume, so a failure to record it
      *  rolls the start back like any other failure. */
     commit: () => Promise<T>;
@@ -99,6 +101,22 @@ export async function resumeRetainedSandbox<T>(
   let relayMissing = false;
   let sandboxStartAttempted = false;
   try {
+    // Rollback restores the exact container parked by the replacement.
+    if (
+      target.reason !== 'replacement-rollback' &&
+      inspect.image !== undefined &&
+      host.opts.admitImageOverride !== undefined
+    ) {
+      const admitted = await host.opts.admitImageOverride(inspect.image);
+      const digest = admitted.split('@')[1];
+      if (admitted !== inspect.image && (!digest || inspect.image.split('@')[1] !== digest)) {
+        // Older containers may record a release tag. Only resume if Docker
+        // maps the verified digest to the exact image ID this container uses.
+        const verified = await host.opts.docker.inspectImageIdentity?.(admitted);
+        if (!verified || verified.id !== inspect.imageId)
+          throw new Error('Retained Sandbox image does not match the verified digest');
+      }
+    }
     const activation = await reactivate(await host.relayBinding(project, generation, egress)).catch(
       (error: unknown) => {
         // The retained relay is adopted by its generation-derived name. When

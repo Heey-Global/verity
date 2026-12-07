@@ -87,6 +87,18 @@ it('deduplicates simultaneous creation and waits for connector readiness', async
   expect(docker.createContainer).toHaveBeenCalledTimes(1);
   expect(docker.containerLogs).toHaveBeenCalled();
 });
+it('blocks connector creation on signature failure and retries the next request', async () => {
+  const { manager, docker, options } = fixture();
+  vi.spyOn(options, 'resolveConnectorImage').mockRejectedValueOnce(
+    new PreviewShareConflictError('Preview connector image signature verification failed'),
+  );
+  await expect(manager.create('s1', { targetPort: 3000 })).rejects.toThrow(
+    'signature verification failed',
+  );
+  expect(docker.createContainer).not.toHaveBeenCalled();
+  await manager.create('s1', { targetPort: 3000 });
+  expect(docker.createContainer).toHaveBeenCalledOnce();
+});
 it('releases the local port after connector creation fails', async () => {
   const { manager, docker } = fixture();
   docker.createContainer.mockRejectedValueOnce(new Error('failed'));

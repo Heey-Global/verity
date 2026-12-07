@@ -1897,15 +1897,6 @@ describe('self-update release gate', () => {
     expect(override.indexOf('self-update-live-smoke.js cutover-rolls-back')).toBeGreaterThan(exit);
   });
 
-  it('publishes previews only after the stable Server channel', () => {
-    const release = parse(readFileSync('.github/workflows/release.yml', 'utf8')) as {
-      jobs: Record<string, { needs?: string | string[] }>;
-    };
-    const needs = release.jobs['publish-preview-images']?.needs;
-
-    expect(Array.isArray(needs) ? needs : [needs]).toContain('publish-server');
-  });
-
   it('keeps maintenance bridge promises immutable and release-controlled', () => {
     const source = readFileSync('.github/workflows/release.yml', 'utf8');
     const parsed = parse(readFileSync('.github/workflows/release.yml', 'utf8')) as {

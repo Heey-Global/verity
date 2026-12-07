@@ -882,22 +882,28 @@ describe('createSandboxUpdateChecker.statusAll', () => {
     expect(statuses.get('p2')).toMatchObject({ reason: 'project is not active' });
   });
 
-  it('reports the image as unavailable per project rather than failing the batch', async () => {
-    const checker = createSandboxUpdateChecker({
-      docker: docker(vi.fn(async () => inspect({ image: DEFAULT_IMAGE }))),
-      defaultProjectImage: async () => undefined,
-    });
-
-    const statuses = await checker.statusAll(projects(3));
-
-    expect(statuses.size).toBe(3);
-    for (const status of statuses.values()) {
-      expect(status).toMatchObject({
-        state: 'unknown',
-        reason: 'default project image is unavailable',
+  it.each([undefined, new Error('Signature verification failed')])(
+    'reports an unavailable target when resolution returns or throws %s',
+    async (failure) => {
+      const checker = createSandboxUpdateChecker({
+        docker: docker(vi.fn(async () => inspect({ image: DEFAULT_IMAGE }))),
+        defaultProjectImage: async () => {
+          if (failure) throw failure;
+          return undefined;
+        },
       });
-    }
-  });
+
+      const statuses = await checker.statusAll(projects(3));
+
+      expect(statuses.size).toBe(3);
+      for (const status of statuses.values()) {
+        expect(status).toMatchObject({
+          state: 'unknown',
+          reason: 'default project image is unavailable',
+        });
+      }
+    },
+  );
 
   /**
    * What an overview poll actually costs at ghcr.io, measured through the real

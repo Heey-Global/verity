@@ -42,6 +42,7 @@ type ProvisioningContext = Pick<
     | 'claudeConfigVolume'
     | 'claudeConnectorPort'
     | 'claudeEgressGatewayHost'
+    | 'admitProjectImageOverride'
     | 'claudeEgressGatewayUrl'
     | 'codexConfigVolume'
     | 'codexEgressGatewayUrl'
@@ -177,6 +178,7 @@ export function createEmbeddedProvisioning({
     db,
     docker,
     defaultImageRef: defaultProjectImage,
+    admitImageOverride: config.admitProjectImageOverride,
     projectTokenMint,
     forgeRepositoryAccess,
     veritySettings: () => eventStore.getVeritySettings(),
