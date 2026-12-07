@@ -104,7 +104,9 @@ describe('Claude egress reference deployment', () => {
     const environment = gateway.environment as Record<string, string>;
     const main = await readFile('packages/vault/src/main.ts', 'utf8');
     const written = [
-      ...Object.values(environment).filter((value) => value.startsWith('/')),
+      ...Object.values(environment)
+        .map(String)
+        .filter((value) => value.startsWith('/')),
       ...[...main.matchAll(/['"`](\/[^'"`$]+)['"`]/gu)].map((match) => match[1]!),
     ];
     const safeKey = written.find((path) => path.endsWith('/safe-master.key'));

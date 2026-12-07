@@ -309,7 +309,9 @@ records what was checked and what follows.
   read-only root and no core dumps; it writes only its control and state
   volumes. The deployed gateway creates a master key only when its state
   directory is a mount of its own, so a gateway started without its volume
-  turns built-in storage off instead of keeping a key in its container layer.
+  turns built-in storage off instead of keeping a key in its container layer;
+  a gateway run directly on a host opts out with
+  `VERITY_SAFE_ALLOW_UNMOUNTED_STATE=1`.
   A key already present is used wherever it lies. Self-update replaces the
   gateway's image and keeps its container settings, so an existing
   installation receives the hardening when Compose next recreates the

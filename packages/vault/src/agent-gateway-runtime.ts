@@ -76,7 +76,7 @@ export async function startAgentGatewayRuntime(options: {
   secretHttp?: Pick<Parameters<typeof startSecretHttpServer>[0], 'resolveSecret' | 'transport'>;
   /** The Safe's master key on the state volume (ADR 0035); omitted, built-in storage is off. */
   safeMasterKeyPath?: string;
-  /** Create the master key only on a mounted state volume; the deployed entry point sets it. */
+  /** Create the master key only on a mounted state volume; `main.ts` sets it by default. */
   requireMountedSafeState?: boolean;
 }): Promise<AgentGatewayRuntime> {
   let configuration: AgentGatewayConfiguration | undefined;

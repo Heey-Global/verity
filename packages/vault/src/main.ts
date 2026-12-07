@@ -41,7 +41,8 @@ const runtime = await startAgentGatewayRuntime({
   codexSpillPath,
   safeMasterKeyPath,
   // Without its volume the key would live in the container layer and vanish on recreate.
-  requireMountedSafeState: true,
+  // A gateway run directly on a host, whose state directory is no mount, opts out.
+  requireMountedSafeState: process.env.VERITY_SAFE_ALLOW_UNMOUNTED_STATE !== '1',
 });
 console.log(`verity-agent-gateway: ready (health port ${String(runtime.healthPort)})`);
 
