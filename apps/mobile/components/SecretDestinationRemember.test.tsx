@@ -40,11 +40,12 @@ it('lets a manager allow and remember the destination', async () => {
   const decide = actions();
   await render(<SecretApprovalCard request={offered} actions={decide} />);
   await screen.findByText('Remember this destination for the secret');
-  // A new destination is a one-off approval unless it is remembered: no standing grants.
-  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
+  // Standing grants stay available until the person chooses to remember the host.
+  expect(screen.getByRole('button', { name: 'Allow this session' })).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
   expect(decide.allow).toHaveBeenCalledWith();
   await fireEvent.press(screen.getByText('Remember this destination for the secret'));
+  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
   await fireEvent.press(await screen.findByRole('button', { name: 'Allow and remember' }));
   expect(decide.allowAndRemember).toHaveBeenCalledTimes(1);
 });

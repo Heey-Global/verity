@@ -124,7 +124,8 @@ export function SecretApprovalCard({
   const mayRemember = useMayRememberDestination(offer);
   const [remember, setRemember] = useState(false);
   const remembering = remember && mayRemember === true;
-  const scopes = offer === null ? secretGrantScopes(request.tool) : [];
+  // Remembering is a one-off approval of its own; otherwise the usual choices stay.
+  const scopes = remembering ? [] : secretGrantScopes(request.tool);
   const aliases = http
     ? [http.secretAlias]
     : (cli?.secrets.map((secret) => secret.secretAlias) ?? []);

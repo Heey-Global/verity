@@ -119,6 +119,13 @@ export function createSecretDestinationApprovals(deps: {
 
 export type SecretDestinationApprovals = ReturnType<typeof createSecretDestinationApprovals>;
 
+function canonicalOffer(offer: unknown): string | undefined {
+  const parsed = secretDestinationPresentationSchema.safeParse(offer);
+  return parsed.success
+    ? JSON.stringify([parsed.data.projectId, parsed.data.host, [...parsed.data.references].sort()])
+    : undefined;
+}
+
 /**
  * "Remember this destination" from a pending card: reads the destination the Server
  * wrote into the card's event and stores it for the approving person.
@@ -140,6 +147,13 @@ export async function rememberCardDestination(
   const presentation = (event?.input as { secretDestination?: unknown } | undefined)
     ?.secretDestination;
   if (session?.projectId == null || event?.tool !== 'verity_http_request' || !presentation)
+    return 'unavailable';
+  // Derived again from the request the card stands for, which is what runs; a stored
+  // offer that does not match it is never remembered.
+  const request = { ...(event.input as Record<string, unknown>) };
+  delete request.secretDestination;
+  const current = await deps.approvals.presentation(session.projectId, event.tool, request);
+  if (canonicalOffer(current.secretDestination) !== canonicalOffer(presentation))
     return 'unavailable';
   try {
     await deps.approvals.remember({ projectId: session.projectId, presentation, userId });

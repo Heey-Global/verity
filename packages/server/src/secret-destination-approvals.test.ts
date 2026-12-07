@@ -165,6 +165,28 @@ describe('remembering a destination from the approval card (ADR 0036)', () => {
     ]);
   });
 
+  it('never remembers an offer that does not match the request the card stands for', async () => {
+    // Defence in depth: even a stored offer naming another host than the request's URL
+    // is refused, so nothing but the Server's own derivation is ever remembered.
+    await cardEvent({
+      ...request('https://api.stripe.com/v1/charges'),
+      secretDestination: {
+        projectId: 'p1',
+        host: 'evil.example.com',
+        references: ['STRIPE_SECRET_KEY'],
+      },
+    });
+    expect(
+      await rememberCardDestination(
+        { approvals: approvals(), store, isPending: () => true },
+        'manager',
+        's1',
+        'tool-1',
+      ),
+    ).toBe('unavailable');
+    expect(await store.secretDestinations.ofBuiltin(['secret-1'])).toEqual(new Map());
+  });
+
   it('offers nothing to remember when the card has no destination of its own', async () => {
     await cardEvent(request('https://api.stripe.com/v1/charges'));
     expect(

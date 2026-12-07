@@ -1,6 +1,11 @@
 // Destinations of a secret stored in Verity (docs/adr/0036-destination-bound-secret-placeholders.md):
 // the HTTPS hosts it may reach. A shared secret's destinations are managed where it lives.
-import { suggestDestinations, type SafeSecret, type VerityClient } from '@verity/mobile';
+import {
+  SECRET_DESTINATIONS_MAX,
+  suggestDestinations,
+  type SafeSecret,
+  type VerityClient,
+} from '@verity/mobile';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
@@ -9,9 +14,6 @@ import { safeSecretErrorMessage } from '../../lib/safeSecrets';
 import { Button, HintBox, Row, Sheet, TextField } from '../ui';
 import type { useConfirm } from '../ui';
 import { SettingsGroup, SettingsListPanel, SettingsNavRow } from './SettingsChrome';
-
-/** The most destinations a secret has; the Server refuses more. */
-const DESTINATION_LIMIT = 16;
 
 export function SecretDestinations({
   client,
@@ -77,7 +79,7 @@ export function SecretDestinations({
                 : {})}
             />
           ))}
-          {editable && destinations.length < DESTINATION_LIMIT ? (
+          {editable && destinations.length < SECRET_DESTINATIONS_MAX ? (
             <SettingsNavRow icon="plus" title="Add destination" onPress={() => setAdding(true)} />
           ) : null}
           {!editable && destinations.length === 0 ? (
@@ -132,7 +134,9 @@ function AddDestinationSheet({
     setSaving(true);
     setError(undefined);
     try {
-      onAdded(await client.safeSecrets.addDestination(projectId, secret.id, host.trim()));
+      onAdded(
+        await client.safeSecrets.addDestination(projectId, secret.id, host.trim().toLowerCase()),
+      );
     } catch (caught) {
       setError(safeSecretErrorMessage(caught, 'Could not add the destination'));
     } finally {

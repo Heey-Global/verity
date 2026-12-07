@@ -14,8 +14,15 @@ export type SecretDestinationOffer = z.infer<typeof offerSchema>;
 
 export function secretDestinationOffer(input: unknown): SecretDestinationOffer | null {
   if (input === null || typeof input !== 'object') return null;
-  const parsed = offerSchema.safeParse(
-    (input as { secretDestination?: unknown }).secretDestination,
-  );
-  return parsed.success ? parsed.data : null;
+  const { secretDestination, url } = input as { secretDestination?: unknown; url?: unknown };
+  const parsed = offerSchema.safeParse(secretDestination);
+  if (!parsed.success || typeof url !== 'string') return null;
+  // The card offers only the host the request actually goes to.
+  let host: string;
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  return host === parsed.data.host ? parsed.data : null;
 }
