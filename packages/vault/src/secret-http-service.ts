@@ -527,7 +527,12 @@ async function logRelease(
   secret: BuiltinSecretSource['secret'],
   usedInProjectId: string,
 ): Promise<void> {
-  if (context.releaseLogPath === undefined) throw new RestrictedHttpJsonRejectedError();
+  if (context.releaseLogPath === undefined) {
+    console.error(
+      `verity-agent-gateway: refused to release built-in secret ${JSON.stringify(secret.id)}; the Safe has no release log`,
+    );
+    throw new RestrictedHttpJsonRejectedError();
+  }
   try {
     await recordSafeRelease(context.releaseLogPath, {
       secretId: secret.id,
@@ -540,7 +545,9 @@ async function logRelease(
     const reason =
       error instanceof SafeReleaseLogDamagedError
         ? 'the log is damaged'
-        : ((error as NodeJS.ErrnoException).code ?? 'write failed');
+        : error instanceof z.ZodError
+          ? 'entry rejected'
+          : ((error as NodeJS.ErrnoException).code ?? 'write failed');
     console.error(
       `verity-agent-gateway: refused to release built-in secret ${JSON.stringify(secret.id)}; the release log at ${context.releaseLogPath} could not be written (${reason})`,
     );
