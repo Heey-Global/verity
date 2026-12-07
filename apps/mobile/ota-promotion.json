@@ -1,23 +1,18 @@
 {
   "schema": 1,
-  "version": "1.99.7",
-  "runtime": "1.99.0",
+  "version": "1.100.1",
+  "runtime": "1.100.0",
   "channel": "production",
-  "commit": "fd5729019cfdb15a8d093d23100f8a241f5dc5b4",
-  "tag": "mobile-v1.99.7",
-  "branch": "staging-mobile-v1.99.7-fd5729019cfdb15a8d093d23100f8a241f5dc5b4",
-  "baseline": "mobile-v1.99.4",
-  "group": "9e81e63b-e0aa-466a-b835-f304270ca1f8",
+  "commit": "c0e9c5dbd4352cd6b404a66baa19ecafb10e7786",
+  "tag": "mobile-v1.100.1",
+  "branch": "staging-mobile-v1.100.1-c0e9c5dbd4352cd6b404a66baa19ecafb10e7786",
+  "baseline": "mobile-v1.100.0",
+  "group": "f03b0e5d-5c94-41c1-94ea-a73cc8e823eb",
   "notes": [
-    "let agents use secrets stored in Verity (#3306)",
-    "back up before a PostgreSQL major upgrade and compare row content (#3304)",
-    "share one OpenCode provider key with selected members (#3298)",
-    "show the database and guide PostgreSQL major upgrades in the app (#3297)",
-    "restore settings row dividers (#3283)",
-    "show when an AI account's sign-in expired (#3282)",
-    "tell unnamed AI accounts apart and return a session to the default (#3276)",
-    "keep a person's chosen AI account across switches (#3268)",
-    "manage several and managed AI accounts in the app (#3263)",
-    "managed AI accounts assigned by an administrator, and given with invitations (#3253)"
+    "add the verity\\_docker approval card and a session allowance for reads (#3347)",
+    "sign preview connector images and expose update digests (#3334)",
+    "escrow the Safe master key for the backup recovery key (#3329)",
+    "avoid calling animated refs on the UI runtime (#3328)",
+    "manage secrets stored in Verity with on-device encryption (#3326)"
   ]
 }
