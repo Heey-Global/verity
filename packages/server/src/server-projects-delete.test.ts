@@ -83,9 +83,9 @@ describe('DELETE /projects/:id', () => {
       },
     };
     const stoppedSandbox = {
-      id: 'stopped-project-sandbox',
+      id: 'unstarted-project-sandbox',
       imageId: 'test',
-      state: 'exited',
+      state: 'created',
       names: ['dev-cleanup'],
       labels: { 'verity.project-id': id },
     };

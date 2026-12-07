@@ -157,13 +157,14 @@ export function createPendingProjectCleanup(options: {
         container.labels['verity.cleanup-kind'] === 'project-runner' &&
         container.names?.some((name) => /^verity-query-[a-f0-9-]{36}$/.test(name));
       const stopped = ['exited', 'dead'].includes(container.state ?? '');
+      const removable = stopped || container.state === 'created';
       const tag = container.labels?.['verity.sandbox-person'];
       const expectedName = tag === undefined ? containerName : `${containerName}--${tag}`;
       const ownedSandbox =
-        stopped &&
+        removable &&
         (tag === undefined || record.personTags.includes(tag)) &&
         container.names?.includes(expectedName);
-      if (ownedSandbox || (ownedHelper && (stopped || container.state === 'created'))) {
+      if (ownedSandbox || (ownedHelper && removable)) {
         await docker.removeContainer(container.id);
       } else if (!['exited', 'dead'].includes(container.state ?? '')) {
         throw new Error('Project still has a live or startable container');
