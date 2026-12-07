@@ -266,11 +266,11 @@ export {
 export {
   SECRET_DESTINATIONS_MAX,
   SECRET_PLACEHOLDER_MAX_TTL_SECONDS,
-  SECRET_PLACEHOLDER_PATTERN,
   SECRET_PLACEHOLDER_PREFIX,
   SECRET_PLACEHOLDER_RENEW_INTERVAL_SECONDS,
   destinationMatches,
   destinationsCover,
+  findSecretPlaceholders,
   normalizeDestinationHost,
   secretDestinationSchema,
   secretDestinationsSchema,

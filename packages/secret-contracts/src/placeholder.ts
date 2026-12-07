@@ -18,7 +18,8 @@ export const SECRET_DESTINATIONS_MAX = 16;
  * One destination: a lowercase host name of at least two labels, or `*.` followed by
  * one of at least two labels. Port 443 is implied; IP addresses, ports and paths are
  * not destinations. `*.com` is refused so a wildcard never spans a whole top-level
- * domain.
+ * domain. There is no public-suffix check: `*.github.io` is accepted, and the person
+ * confirming it decides (ADR 0036).
  */
 export const secretDestinationSchema = z
   .string()
@@ -67,11 +68,13 @@ export const secretPlaceholderSchema = z
   .string()
   .regex(new RegExp(`^${SECRET_PLACEHOLDER_PREFIX}[A-Za-z0-9_-]{43}$`));
 
-/** Finds placeholder-shaped text; the Safe still checks each match's binding. */
-export const SECRET_PLACEHOLDER_PATTERN = new RegExp(
-  `${SECRET_PLACEHOLDER_PREFIX}[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])`,
-  'g',
-);
+const PLACEHOLDER_IN_TEXT = `${SECRET_PLACEHOLDER_PREFIX}[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])`;
+
+/** Placeholder-shaped text in `text`, in order; the Safe still checks each one's binding.
+ *  A fresh expression per call, so no shared `lastIndex` skips a match. */
+export function findSecretPlaceholders(text: string): string[] {
+  return text.match(new RegExp(PLACEHOLDER_IN_TEXT, 'g')) ?? [];
+}
 
 /** No placeholder lives longer than this without a renewal. */
 export const SECRET_PLACEHOLDER_MAX_TTL_SECONDS = 15 * 60;
@@ -81,8 +84,8 @@ export const SECRET_PLACEHOLDER_RENEW_INTERVAL_SECONDS = 5 * 60;
 const ttlSecondsSchema = z.number().int().min(1).max(SECRET_PLACEHOLDER_MAX_TTL_SECONDS);
 
 /**
- * What the Server asks the Safe to bind a new placeholder to. The Safe adds the secret
- * source in the same frame; it is the Safe's own schema, as for `release`.
+ * What the Server asks the Safe to bind a new placeholder to. The Server sends the secret
+ * source in the same frame, under the Safe's own source schema, as for `release`.
  */
 export const secretPlaceholderIssueSchema = z
   .object({

@@ -384,6 +384,14 @@ describe('destinations in the audit chain (ADR 0036)', () => {
         }),
       ),
     ).toThrow(/destinations/);
+    expect(() =>
+      secretAuditEventInputSchema.parse(
+        event({
+          kind: 'secret_used',
+          usage: { ...usage, destinations: ['api.stripe.com', 'api.stripe.com'] },
+        }),
+      ),
+    ).toThrow();
   });
 
   it('records a destination change for built-in and Doppler secrets', () => {

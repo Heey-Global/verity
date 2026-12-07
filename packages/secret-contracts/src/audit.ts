@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { secretDestinationSchema } from './placeholder.js';
+import { secretDestinationSchema, secretDestinationsSchema } from './placeholder.js';
 import { safeSecretNameSchema, safeSecretUsageSchema } from './safe-storage.js';
 import { brokeredSecretReferenceSchema } from './tool.js';
 import {
@@ -232,7 +232,7 @@ const secretAuditUsageSchema = z
     /** A command or dev server received placeholders bound to these hosts instead of
      *  plaintext (ADR 0036). Absent on a plaintext delivery, so earlier events hash as
      *  they always did and keep meaning what they meant. */
-    destinations: z.array(secretDestinationSchema).min(1).max(16).optional(),
+    destinations: secretDestinationsSchema.optional(),
   })
   .strict()
   .refine((usage) => (usage.delivery === 'http') === (usage.targetHost !== undefined))

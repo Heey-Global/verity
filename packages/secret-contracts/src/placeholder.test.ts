@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   SECRET_PLACEHOLDER_MAX_TTL_SECONDS,
-  SECRET_PLACEHOLDER_PATTERN,
   SECRET_PLACEHOLDER_PREFIX,
   SECRET_PLACEHOLDER_RENEW_INTERVAL_SECONDS,
   destinationMatches,
   destinationsCover,
+  findSecretPlaceholders,
   secretDestinationSchema,
   secretDestinationsSchema,
   secretPlaceholderIssueSchema,
@@ -19,7 +19,7 @@ const placeholder = (): string =>
   `${SECRET_PLACEHOLDER_PREFIX}${String(next++).padStart(43, 'Ab_-')}`;
 
 describe('secret destinations (ADR 0036)', () => {
-  it('accepts exact hosts and wildcards below a registrable name', () => {
+  it('accepts exact hosts and wildcards of at least two labels', () => {
     for (const value of ['api.stripe.com', '*.api.mailchimp.com', '*.example.co']) {
       expect(secretDestinationSchema.parse(value)).toBe(value);
     }
@@ -93,10 +93,12 @@ describe('secret placeholders (ADR 0036)', () => {
     const one = placeholder();
     const two = placeholder();
     const text = `Bearer ${one}&key=${two}`;
-    expect(text.match(SECRET_PLACEHOLDER_PATTERN)).toEqual([one, two]);
+    expect(findSecretPlaceholders(text)).toEqual([one, two]);
+    // Repeated calls find the same matches; a shared global expression would not.
+    expect(findSecretPlaceholders(text)).toEqual([one, two]);
     // A longer token that merely starts like a placeholder is not one; exchanging its
     // prefix would splice a value into a string the tool never meant as a secret.
-    expect(`${one}x`.match(SECRET_PLACEHOLDER_PATTERN)).toBeNull();
+    expect(findSecretPlaceholders(`${one}x`)).toEqual([]);
   });
 
   it('never binds a placeholder for longer than its maximum lifetime', () => {
