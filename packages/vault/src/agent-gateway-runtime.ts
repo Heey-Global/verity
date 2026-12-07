@@ -15,6 +15,7 @@ import {
 } from './secret-http-service.js';
 import { loadSafeKeyring, type SafeKeyring } from './safe-keyring.js';
 import { safeKeyEscrowPinPath } from './safe-key-escrow.js';
+import { safeReleaseLogPath } from './safe-release-log.js';
 import { AgentGatewayPersonalCredentials } from './agent-gateway-personal.js';
 import {
   buildClaudeEgressPeerBindings,
@@ -478,6 +479,10 @@ export async function startAgentGatewayRuntime(options: {
         keyring === undefined || options.safeMasterKeyPath === undefined
           ? undefined
           : safeKeyEscrowPinPath(options.safeMasterKeyPath),
+      releaseLogPath:
+        keyring === undefined || options.safeMasterKeyPath === undefined
+          ? undefined
+          : safeReleaseLogPath(options.safeMasterKeyPath),
       socketPath: secretHttpSocketPath(options.controlSocketPath),
     });
     health = createServer((request, response) => {

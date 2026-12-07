@@ -44,6 +44,7 @@ import {
   recipientFingerprint,
   type SafeKeyEscrow,
 } from './safe-key-escrow.js';
+import { SafeReleaseLogDamagedError, recordSafeRelease } from './safe-release-log.js';
 
 /**
  * Brokered HTTP delivery in the Safe service (ADR 0034, rollout step 2).
@@ -398,6 +399,8 @@ export async function startSecretHttpServer(options: {
   keyring?: SafeKeyring | undefined;
   /** Where the Safe pins its escrow recipient; required for `escrow`. */
   escrowPinPath?: string | undefined;
+  /** Where the Safe records plaintext releases of built-in values; without it it releases none. */
+  releaseLogPath?: string | undefined;
 }): Promise<SecretHttpServer> {
   const resolutionBudgetMs = options.resolutionBudgetMs ?? RESOLUTION_BUDGET_MS;
   const resolveSecret: SafeSecretResolver =
@@ -427,6 +430,7 @@ export async function startSecretHttpServer(options: {
       resolutionBudgetMs,
       keyring: options.keyring,
       escrowPinPath: options.escrowPinPath,
+      releaseLogPath: options.releaseLogPath,
     });
   });
   server.maxConnections = MAX_CONNECTIONS;
@@ -465,6 +469,7 @@ interface ConnectionContext {
   resolutionBudgetMs: number;
   keyring: SafeKeyring | undefined;
   escrowPinPath: string | undefined;
+  releaseLogPath: string | undefined;
 }
 
 /**
@@ -502,6 +507,7 @@ async function serveRelease(
     if (value.length === 0 || value.length > RELEASE_VALUE_BYTES) {
       throw new RestrictedHttpJsonRejectedError();
     }
+    if ('storage' in frame.source) await logRelease(context, frame.source.secret, frame.projectId);
     // A view, not `Buffer.from(value)`: a copy could land in Node's shared pool, where
     // the wipe below would not reach it.
     const view = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
@@ -509,6 +515,41 @@ async function serveRelease(
   } finally {
     value?.fill(0);
   }
+}
+
+/**
+ * Records a built-in release before the value leaves the Safe (ADR 0035). Doppler values
+ * are not recorded: the Server holds the token that reads them, so a log here would not
+ * stand between a compromised Server and the value.
+ */
+async function logRelease(
+  context: ConnectionContext,
+  secret: BuiltinSecretSource['secret'],
+  usedInProjectId: string,
+): Promise<void> {
+  if (context.releaseLogPath === undefined) throw new RestrictedHttpJsonRejectedError();
+  try {
+    await recordSafeRelease(context.releaseLogPath, {
+      secretId: secret.id,
+      projectId: secret.projectId,
+      usedInProjectId,
+      name: secret.name,
+      version: secret.version,
+    });
+  } catch (error) {
+    const reason =
+      error instanceof SafeReleaseLogDamagedError
+        ? 'the log is damaged'
+        : ((error as NodeJS.ErrnoException).code ?? 'write failed');
+    console.error(
+      `verity-agent-gateway: refused to release built-in secret ${secret.id}; the release log at ${context.releaseLogPath} could not be written (${reason})`,
+    );
+    throw new RestrictedHttpJsonRejectedError();
+  }
+  // The container log is a second record outside the Server's reach.
+  console.warn(
+    `verity-agent-gateway: released built-in secret ${secret.id} (project ${secret.projectId}, version ${String(secret.version)}) in plaintext for project ${usedInProjectId}`,
+  );
 }
 
 /** Opens an imported value and seals it under its owner's data key, creating that key if needed. */

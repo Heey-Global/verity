@@ -36,3 +36,11 @@ export {
   safeKeyEscrowPinPath,
   type SafeKeyEscrowReason,
 } from './safe-key-escrow.js';
+export {
+  SAFE_RELEASE_LOG_LIMIT,
+  SafeReleaseLogDamagedError,
+  readSafeReleaseLog,
+  safeReleaseLogPath,
+  type SafeReleaseLog,
+  type SafeReleaseLogEntry,
+} from './safe-release-log.js';
