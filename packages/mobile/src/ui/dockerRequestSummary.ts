@@ -213,7 +213,8 @@ export function dockerRequestSummary(input: unknown): DockerRequestSummary | nul
         !Array.isArray(command) ||
         command.length === 0 ||
         !command.every((part): part is string => typeof part === 'string') ||
-        typeof timeout !== 'number'
+        typeof timeout !== 'number' ||
+        !Number.isInteger(timeout)
       )
         return null;
       return summary(

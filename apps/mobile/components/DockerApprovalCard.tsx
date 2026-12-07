@@ -104,7 +104,7 @@ export function DockerApprovalCard({
               )}
               {detail !== undefined ? (
                 <Text variant="footnote" tone="muted">
-                  {detail}
+                  {spellOutBidiControls(detail)}
                 </Text>
               ) : null}
             </View>
