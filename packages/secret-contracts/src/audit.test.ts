@@ -388,6 +388,11 @@ describe('destinations in the audit chain (ADR 0036)', () => {
         }),
       ),
     ).toThrow(/placeholders/);
+    expect(
+      secretAuditEventInputSchema.parse(
+        event({ kind: 'secret_used', usage: { ...usage, delivery: 'dev-server' } }),
+      ).usage,
+    ).toStrictEqual({ ...usage, delivery: 'dev-server' });
     // A placeholder for a reference the use never named, or two entries for one, would
     // let a plaintext release read as a placeholder delivery.
     for (const placeholders of [

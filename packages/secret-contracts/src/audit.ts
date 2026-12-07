@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { secretDestinationSchema, secretDestinationsSchema } from './placeholder.js';
+import {
+  secretDestinationSchema,
+  secretDestinationsSchema,
+  secretPlaceholderIssueSchema,
+} from './placeholder.js';
 import { safeSecretNameSchema, safeSecretUsageSchema } from './safe-storage.js';
 import { brokeredSecretReferenceSchema } from './tool.js';
 import {
@@ -248,10 +252,12 @@ const secretAuditUsageSchema = z
   })
   .strict()
   .refine((usage) => (usage.delivery === 'http') === (usage.targetHost !== undefined))
-  .refine((usage) => usage.delivery !== 'http' || usage.placeholders === undefined, {
-    path: ['placeholders'],
-    message: 'brokered HTTP names its host and hands out no placeholders',
-  })
+  .refine(
+    (usage) =>
+      usage.placeholders === undefined ||
+      secretPlaceholderIssueSchema.shape.purpose.safeParse(usage.delivery).success,
+    { path: ['placeholders'], message: 'only commands and dev servers receive placeholders' },
+  )
   .refine(
     (usage) => {
       const named = usage.placeholders?.map((entry) => entry.reference) ?? [];

@@ -12,6 +12,11 @@ const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
  *  `10.0.0.1`, `127.1` and `0x7f.1`, which URL parsers read as IPv4 addresses. */
 const HOST = new RegExp(`^(?:${LABEL}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$`);
 
+function isDestination(value: string): boolean {
+  if (value.length > 253) return false;
+  return HOST.test(value.startsWith('*.') ? value.slice(2) : value);
+}
+
 /** The most destinations one secret has. */
 export const SECRET_DESTINATIONS_MAX = 16;
 
@@ -25,10 +30,10 @@ export const SECRET_DESTINATIONS_MAX = 16;
 export const secretDestinationSchema = z
   .string()
   .max(253)
-  .refine((value) => {
-    const host = value.startsWith('*.') ? value.slice(2) : value;
-    return HOST.test(host) && host.length <= 251;
-  }, 'destination must be a lowercase host name, optionally starting with "*."');
+  .refine(
+    isDestination,
+    'destination must be a lowercase host name, optionally starting with "*."',
+  );
 export type SecretDestination = z.infer<typeof secretDestinationSchema>;
 
 /** A secret's destinations: unique, at most {@link SECRET_DESTINATIONS_MAX}. */
@@ -41,6 +46,9 @@ export const secretDestinationsSchema = z
 /** A host as a request names it, normalized for comparison, or `undefined` when it
  *  could never match a destination. */
 export function normalizeDestinationHost(host: string): string | undefined {
+  // ASCII only, before lowercasing: `toLowerCase` folds some non-ASCII letters, such as
+  // the Kelvin sign, into ASCII ones, which would let a different name match.
+  if (!/^[\x21-\x7e]+$/u.test(host)) return undefined;
   const lower = host.toLowerCase().replace(/\.$/u, '');
   return HOST.test(lower) ? lower : undefined;
 }
@@ -51,6 +59,8 @@ export function normalizeDestinationHost(host: string): string | undefined {
  * `example.com` itself.
  */
 export function destinationMatches(destination: string, host: string): boolean {
+  // Fails closed on a destination that never passed the schema, such as `*.com`.
+  if (!isDestination(destination)) return false;
   const normalized = normalizeDestinationHost(host);
   if (normalized === undefined) return false;
   if (!destination.startsWith('*.')) return normalized === destination;
@@ -101,6 +111,7 @@ export const secretPlaceholderIssueSchema = z
   .strict();
 export type SecretPlaceholderIssue = z.infer<typeof secretPlaceholderIssueSchema>;
 
+/** The answer to an issue or a renewal. */
 export const secretPlaceholderIssuedSchema = z
   .object({ placeholder: secretPlaceholderSchema, expiresAt: isoUtcTimestampSchema })
   .strict();

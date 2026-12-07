@@ -72,11 +72,26 @@ describe('secret destinations (ADR 0036)', () => {
     expect(destinationMatches('*.mailchimp.com', 'mailchimp.com.evil.example')).toBe(false);
   });
 
+  it('fails closed on a destination that never passed the schema', () => {
+    expect(destinationMatches('*.com', 'evil.com')).toBe(false);
+    expect(destinationMatches('*.', 'evil.com')).toBe(false);
+    expect(destinationsCover(['*.com'], 'evil.com')).toBe(false);
+  });
+
+  it('accepts exact host names up to the DNS limit', () => {
+    const long = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(61)}`;
+    expect(long).toHaveLength(253);
+    expect(secretDestinationSchema.safeParse(long).success).toBe(true);
+    expect(secretDestinationSchema.safeParse(`*.${long}`).success).toBe(false);
+  });
+
   it('compares request hosts case-insensitively and without a trailing dot', () => {
     expect(destinationMatches('api.stripe.com', 'API.Stripe.COM.')).toBe(true);
     expect(destinationMatches('api.stripe.com', 'api.stripe.com.evil.example')).toBe(false);
     expect(destinationMatches('api.stripe.com', 'xapi.stripe.com')).toBe(false);
     expect(destinationMatches('api.stripe.com', '')).toBe(false);
+    // U+212A KELVIN SIGN lowercases to an ASCII `k`.
+    expect(destinationMatches('kx.example.com', '\u212Ax.example.com')).toBe(false);
     expect(destinationsCover(['a.example.com', '*.b.example.com'], 'x.b.example.com')).toBe(true);
     expect(destinationsCover(['a.example.com'], 'b.example.com')).toBe(false);
   });
