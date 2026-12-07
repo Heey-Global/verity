@@ -6,6 +6,7 @@ import {
   recipientFingerprint,
   restoreSafeMasterKey,
   safeMasterKeyId,
+  safeMasterKeyOpensOwnerKey,
 } from '@verity/vault';
 import { decodeRecoveryKey } from './crypto.js';
 
@@ -48,6 +49,43 @@ interface EscrowRow {
   master_key_id: string;
   recipient_fingerprint: string;
   envelope: string;
+}
+
+interface OwnerKeyRow {
+  key_id: string;
+  project_id: string | null;
+  person_id: string | null;
+  wrapped: string;
+}
+
+/**
+ * Whether `key` wrapped every data key in the snapshot. The escrow row's key ID is only
+ * what the Server recorded beside the envelope, so a Server compromised before the
+ * backup could escrow a key of its own under a matching ID; the data keys are what the
+ * real key sealed. The master key never changes, so on an intact snapshot each of them
+ * opens: a key that opens none is not the snapshot's, and one that opens only some means
+ * rows were added that the real key never wrapped.
+ */
+async function opensSnapshotDataKeys(client: Queryable, key: Uint8Array): Promise<boolean> {
+  const table = await client.query<{ present: boolean }>(
+    `SELECT to_regclass('public.safe_owner_keys') IS NOT NULL AS present`,
+  );
+  if (!table.rows[0]?.present) return true;
+  const rows = await client.query<OwnerKeyRow>(
+    'SELECT key_id, project_id, person_id, wrapped FROM safe_owner_keys',
+  );
+  return rows.rows.every((row) => {
+    const owner =
+      row.project_id !== null
+        ? { kind: 'project' as const, projectId: row.project_id }
+        : row.person_id !== null
+          ? { kind: 'person' as const, personId: row.person_id }
+          : undefined;
+    return (
+      owner !== undefined &&
+      safeMasterKeyOpensOwnerKey(key, { keyId: row.key_id, wrapped: row.wrapped }, owner)
+    );
+  });
 }
 
 /** Snapshots from releases before built-in storage have neither table. */
@@ -101,7 +139,8 @@ export async function inspectSafeKeyEscrow(
 
 /**
  * After acceptance: opens the escrow with the recovery key, checks the key against the
- * recorded identity and writes it with the pin into the Safe's state directory.
+ * recorded identity and the snapshot's data keys, and writes it with the pin into the
+ * Safe's state directory.
  *
  * An escrow that cannot be opened or does not match its record, a different key already
  * on the volume, and a volume the installer did not mount are outcomes: the rest of the
@@ -143,6 +182,16 @@ export async function restoreSafeKeyFromEscrow(options: {
     }
   } catch {
     return { ...plan, status: 'failed' };
+  }
+  try {
+    if (!(await opensSnapshotDataKeys(options.client, key))) {
+      key.fill(0);
+      return { ...plan, status: 'failed' };
+    }
+  } catch (error) {
+    // The database read failed; acceptance must wait for a retry, as for a write.
+    key.fill(0);
+    throw error;
   }
   try {
     await restoreSafeMasterKey({
