@@ -113,7 +113,7 @@ export function DockerApprovalCard({
         <View style={styles.details}>
           <Text variant="subtitle" tone="default">
             {readOnly
-              ? 'Verity runs this for the agent and returns the output. Tokens and passwords in it are redacted.'
+              ? 'Verity runs this for the agent and returns the output. Recognised tokens and passwords in it are redacted.'
               : 'Verity runs this for the agent and returns the output.'}
           </Text>
           <Button

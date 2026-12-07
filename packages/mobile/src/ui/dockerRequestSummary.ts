@@ -90,12 +90,14 @@ function summary(
 /**
  * One argument as a shell would need it written, so the approver sees where each argument
  * begins and ends: `['ls', 'a b']` and `['ls', 'a', 'b']` must not read alike. Control
- * characters are spelled out, so a newline cannot push part of an argument out of view.
+ * characters and line separators are spelled out, so no line break can push part of an
+ * argument out of view.
  */
 function quoteDockerArgument(argument: string): string {
   if (/^[A-Za-z0-9_@%+=:,./-]+$/u.test(argument)) return argument;
   // eslint-disable-next-line no-control-regex -- control characters are what this spells out
-  if (!/[\u0000-\u001f\u007f]/u.test(argument)) return `'${argument.replaceAll("'", `'\\''`)}'`;
+  if (!/[\u0000-\u001f\u007f\u0085\u2028\u2029]/u.test(argument))
+    return `'${argument.replaceAll("'", `'\\''`)}'`;
   const escaped = [...argument]
     .map((char) => {
       const code = char.codePointAt(0) ?? 0;
@@ -104,6 +106,9 @@ function quoteDockerArgument(argument: string): string {
       if (char === '\n') return '\\n';
       if (char === '\t') return '\\t';
       if (char === '\r') return '\\r';
+      // Line and paragraph separators render as line breaks too.
+      if (code === 0x85 || code === 0x2028 || code === 0x2029)
+        return `\\u${code.toString(16).padStart(4, '0')}`;
       return code < 0x20 || code === 0x7f ? `\\x${code.toString(16).padStart(2, '0')}` : char;
     })
     .join('');
@@ -115,11 +120,33 @@ export function quoteDockerCommand(command: readonly string[]): string {
   return command.map(quoteDockerArgument).join(' ');
 }
 
+/** The fields of each operation, as in the server's strict schema. A field the card would
+ *  not show makes the request unreadable here, so the generic card shows the raw input. */
+const FIELDS: Readonly<Record<DockerRequestOperation, readonly string[]>> = {
+  list_containers: ['all'],
+  inspect_container: ['container'],
+  read_logs: ['container', 'tail', 'window'],
+  read_stats: ['container'],
+  list_events: ['container', 'window'],
+  list_images: [],
+  list_volumes: [],
+  list_networks: [],
+  read_disk_usage: [],
+  restart_container: ['container'],
+  stop_container: ['container'],
+  start_container: ['container'],
+  exec: ['container', 'command', 'timeoutSeconds'],
+};
+
 export function dockerRequestSummary(input: unknown): DockerRequestSummary | null {
   const value = record(input);
   if (value === null) return null;
   const operation = value['operation'];
+  if (typeof operation !== 'string' || !Object.hasOwn(FIELDS, operation)) return null;
+  const fields = FIELDS[operation as DockerRequestOperation];
+  if (Object.keys(value).some((key) => key !== 'operation' && !fields.includes(key))) return null;
   const container = typeof value['container'] === 'string' ? value['container'] : undefined;
+  const named = container === undefined ? '' : quoteDockerArgument(container);
   switch (operation) {
     case 'list_containers':
       return summary(
@@ -142,7 +169,7 @@ export function dockerRequestSummary(input: unknown): DockerRequestSummary | nul
       return summary(
         operation,
         'Read events',
-        `docker events --until 0s${container === undefined ? '' : ` --filter container=${container}`}`,
+        `docker events --until 0s${container === undefined ? '' : ` --filter container=${named}`}`,
         { ...(container === undefined ? {} : { container }), detail },
       );
     }
@@ -152,12 +179,12 @@ export function dockerRequestSummary(input: unknown): DockerRequestSummary | nul
   if (container === undefined) return null;
   switch (operation) {
     case 'inspect_container':
-      return summary(operation, 'Inspect container', `docker inspect ${container}`, {
+      return summary(operation, 'Inspect container', `docker inspect ${named}`, {
         container,
         detail: 'Environment variables are shown by name only.',
       });
     case 'read_stats':
-      return summary(operation, 'Read usage', `docker stats --no-stream ${container}`, {
+      return summary(operation, 'Read usage', `docker stats --no-stream ${named}`, {
         container,
         detail: 'One sample of CPU and memory',
       });
@@ -165,7 +192,7 @@ export function dockerRequestSummary(input: unknown): DockerRequestSummary | nul
       const tail = value['tail'] ?? 200;
       const window = windowText(value['window'], '');
       if (typeof tail !== 'number' || !Number.isInteger(tail) || window === null) return null;
-      return summary(operation, 'Read logs', `docker logs --tail ${String(tail)} ${container}`, {
+      return summary(operation, 'Read logs', `docker logs --tail ${String(tail)} ${named}`, {
         container,
         detail:
           window === ''
@@ -174,11 +201,11 @@ export function dockerRequestSummary(input: unknown): DockerRequestSummary | nul
       });
     }
     case 'restart_container':
-      return summary(operation, 'Restart container', `docker restart ${container}`, { container });
+      return summary(operation, 'Restart container', `docker restart ${named}`, { container });
     case 'stop_container':
-      return summary(operation, 'Stop container', `docker stop ${container}`, { container });
+      return summary(operation, 'Stop container', `docker stop ${named}`, { container });
     case 'start_container':
-      return summary(operation, 'Start container', `docker start ${container}`, { container });
+      return summary(operation, 'Start container', `docker start ${named}`, { container });
     case 'exec': {
       const command = value['command'];
       const timeout = value['timeoutSeconds'] ?? 30;
@@ -192,7 +219,7 @@ export function dockerRequestSummary(input: unknown): DockerRequestSummary | nul
       return summary(
         operation,
         'Run command',
-        `docker exec ${container} ${quoteDockerCommand(command)}`,
+        `docker exec ${named} ${quoteDockerCommand(command)}`,
         {
           container,
           command,

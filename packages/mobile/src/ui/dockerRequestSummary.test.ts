@@ -60,6 +60,7 @@ describe('dockerRequestSummary', () => {
     expect(quoteDockerCommand(['echo', "it's"])).toBe("echo 'it'\\''s'");
     expect(quoteDockerCommand(['printf', 'a\nrm -rf /'])).toBe("printf $'a\\nrm -rf /'");
     expect(quoteDockerCommand(['true', ''])).toBe("true ''");
+    expect(quoteDockerCommand(['echo', 'a\u2028b'])).toBe("echo $'a\\u2028b'");
     expect(
       dockerRequestSummary({ operation: 'exec', container: 'web', command: ['ls', 'a b'] })
         ?.commandLine,
@@ -82,6 +83,10 @@ describe('dockerRequestSummary', () => {
     expect(dockerRequestSummary({ operation: 'read_logs' })).toBeNull();
     expect(dockerRequestSummary({ operation: 'exec', container: 'web', command: 'ls' })).toBeNull();
     expect(dockerRequestSummary('list_containers')).toBeNull();
+    // A field the card does not show must not run unseen behind a card that looks complete.
+    expect(
+      dockerRequestSummary({ operation: 'exec', container: 'web', command: ['id'], user: 'root' }),
+    ).toBeNull();
   });
 
   it('titles the inbox entry from the same summary', () => {
