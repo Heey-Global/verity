@@ -24,7 +24,7 @@ import { createSecretDestinationPolicy } from './secret-destination-policy.js';
  * would bind to it. The Server writes it into the card's event; a decision reads it
  * back from there, never from the app.
  */
-export const secretDestinationPresentationSchema = z
+const secretDestinationPresentationSchema = z
   .object({
     /** The project the card's session runs in; the app reads the approver's rights there. */
     projectId: z.string().min(1).max(200),

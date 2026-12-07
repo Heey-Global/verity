@@ -253,6 +253,8 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     (id) => this.getProject(id),
   );
 
+  readonly secretDestinations = new SecretDestinationStore(() => this.db);
+
   private readonly egressDestinations = new EgressDestinationStore(
     () => this.rootDb,
     () => this.db,
@@ -615,10 +617,6 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   /** Built-in secrets (ADR 0035): metadata, ciphertext and wrapped owner keys. */
   get safeSecrets(): SafeSecretStore {
     return new SafeSecretStore(this.db);
-  }
-
-  get secretDestinations(): SecretDestinationStore {
-    return new SecretDestinationStore(this.db);
   }
 
   /** The Safe master key's escrow for the backup recovery key (ADR 0035). */

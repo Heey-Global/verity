@@ -1,3 +1,7 @@
+/** The most destinations one secret has; equal to `SECRET_DESTINATIONS_MAX` in
+ *  `@verity/secret-contracts`, which the app does not bundle at run time. */
+export const SECRET_DESTINATION_LIMIT = 16;
+
 /**
  * Destinations Verity suggests for well-known providers (ADR 0036). A suggestion is
  * only a suggestion: a person with Manage confirms every destination. Wildcards appear

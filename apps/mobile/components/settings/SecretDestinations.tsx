@@ -1,7 +1,7 @@
 // Destinations of a secret stored in Verity (docs/adr/0036-destination-bound-secret-placeholders.md):
 // the HTTPS hosts it may reach. A shared secret's destinations are managed where it lives.
 import {
-  SECRET_DESTINATIONS_MAX,
+  SECRET_DESTINATION_LIMIT,
   suggestDestinations,
   type SafeSecret,
   type VerityClient,
@@ -85,7 +85,7 @@ export function SecretDestinations({
                 : {})}
             />
           ))}
-          {editable && destinations.length < SECRET_DESTINATIONS_MAX ? (
+          {editable && destinations.length < SECRET_DESTINATION_LIMIT ? (
             <SettingsNavRow icon="plus" title="Add destination" onPress={() => setAdding(true)} />
           ) : null}
           {!editable && destinations.length === 0 ? (

@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { destinationCatalog, secretDestinationSchema, suggestDestinations } from './index.js';
+import { SECRET_DESTINATIONS_MAX, secretDestinationSchema } from '@verity/secret-contracts';
+
+import {
+  SECRET_DESTINATION_LIMIT,
+  destinationCatalog,
+  suggestDestinations,
+} from './destinationCatalog.js';
 
 describe('destination suggestions (ADR 0036)', () => {
+  it('keeps the app limit equal to the Server limit', () => {
+    // A higher app limit would offer "Add destination" that the Server then refuses.
+    expect(SECRET_DESTINATION_LIMIT).toBe(SECRET_DESTINATIONS_MAX);
+  });
+
   it('suggests only destinations the schema accepts', () => {
     // A suggestion the Server then refuses would turn one tap into an error.
     for (const { destination } of destinationCatalog())

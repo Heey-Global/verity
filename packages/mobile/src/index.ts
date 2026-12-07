@@ -238,10 +238,10 @@ export {
   type SecretDestinationOffer,
 } from './ui/secretDestinationOffer.js';
 export {
-  SECRET_DESTINATIONS_MAX,
+  SECRET_DESTINATION_LIMIT,
   suggestDestinations,
   type DestinationSuggestion,
-} from '@verity/secret-contracts';
+} from './ui/destinationCatalog.js';
 export {
   brokeredAuthSentence,
   brokeredHttpSummary,

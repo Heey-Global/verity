@@ -44,7 +44,16 @@ type Tx = Kysely<Database>;
  * anything else as well.
  */
 export class SecretDestinationStore {
-  constructor(private readonly db: Kysely<Database>) {}
+  private readonly source: () => Kysely<Database>;
+
+  /** A database, or a getter for the facade's current one. */
+  constructor(db: Kysely<Database> | (() => Kysely<Database>)) {
+    this.source = typeof db === 'function' ? db : () => db;
+  }
+
+  private get db(): Kysely<Database> {
+    return this.source();
+  }
 
   /** Destinations of built-in secrets, by secret ID, each sorted. */
   async ofBuiltin(secretIds: readonly string[]): Promise<Map<string, string[]>> {

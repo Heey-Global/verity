@@ -286,8 +286,3 @@ export {
   type SecretPlaceholderRenew,
   type SecretPlaceholderRevoke,
 } from './placeholder.js';
-export {
-  destinationCatalog,
-  suggestDestinations,
-  type DestinationSuggestion,
-} from './destination-catalog.js';
