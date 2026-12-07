@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 
 const execFileAsync = promisify(execFile);
 
@@ -71,6 +72,40 @@ describe('Claude egress reference deployment', () => {
     expect(compose).not.toMatch(/^\s*- ['"]?9080:9080/m);
     expect(dockerfile).toContain('/run/verity-agent-gateway');
     expect(dockerfile).toContain('/var/lib/verity-agent-gateway');
+  });
+
+  // The Safe keeps the master key of built-in secrets in memory (ADR 0035). A read-only
+  // root is only safe if every file it writes lies on a volume: otherwise the write fails
+  // at runtime, or with a writable root lands in the container layer and is lost.
+  it('runs the Safe without capabilities on a read-only root that its state survives', async () => {
+    const compose = parse(await readFile('deploy/docker-compose.yml', 'utf8')) as {
+      services: Record<string, Record<string, unknown>>;
+    };
+    const gateway = compose.services['verity-agent-gateway']!;
+    expect(gateway).toMatchObject({
+      read_only: true,
+      security_opt: ['no-new-privileges=true'],
+      cap_drop: ['ALL'],
+      ulimits: { core: 0 },
+    });
+    expect(gateway.cap_add).toBeUndefined();
+    expect(gateway.privileged).toBeUndefined();
+
+    const targets = (gateway.volumes as string[]).map((volume) => volume.split(':')[1]!);
+    const environment = gateway.environment as Record<string, string>;
+    const main = await readFile('packages/vault/src/main.ts', 'utf8');
+    const written = [
+      ...Object.entries(environment)
+        .filter(([name]) => /_(PATH|SOCKET)$/u.test(name))
+        .map(([, value]) => value),
+      ...[...main.matchAll(/\?\? '(\/var\/lib\/[^']+|\/run\/[^']+)'/gu)].map((match) => match[1]!),
+    ];
+    expect(written).toContain('/var/lib/verity-agent-gateway/safe-master.key');
+    for (const path of written)
+      expect(
+        targets.some((target) => path.startsWith(`${target}/`)),
+        path,
+      ).toBe(true);
   });
 
   it('ships an authenticated Canary and non-Canary isolation smoke check', async () => {

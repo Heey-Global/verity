@@ -53,6 +53,20 @@ describe('master key file', () => {
     });
   });
 
+  // The image ships the directory empty, so it exists even without the volume; the
+  // deployed gateway must still refuse to put a fresh key into the container layer.
+  it('creates no key in a directory that is not its own mount when asked not to', async () => {
+    const path = join(dir, 'safe-master.key');
+    await expect(loadSafeKeyring(path, { requireMountedState: true })).rejects.toMatchObject({
+      code: 'state volume not mounted',
+    });
+    await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
+    // A key already there is used: refusing it would not bring its values back.
+    const created = await loadSafeKeyring(path);
+    const again = await loadSafeKeyring(path, { requireMountedState: true });
+    expect(again.keyring.masterKeyId).toBe(created.keyring.masterKeyId);
+  });
+
   // Two gateway starts racing for the first key must not each keep a different one:
   // values sealed under the loser's key would be unreadable after the next restart.
   it('settles a race between first starts on one key', async () => {

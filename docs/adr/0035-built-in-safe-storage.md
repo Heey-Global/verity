@@ -3,7 +3,8 @@
 - Status: accepted
 - Date: 2026-12-05
 - Amended: 2026-12-06 (escrow recipient comes from the Server and is pinned;
-  security review), 2026-12-07 (restore checks the snapshot's data keys)
+  security review), 2026-12-07 (restore checks the snapshot's data keys;
+  gateway container hardened)
 - Implements: step 3 of [ADR 0034](0034-secret-safe-service.md)
 - Amends: [ADR 0023](0023-multi-user-projects-and-turn-identity.md) (who may
   approve secret use), [ADR 0034](0034-secret-safe-service.md) (ownership
@@ -303,10 +304,16 @@ records what was checked and what follows.
   gateway, the installer restore and uninstall mount the volume. Data keys,
   values, imports, escrow copies and a restored key are wiped after use; the
   review added wiping for the copy in the key identity and for the import key's
-  DER encoding. Errors leave the Safe without key material. Open: the gateway
-  container lacks the hardening of its peers (dropped capabilities,
-  `no-new-privileges`, a read-only root, no core dumps), and a gateway started
-  without its volume would create a key in its container layer.
+  DER encoding. Errors leave the Safe without key material. The gateway
+  container runs with all capabilities dropped, `no-new-privileges`, a
+  read-only root and no core dumps; it writes only its control and state
+  volumes. The deployed gateway creates a master key only when its state
+  directory is a mount of its own, so a gateway started without its volume
+  turns built-in storage off instead of keeping a key in its container layer.
+  A key already present is used wherever it lies. Self-update replaces the
+  gateway's image and keeps its container settings, so an existing
+  installation receives the hardening when Compose next recreates the
+  container.
 - **Control-channel authentication.** Nothing but file permissions
   authenticates the Server: a `0700` directory and `0600` sockets on a volume
   only the Server and the gateway mount. Both run as the same user, so a peer
@@ -332,9 +339,10 @@ records what was checked and what follows.
 
 Follow-up work, each in its own change: the Docker tool of ADR 0006
 Amendment 2 and the removal of the runner's socket, and a restore check that
-the escrowed key opens the snapshot's data keys, both done; a log of built-in
-releases on the Safe's volume until device-signed approvals exist; and
-hardening of the gateway container with a refusal to start without its volume.
+the escrowed key opens the snapshot's data keys, and hardening of the gateway
+container with a refusal to create a key without its volume, all done; and a
+log of built-in releases on the Safe's volume until device-signed approvals
+exist.
 
 ## References
 

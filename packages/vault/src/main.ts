@@ -40,6 +40,8 @@ const runtime = await startAgentGatewayRuntime({
   codexListenerAuthority,
   codexSpillPath,
   safeMasterKeyPath,
+  // Without its volume the key would live in the container layer and vanish on recreate.
+  requireMountedSafeState: true,
 });
 console.log(`verity-agent-gateway: ready (health port ${String(runtime.healthPort)})`);
 

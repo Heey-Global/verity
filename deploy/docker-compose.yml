@@ -416,6 +416,15 @@ services:
     memswap_limit: ${VERITY_AGENT_GATEWAY_MEMORY_SWAP:-512m}
     cpus: ${VERITY_AGENT_GATEWAY_CPUS:-1}
     pids_limit: ${VERITY_AGENT_GATEWAY_PIDS_LIMIT:-128}
+    # The Safe holds the master key of built-in secrets in memory (ADR 0035). It needs no
+    # capability, writes only its two volumes, and must not leave the key in a core dump.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    security_opt: [no-new-privileges=true]
+    cap_drop: [ALL]
+    ulimits:
+      core: 0
     entrypoint:
       - /usr/bin/tini
       - --

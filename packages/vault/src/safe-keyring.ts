@@ -24,6 +24,7 @@ import {
   type SafeImportKey,
   type SafeKeyOwner,
 } from '@verity/secret-contracts';
+import { SafeStateNotMountedError, isMountPoint } from './safe-state-mount.js';
 
 /**
  * The Safe's keys for built-in storage (ADR 0035). The master key never leaves this
@@ -98,8 +99,12 @@ export class SafeKeyringError extends Error {
  */
 export async function loadSafeKeyring(
   path: string,
+  options: {
+    /** Create a key only in a directory that is its own mount, as the gateway's volume is. */
+    requireMountedState?: boolean;
+  } = {},
 ): Promise<{ keyring: SafeKeyring; created: boolean }> {
-  const { key, created } = await loadOrCreateMasterKey(path);
+  const { key, created } = await loadOrCreateMasterKey(path, options.requireMountedState === true);
   try {
     return { keyring: createSafeKeyring(key), created };
   } finally {
@@ -107,9 +112,15 @@ export async function loadSafeKeyring(
   }
 }
 
-async function loadOrCreateMasterKey(path: string): Promise<{ key: Buffer; created: boolean }> {
+async function loadOrCreateMasterKey(
+  path: string,
+  requireMountedState: boolean,
+): Promise<{ key: Buffer; created: boolean }> {
   const existing = await readMasterKey(path);
   if (existing !== undefined) return { key: existing, created: false };
+  // An existing key is used wherever it lies: refusing it would not bring its values back.
+  if (requireMountedState && !(await isMountPoint(dirname(path))))
+    throw new SafeStateNotMountedError();
   const temporary = join(dirname(path), `.safe-master-${randomBytes(8).toString('hex')}`);
   const key = randomBytes(KEY_BYTES);
   let kept = false;
