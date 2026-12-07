@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -9,6 +9,7 @@ import { DopplerSecretResolutionError } from './doppler-secret-download.js';
 import { RestrictedHttpJsonRejectedError } from './restricted-http-json-connector.js';
 import { sealForSafe } from './safe-import-test-seal.js';
 import { SafeKeyringError, createSafeKeyring, type SafeKeyring } from './safe-keyring.js';
+import { readSafeReleaseLog } from './safe-release-log.js';
 import {
   SecretSafeOutdatedError,
   assertSecretSafeOperation,
@@ -34,7 +35,10 @@ afterEach(async () => {
 
 const upstream: { headers: Record<string, string>[] } = { headers: [] };
 
-async function start(keyring: SafeKeyring | undefined): Promise<string> {
+async function start(
+  keyring: SafeKeyring | undefined,
+  options: { releaseLog?: boolean } = {},
+): Promise<string> {
   if (root !== undefined) await rm(root, { recursive: true, force: true });
   root = await mkdtemp(join(tmpdir(), 'vsb-'));
   const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
@@ -42,6 +46,7 @@ async function start(keyring: SafeKeyring | undefined): Promise<string> {
   server = await startSecretHttpServer({
     socketPath,
     keyring,
+    releaseLogPath: options.releaseLog === false ? undefined : join(root, 'safe-releases.json'),
     // Built-in sources must never reach Doppler.
     resolveSecret: () => Promise.reject(new Error('Doppler was asked for a built-in secret')),
     transport: async (input) => {
@@ -288,5 +293,78 @@ describe('Safe built-in storage', () => {
     await expect(
       releaseSecretValue({ socketPath: without, projectId: 'shop', source }),
     ).rejects.toBeInstanceOf(DopplerSecretResolutionError);
+  });
+
+  // `release` opens whatever ciphertext the Server sends, so a compromised Server can
+  // read built-in values. The Safe's own log is what shows it afterwards; a release it
+  // did not record would leave no trace the Server cannot erase.
+  describe('release log', () => {
+    it('records a built-in release with its secret, project and version', async () => {
+      const socketPath = await start(keyring);
+      const source = await stored(socketPath, 'mc-live-key');
+      const logPath = join(root!, 'safe-releases.json');
+      expect(await readSafeReleaseLog(logPath)).toBeUndefined();
+
+      await releaseSecretValue({ socketPath, projectId: 'outlet', source: forRelease(source) });
+
+      const log = await readSafeReleaseLog(logPath);
+      expect(log).toMatchObject({ total: 1 });
+      expect(log?.entries).toEqual([
+        {
+          at: expect.any(String),
+          secretId: 'sec_1',
+          projectId: 'shop',
+          usedInProjectId: 'outlet',
+          name: 'MAILCHIMP_API_KEY',
+          version: 1,
+        },
+      ]);
+      expect(await readFile(logPath, 'utf8')).not.toContain('mc-live-key');
+    });
+
+    it('does not record what brokered HTTP injects or what an import stores', async () => {
+      const socketPath = await start(keyring);
+      const source = await stored(socketPath, 'mc-live-key');
+      const result = await useSecretHttp({
+        socketPath,
+        projectId: 'shop',
+        request: {
+          method: 'GET',
+          url: 'https://api.example.com/v1/lists',
+          secretAlias: binding.name,
+          auth: { header: 'authorization', scheme: 'Bearer' },
+        },
+        secrets: [source],
+        authorize: async () => true,
+      });
+      expect(result.status).toBe(200);
+      expect(await readSafeReleaseLog(join(root!, 'safe-releases.json'))).toBeUndefined();
+    });
+
+    it('releases nothing built-in without a place to record it', async () => {
+      const socketPath = await start(keyring, { releaseLog: false });
+      const source = await stored(socketPath, 'mc-live-key');
+      await expect(
+        releaseSecretValue({ socketPath, projectId: 'shop', source: forRelease(source) }),
+      ).rejects.toBeInstanceOf(DopplerSecretResolutionError);
+    });
+
+    it('releases nothing built-in while its log is damaged or cannot be written', async () => {
+      const socketPath = await start(keyring);
+      const source = await stored(socketPath, 'mc-live-key');
+      const logPath = join(root!, 'safe-releases.json');
+      await writeFile(logPath, '{"format":1');
+      await expect(
+        releaseSecretValue({ socketPath, projectId: 'shop', source: forRelease(source) }),
+      ).rejects.toBeInstanceOf(DopplerSecretResolutionError);
+      // Not repaired by starting over: that would erase what the log showed.
+      expect(await readFile(logPath, 'utf8')).toBe('{"format":1');
+
+      await rm(logPath);
+      await mkdir(logPath);
+      await expect(
+        releaseSecretValue({ socketPath, projectId: 'shop', source: forRelease(source) }),
+      ).rejects.toBeInstanceOf(DopplerSecretResolutionError);
+    });
   });
 });

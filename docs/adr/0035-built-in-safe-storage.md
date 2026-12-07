@@ -4,7 +4,7 @@
 - Date: 2026-12-05
 - Amended: 2026-12-06 (escrow recipient comes from the Server and is pinned;
   security review), 2026-12-07 (restore checks the snapshot's data keys;
-  gateway container hardened)
+  gateway container hardened; the Safe logs plaintext releases)
 - Implements: step 3 of [ADR 0034](0034-secret-safe-service.md)
 - Amends: [ADR 0023](0023-multi-user-projects-and-turn-identity.md) (who may
   approve secret use), [ADR 0034](0034-secret-safe-service.md) (ownership
@@ -245,6 +245,23 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   of the database, backups, logs and every process that cannot reach the Safe's
   socket; it protects against a compromised Server only once approvals are
   signed on a device and checked by the Safe (ADR 0034 step 5).
+- Until then the Safe records every plaintext release of a built-in value in
+  `safe-releases.json` beside its master key: time, secret ID, the secret's
+  project, the project it was used in, name and version, never the value. The
+  entry is on disk before the value leaves the Safe; when the Safe has no log
+  path or the log is damaged or cannot be written, it releases nothing built-in
+  and says so in its container log instead of starting a new one. A deleted
+  file does start over, with a new `since`. Each release is also written to the
+  container log. The file keeps the newest 256 entries, and its `total` counts
+  every release since `since`, so flooding the log still shows.
+  Doppler releases are not recorded: the Server holds the token that reads
+  them. Values injected into brokered HTTP are not released in plaintext and
+  are not recorded either. The log is outside the Safe socket's reach, not
+  outside the Server's: with the Docker socket it can rewrite the volume and
+  the container. Tampering therefore needs that route, and the log is a record
+  to check after an incident, not a control. An administrator reads it on the
+  host, for example with
+  `docker compose exec verity-agent-gateway cat /var/lib/verity-agent-gateway/safe-releases.json`.
 - The import scheme does not authenticate the sender. The import key is
   public, so a compromised Server can store a value of its own choosing, for
   example a token for an account it controls, or replay a person's earlier
@@ -341,10 +358,10 @@ records what was checked and what follows.
 
 Follow-up work, each in its own change: the Docker tool of ADR 0006
 Amendment 2 and the removal of the runner's socket, and a restore check that
-the escrowed key opens the snapshot's data keys, and hardening of the gateway
-container with a refusal to create a key without its volume, all done; and a
-log of built-in releases on the Safe's volume until device-signed approvals
-exist.
+the escrowed key opens the snapshot's data keys, hardening of the gateway
+container with a refusal to create a key without its volume, and a log of
+built-in releases on the Safe's volume until device-signed approvals exist,
+all done.
 
 ## References
 
