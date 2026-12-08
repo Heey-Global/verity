@@ -428,11 +428,12 @@ describe('placeholder leaf issuer', () => {
     expect(long.validTo).toBe(ca.validTo);
     // Nor does it begin before the CA, made moments ago.
     expect(Date.parse(long.validFrom)).toBeGreaterThanOrEqual(Date.parse(ca.validFrom));
-    // Its AKI is the SHA-1 of the CA's key bits (an uncompressed P-256 point).
+    // Its AKI is the leftmost 160 bits of the SHA-256 of the CA's key bits (RFC 7093).
     const keyBits = ca.publicKey.export({ type: 'spki', format: 'der' }).subarray(-65);
-    const expected = createHash('sha1')
+    const expected = createHash('sha256')
       .update(keyBits)
       .digest('hex')
+      .slice(0, 40)
       .toUpperCase()
       .match(/../gu)!
       .join(':');
