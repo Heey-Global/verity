@@ -30,6 +30,24 @@ const EVENT_STREAM_IDLE_TIMEOUT_MS = 5 * 60_000;
 const MCP_TIMEOUT_MS = 60_000;
 const BINDING_HEADER = 'x-verity-mcp-binding';
 const RESPONSE_HEADERS = ['content-type', 'mcp-session-id'] as const;
+const CHALLENGE_ERRORS = ['invalid_token', 'insufficient_scope', 'invalid_request'] as const;
+export type HttpMcpChallengeError = (typeof CHALLENGE_ERRORS)[number] | 'other' | 'absent';
+
+/**
+ * The RFC 6750 error code of a Bearer challenge, reduced to the known codes so
+ * it can be logged: the description and other parameters are upstream text.
+ */
+export function httpMcpChallengeError(
+  header: string | string[] | undefined,
+): HttpMcpChallengeError {
+  const value = Array.isArray(header) ? header.join(', ') : header;
+  if (value === undefined || !/^\s*Bearer\b/iu.test(value)) return 'absent';
+  const code = /(?:^|[\s,])error\s*=\s*"?([A-Za-z_]+)"?/u.exec(value)?.[1];
+  if (code === undefined) return 'absent';
+  return (CHALLENGE_ERRORS as readonly string[]).includes(code)
+    ? (code as HttpMcpChallengeError)
+    : 'other';
+}
 
 class McpUpstreamFailure extends Error {
   constructor(
@@ -68,6 +86,9 @@ export interface HttpMcpProxyDeps {
       | { readonly caller: Pick<McpGatewayCaller, 'sessionId' | 'turnId'> }
       | { readonly userId: string | undefined };
   }): Promise<HttpMcpProxyConnection | undefined>;
+  /** The upstream refused the credential the proxy attached (HTTP 401 with
+   *  `invalid_token`). Lets the connection stop reporting itself as authorized. */
+  onAuthorizationRejected?: (connection: HttpMcpProxyConnection) => Promise<void>;
 }
 
 export function isForbiddenHttpMcpAddress(address: string): boolean {
@@ -190,6 +211,7 @@ export async function forwardHttpMcp(
   headers: Record<string, string>;
   body: IncomingMessage;
   eventStream: boolean;
+  challengeError: HttpMcpChallengeError;
 }> {
   await assertProjectTransportAuthority();
   signal = projectTransportSignal(signal ?? new AbortController().signal);
@@ -267,6 +289,7 @@ export async function forwardHttpMcp(
           headers: safeHeaders,
           body: response,
           eventStream,
+          challengeError: httpMcpChallengeError(response.headers['www-authenticate']),
         });
       },
     );
@@ -368,7 +391,11 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
           ].includes(request.body.method)
             ? request.body.method
             : 'other';
-        const context = { connectionId, rpcMethod };
+        const context = {
+          connectionId,
+          rpcMethod,
+          authorizationSent: connection.authorization !== undefined,
+        };
         request.log.info({ ...context, stage: 'intercept' }, 'MCP proxy interception started');
         let interception;
         try {
@@ -455,6 +482,7 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
         let hijacked = false;
         let upstreamStatus: number | undefined;
         let contentType: string | undefined;
+        let challengeError: HttpMcpChallengeError | undefined;
         let headersMs: number | undefined;
         let firstByteMs: number | undefined;
         let upstreamEndMs: number | undefined;
@@ -468,6 +496,7 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
           requestWrittenMs,
           upstreamStatus,
           contentType,
+          challengeError,
           headersMs,
           firstByteMs,
           upstreamEndMs,
@@ -528,6 +557,22 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
             upstreamEndMs = performance.now() - upstreamStarted;
             request.log.info({ ...diagnostics(), stage: 'end' }, 'MCP proxy upstream body ended');
           });
+          challengeError = response.challengeError;
+          if (
+            response.status === 401 &&
+            response.challengeError === 'invalid_token' &&
+            connection.authorization !== undefined &&
+            deps.onAuthorizationRejected !== undefined
+          ) {
+            try {
+              await deps.onAuthorizationRejected(connection);
+            } catch {
+              request.log.warn(
+                { ...context, stage: 'headers' },
+                'MCP rejected credential could not be invalidated',
+              );
+            }
+          }
           if (response.status >= 400) {
             request.log.warn(
               {

@@ -1,0 +1,149 @@
+import Fastify from 'fastify';
+import { EventEmitter } from 'node:events';
+import type { RequestOptions } from 'node:https';
+import { PassThrough } from 'node:stream';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  httpMcpChallengeError,
+  registerHttpMcpProxyRoute,
+  type HttpMcpProxyConnection,
+} from './http-mcp-proxy.js';
+
+const upstream = vi.hoisted(() => ({
+  request: vi.fn(),
+  lookup: vi.fn(),
+  sent: [] as RequestOptions[],
+}));
+vi.mock('node:https', async (original) => ({
+  ...(await original<typeof import('node:https')>()),
+  request: upstream.request,
+}));
+vi.mock('./internal-listener.js', () => ({
+  internalConnectionGenerationSignal: () => new AbortController().signal,
+  internalConnectionIdentity: () => ({ projectId: 'project', containerGeneration: 'generation' }),
+}));
+
+/** Answers every upstream request with one fixed response. */
+function answer(status: number, headers: Record<string, string>, body: string) {
+  upstream.request.mockImplementation(
+    (options: RequestOptions, callback: (response: PassThrough) => void) => {
+      upstream.sent.push(options);
+      const request = Object.assign(new EventEmitter(), {
+        setTimeout: vi.fn(),
+        destroy: vi.fn(),
+        end: () => {
+          const response = Object.assign(new PassThrough(), {
+            statusCode: status,
+            headers,
+            setTimeout: vi.fn(),
+          });
+          callback(response);
+          response.end(body);
+        },
+      });
+      return request;
+    },
+  );
+}
+
+const oauthConnection: HttpMcpProxyConnection = {
+  id: 'peloton',
+  url: 'https://mcp.example.com/',
+  authorization: 'Bearer stored-access-token',
+};
+
+async function callTool(onAuthorizationRejected?: (c: HttpMcpProxyConnection) => Promise<void>) {
+  const app = Fastify();
+  registerHttpMcpProxyRoute(app, {
+    resolveCaller: async () => ({ sessionId: 'session', turnId: 'turn' }),
+    resolveConnection: async () => oauthConnection,
+    ...(onAuthorizationRejected === undefined ? {} : { onAuthorizationRejected }),
+  });
+  try {
+    return await app.inject({
+      method: 'POST',
+      url: '/internal/mcp-proxy',
+      headers: {
+        authorization: 'Bearer turn-token',
+        'x-verity-mcp-binding': 'peloton',
+        'content-type': 'application/json',
+        'mcp-session-id': 'protocol-session',
+      },
+      payload: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'schedule' } },
+    });
+  } finally {
+    await app.close();
+  }
+}
+
+beforeEach(() => {
+  upstream.request.mockReset();
+  upstream.sent = [];
+});
+
+describe('HTTP MCP proxy credentials', () => {
+  // Servers such as Peloton's answer initialize and tools/list without a token,
+  // so a credential dropped on tools/call only shows up on the one tool that needs it.
+  it('sends the connection credential upstream on tools/call, never the turn token', async () => {
+    answer(200, { 'content-type': 'application/json' }, '{"jsonrpc":"2.0","id":1,"result":{}}');
+    const response = await callTool();
+    expect(response.statusCode).toBe(200);
+    expect(upstream.sent).toHaveLength(1);
+    expect(upstream.sent[0]!.headers).toMatchObject({
+      authorization: 'Bearer stored-access-token',
+      'mcp-session-id': 'protocol-session',
+    });
+  });
+
+  // The connection kept showing as authorized while the server refused every
+  // authenticated call; the refusal has to reach the credential store.
+  it('reports a refused credential and still passes the refusal to the agent', async () => {
+    const rejected = vi.fn(async () => undefined);
+    answer(
+      401,
+      {
+        'content-type': 'application/json',
+        'www-authenticate':
+          'Bearer, realm="Peloton MCP", error="invalid_token", error_description="Peloton token cache miss"',
+      },
+      '{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"Authentication required"}}',
+    );
+    const response = await callTool(rejected);
+    expect(response.statusCode).toBe(401);
+    expect(response.body).toContain('Authentication required');
+    expect(rejected).toHaveBeenCalledWith(oauthConnection);
+  });
+
+  it.each([
+    ['a missing scope', 'Bearer error="insufficient_scope"', 403],
+    ['a challenge without an error', 'Bearer resource_metadata="https://x/"', 401],
+  ])('keeps the credential on %s', async (_case, challenge, status) => {
+    const rejected = vi.fn(async () => undefined);
+    answer(status, { 'www-authenticate': challenge }, '{}');
+    await callTool(rejected);
+    expect(rejected).not.toHaveBeenCalled();
+  });
+
+  it('answers the agent even when invalidating the credential fails', async () => {
+    answer(401, { 'www-authenticate': 'Bearer error="invalid_token"' }, '{"error":"x"}');
+    const response = await callTool(async () => {
+      throw new Error('store unavailable');
+    });
+    expect(response.statusCode).toBe(401);
+  });
+});
+
+describe('httpMcpChallengeError', () => {
+  it.each([
+    ['Bearer, realm="Peloton MCP", error="invalid_token"', 'invalid_token'],
+    ['Bearer error=invalid_token', 'invalid_token'],
+    ['Bearer realm="x", error="insufficient_scope", scope="a"', 'insufficient_scope'],
+    ['Bearer error="something_new"', 'other'],
+    ['Bearer realm="x"', 'absent'],
+    ['Basic realm="x", error="invalid_token"', 'absent'],
+    [undefined, 'absent'],
+  ])('reads %s as %s', (header, expected) => {
+    expect(httpMcpChallengeError(header)).toBe(expected);
+  });
+});

@@ -198,3 +198,35 @@ export async function httpMcpAuthorization(
     return `Bearer ${token.access_token}`;
   });
 }
+
+/**
+ * Drops an OAuth access token the MCP server refused (`invalid_token`). Without
+ * this the connection kept reporting itself as authorized while every
+ * authenticated tool call failed. A refresh token, when present, stays so the
+ * next call can obtain a new access token; without one the connection asks to
+ * be reconnected. Only the refused token is dropped: a reconnect that stored a
+ * new one in the meantime is kept.
+ */
+export async function invalidateHttpMcpOAuthAccessToken(
+  store: EventStore,
+  connectionId: string,
+  rejectedAuthorization: string,
+): Promise<boolean> {
+  return withConnectionLock(store, connectionId, async () => {
+    const current = (await store.listHttpMcpConnections()).find(
+      (candidate) => candidate.id === connectionId,
+    );
+    if (
+      current === undefined ||
+      current.authType !== 'oauth' ||
+      current.oauthAccessToken == null ||
+      `Bearer ${current.oauthAccessToken}` !== rejectedAuthorization
+    )
+      return false;
+    return store.updateHttpMcpOAuthTokens(current.id, {
+      accessToken: null,
+      refreshToken: current.oauthRefreshToken ?? null,
+      expiresAt: null,
+    });
+  });
+}

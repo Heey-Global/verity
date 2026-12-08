@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { EventStore, HttpMcpConnectionRecord } from '@verity/store';
 
-import { completeHttpMcpOAuth, httpMcpAuthorization } from './http-mcp-oauth.js';
+import {
+  completeHttpMcpOAuth,
+  httpMcpAuthorization,
+  invalidateHttpMcpOAuthAccessToken,
+} from './http-mcp-oauth.js';
+import { McpOAuthAuthorizationRequired } from './http-mcp-oauth-errors.js';
 
 const transport = vi.hoisted(() => ({ request: vi.fn(), internal: vi.fn() }));
 vi.mock('./http-mcp-oauth-discovery.js', async (original) => ({
@@ -262,5 +267,73 @@ describe('token requests after setup', () => {
       false,
       internal,
     );
+  });
+});
+
+// A token the server refused stayed stored without expiry, so the connection
+// showed as authorized and every authenticated tool call failed again.
+describe('refused access tokens', () => {
+  function storeWith(current: HttpMcpConnectionRecord) {
+    let record = current;
+    const update = vi.fn(
+      async (_id: string, tokens: Parameters<EventStore['updateHttpMcpOAuthTokens']>[1]) => {
+        record = {
+          ...record,
+          oauthAccessToken: tokens.accessToken,
+          oauthRefreshToken: tokens.refreshToken,
+          oauthExpiresAt: tokens.expiresAt,
+        };
+        return true;
+      },
+    );
+    const store = {
+      listHttpMcpConnections: async () => [record],
+      updateHttpMcpOAuthTokens: update,
+    } as unknown as EventStore;
+    return { store, update, current: () => record };
+  }
+  const authorized = {
+    ...connection,
+    oauthAccessToken: 'refused',
+    oauthRefreshToken: null,
+    oauthExpiresAt: null,
+  };
+
+  it('drops the refused token so the connection asks to be reconnected', async () => {
+    const { store, current } = storeWith(authorized);
+    await expect(httpMcpAuthorization(store, authorized)).resolves.toBe('Bearer refused');
+    await expect(
+      invalidateHttpMcpOAuthAccessToken(store, authorized.id, 'Bearer refused'),
+    ).resolves.toBe(true);
+    expect(current().oauthAccessToken).toBeNull();
+    await expect(httpMcpAuthorization(store, authorized)).rejects.toBeInstanceOf(
+      McpOAuthAuthorizationRequired,
+    );
+  });
+
+  it('keeps a refresh token so the next call obtains a new access token', async () => {
+    const { store, current } = storeWith({ ...authorized, oauthRefreshToken: 'refresh' });
+    await invalidateHttpMcpOAuthAccessToken(store, authorized.id, 'Bearer refused');
+    expect(current()).toMatchObject({ oauthAccessToken: null, oauthRefreshToken: 'refresh' });
+    const request = vi.fn().mockResolvedValue({ access_token: 'renewed' });
+    await expect(httpMcpAuthorization(store, authorized, request)).resolves.toBe('Bearer renewed');
+  });
+
+  it('keeps a token stored by a reconnect after the refused call started', async () => {
+    const { store, update } = storeWith({ ...authorized, oauthAccessToken: 'reconnected' });
+    await expect(
+      invalidateHttpMcpOAuthAccessToken(store, authorized.id, 'Bearer refused'),
+    ).resolves.toBe(false);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('never touches a static credential', async () => {
+    const { store, update } = storeWith({
+      ...authorized,
+      authType: 'static',
+      authorization: 'Bearer refused',
+    });
+    await invalidateHttpMcpOAuthAccessToken(store, authorized.id, 'Bearer refused');
+    expect(update).not.toHaveBeenCalled();
   });
 });
