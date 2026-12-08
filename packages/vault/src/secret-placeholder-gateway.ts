@@ -361,8 +361,11 @@ async function handleRequest(
   });
 
   upstream.on('response', (upstreamResponse) => {
+    const status = upstreamResponse.statusCode ?? 502;
+    const bodyless = request.method === 'HEAD' || status === 204 || status === 304;
     const encoding = (upstreamResponse.headers['content-encoding'] ?? 'identity').toLowerCase();
-    if (encoding !== 'identity') {
+    // Only a body needs reading for redaction; a response without one passes as it is.
+    if (!bodyless && encoding !== 'identity' && encoding !== '') {
       upstreamResponse.destroy();
       refuse(response, 502, 'the upstream answered in an encoding the gateway cannot redact');
       return;
@@ -370,8 +373,6 @@ async function handleRequest(
     const outgoing: string[] = [];
     const raw = upstreamResponse.rawHeaders;
     // Redaction may change a body's length; a response without a body keeps its own.
-    const status = upstreamResponse.statusCode ?? 502;
-    const bodyless = request.method === 'HEAD' || status === 204 || status === 304;
     for (let index = 0; index + 1 < raw.length; index += 2) {
       const name = raw[index]!.toLowerCase();
       if (DROPPED_RESPONSE_HEADERS.has(name)) continue;

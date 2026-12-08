@@ -1,3 +1,5 @@
+import { X509Certificate } from 'node:crypto';
+
 import type { AgentGatewayConfiguration } from './agent-gateway-control.js';
 import type { ClaudeEgressMtlsMaterial } from './claude-egress-mtls.js';
 import {
@@ -10,6 +12,16 @@ import {
   type PlaceholderLeafIssuer,
 } from './secret-placeholder-leaf.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+
+/** What identifies a CA: its certificate's fingerprint, or the text itself when it is
+ *  no certificate, which the issuer then refuses with its own reason. */
+function caIdentity(cert: string): string {
+  try {
+    return new X509Certificate(cert).fingerprint256;
+  } catch {
+    return cert;
+  }
+}
 
 /** How often expired placeholders are wiped even when nothing asks for them. */
 const SWEEP_INTERVAL_MS = 30_000;
@@ -90,8 +102,15 @@ export function createPlaceholderGatewayController(options: {
     }
     // The egress mTLS material rotates first: a CA that cannot be used must not hold
     // back the trust the same configuration brings.
-    gateway?.reloadTls(tls);
-    if (section.ca.cert !== caCert) {
+    try {
+      gateway?.reloadTls(tls);
+    } catch (error) {
+      await stop();
+      throw error;
+    }
+    // Compared by certificate, so a CA that only differs in its PEM layout is the same.
+    const fingerprint = caIdentity(section.ca.cert);
+    if (fingerprint !== caCert) {
       let next: PlaceholderLeafIssuer;
       try {
         next = createIssuer(section.ca);
@@ -105,7 +124,7 @@ export function createPlaceholderGatewayController(options: {
       // Server sees, rather than leaving them to fail every handshake unnoticed.
       if (caCert !== undefined) await stop();
       issuer = next;
-      caCert = section.ca.cert;
+      caCert = fingerprint;
     }
     if (gateway !== undefined) return;
     gateway = await start({

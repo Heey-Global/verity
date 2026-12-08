@@ -545,6 +545,19 @@ describe('placeholder gateway', () => {
     expect((await send({ headers: { authorization: `Bearer ${placeholder}` } })).status).toBe(200);
   });
 
+  it('passes an encoded response without a body', async () => {
+    const placeholder = await start();
+    answer = (_request, response) => {
+      response.writeHead(200, { 'content-encoding': 'gzip', 'content-length': '20' });
+      response.end();
+    };
+    const reply = await send({
+      method: 'HEAD',
+      headers: { authorization: `Bearer ${placeholder}` },
+    });
+    expect(reply.status).toBe(200);
+  });
+
   it('keeps the length of a response without a body', async () => {
     const placeholder = await start();
     answer = (_request, response) => {

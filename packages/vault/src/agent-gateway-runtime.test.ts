@@ -99,6 +99,13 @@ describe('standalone agent gateway runtime', () => {
       placeholder: { ca },
     });
     expect(runtime.status()).toMatchObject({ placeholderReady: true, placeholderPort: 9445 });
+    // The same CA in another PEM layout is no new CA: nothing restarts.
+    await configureAgentGateway(join(root, 'control.sock'), {
+      ...configuration,
+      placeholder: { ca: { ...ca, cert: ca.cert.replaceAll('\n', '\r\n') } },
+    });
+    expect(startPlaceholderGateway).toHaveBeenCalledOnce();
+    expect(gateway.close).not.toHaveBeenCalled();
     await expect(assertSecretSafeOperation(safeSocket, 'placeholder')).resolves.toBeUndefined();
     // Issued only to the peer the gateway's bindings give the project.
     const issue = (projectId: string) =>
