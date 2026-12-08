@@ -67,6 +67,7 @@ import { installProjects } from './server-projects.js';
 import { installPeople, peopleDirectQueries, sharedProjectPeople } from './server-people.js';
 import { installSafeSecretShares } from './safe-secret-share-routes.js';
 import { installSafeSecrets } from './safe-secret-routes.js';
+import { installSecretDestinations } from './secret-destination-routes.js';
 import { installProjectPullRequests } from './server-project-pull-requests.js';
 import { createPrRepairTurns } from './server-pr-repair.js';
 import { installRepairSupervision, installRepairRoutes } from './server-repair-supervision.js';
@@ -347,6 +348,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     const safeSecrets = { store: deps.eventStore, ...deps.safeSecrets };
     installSafeSecrets(app, safeSecrets);
     installSafeSecretShares(app, safeSecrets);
+    installSecretDestinations(app, safeSecrets);
   }
   installProjectContext(app, ctx);
   const { wikiProposals, installWikiFiles } = createServerWikiProposals(app, ctx);

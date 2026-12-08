@@ -73,6 +73,7 @@ import type { TeamAvailability } from './uplink-feature-state.js';
 import type { WorktreeProvisioner } from './worktree.js';
 import type { InspectionTrust } from './sandbox-updates.js';
 import type { SignInRecorder } from './provider-sign-in-recorder.js';
+import type { SecretDestinationApprovals } from './secret-destination-approvals.js';
 
 export interface ServerDeps {
   dependencyCapacity?: DependencyCapacity | undefined;
@@ -218,6 +219,8 @@ export interface ServerDeps {
   /** Secrets stored in Verity (ADR 0035), backing `/projects/:id/safe-secrets`. Absent →
    *  the routes are not installed. */
   safeSecrets?: SafeSecretRouteDeps | undefined;
+  /** "Remember this destination" on brokered HTTP cards (ADR 0036). Absent → not offered. */
+  secretDestinationApprovals?: SecretDestinationApprovals | undefined;
   /** Re-attest Docker/runsc for health probes when the Secret Job runtime is required. */
   secretJobRuntimeReadiness?: (() => Promise<void>) | undefined;
   /** Expo notification transport + durable receipt worker. The factory form

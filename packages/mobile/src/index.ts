@@ -234,6 +234,15 @@ export {
 } from './ui/modelPicker.js';
 export { secretGrantScopes, type StandingSecretGrantScope } from './ui/secretGrantScopes.js';
 export {
+  secretDestinationOffer,
+  type SecretDestinationOffer,
+} from './ui/secretDestinationOffer.js';
+export {
+  SECRET_DESTINATION_LIMIT,
+  suggestDestinations,
+  type DestinationSuggestion,
+} from './ui/destinationCatalog.js';
+export {
   brokeredAuthSentence,
   brokeredHttpSummary,
   brokeredHttpTitle,

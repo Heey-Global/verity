@@ -125,6 +125,49 @@ describe('Session control routes', () => {
     });
   });
 
+  it('checks a remembered destination before deciding and stores it only after', async () => {
+    // ADR 0036: a refused "Remember" must not quietly turn into a one-off approval, and a
+    // card decided elsewhere must never change a secret's destinations.
+    let check: 'ok' | 'manage_required' | 'unavailable' = 'manage_required';
+    const rememberDestination = vi.fn(
+      async (_request: unknown, _id: string, _tool: string, phase: 'check' | 'save') =>
+        phase === 'check' ? check : ('ok' as const),
+    );
+    const routes = Fastify();
+    registerSessionControlRoutes(routes, { ...deps, rememberDestination });
+    const allow = (payload: object = {}) =>
+      routes.inject({
+        method: 'POST',
+        url: '/sessions/s1/permissions/tool-1',
+        payload: { behavior: 'allow', rememberDestination: true, ...payload },
+      });
+    const refused = await allow();
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json()).toMatchObject({ code: 'destination_manage_required' });
+    check = 'unavailable';
+    expect((await allow()).statusCode).toBe(409);
+    expect((await allow({ updatedInput: { url: 'x' } })).statusCode).toBe(400);
+    expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
+    expect(rememberDestination.mock.calls.map((call) => call[3])).toEqual(['check', 'check']);
+
+    check = 'ok';
+    const saved = await allow();
+    expect(saved.json()).toMatchObject({ decided: true, destinationRemembered: true });
+    expect(rememberDestination.mock.calls.map((call) => call[3]).slice(2)).toEqual([
+      'check',
+      'save',
+    ]);
+    // A save that fails after the allow is reported; the allow stands.
+    rememberDestination
+      .mockImplementationOnce(async () => 'ok')
+      .mockRejectedValueOnce(new Error('audit unavailable'));
+    expect((await allow()).json()).toMatchObject({ decided: true, destinationRemembered: false });
+    // A card someone else decided first is not this allow: nothing is stored.
+    vi.mocked(deps.conductor.decidePermission).mockResolvedValueOnce(false);
+    expect((await allow()).statusCode).toBe(404);
+    expect(rememberDestination.mock.calls.at(-1)?.[3]).toBe('check');
+  });
+
   it('refuses to allow a prompt the requester may not allow, but lets them deny it', async () => {
     const restricted = Fastify();
     const mayAllowPermission = vi.fn(async () => false);

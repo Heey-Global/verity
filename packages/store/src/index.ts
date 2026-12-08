@@ -384,6 +384,15 @@ export {
   type SafeSecretUsageRule,
 } from './safe-secrets.js';
 export {
+  SECRET_DESTINATION_LIMIT,
+  SecretDestinationLimitError,
+  SecretDestinationStore,
+  SecretDestinationTargetGoneError,
+  dopplerDestinationKey,
+  type SecretDestinationChangeRecorder,
+  type SecretDestinationTarget,
+} from './secret-destinations.js';
+export {
   SafeKeyEscrowStore,
   type SafeKeyEscrowEvent,
   type SafeKeyEscrowReason,

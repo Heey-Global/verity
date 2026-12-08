@@ -10,6 +10,7 @@ import {
   UsageChoice,
   useSafeSecretList,
 } from '../../../../components/settings/SafeSecretParts';
+import { SecretDestinations } from '../../../../components/settings/SecretDestinations';
 import {
   SettingsGroup,
   SettingsListPanel,
@@ -21,6 +22,7 @@ import { Button, Row, useConfirm } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
 import { safeSecretErrorMessage, secretUsageText } from '../../../../lib/safeSecrets';
 import { projectIdParam } from '../../../../lib/useProjectDetail';
+import { useProjectAccess } from '../../../../lib/useProjectAccess';
 
 export default function ProjectSecretScreen() {
   const { id, secretId } = useLocalSearchParams<{ id: string | string[]; secretId?: string }>();
@@ -57,6 +59,7 @@ export function ProjectSecretView({
   const [replacing, setReplacing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirm, confirmSheet] = useConfirm();
+  const access = useProjectAccess(client, projectId);
   const secret = list?.secrets.find((candidate) => candidate.id === secretId);
 
   if (list !== null && secret === undefined) {
@@ -194,6 +197,16 @@ export function ProjectSecretView({
           )}
         </SettingsListPanel>
       </SettingsGroup>
+      <SecretDestinations
+        client={client}
+        projectId={projectId}
+        secret={secret}
+        {...(fromElsewhere ? { managedIn: projectName(secret.sharedFrom!) } : {})}
+        canManage={access?.manage === true}
+        confirm={confirm}
+        onChanged={(destinations) => update({ ...secret, destinations })}
+        onError={setError}
+      />
       {fromElsewhere || ownersOnly ? (
         <SettingsGroup title="Who can use it">
           <SettingsListPanel>

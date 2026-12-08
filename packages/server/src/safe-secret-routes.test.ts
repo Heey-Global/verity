@@ -210,6 +210,7 @@ describe('secrets stored in Verity', () => {
       [
         'createdAt',
         'createdBy',
+        'destinations',
         'id',
         'name',
         'owner',

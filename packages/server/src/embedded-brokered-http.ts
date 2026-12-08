@@ -23,6 +23,8 @@ import {
 } from './brokered-http-tool.js';
 import { secretHttpSocketPath } from '@verity/vault';
 import type { EmbeddedServerConfig } from './embedded-types.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
+import { createSecretDestinationApprovals } from './secret-destination-approvals.js';
 
 export function createEmbeddedBrokeredHttp(
   db: Kysely<Database>,
@@ -33,6 +35,7 @@ export function createEmbeddedBrokeredHttp(
     | 'hasProjectPermission'
     | 'projectSandboxes'
     | 'projectTeam'
+    | 'secretDestinations'
   >,
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
@@ -128,11 +131,13 @@ export function createEmbeddedBrokeredHttp(
     }),
     audit: secretAudit,
   };
+  const secretDestinationPolicy = createSecretDestinationPolicy(eventStore);
   const brokeredHttpTool = createBrokeredHttpTool({
     requireApprovalBinding: true,
     getProjectBindings: getBrokeredProjectBindings,
     secretAccess,
     consumeApproval: (input) => brokeredHttpConsumptions.consume(input),
+    destinations: secretDestinationPolicy,
   });
 
   return {
@@ -152,6 +157,11 @@ export function createEmbeddedBrokeredHttp(
       revokeBrokeredGrant: (projectId: string, grantId: string) =>
         brokeredHttpGrants.revoke(projectId, grantId),
       safeSecrets,
+      secretDestinationApprovals: createSecretDestinationApprovals({
+        store: eventStore,
+        getProjectBindings: getBrokeredProjectBindings,
+        audit: secretAudit,
+      }),
     },
   };
 }

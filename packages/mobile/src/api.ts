@@ -1882,10 +1882,10 @@ export type PermissionDecision =
   | {
       behavior: 'allow';
       updatedInput?: Record<string, unknown>;
-      /** ADR 0011 D2 (brokered secret tools): persist the allow as a scoped grant —
-       * 'session', 'project' (30 days) or 'forever' auto-approves matching future
-       * requests for the same (alias, tool, target). Absent = once. */
+      /** Standing grant for the same (alias, tool, target), ADR 0011 D2; absent = once.
+       * `rememberDestination` stores the card's host for its secrets (ADR 0036). */
       scope?: 'once' | 'session' | 'project' | 'forever';
+      rememberDestination?: true;
     }
   | { behavior: 'deny'; message?: string };
 

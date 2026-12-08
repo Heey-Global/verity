@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import { SecretDestinationRefusedError } from './secret-destination-policy.js';
 import { secretAuditEventInputSchema } from '@verity/secret-contracts';
 import type { ExternalPermissionAnswer } from '@verity/session';
 import type { BrokeredToolApprovalInput } from './brokered-tool-approval-store.js';
@@ -85,6 +86,23 @@ it('reports a missing Doppler binding before asking for approval', async () => {
     body: call(),
   });
   expect(resultOf(response.body).content[0]?.text).toBe(message);
+  expect(requestApproval).not.toHaveBeenCalled();
+  expect(invokeTool).not.toHaveBeenCalled();
+});
+
+it('tells the agent where a secret may go and asks nobody when the host is not one of them', async () => {
+  // ADR 0036: a person is never asked to approve a request the destinations already refuse.
+  const { gateway, invokeTool, requestApproval } = harness({
+    authorizationSnapshot: async () => {
+      throw new SecretDestinationRefusedError('REVENUECAT_ADMIN_KEY', 'api.revenuecat.com', [
+        'api.example.com',
+      ]);
+    },
+  });
+  const response = await gateway.handle({ projectId: 'p1', token: 'session-token', body: call() });
+  expect(resultOf(response.body).content[0]?.text).toMatch(
+    /^REVENUECAT_ADMIN_KEY may only be sent to api\.example\.com, not to api\.revenuecat\.com\./,
+  );
   expect(requestApproval).not.toHaveBeenCalled();
   expect(invokeTool).not.toHaveBeenCalled();
 });

@@ -75,7 +75,11 @@ export interface SafeSecretRouteDeps {
 export interface SafeSecretRouteContext extends SafeSecretRouteDeps {
   store: Pick<
     EventStore,
-    'getProject' | 'safeSecrets' | 'hasProjectPermission' | 'isActiveAdministrator'
+    | 'getProject'
+    | 'safeSecrets'
+    | 'secretDestinations'
+    | 'hasProjectPermission'
+    | 'isActiveAdministrator'
   >;
 }
 
@@ -246,14 +250,24 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     const visible = available.filter(
       (secret) => manages || secret.owner.kind !== 'person' || secret.owner.personId === viewer,
     );
+    // Destinations (ADR 0036) are managed where the secret lives and apply wherever it is used.
+    const destinations = await ctx.store.secretDestinations.ofBuiltin(visible.map(({ id }) => id));
     // Shared secrets are listed where they are used, but managed in their own project.
     return {
       // The app binds "Only me" values to the person saving them.
       viewerId: viewer,
       secrets: visible.map((secret) =>
         secret.projectId === projectId
-          ? { ...view(secret, viewer), sharedWith: shares.get(secret.id) ?? [] }
-          : { ...view(secret, viewer), sharedFrom: secret.projectId },
+          ? {
+              ...view(secret, viewer),
+              destinations: destinations.get(secret.id) ?? [],
+              sharedWith: shares.get(secret.id) ?? [],
+            }
+          : {
+              ...view(secret, viewer),
+              destinations: destinations.get(secret.id) ?? [],
+              sharedFrom: secret.projectId,
+            },
       ),
     };
   });

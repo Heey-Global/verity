@@ -30,6 +30,8 @@ export const safeSecretSchema = z.object({
   sharedWith: z.array(z.string()).optional(),
   /** Set when another project shares the secret into this one. */
   sharedFrom: z.string().optional(),
+  /** Hosts the secret may reach over HTTPS (ADR 0036); absent from older servers. */
+  destinations: z.array(z.string()).optional(),
 });
 export type SafeSecret = z.infer<typeof safeSecretSchema>;
 
@@ -38,6 +40,8 @@ export const safeSecretListSchema = z.object({
   secrets: z.array(safeSecretSchema),
 });
 export type SafeSecretList = z.infer<typeof safeSecretListSchema>;
+
+const destinationsSchema = z.object({ destinations: z.array(z.string()) });
 
 export const safeImportKeySchema = z.object({ keyId: z.string(), publicKey: z.string() });
 export type SafeImportKey = z.infer<typeof safeImportKeySchema>;
@@ -225,6 +229,21 @@ export function safeSecretsClient(request: Request) {
         `${secret(projectId, secretId)}/shares/${encodeURIComponent(targetProjectId)}`,
         { method: 'DELETE' },
       );
+    },
+    /** Adds a host the secret may reach (ADR 0036); returns the secret's destinations. */
+    addDestination: async (projectId: string, secretId: string, destination: string) => {
+      const res = await request(
+        `${secret(projectId, secretId)}/destinations`,
+        json('POST', { destination }),
+      );
+      return destinationsSchema.parse(await res.json()).destinations;
+    },
+    removeDestination: async (projectId: string, secretId: string, destination: string) => {
+      const res = await request(
+        `${secret(projectId, secretId)}/destinations/${encodeURIComponent(destination)}`,
+        { method: 'DELETE' },
+      );
+      return destinationsSchema.parse(await res.json()).destinations;
     },
     /** The target's side: stops using a secret another project shares into this one. */
     leave: async (projectId: string, secretId: string) => {

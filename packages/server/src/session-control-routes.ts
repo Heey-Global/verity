@@ -15,6 +15,8 @@ const permissionDecisionBody = z.discriminatedUnion('behavior', [
     behavior: z.literal('allow'),
     updatedInput: z.record(z.string(), z.unknown()).optional(),
     scope: z.enum(['once', 'session', 'project', 'forever']).optional(),
+    /** Store the card's host as the secret's destination (ADR 0036). */
+    rememberDestination: z.literal(true).optional(),
   }),
   z.object({ behavior: z.literal('deny'), message: z.string().min(1).optional() }),
 ]);
@@ -27,6 +29,18 @@ export interface SessionControlRouteDeps {
   >;
   cancelMeetingJobs: (sessionId: string) => boolean;
   permissionResolved?: (sessionId: string, toolUseId: string) => void;
+  /**
+   * "Remember this destination" (ADR 0036). `check` runs before the decision, so a
+   * refusal leaves the card open: `manage_required` when the approver lacks Manage,
+   * `unavailable` when the card offers no destination. `save` runs once the card was
+   * allowed, so a card decided elsewhere never changes a secret's destinations.
+   */
+  rememberDestination?: (
+    request: FastifyRequest,
+    sessionId: string,
+    toolUseId: string,
+    phase: 'check' | 'save',
+  ) => Promise<'ok' | 'manage_required' | 'unavailable'>;
   /** Whether the requester may allow this prompt. Denying stays with execute. */
   mayAllowPermission?:
     | ((request: FastifyRequest, sessionId: string, toolUseId: string) => Promise<boolean>)
@@ -86,6 +100,27 @@ export function registerSessionControlRoutes(
       return {
         error: 'You do not have permission for one or more requested secrets or resources.',
       };
+    }
+    if (body.behavior === 'allow' && body.rememberDestination === true) {
+      // The remembered host is the card's; an edited request could go elsewhere.
+      if (body.updatedInput !== undefined) {
+        reply.code(400);
+        return {
+          code: 'destination_unavailable',
+          error: 'A changed request cannot remember its destination.',
+        };
+      }
+      const remembered = await (deps.rememberDestination?.(request, id, toolUseId, 'check') ??
+        'unavailable');
+      if (remembered !== 'ok') {
+        reply.code(remembered === 'manage_required' ? 403 : 409);
+        return remembered === 'manage_required'
+          ? {
+              code: 'destination_manage_required',
+              error: 'Only people with Manage access can remember this destination.',
+            }
+          : { code: 'destination_unavailable', error: 'This request offers no destination.' };
+      }
     }
     const decision =
       body.behavior === 'allow'
@@ -151,10 +186,19 @@ export function registerSessionControlRoutes(
       actionContinued = true;
     }
     deps.permissionResolved?.(id, toolUseId);
+    // Stored only now that this person's allow decided the card; a rare change in
+    // between (a removed right, a full secret) is reported, the allow stands.
+    const destinationRemembered =
+      body.behavior === 'allow' && body.rememberDestination === true
+        ? (await deps
+            .rememberDestination?.(request, id, toolUseId, 'save')
+            .catch(() => 'unavailable' as const)) === 'ok'
+        : undefined;
     return {
       sessionId: id,
       toolUseId,
       decided: true,
+      ...(destinationRemembered === undefined ? {} : { destinationRemembered }),
       ...(scopeSaved === undefined ? {} : { scopeSaved }),
       ...(actionContinued === undefined ? {} : { actionContinued }),
     };

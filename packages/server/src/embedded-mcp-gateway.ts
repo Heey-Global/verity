@@ -12,8 +12,9 @@ import { createMcpGatewayToolExecutor, createTrustedCliPreflight } from './mcp-g
 import type { McpGatewayDeps } from './mcp-gateway.js';
 import { createBrokeredToolApprovalStore } from './brokered-tool-approval-store.js';
 import type { Kysely } from 'kysely';
-import type { Database } from '@verity/store';
+import { SecretDestinationStore, type Database } from '@verity/store';
 import { CONTROL_PLANE_RUNNER_PROJECT_ID } from './embedded-support.js';
+import { brokeredHttpHost, createSecretDestinationPolicy } from './secret-destination-policy.js';
 
 type EmbeddedMcpGatewayContext = Pick<
   ReturnType<typeof createEmbeddedBrokeredHttp>,
@@ -64,6 +65,10 @@ export function createEmbeddedMcpGateway(
     },
   });
   const mcpProxyTokens = createMcpGatewayTokens();
+  // Destinations (ADR 0036) are read fresh for every call, before any card is shown.
+  const secretDestinationPolicy = createSecretDestinationPolicy({
+    secretDestinations: new SecretDestinationStore(db),
+  });
   const mcpGateway: Omit<McpGatewayDeps, 'requestApproval'> = {
     detachedApprovals: createBrokeredToolApprovalStore(db),
     hasSecretExecutionClaim: createBrokeredHttpConsumptionStore(db).has,
@@ -153,10 +158,12 @@ export function createEmbeddedMcpGateway(
     // An approval is bound to the Doppler bindings the call reads from (ADR 0031).
     authorizationSnapshot: async ({ projectId, sessionId, turnId, toolName, request }) => {
       if (toolName !== 'verity_http_request' && toolName !== 'verity_secret_run') return undefined;
-      const snapshot = referencedSnapshot(
-        await getBrokeredProjectBindings(projectId),
-        brokeredSecretReferences(toolName, request),
-      );
+      const sources = await getBrokeredProjectBindings(projectId);
+      const references = brokeredSecretReferences(toolName, request);
+      const snapshot = referencedSnapshot(sources, references);
+      // A host outside a secret's destinations is refused before any card (ADR 0036).
+      if (toolName === 'verity_http_request')
+        await secretDestinationPolicy.assertHost(sources, references, brokeredHttpHost(request));
       // Detached history also compares the snapshot, without impersonating a live turn.
       if (turnId) await authorizeBuiltinSnapshot(projectId, snapshot, { sessionId, turnId });
       return JSON.stringify(snapshot);

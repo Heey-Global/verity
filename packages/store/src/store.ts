@@ -128,6 +128,7 @@ import { UserDopplerConnectionStore } from './user-doppler-connection.js';
 import { DopplerConnectionStore } from './doppler-connections.js';
 import { ProjectDopplerBindingStore } from './project-doppler-bindings.js';
 import { SafeSecretStore } from './safe-secrets.js';
+import { SecretDestinationStore } from './secret-destinations.js';
 import { SafeKeyEscrowStore } from './safe-key-escrow.js';
 import { ProjectSandboxStore } from './project-sandboxes.js';
 import { SessionMoveStore } from './session-moves.js';
@@ -251,6 +252,8 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     () => this.db,
     (id) => this.getProject(id),
   );
+
+  readonly secretDestinations = new SecretDestinationStore(() => this.db);
 
   private readonly egressDestinations = new EgressDestinationStore(
     () => this.rootDb,

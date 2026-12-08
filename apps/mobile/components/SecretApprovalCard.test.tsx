@@ -1,3 +1,5 @@
+// The card reads the approver's rights only when it offers a destination to remember.
+jest.mock('../lib/client', () => ({ createVerityClient: jest.fn(() => null) }));
 import { queryNativeHosts } from '../__tests__/support/nativeHosts';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 
