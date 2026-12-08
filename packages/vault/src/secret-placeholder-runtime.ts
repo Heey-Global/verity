@@ -1,0 +1,93 @@
+import type { AgentGatewayConfiguration } from './agent-gateway-control.js';
+import type { ClaudeEgressMtlsMaterial } from './claude-egress-mtls.js';
+import {
+  startPlaceholderGateway,
+  type PlaceholderGateway,
+  type PlaceholderGatewayOptions,
+} from './secret-placeholder-gateway.js';
+import {
+  createPlaceholderLeafIssuer,
+  type PlaceholderLeafIssuer,
+} from './secret-placeholder-leaf.js';
+import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+
+/** How often expired placeholders are wiped even when nothing asks for them. */
+const SWEEP_INTERVAL_MS = 30_000;
+
+/**
+ * The placeholder gateway's life in the Safe process (ADR 0036). It listens once the
+ * Server configures a CA for it, follows TLS and CA changes, and stops when the section
+ * is withdrawn. The registry is offered to the Safe socket only while the gateway
+ * listens, so `status` never promises placeholders a sandbox could not exchange.
+ */
+export interface PlaceholderGatewayController {
+  /** The registry while the gateway listens; `undefined` otherwise. */
+  registry(): SecretPlaceholderRegistry | undefined;
+  configure(
+    section: AgentGatewayConfiguration['placeholder'],
+    tls: ClaudeEgressMtlsMaterial,
+  ): Promise<void>;
+  status(): { placeholderReady: boolean; placeholderPort?: number };
+  close(): Promise<void>;
+}
+
+export function createPlaceholderGatewayController(options: {
+  port: number | undefined;
+  host?: string;
+  start?: (options: PlaceholderGatewayOptions) => Promise<PlaceholderGateway>;
+  createIssuer?: (ca: { cert: string; key: string }) => PlaceholderLeafIssuer;
+}): PlaceholderGatewayController {
+  const registry = new SecretPlaceholderRegistry();
+  const start = options.start ?? startPlaceholderGateway;
+  const createIssuer = options.createIssuer ?? createPlaceholderLeafIssuer;
+  let gateway: PlaceholderGateway | undefined;
+  let issuer: PlaceholderLeafIssuer | undefined;
+  let caCert: string | undefined;
+  const sweep = setInterval(() => registry.sweep(), SWEEP_INTERVAL_MS);
+  sweep.unref();
+
+  const stop = async (): Promise<void> => {
+    const running = gateway;
+    gateway = undefined;
+    issuer = undefined;
+    caCert = undefined;
+    registry.clear();
+    await running?.close();
+  };
+
+  return {
+    registry: () => (gateway === undefined ? undefined : registry),
+    async configure(section, tls) {
+      if (section === undefined || options.port === undefined) {
+        await stop();
+        return;
+      }
+      if (section.ca.cert !== caCert) {
+        // A new CA invalidates every certificate issued so far; the sandbox gets the
+        // new public CA with its next start, so running work fails closed until then.
+        issuer = createIssuer(section.ca);
+        caCert = section.ca.cert;
+      }
+      if (gateway !== undefined) {
+        gateway.reloadTls(tls);
+        return;
+      }
+      gateway = await start({
+        port: options.port,
+        host: options.host ?? '127.0.0.1',
+        tls,
+        registry,
+        issueLeaf: (host) =>
+          issuer === undefined ? Promise.reject(new Error('No placeholder CA')) : issuer(host),
+      });
+    },
+    status: () => ({
+      placeholderReady: gateway !== undefined,
+      ...(gateway === undefined ? {} : { placeholderPort: gateway.port }),
+    }),
+    async close() {
+      clearInterval(sweep);
+      await stop();
+    },
+  };
+}

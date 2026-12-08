@@ -372,9 +372,9 @@ your VPN. Docker-published ports need filtering that covers Docker forwarding;
 ordinary ufw input rules alone do not establish that the range is restricted.
 Public previews use the authenticated Uplink edge instead.
 
-**Do not expose anything else.** PostgreSQL and the Claude/Codex egress
-gateways (9443/9444) are intentionally unpublished; nothing outside the Compose
-network should ever reach them.
+**Do not expose anything else.** PostgreSQL, the Claude/Codex egress gateways
+(9443/9444) and the secret placeholder gateway (9445) are intentionally
+unpublished; nothing outside the Compose network should ever reach them.
 
 **First-run onboarding still belongs on a trusted network.** The boot-time
 pairing requirement stops takeover, but the QR pairing payload itself (TLS pin,

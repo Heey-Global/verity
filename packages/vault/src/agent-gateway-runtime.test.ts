@@ -114,6 +114,7 @@ describe('standalone agent gateway runtime', () => {
       listenerReady: false,
       perUserCredentials: true,
       perConnectionCredentials: true,
+      placeholderReady: false,
     });
     await configureAgentGateway(socketPath, {
       revision: 'snapshot-2',
@@ -137,6 +138,7 @@ describe('standalone agent gateway runtime', () => {
       claudePort: 9443,
       perUserCredentials: true,
       perConnectionCredentials: true,
+      placeholderReady: false,
     });
     expect(startClaudeGateway).toHaveBeenCalledOnce();
     expect(tokenVisibleDuringStart).toBe(true);

@@ -1,0 +1,105 @@
+import {
+  secretPlaceholderIssueSchema,
+  secretPlaceholderIssuedSchema,
+  secretPlaceholderRenewSchema,
+  secretPlaceholderRevokeSchema,
+} from '@verity/secret-contracts';
+import { z } from 'zod';
+
+import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+
+/**
+ * The placeholder dialogues on the Safe socket (ADR 0036): `placeholder-issue` binds a
+ * fresh placeholder to a secret value the Safe resolves itself, `placeholder-renew`
+ * extends and narrows a live one, and `placeholder-revoke` ends one. The value never
+ * leaves the Safe on any of them; the Server only ever sees the placeholder.
+ */
+
+/** The largest value the Safe binds to a placeholder, as for `release`. */
+export const PLACEHOLDER_VALUE_BYTES = 512 * 1024;
+
+const placeholderIssueFrameSchema = z
+  .object({
+    type: z.literal('placeholder-issue'),
+    version: z.literal(1),
+    request: secretPlaceholderIssueSchema,
+    /** Checked by the caller under the Safe's own source schema, as for `release`. */
+    source: z.unknown(),
+  })
+  .strict();
+const placeholderRenewFrameSchema = z
+  .object({
+    type: z.literal('placeholder-renew'),
+    version: z.literal(1),
+    request: secretPlaceholderRenewSchema,
+  })
+  .strict();
+const placeholderRevokeFrameSchema = z
+  .object({
+    type: z.literal('placeholder-revoke'),
+    version: z.literal(1),
+    request: secretPlaceholderRevokeSchema,
+  })
+  .strict();
+
+/** The answer to an issue or a renewal. */
+export const placeholderFrameSchema = secretPlaceholderIssuedSchema.extend({
+  type: z.literal('placeholder'),
+});
+export const placeholderRevokedFrameSchema = z.object({ type: z.literal('revoked') }).strict();
+
+/** The placeholder could not be issued or renewed; it carries no detail. */
+export class SecretPlaceholderRefusedError extends Error {
+  constructor() {
+    super('The Safe refused the placeholder');
+    this.name = 'SecretPlaceholderRefusedError';
+  }
+}
+
+/**
+ * The answer frame to a placeholder dialogue, or `undefined` when `frame` is none.
+ * `resolve` reads the value of a source the caller validated and owns the returned
+ * buffer, which is wiped here once the registry holds its own copy. Every refusal
+ * throws {@link SecretPlaceholderRefusedError} or the resolver's own error.
+ */
+export async function answerPlaceholderFrame(
+  frame: unknown,
+  options: {
+    registry: SecretPlaceholderRegistry | undefined;
+    resolve: (source: unknown, projectId: string) => Promise<Uint8Array>;
+  },
+): Promise<object | undefined> {
+  const issue = placeholderIssueFrameSchema.safeParse(frame);
+  const renew = issue.success ? undefined : placeholderRenewFrameSchema.safeParse(frame);
+  const revoke =
+    issue.success || renew?.success === true
+      ? undefined
+      : placeholderRevokeFrameSchema.safeParse(frame);
+  if (!issue.success && renew?.success !== true && revoke?.success !== true) return undefined;
+  const { registry } = options;
+  if (registry === undefined) throw new SecretPlaceholderRefusedError();
+
+  if (revoke?.success === true) {
+    registry.revoke(revoke.data.request.placeholder);
+    return { type: 'revoked' } satisfies z.infer<typeof placeholderRevokedFrameSchema>;
+  }
+  if (renew?.success === true) {
+    const renewed = registry.renew(renew.data.request);
+    if (renewed === undefined) throw new SecretPlaceholderRefusedError();
+    return { type: 'placeholder', ...renewed } satisfies z.infer<typeof placeholderFrameSchema>;
+  }
+  if (!issue.success) return undefined;
+  const value = await options.resolve(issue.data.source, issue.data.request.projectId);
+  try {
+    if (value.length === 0 || value.length > PLACEHOLDER_VALUE_BYTES) {
+      throw new SecretPlaceholderRefusedError();
+    }
+    const issued = registry.issue(issue.data.request, value);
+    return { type: 'placeholder', ...issued } satisfies z.infer<typeof placeholderFrameSchema>;
+  } catch (error) {
+    if (error instanceof SecretPlaceholderRefusedError) throw error;
+    throw new SecretPlaceholderRefusedError();
+  } finally {
+    value.fill(0);
+  }
+}

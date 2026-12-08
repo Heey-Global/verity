@@ -9,6 +9,10 @@ import {
   safeKeyOwnerSchema,
   safeSecretNameSchema,
   secretContractIdSchema,
+  type SecretPlaceholderIssue,
+  type SecretPlaceholderIssued,
+  type SecretPlaceholderRenew,
+  type SecretPlaceholderRevoke,
   type SafeImportBinding,
   type SafeImportEnvelope,
   type SafeImportKey,
@@ -45,6 +49,13 @@ import {
   type SafeKeyEscrow,
 } from './safe-key-escrow.js';
 import { SafeReleaseLogDamagedError, recordSafeRelease } from './safe-release-log.js';
+import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+import {
+  SecretPlaceholderRefusedError,
+  answerPlaceholderFrame,
+  placeholderFrameSchema,
+  placeholderRevokedFrameSchema,
+} from './secret-placeholder-socket.js';
 
 /**
  * Brokered HTTP delivery in the Safe service (ADR 0034, rollout step 2).
@@ -105,8 +116,12 @@ const PROJECT_CONFIGURATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}@v[1-9]\d{0,15}
 const SECRET_SAFE_OPERATIONS = ['use-http', 'release'] as const;
 /** What a Safe with a usable master key offers in addition (ADR 0035). */
 const BUILTIN_SAFE_OPERATIONS = ['builtin', 'public-key', 'import', 'reseal', 'escrow'] as const;
+/** What a Safe whose placeholder gateway runs offers in addition (ADR 0036). */
+const PLACEHOLDER_SAFE_OPERATION = 'placeholder';
 export type SecretSafeOperation =
-  (typeof SECRET_SAFE_OPERATIONS)[number] | (typeof BUILTIN_SAFE_OPERATIONS)[number];
+  | (typeof SECRET_SAFE_OPERATIONS)[number]
+  | (typeof BUILTIN_SAFE_OPERATIONS)[number]
+  | typeof PLACEHOLDER_SAFE_OPERATION;
 
 /** The Safe's fixed limits; the Server cannot widen them. */
 const PROFILE = {
@@ -401,6 +416,9 @@ export async function startSecretHttpServer(options: {
   escrowPinPath?: string | undefined;
   /** Where the Safe records plaintext releases of built-in values; without it it releases none. */
   releaseLogPath?: string | undefined;
+  /** The live placeholders while the placeholder gateway listens; without them the Safe
+   *  issues none and does not offer the `placeholder` operation. */
+  placeholders?: (() => SecretPlaceholderRegistry | undefined) | undefined;
 }): Promise<SecretHttpServer> {
   const resolutionBudgetMs = options.resolutionBudgetMs ?? RESOLUTION_BUDGET_MS;
   const resolveSecret: SafeSecretResolver =
@@ -431,6 +449,7 @@ export async function startSecretHttpServer(options: {
       keyring: options.keyring,
       escrowPinPath: options.escrowPinPath,
       releaseLogPath: options.releaseLogPath,
+      placeholders: options.placeholders,
     });
   });
   server.maxConnections = MAX_CONNECTIONS;
@@ -470,6 +489,7 @@ interface ConnectionContext {
   keyring: SafeKeyring | undefined;
   escrowPinPath: string | undefined;
   releaseLogPath: string | undefined;
+  placeholders: (() => SecretPlaceholderRegistry | undefined) | undefined;
 }
 
 /**
@@ -635,8 +655,21 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
           : BUILTIN_SAFE_OPERATIONS.filter(
               (operation) => operation !== 'escrow' || context.escrowPinPath !== undefined,
             )),
+        ...(context.placeholders?.() === undefined ? [] : [PLACEHOLDER_SAFE_OPERATION]),
       ];
       writeFrame(socket, { type: 'status', operations }, true);
+      return;
+    }
+    const placeholderAnswer = await answerPlaceholderFrame(first, {
+      registry: context.placeholders?.(),
+      resolve: (source, projectId) => {
+        const parsed = releaseFrameSchema.shape.source.safeParse(source);
+        if (!parsed.success) return Promise.reject(new SecretPlaceholderRefusedError());
+        return resolveSource(context, parsed.data, projectId, resolution);
+      },
+    });
+    if (placeholderAnswer !== undefined) {
+      writeFrame(socket, placeholderAnswer, true);
       return;
     }
     const release = releaseFrameSchema.safeParse(first);
@@ -800,6 +833,12 @@ export async function releaseSecretValue(options: {
   );
   const value = valueFrameSchema.safeParse(answer);
   if (value.success) return Buffer.from(value.data.value, 'base64');
+  throwDopplerFailure(answer);
+  throw generic();
+}
+
+/** Rethrows a Doppler failure the Safe reported with its phase; returns for any other answer. */
+function throwDopplerFailure(answer: unknown): void {
   const failure = errorFrameSchema.safeParse(answer);
   if (failure.success && failure.data.kind === 'doppler' && failure.data.phase !== undefined) {
     const { phase, httpStatus, projectConfiguration } = failure.data;
@@ -815,7 +854,6 @@ export async function releaseSecretValue(options: {
       projectConfiguration,
     );
   }
-  throw generic();
 }
 
 /**
@@ -1043,6 +1081,73 @@ export async function escrowSafeKey(options: {
     );
   }
   throw new SafeKeyringError();
+}
+
+/**
+ * Binds a fresh placeholder to one secret (ADR 0036). The Safe resolves the value from
+ * `source` itself and keeps it; only the placeholder comes back. Doppler failures surface
+ * as for {@link releaseSecretValue}; any other refusal as
+ * {@link SecretPlaceholderRefusedError}.
+ */
+export async function issueSecretPlaceholder(options: {
+  socketPath: string;
+  request: SecretPlaceholderIssue;
+  source: SecretReleaseSource;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<SecretPlaceholderIssued> {
+  const answer = await exchange(
+    options.socketPath,
+    { type: 'placeholder-issue', version: 1, request: options.request, source: options.source },
+    {
+      timeoutMs: options.timeoutMs ?? CLIENT_TIMEOUT_MS,
+      signal: options.signal,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  const issued = placeholderFrameSchema.safeParse(answer);
+  if (issued.success)
+    return { placeholder: issued.data.placeholder, expiresAt: issued.data.expiresAt };
+  throwDopplerFailure(answer);
+  throw new SecretPlaceholderRefusedError();
+}
+
+/** Extends and narrows a live placeholder; refused for an expired, revoked or unknown one. */
+export async function renewSecretPlaceholder(options: {
+  socketPath: string;
+  request: SecretPlaceholderRenew;
+  timeoutMs?: number;
+}): Promise<SecretPlaceholderIssued> {
+  const answer = await exchange(
+    options.socketPath,
+    { type: 'placeholder-renew', version: 1, request: options.request },
+    {
+      timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  const renewed = placeholderFrameSchema.safeParse(answer);
+  if (!renewed.success) throw new SecretPlaceholderRefusedError();
+  return { placeholder: renewed.data.placeholder, expiresAt: renewed.data.expiresAt };
+}
+
+/** Ends a placeholder at once. Revoking an unknown one succeeds, so a retry is safe. */
+export async function revokeSecretPlaceholder(options: {
+  socketPath: string;
+  request: SecretPlaceholderRevoke;
+  timeoutMs?: number;
+}): Promise<void> {
+  const answer = await exchange(
+    options.socketPath,
+    { type: 'placeholder-revoke', version: 1, request: options.request },
+    {
+      timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  if (!placeholderRevokedFrameSchema.safeParse(answer).success) {
+    throw new SecretPlaceholderRefusedError();
+  }
 }
 
 function connect(socketPath: string): Promise<Socket> {

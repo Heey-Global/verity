@@ -1,0 +1,333 @@
+import { lookup as dnsLookup } from 'node:dns/promises';
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type ServerResponse,
+} from 'node:http';
+import {
+  createServer as createHttpsServer,
+  request as httpsRequest,
+  type Server as HttpsServer,
+} from 'node:https';
+import type { LookupFunction, Socket } from 'node:net';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { TLSSocket } from 'node:tls';
+
+import { normalizeDestinationHost } from '@verity/secret-contracts';
+
+import { closeServerBounded } from './claude-egress-gateway.js';
+import {
+  claudeEgressMtlsServerOptions,
+  normalizeFingerprint,
+  type ClaudeEgressMtlsMaterial,
+} from './claude-egress-mtls.js';
+import { isForbiddenAddress } from './restricted-http-json-connector.js';
+import type { PlaceholderLeafIssuer } from './secret-placeholder-leaf.js';
+import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+import {
+  PlaceholderRequestRefusedError,
+  createBodyPrefixWatch,
+  createBodyRedactor,
+  redactHeaderValue,
+  responseNeedles,
+  rewriteRequestHeaders,
+  rewriteRequestTarget,
+} from './secret-placeholder-rewrite.js';
+
+/**
+ * The placeholder gateway (ADR 0036). The sandbox egress connector opens a mutually
+ * authenticated TLS connection and sends `CONNECT host:443` for a host that matches a
+ * destination of one of its live placeholders. The gateway terminates the inner TLS with
+ * a certificate of the project egress CA for that host, exchanges placeholders in each
+ * request, opens its own TLS connection upstream against the system roots, and redacts
+ * every live value of the peer from the response. It never follows redirects; it hands
+ * each response back as it came.
+ */
+
+const UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
+const MAX_CONNECTIONS = 256;
+const SHUTDOWN_GRACE_MS = 10_000;
+
+/** Response headers that describe one hop, or a length redaction may change. */
+const DROPPED_RESPONSE_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-authenticate',
+  'proxy-connection',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+  'content-length',
+]);
+
+export interface PlaceholderGatewayOptions {
+  port: number;
+  host: string;
+  /** The gateway's own mTLS identity, as for the model-account listeners. */
+  tls: ClaudeEgressMtlsMaterial;
+  registry: SecretPlaceholderRegistry;
+  issueLeaf: PlaceholderLeafIssuer;
+  /** Test seams for the upstream leg; production uses port 443, the system roots and a
+   *  DNS lookup that refuses internal addresses. */
+  upstream?: { port?: number; ca?: string; lookup?: LookupFunction };
+}
+
+export interface PlaceholderGateway {
+  readonly port: number;
+  reloadTls(material: ClaudeEgressMtlsMaterial): void;
+  close(): Promise<void>;
+}
+
+interface TunnelContext {
+  readonly peer: string;
+  readonly host: string;
+}
+
+/** Resolves only when every address is public, so DNS cannot point a value inward. */
+const guardedLookup: LookupFunction = (hostname, options, callback) => {
+  void (async () => {
+    try {
+      const addresses = await dnsLookup(hostname, { all: true, verbatim: true });
+      if (addresses.length === 0 || addresses.some(({ address }) => isForbiddenAddress(address))) {
+        throw new Error('forbidden upstream address');
+      }
+      if (options.all === true) callback(null, addresses);
+      else callback(null, addresses[0]!.address, addresses[0]!.family);
+    } catch (error) {
+      callback(error as NodeJS.ErrnoException, '', 4);
+    }
+  })();
+};
+
+function peerFingerprint(socket: Socket): string | undefined {
+  if (!(socket instanceof TLSSocket) || !socket.authorized) return undefined;
+  const fingerprint = socket.getPeerCertificate().fingerprint256;
+  if (fingerprint === undefined) return undefined;
+  try {
+    return normalizeFingerprint(fingerprint);
+  } catch {
+    return undefined;
+  }
+}
+
+/** `host:443` from a `CONNECT` target, normalized, or `undefined`. */
+function connectHost(target: string | undefined): string | undefined {
+  const match = /^([^:[\]]+):443$/u.exec(target ?? '');
+  return match === null ? undefined : normalizeDestinationHost(match[1]!);
+}
+
+function refuseTunnel(socket: Socket, status: string): void {
+  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+function refuse(response: ServerResponse, status: number, reason: string): void {
+  if (response.headersSent) {
+    response.destroy();
+    return;
+  }
+  const body = `Verity refused this request: ${reason}.\n`;
+  response.writeHead(status, {
+    'content-type': 'text/plain; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    connection: 'close',
+  });
+  response.end(body);
+}
+
+export async function startPlaceholderGateway(
+  options: PlaceholderGatewayOptions,
+): Promise<PlaceholderGateway> {
+  const { registry, issueLeaf } = options;
+  const tunnels = new WeakMap<Socket, TunnelContext>();
+
+  const inner = createHttpServer((request, response) => {
+    const context = tunnels.get(request.socket);
+    if (context === undefined) {
+      request.socket.destroy();
+      return;
+    }
+    void handleRequest(request, response, context, options);
+  });
+  inner.headersTimeout = 30_000;
+
+  const outer: HttpsServer = createHttpsServer(claudeEgressMtlsServerOptions(options.tls));
+  outer.maxConnections = MAX_CONNECTIONS;
+  outer.on('request', (_request, response: ServerResponse) => {
+    refuse(response, 405, 'the placeholder gateway accepts CONNECT only');
+  });
+  outer.on('connect', (request: IncomingMessage, socket: Socket, head: Buffer) => {
+    void (async () => {
+      const peer = peerFingerprint(socket);
+      const host = connectHost(request.url);
+      if (peer === undefined) return refuseTunnel(socket, '407 Proxy Authentication Required');
+      if (host === undefined || !registry.coversHost(peer, host)) {
+        return refuseTunnel(socket, '403 Forbidden');
+      }
+      let leaf;
+      try {
+        leaf = await issueLeaf(host);
+      } catch {
+        return refuseTunnel(socket, '502 Bad Gateway');
+      }
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (head.length > 0) socket.unshift(head);
+      const tunnel = new TLSSocket(socket, {
+        isServer: true,
+        cert: leaf.cert,
+        key: leaf.key,
+        minVersion: 'TLSv1.2',
+        ALPNProtocols: ['http/1.1'],
+      });
+      tunnel.once('secure', () => {
+        // A client that names another host in SNI is not talking to the host admitted.
+        const sni = (tunnel as TLSSocket & { servername?: string | false }).servername;
+        if (typeof sni === 'string' && normalizeDestinationHost(sni) !== host) {
+          tunnel.destroy();
+          return;
+        }
+        tunnels.set(tunnel, { peer, host });
+        inner.emit('connection', tunnel);
+      });
+      tunnel.on('error', () => tunnel.destroy());
+      socket.on('error', () => tunnel.destroy());
+    })();
+  });
+  outer.on('tlsClientError', (_error, socket) => socket.destroy());
+
+  await new Promise<void>((resolve, reject) => {
+    outer.once('error', reject);
+    outer.listen(options.port, options.host, () => {
+      outer.off('error', reject);
+      resolve();
+    });
+  });
+  const address = outer.address();
+  if (address === null || typeof address === 'string') throw new Error('No gateway address');
+  return {
+    port: address.port,
+    reloadTls(material) {
+      outer.setSecureContext(claudeEgressMtlsServerOptions(material));
+    },
+    async close() {
+      inner.closeAllConnections();
+      await closeServerBounded(outer, SHUTDOWN_GRACE_MS);
+    },
+  };
+}
+
+async function handleRequest(
+  request: IncomingMessage,
+  response: ServerResponse,
+  { peer, host }: TunnelContext,
+  options: PlaceholderGatewayOptions,
+): Promise<void> {
+  const { registry } = options;
+  const named = /^([^:]+)(?::443)?$/u.exec(request.headers.host ?? '');
+  if (named === null || normalizeDestinationHost(named[1]!) !== host) {
+    return refuse(response, 421, 'the Host header names another host than the tunnel');
+  }
+  // The placeholder that admitted the tunnel may have ended since.
+  if (!registry.coversHost(peer, host)) {
+    return refuse(response, 403, 'no live placeholder covers this host');
+  }
+  const exchange = (placeholder: string): Buffer | undefined =>
+    registry.exchange(peer, host, placeholder);
+  let path: string;
+  let headers: [string, string][];
+  try {
+    path = rewriteRequestTarget(request.url ?? '', exchange);
+    headers = rewriteRequestHeaders(request.rawHeaders, exchange);
+  } catch (error) {
+    if (!(error instanceof PlaceholderRequestRefusedError)) throw error;
+    console.warn(
+      `verity-agent-gateway: refused a placeholder request to ${host} (${error.reason})`,
+    );
+    return refuse(response, 403, error.reason);
+  }
+  const needles = responseNeedles(registry.valuesFor(peer).map(({ value }) => value));
+
+  const upstreamHeaders: OutgoingHttpHeaders = { host };
+  for (const [name, value] of headers) {
+    const key = name.toLowerCase();
+    const existing = upstreamHeaders[key];
+    upstreamHeaders[key] =
+      existing === undefined
+        ? value
+        : Array.isArray(existing)
+          ? [...existing, value]
+          : [String(existing), value];
+  }
+  const upstream = httpsRequest({
+    hostname: host,
+    servername: host,
+    port: options.upstream?.port ?? 443,
+    method: request.method,
+    path,
+    headers: upstreamHeaders,
+    agent: false,
+    lookup: options.upstream?.lookup ?? guardedLookup,
+    ...(options.upstream?.ca === undefined ? {} : { ca: options.upstream.ca }),
+    timeout: UPSTREAM_IDLE_TIMEOUT_MS,
+  });
+  upstream.on('timeout', () => upstream.destroy(new Error('upstream idle')));
+  response.on('close', () => {
+    if (!response.writableFinished) upstream.destroy();
+  });
+
+  upstream.on('response', (upstreamResponse) => {
+    const encoding = (upstreamResponse.headers['content-encoding'] ?? 'identity').toLowerCase();
+    if (encoding !== 'identity') {
+      upstreamResponse.destroy();
+      refuse(response, 502, 'the upstream answered in an encoding the gateway cannot redact');
+      return;
+    }
+    const outgoing: string[] = [];
+    const raw = upstreamResponse.rawHeaders;
+    for (let index = 0; index + 1 < raw.length; index += 2) {
+      if (DROPPED_RESPONSE_HEADERS.has(raw[index]!.toLowerCase())) continue;
+      outgoing.push(raw[index]!, redactHeaderValue(raw[index + 1]!, needles));
+    }
+    response.writeHead(upstreamResponse.statusCode ?? 502, outgoing);
+    const redactor = createBodyRedactor(needles);
+    void pipeline(
+      upstreamResponse,
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          callback(null, redactor.push(chunk));
+        },
+        flush(callback) {
+          callback(null, redactor.end());
+        },
+      }),
+      response,
+    ).catch(() => response.destroy());
+  });
+  upstream.on('error', () => refuse(response, 502, 'the upstream request failed'));
+
+  const watch = createBodyPrefixWatch();
+  try {
+    await pipeline(
+      request,
+      new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          if (watch(chunk)) {
+            callback(new PlaceholderRequestRefusedError('placeholder prefix in body'));
+            return;
+          }
+          callback(null, chunk);
+        },
+      }),
+      upstream,
+    );
+  } catch (error) {
+    upstream.destroy();
+    if (error instanceof PlaceholderRequestRefusedError) {
+      console.warn(
+        `verity-agent-gateway: refused a placeholder request to ${host} (${error.reason})`,
+      );
+      refuse(response, 403, error.reason);
+    }
+  }
+}

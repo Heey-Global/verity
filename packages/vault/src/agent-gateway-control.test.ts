@@ -67,6 +67,45 @@ describe('agent gateway Unix control channel', () => {
     await expect(readCodexCredentialUpdate(socketPath)).resolves.toBeUndefined();
   });
 
+  // The CA key signs certificates the sandbox trusts for any host: a section that is
+  // not plainly a certificate and a key is refused before the gateway sees it.
+  it('accepts a placeholder section only with a CA certificate and key', async () => {
+    const socketPath = await temporarySocket();
+    const configured: AgentGatewayConfiguration[] = [];
+    servers.push(
+      await startAgentGatewayControlServer({
+        socketPath,
+        configure: (configuration) => {
+          configured.push(configuration);
+        },
+        status: () => ({ ready: true, configured: true, claudePeerCount: 0 }),
+      }),
+    );
+    const base: AgentGatewayConfiguration = {
+      revision: 'r',
+      claude: { tls: { ca: 'ca', cert: 'cert', key: 'key' }, peerBindings: [] },
+    };
+    const ca = {
+      cert: '-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n',
+      key: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n',
+    };
+    await configureAgentGateway(socketPath, { ...base, placeholder: { ca } });
+    expect(configured[0]?.placeholder).toEqual({ ca });
+    for (const placeholder of [
+      { ca: { cert: ca.cert } },
+      { ca: { cert: 'not a certificate', key: ca.key } },
+      { ca: { cert: ca.cert, key: 'not a key' } },
+      { ca, extra: true },
+    ])
+      await expect(
+        configureAgentGateway(socketPath, {
+          ...base,
+          placeholder: placeholder as NonNullable<AgentGatewayConfiguration['placeholder']>,
+        }),
+      ).rejects.toThrow('invalid gateway configuration');
+    expect(configured).toHaveLength(1);
+  });
+
   // Which login serves a person must never depend on entry order, and a person's
   // rotation must be acknowledged as theirs, never as the instance login's.
   it('accepts a personal section only with one entry per person and acks per person', async () => {

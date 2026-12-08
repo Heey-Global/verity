@@ -1,0 +1,287 @@
+import { findSecretPlaceholders, mentionsSecretPlaceholder } from '@verity/secret-contracts';
+
+/**
+ * How the placeholder gateway rewrites one request and its response (ADR 0036). Pure
+ * functions, so every rule is tested without a network.
+ *
+ * A placeholder is exchanged only in header values, inside `Authorization: Basic` after
+ * decoding, and in query parameter values. A request that mentions the placeholder
+ * prefix anywhere else, or carries a placeholder the caller cannot exchange, is refused
+ * as a whole rather than forwarded with the placeholder.
+ */
+
+/** The request cannot go upstream; the gateway answers it itself. */
+export class PlaceholderRequestRefusedError extends Error {
+  constructor(readonly reason: string) {
+    super(`placeholder request refused: ${reason}`);
+    this.name = 'PlaceholderRequestRefusedError';
+  }
+}
+
+/** Looks up the value of one placeholder for this request's peer and host. */
+export type PlaceholderExchange = (placeholder: string) => Buffer | undefined;
+
+/** Headers that describe one hop and never pass on; `Accept-Encoding` is dropped so a
+ *  response stays readable for redaction. */
+const DROPPED_HEADERS = new Set([
+  'accept-encoding',
+  'connection',
+  'keep-alive',
+  'proxy-authorization',
+  'proxy-authenticate',
+  'proxy-connection',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+function replaceIn(text: string, exchange: PlaceholderExchange, where: string): string {
+  let replaced = text;
+  for (const placeholder of new Set(findSecretPlaceholders(text))) {
+    const value = exchange(placeholder);
+    if (value === undefined)
+      throw new PlaceholderRequestRefusedError(`unusable placeholder in ${where}`);
+    // Node reads and writes header bytes as latin1, so this keeps every byte as it is.
+    replaced = replaced.split(placeholder).join(value.toString('latin1'));
+  }
+  // A prefix the scan did not find, such as one glued to other token characters, is
+  // refused rather than sent upstream; so is one a value brought in.
+  if (mentionsSecretPlaceholder(replaced)) {
+    throw new PlaceholderRequestRefusedError(`placeholder prefix in ${where}`);
+  }
+  return replaced;
+}
+
+/** Whether a header value holds anything a value may not contain. */
+function headerSafe(value: string): boolean {
+  return !/[\r\n\0]/u.test(value);
+}
+
+function rewriteHeaderValue(name: string, value: string, exchange: PlaceholderExchange): string {
+  if (name === 'cookie') {
+    if (mentionsSecretPlaceholder(value)) {
+      throw new PlaceholderRequestRefusedError('placeholder prefix in cookie');
+    }
+    return value;
+  }
+  if (name === 'authorization') {
+    const basic = /^basic[ \t]+([A-Za-z0-9+/]+={0,2})[ \t]*$/iu.exec(value);
+    if (basic !== null) {
+      const decoded = Buffer.from(basic[1]!, 'base64').toString('latin1');
+      if (findSecretPlaceholders(decoded).length > 0 || mentionsSecretPlaceholder(decoded)) {
+        const replaced = replaceIn(decoded, exchange, 'basic credentials');
+        return `Basic ${Buffer.from(replaced, 'latin1').toString('base64')}`;
+      }
+    }
+  }
+  return replaceIn(value, exchange, `header ${name}`);
+}
+
+/** Tolerant percent-decoding, so `%76erity-ph-` is seen as the prefix it spells. */
+function percentDecoded(text: string): string {
+  let decoded = text;
+  for (let round = 0; round < 4; round++) {
+    const next = decoded.replace(/(?:%[0-9a-f]{2})+/giu, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run;
+      }
+    });
+    if (next === decoded) break;
+    decoded = next;
+  }
+  return decoded;
+}
+
+/**
+ * The request target with placeholders in query values exchanged. The path, query
+ * names and fragment never carry one.
+ */
+export function rewriteRequestTarget(target: string, exchange: PlaceholderExchange): string {
+  if (!target.startsWith('/')) throw new PlaceholderRequestRefusedError('request target');
+  const queryStart = target.indexOf('?');
+  const path = queryStart < 0 ? target : target.slice(0, queryStart);
+  if (mentionsSecretPlaceholder(percentDecoded(path))) {
+    throw new PlaceholderRequestRefusedError('placeholder prefix in path');
+  }
+  if (queryStart < 0) return target;
+  const query = target.slice(queryStart + 1);
+  const pairs = query.split('&').map((pair) => {
+    const equals = pair.indexOf('=');
+    const name = equals < 0 ? pair : pair.slice(0, equals);
+    if (mentionsSecretPlaceholder(percentDecoded(name))) {
+      throw new PlaceholderRequestRefusedError('placeholder prefix in query name');
+    }
+    if (equals < 0) return pair;
+    const value = pair.slice(equals + 1);
+    const found = findSecretPlaceholders(value);
+    let rewritten = value;
+    for (const placeholder of new Set(found)) {
+      const secret = exchange(placeholder);
+      if (secret === undefined) {
+        throw new PlaceholderRequestRefusedError('unusable placeholder in query');
+      }
+      rewritten = rewritten.split(placeholder).join(encodeURIComponent(secret.toString('utf8')));
+    }
+    if (mentionsSecretPlaceholder(percentDecoded(rewritten))) {
+      throw new PlaceholderRequestRefusedError('placeholder prefix in query');
+    }
+    return `${name}=${rewritten}`;
+  });
+  return `${path}?${pairs.join('&')}`;
+}
+
+/**
+ * The request headers to send upstream, as raw name/value pairs with placeholders
+ * exchanged. `Host` is checked by the caller and set by the upstream request.
+ */
+export function rewriteRequestHeaders(
+  rawHeaders: readonly string[],
+  exchange: PlaceholderExchange,
+): [string, string][] {
+  const headers: [string, string][] = [];
+  for (let index = 0; index + 1 < rawHeaders.length; index += 2) {
+    const name = rawHeaders[index]!;
+    const lower = name.toLowerCase();
+    if (DROPPED_HEADERS.has(lower) || lower === 'host') continue;
+    const value = rewriteHeaderValue(lower, rawHeaders[index + 1]!, exchange);
+    if (!headerSafe(value)) throw new PlaceholderRequestRefusedError(`header ${lower}`);
+    headers.push([name, value]);
+  }
+  return headers;
+}
+
+/**
+ * Watches a request body for the placeholder prefix, across chunk boundaries and in any
+ * letter case. The body is never rewritten; a body that mentions the prefix fails the
+ * request, so a tool that puts its key into a body learns it needs another way.
+ */
+export function createBodyPrefixWatch(): (chunk: Buffer) => boolean {
+  const prefix = 'verity-ph-';
+  let tail = '';
+  return (chunk) => {
+    const text = tail + chunk.toString('latin1').toLowerCase();
+    tail = text.slice(-(prefix.length - 1));
+    return text.includes(prefix);
+  };
+}
+
+/** One searchable form of a live value in a response. */
+interface ResponseNeedle {
+  readonly needle: string;
+  readonly caseInsensitive: boolean;
+}
+
+/** The marker a redacted value is replaced with. */
+export const PLACEHOLDER_REDACTION_MARKER = '[REDACTED]';
+
+/**
+ * The forms of `values` the gateway redacts from responses: plain, JSON-escaped, base64
+ * (padded, unpadded and base64url) and percent-encoded. Text is compared as latin1 so a
+ * byte sequence and its string form agree; the longest needle is searched first so a
+ * shorter value cannot cut through a longer one.
+ */
+export function responseNeedles(values: readonly Buffer[]): ResponseNeedle[] {
+  const needles: ResponseNeedle[] = [];
+  for (const raw of values) {
+    if (raw.length === 0) continue;
+    const text = raw.toString('utf8');
+    const base64 = raw.toString('base64');
+    const forms = new Set([
+      raw.toString('latin1'),
+      Buffer.from(JSON.stringify(text).slice(1, -1), 'utf8').toString('latin1'),
+      base64,
+      base64.replace(/=+$/u, ''),
+      raw.toString('base64url'),
+    ]);
+    for (const needle of forms)
+      if (needle.length > 0) needles.push({ needle, caseInsensitive: false });
+    const encoded = encodeURIComponent(text);
+    if (encoded !== text) needles.push({ needle: encoded, caseInsensitive: true });
+  }
+  return needles.sort((left, right) => right.needle.length - left.needle.length);
+}
+
+/**
+ * Where needles occur in `text`, longest needle first and never overlapping one already
+ * chosen, so a shorter value cannot cut through a longer one and strand its remainder.
+ */
+function matchIntervals(text: string, needles: readonly ResponseNeedle[]): [number, number][] {
+  const chosen: [number, number][] = [];
+  const lower = text.toLowerCase();
+  for (const { needle, caseInsensitive } of needles) {
+    const haystack = caseInsensitive ? lower : text;
+    const wanted = caseInsensitive ? needle.toLowerCase() : needle;
+    let from = 0;
+    for (;;) {
+      const start = haystack.indexOf(wanted, from);
+      if (start < 0) break;
+      const end = start + wanted.length;
+      if (chosen.some(([s, e]) => start < e && s < end)) {
+        from = start + 1;
+        continue;
+      }
+      chosen.push([start, end]);
+      from = end;
+    }
+  }
+  return chosen.sort((left, right) => left[0] - right[0]);
+}
+
+/** `text` up to `limit` with every interval inside it replaced by the marker. */
+function replaceIntervals(
+  text: string,
+  intervals: readonly [number, number][],
+  limit: number,
+): string {
+  let out = '';
+  let at = 0;
+  for (const [start, end] of intervals) {
+    if (end > limit) break;
+    out += text.slice(at, start) + PLACEHOLDER_REDACTION_MARKER;
+    at = end;
+  }
+  return out + text.slice(at, limit);
+}
+
+function redactText(text: string, needles: readonly ResponseNeedle[]): string {
+  return replaceIntervals(text, matchIntervals(text, needles), text.length);
+}
+
+/** A response header value, as Node decodes it (latin1), with every live value redacted. */
+export function redactHeaderValue(value: string, needles: readonly ResponseNeedle[]): string {
+  return redactText(value, needles);
+}
+
+/**
+ * A streaming redactor for a response body. Text stays pending until no needle that
+ * could still complete with the next chunk can start in it: the last `longest - 1`
+ * characters, and any match that reaches into them, since a longer needle (a padded
+ * base64 form, say) might yet cover it. `end` redacts and flushes the rest.
+ */
+export function createBodyRedactor(needles: readonly ResponseNeedle[]): {
+  push(chunk: Buffer): Buffer;
+  end(): Buffer;
+} {
+  const holdBack = Math.max(0, ...needles.map(({ needle }) => needle.length - 1));
+  let pending = '';
+  return {
+    push(chunk) {
+      const text = pending + chunk.toString('latin1');
+      const intervals = matchIntervals(text, needles);
+      let limit = Math.max(0, text.length - holdBack);
+      for (const [start, end] of intervals) {
+        if (start < limit && end > limit) limit = start;
+      }
+      pending = text.slice(limit);
+      return Buffer.from(replaceIntervals(text, intervals, limit), 'latin1');
+    },
+    end() {
+      const rest = Buffer.from(redactText(pending, needles), 'latin1');
+      pending = '';
+      return rest;
+    },
+  };
+}

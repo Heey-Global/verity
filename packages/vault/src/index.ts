@@ -22,6 +22,11 @@ export * from './brokered-jwt.js';
 export * from './restricted-http-json-connector.js';
 export * from './secret-http-service.js';
 export {
+  SecretPlaceholderRegistry,
+  SecretPlaceholderRegistryFullError,
+} from './secret-placeholder-registry.js';
+export { SecretPlaceholderRefusedError } from './secret-placeholder-socket.js';
+export {
   SafeKeyringError,
   safeMasterKeyId,
   safeMasterKeyOpensOwnerKey,

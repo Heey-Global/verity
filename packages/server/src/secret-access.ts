@@ -302,6 +302,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   import: 'accept new secrets stored in Verity',
   reseal: 'change the usage rule for secrets stored in Verity',
   escrow: 'back up the key of secrets stored in Verity',
+  placeholder: 'deliver secrets as placeholders bound to their destinations',
 };
 
 /** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
