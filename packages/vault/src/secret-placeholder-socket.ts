@@ -122,6 +122,11 @@ export async function answerPlaceholderFrame(
     if (value.length < PLACEHOLDER_VALUE_MIN_BYTES || value.length > PLACEHOLDER_VALUE_BYTES) {
       throw new SecretPlaceholderRefusedError();
     }
+    // Again after the value arrived: a configuration may have rebound the peer meanwhile,
+    // and its sweep only reached placeholders that already existed.
+    if (options.projectOfPeer(peerFingerprint) !== projectId) {
+      throw new SecretPlaceholderRefusedError();
+    }
     const issued = registry.issue(issue.data.request, value);
     return placeholderFrame(issued);
   } catch (error) {

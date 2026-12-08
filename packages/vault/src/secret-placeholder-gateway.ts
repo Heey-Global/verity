@@ -400,6 +400,9 @@ async function handleRequest(
     if (!refused) refuse(response, 502, 'the upstream request failed');
   });
 
+  // The body streams: a prefix in a later chunk aborts the request after its head and
+  // earlier chunks reached the destination. That destination is one the secret may
+  // reach, so nothing leaves its scope; the process gets a refusal, not a response.
   const watch = createBodyPrefixWatch();
   try {
     await pipeline(

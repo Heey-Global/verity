@@ -174,6 +174,26 @@ describe('placeholder dialogues on the Safe socket', () => {
     ).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
   });
 
+  it('refuses an issue whose peer was rebound while its value was resolving', async () => {
+    let project: string | undefined = 'project-1';
+    const placeholders = new SecretPlaceholderRegistry();
+    root = await mkdtemp(join(tmpdir(), 'vsp-'));
+    const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+    safe = await startSecretHttpServer({
+      socketPath,
+      resolveSecret: async () => {
+        project = undefined;
+        return Buffer.from('sk_live_value');
+      },
+      placeholders: () => placeholders,
+      placeholderPeerProject: () => project,
+    });
+    await expect(issueSecretPlaceholder({ socketPath, request, source })).rejects.toBeInstanceOf(
+      SecretPlaceholderRefusedError,
+    );
+    expect(placeholders.size).toBe(0);
+  });
+
   it('reports a Doppler failure with its phase', async () => {
     const socketPath = await start({
       placeholders: new SecretPlaceholderRegistry(),

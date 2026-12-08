@@ -165,7 +165,15 @@ export function issueHostCertificate(
     algorithm,
     issuer.subject,
     sequence(
-      time(new Date(options.now.getTime() - 5 * 60 * 1000)),
+      // Never before the CA either, as a freshly made one would otherwise precede it.
+      time(
+        new Date(
+          Math.max(
+            options.now.getTime() - 5 * 60 * 1000,
+            Date.parse(ca.certificate.validFrom) || 0,
+          ),
+        ),
+      ),
       // Never beyond the CA: some verifiers refuse a leaf that outlives its issuer.
       time(new Date(notAfter)),
     ),
