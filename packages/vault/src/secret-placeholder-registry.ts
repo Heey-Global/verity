@@ -38,6 +38,13 @@ export class SecretPlaceholderRegistryFullError extends Error {
   }
 }
 
+export class SecretPlaceholderRegistryClosedError extends Error {
+  constructor() {
+    super('The placeholder gateway stopped');
+    this.name = 'SecretPlaceholderRegistryClosedError';
+  }
+}
+
 export interface SecretPlaceholderRegistryOptions {
   now?: () => number;
   maxEntries?: number;
@@ -45,6 +52,7 @@ export interface SecretPlaceholderRegistryOptions {
 
 export class SecretPlaceholderRegistry {
   private readonly entries = new Map<string, PlaceholderEntry>();
+  private closed = false;
   private readonly now: () => number;
   private readonly maxEntries: number;
 
@@ -64,6 +72,8 @@ export class SecretPlaceholderRegistry {
    */
   issue(request: SecretPlaceholderIssue, value: Uint8Array): SecretPlaceholderIssued {
     this.sweep();
+    // A value resolved while the gateway stopped must not outlive it.
+    if (this.closed) throw new SecretPlaceholderRegistryClosedError();
     if (value.length === 0) throw new RangeError('A placeholder needs a value');
     if (this.entries.size >= this.maxEntries) throw new SecretPlaceholderRegistryFullError();
     const placeholder = `${SECRET_PLACEHOLDER_PREFIX}${randomBytes(32).toString('base64url')}`;
@@ -161,8 +171,9 @@ export class SecretPlaceholderRegistry {
     }
   }
 
-  /** Revokes every placeholder, as a Safe restart would. */
-  clear(): void {
+  /** Revokes every placeholder and refuses new ones, as a Safe restart would. */
+  close(): void {
+    this.closed = true;
     for (const placeholder of [...this.entries.keys()]) this.revoke(placeholder);
   }
 }

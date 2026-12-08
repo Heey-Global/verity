@@ -27,7 +27,7 @@ function tlv(tag: number, ...content: Buffer[]): Buffer {
 const sequence = (...items: Buffer[]): Buffer => tlv(0x30, ...items);
 const set = (...items: Buffer[]): Buffer => tlv(0x31, ...items);
 const octets = (content: Buffer): Buffer => tlv(0x04, content);
-const bits = (content: Buffer): Buffer => tlv(0x03, Buffer.from([0]), content);
+const bits = (content: Buffer, unused = 0): Buffer => tlv(0x03, Buffer.from([unused]), content);
 const utf8 = (text: string): Buffer => tlv(0x0c, Buffer.from(text, 'utf8'));
 const TRUE = tlv(0x01, Buffer.from([0xff]));
 const NULL = Buffer.from([0x05, 0x00]);
@@ -110,16 +110,18 @@ export function issueHostCertificate(
       time(new Date(options.now.getTime() - 5 * 60 * 1000)),
       time(new Date(options.now.getTime() + options.validityMs)),
     ),
-    sequence(set(sequence(oid('2.5.4.3'), utf8(host)))),
+    // A common name is at most 64 characters; a longer host goes in the SAN alone.
+    host.length <= 64 ? sequence(set(sequence(oid('2.5.4.3'), utf8(host)))) : sequence(),
     leaf.publicKey.export({ type: 'spki', format: 'der' }),
     tlv(
       0xa3,
       sequence(
         extension('2.5.29.19', true, sequence()),
         // digitalSignature
-        extension('2.5.29.15', true, bits(Buffer.from([0x80]))),
+        extension('2.5.29.15', true, bits(Buffer.from([0x80]), 7)),
         extension('2.5.29.37', false, sequence(oid('1.3.6.1.5.5.7.3.1'))),
-        extension('2.5.29.17', false, sequence(tlv(0x82, Buffer.from(host, 'ascii')))),
+        // Critical when the subject is empty, as RFC 5280 requires.
+        extension('2.5.29.17', host.length > 64, sequence(tlv(0x82, Buffer.from(host, 'ascii')))),
       ),
     ),
   );

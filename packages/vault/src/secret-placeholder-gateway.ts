@@ -10,7 +10,7 @@ import {
   request as httpsRequest,
   type Server as HttpsServer,
 } from 'node:https';
-import type { LookupFunction, Socket } from 'node:net';
+import { isIP, type LookupFunction, type Socket } from 'node:net';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { TLSSocket } from 'node:tls';
@@ -117,7 +117,9 @@ function peerFingerprint(socket: Socket): string | undefined {
 /** `host:443` from a `CONNECT` target, normalized, or `undefined`. */
 function connectHost(target: string | undefined): string | undefined {
   const match = /^([^:[\]]+):443$/u.exec(target ?? '');
-  return match === null ? undefined : normalizeDestinationHost(match[1]!);
+  // Destinations are never addresses, and Node would skip the guarded lookup for one.
+  if (match === null || isIP(match[1]!) !== 0) return undefined;
+  return normalizeDestinationHost(match[1]!);
 }
 
 function refuseTunnel(socket: Socket, status: string): void {

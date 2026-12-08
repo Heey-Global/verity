@@ -37,7 +37,9 @@ export function createPlaceholderGatewayController(options: {
   start?: (options: PlaceholderGatewayOptions) => Promise<PlaceholderGateway>;
   createIssuer?: (ca: { cert: string; key: string }) => PlaceholderLeafIssuer;
 }): PlaceholderGatewayController {
-  const registry = new SecretPlaceholderRegistry();
+  // Replaced on every stop: an issue still resolving its value holds the old one, which
+  // is closed and refuses it, so nothing outlives a stopped gateway.
+  let registry = new SecretPlaceholderRegistry();
   const start = options.start ?? startPlaceholderGateway;
   const createIssuer = options.createIssuer ?? createPlaceholderLeafIssuer;
   let gateway: PlaceholderGateway | undefined;
@@ -51,7 +53,10 @@ export function createPlaceholderGatewayController(options: {
     gateway = undefined;
     issuer = undefined;
     caCert = undefined;
-    registry.clear();
+    if (running !== undefined) {
+      registry.close();
+      registry = new SecretPlaceholderRegistry();
+    }
     await running?.close();
   };
 

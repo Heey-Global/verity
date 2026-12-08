@@ -81,4 +81,24 @@ describe('placeholder gateway controller', () => {
     expect(registry.exchange(PEER, 'api.example.com', placeholder)).toBeUndefined();
     await controller.close();
   });
+
+  // Doppler can take a while; a gateway stopped meanwhile must not gain a placeholder,
+  // nor hand an old one to the gateway that starts next.
+  it('refuses an issue that finishes after the gateway stopped', async () => {
+    const { controller } = setup();
+    await controller.configure(CA, TLS);
+    const resolving = controller.registry()!;
+    await controller.configure(undefined, TLS);
+    const request = {
+      purpose: 'cli' as const,
+      projectId: 'project-1',
+      peerFingerprint: PEER,
+      destinations: ['api.example.com'],
+      ttlSeconds: 60,
+    };
+    expect(() => resolving.issue(request, Buffer.from('value'))).toThrow('stopped');
+    await controller.configure(CA, TLS);
+    expect(controller.registry()).not.toBe(resolving);
+    await controller.close();
+  });
 });

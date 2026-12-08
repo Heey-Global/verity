@@ -279,6 +279,18 @@ describe('placeholder leaf issuer', () => {
     expect(certificate.ca).toBe(false);
   });
 
+  it('encodes key usage strictly and leaves a long host to the SAN', async () => {
+    const issue = createPlaceholderLeafIssuer({ cert: pem('egress.crt'), key: pem('egress.key') });
+    const long = `${'a'.repeat(60)}.example.com`;
+    const certificate = new X509Certificate((await issue(long)).cert);
+    expect(certificate.checkHost(long)).toBe(long);
+    expect(certificate.subject).toBe('');
+    // KeyUsage digitalSignature: a BIT STRING with seven unused bits, as DER requires.
+    expect(certificate.raw.includes(Buffer.from([0x03, 0x02, 0x07, 0x80]))).toBe(true);
+    const short = new X509Certificate((await issue(HOST)).cert);
+    expect(short.subject).toBe(`CN=${HOST}`);
+  });
+
   it('issues a leaf for exactly the host, signed by the CA', async () => {
     const issue = createPlaceholderLeafIssuer({ cert: pem('egress.crt'), key: pem('egress.key') });
     const leaf = new X509Certificate((await issue('API.example.com.')).cert);

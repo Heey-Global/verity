@@ -15,8 +15,9 @@ import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js
  * leaves the Safe on any of them; the Server only ever sees the placeholder.
  */
 
-/** The largest value the Safe binds to a placeholder, as for `release`. */
-export const PLACEHOLDER_VALUE_BYTES = 512 * 1024;
+/** The largest value the Safe binds to a placeholder: tokens and keys, including PEM ones.
+ *  Every live value is searched in every response, so this stays far below `release`. */
+export const PLACEHOLDER_VALUE_BYTES = 16 * 1024;
 
 const placeholderIssueFrameSchema = z
   .object({
