@@ -40,16 +40,17 @@ export type HttpMcpChallengeError = (typeof CHALLENGE_ERRORS)[number] | 'other' 
 export function httpMcpChallengeError(
   header: string | string[] | undefined,
 ): HttpMcpChallengeError {
-  const value = Array.isArray(header) ? header.join(', ') : header;
-  const start = value === undefined ? -1 : value.search(/(?:^|,)\s*Bearer(?![\w.~+/-])/iu);
-  if (value === undefined || start < 0) return 'absent';
+  const joined = Array.isArray(header) ? header.join(', ') : header;
+  if (joined === undefined) return 'absent';
+  // Quoted parameter values may contain commas, "=" and scheme names of their own.
+  const value = joined.replace(/"(?:[^"\\]|\\.)*"/gu, (quoted) =>
+    /^"[A-Za-z_]+"$/u.test(quoted) ? quoted : '""',
+  );
+  const start = value.search(/(?:^|,)\s*Bearer(?![\w.~+/-])/iu);
+  if (start < 0) return 'absent';
   // A header may list several challenges; read only the Bearer one, which ends
   // where the next scheme starts ("…, Basic realm=…").
-  // Quoted parameter values may contain commas and "=" of their own.
-  const rest = value
-    .slice(start)
-    .replace(/^,/u, '')
-    .replace(/"(?:[^"\\]|\\.)*"/gu, (quoted) => (/^"[A-Za-z_]+"$/u.test(quoted) ? quoted : '""'));
+  const rest = value.slice(start).replace(/^,/u, '');
   const next = rest.search(/,\s*[A-Za-z][\w.~+/-]*\s+[A-Za-z][\w-]*\s*=/u);
   const bearer = next < 0 ? rest : rest.slice(0, next);
   const code = /(?:^|[\s,])error\s*=\s*"?([A-Za-z_]+)"?/u.exec(bearer)?.[1];

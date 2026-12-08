@@ -7,7 +7,8 @@ import type { HttpMcpProxyDeps } from './http-mcp-proxy.js';
 
 /**
  * How the MCP proxy and the MCP app routes find a project's HTTP MCP connection
- * with its credential, and what happens when the server refuses that credential.
+ * with its credential, and, for the proxy, what happens when the server refuses
+ * that credential.
  */
 export function createHttpMcpConnectionResolver(input: {
   eventStore: EventStore;
