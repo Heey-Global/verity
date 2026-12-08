@@ -31,7 +31,7 @@
   "packages/server/src/self-update/updater-status.ts": 1626,
   "packages/server/src/server-activity.test.ts": 1525,
   "packages/server/src/server-infrastructure.test.ts": 2148,
-  "packages/server/src/server-mcp-routes.ts": 2068,
+  "packages/server/src/server-mcp-routes.ts": 2094,
   "packages/server/src/uplink-control-client.test.ts": 3380,
   "packages/server/src/uplink-control-client.ts": 2075,
   "packages/server/src/worktree.test.ts": 1761,

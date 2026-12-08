@@ -1,7 +1,7 @@
 import Fastify from 'fastify';
 import { EventEmitter } from 'node:events';
 import type { RequestOptions } from 'node:https';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Writable } from 'node:stream';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -53,12 +53,17 @@ const oauthConnection: HttpMcpProxyConnection = {
   authorization: 'Bearer stored-access-token',
 };
 
-async function callTool(onAuthorizationRejected?: (c: HttpMcpProxyConnection) => Promise<void>) {
-  const app = Fastify();
+async function callTool(logs: Record<string, unknown>[] = []) {
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      logs.push(JSON.parse(chunk.toString()) as Record<string, unknown>);
+      done();
+    },
+  });
+  const app = Fastify({ logger: { level: 'info', stream } });
   registerHttpMcpProxyRoute(app, {
     resolveCaller: async () => ({ sessionId: 'session', turnId: 'turn' }),
     resolveConnection: async () => oauthConnection,
-    ...(onAuthorizationRejected === undefined ? {} : { onAuthorizationRejected }),
   });
   try {
     return await app.inject({
@@ -96,10 +101,11 @@ describe('HTTP MCP proxy credentials', () => {
     });
   });
 
-  // The connection kept showing as authorized while the server refused every
-  // authenticated call; the refusal has to reach the credential store.
-  it('reports a refused credential and still passes the refusal to the agent', async () => {
-    const rejected = vi.fn(async () => undefined);
+  // A refused token looked exactly like a missing one in the logs; the refusal
+  // must say whether a credential went out and which RFC 6750 code came back,
+  // without the credential or the server's free-text description.
+  it('logs a refused credential without its value and passes the refusal through', async () => {
+    const logs: Record<string, unknown>[] = [];
     answer(
       401,
       {
@@ -109,28 +115,20 @@ describe('HTTP MCP proxy credentials', () => {
       },
       '{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"Authentication required"}}',
     );
-    const response = await callTool(rejected);
+    const response = await callTool(logs);
     expect(response.statusCode).toBe(401);
     expect(response.body).toContain('Authentication required');
-    expect(rejected).toHaveBeenCalledWith(oauthConnection);
-  });
-
-  it.each([
-    ['a missing scope', 'Bearer error="insufficient_scope"', 403],
-    ['a challenge without an error', 'Bearer resource_metadata="https://x/"', 401],
-  ])('keeps the credential on %s', async (_case, challenge, status) => {
-    const rejected = vi.fn(async () => undefined);
-    answer(status, { 'www-authenticate': challenge }, '{}');
-    await callTool(rejected);
-    expect(rejected).not.toHaveBeenCalled();
-  });
-
-  it('answers the agent even when invalidating the credential fails', async () => {
-    answer(401, { 'www-authenticate': 'Bearer error="invalid_token"' }, '{"error":"x"}');
-    const response = await callTool(async () => {
-      throw new Error('store unavailable');
+    const headers = logs.find((entry) => entry.stage === 'headers');
+    expect(headers).toMatchObject({
+      connectionId: 'peloton',
+      rpcMethod: 'tools/call',
+      authorizationSent: true,
+      upstreamStatus: 401,
+      challengeError: 'invalid_token',
     });
-    expect(response.statusCode).toBe(401);
+    const written = JSON.stringify(logs);
+    expect(written).not.toContain('stored-access-token');
+    expect(written).not.toContain('token cache miss');
   });
 });
 

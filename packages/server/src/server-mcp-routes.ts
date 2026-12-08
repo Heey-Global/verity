@@ -44,7 +44,7 @@ import {
 import { PermissionDecisionInProgressError } from '@verity/session';
 import { presentMockupsRequestSchema, type SessionMockupActions } from './mockups.js';
 import type { EventStore, SessionRecord } from '@verity/store';
-import type { ProjectRecord } from '@verity/store';
+import { httpMcpConnectionUsableBy, type ProjectRecord } from '@verity/store';
 import { type FastifyInstance } from 'fastify';
 import {
   assistantToolRefusal,
@@ -73,9 +73,9 @@ import {
 import { hasGoogleWorkspaceScope } from './google-oauth-scopes.js';
 import { resolveGoogleServiceCredentialForTurn } from './google-service-credentials.js';
 import { assertWorkspaceWritePermission } from './google-workspace-tool-types.js';
-import { createHttpMcpConnectionResolver } from './http-mcp-connection-resolver.js';
+import { httpMcpAuthorization } from './http-mcp-oauth.js';
 import { createServerNetworkShareTool } from './network-share-tool.js';
-import { registerHttpMcpProxyRoute } from './http-mcp-proxy.js';
+import { registerHttpMcpProxyRoute, type HttpMcpProxyDeps } from './http-mcp-proxy.js';
 import {
   createProjectSourceFolder,
   importProjectSource,
@@ -427,11 +427,37 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
     | undefined;
 
   if (deps.mcpProxyResolveCaller !== undefined) {
-    const httpMcpConnections = createHttpMcpConnectionResolver({
-      eventStore: deps.eventStore,
-      runningTurnInitiator,
-      log: app.log,
-    });
+    const resolveMcpAppConnection: HttpMcpProxyDeps['resolveConnection'] = async ({
+      projectId,
+      connectionId,
+      principal,
+    }) => {
+      const [bindings, connections] = await Promise.all([
+        deps.eventStore.listProjectMcpBindings(projectId),
+        deps.eventStore.listHttpMcpConnections(),
+      ]);
+      const binding = bindings.find(
+        (candidate) => candidate.connectionId === connectionId && candidate.enabled,
+      );
+      const connection = connections.find(
+        (candidate) => candidate.id === connectionId && candidate.enabled,
+      );
+      if (binding === undefined || connection === undefined) return undefined;
+      // The turn that listed this server ran for one person; another member's
+      // credentialed connection must not answer for it, even by its id.
+      const userId =
+        'caller' in principal
+          ? (await runningTurnInitiator(principal.caller.sessionId, principal.caller.turnId))
+              ?.userId
+          : principal.userId;
+      if (!httpMcpConnectionUsableBy(connection, userId)) return undefined;
+      const authorization = await httpMcpAuthorization(deps.eventStore, connection);
+      return {
+        id: connection.id,
+        url: connection.url,
+        ...(authorization === undefined ? {} : { authorization }),
+      };
+    };
     const emitMcpApp = (sessionId: string, event: Extract<AgentEvent, { t: 'mcp_app' }>) =>
       emitSessionEvent(deps.eventStore, deps.bus, sessionId, event);
     registerHttpMcpProxyRoute(app, {
@@ -450,7 +476,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
         }
         return caller;
       },
-      ...httpMcpConnections,
+      resolveConnection: resolveMcpAppConnection,
       intercept: createMcpAppsInterceptor({
         emit: emitMcpApp,
         onError: (error) => app.log.warn({ err: error }, 'MCP app snapshot unavailable'),
@@ -458,7 +484,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
     });
     registerMcpAppsRoutes(app, {
       ...createMcpAppAuthorization(deps),
-      resolveConnection: httpMcpConnections.resolveConnection,
+      resolveConnection: resolveMcpAppConnection,
       getProjectId: async (sessionId) =>
         (await deps.eventStore.getSession(sessionId))?.projectId ?? undefined,
       getApp: (sessionId, appId) => deps.eventStore.getMcpAppEvent(sessionId, appId),

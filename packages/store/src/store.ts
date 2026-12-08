@@ -1427,7 +1427,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
    * was deleted while the provider request was in flight. */
   async updateHttpMcpOAuthTokens(
     id: string,
-    tokens: { accessToken: string | null; refreshToken: string | null; expiresAt: Date | null },
+    tokens: { accessToken: string; refreshToken: string | null; expiresAt: Date | null },
   ): Promise<boolean> {
     return this.httpMcpConnections.updateHttpMcpOAuthTokens(id, tokens);
   }

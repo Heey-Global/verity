@@ -150,7 +150,7 @@ export class HttpMcpConnectionStore {
    * was deleted while the provider request was in flight. */
   async updateHttpMcpOAuthTokens(
     id: string,
-    tokens: { accessToken: string | null; refreshToken: string | null; expiresAt: Date | null },
+    tokens: { accessToken: string; refreshToken: string | null; expiresAt: Date | null },
   ): Promise<boolean> {
     const result = await this.db
       .updateTable('http_mcp_connections')

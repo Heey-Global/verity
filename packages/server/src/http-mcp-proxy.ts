@@ -97,9 +97,6 @@ export interface HttpMcpProxyDeps {
       | { readonly caller: Pick<McpGatewayCaller, 'sessionId' | 'turnId'> }
       | { readonly userId: string | undefined };
   }): Promise<HttpMcpProxyConnection | undefined>;
-  /** The upstream refused the credential the proxy attached (HTTP 401 with
-   *  `invalid_token`). Lets the connection stop reporting itself as authorized. */
-  onAuthorizationRejected?: (connection: HttpMcpProxyConnection) => Promise<void>;
 }
 
 export function isForbiddenHttpMcpAddress(address: string): boolean {
@@ -559,6 +556,7 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
             mediaType === 'application/json' || mediaType === 'text/event-stream'
               ? mediaType
               : 'other';
+          challengeError = response.challengeError;
           headersMs = performance.now() - upstreamStarted;
           request.log.info(
             { ...diagnostics(), stage: 'headers' },
@@ -568,26 +566,6 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
             upstreamEndMs = performance.now() - upstreamStarted;
             request.log.info({ ...diagnostics(), stage: 'end' }, 'MCP proxy upstream body ended');
           });
-          challengeError = response.challengeError;
-          if (
-            response.status === 401 &&
-            response.challengeError === 'invalid_token' &&
-            connection.authorization !== undefined &&
-            deps.onAuthorizationRejected !== undefined
-          ) {
-            // Not awaited: the store waits for any refresh holding the connection
-            // lock, and the agent's reply must not wait for that.
-            deps.onAuthorizationRejected(connection).catch((error: unknown) =>
-              request.log.warn(
-                {
-                  ...context,
-                  stage: 'headers',
-                  errorType: error instanceof Error ? error.name : typeof error,
-                },
-                'MCP rejected credential could not be invalidated',
-              ),
-            );
-          }
           if (response.status >= 400) {
             request.log.warn(
               {
