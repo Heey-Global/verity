@@ -542,6 +542,7 @@ function isConfiguration(value: unknown): value is AgentGatewayConfiguration {
 
 function isPlaceholderSection(value: unknown): value is AgentGatewayConfiguration['placeholder'] {
   if (!isRecord(value) || !isRecord(value.ca) || Object.keys(value).length !== 1) return false;
+  if (Object.keys(value.ca).length !== 2) return false;
   const { cert, key } = value.ca;
   return (
     typeof cert === 'string' &&

@@ -28,6 +28,44 @@ afterEach(async () => {
 });
 
 describe('standalone agent gateway runtime', () => {
+  // Model-account egress must keep working when the placeholder gateway cannot start,
+  // and status must then not promise placeholders.
+  it('configures model egress and reports no placeholders when the placeholder CA is unusable', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
+    roots.push(root);
+    const startPlaceholderGateway = vi.fn();
+    const runtime = await startAgentGatewayRuntime({
+      ...runtimeOptions(root, async () => ({
+        port: 9443,
+        close: vi.fn(async () => undefined),
+        reloadTls: vi.fn(),
+      })),
+      placeholderPort: 9445,
+      startPlaceholderGateway,
+    });
+    runtimes.push(runtime);
+    await configureAgentGateway(join(root, 'control.sock'), {
+      revision: 'with-placeholder',
+      claude: {
+        tls: { ca: 'ca', cert: 'cert', key: 'key' },
+        peerBindings: [{ projectId: 'one', fingerprint256: '1'.repeat(64) }],
+        credential: { unsealKey: '6a'.repeat(32), accessToken: 'token' },
+      },
+      placeholder: {
+        ca: {
+          cert: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n',
+          key: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n',
+        },
+      },
+    });
+    expect(runtime.status()).toMatchObject({
+      configured: true,
+      listenerReady: true,
+      placeholderReady: false,
+    });
+    expect(startPlaceholderGateway).not.toHaveBeenCalled();
+  });
+
   it('reports an OpenCode-only gateway healthy once its shared listener is ready', async () => {
     const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
     roots.push(root);

@@ -1,5 +1,6 @@
 import {
   X509Certificate,
+  createHash,
   generateKeyPairSync,
   randomBytes,
   sign,
@@ -73,16 +74,55 @@ function element(der: Buffer, offset: number): { tag: number; start: number; end
   return { tag, start, end: start + size };
 }
 
-/** The subject of a certificate exactly as encoded, to name it as a leaf's issuer. */
-function subjectOf(certificate: X509Certificate): Buffer {
+/** The key identifier of a public key: SHA-1 of its key bits (RFC 5280 §4.2.1.2). */
+function keyIdentifier(spkiDer: Buffer): Buffer {
+  const spki = element(spkiDer, 0);
+  const keyBits = element(spkiDer, element(spkiDer, spki.start).end);
+  // Skip the BIT STRING's unused-bits octet.
+  return createHash('sha1')
+    .update(spkiDer.subarray(keyBits.start + 1, keyBits.end))
+    .digest();
+}
+
+/**
+ * What a leaf needs of its CA, read from the CA certificate exactly as encoded: the
+ * subject to name as issuer, and the key identifier for the leaf's Authority Key
+ * Identifier. Strict verifiers (OpenSSL's X509_STRICT, Python 3.13's default context)
+ * refuse a CA-issued certificate without one, and one that differs from the CA's own
+ * Subject Key Identifier, so the CA's is reused when it has one.
+ */
+function issuerOf(certificate: X509Certificate): { subject: Buffer; keyId: Buffer } {
   const der = certificate.raw;
   const tbs = element(der, element(der, 0).start);
   let at = tbs.start;
-  // version [0] (optional), serial, signature, issuer, validity, subject
+  // version [0] (optional), serial, signature, issuer, validity, subject, key, …, [3]
   if (der[at] === 0xa0) at = element(der, at).end;
   for (let field = 0; field < 4; field++) at = element(der, at).end;
-  const subject = element(der, at);
-  return der.subarray(at, subject.end);
+  const subjectEnd = element(der, at).end;
+  const subject = der.subarray(at, subjectEnd);
+  const spkiEnd = element(der, subjectEnd).end;
+  let keyId = keyIdentifier(der.subarray(subjectEnd, spkiEnd));
+  for (at = spkiEnd; at < tbs.end;) {
+    const field = element(der, at);
+    if (field.tag === 0xa3) {
+      const list = element(der, field.start);
+      for (let ext = list.start; ext < list.end;) {
+        const item = element(der, ext);
+        const id = element(der, item.start);
+        if (der.subarray(item.start, id.end).equals(oid('2.5.29.14'))) {
+          // extnValue OCTET STRING, after an optional critical BOOLEAN, holds the
+          // OCTET STRING of the key identifier.
+          let value = element(der, id.end);
+          if (value.tag === 0x01) value = element(der, value.end);
+          const inner = element(der, value.start);
+          keyId = Buffer.from(der.subarray(inner.start, inner.end));
+        }
+        ext = item.end;
+      }
+    }
+    at = field.end;
+  }
+  return { subject, keyId };
 }
 
 /** The signature algorithm for a CA key; throws for a key type this issuer cannot sign with. */
@@ -109,24 +149,28 @@ export function issueHostCertificate(
   const serial = randomBytes(16);
   serial[0] = (serial[0]! & 0x7f) | 0x01;
   const algorithm = signatureAlgorithm(ca.key);
+  const issuer = issuerOf(ca.certificate);
+  const leafSpki = leaf.publicKey.export({ type: 'spki', format: 'der' });
   const extension = (id: string, critical: boolean, value: Buffer): Buffer =>
     sequence(oid(id), ...(critical ? [TRUE] : []), octets(value));
   const tbs = sequence(
     tlv(0xa0, tlv(0x02, Buffer.from([2]))),
     positiveInteger(serial),
     algorithm,
-    subjectOf(ca.certificate),
+    issuer.subject,
     sequence(
       time(new Date(options.now.getTime() - 5 * 60 * 1000)),
       time(new Date(options.now.getTime() + options.validityMs)),
     ),
     // A common name is at most 64 characters; a longer host goes in the SAN alone.
     host.length <= 64 ? sequence(set(sequence(oid('2.5.4.3'), utf8(host)))) : sequence(),
-    leaf.publicKey.export({ type: 'spki', format: 'der' }),
+    leafSpki,
     tlv(
       0xa3,
       sequence(
         extension('2.5.29.19', true, sequence()),
+        extension('2.5.29.14', false, octets(keyIdentifier(leafSpki))),
+        extension('2.5.29.35', false, sequence(tlv(0x80, issuer.keyId))),
         // digitalSignature
         extension('2.5.29.15', true, bits(Buffer.from([0x80]), 7)),
         extension('2.5.29.37', false, sequence(oid('1.3.6.1.5.5.7.3.1'))),

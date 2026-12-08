@@ -395,7 +395,7 @@ export async function startAgentGatewayRuntime(options: {
         // ready, so the Server delivers no placeholders and nothing falls back to plaintext.
         await placeholders.configure(undefined, next.claude.tls).catch(() => undefined);
         console.error(
-          `verity-agent-gateway: the placeholder gateway could not start (${(error as NodeJS.ErrnoException).code ?? 'error'})`,
+          `verity-agent-gateway: the placeholder gateway could not start (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : 'error')})`,
         );
       }
       // Copy the mutable arrays crossing the process boundary. TLS strings are

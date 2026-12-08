@@ -97,6 +97,7 @@ describe('agent gateway Unix control channel', () => {
       { ca: { cert: ca.cert, key: 'not a key' } },
       { ca: { cert: ca.cert, key: ca.key.replaceAll('PRIVATE', 'ENCRYPTED PRIVATE') } },
       { ca, extra: true },
+      { ca: { ...ca, extra: true } },
     ])
       await expect(
         configureAgentGateway(socketPath, {

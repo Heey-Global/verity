@@ -21,6 +21,12 @@ import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import { issueHostCertificate, signatureAlgorithm } from './secret-placeholder-x509.js';
 
 const VALUE = 'sk_live_gateway_value';
+const CA_EXTENSIONS = [
+  '-addext',
+  'basicConstraints=critical,CA:TRUE,pathlen:0',
+  '-addext',
+  'keyUsage=critical,keyCertSign,cRLSign',
+];
 const HOST = 'api.example.com';
 
 let dir: string;
@@ -56,6 +62,8 @@ beforeAll(async () => {
       '1',
       '-subj',
       `/CN=${name}`,
+      // As the Server's egress CA is made (claude-egress-ca.ts).
+      ...CA_EXTENSIONS,
       '-keyout',
       `${name}.key`,
       '-out',
@@ -130,9 +138,10 @@ afterEach(async () => {
   seen = undefined;
 });
 
-async function start(): Promise<string> {
+async function start(options: { firstRequestTimeoutMs?: number } = {}): Promise<string> {
   registry = new SecretPlaceholderRegistry();
   gateway = await startPlaceholderGateway({
+    ...options,
     port: 0,
     host: '127.0.0.1',
     tls: { ca: pem('egress.crt'), cert: pem('gateway.crt'), key: pem('gateway.key') },
@@ -261,8 +270,7 @@ describe('placeholder leaf issuer', () => {
         '1',
         '-subj',
         '/CN=RSA CA',
-        '-addext',
-        'basicConstraints=critical,CA:TRUE',
+        ...CA_EXTENSIONS,
         '-keyout',
         'rsa.key',
         '-out',
@@ -305,6 +313,55 @@ describe('placeholder leaf issuer', () => {
     ).toThrow('out of range');
     const ed = generateKeyPairSync('ed25519');
     expect(() => signatureAlgorithm(ed.privateKey)).toThrow('RSA or EC');
+  });
+
+  // Node verifies leniently; OpenSSL's strict mode is what Python 3.13 clients use and
+  // refuses a leaf without an Authority Key Identifier matching its CA.
+  it('issues leaves that pass strict OpenSSL verification', async () => {
+    for (const name of ['egress', 'rsa']) {
+      if (name === 'rsa')
+        execFileSync(
+          'openssl',
+          [
+            'req',
+            '-x509',
+            '-newkey',
+            'rsa:2048',
+            '-nodes',
+            '-days',
+            '1',
+            '-subj',
+            '/CN=RSA CA',
+            ...CA_EXTENSIONS,
+            '-keyout',
+            'rsa.key',
+            '-out',
+            'rsa.crt',
+          ],
+          { cwd: dir, stdio: 'ignore' },
+        );
+      const issue = createPlaceholderLeafIssuer({
+        cert: pem(`${name}.crt`),
+        key: pem(`${name}.key`),
+      });
+      writeFileSync(join(dir, 'strict-leaf.crt'), (await issue(HOST)).cert);
+      const out = execFileSync(
+        'openssl',
+        [
+          'verify',
+          '-x509_strict',
+          '-purpose',
+          'sslserver',
+          '-verify_hostname',
+          HOST,
+          '-CAfile',
+          `${name}.crt`,
+          'strict-leaf.crt',
+        ],
+        { cwd: dir, encoding: 'utf8' },
+      );
+      expect(out.trim()).toBe('strict-leaf.crt: OK');
+    }
   });
 
   it('issues a leaf for exactly the host, signed by the CA', async () => {
@@ -388,6 +445,29 @@ describe('placeholder gateway', () => {
       });
     }
     expect((await send({ headers: { authorization: `Bearer ${placeholder}` } })).status).toBe(200);
+  });
+
+  it('keeps the length of a response without a body', async () => {
+    const placeholder = await start();
+    answer = (_request, response) => {
+      response.writeHead(200, { 'content-length': '123' });
+      response.end();
+    };
+    const reply = await send({
+      method: 'HEAD',
+      headers: { authorization: `Bearer ${placeholder}` },
+    });
+    expect(reply.headers['content-length']).toBe('123');
+  });
+
+  it('limits the tunnels one sandbox holds', async () => {
+    await start();
+    const opened = await Promise.all(Array.from({ length: 32 }, () => tunnel()));
+    expect(opened.every(({ status }) => status === 'HTTP/1.1 200 Connection Established')).toBe(
+      true,
+    );
+    expect((await tunnel()).status).toBe('HTTP/1.1 429 Too Many Requests');
+    for (const { socket } of opened) socket.destroy();
   });
 
   it('does not follow a redirect', async () => {
@@ -500,6 +580,37 @@ describe('placeholder gateway', () => {
     });
     expect(failed).toBe(true);
     expect(seen).toBeUndefined();
+  });
+
+  it('ends a tunnel that sends no request in time', async () => {
+    await start({ firstRequestTimeoutMs: 200 });
+    const { socket } = await tunnel();
+    const inner = tlsConnect({ socket, servername: HOST, ca: pem('egress.crt') });
+    inner.on('error', () => undefined);
+    await new Promise<void>((resolve) => inner.once('close', () => resolve()));
+    expect(seen).toBeUndefined();
+  });
+
+  it('keeps a tunnel that carried a request past the first-request deadline', async () => {
+    const placeholder = await start({ firstRequestTimeoutMs: 200 });
+    const { socket } = await tunnel();
+    const inner = tlsConnect({ socket, servername: HOST, ca: pem('egress.crt') });
+    let received = '';
+    inner.on('data', (chunk: Buffer) => (received += chunk.toString()));
+    const request = `GET / HTTP/1.1\r\nHost: ${HOST}\r\nAuthorization: Bearer ${placeholder}\r\n\r\n`;
+    const answered = async (count: number): Promise<void> => {
+      while ((received.match(/HTTP\/1\.1 200/gu) ?? []).length < count) {
+        if (inner.destroyed) throw new Error('tunnel closed');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+    await new Promise<void>((resolve) => inner.once('secureConnect', () => resolve()));
+    inner.write(request);
+    await answered(1);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    inner.write(request);
+    await answered(2);
+    inner.destroy();
   });
 
   it('refuses a client without a certificate of the egress CA', async () => {

@@ -50,6 +50,10 @@ const UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
 const MAX_CONNECTIONS = 256;
 /** A tunnel with no traffic in either direction for this long is closed. */
 const TUNNEL_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+/** How long a new tunnel has for its TLS handshake and its first request head. */
+const FIRST_REQUEST_TIMEOUT_MS = 30_000;
+/** Most tunnels one sandbox holds at once. */
+const MAX_TUNNELS_PER_PEER = 32;
 const SHUTDOWN_GRACE_MS = 10_000;
 
 /** Response headers that describe one hop, or a length redaction may change. */
@@ -61,7 +65,6 @@ const DROPPED_RESPONSE_HEADERS = new Set([
   'trailer',
   'transfer-encoding',
   'upgrade',
-  'content-length',
 ]);
 
 export interface PlaceholderGatewayOptions {
@@ -74,6 +77,8 @@ export interface PlaceholderGatewayOptions {
   /** Test seams for the upstream leg; production uses port 443, the system roots and a
    *  DNS lookup that refuses internal addresses. */
   upstream?: { port?: number; ca?: string; lookup?: LookupFunction };
+  /** Test seam for {@link FIRST_REQUEST_TIMEOUT_MS}. */
+  firstRequestTimeoutMs?: number;
 }
 
 export interface PlaceholderGateway {
@@ -148,9 +153,14 @@ export async function startPlaceholderGateway(
   // The inner server never listens, so Node does not track its connections: these are
   // closed here, and each is ended after a quiet period of its own.
   const open = new Set<Socket>();
+  // Tunnels each peer holds, so one sandbox cannot take every connection of the gateway.
+  const perPeer = new Map<string, number>();
+  // Tunnels that have not yet carried a request; each is ended if none arrives in time.
+  const firstRequest = new WeakMap<Socket, ReturnType<typeof setTimeout>>();
 
   const inner = createHttpServer((request, response) => {
     const context = tunnels.get(request.socket);
+    clearTimeout(firstRequest.get(request.socket));
     if (context === undefined) {
       request.socket.destroy();
       return;
@@ -164,7 +174,6 @@ export async function startPlaceholderGateway(
       refuse(response, 502, 'the gateway failed');
     });
   });
-  inner.headersTimeout = 30_000;
 
   const outer: HttpsServer = createHttpsServer(claudeEgressMtlsServerOptions(options.tls));
   outer.maxConnections = MAX_CONNECTIONS;
@@ -179,6 +188,14 @@ export async function startPlaceholderGateway(
       const peer = peerFingerprint(socket);
       const host = connectHost(request.url);
       if (peer === undefined) return refuseTunnel(socket, '407 Proxy Authentication Required');
+      const held = perPeer.get(peer) ?? 0;
+      if (held >= MAX_TUNNELS_PER_PEER) return refuseTunnel(socket, '429 Too Many Requests');
+      perPeer.set(peer, held + 1);
+      socket.once('close', () => {
+        const left = (perPeer.get(peer) ?? 1) - 1;
+        if (left <= 0) perPeer.delete(peer);
+        else perPeer.set(peer, left);
+      });
       if (host === undefined || !registry.coversHost(peer, host)) {
         return refuseTunnel(socket, '403 Forbidden');
       }
@@ -208,7 +225,18 @@ export async function startPlaceholderGateway(
         inner.emit('connection', tunnel);
       });
       open.add(tunnel);
-      tunnel.once('close', () => open.delete(tunnel));
+      // A trickle of bytes keeps the idle timer below from firing; this one does not
+      // move, so a tunnel must complete the handshake and a request head in time.
+      const deadline = setTimeout(
+        () => tunnel.destroy(),
+        options.firstRequestTimeoutMs ?? FIRST_REQUEST_TIMEOUT_MS,
+      );
+      deadline.unref();
+      firstRequest.set(tunnel, deadline);
+      tunnel.once('close', () => {
+        clearTimeout(deadline);
+        open.delete(tunnel);
+      });
       tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => tunnel.destroy());
       tunnel.on('error', () => tunnel.destroy());
       socket.on('error', () => tunnel.destroy());
@@ -319,11 +347,16 @@ async function handleRequest(
     }
     const outgoing: string[] = [];
     const raw = upstreamResponse.rawHeaders;
+    // Redaction may change a body's length; a response without a body keeps its own.
+    const status = upstreamResponse.statusCode ?? 502;
+    const bodyless = request.method === 'HEAD' || status === 204 || status === 304;
     for (let index = 0; index + 1 < raw.length; index += 2) {
-      if (DROPPED_RESPONSE_HEADERS.has(raw[index]!.toLowerCase())) continue;
+      const name = raw[index]!.toLowerCase();
+      if (DROPPED_RESPONSE_HEADERS.has(name)) continue;
+      if (name === 'content-length' && !bodyless) continue;
       outgoing.push(raw[index]!, redactHeaderValue(raw[index + 1]!, needles));
     }
-    response.writeHead(upstreamResponse.statusCode ?? 502, outgoing);
+    response.writeHead(status, outgoing);
     const redactor = createBodyRedactor(needles);
     void pipeline(
       upstreamResponse,
