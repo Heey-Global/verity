@@ -22,7 +22,11 @@ import {
 import { constants, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { URL } from 'node:url';
-import { trustedCliSecretPath, validateTrustedCliArguments } from './launch.mjs';
+import {
+  trustedCliEntryScriptArgIndex,
+  trustedCliSecretPath,
+  validateTrustedCliArguments,
+} from './launch.mjs';
 
 /** Read-only health, using only root-selected paths; requests cannot select files or commands. */
 export async function runnerStackHealth(options = {}) {
@@ -761,7 +765,7 @@ export async function validateSpawnRequest(raw, options) {
         typeof raw.entryScript.sha256 !== 'string' ||
         !/^[a-f0-9]{64}$/u.test(raw.entryScript.sha256) ||
         (raw.entryScript.loading !== 'isolated' && raw.entryScript.loading !== 'dynamic') ||
-        raw.args[0] !== raw.entryScript.path
+        raw.args[trustedCliEntryScriptArgIndex(raw.command, raw.args)] !== raw.entryScript.path
       ) {
         throw new Error('invalid trusted CLI entry-script attestation');
       }

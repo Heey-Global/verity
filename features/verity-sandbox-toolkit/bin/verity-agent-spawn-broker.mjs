@@ -2158,6 +2158,23 @@ function trustedCliInterpreterName(token) {
   const name = token.slice(token.lastIndexOf("/") + 1);
   return TRUSTED_CLI_INTERPRETERS.has(name) || /^(?:g|m|n)?awk$/u.test(name) || /^(?:python|ruby)\d+(?:\.\d+)*$/u.test(name) ? name : void 0;
 }
+var TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = /* @__PURE__ */ new Set([
+  "-I",
+  "-E",
+  "-s",
+  "-S",
+  "-P",
+  "-B",
+  "-u"
+]);
+function trustedCliEntryScriptArgIndex(command, args) {
+  if (typeof command !== "string") return 0;
+  const name = command.slice(command.lastIndexOf("/") + 1);
+  if (!/^python\d*(?:\.\d+)*$/u.test(name)) return 0;
+  let index = 0;
+  while (index < args.length && TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(args[index])) index += 1;
+  return index;
+}
 var TRUSTED_CLI_ARGV_POLICY_SUFFIX = ".verity-trusted-cli-policy.json";
 var LEGACY_TRUSTED_CLI_ARGV_POLICY_SUFFIX = ".breeze-trusted-cli-policy.json";
 var MAX_TRUSTED_CLI_ARGV_POLICY_ROUTES = 256;
@@ -2311,6 +2328,9 @@ async function validateTrustedCliArguments(command, args, cwd, executablePath = 
     }
     if (interpreter && (shellInline || arg === "-c" || otherInline)) {
       inlineCodeFollows = true;
+      continue;
+    }
+    if (interpreter && interpreterName.startsWith("python") && TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(arg)) {
       continue;
     }
     if (interpreter && interpreterName.startsWith("python") && /^-m/u.test(arg)) {
@@ -2707,8 +2727,9 @@ async function materializeTrustedCliEntryScript(request, options) {
         return false;
       }
     };
+    const entryIndex = trustedCliEntryScriptArgIndex(request.command, request.args);
     return {
-      args: [snapshot, ...request.args.slice(1)],
+      args: [...request.args.slice(0, entryIndex), snapshot, ...request.args.slice(entryIndex + 1)],
       entrySandbox: {
         root: snapshotRoot,
         cwd: request.entryScript.loading === "isolated" ? snapshotCwd : request.cwd,
@@ -3262,7 +3283,7 @@ async function validateSpawnRequest(raw, options) {
     }
     let approvedEntryScript;
     if (raw.entryScript !== void 0) {
-      if (!isObject(raw.entryScript) || typeof raw.entryScript.path !== "string" || !raw.entryScript.path.startsWith("/") || typeof raw.entryScript.projectPath !== "string" || raw.entryScript.projectPath.startsWith("/") || raw.entryScript.projectPath.split("/").some((component) => component === "" || component === "." || component === "..") || typeof raw.entryScript.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(raw.entryScript.sha256) || raw.entryScript.loading !== "isolated" && raw.entryScript.loading !== "dynamic" || raw.args[0] !== raw.entryScript.path) {
+      if (!isObject(raw.entryScript) || typeof raw.entryScript.path !== "string" || !raw.entryScript.path.startsWith("/") || typeof raw.entryScript.projectPath !== "string" || raw.entryScript.projectPath.startsWith("/") || raw.entryScript.projectPath.split("/").some((component) => component === "" || component === "." || component === "..") || typeof raw.entryScript.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(raw.entryScript.sha256) || raw.entryScript.loading !== "isolated" && raw.entryScript.loading !== "dynamic" || raw.args[trustedCliEntryScriptArgIndex(raw.command, raw.args)] !== raw.entryScript.path) {
         throw new Error("invalid trusted CLI entry-script attestation");
       }
       const canonical = await agentWorkspaceRead("realpath", raw.entryScript.path, options);

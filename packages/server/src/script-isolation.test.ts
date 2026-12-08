@@ -500,6 +500,49 @@ describe('spawn broker entry scripts', () => {
     }
   });
 
+  it('accepts a Python entry script behind isolation options', async (context) => {
+    // Agents run Python with `-I` by habit. The attestation used to demand the
+    // script as the very first argument, so every such run was refused before
+    // its secret was released.
+    let python;
+    for (const candidate of ['/usr/local/bin/python3', '/usr/bin/python3']) {
+      if (
+        await validateTrustedCliExecutable(candidate).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        python = candidate;
+        break;
+      }
+    }
+    if (python === undefined) {
+      context.skip('No immutable system Python executable is installed');
+      return;
+    }
+    const helper = join(root, 'verity-script-sandbox-noop');
+    await writeFile(helper, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const spawned: string[][] = [];
+    const broker = await startBroker(helper, spawned);
+    try {
+      const { request } = await scriptFixture('dynamic');
+      const result = await runTrustedCliViaBroker(
+        { ...request, command: [python, '-I', '-u', request.entryScript.path, 'check'] },
+        { runtimeDir: root, brokerSocket: broker.socketPath },
+      );
+      expect(result).toMatchObject({ exitCode: 0 });
+      // The options stay where the agent put them; the snapshot takes the script's place.
+      const argv = spawned[0]!;
+      const tail = argv.slice(argv.lastIndexOf('--') + 1);
+      expect(tail.slice(0, 3)).toEqual([python, '-I', '-u']);
+      expect(tail[3]).not.toBe(request.entryScript.path);
+      expect(tail[3]!.endsWith('/deploy.sh')).toBe(true);
+      expect(tail[4]).toBe('check');
+    } finally {
+      await broker.close();
+    }
+  });
+
   it.skipIf(process.getuid?.() === 0)(
     'classifies an unreadable approved script before staging secrets',
     async () => {
@@ -680,6 +723,43 @@ describe('Server pre-approval refusal', () => {
 });
 
 describe('Trusted CLI snapshot permissions', () => {
+  it('replaces the entry script behind Python isolation options, not the first argument', async () => {
+    const worktree = join(root, 'worktree');
+    const path = join(worktree, 'check.py');
+    await mkdir(worktree, { recursive: true });
+    const bytes = 'print("entry-ran")';
+    await writeFile(path, bytes);
+    const staged = await materializeTrustedCliEntryScript(
+      {
+        command: '/usr/bin/python3.15',
+        args: ['-I', '-B', path, '--verbose'],
+        cwd: worktree,
+        entryScript: {
+          path,
+          projectPath: 'check.py',
+          worktreeRoot: worktree,
+          loading: 'isolated',
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+        },
+      },
+      {
+        trustedCliEntryScriptDir: join(root, 'snapshots'),
+        enforceRoot: false,
+        agentUid: process.getuid!(),
+        agentGid: process.getgid!(),
+      },
+    );
+    try {
+      // Replacing args[0] would run the live, unverified worktree file and
+      // hand the snapshot path to Python as an option.
+      expect(staged.args.slice(0, 2)).toEqual(['-I', '-B']);
+      expect(staged.args[2]).toBe(join(staged.entrySandbox!.root, 'check.py'));
+      expect(staged.args[3]).toBe('--verbose');
+    } finally {
+      await staged.cleanup();
+    }
+  });
+
   it.each(['isolated', 'dynamic'] as const)(
     'makes nested %s snapshots traversable under the production umask',
     async (loading) => {

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+
+import { canonicalJson } from '@verity/secret-contracts';
 import { describe, expect, it } from 'vitest';
 import { brokeredGrantTarget } from './brokered-grants.js';
 
@@ -33,6 +36,63 @@ describe('CLI invocation grants', () => {
         entryScript: { loading: 'dynamic' },
       }),
     ).toBeDefined();
+  });
+  describe('isolated entry scripts', () => {
+    const sha256 = 'a'.repeat(64);
+    const scripted = (command: string[], path = '/work/s1/scripts/check.py') => ({
+      secrets: input.secrets,
+      command,
+      entryScript: { path, projectPath: 'scripts/check.py', sha256, loading: 'isolated' },
+    });
+    it('keeps the target of a grant recorded without interpreter options', () => {
+      // A changed descriptor would silently orphan every grant already stored.
+      const expected = createHash('sha256')
+        .update(
+          canonicalJson({
+            command: ['/usr/bin/python3', 'scripts/check.py', '--verbose'],
+            secrets: input.secrets.map((secret) => ({ ...secret, injection: 'env' })),
+            entryScript: { projectPath: 'scripts/check.py', sha256, loading: 'isolated' },
+          }),
+        )
+        .digest('hex');
+      expect(
+        brokeredGrantTarget(
+          'verity_secret_run',
+          scripted(['/usr/bin/python3', '/work/s1/scripts/check.py', '--verbose']),
+        )?.target,
+      ).toBe(`v1:/usr/bin/python3#${expected}`);
+    });
+    it('accepts Python isolation options before the script and binds them', () => {
+      const plain = brokeredGrantTarget(
+        'verity_secret_run',
+        scripted(['/usr/bin/python3', '/work/s1/scripts/check.py']),
+      );
+      const isolated = brokeredGrantTarget(
+        'verity_secret_run',
+        scripted(['/usr/bin/python3.15', '-I', '-u', '/work/s1/scripts/check.py']),
+      );
+      expect(isolated).toBeDefined();
+      expect(isolated?.target).not.toBe(plain?.target);
+      // The same flags from another session's worktree reuse the grant.
+      expect(
+        brokeredGrantTarget(
+          'verity_secret_run',
+          scripted(
+            ['/usr/bin/python3.15', '-I', '-u', '/work/s2/scripts/check.py'],
+            '/work/s2/scripts/check.py',
+          ),
+        )?.target,
+      ).toBe(isolated?.target);
+    });
+    it('refuses options that are not isolation-only or interpreters other than Python', () => {
+      for (const command of [
+        ['/usr/bin/python3', '-m', '/work/s1/scripts/check.py'],
+        ['/usr/bin/python3', '-X', 'importtime', '/work/s1/scripts/check.py'],
+        ['/usr/bin/node', '-I', '/work/s1/scripts/check.py'],
+      ]) {
+        expect(brokeredGrantTarget('verity_secret_run', scripted(command))).toBeUndefined();
+      }
+    });
   });
   it('rejects malformed invocation scopes', () => {
     expect(brokeredGrantTarget('verity_secret_run', { ...input, command: [] })).toBeUndefined();
