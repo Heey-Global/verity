@@ -10,7 +10,7 @@ import {
 } from 'node:fs/promises';
 import { mkdtempSync } from 'node:fs';
 import { execFile } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { createHash } from 'node:crypto';
@@ -521,6 +521,60 @@ describe('verity-runner supervisor runtime', () => {
         allowedRoot,
       ]),
     ).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('Read-only file system') });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it('gives the mount-namespace root an account file naming only root and the caller', async () => {
+    // Without one, getpwuid() fails inside the new root, and ssh, ssh-keygen and
+    // `id -un` abort with "No user exists for uid ..." in every agent turn.
+    const namespaceProbe = await execFileAsync('/usr/bin/unshare', [
+      '--user',
+      '--map-root-user',
+      '--mount',
+      '/bin/true',
+    ]).then(
+      () => true,
+      () => false,
+    );
+    if (!namespaceProbe || process.arch !== 'x64') return;
+    const root = mkdtempSync(join(tmpdir(), 'verity-script-accounts-'));
+    const helper = join(root, 'verity-script-sandbox');
+    const home = join(root, 'home');
+    await mkdir(home);
+    await copyFile(
+      resolve('features/verity-sandbox-toolkit/prebuilt/linux-amd64/verity-script-sandbox'),
+      helper,
+    );
+    await chmod(helper, 0o755);
+    const run = (command: string[]) =>
+      execFileAsync(
+        helper,
+        ['--root', home, '--cwd', home, '--loading', 'isolated', '--', ...command],
+        { env: { ...process.env, HOME: home, VERITY_SCRIPT_SANDBOX_FORCE_MOUNT_NAMESPACE: '1' } },
+      );
+    const uid = String(process.getuid!());
+    // A caller the image does not name is called `dev`, the Sandbox's agent account.
+    let name = 'dev';
+    try {
+      name = userInfo().username;
+    } catch {
+      // No account entry for this uid on the test host.
+    }
+    const { stdout } = await run(['/usr/bin/cat', '/etc/passwd', '/etc/group']);
+    const lines = stdout.trim().split('\n');
+    // Only root and the caller: the image's other accounts stay out of view.
+    expect(
+      lines.filter((line) => line.split(':').length === 7).map((line) => line.split(':')[2]),
+    ).toEqual(uid === '0' ? ['0'] : ['0', uid]);
+    const caller = lines.find((line) => line.split(':').length === 7 && line.split(':')[2] === uid);
+    // The caller keeps its image name and gets the home it can write, so
+    // ~/.ssh/known_hosts lands somewhere inside the root.
+    if (uid !== '0') expect(caller?.split(':')[0]).toBe(name);
+    expect(caller?.split(':')[5]).toBe(home);
+    await expect(run(['/usr/bin/id', '-un'])).resolves.toMatchObject({
+      stdout: `${name}\n`,
+    });
+    await expect(run(['/usr/bin/cat', '/etc/shadow'])).rejects.toMatchObject({ code: 1 });
     await rm(root, { recursive: true, force: true });
   });
 
