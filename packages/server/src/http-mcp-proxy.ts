@@ -44,7 +44,7 @@ export function httpMcpChallengeError(
   if (joined === undefined) return 'absent';
   // Quoted parameter values may contain commas, "=" and scheme names of their own.
   const value = joined.replace(/"(?:[^"\\]|\\.)*"/gu, (quoted) =>
-    /^"[A-Za-z_]+"$/u.test(quoted) ? quoted : '""',
+    /^"[\w.-]+"$/u.test(quoted) ? quoted : '""',
   );
   const start = value.search(/(?:^|,)\s*Bearer(?![\w.~+/-])/iu);
   if (start < 0) return 'absent';
@@ -53,7 +53,8 @@ export function httpMcpChallengeError(
   const rest = value.slice(start).replace(/^,/u, '');
   const next = rest.search(/,\s*[A-Za-z][\w.~+/-]*\s+[A-Za-z][\w-]*\s*=/u);
   const bearer = next < 0 ? rest : rest.slice(0, next);
-  const code = /(?:^|[\s,])error\s*=\s*"?([A-Za-z_]+)"?/u.exec(bearer)?.[1];
+  // Parameter names are case-insensitive (RFC 7235); the code itself is not.
+  const code = /(?:^|[\s,])error\s*=\s*"?([^\s",]*)"?/iu.exec(bearer)?.[1];
   if (code === undefined) return 'absent';
   return (CHALLENGE_ERRORS as readonly string[]).includes(code)
     ? (code as HttpMcpChallengeError)

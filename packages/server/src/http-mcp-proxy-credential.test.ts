@@ -12,7 +12,6 @@ import {
 
 const upstream = vi.hoisted(() => ({
   request: vi.fn(),
-  lookup: vi.fn(),
   sent: [] as RequestOptions[],
 }));
 vi.mock('node:https', async (original) => ({
@@ -138,6 +137,11 @@ describe('httpMcpChallengeError', () => {
     ['Bearer error=invalid_token', 'invalid_token'],
     ['Bearer realm="x", error="insufficient_scope", scope="a"', 'insufficient_scope'],
     ['Bearer error="something_new"', 'other'],
+    // A refusal whose code is unknown must not read as "no refusal".
+    ['Bearer error="invalid-token"', 'other'],
+    ['Bearer error=err2', 'other'],
+    ['Bearer error=""', 'other'],
+    ['Bearer Error="invalid_token"', 'invalid_token'],
     ['Bearer realm="x"', 'absent'],
     ['Basic realm="x", error="invalid_token"', 'absent'],
     // Several challenges in one header or in repeated headers.
