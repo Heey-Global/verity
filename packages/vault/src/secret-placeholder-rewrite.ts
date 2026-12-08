@@ -94,13 +94,10 @@ function percentEncodeBytes(value: Buffer): string {
 function percentDecoded(text: string): string {
   let decoded = text;
   for (let round = 0; round < 4; round++) {
-    const next = decoded.replace(/(?:%[0-9a-f]{2})+/giu, (run) => {
-      try {
-        return decodeURIComponent(run);
-      } catch {
-        return run;
-      }
-    });
+    // Byte by byte: a run that is not valid UTF-8 must not hide a spelled prefix beside it.
+    const next = decoded.replace(/%([0-9a-f]{2})/giu, (_escape, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16)),
+    );
     if (next === decoded) break;
     decoded = next;
   }
@@ -154,10 +151,16 @@ export function rewriteRequestHeaders(
   exchange: PlaceholderExchange,
 ): [string, string][] {
   const headers: [string, string][] = [];
+  // Headers the client names in `Connection` end at this hop too (RFC 9110 §7.6.1).
+  const hopByHop = new Set<string>();
+  for (let index = 0; index + 1 < rawHeaders.length; index += 2) {
+    if (rawHeaders[index]!.toLowerCase() !== 'connection') continue;
+    for (const token of rawHeaders[index + 1]!.split(',')) hopByHop.add(token.trim().toLowerCase());
+  }
   for (let index = 0; index + 1 < rawHeaders.length; index += 2) {
     const name = rawHeaders[index]!;
     const lower = name.toLowerCase();
-    if (DROPPED_HEADERS.has(lower) || lower === 'host') continue;
+    if (DROPPED_HEADERS.has(lower) || hopByHop.has(lower) || lower === 'host') continue;
     const value = rewriteHeaderValue(lower, rawHeaders[index + 1]!, exchange);
     if (!headerSafe(value)) throw new PlaceholderRequestRefusedError(`header ${lower}`);
     headers.push([name, value]);

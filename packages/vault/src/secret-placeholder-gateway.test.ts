@@ -143,7 +143,11 @@ afterEach(async () => {
 });
 
 async function start(
-  options: { requestHeadTimeoutMs?: number; keepAliveTimeoutMs?: number } = {},
+  options: {
+    requestHeadTimeoutMs?: number;
+    keepAliveTimeoutMs?: number;
+    maxHostsPerMinute?: number;
+  } = {},
 ): Promise<string> {
   registry = new SecretPlaceholderRegistry();
   gateway = await startPlaceholderGateway({
@@ -569,6 +573,33 @@ describe('placeholder gateway', () => {
       headers: { authorization: `Bearer ${placeholder}` },
     });
     expect(reply.headers['content-length']).toBe('123');
+  });
+
+  // A wildcard covers any number of hosts; each new one costs a certificate.
+  it('limits how many distinct hosts one sandbox opens tunnels to per minute', async () => {
+    await start({ maxHostsPerMinute: 2 });
+    registry.issue(
+      {
+        purpose: 'cli',
+        projectId: 'project-1',
+        peerFingerprint: peer,
+        destinations: [`*.${HOST}`],
+        ttlSeconds: 60,
+      },
+      Buffer.from(VALUE),
+    );
+    const statuses: string[] = [];
+    for (const target of [`a.${HOST}:443`, `b.${HOST}:443`, `a.${HOST}:443`, `c.${HOST}:443`]) {
+      const { status, socket } = await tunnel({ target });
+      statuses.push(status);
+      socket.destroy();
+    }
+    expect(statuses).toEqual([
+      'HTTP/1.1 200 Connection Established',
+      'HTTP/1.1 200 Connection Established',
+      'HTTP/1.1 200 Connection Established',
+      'HTTP/1.1 429 Too Many Requests',
+    ]);
   });
 
   it('limits the tunnels one sandbox holds', async () => {

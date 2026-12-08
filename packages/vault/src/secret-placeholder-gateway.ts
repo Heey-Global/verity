@@ -58,6 +58,9 @@ const KEEP_ALIVE_TIMEOUT_MS = 60_000;
 const REQUEST_HEAD_TIMEOUT_MS = 30_000;
 /** Most tunnels one sandbox holds at once. */
 const MAX_TUNNELS_PER_PEER = 32;
+/** Most distinct hosts one sandbox may open tunnels to per minute. A wildcard covers any
+ *  number of hosts, each costing a certificate on the shared event loop. */
+const MAX_HOSTS_PER_MINUTE = 64;
 const SHUTDOWN_GRACE_MS = 10_000;
 
 /** Response headers that describe one hop, or a length redaction may change. */
@@ -84,6 +87,8 @@ export interface PlaceholderGatewayOptions {
   /** Test seams for {@link REQUEST_HEAD_TIMEOUT_MS} and {@link KEEP_ALIVE_TIMEOUT_MS}. */
   requestHeadTimeoutMs?: number;
   keepAliveTimeoutMs?: number;
+  /** Test seam for {@link MAX_HOSTS_PER_MINUTE}. */
+  maxHostsPerMinute?: number;
 }
 
 export interface PlaceholderGateway {
@@ -160,6 +165,21 @@ export async function startPlaceholderGateway(
   const open = new Set<Socket>();
   // Tunnels each peer holds, so one sandbox cannot take every connection of the gateway.
   const perPeer = new Map<string, number>();
+  const recentHosts = new Map<string, { since: number; hosts: Set<string> }>();
+  const maxHostsPerMinute = options.maxHostsPerMinute ?? MAX_HOSTS_PER_MINUTE;
+  /** Whether `peer` may open a tunnel to `host` now, counting it if so. */
+  const admitHost = (peer: string, host: string): boolean => {
+    const now = Date.now();
+    let window = recentHosts.get(peer);
+    if (window === undefined || now - window.since >= 60_000) {
+      window = { since: now, hosts: new Set() };
+      recentHosts.set(peer, window);
+    }
+    if (window.hosts.has(host)) return true;
+    if (window.hosts.size >= maxHostsPerMinute) return false;
+    window.hosts.add(host);
+    return true;
+  };
   // The inner server never listens, so Node enforces no header timeout, and its keep-alive
   // timer is cleared as soon as a request begins: a head sent a byte at a time would hold
   // a tunnel forever. This deadline does not move until a request head is complete.
@@ -226,6 +246,7 @@ export async function startPlaceholderGateway(
       if (host === undefined || !registry.coversHost(peer, host)) {
         return refuseTunnel(socket, '403 Forbidden');
       }
+      if (!admitHost(peer, host)) return refuseTunnel(socket, '429 Too Many Requests');
       let leaf;
       try {
         leaf = await issueLeaf(host);

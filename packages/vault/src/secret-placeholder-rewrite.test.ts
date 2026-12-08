@@ -56,6 +56,12 @@ describe('rewriteRequestHeaders', () => {
     ).toEqual([]);
   });
 
+  it('drops headers the client names as hop-by-hop', () => {
+    expect(
+      headers('Connection', 'keep-alive, X-Api-Key', 'X-Api-Key', PH, 'Accept', '*/*'),
+    ).toEqual([['Accept', '*/*']]);
+  });
+
   // A placeholder the Safe cannot use must not reach the provider at all.
   it('refuses a placeholder that does not exchange', () => {
     expect(() => headers('Authorization', `Bearer ${OTHER}`)).toThrow(
@@ -126,6 +132,15 @@ describe('rewriteRequestTarget', () => {
       PlaceholderRequestRefusedError,
     );
     expect(() => rewriteRequestTarget(`/v1?k=${OTHER}`, exchange)).toThrow(
+      PlaceholderRequestRefusedError,
+    );
+  });
+
+  it('sees an encoded prefix beside a run that is not UTF-8', () => {
+    expect(() => rewriteRequestTarget('/keys/%FF%76erity-ph-x', exchange)).toThrow(
+      PlaceholderRequestRefusedError,
+    );
+    expect(() => rewriteRequestTarget('/v1?k=%FF%76erity-ph-x', exchange)).toThrow(
       PlaceholderRequestRefusedError,
     );
   });
