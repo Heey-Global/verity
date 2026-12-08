@@ -363,15 +363,7 @@ function trustedCliInterpreterName(token) {
  * habit; refusing it rejected every such run before the secret was released,
  * with nothing in the refusal saying which token to drop.
  */
-export const TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = new Set([
-  '-I',
-  '-E',
-  '-s',
-  '-S',
-  '-P',
-  '-B',
-  '-u',
-]);
+const TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = new Set(['-I', '-E', '-s', '-S', '-P', '-B', '-u']);
 
 /**
  * Where an approved entry script stands in `args`: after any Python isolation

@@ -194,6 +194,7 @@ export function loadTrustedCliArgvPolicy(
 export function validateTrustedCliExecutable(command: string): Promise<void>;
 export function materializeTrustedCliEntryScript(
   request: {
+    command?: string;
     args: string[];
     cwd: string;
     entryScript?: {

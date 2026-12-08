@@ -2158,15 +2158,7 @@ function trustedCliInterpreterName(token) {
   const name = token.slice(token.lastIndexOf("/") + 1);
   return TRUSTED_CLI_INTERPRETERS.has(name) || /^(?:g|m|n)?awk$/u.test(name) || /^(?:python|ruby)\d+(?:\.\d+)*$/u.test(name) ? name : void 0;
 }
-var TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = /* @__PURE__ */ new Set([
-  "-I",
-  "-E",
-  "-s",
-  "-S",
-  "-P",
-  "-B",
-  "-u"
-]);
+var TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = /* @__PURE__ */ new Set(["-I", "-E", "-s", "-S", "-P", "-B", "-u"]);
 function trustedCliEntryScriptArgIndex(command, args) {
   if (typeof command !== "string") return 0;
   const name = command.slice(command.lastIndexOf("/") + 1);
