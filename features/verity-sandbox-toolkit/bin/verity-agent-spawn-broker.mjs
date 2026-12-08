@@ -2159,10 +2159,10 @@ function trustedCliInterpreterName(token) {
   return TRUSTED_CLI_INTERPRETERS.has(name) || /^(?:g|m|n)?awk$/u.test(name) || /^(?:python|ruby)\d+(?:\.\d+)*$/u.test(name) ? name : void 0;
 }
 var TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = /* @__PURE__ */ new Set(["-I", "-E", "-s", "-S", "-P", "-B", "-u"]);
+var isTrustedCliPythonName = (name) => /^python\d*(?:\.\d+)*$/u.test(name);
 function trustedCliEntryScriptArgIndex(command, args) {
   if (typeof command !== "string") return 0;
-  const name = command.slice(command.lastIndexOf("/") + 1);
-  if (!/^python\d*(?:\.\d+)*$/u.test(name)) return 0;
+  if (!isTrustedCliPythonName(command.slice(command.lastIndexOf("/") + 1))) return 0;
   let index = 0;
   while (index < args.length && TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(args[index])) index += 1;
   return index;
@@ -2322,7 +2322,7 @@ async function validateTrustedCliArguments(command, args, cwd, executablePath = 
       inlineCodeFollows = true;
       continue;
     }
-    if (interpreter && interpreterName.startsWith("python") && TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(arg)) {
+    if (interpreter && isTrustedCliPythonName(interpreterName) && TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(arg)) {
       continue;
     }
     if (interpreter && interpreterName.startsWith("python") && /^-m/u.test(arg)) {

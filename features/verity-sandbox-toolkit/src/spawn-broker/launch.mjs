@@ -370,10 +370,11 @@ const TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = new Set(['-I', '-E', '-s', '-S', '-
  * options, otherwise first. Request validation, the grant descriptor and the
  * snapshot that replaces the script must all agree on this one position.
  */
+const isTrustedCliPythonName = (name) => /^python\d*(?:\.\d+)*$/u.test(name);
+
 export function trustedCliEntryScriptArgIndex(command, args) {
   if (typeof command !== 'string') return 0;
-  const name = command.slice(command.lastIndexOf('/') + 1);
-  if (!/^python\d*(?:\.\d+)*$/u.test(name)) return 0;
+  if (!isTrustedCliPythonName(command.slice(command.lastIndexOf('/') + 1))) return 0;
   let index = 0;
   while (index < args.length && TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(args[index])) index += 1;
   return index;
@@ -608,7 +609,7 @@ export async function validateTrustedCliArguments(
     }
     if (
       interpreter &&
-      interpreterName.startsWith('python') &&
+      isTrustedCliPythonName(interpreterName) &&
       TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(arg)
     ) {
       continue;
