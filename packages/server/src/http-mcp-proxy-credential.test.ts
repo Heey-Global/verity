@@ -146,6 +146,7 @@ describe('httpMcpChallengeError', () => {
     ['Basic realm="x", Bearer realm="y", error="invalid_token"', 'invalid_token'],
     [['Basic realm="x"', 'Bearer error="invalid_token"'], 'invalid_token'],
     ['Bearer realm="y", Basic realm="x", error="invalid_token"', 'absent'],
+    ['Bearer error_description="miss, Peloton token=x", error="invalid_token"', 'invalid_token'],
     [undefined, 'absent'],
   ])('reads %s as %s', (header, expected) => {
     expect(httpMcpChallengeError(header)).toBe(expected);

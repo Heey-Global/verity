@@ -45,7 +45,11 @@ export function httpMcpChallengeError(
   if (value === undefined || start < 0) return 'absent';
   // A header may list several challenges; read only the Bearer one, which ends
   // where the next scheme starts ("…, Basic realm=…").
-  const rest = value.slice(start).replace(/^,/u, '');
+  // Quoted parameter values may contain commas and "=" of their own.
+  const rest = value
+    .slice(start)
+    .replace(/^,/u, '')
+    .replace(/"(?:[^"\\]|\\.)*"/gu, (quoted) => (/^"[A-Za-z_]+"$/u.test(quoted) ? quoted : '""'));
   const next = rest.search(/,\s*[A-Za-z][\w.~+/-]*\s+[A-Za-z][\w-]*\s*=/u);
   const bearer = next < 0 ? rest : rest.slice(0, next);
   const code = /(?:^|[\s,])error\s*=\s*"?([A-Za-z_]+)"?/u.exec(bearer)?.[1];
@@ -570,14 +574,18 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
             connection.authorization !== undefined &&
             deps.onAuthorizationRejected !== undefined
           ) {
-            try {
-              await deps.onAuthorizationRejected(connection);
-            } catch {
+            // Not awaited: the store waits for any refresh holding the connection
+            // lock, and the agent's reply must not wait for that.
+            deps.onAuthorizationRejected(connection).catch((error: unknown) =>
               request.log.warn(
-                { ...context, stage: 'headers' },
+                {
+                  ...context,
+                  stage: 'headers',
+                  errorType: error instanceof Error ? error.name : typeof error,
+                },
                 'MCP rejected credential could not be invalidated',
-              );
-            }
+              ),
+            );
           }
           if (response.status >= 400) {
             request.log.warn(
