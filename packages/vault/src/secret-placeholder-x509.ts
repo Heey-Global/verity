@@ -1,0 +1,133 @@
+import {
+  X509Certificate,
+  generateKeyPairSync,
+  randomBytes,
+  sign,
+  type KeyObject,
+} from 'node:crypto';
+
+/**
+ * Just enough X.509 to issue the placeholder gateway's host certificates in process
+ * (ADR 0036): the CA key signs with `node:crypto` and never touches the disk, and no
+ * openssl process is started per host. Only the shapes this issuer writes are encoded.
+ */
+
+function length(size: number): Buffer {
+  if (size < 0x80) return Buffer.from([size]);
+  const bytes: number[] = [];
+  for (let rest = size; rest > 0; rest >>= 8) bytes.unshift(rest & 0xff);
+  return Buffer.from([0x80 | bytes.length, ...bytes]);
+}
+
+function tlv(tag: number, ...content: Buffer[]): Buffer {
+  const body = Buffer.concat(content);
+  return Buffer.concat([Buffer.from([tag]), length(body.length), body]);
+}
+
+const sequence = (...items: Buffer[]): Buffer => tlv(0x30, ...items);
+const set = (...items: Buffer[]): Buffer => tlv(0x31, ...items);
+const octets = (content: Buffer): Buffer => tlv(0x04, content);
+const bits = (content: Buffer): Buffer => tlv(0x03, Buffer.from([0]), content);
+const utf8 = (text: string): Buffer => tlv(0x0c, Buffer.from(text, 'utf8'));
+const TRUE = tlv(0x01, Buffer.from([0xff]));
+const NULL = Buffer.from([0x05, 0x00]);
+
+function positiveInteger(value: Buffer): Buffer {
+  return tlv(0x02, value[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), value]) : value);
+}
+
+function oid(dotted: string): Buffer {
+  const [first, second, ...rest] = dotted.split('.').map(Number);
+  const bytes = [first! * 40 + second!];
+  for (const arc of rest) {
+    const chunk = [arc & 0x7f];
+    for (let value = arc >> 7; value > 0; value >>= 7) chunk.unshift(0x80 | (value & 0x7f));
+    bytes.push(...chunk);
+  }
+  return tlv(0x06, Buffer.from(bytes));
+}
+
+/** UTCTime, as RFC 5280 requires for dates before 2050. */
+function time(date: Date): Buffer {
+  const iso = date.toISOString();
+  const text = `${iso.slice(2, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`;
+  return tlv(0x17, Buffer.from(text, 'ascii'));
+}
+
+/** The element of `der` that starts at `offset`: where its content starts and ends. */
+function element(der: Buffer, offset: number): { tag: number; start: number; end: number } {
+  const tag = der[offset]!;
+  let size = der[offset + 1]!;
+  let start = offset + 2;
+  if (size & 0x80) {
+    const count = size & 0x7f;
+    size = 0;
+    for (let index = 0; index < count; index++) size = size * 256 + der[start + index]!;
+    start += count;
+  }
+  return { tag, start, end: start + size };
+}
+
+/** The subject of a certificate exactly as encoded, to name it as a leaf's issuer. */
+function subjectOf(certificate: X509Certificate): Buffer {
+  const der = certificate.raw;
+  const tbs = element(der, element(der, 0).start);
+  let at = tbs.start;
+  // version [0] (optional), serial, signature, issuer, validity, subject
+  if (der[at] === 0xa0) at = element(der, at).end;
+  for (let field = 0; field < 4; field++) at = element(der, at).end;
+  const subject = element(der, at);
+  return der.subarray(at, subject.end);
+}
+
+function signatureAlgorithm(key: KeyObject): Buffer {
+  if (key.asymmetricKeyType === 'rsa') return sequence(oid('1.2.840.113549.1.1.11'), NULL);
+  if (key.asymmetricKeyType === 'ec') return sequence(oid('1.2.840.10045.4.3.2'));
+  throw new Error('Placeholder CA key must be RSA or EC');
+}
+
+/**
+ * A server certificate for `host`, valid from five minutes ago for `validityMs`, with a
+ * fresh P-256 key, signed by the CA. `host` must already be a normalized host name.
+ */
+export function issueHostCertificate(
+  ca: { certificate: X509Certificate; key: KeyObject },
+  host: string,
+  options: { now: Date; validityMs: number },
+): { cert: string; key: string } {
+  const leaf = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const serial = randomBytes(16);
+  serial[0] = (serial[0]! & 0x7f) | 0x01;
+  const algorithm = signatureAlgorithm(ca.key);
+  const extension = (id: string, critical: boolean, value: Buffer): Buffer =>
+    sequence(oid(id), ...(critical ? [TRUE] : []), octets(value));
+  const tbs = sequence(
+    tlv(0xa0, tlv(0x02, Buffer.from([2]))),
+    positiveInteger(serial),
+    algorithm,
+    subjectOf(ca.certificate),
+    sequence(
+      time(new Date(options.now.getTime() - 5 * 60 * 1000)),
+      time(new Date(options.now.getTime() + options.validityMs)),
+    ),
+    sequence(set(sequence(oid('2.5.4.3'), utf8(host)))),
+    leaf.publicKey.export({ type: 'spki', format: 'der' }),
+    tlv(
+      0xa3,
+      sequence(
+        extension('2.5.29.19', true, sequence()),
+        // digitalSignature
+        extension('2.5.29.15', true, bits(Buffer.from([0x80]))),
+        extension('2.5.29.37', false, sequence(oid('1.3.6.1.5.5.7.3.1'))),
+        extension('2.5.29.17', false, sequence(tlv(0x82, Buffer.from(host, 'ascii')))),
+      ),
+    ),
+  );
+  const signature = sign('sha256', tbs, ca.key);
+  const der = sequence(tbs, algorithm, bits(signature));
+  const base64 = der.toString('base64').replace(/(.{64})/gu, '$1\n');
+  return {
+    cert: `-----BEGIN CERTIFICATE-----\n${base64.trimEnd()}\n-----END CERTIFICATE-----\n`,
+    key: leaf.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+  };
+}

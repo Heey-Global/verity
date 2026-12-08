@@ -229,8 +229,11 @@ export function responseNeedles(
       for (const needle of new Set([asciiJson, asciiJson.replaceAll('/', '\\/')]))
         needles.push({ needle, caseInsensitive: true });
     }
-    const encoded = encodeURIComponent(text);
-    if (encoded !== text) needles.push({ needle: encoded, caseInsensitive: true });
+    // Both the form a client library writes and the one the gateway itself writes into a
+    // query, which also encodes `!'()*` and keeps bytes that are not UTF-8.
+    for (const encoded of new Set([encodeURIComponent(text), percentEncodeBytes(raw)]))
+      if (encoded !== raw.toString('latin1'))
+        needles.push({ needle: encoded, caseInsensitive: true });
   }
   return needles.sort((left, right) => right.needle.length - left.needle.length);
 }

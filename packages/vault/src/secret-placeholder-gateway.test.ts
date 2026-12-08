@@ -246,23 +246,37 @@ describe('placeholder leaf issuer', () => {
     ).toThrow('not a CA');
   });
 
-  it('runs at most four issuances at once', async () => {
-    let running = 0;
-    let most = 0;
-    const issue = createPlaceholderLeafIssuer(
-      { cert: pem('egress.crt'), key: pem('egress.key') },
-      {
-        issue: async () => {
-          running += 1;
-          most = Math.max(most, running);
-          await new Promise((resolve) => setTimeout(resolve, 5));
-          running -= 1;
-          return { cert: 'c', key: 'k' };
-        },
-      },
+  // The instance egress CA is RSA (claude-egress-ca.ts); the leaf must verify under it.
+  it('issues under an RSA CA too, and the leaf serves TLS', async () => {
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=RSA CA',
+        '-addext',
+        'basicConstraints=critical,CA:TRUE',
+        '-keyout',
+        'rsa.key',
+        '-out',
+        'rsa.crt',
+      ],
+      { cwd: dir, stdio: 'ignore' },
     );
-    await Promise.all(Array.from({ length: 12 }, (_, i) => issue(`h${String(i)}.example.com`)));
-    expect(most).toBe(4);
+    const issue = createPlaceholderLeafIssuer({ cert: pem('rsa.crt'), key: pem('rsa.key') });
+    const leaf = await issue(HOST);
+    const certificate = new X509Certificate(leaf.cert);
+    expect(certificate.checkIssued(new X509Certificate(pem('rsa.crt')))).toBe(true);
+    expect(certificate.verify(new X509Certificate(pem('rsa.crt')).publicKey)).toBe(true);
+    expect(certificate.checkHost(HOST)).toBe(HOST);
+    expect(certificate.checkHost('other.example.com')).toBeUndefined();
+    expect(certificate.ca).toBe(false);
   });
 
   it('issues a leaf for exactly the host, signed by the CA', async () => {

@@ -212,6 +212,18 @@ describe('response redaction', () => {
     );
   });
 
+  // An upstream may echo the request URL; the value must not come back in the form the
+  // gateway wrote it there.
+  it('redacts a value in the form the gateway put it into a query', () => {
+    for (const raw of [Buffer.from("a!b*c'(d)"), Buffer.from([0xff, 0x41, 0x2a])]) {
+      const target = rewriteRequestTarget(`/v?k=${PH}`, (p) => (p === PH ? raw : undefined));
+      const echoed = `GET ${target} failed`;
+      expect(redactHeaderValue(echoed, responseNeedles([raw]))).toBe(
+        `GET /v?k=${PLACEHOLDER_REDACTION_MARKER} failed`,
+      );
+    }
+  });
+
   it('redacts further strings as they were sent', () => {
     const sent = Buffer.from(`user:${VALUE}`).toString('base64');
     expect(redactHeaderValue(`echo ${sent}`, responseNeedles([Buffer.from(VALUE)], [sent]))).toBe(
