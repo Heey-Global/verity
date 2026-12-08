@@ -54,6 +54,10 @@ export interface AgentGatewayConfiguration {
    *  routes only the administrator's sandboxes; once present, the instance login
    *  serves only `instanceUserId` and sandboxes without a person. */
   personal?: AgentGatewayPersonalConfiguration;
+  /** The placeholder gateway (ADR 0036): the project egress CA it issues host
+   *  certificates with. Absent from a Server that delivers no placeholders; the
+   *  gateway then stops and every placeholder ends. */
+  placeholder?: { ca: { cert: string; key: string } };
 }
 
 export interface AgentGatewayPersonalConfiguration {
@@ -105,6 +109,9 @@ export interface AgentGatewayStatus {
   perUserCredentials?: boolean;
   /** This gateway serves the account a turn's bearer names (ADR 0023 §3a). */
   perConnectionCredentials?: boolean;
+  /** The placeholder gateway listens (ADR 0036); absent from an older gateway. */
+  placeholderReady?: boolean;
+  placeholderPort?: number;
 }
 
 type ControlRequest =
@@ -522,6 +529,7 @@ function isConfiguration(value: unknown): value is AgentGatewayConfiguration {
       return false;
   }
   if (value.personal !== undefined && !isPersonal(value.personal)) return false;
+  if (value.placeholder !== undefined && !isPlaceholderSection(value.placeholder)) return false;
   return claude.peerBindings.every(
     (binding) =>
       isRecord(binding) &&
@@ -529,6 +537,21 @@ function isConfiguration(value: unknown): value is AgentGatewayConfiguration {
       binding.projectId.length > 0 &&
       typeof binding.fingerprint256 === 'string' &&
       /^[a-f0-9:]{64,95}$/iu.test(binding.fingerprint256),
+  );
+}
+
+function isPlaceholderSection(
+  value: unknown,
+): value is NonNullable<AgentGatewayConfiguration['placeholder']> {
+  if (!isRecord(value) || !isRecord(value.ca) || Object.keys(value).length !== 1) return false;
+  if (Object.keys(value.ca).length !== 2) return false;
+  const { cert, key } = value.ca;
+  return (
+    typeof cert === 'string' &&
+    cert.includes('-----BEGIN CERTIFICATE-----') &&
+    typeof key === 'string' &&
+    key.includes('PRIVATE KEY-----') &&
+    !key.includes('ENCRYPTED')
   );
 }
 

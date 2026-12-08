@@ -1,0 +1,195 @@
+import { randomBytes } from 'node:crypto';
+
+import {
+  SECRET_PLACEHOLDER_PREFIX,
+  destinationsCover,
+  type SecretPlaceholderIssue,
+  type SecretPlaceholderIssued,
+  type SecretPlaceholderRenew,
+} from '@verity/secret-contracts';
+
+import { normalizeFingerprint } from './claude-egress-mtls.js';
+
+/**
+ * The Safe's live placeholders (ADR 0036). Each one stands in for a secret value in a
+ * sandbox process and is exchanged for the value only for its project's egress peer, on
+ * the way to one of its destinations, before its expiry.
+ *
+ * Everything lives in memory: a restarted Safe knows no placeholder, so running work
+ * fails closed and is started again. Values are wiped when a placeholder ends, whether
+ * it is revoked, expires or the registry closes.
+ */
+
+/** Most placeholders one Safe holds; issuing beyond it is refused, never evicting a live one. */
+const DEFAULT_MAX_ENTRIES = 1024;
+
+interface PlaceholderEntry {
+  readonly projectId: string;
+  readonly peerFingerprint: string;
+  destinations: readonly string[];
+  expiresAtMs: number;
+  readonly value: Buffer;
+}
+
+export class SecretPlaceholderRegistryFullError extends Error {
+  constructor() {
+    super('The Safe holds the most placeholders it allows');
+    this.name = 'SecretPlaceholderRegistryFullError';
+  }
+}
+
+class SecretPlaceholderRegistryClosedError extends Error {
+  constructor() {
+    super('The placeholder gateway stopped');
+    this.name = 'SecretPlaceholderRegistryClosedError';
+  }
+}
+
+export interface SecretPlaceholderRegistryOptions {
+  now?: () => number;
+  maxEntries?: number;
+}
+
+export class SecretPlaceholderRegistry {
+  private readonly entries = new Map<string, PlaceholderEntry>();
+  private closed = false;
+  private readonly now: () => number;
+  private readonly maxEntries: number;
+
+  constructor(options: SecretPlaceholderRegistryOptions = {}) {
+    this.now = options.now ?? Date.now;
+    this.maxEntries = options.maxEntries ?? DEFAULT_MAX_ENTRIES;
+  }
+
+  get size(): number {
+    this.sweep();
+    return this.entries.size;
+  }
+
+  /**
+   * Binds a fresh placeholder to `request` and `value`. The registry copies the value
+   * into memory of its own, so the caller wipes its buffer as usual.
+   */
+  issue(request: SecretPlaceholderIssue, value: Uint8Array): SecretPlaceholderIssued {
+    this.sweep();
+    // A value resolved while the gateway stopped must not outlive it.
+    if (this.closed) throw new SecretPlaceholderRegistryClosedError();
+    if (value.length === 0) throw new RangeError('A placeholder needs a value');
+    if (this.entries.size >= this.maxEntries) throw new SecretPlaceholderRegistryFullError();
+    const placeholder = `${SECRET_PLACEHOLDER_PREFIX}${randomBytes(32).toString('base64url')}`;
+    // `Buffer.alloc`, not `Buffer.from`: a small copy could land in Node's shared pool,
+    // where the wipe would not reach it.
+    const copy = Buffer.alloc(value.length);
+    copy.set(value);
+    const expiresAtMs = this.now() + request.ttlSeconds * 1000;
+    this.entries.set(placeholder, {
+      projectId: request.projectId,
+      peerFingerprint: normalizeFingerprint(request.peerFingerprint),
+      destinations: [...request.destinations],
+      expiresAtMs,
+      value: copy,
+    });
+    return { placeholder, expiresAt: new Date(expiresAtMs).toISOString() };
+  }
+
+  /**
+   * Extends a live placeholder and narrows it to the destinations it still has; it is
+   * never widened. Answers `undefined` for an unknown, expired or revoked placeholder,
+   * and revokes one none of whose destinations remain.
+   */
+  renew(request: SecretPlaceholderRenew): SecretPlaceholderIssued | undefined {
+    this.sweep();
+    const entry = this.entries.get(request.placeholder);
+    if (entry === undefined) return undefined;
+    const kept = entry.destinations.filter((destination) =>
+      request.destinations.includes(destination),
+    );
+    if (kept.length === 0) {
+      this.revoke(request.placeholder);
+      return undefined;
+    }
+    entry.destinations = kept;
+    entry.expiresAtMs = this.now() + request.ttlSeconds * 1000;
+    return {
+      placeholder: request.placeholder,
+      expiresAt: new Date(entry.expiresAtMs).toISOString(),
+    };
+  }
+
+  /** Ends a placeholder at once; an unknown one is ignored, so a retry is safe. */
+  revoke(placeholder: string): void {
+    const entry = this.entries.get(placeholder);
+    if (entry === undefined) return;
+    this.entries.delete(placeholder);
+    entry.value.fill(0);
+  }
+
+  /** Whether `peerFingerprint` holds a live placeholder with a destination covering `host`.
+   *  The gateway admits a `CONNECT` only then. */
+  coversHost(peerFingerprint: string, host: string): boolean {
+    this.sweep();
+    const peer = canonicalPeer(peerFingerprint);
+    if (peer === undefined) return false;
+    for (const entry of this.entries.values()) {
+      if (entry.peerFingerprint === peer && destinationsCover(entry.destinations, host)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The value behind `placeholder` for a request from `peerFingerprint` to `host`, or
+   * `undefined` when any part of the binding does not match. The answer is the
+   * registry's own buffer: read it, do not keep or wipe it.
+   */
+  exchange(peerFingerprint: string, host: string, placeholder: string): Buffer | undefined {
+    this.sweep();
+    const entry = this.entries.get(placeholder);
+    if (entry === undefined) return undefined;
+    if (entry.peerFingerprint !== canonicalPeer(peerFingerprint)) return undefined;
+    if (!destinationsCover(entry.destinations, host)) return undefined;
+    return entry.value;
+  }
+
+  /** Every live value with the placeholder standing in for it, for response redaction. */
+  valuesFor(peerFingerprint: string): readonly { placeholder: string; value: Buffer }[] {
+    this.sweep();
+    const peer = canonicalPeer(peerFingerprint);
+    const values: { placeholder: string; value: Buffer }[] = [];
+    for (const [placeholder, entry] of this.entries) {
+      if (entry.peerFingerprint === peer) values.push({ placeholder, value: entry.value });
+    }
+    return values;
+  }
+
+  /** Revokes every placeholder whose peer no longer belongs to its project, as after a
+   *  sandbox certificate was rotated or its project removed. */
+  retainPeers(projectOfPeer: (fingerprint: string) => string | undefined): void {
+    for (const [placeholder, entry] of this.entries) {
+      if (projectOfPeer(entry.peerFingerprint) !== entry.projectId) this.revoke(placeholder);
+    }
+  }
+
+  /** Drops expired placeholders and wipes their values. */
+  sweep(): void {
+    const now = this.now();
+    for (const [placeholder, entry] of this.entries) {
+      if (entry.expiresAtMs <= now) this.revoke(placeholder);
+    }
+  }
+
+  /** Revokes every placeholder and refuses new ones, as a Safe restart would. */
+  close(): void {
+    this.closed = true;
+    for (const placeholder of [...this.entries.keys()]) this.revoke(placeholder);
+  }
+}
+
+function canonicalPeer(fingerprint: string): string | undefined {
+  try {
+    return normalizeFingerprint(fingerprint);
+  } catch {
+    return undefined;
+  }
+}

@@ -440,6 +440,9 @@ services:
       VERITY_AGENT_GATEWAY_CODEX_HOST: 0.0.0.0
       VERITY_AGENT_GATEWAY_CODEX_PORT: '9444'
       VERITY_AGENT_GATEWAY_CODEX_AUTHORITY: verity-agent-gateway:9444
+      # Placeholder gateway (ADR 0036): listens only once the Server configures its CA.
+      VERITY_AGENT_GATEWAY_PLACEHOLDER_HOST: 0.0.0.0
+      VERITY_AGENT_GATEWAY_PLACEHOLDER_PORT: '9445'
       VERITY_AGENT_GATEWAY_URL: ${VERITY_AGENT_GATEWAY_URL:-https://verity-agent-gateway:9443}
       VERITY_AGENT_GATEWAY_SPILL_PATH: /var/lib/verity-agent-gateway/claude-access-token.enc
       VERITY_AGENT_GATEWAY_CODEX_SPILL_PATH: /var/lib/verity-agent-gateway/codex-auth.enc

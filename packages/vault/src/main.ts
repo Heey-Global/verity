@@ -24,6 +24,9 @@ const codexSpillPath =
   process.env.VERITY_AGENT_GATEWAY_CODEX_SPILL_PATH ??
   '/var/lib/verity-agent-gateway/codex-auth.enc';
 
+const placeholderPort = parsePort(process.env.VERITY_AGENT_GATEWAY_PLACEHOLDER_PORT ?? '9445');
+const placeholderHost = process.env.VERITY_AGENT_GATEWAY_PLACEHOLDER_HOST ?? '127.0.0.1';
+
 const safeMasterKeyPath =
   process.env.VERITY_SAFE_MASTER_KEY_PATH ?? '/var/lib/verity-agent-gateway/safe-master.key';
 
@@ -40,6 +43,8 @@ const runtime = await startAgentGatewayRuntime({
   codexListenerAuthority,
   codexSpillPath,
   safeMasterKeyPath,
+  placeholderPort,
+  placeholderHost,
   // Without its volume the key would live in the container layer and vanish on recreate.
   // A gateway run directly on a host, whose state directory is no mount, opts out.
   requireMountedSafeState: process.env.VERITY_SAFE_ALLOW_UNMOUNTED_STATE !== '1',
