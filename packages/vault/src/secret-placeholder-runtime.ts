@@ -92,15 +92,19 @@ export function createPlaceholderGatewayController(options: {
     // back the trust the same configuration brings.
     gateway?.reloadTls(tls);
     if (section.ca.cert !== caCert) {
-      // A new CA invalidates every certificate issued so far (the issuer owns its cache);
-      // the sandbox gets the new public CA with its next start.
+      let next: PlaceholderLeafIssuer;
       try {
-        issuer = createIssuer(section.ca);
+        next = createIssuer(section.ca);
       } catch (error) {
         // Never keep signing with a CA the Server has replaced: stop instead.
         await stop();
         throw error;
       }
+      // Running sandboxes trust only the CA they started with, so their placeholders
+      // could no longer be exchanged. The gateway restarts and ends them, which the
+      // Server sees, rather than leaving them to fail every handshake unnoticed.
+      if (caCert !== undefined) await stop();
+      issuer = next;
       caCert = section.ca.cert;
     }
     if (gateway !== undefined) return;

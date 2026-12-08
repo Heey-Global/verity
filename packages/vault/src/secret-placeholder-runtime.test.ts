@@ -50,13 +50,28 @@ describe('placeholder gateway controller', () => {
     await controller.close();
   });
 
-  it('reloads TLS and follows a new CA without restarting', async () => {
+  it('reloads TLS for the same CA and restarts, ending placeholders, for a new one', async () => {
     const { controller, started, gateway, issued } = setup();
     await controller.configure(CA, TLS);
-    await controller.configure({ ca: { cert: 'ca-2', key: 'key-2' } }, { ...TLS, cert: 'next' });
+    await controller.configure(CA, { ...TLS, cert: 'next' });
     expect(started).toHaveLength(1);
     expect(gateway.reloadTls).toHaveBeenCalledWith({ ...TLS, cert: 'next' });
-    await started[0]!.issueLeaf('api.example.com');
+    const before = controller.registry()!;
+    const { placeholder } = before.issue(
+      {
+        purpose: 'cli',
+        projectId: 'project-1',
+        peerFingerprint: PEER,
+        destinations: ['api.example.com'],
+        ttlSeconds: 60,
+      },
+      Buffer.from('value-123'),
+    );
+    await controller.configure({ ca: { cert: 'ca-2', key: 'key-2' } }, TLS);
+    expect(gateway.close).toHaveBeenCalledOnce();
+    expect(started).toHaveLength(2);
+    expect(before.exchange(PEER, 'api.example.com', placeholder)).toBeUndefined();
+    await started[1]!.issueLeaf('api.example.com');
     expect(issued).toEqual(['ca-2:api.example.com']);
     await controller.close();
   });

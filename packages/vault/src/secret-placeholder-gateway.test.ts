@@ -15,7 +15,11 @@ import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { normalizeFingerprint } from './claude-egress-mtls.js';
-import { startPlaceholderGateway, type PlaceholderGateway } from './secret-placeholder-gateway.js';
+import {
+  guardedLookup,
+  startPlaceholderGateway,
+  type PlaceholderGateway,
+} from './secret-placeholder-gateway.js';
 import { createPlaceholderLeafIssuer } from './secret-placeholder-leaf.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import { issueHostCertificate, signatureAlgorithm } from './secret-placeholder-x509.js';
@@ -246,6 +250,18 @@ async function send(
     outgoing.end(request.body);
   });
 }
+
+describe('upstream lookup', () => {
+  // Every gateway test injects a loopback lookup; this is the guard production uses.
+  it('refuses a name that resolves to an internal address', async () => {
+    for (const all of [false, true]) {
+      const error = await new Promise<unknown>((resolve) =>
+        guardedLookup('localhost', { all }, (failure) => resolve(failure)),
+      );
+      expect(error).toBeInstanceOf(Error);
+    }
+  });
+});
 
 describe('placeholder leaf issuer', () => {
   // Otherwise `status` reports a gateway ready whose every tunnel fails.

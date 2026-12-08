@@ -98,7 +98,7 @@ interface TunnelContext {
 }
 
 /** Resolves only when every address is public, so DNS cannot point a value inward. */
-const guardedLookup: LookupFunction = (hostname, options, callback) => {
+export const guardedLookup: LookupFunction = (hostname, options, callback) => {
   void (async () => {
     try {
       const addresses = await dnsLookup(hostname, { all: true, verbatim: true });
