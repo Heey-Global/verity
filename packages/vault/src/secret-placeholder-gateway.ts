@@ -47,9 +47,12 @@ import {
  */
 
 const UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
-const MAX_CONNECTIONS = 256;
+/** Room for every sandbox's own share: 32 sandboxes at their limit fill it. */
+const MAX_CONNECTIONS = 1024;
 /** A tunnel with no traffic in either direction for this long is closed. */
 const TUNNEL_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+/** Between requests on a tunnel; the inner server applies it after each response. */
+const KEEP_ALIVE_TIMEOUT_MS = 60_000;
 /** How long a new tunnel has for its TLS handshake and its first request head. */
 const FIRST_REQUEST_TIMEOUT_MS = 30_000;
 /** Most tunnels one sandbox holds at once. */
@@ -158,22 +161,25 @@ export async function startPlaceholderGateway(
   // Tunnels that have not yet carried a request; each is ended if none arrives in time.
   const firstRequest = new WeakMap<Socket, ReturnType<typeof setTimeout>>();
 
-  const inner = createHttpServer((request, response) => {
-    const context = tunnels.get(request.socket);
-    clearTimeout(firstRequest.get(request.socket));
-    if (context === undefined) {
-      request.socket.destroy();
-      return;
-    }
-    handleRequest(request, response, context, options).catch((error: unknown) => {
-      // A request from a sandbox must never take down the process that also serves the
-      // model-account egress and the Safe socket.
-      console.error(
-        `verity-agent-gateway: a placeholder request to ${context.host} failed (${error instanceof Error ? error.name : 'error'})`,
-      );
-      refuse(response, 502, 'the gateway failed');
-    });
-  });
+  const inner = createHttpServer(
+    { keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS },
+    (request, response) => {
+      const context = tunnels.get(request.socket);
+      clearTimeout(firstRequest.get(request.socket));
+      if (context === undefined) {
+        request.socket.destroy();
+        return;
+      }
+      handleRequest(request, response, context, options).catch((error: unknown) => {
+        // A request from a sandbox must never take down the process that also serves the
+        // model-account egress and the Safe socket.
+        console.error(
+          `verity-agent-gateway: a placeholder request to ${context.host} failed (${error instanceof Error ? error.name : 'error'})`,
+        );
+        refuse(response, 502, 'the gateway failed');
+      });
+    },
+  );
 
   const outer: HttpsServer = createHttpsServer(claudeEgressMtlsServerOptions(options.tls));
   outer.maxConnections = MAX_CONNECTIONS;

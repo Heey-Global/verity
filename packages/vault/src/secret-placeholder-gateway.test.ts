@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { X509Certificate, createPrivateKey, generateKeyPairSync } from 'node:crypto';
+import { X509Certificate, createHash, createPrivateKey, generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
   createServer as createHttpsServer,
@@ -308,9 +308,6 @@ describe('placeholder leaf issuer', () => {
     const options = { now: new Date(), validityMs: 60_000 };
     for (const host of ['*.example.com', '10.0.0.5', 'Api.example.com', 'bad\nhost.example.com'])
       expect(() => issueHostCertificate(ca, host, options)).toThrow('Not a host name');
-    expect(() =>
-      issueHostCertificate(ca, HOST, { ...options, validityMs: 40 * 365 * 86_400_000 }),
-    ).toThrow('out of range');
     const ed = generateKeyPairSync('ed25519');
     expect(() => signatureAlgorithm(ed.privateKey)).toThrow('RSA or EC');
   });
@@ -362,6 +359,64 @@ describe('placeholder leaf issuer', () => {
       );
       expect(out.trim()).toBe('strict-leaf.crt: OK');
     }
+  });
+
+  // Strict verifiers refuse such a CA itself (the Server's CA always has an identifier);
+  // the leaf still chains to it and never outlives it.
+  it('issues valid leaves under a CA without a key identifier, clamped to it', async () => {
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        ...['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
+        '-days',
+        '1',
+        '-subj',
+        '/CN=No SKI CA',
+        ...CA_EXTENSIONS,
+        '-addext',
+        'subjectKeyIdentifier=none',
+        '-addext',
+        'authorityKeyIdentifier=none',
+        '-keyout',
+        'noski.key',
+        '-out',
+        'noski.crt',
+      ],
+      { cwd: dir, stdio: 'ignore' },
+    );
+    const issue = createPlaceholderLeafIssuer({ cert: pem('noski.crt'), key: pem('noski.key') });
+    const leaf = new X509Certificate((await issue(HOST)).cert);
+    writeFileSync(join(dir, 'noski-leaf.crt'), leaf.toString());
+    const out = execFileSync(
+      'openssl',
+      ['verify', '-purpose', 'sslserver', '-CAfile', 'noski.crt', 'noski-leaf.crt'],
+      { cwd: dir, encoding: 'utf8' },
+    );
+    expect(out.trim()).toBe('noski-leaf.crt: OK');
+    // The CA lives a day; a leaf asked for ten days ends with it.
+    const ca = new X509Certificate(pem('noski.crt'));
+    const long = new X509Certificate(
+      issueHostCertificate({ certificate: ca, key: createPrivateKey(pem('noski.key')) }, HOST, {
+        now: new Date(),
+        validityMs: 10 * 86_400_000,
+      }).cert,
+    );
+    expect(long.validTo).toBe(ca.validTo);
+    // Its AKI is the SHA-1 of the CA's key bits (an uncompressed P-256 point).
+    const keyBits = ca.publicKey.export({ type: 'spki', format: 'der' }).subarray(-65);
+    const expected = createHash('sha1')
+      .update(keyBits)
+      .digest('hex')
+      .toUpperCase()
+      .match(/../gu)!
+      .join(':');
+    const text = execFileSync('openssl', ['x509', '-noout', '-text', '-in', 'noski-leaf.crt'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    expect(text).toMatch(new RegExp(`Authority Key Identifier: *\\n *(?:keyid:)?${expected}`, 'u'));
   });
 
   it('issues a leaf for exactly the host, signed by the CA', async () => {

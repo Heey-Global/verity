@@ -142,7 +142,7 @@ export function issueHostCertificate(
   options: { now: Date; validityMs: number },
 ): { cert: string; key: string } {
   // The CA signs nothing but a plain host name: no address, no wildcard, no other bytes.
-  if (normalizeDestinationHost(host) !== host || isIP(host) !== 0) {
+  if (!/^[a-z0-9.-]+$/u.test(host) || normalizeDestinationHost(host) !== host || isIP(host) !== 0) {
     throw new Error('Not a host name');
   }
   const leaf = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -160,7 +160,15 @@ export function issueHostCertificate(
     issuer.subject,
     sequence(
       time(new Date(options.now.getTime() - 5 * 60 * 1000)),
-      time(new Date(options.now.getTime() + options.validityMs)),
+      // Never beyond the CA: some verifiers refuse a leaf that outlives its issuer.
+      time(
+        new Date(
+          Math.min(
+            options.now.getTime() + options.validityMs,
+            new Date(ca.certificate.validTo).getTime(),
+          ),
+        ),
+      ),
     ),
     // A common name is at most 64 characters; a longer host goes in the SAN alone.
     host.length <= 64 ? sequence(set(sequence(oid('2.5.4.3'), utf8(host)))) : sequence(),

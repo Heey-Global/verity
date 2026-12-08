@@ -71,6 +71,7 @@ describe('placeholder dialogues on the Safe socket', () => {
     );
     await safe!.close();
     safe = undefined;
+    await rm(root!, { recursive: true, force: true });
     const withRegistry = await start({ placeholders: new SecretPlaceholderRegistry() });
     await expect(assertSecretSafeOperation(withRegistry, 'placeholder')).resolves.toBeUndefined();
   });
