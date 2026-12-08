@@ -761,6 +761,10 @@ describe('verity-runner supervisor runtime', () => {
     await expect(
       validateTrustedCliArguments('/usr/bin/busybox', ['ash', script], root),
     ).rejects.toThrow(/root-owned and immutable/u);
+    // Skipping an isolation option must not wave the unattested script through.
+    await expect(
+      validateTrustedCliArguments('/usr/bin/python3.12', ['-I', '-B', script], root),
+    ).rejects.toThrow(/root-owned and immutable/u);
     await rm(root, { recursive: true, force: true });
   });
 
