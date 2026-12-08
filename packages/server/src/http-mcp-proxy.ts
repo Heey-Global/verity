@@ -30,6 +30,36 @@ const EVENT_STREAM_IDLE_TIMEOUT_MS = 5 * 60_000;
 const MCP_TIMEOUT_MS = 60_000;
 const BINDING_HEADER = 'x-verity-mcp-binding';
 const RESPONSE_HEADERS = ['content-type', 'mcp-session-id'] as const;
+const CHALLENGE_ERRORS = ['invalid_token', 'insufficient_scope', 'invalid_request'] as const;
+export type HttpMcpChallengeError = (typeof CHALLENGE_ERRORS)[number] | 'other' | 'absent';
+
+/**
+ * The RFC 6750 error code of a Bearer challenge, reduced to the known codes so
+ * it can be logged: the description and other parameters are upstream text.
+ */
+export function httpMcpChallengeError(
+  header: string | string[] | undefined,
+): HttpMcpChallengeError {
+  const joined = Array.isArray(header) ? header.join(', ') : header;
+  if (joined === undefined) return 'absent';
+  // Quoted parameter values may contain commas, "=" and scheme names of their own.
+  const value = joined.replace(/"(?:[^"\\]|\\.)*"/gu, (quoted) =>
+    /^"[\w.-]+"$/u.test(quoted) ? quoted : '""',
+  );
+  const start = value.search(/(?:^|,)\s*Bearer(?![\w.~+/-])/iu);
+  if (start < 0) return 'absent';
+  // A header may list several challenges; read only the Bearer one, which ends
+  // where the next scheme starts ("…, Basic realm=…").
+  const rest = value.slice(start).replace(/^,/u, '');
+  const next = rest.search(/,\s*[A-Za-z][\w.~+/-]*\s+[A-Za-z][\w-]*\s*=/u);
+  const bearer = next < 0 ? rest : rest.slice(0, next);
+  // Parameter names are case-insensitive (RFC 7235); the code itself is not.
+  const code = /(?:^|[\s,])error\s*=\s*"?([^\s",]*)"?/iu.exec(bearer)?.[1];
+  if (code === undefined) return 'absent';
+  return (CHALLENGE_ERRORS as readonly string[]).includes(code)
+    ? (code as HttpMcpChallengeError)
+    : 'other';
+}
 
 class McpUpstreamFailure extends Error {
   constructor(
@@ -190,6 +220,7 @@ export async function forwardHttpMcp(
   headers: Record<string, string>;
   body: IncomingMessage;
   eventStream: boolean;
+  challengeError: HttpMcpChallengeError;
 }> {
   await assertProjectTransportAuthority();
   signal = projectTransportSignal(signal ?? new AbortController().signal);
@@ -267,6 +298,7 @@ export async function forwardHttpMcp(
           headers: safeHeaders,
           body: response,
           eventStream,
+          challengeError: httpMcpChallengeError(response.headers['www-authenticate']),
         });
       },
     );
@@ -368,7 +400,11 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
           ].includes(request.body.method)
             ? request.body.method
             : 'other';
-        const context = { connectionId, rpcMethod };
+        const context = {
+          connectionId,
+          rpcMethod,
+          authorizationSent: connection.authorization !== undefined,
+        };
         request.log.info({ ...context, stage: 'intercept' }, 'MCP proxy interception started');
         let interception;
         try {
@@ -455,6 +491,7 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
         let hijacked = false;
         let upstreamStatus: number | undefined;
         let contentType: string | undefined;
+        let challengeError: HttpMcpChallengeError | undefined;
         let headersMs: number | undefined;
         let firstByteMs: number | undefined;
         let upstreamEndMs: number | undefined;
@@ -468,6 +505,7 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
           requestWrittenMs,
           upstreamStatus,
           contentType,
+          challengeError,
           headersMs,
           firstByteMs,
           upstreamEndMs,
@@ -519,6 +557,7 @@ export function registerHttpMcpProxyRoute(app: FastifyInstance, deps: HttpMcpPro
             mediaType === 'application/json' || mediaType === 'text/event-stream'
               ? mediaType
               : 'other';
+          challengeError = response.challengeError;
           headersMs = performance.now() - upstreamStarted;
           request.log.info(
             { ...diagnostics(), stage: 'headers' },
