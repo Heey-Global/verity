@@ -121,4 +121,12 @@ describe('placeholder gateway controller', () => {
     expect(gateway.close).toHaveBeenCalledOnce();
     expect(controller.registry()).toBeUndefined();
   });
+
+  it('stays closed after close', async () => {
+    const { controller, started } = setup();
+    await controller.close();
+    await controller.configure(CA, TLS);
+    expect(started).toHaveLength(0);
+    expect(controller.registry()).toBeUndefined();
+  });
 });

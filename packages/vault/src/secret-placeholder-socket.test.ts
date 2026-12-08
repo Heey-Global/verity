@@ -58,6 +58,7 @@ async function start(
     socketPath,
     resolveSecret: options.resolve ?? (async () => Buffer.from('sk_live_value')),
     placeholders: () => options.placeholders,
+    placeholderPeerProject: (fingerprint) => (fingerprint === PEER ? 'project-1' : undefined),
   });
   return socketPath;
 }
@@ -137,6 +138,29 @@ describe('placeholder dialogues on the Safe socket', () => {
         request: { placeholder: `verity-ph-${'A'.repeat(43)}` },
       }),
     ).resolves.toBeUndefined();
+  });
+
+  // The Safe knows which project each egress certificate belongs to; a value is never
+  // bound to another project's sandbox, whatever the request says.
+  it('refuses to bind a placeholder to a peer of another project, before resolving', async () => {
+    let resolved = 0;
+    const placeholders = new SecretPlaceholderRegistry();
+    const socketPath = await start({
+      placeholders,
+      resolve: async () => {
+        resolved += 1;
+        return Buffer.from('sk_live_value');
+      },
+    });
+    for (const wrong of [
+      { ...request, projectId: 'project-2' },
+      { ...request, peerFingerprint: 'cd'.repeat(32) },
+    ])
+      await expect(
+        issueSecretPlaceholder({ socketPath, request: wrong, source }),
+      ).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
+    expect(resolved).toBe(0);
+    expect(placeholders.size).toBe(0);
   });
 
   it('reports a Doppler failure with its phase', async () => {

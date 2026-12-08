@@ -45,6 +45,7 @@ export function createPlaceholderGatewayController(options: {
   let gateway: PlaceholderGateway | undefined;
   let issuer: PlaceholderLeafIssuer | undefined;
   let caCert: string | undefined;
+  let closed = false;
   const sweep = setInterval(() => registry.sweep(), SWEEP_INTERVAL_MS);
   sweep.unref();
 
@@ -73,7 +74,8 @@ export function createPlaceholderGatewayController(options: {
     section: AgentGatewayConfiguration['placeholder'],
     tls: ClaudeEgressMtlsMaterial,
   ): Promise<void> => {
-    if (section === undefined || options.port === undefined) {
+    // A closed controller stays closed: its sweeper is gone with it.
+    if (closed || section === undefined || options.port === undefined) {
       await stop();
       return;
     }
@@ -106,6 +108,7 @@ export function createPlaceholderGatewayController(options: {
     }),
     close: () =>
       serialized(async () => {
+        closed = true;
         clearInterval(sweep);
         await stop();
       }),

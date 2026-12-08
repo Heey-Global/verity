@@ -78,6 +78,9 @@ export async function answerPlaceholderFrame(
   options: {
     registry: SecretPlaceholderRegistry | undefined;
     resolve: (source: unknown, projectId: string) => Promise<Uint8Array>;
+    /** The project whose sandbox presents this egress certificate, from the gateway's own
+     *  peer bindings; a placeholder is bound only to a peer of its own project. */
+    projectOfPeer: (fingerprint: string) => string | undefined;
   },
 ): Promise<object | undefined> {
   const issue = placeholderIssueFrameSchema.safeParse(frame);
@@ -102,7 +105,12 @@ export async function answerPlaceholderFrame(
     return placeholderFrame(renewed);
   }
   if (!issue.success) return undefined;
-  const value = await options.resolve(issue.data.source, issue.data.request.projectId);
+  // Checked before the value is resolved: a value never goes to another project's sandbox.
+  const { projectId, peerFingerprint } = issue.data.request;
+  if (options.projectOfPeer(peerFingerprint) !== projectId) {
+    throw new SecretPlaceholderRefusedError();
+  }
+  const value = await options.resolve(issue.data.source, projectId);
   try {
     if (value.length < PLACEHOLDER_VALUE_MIN_BYTES || value.length > PLACEHOLDER_VALUE_BYTES) {
       throw new SecretPlaceholderRefusedError();

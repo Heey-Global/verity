@@ -25,6 +25,7 @@ import { AgentGatewayPersonalCredentials } from './agent-gateway-personal.js';
 import {
   buildClaudeEgressPeerBindings,
   identifyClaudeEgressPeer,
+  normalizeFingerprint,
   type ClaudeEgressPeerIdentity,
 } from './claude-egress-mtls.js';
 import {
@@ -511,6 +512,13 @@ export async function startAgentGatewayRuntime(options: {
           ? undefined
           : safeReleaseLogPath(options.safeMasterKeyPath),
       placeholders: () => placeholders.registry(),
+      placeholderPeerProject: (fingerprint) => {
+        try {
+          return peerBindings.get(normalizeFingerprint(fingerprint))?.projectId;
+        } catch {
+          return undefined;
+        }
+      },
       socketPath: secretHttpSocketPath(options.controlSocketPath),
     });
     health = createServer((request, response) => {

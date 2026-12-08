@@ -419,6 +419,8 @@ export async function startSecretHttpServer(options: {
   /** The live placeholders while the placeholder gateway listens; without them the Safe
    *  issues none and does not offer the `placeholder` operation. */
   placeholders?: (() => SecretPlaceholderRegistry | undefined) | undefined;
+  /** The project of an egress peer, from the gateway's bindings; required to issue. */
+  placeholderPeerProject?: ((fingerprint: string) => string | undefined) | undefined;
 }): Promise<SecretHttpServer> {
   const resolutionBudgetMs = options.resolutionBudgetMs ?? RESOLUTION_BUDGET_MS;
   const resolveSecret: SafeSecretResolver =
@@ -450,6 +452,7 @@ export async function startSecretHttpServer(options: {
       escrowPinPath: options.escrowPinPath,
       releaseLogPath: options.releaseLogPath,
       placeholders: options.placeholders,
+      placeholderPeerProject: options.placeholderPeerProject,
     });
   });
   server.maxConnections = MAX_CONNECTIONS;
@@ -490,6 +493,7 @@ interface ConnectionContext {
   escrowPinPath: string | undefined;
   releaseLogPath: string | undefined;
   placeholders: (() => SecretPlaceholderRegistry | undefined) | undefined;
+  placeholderPeerProject: ((fingerprint: string) => string | undefined) | undefined;
 }
 
 /**
@@ -665,6 +669,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     // where, is the Server's decision here as for `release` and `use-http`.
     const placeholderAnswer = await answerPlaceholderFrame(first, {
       registry: context.placeholders?.(),
+      projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
       resolve: (source, projectId) => {
         const parsed = releaseFrameSchema.shape.source.safeParse(source);
         if (!parsed.success) return Promise.reject(new SecretPlaceholderRefusedError());

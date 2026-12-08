@@ -397,6 +397,8 @@ async function handleRequest(
       new Transform({
         transform(chunk: Buffer, _encoding, callback) {
           if (watch(chunk)) {
+            // Before the pipeline tears the upstream down, whose error must not answer first.
+            refused = true;
             callback(new PlaceholderRequestRefusedError('placeholder prefix in body'));
             return;
           }

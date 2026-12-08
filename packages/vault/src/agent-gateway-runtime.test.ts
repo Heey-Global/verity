@@ -14,7 +14,12 @@ import {
   type AgentGatewayRuntime,
 } from './agent-gateway-runtime.js';
 import { AgentGatewaySpill } from './agent-gateway-spill.js';
-import { assertSecretSafeOperation, secretHttpSocketPath } from './secret-http-service.js';
+import {
+  assertSecretSafeOperation,
+  issueSecretPlaceholder,
+  secretHttpSocketPath,
+} from './secret-http-service.js';
+import { SecretPlaceholderRefusedError } from './secret-placeholder-socket.js';
 import type { ClaudeEgressMtlsGatewayOptions } from './claude-egress-mtls.js';
 import type { CodexEgressGatewayOptions } from './codex-egress-gateway.js';
 
@@ -74,6 +79,7 @@ describe('standalone agent gateway runtime', () => {
       })),
       placeholderPort: 9445,
       startPlaceholderGateway,
+      secretHttp: { resolveSecret: async () => Buffer.from('sk_live_value') },
     });
     runtimes.push(runtime);
     const configuration = {
@@ -91,6 +97,21 @@ describe('standalone agent gateway runtime', () => {
     });
     expect(runtime.status()).toMatchObject({ placeholderReady: true, placeholderPort: 9445 });
     await expect(assertSecretSafeOperation(safeSocket, 'placeholder')).resolves.toBeUndefined();
+    // Issued only to the peer the gateway's bindings give the project.
+    const issue = (projectId: string) =>
+      issueSecretPlaceholder({
+        socketPath: safeSocket,
+        request: {
+          purpose: 'cli',
+          projectId,
+          peerFingerprint: '1'.repeat(64),
+          destinations: ['api.example.com'],
+          ttlSeconds: 60,
+        },
+        source: { dopplerProject: 'p', dopplerConfig: 'c', secretName: 'S', token: 't' },
+      });
+    await expect(issue('one')).resolves.toMatchObject({ placeholder: expect.any(String) });
+    await expect(issue('two')).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
 
     await configureAgentGateway(join(root, 'control.sock'), configuration);
     expect(gateway.close).toHaveBeenCalledOnce();

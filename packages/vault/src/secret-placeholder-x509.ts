@@ -151,12 +151,10 @@ export function issueHostCertificate(
   const algorithm = signatureAlgorithm(ca.key);
   const issuer = issuerOf(ca.certificate);
   const leafSpki = leaf.publicKey.export({ type: 'spki', format: 'der' });
-  const notAfter = Math.min(
-    options.now.getTime() + options.validityMs,
-    new Date(ca.certificate.validTo).getTime(),
-  );
+  const caValidTo = Date.parse(ca.certificate.validTo);
+  const notAfter = Math.min(options.now.getTime() + options.validityMs, caValidTo);
   // A CA about to expire would yield a leaf no client accepts; say so instead.
-  if (notAfter - options.now.getTime() < 60 * 60 * 1000) {
+  if (Number.isNaN(caValidTo) || notAfter - options.now.getTime() < 60 * 60 * 1000) {
     throw new Error('Placeholder CA expires within the hour');
   }
   const extension = (id: string, critical: boolean, value: Buffer): Buffer =>
