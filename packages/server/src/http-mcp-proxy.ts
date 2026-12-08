@@ -41,8 +41,14 @@ export function httpMcpChallengeError(
   header: string | string[] | undefined,
 ): HttpMcpChallengeError {
   const value = Array.isArray(header) ? header.join(', ') : header;
-  if (value === undefined || !/^\s*Bearer\b/iu.test(value)) return 'absent';
-  const code = /(?:^|[\s,])error\s*=\s*"?([A-Za-z_]+)"?/u.exec(value)?.[1];
+  const start = value === undefined ? -1 : value.search(/(?:^|,)\s*Bearer(?![\w.~+/-])/iu);
+  if (value === undefined || start < 0) return 'absent';
+  // A header may list several challenges; read only the Bearer one, which ends
+  // where the next scheme starts ("…, Basic realm=…").
+  const rest = value.slice(start).replace(/^,/u, '');
+  const next = rest.search(/,\s*[A-Za-z][\w.~+/-]*\s+[A-Za-z][\w-]*\s*=/u);
+  const bearer = next < 0 ? rest : rest.slice(0, next);
+  const code = /(?:^|[\s,])error\s*=\s*"?([A-Za-z_]+)"?/u.exec(bearer)?.[1];
   if (code === undefined) return 'absent';
   return (CHALLENGE_ERRORS as readonly string[]).includes(code)
     ? (code as HttpMcpChallengeError)

@@ -142,6 +142,10 @@ describe('httpMcpChallengeError', () => {
     ['Bearer error="something_new"', 'other'],
     ['Bearer realm="x"', 'absent'],
     ['Basic realm="x", error="invalid_token"', 'absent'],
+    // Several challenges in one header or in repeated headers.
+    ['Basic realm="x", Bearer realm="y", error="invalid_token"', 'invalid_token'],
+    [['Basic realm="x"', 'Bearer error="invalid_token"'], 'invalid_token'],
+    ['Bearer realm="y", Basic realm="x", error="invalid_token"', 'absent'],
     [undefined, 'absent'],
   ])('reads %s as %s', (header, expected) => {
     expect(httpMcpChallengeError(header)).toBe(expected);
