@@ -1122,6 +1122,12 @@ export async function materializeTrustedCliEntryScript(request, options) {
   if (request.entryScript === undefined) {
     return { args: request.args, cleanup: async () => true };
   }
+  // Replacing any token other than the attested path would let the
+  // interpreter run the live worktree file next to the snapshot.
+  const entryIndex = trustedCliEntryScriptArgIndex(request.command, request.args);
+  if (request.args[entryIndex] !== request.entryScript.path) {
+    throw new Error('trusted CLI entry script is not at the attested argument position');
+  }
   const bytes = await agentWorkspaceRead('readEntry', request.entryScript.path, options);
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest !== request.entryScript.sha256) {
@@ -1196,7 +1202,6 @@ export async function materializeTrustedCliEntryScript(request, options) {
         return false;
       }
     };
-    const entryIndex = trustedCliEntryScriptArgIndex(request.command, request.args);
     return {
       args: [...request.args.slice(0, entryIndex), snapshot, ...request.args.slice(entryIndex + 1)],
       entrySandbox: {

@@ -723,6 +723,36 @@ describe('Server pre-approval refusal', () => {
 });
 
 describe('Trusted CLI snapshot permissions', () => {
+  it('refuses to snapshot when the attested script is not at the entry position', async () => {
+    const worktree = join(root, 'worktree');
+    const path = join(worktree, 'check.py');
+    await mkdir(worktree, { recursive: true });
+    const bytes = 'print("entry-ran")';
+    await writeFile(path, bytes);
+    // Without the interpreter the entry position is 0, which holds `-I` here.
+    await expect(
+      materializeTrustedCliEntryScript(
+        {
+          args: ['-I', path],
+          cwd: worktree,
+          entryScript: {
+            path,
+            projectPath: 'check.py',
+            worktreeRoot: worktree,
+            loading: 'isolated',
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+          },
+        },
+        {
+          trustedCliEntryScriptDir: join(root, 'snapshots'),
+          enforceRoot: false,
+          agentUid: process.getuid!(),
+          agentGid: process.getgid!(),
+        },
+      ),
+    ).rejects.toThrow('not at the attested argument position');
+  });
+
   it('replaces the entry script behind Python isolation options, not the first argument', async () => {
     const worktree = join(root, 'worktree');
     const path = join(worktree, 'check.py');
