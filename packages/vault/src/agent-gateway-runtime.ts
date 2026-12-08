@@ -123,6 +123,13 @@ export async function startAgentGatewayRuntime(options: {
       ? {}
       : { start: options.startPlaceholderGateway }),
   });
+  const projectOfPeer = (fingerprint: string): string | undefined => {
+    try {
+      return peerBindings.get(normalizeFingerprint(fingerprint))?.projectId;
+    } catch {
+      return undefined;
+    }
+  };
   const startGateway = options.startClaudeGateway ?? startClaudeEgressMtlsGateway;
   const startCodexGateway = options.startCodexGateway ?? startCodexEgressGateway;
   const status = (): AgentGatewayStatus => ({
@@ -389,6 +396,9 @@ export async function startAgentGatewayRuntime(options: {
       peerBindings = nextBindings;
       accessToken = nextToken;
       spillKey = nextSpillKey;
+      // A sandbox whose certificate was rotated or whose project was removed keeps no
+      // placeholder until its expiry.
+      placeholders.retainPeers(projectOfPeer);
       try {
         await placeholders.configure(next.placeholder, next.claude.tls);
       } catch (error) {
@@ -512,13 +522,7 @@ export async function startAgentGatewayRuntime(options: {
           ? undefined
           : safeReleaseLogPath(options.safeMasterKeyPath),
       placeholders: () => placeholders.registry(),
-      placeholderPeerProject: (fingerprint) => {
-        try {
-          return peerBindings.get(normalizeFingerprint(fingerprint))?.projectId;
-        } catch {
-          return undefined;
-        }
-      },
+      placeholderPeerProject: projectOfPeer,
       socketPath: secretHttpSocketPath(options.controlSocketPath),
     });
     health = createServer((request, response) => {

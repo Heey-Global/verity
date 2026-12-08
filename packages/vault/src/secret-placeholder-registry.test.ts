@@ -165,4 +165,15 @@ describe('SecretPlaceholderRegistry', () => {
     expect(registry.valuesFor(PEER).map((entry) => entry.placeholder)).toEqual([placeholder]);
     expect(registry.valuesFor(OTHER_PEER)).toEqual([]);
   });
+
+  // A rotated sandbox certificate or a removed project must not keep exchanging values
+  // until the placeholder expires.
+  it('revokes placeholders whose peer no longer belongs to their project', () => {
+    const { registry, issue } = setup();
+    const { placeholder } = issue();
+    registry.retainPeers((fingerprint) => (fingerprint === PEER ? 'project-1' : undefined));
+    expect(registry.exchange(PEER, 'api.example.com', placeholder)).toBeDefined();
+    registry.retainPeers((fingerprint) => (fingerprint === PEER ? 'project-2' : undefined));
+    expect(registry.exchange(PEER, 'api.example.com', placeholder)).toBeUndefined();
+  });
 });

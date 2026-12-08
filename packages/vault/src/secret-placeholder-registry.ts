@@ -163,6 +163,14 @@ export class SecretPlaceholderRegistry {
     return values;
   }
 
+  /** Revokes every placeholder whose peer no longer belongs to its project, as after a
+   *  sandbox certificate was rotated or its project removed. */
+  retainPeers(projectOfPeer: (fingerprint: string) => string | undefined): void {
+    for (const [placeholder, entry] of this.entries) {
+      if (projectOfPeer(entry.peerFingerprint) !== entry.projectId) this.revoke(placeholder);
+    }
+  }
+
   /** Drops expired placeholders and wipes their values. */
   sweep(): void {
     const now = this.now();

@@ -178,6 +178,9 @@ export async function startPlaceholderGateway(
     const tunnel = request.socket;
     const context = tunnels.get(tunnel);
     clearTimeout(headDeadline.get(tunnel));
+    // Node clears the socket timeout when a request begins; a body trickled a byte at a
+    // time is bounded again here.
+    tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => tunnel.destroy());
     // The keep-alive window to begin the next request, then the time to complete its head.
     response.once('finish', () => armHeadDeadline(tunnel, keepAliveTimeoutMs + headTimeoutMs));
     if (context === undefined) {

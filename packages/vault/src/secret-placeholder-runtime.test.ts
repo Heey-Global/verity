@@ -129,4 +129,22 @@ describe('placeholder gateway controller', () => {
     expect(started).toHaveLength(0);
     expect(controller.registry()).toBeUndefined();
   });
+
+  it('rotates the egress TLS even when the new CA cannot be used', async () => {
+    const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+    const controller = createPlaceholderGatewayController({
+      port: 9445,
+      start: async () => gateway,
+      createIssuer: (ca) => {
+        if (ca.cert === 'bad') throw new Error('unusable CA');
+        return async () => ({ cert: 'c', key: 'k' });
+      },
+    });
+    await controller.configure(CA, TLS);
+    await expect(
+      controller.configure({ ca: { cert: 'bad', key: 'k' } }, { ...TLS, cert: 'rotated' }),
+    ).rejects.toThrow('unusable CA');
+    expect(gateway.reloadTls).toHaveBeenCalledWith({ ...TLS, cert: 'rotated' });
+    await controller.close();
+  });
 });

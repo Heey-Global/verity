@@ -163,6 +163,17 @@ describe('placeholder dialogues on the Safe socket', () => {
     expect(placeholders.size).toBe(0);
   });
 
+  it('refuses a malformed placeholder frame instead of passing it on', async () => {
+    const socketPath = await start({ placeholders: new SecretPlaceholderRegistry() });
+    await expect(
+      issueSecretPlaceholder({
+        socketPath,
+        request: { ...request, ttlSeconds: 0 },
+        source,
+      }),
+    ).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
+  });
+
   it('reports a Doppler failure with its phase', async () => {
     const socketPath = await start({
       placeholders: new SecretPlaceholderRegistry(),

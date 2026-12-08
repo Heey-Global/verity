@@ -89,7 +89,14 @@ export async function answerPlaceholderFrame(
     issue.success || renew?.success === true
       ? undefined
       : placeholderRevokeFrameSchema.safeParse(frame);
-  if (!issue.success && renew?.success !== true && revoke?.success !== true) return undefined;
+  if (!issue.success && renew?.success !== true && revoke?.success !== true) {
+    // A malformed placeholder frame is refused here, never left to another dialogue.
+    const type = (frame as { type?: unknown } | null)?.type;
+    if (typeof type === 'string' && type.startsWith('placeholder-')) {
+      throw new SecretPlaceholderRefusedError();
+    }
+    return undefined;
+  }
   const { registry } = options;
   if (revoke?.success === true) {
     // Without a running gateway every placeholder has already ended, so a revoke, and

@@ -19,6 +19,7 @@ import {
   issueSecretPlaceholder,
   secretHttpSocketPath,
 } from './secret-http-service.js';
+import type { PlaceholderGatewayOptions } from './secret-placeholder-gateway.js';
 import { SecretPlaceholderRefusedError } from './secret-placeholder-socket.js';
 import type { ClaudeEgressMtlsGatewayOptions } from './claude-egress-mtls.js';
 import type { CodexEgressGatewayOptions } from './codex-egress-gateway.js';
@@ -70,7 +71,7 @@ describe('standalone agent gateway runtime', () => {
       key: await readFile(join(root, 'ca.key'), 'utf8'),
     };
     const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
-    const startPlaceholderGateway = vi.fn(async () => gateway);
+    const startPlaceholderGateway = vi.fn(async (_options: PlaceholderGatewayOptions) => gateway);
     const runtime = await startAgentGatewayRuntime({
       ...runtimeOptions(root, async () => ({
         port: 9443,
@@ -112,6 +113,20 @@ describe('standalone agent gateway runtime', () => {
       });
     await expect(issue('one')).resolves.toMatchObject({ placeholder: expect.any(String) });
     await expect(issue('two')).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
+
+    // A new configuration that binds the certificate to no project ends its placeholder.
+    const { placeholder } = await issue('one');
+    const registry = startPlaceholderGateway.mock.calls[0]![0].registry;
+    expect(registry.exchange('1'.repeat(64), 'api.example.com', placeholder)).toBeDefined();
+    await configureAgentGateway(join(root, 'control.sock'), {
+      ...configuration,
+      claude: {
+        ...configuration.claude,
+        peerBindings: [{ projectId: 'one', fingerprint256: '2'.repeat(64) }],
+      },
+      placeholder: { ca },
+    });
+    expect(registry.exchange('1'.repeat(64), 'api.example.com', placeholder)).toBeUndefined();
 
     await configureAgentGateway(join(root, 'control.sock'), configuration);
     expect(gateway.close).toHaveBeenCalledOnce();

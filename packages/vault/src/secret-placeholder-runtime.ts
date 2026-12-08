@@ -28,6 +28,8 @@ export interface PlaceholderGatewayController {
     tls: ClaudeEgressMtlsMaterial,
   ): Promise<void>;
   status(): { placeholderReady: boolean; placeholderPort?: number };
+  /** Revokes placeholders of peers the gateway's bindings no longer give their project. */
+  retainPeers(projectOfPeer: (fingerprint: string) => string | undefined): void;
   close(): Promise<void>;
 }
 
@@ -46,7 +48,14 @@ export function createPlaceholderGatewayController(options: {
   let issuer: PlaceholderLeafIssuer | undefined;
   let caCert: string | undefined;
   let closed = false;
-  const sweep = setInterval(() => registry.sweep(), SWEEP_INTERVAL_MS);
+  const sweep = setInterval(() => {
+    // A throw on a timer tick would stop the whole gateway process.
+    try {
+      registry.sweep();
+    } catch {
+      // The next tick or request sweeps again.
+    }
+  }, SWEEP_INTERVAL_MS);
   sweep.unref();
 
   const stop = async (): Promise<void> => {
@@ -79,16 +88,16 @@ export function createPlaceholderGatewayController(options: {
       await stop();
       return;
     }
+    // The egress mTLS material rotates first: a CA that cannot be used must not hold
+    // back the trust the same configuration brings.
+    gateway?.reloadTls(tls);
     if (section.ca.cert !== caCert) {
-      // A new CA invalidates every certificate issued so far; the sandbox gets the
-      // new public CA with its next start, so running work fails closed until then.
+      // A new CA invalidates every certificate issued so far (the issuer owns its cache);
+      // the sandbox gets the new public CA with its next start.
       issuer = createIssuer(section.ca);
       caCert = section.ca.cert;
     }
-    if (gateway !== undefined) {
-      gateway.reloadTls(tls);
-      return;
-    }
+    if (gateway !== undefined) return;
     gateway = await start({
       port: options.port,
       host: options.host ?? '127.0.0.1',
@@ -102,6 +111,7 @@ export function createPlaceholderGatewayController(options: {
   return {
     registry: () => (gateway === undefined ? undefined : registry),
     configure: (section, tls) => serialized(() => apply(section, tls)),
+    retainPeers: (projectOfPeer) => registry.retainPeers(projectOfPeer),
     status: () => ({
       placeholderReady: gateway !== undefined,
       ...(gateway === undefined ? {} : { placeholderPort: gateway.port }),
