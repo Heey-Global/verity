@@ -52,7 +52,10 @@ const oauthConnection: HttpMcpProxyConnection = {
   authorization: 'Bearer stored-access-token',
 };
 
-async function callTool(logs: Record<string, unknown>[] = []) {
+async function callTool(
+  logs: Record<string, unknown>[] = [],
+  connection: HttpMcpProxyConnection = oauthConnection,
+) {
   const stream = new Writable({
     write(chunk: Buffer, _encoding, done) {
       logs.push(JSON.parse(chunk.toString()) as Record<string, unknown>);
@@ -62,7 +65,7 @@ async function callTool(logs: Record<string, unknown>[] = []) {
   const app = Fastify({ logger: { level: 'info', stream } });
   registerHttpMcpProxyRoute(app, {
     resolveCaller: async () => ({ sessionId: 'session', turnId: 'turn' }),
-    resolveConnection: async () => oauthConnection,
+    resolveConnection: async () => connection,
   });
   try {
     return await app.inject({
@@ -97,6 +100,18 @@ describe('HTTP MCP proxy credentials', () => {
     expect(upstream.sent[0]!.headers).toMatchObject({
       authorization: 'Bearer stored-access-token',
       'mcp-session-id': 'protocol-session',
+    });
+    expect(JSON.stringify(upstream.sent)).not.toContain('turn-token');
+  });
+
+  it('logs that no credential was sent for a connection without one', async () => {
+    const logs: Record<string, unknown>[] = [];
+    answer(200, { 'content-type': 'application/json' }, '{"jsonrpc":"2.0","id":1,"result":{}}');
+    await callTool(logs, { id: 'public', url: 'https://mcp.example.com/' });
+    expect(upstream.sent[0]!.headers).not.toHaveProperty('authorization');
+    expect(logs.find((entry) => entry.stage === 'headers')).toMatchObject({
+      authorizationSent: false,
+      challengeError: 'absent',
     });
   });
 
