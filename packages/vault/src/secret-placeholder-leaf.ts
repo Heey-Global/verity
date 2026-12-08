@@ -27,6 +27,8 @@ const LEAF_VALIDITY_MS = 24 * 60 * 60 * 1000;
 /** Renew a cached leaf well before it lapses, so a long connection never sees it expire. */
 const LEAF_REUSE_MS = 12 * 60 * 60 * 1000;
 const MAX_CACHED_LEAVES = 256;
+/** A leaf with less time than this left is not served, from the cache or new. */
+const LEAF_MIN_REMAINING_MS = 60 * 60 * 1000;
 
 export type PlaceholderLeafIssuer = (host: string) => Promise<PlaceholderLeaf>;
 
@@ -55,13 +57,18 @@ export function createPlaceholderLeafIssuer(
 ): PlaceholderLeafIssuer {
   const now = options.now ?? Date.now;
   const authority = loadCa(ca);
-  const cache = new Map<string, { leaf: PlaceholderLeaf; issuedAt: number }>();
+  const cache = new Map<string, { leaf: PlaceholderLeaf; issuedAt: number; validTo: number }>();
   return (requested) => {
     // Only a normalized host name ever reaches the certificate.
     const host = normalizeDestinationHost(requested);
     if (host === undefined) return Promise.reject(new Error('Not a host name'));
     const cached = cache.get(host);
-    if (cached !== undefined && now() - cached.issuedAt < LEAF_REUSE_MS) {
+    if (
+      cached !== undefined &&
+      now() - cached.issuedAt < LEAF_REUSE_MS &&
+      // A leaf clamped to a CA that expires soon ends before the reuse window does.
+      cached.validTo - now() > LEAF_MIN_REMAINING_MS
+    ) {
       return Promise.resolve(cached.leaf);
     }
     cache.delete(host);
@@ -74,7 +81,11 @@ export function createPlaceholderLeafIssuer(
         now: new Date(now()),
         validityMs: LEAF_VALIDITY_MS,
       });
-      cache.set(host, { leaf, issuedAt: now() });
+      cache.set(host, {
+        leaf,
+        issuedAt: now(),
+        validTo: Date.parse(new X509Certificate(leaf.cert).validTo),
+      });
       return Promise.resolve(leaf);
     } catch (error) {
       return Promise.reject(error instanceof Error ? error : new Error('Leaf issuance failed'));

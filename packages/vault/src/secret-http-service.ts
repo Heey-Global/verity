@@ -660,6 +660,9 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
       writeFrame(socket, { type: 'status', operations }, true);
       return;
     }
+    // Not `serveRelease`: a placeholder's value stays in the Safe, so it is no plaintext
+    // release for the release log (ADR 0035/0036). Which secrets a project may use, and
+    // where, is the Server's decision here as for `release` and `use-http`.
     const placeholderAnswer = await answerPlaceholderFrame(first, {
       registry: context.placeholders?.(),
       resolve: (source, projectId) => {

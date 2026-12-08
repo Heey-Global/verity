@@ -151,6 +151,14 @@ export function issueHostCertificate(
   const algorithm = signatureAlgorithm(ca.key);
   const issuer = issuerOf(ca.certificate);
   const leafSpki = leaf.publicKey.export({ type: 'spki', format: 'der' });
+  const notAfter = Math.min(
+    options.now.getTime() + options.validityMs,
+    new Date(ca.certificate.validTo).getTime(),
+  );
+  // A CA about to expire would yield a leaf no client accepts; say so instead.
+  if (notAfter - options.now.getTime() < 60 * 60 * 1000) {
+    throw new Error('Placeholder CA expires within the hour');
+  }
   const extension = (id: string, critical: boolean, value: Buffer): Buffer =>
     sequence(oid(id), ...(critical ? [TRUE] : []), octets(value));
   const tbs = sequence(
@@ -161,14 +169,7 @@ export function issueHostCertificate(
     sequence(
       time(new Date(options.now.getTime() - 5 * 60 * 1000)),
       // Never beyond the CA: some verifiers refuse a leaf that outlives its issuer.
-      time(
-        new Date(
-          Math.min(
-            options.now.getTime() + options.validityMs,
-            new Date(ca.certificate.validTo).getTime(),
-          ),
-        ),
-      ),
+      time(new Date(notAfter)),
     ),
     // A common name is at most 64 characters; a longer host goes in the SAN alone.
     host.length <= 64 ? sequence(set(sequence(oid('2.5.4.3'), utf8(host)))) : sequence(),

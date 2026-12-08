@@ -419,6 +419,29 @@ describe('placeholder leaf issuer', () => {
     expect(text).toMatch(new RegExp(`Authority Key Identifier: *\\n *(?:keyid:)?${expected}`, 'u'));
   });
 
+  it('refuses to issue under a CA that expires within the hour', () => {
+    const ca = new X509Certificate(pem('egress.crt'));
+    const late = new Date(Date.parse(ca.validTo) - 30 * 60 * 1000);
+    expect(() =>
+      issueHostCertificate({ certificate: ca, key: createPrivateKey(pem('egress.key')) }, HOST, {
+        now: late,
+        validityMs: 86_400_000,
+      }),
+    ).toThrow('expires within the hour');
+  });
+
+  it('does not serve a cached leaf that is about to expire', async () => {
+    const ca = new X509Certificate(pem('egress.crt'));
+    let now = Date.parse(ca.validTo) - 3 * 60 * 60 * 1000;
+    const issue = createPlaceholderLeafIssuer(
+      { cert: pem('egress.crt'), key: pem('egress.key') },
+      { now: () => now },
+    );
+    await issue(HOST);
+    now += 2.5 * 60 * 60 * 1000;
+    await expect(issue(HOST)).rejects.toThrow('expires within the hour');
+  });
+
   it('issues a leaf for exactly the host, signed by the CA', async () => {
     const issue = createPlaceholderLeafIssuer({ cert: pem('egress.crt'), key: pem('egress.key') });
     const leaf = new X509Certificate((await issue('API.example.com.')).cert);

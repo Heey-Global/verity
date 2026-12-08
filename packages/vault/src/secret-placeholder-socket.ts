@@ -51,6 +51,14 @@ export const placeholderFrameSchema = secretPlaceholderIssuedSchema.extend({
 });
 export const placeholderRevokedFrameSchema = z.object({ type: z.literal('revoked') }).strict();
 
+/** The answer frame, built field by field: nothing else of the registry's reaches it. */
+function placeholderFrame(issued: {
+  placeholder: string;
+  expiresAt: string;
+}): z.infer<typeof placeholderFrameSchema> {
+  return { type: 'placeholder', placeholder: issued.placeholder, expiresAt: issued.expiresAt };
+}
+
 /** The placeholder could not be issued or renewed; it carries no detail. */
 export class SecretPlaceholderRefusedError extends Error {
   constructor() {
@@ -91,7 +99,7 @@ export async function answerPlaceholderFrame(
   if (renew?.success === true) {
     const renewed = registry.renew(renew.data.request);
     if (renewed === undefined) throw new SecretPlaceholderRefusedError();
-    return { type: 'placeholder', ...renewed } satisfies z.infer<typeof placeholderFrameSchema>;
+    return placeholderFrame(renewed);
   }
   if (!issue.success) return undefined;
   const value = await options.resolve(issue.data.source, issue.data.request.projectId);
@@ -100,7 +108,7 @@ export async function answerPlaceholderFrame(
       throw new SecretPlaceholderRefusedError();
     }
     const issued = registry.issue(issue.data.request, value);
-    return { type: 'placeholder', ...issued } satisfies z.infer<typeof placeholderFrameSchema>;
+    return placeholderFrame(issued);
   } catch (error) {
     if (error instanceof SecretPlaceholderRefusedError) throw error;
     throw new SecretPlaceholderRefusedError();
