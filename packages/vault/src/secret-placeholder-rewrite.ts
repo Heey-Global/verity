@@ -78,6 +78,18 @@ function rewriteHeaderValue(name: string, value: string, exchange: PlaceholderEx
   return replaceIn(value, exchange, `header ${name}`);
 }
 
+/** Percent-encodes every byte outside the unreserved set, so any value survives as it is. */
+function percentEncodeBytes(value: Buffer): string {
+  let encoded = '';
+  for (const byte of value) {
+    const char = String.fromCharCode(byte);
+    encoded += /[A-Za-z0-9\-._~]/u.test(char)
+      ? char
+      : `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+  }
+  return encoded;
+}
+
 /** Tolerant percent-decoding, so `%76erity-ph-` is seen as the prefix it spells. */
 function percentDecoded(text: string): string {
   let decoded = text;
@@ -123,7 +135,7 @@ export function rewriteRequestTarget(target: string, exchange: PlaceholderExchan
       if (secret === undefined) {
         throw new PlaceholderRequestRefusedError('unusable placeholder in query');
       }
-      rewritten = rewritten.split(placeholder).join(encodeURIComponent(secret.toString('utf8')));
+      rewritten = rewritten.split(placeholder).join(percentEncodeBytes(secret));
     }
     if (mentionsSecretPlaceholder(percentDecoded(rewritten))) {
       throw new PlaceholderRequestRefusedError('placeholder prefix in query');
@@ -189,15 +201,28 @@ export function responseNeedles(values: readonly Buffer[]): ResponseNeedle[] {
     if (raw.length === 0) continue;
     const text = raw.toString('utf8');
     const base64 = raw.toString('base64');
-    const forms = new Set([
+    const json = JSON.stringify(text).slice(1, -1);
+    // Serializers differ: some escape `/`, some every non-ASCII code unit as `\uXXXX`,
+    // in either letter case, which the case-insensitive needle covers.
+    const asciiJson = json.replace(
+      /[\u007f-\uffff]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
+    const latin1 = (form: string): string => Buffer.from(form, 'utf8').toString('latin1');
+    const exact = new Set([
       raw.toString('latin1'),
-      Buffer.from(JSON.stringify(text).slice(1, -1), 'utf8').toString('latin1'),
+      latin1(json),
+      latin1(json.replaceAll('/', '\\/')),
       base64,
       base64.replace(/=+$/u, ''),
       raw.toString('base64url'),
     ]);
-    for (const needle of forms)
+    for (const needle of exact)
       if (needle.length > 0) needles.push({ needle, caseInsensitive: false });
+    if (asciiJson !== json) {
+      for (const needle of new Set([asciiJson, asciiJson.replaceAll('/', '\\/')]))
+        needles.push({ needle, caseInsensitive: true });
+    }
     const encoded = encodeURIComponent(text);
     if (encoded !== text) needles.push({ needle: encoded, caseInsensitive: true });
   }

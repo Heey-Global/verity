@@ -547,7 +547,8 @@ function isPlaceholderSection(value: unknown): value is AgentGatewayConfiguratio
     typeof cert === 'string' &&
     cert.includes('-----BEGIN CERTIFICATE-----') &&
     typeof key === 'string' &&
-    key.includes('PRIVATE KEY-----')
+    key.includes('PRIVATE KEY-----') &&
+    !key.includes('ENCRYPTED')
   );
 }
 

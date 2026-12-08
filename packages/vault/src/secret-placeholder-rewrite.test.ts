@@ -101,6 +101,13 @@ describe('rewriteRequestTarget', () => {
     );
   });
 
+  it('percent-encodes every byte of a value that is not UTF-8', () => {
+    const bytes = Buffer.from([0xff, 0x41, 0x20, 0x7e]);
+    expect(rewriteRequestTarget(`/v?k=${PH}`, (p) => (p === PH ? bytes : undefined))).toBe(
+      '/v?k=%FFA%20~',
+    );
+  });
+
   it('leaves a target without a placeholder alone', () => {
     expect(rewriteRequestTarget('/v1/items?a=1&b', exchange)).toBe('/v1/items?a=1&b');
   });
@@ -150,12 +157,34 @@ describe('response redaction', () => {
     Buffer.from(VALUE).toString('base64url'),
     encodeURIComponent(VALUE),
     encodeURIComponent(VALUE).toLowerCase(),
+    // PHP and Java serializers escape the slash.
+    VALUE.replaceAll('/', '\\/'),
   ];
 
   it.each(forms)('redacts the form %s from a header value', (form) => {
     expect(redactHeaderValue(`token=${form};`, needles)).toBe(
       `token=${PLACEHOLDER_REDACTION_MARKER};`,
     );
+  });
+
+  it('redacts a non-ASCII value escaped as \\uXXXX in either case', () => {
+    const value = 'clé/€😀';
+    const escaped = JSON.stringify(value)
+      .slice(1, -1)
+      .replace(
+        /[\u007f-\uffff]/g,
+        (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+      );
+    const own = responseNeedles([Buffer.from(value)]);
+    for (const form of [
+      escaped,
+      escaped.toUpperCase().replaceAll('\\U', '\\u'),
+      escaped.replaceAll('/', '\\/'),
+    ]) {
+      expect(redactHeaderValue(`"${form}"`, own)).toBe(`"${PLACEHOLDER_REDACTION_MARKER}"`);
+    }
+    const plain = Buffer.from(JSON.stringify({ v: value })).toString('latin1');
+    expect(redactHeaderValue(plain, own)).toBe(`{"v":"${PLACEHOLDER_REDACTION_MARKER}"}`);
   });
 
   it('redacts a value split across every chunk boundary', () => {

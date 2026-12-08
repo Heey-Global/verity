@@ -126,6 +126,17 @@ describe('placeholder dialogues on the Safe socket', () => {
     expect(resolved).toBe(0);
   });
 
+  // A stopped gateway ended every placeholder; the Server's cleanup must not fail on it.
+  it('answers a revoke without a running gateway', async () => {
+    const socketPath = await start();
+    await expect(
+      revokeSecretPlaceholder({
+        socketPath,
+        request: { placeholder: `verity-ph-${'A'.repeat(43)}` },
+      }),
+    ).resolves.toBeUndefined();
+  });
+
   it('reports a Doppler failure with its phase', async () => {
     const socketPath = await start({
       placeholders: new SecretPlaceholderRegistry(),

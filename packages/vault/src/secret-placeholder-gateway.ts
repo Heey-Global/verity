@@ -48,6 +48,8 @@ import {
 
 const UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
 const MAX_CONNECTIONS = 256;
+/** A tunnel with no traffic in either direction for this long is closed. */
+const TUNNEL_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const SHUTDOWN_GRACE_MS = 10_000;
 
 /** Response headers that describe one hop, or a length redaction may change. */
@@ -141,6 +143,9 @@ export async function startPlaceholderGateway(
 ): Promise<PlaceholderGateway> {
   const { registry, issueLeaf } = options;
   const tunnels = new WeakMap<Socket, TunnelContext>();
+  // The inner server never listens, so Node does not track its connections: these are
+  // closed here, and each is ended after a quiet period of its own.
+  const open = new Set<Socket>();
 
   const inner = createHttpServer((request, response) => {
     const context = tunnels.get(request.socket);
@@ -148,7 +153,14 @@ export async function startPlaceholderGateway(
       request.socket.destroy();
       return;
     }
-    void handleRequest(request, response, context, options);
+    handleRequest(request, response, context, options).catch((error: unknown) => {
+      // A request from a sandbox must never take down the process that also serves the
+      // model-account egress and the Safe socket.
+      console.error(
+        `verity-agent-gateway: a placeholder request to ${context.host} failed (${error instanceof Error ? error.name : 'error'})`,
+      );
+      refuse(response, 502, 'the gateway failed');
+    });
   });
   inner.headersTimeout = 30_000;
 
@@ -190,6 +202,9 @@ export async function startPlaceholderGateway(
         tunnels.set(tunnel, { peer, host });
         inner.emit('connection', tunnel);
       });
+      open.add(tunnel);
+      tunnel.once('close', () => open.delete(tunnel));
+      tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => tunnel.destroy());
       tunnel.on('error', () => tunnel.destroy());
       socket.on('error', () => tunnel.destroy());
     })();
@@ -211,7 +226,7 @@ export async function startPlaceholderGateway(
       outer.setSecureContext(claudeEgressMtlsServerOptions(material));
     },
     async close() {
-      inner.closeAllConnections();
+      for (const tunnel of open) tunnel.destroy();
       await closeServerBounded(outer, SHUTDOWN_GRACE_MS);
     },
   };
@@ -304,7 +319,12 @@ async function handleRequest(
       response,
     ).catch(() => response.destroy());
   });
-  upstream.on('error', () => refuse(response, 502, 'the upstream request failed'));
+  let refused = false;
+  upstream.on('error', () => {
+    // Destroying the upstream after a refusal raises an error of its own; the refusal
+    // already answered.
+    if (!refused) refuse(response, 502, 'the upstream request failed');
+  });
 
   const watch = createBodyPrefixWatch();
   try {
@@ -322,6 +342,7 @@ async function handleRequest(
       upstream,
     );
   } catch (error) {
+    refused = error instanceof PlaceholderRequestRefusedError;
     upstream.destroy();
     if (error instanceof PlaceholderRequestRefusedError) {
       console.warn(

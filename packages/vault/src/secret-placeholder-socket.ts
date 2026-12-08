@@ -77,12 +77,14 @@ export async function answerPlaceholderFrame(
       : placeholderRevokeFrameSchema.safeParse(frame);
   if (!issue.success && renew?.success !== true && revoke?.success !== true) return undefined;
   const { registry } = options;
-  if (registry === undefined) throw new SecretPlaceholderRefusedError();
-
   if (revoke?.success === true) {
-    registry.revoke(revoke.data.request.placeholder);
+    // Without a running gateway every placeholder has already ended, so a revoke, and
+    // the Server's retry of one, still succeeds.
+    registry?.revoke(revoke.data.request.placeholder);
     return { type: 'revoked' } satisfies z.infer<typeof placeholderRevokedFrameSchema>;
   }
+  if (registry === undefined) throw new SecretPlaceholderRefusedError();
+
   if (renew?.success === true) {
     const renewed = registry.renew(renew.data.request);
     if (renewed === undefined) throw new SecretPlaceholderRefusedError();

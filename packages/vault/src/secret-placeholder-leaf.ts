@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { X509Certificate, randomBytes } from 'node:crypto';
+import { X509Certificate, createPrivateKey, createPublicKey, randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,6 +99,21 @@ async function issueLeaf(ca: PlaceholderCa, host: string): Promise<PlaceholderLe
 }
 
 /**
+ * Fails at configuration, not on a sandbox's first connection, when the material could
+ * never sign a leaf: no CA certificate, an encrypted key, or a key of another certificate.
+ * Otherwise `status` would promise placeholders that no tunnel could carry.
+ */
+function assertUsableCa(ca: PlaceholderCa): void {
+  const certificate = new X509Certificate(ca.cert);
+  if (!certificate.ca) throw new Error('Placeholder CA is not a CA certificate');
+  const spki = (key: ReturnType<typeof createPublicKey>): Buffer =>
+    key.export({ type: 'spki', format: 'der' });
+  if (!spki(createPublicKey(createPrivateKey(ca.key))).equals(spki(certificate.publicKey))) {
+    throw new Error('Placeholder CA key does not belong to its certificate');
+  }
+}
+
+/**
  * A caching issuer bound to one CA. Concurrent requests for a host share one issuance;
  * a failed one is not cached, so the next connection tries again.
  */
@@ -108,8 +123,7 @@ export function createPlaceholderLeafIssuer(
 ): PlaceholderLeafIssuer {
   const now = options.now ?? Date.now;
   const issue = options.issue ?? issueLeaf;
-  // Fails here, not on the first connection, when the material is not a certificate.
-  if (!new X509Certificate(ca.cert).ca) throw new Error('Placeholder CA is not a CA certificate');
+  assertUsableCa(ca);
   const cache = new Map<string, { leaf: Promise<PlaceholderLeaf>; issuedAt: number }>();
   return (requested) => {
     // Only a normalized host name ever reaches the subject line or the SAN.

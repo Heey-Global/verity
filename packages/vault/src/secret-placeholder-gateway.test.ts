@@ -235,6 +235,26 @@ async function send(
   });
 }
 
+describe('placeholder leaf issuer', () => {
+  // Otherwise `status` reports a gateway ready whose every tunnel fails.
+  it('refuses a CA key of another certificate and a leaf as CA', () => {
+    expect(() =>
+      createPlaceholderLeafIssuer({ cert: pem('egress.crt'), key: pem('upstream-ca.key') }),
+    ).toThrow('does not belong');
+    expect(() =>
+      createPlaceholderLeafIssuer({ cert: pem('gateway.crt'), key: pem('gateway.key') }),
+    ).toThrow('not a CA');
+  });
+
+  it('issues a leaf for exactly the host, signed by the CA', async () => {
+    const issue = createPlaceholderLeafIssuer({ cert: pem('egress.crt'), key: pem('egress.key') });
+    const leaf = new X509Certificate((await issue('API.example.com.')).cert);
+    expect(leaf.subjectAltName).toBe('DNS:api.example.com');
+    expect(leaf.verify(new X509Certificate(pem('egress.crt')).publicKey)).toBe(true);
+    await expect(issue('bad host/x')).rejects.toThrow();
+  });
+});
+
 describe('placeholder gateway', () => {
   it('exchanges a placeholder in a header on the way to a destination', async () => {
     const placeholder = await start();
