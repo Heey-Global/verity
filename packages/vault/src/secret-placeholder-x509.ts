@@ -5,6 +5,9 @@ import {
   sign,
   type KeyObject,
 } from 'node:crypto';
+import { isIP } from 'node:net';
+
+import { normalizeDestinationHost } from '@verity/secret-contracts';
 
 /**
  * Just enough X.509 to issue the placeholder gateway's host certificates in process
@@ -50,6 +53,8 @@ function oid(dotted: string): Buffer {
 /** UTCTime, as RFC 5280 requires for dates before 2050. */
 function time(date: Date): Buffer {
   const iso = date.toISOString();
+  // UTCTime holds two-digit years and stops at 2049.
+  if (!iso.startsWith('20') || iso >= '2050') throw new Error('Certificate date out of range');
   const text = `${iso.slice(2, 4)}${iso.slice(5, 7)}${iso.slice(8, 10)}${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}Z`;
   return tlv(0x17, Buffer.from(text, 'ascii'));
 }
@@ -80,7 +85,8 @@ function subjectOf(certificate: X509Certificate): Buffer {
   return der.subarray(at, subject.end);
 }
 
-function signatureAlgorithm(key: KeyObject): Buffer {
+/** The signature algorithm for a CA key; throws for a key type this issuer cannot sign with. */
+export function signatureAlgorithm(key: KeyObject): Buffer {
   if (key.asymmetricKeyType === 'rsa') return sequence(oid('1.2.840.113549.1.1.11'), NULL);
   if (key.asymmetricKeyType === 'ec') return sequence(oid('1.2.840.10045.4.3.2'));
   throw new Error('Placeholder CA key must be RSA or EC');
@@ -95,6 +101,10 @@ export function issueHostCertificate(
   host: string,
   options: { now: Date; validityMs: number },
 ): { cert: string; key: string } {
+  // The CA signs nothing but a plain host name: no address, no wildcard, no other bytes.
+  if (normalizeDestinationHost(host) !== host || isIP(host) !== 0) {
+    throw new Error('Not a host name');
+  }
   const leaf = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const serial = randomBytes(16);
   serial[0] = (serial[0]! & 0x7f) | 0x01;

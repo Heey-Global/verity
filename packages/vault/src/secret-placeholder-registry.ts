@@ -38,7 +38,7 @@ export class SecretPlaceholderRegistryFullError extends Error {
   }
 }
 
-export class SecretPlaceholderRegistryClosedError extends Error {
+class SecretPlaceholderRegistryClosedError extends Error {
   constructor() {
     super('The placeholder gateway stopped');
     this.name = 'SecretPlaceholderRegistryClosedError';

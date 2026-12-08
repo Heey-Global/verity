@@ -101,4 +101,24 @@ describe('placeholder gateway controller', () => {
     expect(controller.registry()).not.toBe(resolving);
     await controller.close();
   });
+
+  it('closes a gateway whose start was still pending', async () => {
+    let release: () => void = () => undefined;
+    const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+    const controller = createPlaceholderGatewayController({
+      port: 9445,
+      start: () =>
+        new Promise<PlaceholderGateway>((resolve) => {
+          release = () => resolve(gateway);
+        }),
+      createIssuer: () => async () => ({ cert: 'c', key: 'k' }),
+    });
+    const configured = controller.configure(CA, TLS);
+    const closed = controller.close();
+    await Promise.resolve();
+    release();
+    await Promise.all([configured, closed]);
+    expect(gateway.close).toHaveBeenCalledOnce();
+    expect(controller.registry()).toBeUndefined();
+  });
 });

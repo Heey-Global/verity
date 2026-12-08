@@ -2,7 +2,7 @@ import { X509Certificate, createPrivateKey, createPublicKey } from 'node:crypto'
 
 import { normalizeDestinationHost } from '@verity/secret-contracts';
 
-import { issueHostCertificate } from './secret-placeholder-x509.js';
+import { issueHostCertificate, signatureAlgorithm } from './secret-placeholder-x509.js';
 
 /**
  * Server certificates for the hosts the placeholder gateway terminates TLS for (ADR
@@ -39,6 +39,7 @@ function loadCa(ca: PlaceholderCa): Parameters<typeof issueHostCertificate>[0] {
   const certificate = new X509Certificate(ca.cert);
   if (!certificate.ca) throw new Error('Placeholder CA is not a CA certificate');
   const key = createPrivateKey(ca.key);
+  signatureAlgorithm(key);
   const spki = (value: ReturnType<typeof createPublicKey>): Buffer =>
     value.export({ type: 'spki', format: 'der' });
   if (!spki(createPublicKey(key)).equals(spki(certificate.publicKey))) {

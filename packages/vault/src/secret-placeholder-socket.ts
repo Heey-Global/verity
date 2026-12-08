@@ -18,6 +18,8 @@ import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js
 /** The largest value the Safe binds to a placeholder: tokens and keys, including PEM ones.
  *  Every live value is searched in every response, so this stays far below `release`. */
 export const PLACEHOLDER_VALUE_BYTES = 16 * 1024;
+/** The shortest: a shorter value, redacted from every response, would mangle them. */
+export const PLACEHOLDER_VALUE_MIN_BYTES = 8;
 
 const placeholderIssueFrameSchema = z
   .object({
@@ -94,7 +96,7 @@ export async function answerPlaceholderFrame(
   if (!issue.success) return undefined;
   const value = await options.resolve(issue.data.source, issue.data.request.projectId);
   try {
-    if (value.length === 0 || value.length > PLACEHOLDER_VALUE_BYTES) {
+    if (value.length < PLACEHOLDER_VALUE_MIN_BYTES || value.length > PLACEHOLDER_VALUE_BYTES) {
       throw new SecretPlaceholderRefusedError();
     }
     const issued = registry.issue(issue.data.request, value);

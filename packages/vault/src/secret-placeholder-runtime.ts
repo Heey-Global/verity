@@ -60,39 +60,54 @@ export function createPlaceholderGatewayController(options: {
     await running?.close();
   };
 
+  // Configurations and close run one after another, so a close during a start cannot
+  // leave a listener behind and two starts never race for the port.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serialized = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = queue.then(run, run);
+    queue = next.catch(() => undefined);
+    return next;
+  };
+
+  const apply = async (
+    section: AgentGatewayConfiguration['placeholder'],
+    tls: ClaudeEgressMtlsMaterial,
+  ): Promise<void> => {
+    if (section === undefined || options.port === undefined) {
+      await stop();
+      return;
+    }
+    if (section.ca.cert !== caCert) {
+      // A new CA invalidates every certificate issued so far; the sandbox gets the
+      // new public CA with its next start, so running work fails closed until then.
+      issuer = createIssuer(section.ca);
+      caCert = section.ca.cert;
+    }
+    if (gateway !== undefined) {
+      gateway.reloadTls(tls);
+      return;
+    }
+    gateway = await start({
+      port: options.port,
+      host: options.host ?? '127.0.0.1',
+      tls,
+      registry,
+      issueLeaf: (host) =>
+        issuer === undefined ? Promise.reject(new Error('No placeholder CA')) : issuer(host),
+    });
+  };
+
   return {
     registry: () => (gateway === undefined ? undefined : registry),
-    async configure(section, tls) {
-      if (section === undefined || options.port === undefined) {
-        await stop();
-        return;
-      }
-      if (section.ca.cert !== caCert) {
-        // A new CA invalidates every certificate issued so far; the sandbox gets the
-        // new public CA with its next start, so running work fails closed until then.
-        issuer = createIssuer(section.ca);
-        caCert = section.ca.cert;
-      }
-      if (gateway !== undefined) {
-        gateway.reloadTls(tls);
-        return;
-      }
-      gateway = await start({
-        port: options.port,
-        host: options.host ?? '127.0.0.1',
-        tls,
-        registry,
-        issueLeaf: (host) =>
-          issuer === undefined ? Promise.reject(new Error('No placeholder CA')) : issuer(host),
-      });
-    },
+    configure: (section, tls) => serialized(() => apply(section, tls)),
     status: () => ({
       placeholderReady: gateway !== undefined,
       ...(gateway === undefined ? {} : { placeholderPort: gateway.port }),
     }),
-    async close() {
-      clearInterval(sweep);
-      await stop();
-    },
+    close: () =>
+      serialized(async () => {
+        clearInterval(sweep);
+        await stop();
+      }),
   };
 }

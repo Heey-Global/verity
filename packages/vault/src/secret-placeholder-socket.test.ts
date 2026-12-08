@@ -18,6 +18,7 @@ import {
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import {
   PLACEHOLDER_VALUE_BYTES,
+  PLACEHOLDER_VALUE_MIN_BYTES,
   SecretPlaceholderRefusedError,
 } from './secret-placeholder-socket.js';
 
@@ -149,6 +150,17 @@ describe('placeholder dialogues on the Safe socket', () => {
       phase: 'Doppler response status',
       httpStatus: 403,
     });
+  });
+
+  // A value this short, redacted from every response, would mangle unrelated bytes.
+  it('refuses a value too short to redact safely', async () => {
+    const socketPath = await start({
+      placeholders: new SecretPlaceholderRegistry(),
+      resolve: async () => Buffer.alloc(PLACEHOLDER_VALUE_MIN_BYTES - 1, 0x61),
+    });
+    await expect(issueSecretPlaceholder({ socketPath, request, source })).rejects.toBeInstanceOf(
+      SecretPlaceholderRefusedError,
+    );
   });
 
   it('refuses an oversized value and a malformed source', async () => {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, createPrivateKey, generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
   createServer as createHttpsServer,
@@ -18,6 +18,7 @@ import { normalizeFingerprint } from './claude-egress-mtls.js';
 import { startPlaceholderGateway, type PlaceholderGateway } from './secret-placeholder-gateway.js';
 import { createPlaceholderLeafIssuer } from './secret-placeholder-leaf.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+import { issueHostCertificate, signatureAlgorithm } from './secret-placeholder-x509.js';
 
 const VALUE = 'sk_live_gateway_value';
 const HOST = 'api.example.com';
@@ -289,6 +290,21 @@ describe('placeholder leaf issuer', () => {
     expect(certificate.raw.includes(Buffer.from([0x03, 0x02, 0x07, 0x80]))).toBe(true);
     const short = new X509Certificate((await issue(HOST)).cert);
     expect(short.subject).toBe(`CN=${HOST}`);
+  });
+
+  it('signs only plain host names and refuses a key type it cannot sign with', async () => {
+    const ca = {
+      certificate: new X509Certificate(pem('egress.crt')),
+      key: createPrivateKey(pem('egress.key')),
+    };
+    const options = { now: new Date(), validityMs: 60_000 };
+    for (const host of ['*.example.com', '10.0.0.5', 'Api.example.com', 'bad\nhost.example.com'])
+      expect(() => issueHostCertificate(ca, host, options)).toThrow('Not a host name');
+    expect(() =>
+      issueHostCertificate(ca, HOST, { ...options, validityMs: 40 * 365 * 86_400_000 }),
+    ).toThrow('out of range');
+    const ed = generateKeyPairSync('ed25519');
+    expect(() => signatureAlgorithm(ed.privateKey)).toThrow('RSA or EC');
   });
 
   it('issues a leaf for exactly the host, signed by the CA', async () => {
