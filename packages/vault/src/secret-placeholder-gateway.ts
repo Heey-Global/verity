@@ -170,6 +170,9 @@ export async function startPlaceholderGateway(
     refuse(response, 405, 'the placeholder gateway accepts CONNECT only');
   });
   outer.on('connect', (request: IncomingMessage, socket: Socket, head: Buffer) => {
+    // Node drops its own error listener before `connect`; without this one a client
+    // reset during certificate issuance would crash the whole gateway process.
+    socket.on('error', () => socket.destroy());
     void (async () => {
       const peer = peerFingerprint(socket);
       const host = connectHost(request.url);
@@ -207,7 +210,7 @@ export async function startPlaceholderGateway(
       tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => tunnel.destroy());
       tunnel.on('error', () => tunnel.destroy());
       socket.on('error', () => tunnel.destroy());
-    })();
+    })().catch(() => socket.destroy());
   });
   outer.on('tlsClientError', (_error, socket) => socket.destroy());
 
@@ -261,9 +264,23 @@ async function handleRequest(
     );
     return refuse(response, 403, error.reason);
   }
-  const needles = responseNeedles(registry.valuesFor(peer).map(({ value }) => value));
+  // Rewritten Basic credentials carry the value inside another base64 run, which an
+  // upstream may echo; they are redacted as sent.
+  const sent = headers
+    .filter(([name]) => name.toLowerCase() === 'authorization')
+    .map(([, value]) => /^basic[ \t]+(\S+)/iu.exec(value)?.[1])
+    .filter((value): value is string => value !== undefined);
+  const needles = responseNeedles(
+    registry.valuesFor(peer).map(({ value }) => value),
+    sent.filter((payload) => !request.rawHeaders.some((raw) => raw.includes(payload))),
+  );
 
   const upstreamHeaders: OutgoingHttpHeaders = { host };
+  // The client's framing is dropped with the other hop headers; a chunked body keeps
+  // chunked framing upstream, which Node would not choose itself for every method.
+  if (request.headers['transfer-encoding'] !== undefined) {
+    upstreamHeaders['transfer-encoding'] = 'chunked';
+  }
   for (const [name, value] of headers) {
     const key = name.toLowerCase();
     const existing = upstreamHeaders[key];

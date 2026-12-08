@@ -246,6 +246,25 @@ describe('placeholder leaf issuer', () => {
     ).toThrow('not a CA');
   });
 
+  it('runs at most four issuances at once', async () => {
+    let running = 0;
+    let most = 0;
+    const issue = createPlaceholderLeafIssuer(
+      { cert: pem('egress.crt'), key: pem('egress.key') },
+      {
+        issue: async () => {
+          running += 1;
+          most = Math.max(most, running);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          running -= 1;
+          return { cert: 'c', key: 'k' };
+        },
+      },
+    );
+    await Promise.all(Array.from({ length: 12 }, (_, i) => issue(`h${String(i)}.example.com`)));
+    expect(most).toBe(4);
+  });
+
   it('issues a leaf for exactly the host, signed by the CA', async () => {
     const issue = createPlaceholderLeafIssuer({ cert: pem('egress.crt'), key: pem('egress.key') });
     const leaf = new X509Certificate((await issue('API.example.com.')).cert);
@@ -293,6 +312,40 @@ describe('placeholder gateway', () => {
     expect(JSON.stringify(reply)).not.toContain(VALUE);
     expect(JSON.stringify(reply)).not.toContain(Buffer.from(VALUE).toString('base64'));
     expect(reply.headers['x-echo']).toBe('Bearer [REDACTED]');
+  });
+
+  it('redacts an echoed Basic header as it was sent', async () => {
+    const placeholder = await start();
+    answer = (request, response) => {
+      response.writeHead(400, { 'content-type': 'text/plain' });
+      response.end(`bad credentials: ${String(request.headers.authorization)}`);
+    };
+    const reply = await send({
+      headers: { authorization: `Basic ${Buffer.from(`user:${placeholder}`).toString('base64')}` },
+    });
+    expect(reply.body).toBe('bad credentials: Basic [REDACTED]');
+  });
+
+  it('survives a client that leaves during certificate issuance', async () => {
+    const placeholder = await start();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await new Promise<void>((resolve) => {
+        const socket = tlsConnect({
+          host: '127.0.0.1',
+          port: gateway!.port,
+          servername: 'localhost',
+          ca: pem('egress.crt'),
+          cert: pem('project.crt'),
+          key: pem('project.key'),
+        });
+        socket.on('error', () => resolve());
+        socket.once('secureConnect', () => {
+          socket.write(`CONNECT ${HOST}:443 HTTP/1.1\r\n\r\n`, () => socket.destroy());
+          resolve();
+        });
+      });
+    }
+    expect((await send({ headers: { authorization: `Bearer ${placeholder}` } })).status).toBe(200);
   });
 
   it('does not follow a redirect', async () => {

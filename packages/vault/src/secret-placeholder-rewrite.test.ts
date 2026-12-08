@@ -202,6 +202,23 @@ describe('response redaction', () => {
     }
   });
 
+  // A server-sent event must reach the process when it arrives, not with the next one.
+  it('holds back only text that could still become a needle', () => {
+    const redactor = createBodyRedactor(needles);
+    expect(redactor.push(Buffer.from('data: {"n":1}\n\n')).toString()).toBe('data: {"n":1}\n\n');
+    expect(redactor.push(Buffer.from('data: sk_li')).toString()).toBe('data: ');
+    expect(redactor.push(Buffer.from('ve/secret+value\n\n')).toString()).toBe(
+      `${PLACEHOLDER_REDACTION_MARKER}\n\n`,
+    );
+  });
+
+  it('redacts further strings as they were sent', () => {
+    const sent = Buffer.from(`user:${VALUE}`).toString('base64');
+    expect(redactHeaderValue(`echo ${sent}`, responseNeedles([Buffer.from(VALUE)], [sent]))).toBe(
+      `echo ${PLACEHOLDER_REDACTION_MARKER}`,
+    );
+  });
+
   it('passes a body without the value through byte for byte', () => {
     const body = Buffer.from([0x00, 0xff, 0x10, 0x80, ...Buffer.from('plain')]);
     const redactor = createBodyRedactor(needles);

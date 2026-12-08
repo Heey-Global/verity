@@ -33,6 +33,9 @@ const LEAF_VALIDITY_DAYS = 1;
 const LEAF_REUSE_MS = 12 * 60 * 60 * 1000;
 const MAX_CACHED_LEAVES = 256;
 const OPENSSL_TIMEOUT_MS = 20_000;
+/** Most issuances at once: a wildcard lets a sandbox name many hosts, and each costs
+ *  two openssl processes in the process that also serves model-account egress. */
+const MAX_CONCURRENT_ISSUANCES = 4;
 
 export type PlaceholderLeafIssuer = (host: string) => Promise<PlaceholderLeaf>;
 
@@ -122,7 +125,25 @@ export function createPlaceholderLeafIssuer(
   options: { now?: () => number; issue?: typeof issueLeaf } = {},
 ): PlaceholderLeafIssuer {
   const now = options.now ?? Date.now;
-  const issue = options.issue ?? issueLeaf;
+  const issueOne = options.issue ?? issueLeaf;
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  const issue = async (authority: PlaceholderCa, host: string): Promise<PlaceholderLeaf> => {
+    // A finishing issuance hands its slot straight to the next waiter, so a newcomer
+    // cannot take it in between.
+    if (running >= MAX_CONCURRENT_ISSUANCES) {
+      await new Promise<void>((resolve) => waiting.push(resolve));
+    } else {
+      running += 1;
+    }
+    try {
+      return await issueOne(authority, host);
+    } finally {
+      const next = waiting.shift();
+      if (next === undefined) running -= 1;
+      else next();
+    }
+  };
   assertUsableCa(ca);
   const cache = new Map<string, { leaf: Promise<PlaceholderLeaf>; issuedAt: number }>();
   return (requested) => {

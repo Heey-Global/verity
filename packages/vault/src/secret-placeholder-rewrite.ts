@@ -195,8 +195,14 @@ export const PLACEHOLDER_REDACTION_MARKER = '[REDACTED]';
  * byte sequence and its string form agree; the longest needle is searched first so a
  * shorter value cannot cut through a longer one.
  */
-export function responseNeedles(values: readonly Buffer[]): ResponseNeedle[] {
-  const needles: ResponseNeedle[] = [];
+export function responseNeedles(
+  values: readonly Buffer[],
+  /** Further exact strings to redact, such as rewritten credentials as they were sent. */
+  sent: readonly string[] = [],
+): ResponseNeedle[] {
+  const needles: ResponseNeedle[] = sent
+    .filter((needle) => needle.length > 0)
+    .map((needle) => ({ needle, caseInsensitive: false }));
   for (const raw of values) {
     if (raw.length === 0) continue;
     const text = raw.toString('utf8');
@@ -281,22 +287,45 @@ export function redactHeaderValue(value: string, needles: readonly ResponseNeedl
 }
 
 /**
- * A streaming redactor for a response body. Text stays pending until no needle that
- * could still complete with the next chunk can start in it: the last `longest - 1`
- * characters, and any match that reaches into them, since a longer needle (a padded
- * base64 form, say) might yet cover it. `end` redacts and flushes the rest.
+ * Where the pending tail starts: the earliest position from which the rest of `text`
+ * is still the start of some needle, so the next chunk could complete it. Anything
+ * before it can go out now, which keeps streaming responses such as server-sent events
+ * flowing instead of holding back a needle's length of every event.
+ */
+function pendingFrom(text: string, needles: readonly ResponseNeedle[]): number {
+  let from = text.length;
+  const lower = text.toLowerCase();
+  for (const { needle, caseInsensitive } of needles) {
+    const haystack = caseInsensitive ? lower : text;
+    const wanted = caseInsensitive ? needle.toLowerCase() : needle;
+    const first = wanted[0];
+    for (let start = Math.max(0, text.length - wanted.length + 1); start < from; start++) {
+      if (haystack[start] !== first) continue;
+      if (wanted.startsWith(haystack.slice(start))) {
+        from = start;
+        break;
+      }
+    }
+  }
+  return from;
+}
+
+/**
+ * A streaming redactor for a response body. Text stays pending only while it could
+ * still become a needle with the next chunk, and while a match reaches into that tail,
+ * since a longer needle (a padded base64 form, say) might yet cover it. `end` redacts
+ * and flushes the rest.
  */
 export function createBodyRedactor(needles: readonly ResponseNeedle[]): {
   push(chunk: Buffer): Buffer;
   end(): Buffer;
 } {
-  const holdBack = Math.max(0, ...needles.map(({ needle }) => needle.length - 1));
   let pending = '';
   return {
     push(chunk) {
       const text = pending + chunk.toString('latin1');
       const intervals = matchIntervals(text, needles);
-      let limit = Math.max(0, text.length - holdBack);
+      let limit = pendingFrom(text, needles);
       for (const [start, end] of intervals) {
         if (start < limit && end > limit) limit = start;
       }
