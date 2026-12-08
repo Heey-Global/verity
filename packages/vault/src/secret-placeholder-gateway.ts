@@ -53,8 +53,9 @@ const MAX_CONNECTIONS = 1024;
 const TUNNEL_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 /** Between requests on a tunnel; the inner server applies it after each response. */
 const KEEP_ALIVE_TIMEOUT_MS = 60_000;
-/** How long a new tunnel has for its TLS handshake and its first request head. */
-const FIRST_REQUEST_TIMEOUT_MS = 30_000;
+/** How long a tunnel has for its TLS handshake and first request head, and after each
+ *  response for the next request head. */
+const REQUEST_HEAD_TIMEOUT_MS = 30_000;
 /** Most tunnels one sandbox holds at once. */
 const MAX_TUNNELS_PER_PEER = 32;
 const SHUTDOWN_GRACE_MS = 10_000;
@@ -80,8 +81,9 @@ export interface PlaceholderGatewayOptions {
   /** Test seams for the upstream leg; production uses port 443, the system roots and a
    *  DNS lookup that refuses internal addresses. */
   upstream?: { port?: number; ca?: string; lookup?: LookupFunction };
-  /** Test seam for {@link FIRST_REQUEST_TIMEOUT_MS}. */
-  firstRequestTimeoutMs?: number;
+  /** Test seams for {@link REQUEST_HEAD_TIMEOUT_MS} and {@link KEEP_ALIVE_TIMEOUT_MS}. */
+  requestHeadTimeoutMs?: number;
+  keepAliveTimeoutMs?: number;
 }
 
 export interface PlaceholderGateway {
@@ -158,28 +160,39 @@ export async function startPlaceholderGateway(
   const open = new Set<Socket>();
   // Tunnels each peer holds, so one sandbox cannot take every connection of the gateway.
   const perPeer = new Map<string, number>();
-  // Tunnels that have not yet carried a request; each is ended if none arrives in time.
-  const firstRequest = new WeakMap<Socket, ReturnType<typeof setTimeout>>();
+  // The inner server never listens, so Node enforces no header timeout, and its keep-alive
+  // timer is cleared as soon as a request begins: a head sent a byte at a time would hold
+  // a tunnel forever. This deadline does not move until a request head is complete.
+  const headDeadline = new WeakMap<Socket, ReturnType<typeof setTimeout>>();
+  const headTimeoutMs = options.requestHeadTimeoutMs ?? REQUEST_HEAD_TIMEOUT_MS;
+  const keepAliveTimeoutMs = options.keepAliveTimeoutMs ?? KEEP_ALIVE_TIMEOUT_MS;
+  const armHeadDeadline = (tunnel: Socket, ms: number): void => {
+    clearTimeout(headDeadline.get(tunnel));
+    if (tunnel.destroyed) return;
+    const deadline = setTimeout(() => tunnel.destroy(), ms);
+    deadline.unref();
+    headDeadline.set(tunnel, deadline);
+  };
 
-  const inner = createHttpServer(
-    { keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS },
-    (request, response) => {
-      const context = tunnels.get(request.socket);
-      clearTimeout(firstRequest.get(request.socket));
-      if (context === undefined) {
-        request.socket.destroy();
-        return;
-      }
-      handleRequest(request, response, context, options).catch((error: unknown) => {
-        // A request from a sandbox must never take down the process that also serves the
-        // model-account egress and the Safe socket.
-        console.error(
-          `verity-agent-gateway: a placeholder request to ${context.host} failed (${error instanceof Error ? error.name : 'error'})`,
-        );
-        refuse(response, 502, 'the gateway failed');
-      });
-    },
-  );
+  const inner = createHttpServer({ keepAliveTimeout: keepAliveTimeoutMs }, (request, response) => {
+    const tunnel = request.socket;
+    const context = tunnels.get(tunnel);
+    clearTimeout(headDeadline.get(tunnel));
+    // The keep-alive window to begin the next request, then the time to complete its head.
+    response.once('finish', () => armHeadDeadline(tunnel, keepAliveTimeoutMs + headTimeoutMs));
+    if (context === undefined) {
+      tunnel.destroy();
+      return;
+    }
+    handleRequest(request, response, context, options).catch((error: unknown) => {
+      // A request from a sandbox must never take down the process that also serves the
+      // model-account egress and the Safe socket.
+      console.error(
+        `verity-agent-gateway: a placeholder request to ${context.host} failed (${error instanceof Error ? error.name : 'error'})`,
+      );
+      refuse(response, 502, 'the gateway failed');
+    });
+  });
 
   const outer: HttpsServer = createHttpsServer(claudeEgressMtlsServerOptions(options.tls));
   outer.maxConnections = MAX_CONNECTIONS;
@@ -231,16 +244,9 @@ export async function startPlaceholderGateway(
         inner.emit('connection', tunnel);
       });
       open.add(tunnel);
-      // A trickle of bytes keeps the idle timer below from firing; this one does not
-      // move, so a tunnel must complete the handshake and a request head in time.
-      const deadline = setTimeout(
-        () => tunnel.destroy(),
-        options.firstRequestTimeoutMs ?? FIRST_REQUEST_TIMEOUT_MS,
-      );
-      deadline.unref();
-      firstRequest.set(tunnel, deadline);
+      armHeadDeadline(tunnel, headTimeoutMs);
       tunnel.once('close', () => {
-        clearTimeout(deadline);
+        clearTimeout(headDeadline.get(tunnel));
         open.delete(tunnel);
       });
       tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => tunnel.destroy());

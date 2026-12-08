@@ -138,7 +138,9 @@ afterEach(async () => {
   seen = undefined;
 });
 
-async function start(options: { firstRequestTimeoutMs?: number } = {}): Promise<string> {
+async function start(
+  options: { requestHeadTimeoutMs?: number; keepAliveTimeoutMs?: number } = {},
+): Promise<string> {
   registry = new SecretPlaceholderRegistry();
   gateway = await startPlaceholderGateway({
     ...options,
@@ -661,7 +663,7 @@ describe('placeholder gateway', () => {
   });
 
   it('ends a tunnel that sends no request in time', async () => {
-    await start({ firstRequestTimeoutMs: 200 });
+    await start({ requestHeadTimeoutMs: 200 });
     const { socket } = await tunnel();
     const inner = tlsConnect({ socket, servername: HOST, ca: pem('egress.crt') });
     inner.on('error', () => undefined);
@@ -670,7 +672,7 @@ describe('placeholder gateway', () => {
   });
 
   it('keeps a tunnel that carried a request past the first-request deadline', async () => {
-    const placeholder = await start({ firstRequestTimeoutMs: 200 });
+    const placeholder = await start({ requestHeadTimeoutMs: 200 });
     const { socket } = await tunnel();
     const inner = tlsConnect({ socket, servername: HOST, ca: pem('egress.crt') });
     let received = '';
@@ -689,6 +691,24 @@ describe('placeholder gateway', () => {
     inner.write(request);
     await answered(2);
     inner.destroy();
+  });
+
+  it('ends a tunnel whose next request head does not complete in time', async () => {
+    const placeholder = await start({ requestHeadTimeoutMs: 300, keepAliveTimeoutMs: 100 });
+    const { socket } = await tunnel();
+    const inner = tlsConnect({ socket, servername: HOST, ca: pem('egress.crt') });
+    inner.on('error', () => undefined);
+    let received = '';
+    inner.on('data', (chunk: Buffer) => (received += chunk.toString()));
+    await new Promise<void>((resolve) => inner.once('secureConnect', () => resolve()));
+    inner.write(`GET / HTTP/1.1\r\nHost: ${HOST}\r\nAuthorization: Bearer ${placeholder}\r\n\r\n`);
+    while (!received.includes('HTTP/1.1 200')) await new Promise((r) => setTimeout(r, 20));
+    // A head trickled a byte every 100 ms never completes; the deadline does not move.
+    const closed = new Promise<void>((resolve) => inner.once('close', () => resolve()));
+    const trickle = setInterval(() => inner.write('X'), 100);
+    inner.write('GET / HTTP/1.1\r\nX-Slow: ');
+    await closed;
+    clearInterval(trickle);
   });
 
   it('refuses a client without a certificate of the egress CA', async () => {

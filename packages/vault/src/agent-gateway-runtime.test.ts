@@ -1,6 +1,7 @@
 import { Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,7 @@ import {
   type AgentGatewayRuntime,
 } from './agent-gateway-runtime.js';
 import { AgentGatewaySpill } from './agent-gateway-spill.js';
+import { assertSecretSafeOperation, secretHttpSocketPath } from './secret-http-service.js';
 import type { ClaudeEgressMtlsGatewayOptions } from './claude-egress-mtls.js';
 import type { CodexEgressGatewayOptions } from './codex-egress-gateway.js';
 
@@ -28,6 +30,74 @@ afterEach(async () => {
 });
 
 describe('standalone agent gateway runtime', () => {
+  // The path a Server takes once it sends the CA: the gateway listens, the Safe socket
+  // offers placeholders, and both end with the section or the runtime.
+  it('starts the placeholder gateway with a usable CA and offers placeholders on the Safe socket', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
+    roots.push(root);
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'ec',
+        '-pkeyopt',
+        'ec_paramgen_curve:prime256v1',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=Egress CA',
+        '-addext',
+        'basicConstraints=critical,CA:TRUE',
+        '-addext',
+        'keyUsage=critical,keyCertSign',
+        '-keyout',
+        'ca.key',
+        '-out',
+        'ca.crt',
+      ],
+      { cwd: root, stdio: 'ignore' },
+    );
+    const ca = {
+      cert: await readFile(join(root, 'ca.crt'), 'utf8'),
+      key: await readFile(join(root, 'ca.key'), 'utf8'),
+    };
+    const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+    const startPlaceholderGateway = vi.fn(async () => gateway);
+    const runtime = await startAgentGatewayRuntime({
+      ...runtimeOptions(root, async () => ({
+        port: 9443,
+        close: vi.fn(async () => undefined),
+        reloadTls: vi.fn(),
+      })),
+      placeholderPort: 9445,
+      startPlaceholderGateway,
+    });
+    runtimes.push(runtime);
+    const configuration = {
+      revision: 'with-placeholder',
+      claude: {
+        tls: { ca: 'ca', cert: 'cert', key: 'key' },
+        peerBindings: [{ projectId: 'one', fingerprint256: '1'.repeat(64) }],
+        credential: { unsealKey: '6a'.repeat(32), accessToken: 'token' },
+      },
+    };
+    const safeSocket = secretHttpSocketPath(join(root, 'control.sock'));
+    await configureAgentGateway(join(root, 'control.sock'), {
+      ...configuration,
+      placeholder: { ca },
+    });
+    expect(runtime.status()).toMatchObject({ placeholderReady: true, placeholderPort: 9445 });
+    await expect(assertSecretSafeOperation(safeSocket, 'placeholder')).resolves.toBeUndefined();
+
+    await configureAgentGateway(join(root, 'control.sock'), configuration);
+    expect(gateway.close).toHaveBeenCalledOnce();
+    expect(runtime.status()).toMatchObject({ placeholderReady: false });
+    await expect(assertSecretSafeOperation(safeSocket, 'placeholder')).rejects.toThrow();
+  });
+
   // Model-account egress must keep working when the placeholder gateway cannot start,
   // and status must then not promise placeholders.
   it('configures model egress and reports no placeholders when the placeholder CA is unusable', async () => {
