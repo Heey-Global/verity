@@ -10,7 +10,7 @@ import {
 } from 'node:fs/promises';
 import { mkdtempSync } from 'node:fs';
 import { execFile } from 'node:child_process';
-import { tmpdir, userInfo } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { createHash } from 'node:crypto';
@@ -553,13 +553,14 @@ describe('verity-runner supervisor runtime', () => {
         { env: { ...process.env, HOME: home, VERITY_SCRIPT_SANDBOX_FORCE_MOUNT_NAMESPACE: '1' } },
       );
     const uid = String(process.getuid!());
-    // A caller the image does not name is called `dev`, the Sandbox's agent account.
-    let name = 'dev';
-    try {
-      name = userInfo().username;
-    } catch {
-      // No account entry for this uid on the test host.
-    }
+    // The helper reads /etc/passwd itself, not NSS, so the expectation does too.
+    // A caller the file does not name is called `dev`, the Sandbox's agent account.
+    const hostAccounts = await readFile('/etc/passwd', 'utf8').catch(() => '');
+    const name =
+      hostAccounts
+        .split('\n')
+        .map((line) => line.split(':'))
+        .find((fields) => fields.length === 7 && fields[2] === uid)?.[0] ?? 'dev';
     const { stdout } = await run(['/usr/bin/cat', '/etc/passwd', '/etc/group']);
     const lines = stdout.trim().split('\n');
     // Only root and the caller: the image's other accounts stay out of view.
