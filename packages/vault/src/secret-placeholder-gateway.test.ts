@@ -547,7 +547,18 @@ describe('placeholder gateway', () => {
       true,
     );
     expect((await tunnel()).status).toBe('HTTP/1.1 429 Too Many Requests');
+    // Closing tunnels hands their slots back, whichever way they end.
     for (const { socket } of opened) socket.destroy();
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const next = await tunnel();
+      if (next.status === 'HTTP/1.1 200 Connection Established') {
+        next.socket.destroy();
+        return;
+      }
+      next.socket.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error('slots were never released');
   });
 
   it('does not follow a redirect', async () => {
@@ -606,7 +617,7 @@ describe('placeholder gateway', () => {
     expect(seen).toBeUndefined();
   });
 
-  it('refuses a placeholder in the body and never completes the upstream request', async () => {
+  it('refuses a placeholder in the body before the upstream request completes', async () => {
     const placeholder = await start();
     const reply = await send({ body: JSON.stringify({ key: placeholder }) });
     expect(reply.status).toBe(403);

@@ -94,7 +94,13 @@ export function createPlaceholderGatewayController(options: {
     if (section.ca.cert !== caCert) {
       // A new CA invalidates every certificate issued so far (the issuer owns its cache);
       // the sandbox gets the new public CA with its next start.
-      issuer = createIssuer(section.ca);
+      try {
+        issuer = createIssuer(section.ca);
+      } catch (error) {
+        // Never keep signing with a CA the Server has replaced: stop instead.
+        await stop();
+        throw error;
+      }
       caCert = section.ca.cert;
     }
     if (gateway !== undefined) return;

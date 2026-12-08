@@ -71,7 +71,9 @@ describe('standalone agent gateway runtime', () => {
       key: await readFile(join(root, 'ca.key'), 'utf8'),
     };
     const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
-    const startPlaceholderGateway = vi.fn(async (_options: PlaceholderGatewayOptions) => gateway);
+    const startPlaceholderGateway = vi.fn<
+      (options: PlaceholderGatewayOptions) => Promise<typeof gateway>
+    >(async () => gateway);
     const runtime = await startAgentGatewayRuntime({
       ...runtimeOptions(root, async () => ({
         port: 9443,

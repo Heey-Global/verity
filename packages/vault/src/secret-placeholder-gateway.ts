@@ -179,8 +179,8 @@ export async function startPlaceholderGateway(
     const context = tunnels.get(tunnel);
     clearTimeout(headDeadline.get(tunnel));
     // Node clears the socket timeout when a request begins; a body trickled a byte at a
-    // time is bounded again here.
-    tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => tunnel.destroy());
+    // time is bounded again here. The callback was registered once, with the tunnel.
+    tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS);
     // The keep-alive window to begin the next request, then the time to complete its head.
     response.once('finish', () => armHeadDeadline(tunnel, keepAliveTimeoutMs + headTimeoutMs));
     if (context === undefined) {
@@ -213,11 +213,16 @@ export async function startPlaceholderGateway(
       const held = perPeer.get(peer) ?? 0;
       if (held >= MAX_TUNNELS_PER_PEER) return refuseTunnel(socket, '429 Too Many Requests');
       perPeer.set(peer, held + 1);
-      socket.once('close', () => {
+      // Released once, by whichever closes first: the raw socket or the TLS tunnel over it.
+      let released = false;
+      const release = (): void => {
+        if (released) return;
+        released = true;
         const left = (perPeer.get(peer) ?? 1) - 1;
         if (left <= 0) perPeer.delete(peer);
         else perPeer.set(peer, left);
-      });
+      };
+      socket.once('close', release);
       if (host === undefined || !registry.coversHost(peer, host)) {
         return refuseTunnel(socket, '403 Forbidden');
       }
@@ -251,8 +256,10 @@ export async function startPlaceholderGateway(
       tunnel.once('close', () => {
         clearTimeout(headDeadline.get(tunnel));
         open.delete(tunnel);
+        release();
       });
-      tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS, () => tunnel.destroy());
+      tunnel.setTimeout(TUNNEL_IDLE_TIMEOUT_MS);
+      tunnel.on('timeout', () => tunnel.destroy());
       tunnel.on('error', () => tunnel.destroy());
       socket.on('error', () => tunnel.destroy());
     })().catch(() => socket.destroy());

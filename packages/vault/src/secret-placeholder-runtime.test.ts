@@ -145,6 +145,9 @@ describe('placeholder gateway controller', () => {
       controller.configure({ ca: { cert: 'bad', key: 'k' } }, { ...TLS, cert: 'rotated' }),
     ).rejects.toThrow('unusable CA');
     expect(gateway.reloadTls).toHaveBeenCalledWith({ ...TLS, cert: 'rotated' });
+    // The replaced CA signs nothing more: the gateway stops and reports so.
+    expect(gateway.close).toHaveBeenCalledOnce();
+    expect(controller.status()).toEqual({ placeholderReady: false });
     await controller.close();
   });
 });
