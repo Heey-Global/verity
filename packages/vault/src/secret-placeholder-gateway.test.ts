@@ -444,6 +444,57 @@ describe('placeholder leaf issuer', () => {
     expect(text).toMatch(new RegExp(`Authority Key Identifier: *\\n *(?:keyid:)?${expected}`, 'u'));
   });
 
+  // A CA minted before identifiers moved to SHA-256 keeps its SHA-1 SKI. Recomputing
+  // the AKI instead of copying it would break every chain under such a CA after an
+  // upgrade (OpenSSL rejects an AKI that does not match the issuer's SKI).
+  it("copies a CA's own key identifier into the leaf's AKI", async () => {
+    const legacy = '0123456789abcdef0123456789abcdef01234567';
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        ...['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
+        '-days',
+        '1',
+        '-subj',
+        '/CN=Legacy SKI CA',
+        ...CA_EXTENSIONS,
+        '-addext',
+        `subjectKeyIdentifier=${legacy}`,
+        '-addext',
+        'authorityKeyIdentifier=none',
+        '-keyout',
+        'legacy.key',
+        '-out',
+        'legacy.crt',
+      ],
+      { cwd: dir, stdio: 'ignore' },
+    );
+    const issue = createPlaceholderLeafIssuer({ cert: pem('legacy.crt'), key: pem('legacy.key') });
+    writeFileSync(join(dir, 'legacy-leaf.crt'), (await issue(HOST)).cert);
+    const text = execFileSync('openssl', ['x509', '-noout', '-text', '-in', 'legacy-leaf.crt'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    const expected = legacy.toUpperCase().match(/../gu)!.join(':');
+    expect(text).toMatch(new RegExp(`Authority Key Identifier: *\\n *(?:keyid:)?${expected}`, 'u'));
+    const out = execFileSync(
+      'openssl',
+      [
+        'verify',
+        '-x509_strict',
+        '-purpose',
+        'sslserver',
+        '-CAfile',
+        'legacy.crt',
+        'legacy-leaf.crt',
+      ],
+      { cwd: dir, encoding: 'utf8' },
+    );
+    expect(out.trim()).toBe('legacy-leaf.crt: OK');
+  });
+
   it('refuses to issue under a CA that expires within the hour', () => {
     const ca = new X509Certificate(pem('egress.crt'));
     const late = new Date(Date.parse(ca.validTo) - 30 * 60 * 1000);
