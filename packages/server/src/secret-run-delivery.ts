@@ -28,10 +28,11 @@ export async function secretDelivery(
   const unique = [...new Set(references)];
   const destinations = await policy.destinationsOf(sources, unique);
   return unique.map((reference): SecretDeliveryEntry => {
-    if (requested.has(reference)) return { reference, delivery: 'plaintext', reason: 'requested' };
     const list = destinations.get(reference) ?? [];
-    return list.length === 0
-      ? { reference, delivery: 'plaintext', reason: 'no_destinations' }
+    // A request for plaintext changes nothing for a secret that has no destinations.
+    if (list.length === 0) return { reference, delivery: 'plaintext', reason: 'no_destinations' };
+    return requested.has(reference)
+      ? { reference, delivery: 'plaintext', reason: 'requested' }
       : { reference, delivery: 'placeholder', destinations: list };
   });
 }
