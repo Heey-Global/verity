@@ -1,5 +1,6 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
+import { createServer as createSocketServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -267,6 +268,39 @@ describe('trusted CLI placeholder runs', () => {
       expect(spawned).not.toHaveBeenCalled();
     } finally {
       await close();
+    }
+  });
+
+  it.each([
+    ['predates them', { ok: true, protocolVersion: 1 }, false],
+    ['runs them', { ok: true, protocolVersion: 1, egressProxyVersion: 1 }, true],
+  ])('reach a broker only when it %s', async (_label, status, forwarded) => {
+    // An older broker would drop the flag and start the command without its proxy.
+    const socketPath = join(runtimeDir, 'broker.sock');
+    const broker = createSocketServer((socket) =>
+      socket.once('data', () => socket.end(`${JSON.stringify(status)}\n`)),
+    );
+    await new Promise<void>((resolve) => broker.listen(socketPath, resolve));
+    const previous = process.env.VERITY_AGENT_SPAWN_BROKER_SOCKET;
+    process.env.VERITY_AGENT_SPAWN_BROKER_SOCKET = socketPath;
+    const runTrustedCli = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+    try {
+      const outcome = handleSupervisorRequest(
+        runtimeDir,
+        'runner-1',
+        { protocolVersion: 1, kind: 'run-trusted-cli', turnId: TURN, egressProxy: true },
+        { runTrustedCli },
+      );
+      if (forwarded) await expect(outcome).resolves.toMatchObject({ ok: true });
+      else
+        await expect(outcome).rejects.toMatchObject({
+          trustedCliFailure: { phase: 'validation', code: 'validation_egress_proxy_unavailable' },
+        });
+      expect(runTrustedCli).toHaveBeenCalledTimes(forwarded ? 1 : 0);
+    } finally {
+      if (previous === undefined) delete process.env.VERITY_AGENT_SPAWN_BROKER_SOCKET;
+      else process.env.VERITY_AGENT_SPAWN_BROKER_SOCKET = previous;
+      await new Promise((resolve) => broker.close(resolve));
     }
   });
 

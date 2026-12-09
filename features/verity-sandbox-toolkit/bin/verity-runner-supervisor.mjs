@@ -1449,6 +1449,14 @@ async function reclaimPackageCachesPage(runtimeDir, request) {
     throw error;
   }
 }
+async function brokerRunsEgressProxy() {
+  try {
+    const status = await brokerStorageRequest({ protocolVersion: 1, kind: "status" });
+    return status.egressProxyVersion === 1;
+  } catch {
+    return false;
+  }
+}
 async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, turnStarter, onTrustedCliStarted, onStartAccepted, capabilities = { scriptIsolation: true }, outputOptions = {}) {
   if (!isObject(request) || !supportedRequestVersion(request.protocolVersion)) {
     throw new Error("unsupported supervisor protocol");
@@ -1585,6 +1593,15 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
       }
       if (request.entryScript !== void 0 && !capabilities.scriptIsolation) {
         throw new Error(SCRIPT_ISOLATION_UNAVAILABLE_ERROR);
+      }
+      if (request?.egressProxy === true && !await brokerRunsEgressProxy()) {
+        throw Object.assign(new Error("trusted CLI broker rejected execution"), {
+          trustedCliFailure: {
+            phase: "validation",
+            cause: "validation failed",
+            code: "validation_egress_proxy_unavailable"
+          }
+        });
       }
       return {
         ok: true,

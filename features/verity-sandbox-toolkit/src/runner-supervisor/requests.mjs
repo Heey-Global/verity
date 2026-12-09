@@ -199,6 +199,15 @@ export async function reclaimPackageCachesPage(runtimeDir, request) {
   }
 }
 
+async function brokerRunsEgressProxy() {
+  try {
+    const status = await brokerStorageRequest({ protocolVersion: 1, kind: 'status' });
+    return status.egressProxyVersion === 1;
+  } catch {
+    return false;
+  }
+}
+
 export async function handleSupervisorRequest(
   runtimeDir,
   runnerInstanceId,
@@ -388,6 +397,17 @@ export async function handleSupervisorRequest(
       // Refused before the request, and the secrets it carries, reach the broker.
       if (request.entryScript !== undefined && !capabilities.scriptIsolation) {
         throw new Error(SCRIPT_ISOLATION_UNAVAILABLE_ERROR);
+      }
+      // The broker is a separate process: one that predates placeholder runs would
+      // drop the flag and start the command without its proxy. Ask it first.
+      if (request?.egressProxy === true && !(await brokerRunsEgressProxy())) {
+        throw Object.assign(new Error('trusted CLI broker rejected execution'), {
+          trustedCliFailure: {
+            phase: 'validation',
+            cause: 'validation failed',
+            code: 'validation_egress_proxy_unavailable',
+          },
+        });
       }
       return {
         ok: true,

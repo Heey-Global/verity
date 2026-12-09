@@ -244,7 +244,7 @@ var SYSTEM_CA_BUNDLES = [
   "/etc/pki/tls/certs/ca-bundle.crt",
   "/etc/ssl/cert.pem"
 ];
-var PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/u;
+var PEM_CERTIFICATE = /-----BEGIN (TRUSTED )?CERTIFICATE-----[\s\S]+?-----END \1CERTIFICATE-----/u;
 var PEM_CERTIFICATES = new RegExp(PEM_CERTIFICATE.source, "gu");
 function certificates(pem) {
   return (pem.match(PEM_CERTIFICATES) ?? []).join("\n");
@@ -693,6 +693,8 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             cacheMaintenanceVersion: 2,
             runtimeAdmissionFenceVersion: 1,
             capacityLeaseVersion: 1,
+            // Starts `egressProxy` trusted CLI runs behind the connector, or refuses them.
+            egressProxyVersion: 1,
             planningIsolation: scriptIsolation.available,
             knowledgeIsolation: scriptIsolation.available,
             scriptIsolation: scriptIsolation.available

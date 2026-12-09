@@ -20,9 +20,11 @@ export const EGRESS_PROXY_UNAVAILABLE_ERROR =
   'trusted CLI egress proxy is unavailable in this Sandbox';
 
 /**
- * Variables the proxy sets. A placeholder run refuses a secret aimed at one of them:
- * a secret named `HTTPS_PROXY` would otherwise decide where the placeholders go.
- * Runs without placeholders keep accepting them, as they always have.
+ * The generic proxy and trust variables. A placeholder run refuses a secret aimed at
+ * one of them, so a secret named `HTTPS_PROXY` cannot replace the connector. Tool
+ * specific settings such as `npm_config_https_proxy` are not covered; a placeholder
+ * they send elsewhere is still useless outside the project's egress channel. Runs
+ * without placeholders keep accepting these names, as they always have.
  */
 export const EGRESS_PROXY_ENV_NAMES = new Set([
   'HTTPS_PROXY',
@@ -49,7 +51,9 @@ const SYSTEM_CA_BUNDLES = [
   '/etc/ssl/cert.pem',
 ];
 
-const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/u;
+// OpenSSL's TRUSTED form appears in some distributions' system bundles.
+const PEM_CERTIFICATE =
+  /-----BEGIN (TRUSTED )?CERTIFICATE-----[\s\S]+?-----END \1CERTIFICATE-----/u;
 const PEM_CERTIFICATES = new RegExp(PEM_CERTIFICATE.source, 'gu');
 
 /** Only the certificate blocks of `pem`: the bundle is world-readable, and a file that
