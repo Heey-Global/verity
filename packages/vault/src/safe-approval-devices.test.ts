@@ -214,6 +214,13 @@ describe('approval device registry (ADR 0038)', () => {
       });
     await refused(enrollAs(own, additionOf(first, meant)), 'malformed');
     await refused(enrollAs(own, removalOf(first, first)), 'malformed');
+    // The person and label the approving device signed for are what the registry keeps.
+    const relabelled = signed(first, {
+      ...common(first),
+      kind: 'device-add',
+      device: { ...deviceFields(own), personId: 'mallory' },
+    });
+    await refused(enrollAs(own, relabelled), 'malformed');
     expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
   });
 

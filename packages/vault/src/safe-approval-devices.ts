@@ -3,6 +3,7 @@ import { open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
+  canonicalJson,
   SAFE_APPROVAL_DEVICES_MAX,
   approvalDeviceEnrollmentSchema,
   deviceApprovalIdSchema,
@@ -294,10 +295,9 @@ export async function enrollApprovalDevice(options: {
       // this binding is what keeps a relayed statement from admitting the Server's key.
       const add = enrollment.approval.statement;
       if (add.kind !== 'device-add') throw new SafeApprovalRefusedError('wrong-kind');
-      if (
-        add.device.keyId !== statement.device.keyId ||
-        add.device.publicKey !== statement.device.publicKey
-      ) {
+      // Every field: the label and person the approving device signed for are the ones
+      // the registry records, not ones the new device chose for itself.
+      if (canonicalJson(add.device) !== canonicalJson(statement.device)) {
         throw new SafeApprovalRefusedError('malformed');
       }
       const approver = verifyRegisteredApproval(state, enrollment.approval, {
@@ -408,7 +408,7 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
     if (!(error instanceof SafeApprovalStateDamagedError)) throw error;
     // The reset is the host's deliberate start-over, also for a damaged file: keep that
     // file for inspection and begin a new log, which records the reset first.
-    await rename(path, `${path}.damaged-${now.getTime()}`);
+    await rename(path, `${path}.damaged-${now.getTime()}-${randomBytes(4).toString('hex')}`);
     state = {
       format: 1,
       devices: [],
@@ -500,11 +500,12 @@ async function writeState(path: string, state: SafeApprovalState): Promise<void>
     await unlink(temporary).catch(() => undefined);
     throw error;
   }
-  const directory = await open(dirname(path), 'r');
+  // The change is on disk once renamed; failing here would report it as not made.
+  const directory = await open(dirname(path), 'r').catch(() => undefined);
   try {
-    await directory.sync().catch(() => undefined);
+    await directory?.sync().catch(() => undefined);
   } finally {
-    await directory.close();
+    await directory?.close();
   }
 }
 
