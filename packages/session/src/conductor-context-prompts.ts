@@ -51,6 +51,7 @@ export async function projectKnowledgePrompt(
   session: SessionRecord,
   deps: Pick<ConductorDeps, 'store' | 'projectDecisionDirectory'>,
   isCompact: () => boolean,
+  openCode = false,
 ): Promise<string> {
   if (session.projectId === null) return '';
   // Keep the mount instructions present on resumed turns without re-injecting
@@ -89,7 +90,11 @@ export async function projectKnowledgePrompt(
   const workingCopy = compact
     ? documents.replaceAll('Documents', 'Wiki').replaceAll('Sources', 'Raw Sources')
     : documents;
-  return `\n\n## Project knowledge\n${instructions}${workingCopy}${codeGuidance}${decisions}`;
+  const readGuidance =
+    openCode && documentPath !== undefined && session.planning !== 'active'
+      ? `\n\nUse ${compact ? 'verity_wiki_read_working_copy' : 'verity_knowledge with operation read_wiki_working_copy'} to read or list this working copy. Pass paths relative to its root. To list the root, pass path "." and list: true.`
+      : '';
+  return `\n\n## Project knowledge\n${instructions}${workingCopy}${readGuidance}${codeGuidance}${decisions}`;
 }
 
 /** Whether this session's project was created without a GitHub repository, so

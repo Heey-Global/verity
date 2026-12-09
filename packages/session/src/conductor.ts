@@ -1214,10 +1214,7 @@ export class Conductor {
       },
       signal: handle.controller.signal,
     };
-    // Per-project agent memory (ADR 0008) rides the runtime system prompt, so it is
-    // injected only when initializing a backend context. Resume turns still receive
-    // the compact terminology prompt, but keep memory from their existing context
-    // and must not have it re-injected.
+    // Resumed turns keep the memory from their existing backend context.
     if (resumeSessionId === undefined) {
       const sessionSystemPrompt = (await this.deps.sessionSystemPrompt?.(session))?.trim();
       if (sessionSystemPrompt) runOpts.appendSystemPrompt += `\n\n${sessionSystemPrompt}`;
@@ -1231,6 +1228,7 @@ export class Conductor {
       session,
       this.deps,
       () => this.agentContexts.get(session.sessionId)?.compact === true,
+      backendKind === 'opencode' && !runOpts.planning && !runOpts.gatewayToolsOnly,
     );
     runOpts.appendSystemPrompt += await assignedTasksPrompt(session, this.deps);
     runOpts.appendSystemPrompt += mockupReviewSection(session);
@@ -4334,6 +4332,7 @@ export class Conductor {
               session,
               this.deps,
               () => this.agentContexts.get(session.sessionId)?.compact === true,
+              backend.runnerSupervisorBackend === 'opencode-acp',
             );
             runOpts.appendSystemPrompt += await assignedTasksPrompt(session, this.deps);
             runOpts.appendSystemPrompt += mockupReviewSection(session);

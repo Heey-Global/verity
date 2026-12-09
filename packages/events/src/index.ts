@@ -201,6 +201,7 @@ export {
   knowledgeToolRequestSchema,
   KNOWLEDGE_TOOL_DESCRIPTION,
   KNOWLEDGE_CONTEXT_INSTRUCTIONS,
+  WIKI_WORKING_COPY_PATH_LIMIT,
 } from './knowledge-tool.js';
 
 export { selectedOpenCodeModels } from './opencode-model-selection.js';
