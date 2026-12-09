@@ -13,7 +13,7 @@ import { isAbsolute, join } from 'node:path';
  */
 
 /** The connector release that tunnels CONNECT to the Safe (protocol version 2). */
-export const EGRESS_PROXY_CONNECTOR_PROTOCOL_VERSION = 2;
+const EGRESS_PROXY_CONNECTOR_PROTOCOL_VERSION = 2;
 
 /** Refused with its own failure code, so the Server can say why without a value. */
 export const EGRESS_PROXY_UNAVAILABLE_ERROR =

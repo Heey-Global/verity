@@ -102,7 +102,7 @@ async function startBroker(options: { connectorFile?: boolean } = {}) {
             kind: 'run-trusted-cli',
             turnId: TURN,
             ...request,
-          } as Parameters<typeof runTrustedCliViaBroker>[0],
+          } as unknown as Parameters<typeof runTrustedCliViaBroker>[0],
           { runtimeDir },
         )),
       };
@@ -289,7 +289,12 @@ describe('trusted CLI placeholder runs', () => {
         runtimeDir,
         'runner-1',
         { protocolVersion: 1, kind: 'run-trusted-cli', turnId: TURN, egressProxy: true },
-        { runTrustedCli },
+        {
+          start: () => {
+            throw new Error('no turn starts here');
+          },
+          runTrustedCli,
+        },
       );
       if (forwarded) await expect(outcome).resolves.toMatchObject({ ok: true });
       else
