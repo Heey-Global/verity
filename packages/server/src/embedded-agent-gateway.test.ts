@@ -68,6 +68,22 @@ describe('embedded Agent Gateway foundation', () => {
     expect(new Set([pending.revision, revoked.revision, fresh.revision]).size).toBe(3);
   });
 
+  // The placeholder gateway signs host certificates sandboxes must accept; a CA other
+  // than the one the gateway's own leaf chains to is one no sandbox trusts, and its
+  // key must not reach the gateway at all.
+  it('sends the placeholder CA only for the CA the gateway leaf chains to', () => {
+    const instance = gateway();
+    instance.state.tls = { ca: 'ca', cert: 'cert', key: 'key' };
+    const without = instance.agentGatewayConfiguration()!;
+    expect(without.placeholder).toBeUndefined();
+    instance.state.placeholderCa = { cert: 'ca', key: 'ca-key' };
+    const withCa = instance.agentGatewayConfiguration()!;
+    expect(withCa.placeholder).toEqual({ ca: { cert: 'ca', key: 'ca-key' } });
+    expect(withCa.revision).not.toBe(without.revision);
+    instance.state.placeholderCa = { cert: 'other-ca', key: 'other-key' };
+    expect(instance.agentGatewayConfiguration()!.placeholder).toBeUndefined();
+  });
+
   it('normalizes binding order in revisions while retaining changes to personal logins', () => {
     const instance = gateway();
     instance.state.tls = { ca: 'ca', cert: 'cert', key: 'key' };

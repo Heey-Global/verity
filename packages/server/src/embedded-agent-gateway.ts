@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { EmbeddedServerConfig } from './embedded-types.js';
+import type { PlaceholderCaMaterial } from './claude-egress-ca.js';
 import type { ClaudeEgressMtlsMaterial, ClaudeEgressPeerBinding } from '@verity/vault';
 import {
   readCodexAccessToken,
@@ -18,6 +19,8 @@ import { legacyAdministratorId } from './view-state-routes.js';
 
 interface AgentGatewayState {
   tls: ClaudeEgressMtlsMaterial | undefined;
+  /** The egress CA with its key, for the placeholder gateway (ADR 0036). */
+  placeholderCa: PlaceholderCaMaterial | undefined;
   bindings: readonly ClaudeEgressPeerBinding[];
   bindingGeneration: number;
   routingGeneration: number;
@@ -59,6 +62,7 @@ export function createEmbeddedAgentGateway({
 }) {
   const state: AgentGatewayState = {
     tls: undefined,
+    placeholderCa: undefined,
     bindings: [],
     bindingGeneration: 0,
     routingGeneration: 0,
@@ -113,6 +117,8 @@ export function createEmbeddedAgentGateway({
     if (typeof ca !== 'string' || typeof cert !== 'string' || typeof key !== 'string') {
       throw new Error('Agent gateway requires PEM-string TLS material');
     }
+    // Only the CA the gateway's own leaf chains to: sandboxes trust exactly that one.
+    const placeholderCa = state.placeholderCa?.cert === ca ? state.placeholderCa : undefined;
     // Every project is routed, so every binding belongs on the gateway.
     const routedBindings = state.bindings;
     const revision = createHash('sha256')
@@ -145,6 +151,7 @@ export function createEmbeddedAgentGateway({
           .join('\n'),
       )
       .update(`\0personal:${JSON.stringify(state.people)}`)
+      .update(`\0placeholder:${placeholderCa?.cert ?? ''}`)
       .digest('hex');
     return {
       revision,
@@ -176,6 +183,9 @@ export function createEmbeddedAgentGateway({
             },
           }),
       ...(state.openCode === undefined ? {} : { opencode: state.openCode }),
+      ...(placeholderCa === undefined
+        ? {}
+        : { placeholder: { ca: { cert: placeholderCa.cert, key: placeholderCa.key } } }),
       ...(config.agentGatewayUnsealKey === undefined
         ? {}
         : {
