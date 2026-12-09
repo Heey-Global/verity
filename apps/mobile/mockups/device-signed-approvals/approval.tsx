@@ -21,8 +21,8 @@ export default function ApprovalMockup() {
         }}
         pendingDetails={
           <HintBox
-            title="Verified by the Safe"
-            message="Face ID signs this one request to list attendees (GET /v1/attendees)."
+            title="Signed on this device"
+            message="Face ID signs exactly this request. The Safe runs nothing else with this secret."
           />
         }
         actions={{

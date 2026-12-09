@@ -150,6 +150,7 @@ describe('device approval statements (ADR 0038)', () => {
               issuedAt: iso(at(0)),
               kind,
               projectId: 'shop',
+              stoppedSince: iso(at(-60)),
               expiresAt: iso(at(seconds)),
             }
           : { ...base, ...extra, kind, expiresAt: iso(at(seconds)) };
@@ -171,7 +172,7 @@ describe('device approval statements (ADR 0038)', () => {
         bindingSha256: 'c'.repeat(64),
       },
       { ...base, kind: 'protection', projectId: 'shop', secretId: 'sec_1', protection: 'canary' },
-      { ...base, kind: 'resume', projectId: 'shop' },
+      { ...base, kind: 'resume', projectId: 'shop', stoppedSince: '2026-12-09T14:00:00Z' },
       { ...base, kind: 'device-remove', removedKeyId: 'f'.repeat(64) },
     ]) {
       expect(deviceApprovalStatementSchema.safeParse(statement).success, statement.kind).toBe(true);
@@ -182,6 +183,18 @@ describe('device approval statements (ADR 0038)', () => {
         statement.kind,
       ).toBe(false);
     }
+  });
+
+  it('binds a resume to the stop the person saw', () => {
+    // Without it, a resume signed for a manual stop could end a canary stop that began
+    // while the statement was still valid.
+    expect(
+      deviceApprovalStatementSchema.safeParse({
+        ...commonFields(),
+        kind: 'resume',
+        projectId: 'shop',
+      }).success,
+    ).toBe(false);
   });
 
   it('refuses statements that would widen what a signature covers', () => {
@@ -293,6 +306,16 @@ describe('device enrollment (ADR 0038)', () => {
         JSON.stringify(change),
       ).toBe(false);
     }
+    // A device-add reusing the enrollment's approval ID would leave one ID for two uses.
+    expect(
+      approvalDeviceEnrollmentSchema.safeParse({
+        enrollment,
+        approval: {
+          ...addition,
+          statement: { ...addition.statement, approvalId: enrollment.statement.approvalId },
+        },
+      }).success,
+    ).toBe(false);
     // A device-add in place of the enrollment: no proof that the new key exists.
     expect(approvalDeviceEnrollmentSchema.safeParse({ enrollment: addition }).success).toBe(false);
     // Any other statement in place of the device-add.

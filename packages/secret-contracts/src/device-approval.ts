@@ -193,7 +193,16 @@ const statementVariants = [
       protection: secretProtectionSchema,
     })
     .strict(),
-  z.object({ ...common, kind: z.literal('resume'), projectId: secretContractIdSchema }).strict(),
+  z
+    .object({
+      ...common,
+      kind: z.literal('resume'),
+      projectId: secretContractIdSchema,
+      /** The `since` of the stop the person saw. A later stop, such as one a canary
+       *  starts while this statement is still valid, is not ended by it. */
+      stoppedSince: isoUtcTimestampSchema,
+    })
+    .strict(),
   z
     .object({ ...common, kind: z.literal('device-enroll'), device: approvalDeviceSchema })
     .strict()
@@ -236,6 +245,7 @@ export const approvalDeviceEnrollmentSchema = z
     if (approval === undefined) return true;
     return (
       approval.statement.kind === 'device-add' &&
+      approval.statement.approvalId !== enrollment.statement.approvalId &&
       approval.statement.safe === enrollment.statement.safe &&
       canonicalJson(approval.statement.device) === canonicalJson(enrollment.statement.device)
     );

@@ -22,7 +22,7 @@ export default function DevicesMockup() {
       </SettingsGroup>
       <SettingsGroup
         title="Approval devices"
-        description="These devices can approve protected secrets for this project."
+        description="These devices can approve protected secrets in every project on this server."
       >
         <SettingsListPanel>
           <Row

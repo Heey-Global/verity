@@ -75,7 +75,7 @@ and by whom it was added. The Safe accepts at most 32 devices.
   volume, and the Server notifies every device of the instance.
 - **Further devices:** the new device signs its own enrollment, which proves it
   holds the key, and a registered device signs a `device-add` statement for the
-  same key. The Safe accepts only both together.
+  same key, with its own approval ID. The Safe accepts only both together.
 - **Removal:** a registered device signs `device-remove`, also for itself. The
   Safe refuses to remove the last device, so a signed removal never reopens
   trust on first use; only the host command below empties the registry.
@@ -102,13 +102,15 @@ The kinds and their own fields:
 | `dev-server`    | secrets with delivery, request digest      | 12 hours         |
 | `value`         | secret, new version, import binding digest | 5 minutes        |
 | `protection`    | secret, new protection state               | 5 minutes        |
-| `resume`        | project whose emergency stop ends          | 5 minutes        |
+| `resume`        | project and start of the stop it ends      | 5 minutes        |
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |
 | `device-add`    | the new device's key, label and person     | 5 minutes        |
 | `device-remove` | the removed key ID                         | 5 minutes        |
 
 Secrets are named by secret ID and version, never by name alone, so a renamed
-or replaced secret is not covered. The request digest is the SHA-256 of a
+or replaced secret is not covered. The Server resolves the names in a request
+to secret IDs, and the card shows them. The Safe uses exactly the signed
+secrets and refuses a request that needs another one. The request digest is the SHA-256 of a
 canonical encoding of the request the card shows, as its tool schema parses
 it, with defaults such as the HTTP method filled in. The app computes it from
 that request, and the Safe from the request it executes. Both run the same
@@ -157,7 +159,10 @@ Doppler values are refused only on the Safe's paths. A compromised Server
 still holds the Doppler token.
 
 Only a signed `resume` statement ends the stop. The app shows the cause, for
-example a triggered canary, before the person resumes.
+example a triggered canary, before the person resumes. The statement names
+the start time of the stop the person saw, and the Safe refuses it for any
+other stop. A resume signed for a manual stop therefore cannot end a canary
+stop that begins while the statement is still valid.
 
 ### Capability
 
