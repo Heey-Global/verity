@@ -35,7 +35,7 @@ import { z } from 'zod';
 export const SAFE_APPROVAL_LOG_LIMIT = 256;
 /** Unexpired approval IDs the Safe remembers at once. A full record refuses new approvals
  *  rather than forget one that could still be replayed. */
-export const SAFE_CONSUMED_APPROVALS_MAX = 4096;
+const SAFE_CONSUMED_APPROVALS_MAX = 4096;
 const STATE_MAX_BYTES = 2 * 1024 * 1024;
 
 const logEntrySchema = z
@@ -147,7 +147,7 @@ function devicePublicKey(publicKey: string): KeyObject {
 }
 
 /** The key ID of a public key: SHA-256 of the raw point. */
-export function deviceKeyId(publicKey: string): string {
+function deviceKeyId(publicKey: string): string {
   return createHash('sha256').update(Buffer.from(publicKey, 'base64url')).digest('hex');
 }
 
@@ -185,7 +185,7 @@ function checkStatement(
  * Returns the signing device. The caller consumes the approval ID in the same write as
  * the change it authorizes.
  */
-export function verifyRegisteredApproval(
+function verifyRegisteredApproval(
   state: SafeApprovalState,
   signed: DeviceSignedApproval,
   options: { safe: string; now: Date },

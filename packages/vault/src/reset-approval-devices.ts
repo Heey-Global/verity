@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { requestApprovalDeviceReset, safeApprovalStatePath } from './safe-approval-devices.js';
-import { configuredSafeMasterKeyPath } from './safe-state-mount.js';
+import { configuredSafeMasterKeyPath } from './safe-master-key-path.js';
 
 /**
  * Host command for a lost last approval device (ADR 0038): asks the Safe to clear its

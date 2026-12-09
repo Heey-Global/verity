@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { configuredSafeMasterKeyPath, isMountPoint } from './safe-state-mount.js';
+import { configuredSafeMasterKeyPath } from './safe-master-key-path.js';
+import { isMountPoint } from './safe-state-mount.js';
 
 describe('Safe state mount detection', () => {
   let dir: string;

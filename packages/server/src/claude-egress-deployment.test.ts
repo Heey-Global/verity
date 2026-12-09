@@ -102,7 +102,15 @@ describe('Claude egress reference deployment', () => {
       .filter((parts) => parts[2] !== 'ro')
       .map((parts) => parts[1]!);
     const environment = gateway.environment as Record<string, string>;
-    const main = await readFile('packages/vault/src/main.ts', 'utf8');
+    // The entry point and the module it takes the Safe key path from: a path written in
+    // either must lie on a mounted volume.
+    const main = (
+      await Promise.all(
+        ['packages/vault/src/main.ts', 'packages/vault/src/safe-master-key-path.ts'].map((file) =>
+          readFile(file, 'utf8'),
+        ),
+      )
+    ).join('\n');
     const written = [
       ...Object.values(environment)
         .map(String)
