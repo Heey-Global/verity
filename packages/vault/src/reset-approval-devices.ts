@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { requestApprovalDeviceReset, safeApprovalStatePath } from './safe-approval-devices.js';
+import { configuredSafeMasterKeyPath } from './safe-state-mount.js';
 
 /**
  * Host command for a lost last approval device (ADR 0038): asks the Safe to clear its
@@ -11,8 +12,7 @@ import { requestApprovalDeviceReset, safeApprovalStatePath } from './safe-approv
  * It leaves a marker beside the registry, which the gateway applies and logs before its
  * next registry operation; the gateway remains the only writer of the registry itself.
  */
-const masterKeyPath =
-  process.env.VERITY_SAFE_MASTER_KEY_PATH ?? '/var/lib/verity-agent-gateway/safe-master.key';
+const masterKeyPath = configuredSafeMasterKeyPath();
 try {
   await stat(masterKeyPath);
 } catch {

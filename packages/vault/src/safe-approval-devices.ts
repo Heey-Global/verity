@@ -294,6 +294,7 @@ export async function enrollApprovalDevice(options: {
       // The contract already binds the add to this device; the Safe checks it again, as
       // this binding is what keeps a relayed statement from admitting the Server's key.
       const add = enrollment.approval.statement;
+      // Defense in depth: the contract refuses another kind first, as `malformed`.
       if (add.kind !== 'device-add') throw new SafeApprovalRefusedError('wrong-kind');
       // Every field: the label and person the approving device signed for are the ones
       // the registry records, not ones the new device chose for itself.
