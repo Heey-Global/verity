@@ -25026,6 +25026,7 @@ var FIVE_HOUR_WINDOW_MINUTES = 5 * 60;
 var import_zod7 = __toESM(require_zod(), 1);
 var sourcePath = import_zod7.z.string().trim().min(1).max(512).refine((path) => path.split("/").every((part) => part !== "" && part !== "." && part !== ".." && !part.startsWith(".") && !part.includes("\\") && !part.includes("\0")));
 var singleLine = import_zod7.z.string().trim().min(1).regex(/^[^\p{Cc}]*$/u, "must be a single line without control characters");
+var WIKI_WORKING_COPY_PATH_LIMIT = 512;
 var knowledgeToolRequestSchema = import_zod7.z.discriminatedUnion("operation", [
   import_zod7.z.object({
     operation: import_zod7.z.literal("record_decision"),
@@ -25084,7 +25085,7 @@ var knowledgeToolRequestSchema = import_zod7.z.discriminatedUnion("operation", [
   }).strict(),
   import_zod7.z.object({
     operation: import_zod7.z.literal("read_wiki_working_copy"),
-    path: import_zod7.z.string().min(1).max(512),
+    path: import_zod7.z.string().min(1).max(WIKI_WORKING_COPY_PATH_LIMIT),
     list: import_zod7.z.boolean().optional(),
     offset: import_zod7.z.number().int().min(0).max(4e6).optional()
   }).strict(),
