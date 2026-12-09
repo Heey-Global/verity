@@ -368,8 +368,9 @@ export async function runEgressConnector(options) {
       ? { ...options, localAuthority: `${CONNECTOR_HOST}:${boundPort}` }
       : options;
   server.on('request', createEgressConnectorHandler(effectiveOptions));
-  // The HTTP server lets go of a socket once it becomes a tunnel, so shutdown ends
-  // tunnels itself, after the same grace an ordinary request gets.
+  // The HTTP server lets go of a socket once it becomes a tunnel. Its listener still
+  // counts it, so closing waits the same grace an ordinary request gets; whatever
+  // tunnel is still open then is ended here, as no one else would end it.
   const tunnels = new Set();
   const acceptTunnel = createEgressConnectorTunnelHandler(effectiveOptions);
   server.on('connect', (request, client, head) => {
@@ -380,16 +381,9 @@ export async function runEgressConnector(options) {
   return {
     host: CONNECTOR_HOST,
     port: boundPort,
-    close: () => {
-      const graceMs = options.shutdownGraceMs ?? 5_000;
-      const ending = setTimeout(() => {
-        for (const client of tunnels) client.destroy();
-      }, graceMs);
-      ending.unref();
-      return closeServerBounded(server, graceMs).finally(() => {
-        clearTimeout(ending);
-        for (const client of tunnels) client.destroy();
-      });
+    close: async () => {
+      await closeServerBounded(server, options.shutdownGraceMs ?? 5_000);
+      for (const client of tunnels) client.destroy();
     },
   };
 }

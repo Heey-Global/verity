@@ -225,7 +225,8 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
   });
 
   // Node's HTTP server no longer tracks a socket that became a tunnel; without the
-  // connector ending them, one open tunnel would keep a stopping connector alive.
+  // connector ending them, one open tunnel would keep a stopping connector alive, and
+  // ending them at once would cut a download that the grace exists for.
   it('ends open tunnels when it stops', async () => {
     vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     const directPort = await fakeDirect();
@@ -237,14 +238,17 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
       ca: 'ca',
       cert: 'cert',
       key: 'key',
-      shutdownGraceMs: 50,
+      shutdownGraceMs: 400,
       connectDirect: () => createConnection({ host: '127.0.0.1', port: directPort }),
     });
     const { status, socket } = await tunnel(started.port, 'git.example.com:8443');
     expect(status).toBe('HTTP/1.1 200 Connection Established');
-    const ended = once(socket, 'close');
+    const ended = once(socket, 'close').then(() => Date.now());
+    const stoppedAt = Date.now();
     await started.close();
-    await ended;
+    const endedAt = await ended;
+    // A tunnel still at work keeps its grace, as an ordinary request does.
+    expect(endedAt - stoppedAt).toBeGreaterThanOrEqual(300);
   });
 
   it('refuses a malformed tunnel target', async () => {
