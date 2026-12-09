@@ -31,6 +31,7 @@ import {
   managedDevServerProviderSnapshot,
 } from './managed-dev-server-secrets.js';
 import { createInMemorySecretAuditLog } from './secret-audit-log.js';
+import { NO_DEV_SERVER_PLACEHOLDERS } from './managed-dev-server-placeholders.test-helper.js';
 
 const doppler: ProjectDopplerBinding = {
   id: 'b1',
@@ -286,6 +287,7 @@ describe('the check when a built-in secret is read for use', () => {
     const { store } = reader({ row: { ...row, usage: 'everyone' }, canCode: false });
     const release = vi.fn<ReturnType<typeof setup>['access']['release']>();
     const launch = createManagedDevServerSecretResolver({
+      placeholders: NO_DEV_SERVER_PLACEHOLDERS,
       getProjectBindings: async () => sources,
       secretAccess: { release, recordUse: undefined },
       authorizeBuiltinSnapshot: (projectId, snapshot, caller) =>
@@ -296,7 +298,7 @@ describe('the check when a built-in secret is read for use', () => {
           'userId' in caller ? caller.userId : null,
         ),
     });
-    await expect(launch('p1', bindings, authority, 'user-1')).rejects.toThrow(
+    await expect(launch('p1', bindings, authority, 'user-1', 'instance-1')).rejects.toThrow(
       'No server was started',
     );
     expect(release).not.toHaveBeenCalled();
@@ -331,6 +333,7 @@ describe('the check when a built-in secret is read for use', () => {
       const { read, store } = reader({ row: entry.row, ...rights, turnUserId: userId });
       const { access } = setup(read);
       const devServer = createManagedDevServerSecretResolver({
+        placeholders: NO_DEV_SERVER_PLACEHOLDERS,
         getProjectBindings: async () => [builtin],
         secretAccess: access,
       });
@@ -345,7 +348,7 @@ describe('the check when a built-in secret is read for use', () => {
             consumeApproval: async () => true,
           }),
         () => access.release([builtin], { projectId: 'p1', person, reference: 'API_TOKEN' }),
-        () => devServer('p1', bindings, authority, userId),
+        () => devServer('p1', bindings, authority, userId, 'instance-1'),
       ];
       safe.releaseSecretValue.mockImplementation(async () => Buffer.from('value'));
       for (const check of checks) {

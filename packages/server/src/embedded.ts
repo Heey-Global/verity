@@ -309,6 +309,8 @@ export async function buildEmbeddedServer(
     secretAccess,
     brokeredHttpTool,
     trustedCliPlaceholders,
+    managedDevServerSecrets,
+    guardManagedRuntime,
     serverDeps: brokeredServerDeps,
   } = createEmbeddedBrokeredHttp(db, eventStore, dopplerCredentialFor, dopplerPersonId, config);
   const { trustedCliOutput, trustedCliTool } = createEmbeddedTrustedCli(db, secretCipher, {
@@ -892,11 +894,7 @@ export async function buildEmbeddedServer(
           await listProjectSecretSources(eventStore, projectId),
           bindings,
         ),
-      resolveSecrets: devServerSecrets.createManagedDevServerSecretResolver({
-        authorizeBuiltinSnapshot,
-        getProjectBindings: getBrokeredProjectBindings,
-        secretAccess,
-      }),
+      ...managedDevServerSecrets,
       sandboxContainer: async (project, userId, start) => {
         const sandbox = await resolveTurnSandbox(
           eventStore,
@@ -919,14 +917,16 @@ export async function buildEmbeddedServer(
         if (running === undefined) return undefined;
         return (await eventStore.promptInitiatorAt(sessionId, running.promptSeq))?.userId ?? null;
       },
-      runtime: new DockerProjectRuntime({
-        listListeningProcesses,
-        isSecretManagedServer: async (id) =>
-          ((await eventStore.managedDevServers.getInstance(id))?.lastRunSecretBindings.length ??
-            0) > 0,
-        resolveUser: resolvePreviewUser,
-        dockerBaseUrl: config.dockerBaseUrl,
-      }),
+      runtime: guardManagedRuntime(
+        new DockerProjectRuntime({
+          listListeningProcesses,
+          isSecretManagedServer: async (id) =>
+            ((await eventStore.managedDevServers.getInstance(id))?.lastRunSecretBindings.length ??
+              0) > 0,
+          resolveUser: resolvePreviewUser,
+          dockerBaseUrl: config.dockerBaseUrl,
+        }),
+      ),
       ...(localPreviewManager ? { localShares: localPreviewManager } : {}),
       networkPorts: localPreviewPorts(process.env.VERITY_LOCAL_PREVIEW_PORT_RANGE),
       sandboxWorktree: (project, worktree) =>

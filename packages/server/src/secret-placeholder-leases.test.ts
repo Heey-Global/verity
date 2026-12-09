@@ -23,13 +23,16 @@ function setup() {
   const log = { warn: vi.fn() };
   const leases = createSecretPlaceholderLeases({ safe, renewIntervalMs: INTERVAL, log });
   let destinations: readonly string[] = ['api.stripe.com', 'files.stripe.com'];
+  const onEnded = vi.fn();
   const hold = leases.hold({
     secretKey: 'builtin:secret-1',
     placeholder: PLACEHOLDER,
     currentDestinations: async () => destinations,
+    onEnded,
   });
   return {
     safe,
+    onEnded,
     log,
     leases,
     hold,
@@ -78,6 +81,44 @@ describe('secret placeholder leases (ADR 0036)', () => {
     safe.renew.mockRejectedValueOnce(new SecretPlaceholderRefusedError());
     await vi.advanceTimersByTimeAsync(INTERVAL * 3);
     expect(safe.renew).toHaveBeenCalledOnce();
+  });
+
+  // A holder that outlives one run, such as a dev server, has to learn that its
+  // placeholder is gone; otherwise it keeps running on one the Safe no longer accepts.
+  it('tells the holder when the placeholder ends without being released', async () => {
+    const refused = setup();
+    refused.safe.renew.mockRejectedValueOnce(new SecretPlaceholderRefusedError());
+    await vi.advanceTimersByTimeAsync(INTERVAL);
+    expect(refused.onEnded).toHaveBeenCalledOnce();
+
+    const emptied = setup();
+    emptied.setDestinations([]);
+    await vi.advanceTimersByTimeAsync(INTERVAL);
+    expect(emptied.onEnded).toHaveBeenCalledOnce();
+  });
+
+  it('does not report a released or still renewable placeholder as ended', async () => {
+    const transient = setup();
+    transient.safe.renew.mockRejectedValueOnce(new Error('Safe unreachable'));
+    await vi.advanceTimersByTimeAsync(INTERVAL);
+    expect(transient.onEnded).not.toHaveBeenCalled();
+
+    const released = setup();
+    await released.hold.release();
+    await vi.advanceTimersByTimeAsync(INTERVAL);
+    expect(released.onEnded).not.toHaveBeenCalled();
+  });
+
+  it('keeps renewing and still revokes after a holder callback throws', async () => {
+    const { safe, hold, onEnded, setDestinations } = setup();
+    onEnded.mockImplementation(() => {
+      throw new Error('holder failed');
+    });
+    setDestinations([]);
+    await vi.advanceTimersByTimeAsync(INTERVAL);
+    // The queue is not left rejected: release still settles and never throws.
+    await expect(hold.release()).resolves.toBeUndefined();
+    expect(safe.revoke).toHaveBeenCalledOnce();
   });
 
   it('keeps renewing after a transient failure', async () => {

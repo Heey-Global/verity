@@ -1,4 +1,10 @@
-import type { Database, EventStore } from '@verity/store';
+import type {
+  Database,
+  EventStore,
+  ManagedDevServerInstanceRecord,
+  ProjectRecord,
+} from '@verity/store';
+import type { ManagedDevServerRuntime } from './managed-dev-server-options.js';
 import type { Kysely } from 'kysely';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
 import { createSafeStorageClient, createSecretAccess, listSecretNames } from './secret-access.js';
@@ -26,7 +32,13 @@ import type { EmbeddedServerConfig } from './embedded-types.js';
 import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 import { createSecretDestinationApprovals } from './secret-destination-approvals.js';
 import { createSecretPlaceholderLeases } from './secret-placeholder-leases.js';
-import { createTrustedCliPlaceholders } from './trusted-cli-placeholders.js';
+import {
+  createSecretPlaceholders,
+  createTrustedCliPlaceholders,
+} from './trusted-cli-placeholders.js';
+import { createManagedDevServerPlaceholders } from './managed-dev-server-placeholders.js';
+import { createManagedDevServerSecretResolver } from './managed-dev-server-secrets.js';
+import { resolveTurnSandbox } from './turn-sandbox.js';
 import { requestRunnerSupervisor } from '@verity/session';
 import { join } from 'node:path';
 
@@ -41,6 +53,7 @@ export function createEmbeddedBrokeredHttp(
     | 'projectTeam'
     | 'secretDestinations'
     | 'getClaudeEgressClientCert'
+    | 'managedDevServers'
   >,
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
@@ -153,6 +166,27 @@ export function createEmbeddedBrokeredHttp(
         ?.fingerprint256;
     },
   });
+  // Managed dev servers hold theirs while they run (ADR 0036).
+  const devServerPlaceholders = createManagedDevServerPlaceholders({
+    placeholders: createSecretPlaceholders({
+      destinations: secretDestinationPolicy,
+      safe: secretAccess.placeholders,
+      leases: placeholderLeases,
+    }),
+    destinations: secretDestinationPolicy,
+    store: eventStore,
+    getProjectBindings: getBrokeredProjectBindings,
+    // The sandbox the manager starts the server in for this person.
+    peerFingerprint: async (projectId, userId) => {
+      const sandbox = await resolveTurnSandbox(
+        eventStore,
+        projectId,
+        userId === null ? undefined : { userId },
+      );
+      return (await eventStore.getClaudeEgressClientCert(projectId, sandbox.userId))
+        ?.fingerprint256;
+    },
+  });
   const safeSecrets: SafeSecretRouteDeps = {
     safe: createSafeStorageClient(safeSocketPath),
     placeholderLeases,
@@ -182,6 +216,19 @@ export function createEmbeddedBrokeredHttp(
     secretAccess,
     brokeredHttpTool,
     trustedCliPlaceholders,
+    /** The managed dev server manager's secret options, and the guard for its runtime. */
+    managedDevServerSecrets: {
+      resolveSecrets: createManagedDevServerSecretResolver({
+        authorizeBuiltinSnapshot,
+        getProjectBindings: getBrokeredProjectBindings,
+        secretAccess,
+        placeholders: devServerPlaceholders,
+      }),
+      placeholderRestartDue: (instance: ManagedDevServerInstanceRecord, target: ProjectRecord) =>
+        devServerPlaceholders.restartDue(instance, target),
+      releaseSecrets: (instanceId: string) => devServerPlaceholders.release(instanceId),
+    },
+    guardManagedRuntime: (runtime: ManagedDevServerRuntime) => devServerPlaceholders.guard(runtime),
     /** What the control plane serves from these: standing grants and built-in secrets. */
     serverDeps: {
       listBrokeredGrants: async (projectId: string) =>
