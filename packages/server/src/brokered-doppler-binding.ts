@@ -263,8 +263,9 @@ export function assertApprovedPlaintext(
   const allowed = new Set(snapshotPlaintext(approved));
   if (snapshotPlaintext(current).some((reference) => !allowed.has(reference)))
     throw new Error(
-      'A secret approved as a placeholder has no destinations now, so it would go out in ' +
-        'plaintext. Nothing ran and no secret value was exposed; submit the command again.',
+      'A secret would go out in plaintext although the approval did not allow that, for ' +
+        'example because it lost its destinations. Nothing ran and no secret value was ' +
+        'exposed; submit the command again.',
     );
 }
 

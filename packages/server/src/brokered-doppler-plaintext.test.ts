@@ -50,7 +50,7 @@ describe('plaintext in an approval snapshot (ADR 0036)', () => {
     ).not.toThrow();
     expect(() =>
       assertApprovedPlaintext(brokeredDopplerSnapshot([legacy], ['KEY', 'OTHER']), approved),
-    ).toThrow(/no destinations now/u);
+    ).toThrow(/approval did not allow that/u);
     expect(() =>
       assertApprovedPlaintext(
         brokeredDopplerSnapshot([{ ...legacy, dopplerConfig: 'dev' }], ['KEY']),

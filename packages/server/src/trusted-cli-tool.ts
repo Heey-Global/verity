@@ -158,8 +158,8 @@ export function createTrustedCliTool(options: {
           // Only a value the approval named as plaintext is ever released.
           if (!approvedPlaintext.has(entry.secretAlias))
             throw new Error(
-              `${entry.secretAlias} was approved as a placeholder but has no destinations now. ` +
-                'Nothing ran and no secret value was exposed; submit the command again.',
+              `${entry.secretAlias} would go out in plaintext although the approval did not ` +
+                'allow that. Nothing ran and no secret value was exposed; submit the command again.',
             );
           raw = await options.secretAccess.release(bindings, {
             projectId,

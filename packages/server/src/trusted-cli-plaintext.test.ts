@@ -93,7 +93,7 @@ describe('plaintext approval of a trusted CLI run', () => {
     released.length = 0;
     const older = { bindings: approved.bindings };
     const ran = execute();
-    await expect(run(secrets, older, ran)).rejects.toThrow(/no destinations now/u);
+    await expect(run(secrets, older, ran)).rejects.toThrow(/approval did not allow that/u);
     expect(released).toEqual([]);
     expect(ran).not.toHaveBeenCalled();
   });
@@ -108,7 +108,7 @@ describe('plaintext approval of a trusted CLI run', () => {
 
     destinations.STRIPE_KEY = [];
     const ran = execute();
-    await expect(run(secrets, approved, ran)).rejects.toThrow(/no destinations now/u);
+    await expect(run(secrets, approved, ran)).rejects.toThrow(/approval did not allow that/u);
     expect(released).toEqual([]);
     expect(safe.issue).not.toHaveBeenCalled();
     expect(ran).not.toHaveBeenCalled();
@@ -146,6 +146,6 @@ describe('plaintext approval of a trusted CLI run', () => {
     );
     // The same request approved without the plaintext request is another approval.
     const placeholderOnly = await approve([{ secretAlias: 'STRIPE_KEY', env: 'STRIPE_KEY' }]);
-    await expect(run(secrets, placeholderOnly)).rejects.toThrow(/no destinations now/u);
+    await expect(run(secrets, placeholderOnly)).rejects.toThrow(/approval did not allow that/u);
   });
 });
