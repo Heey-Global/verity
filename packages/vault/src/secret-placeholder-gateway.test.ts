@@ -39,8 +39,11 @@ const pem = (name: string): string => readFileSync(join(dir, name), 'utf8');
 let peer: string;
 let otherPeer: string;
 
-/** What the upstream saw of the last request. */
+/** What the upstream saw of the last request this test began. */
 let seen: { url: string; headers: IncomingHttpHeaders; body: string } | undefined;
+/** Advances with each test, so a request an earlier test left unfinished cannot
+ *  complete into this one's `seen` and fail a test that expects none. */
+let generation = 0;
 let answer: (request: IncomingMessage, response: ServerResponse) => void;
 let upstream: Server;
 let upstreamPort: number;
@@ -116,14 +119,17 @@ beforeAll(async () => {
   upstream = createHttpsServer(
     { cert: pem('upstream.crt'), key: pem('upstream.key') },
     (request, response) => {
+      const began = generation;
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
-        seen = {
-          url: request.url ?? '',
-          headers: request.headers,
-          body: Buffer.concat(chunks).toString(),
-        };
+        if (began === generation) {
+          seen = {
+            url: request.url ?? '',
+            headers: request.headers,
+            body: Buffer.concat(chunks).toString(),
+          };
+        }
         answer(request, response);
       });
     },
@@ -140,6 +146,7 @@ afterAll(async () => {
 afterEach(async () => {
   await gateway?.close();
   gateway = undefined;
+  generation += 1;
   seen = undefined;
 });
 
@@ -668,6 +675,11 @@ describe('placeholder gateway', () => {
       true,
     );
     expect((await tunnel()).status).toBe('HTTP/1.1 429 Too Many Requests');
+    // The connector asks about every HTTPS host: an ordinary one is still answered
+    // "uncovered", so the sandbox's other connections never wait on placeholder tunnels.
+    const ordinary = await tunnel({ target: 'registry.npmjs.org:443' });
+    expect(ordinary.status).toBe('HTTP/1.1 403 Forbidden');
+    expect(ordinary.head).toContain(PLACEHOLDER_UNCOVERED_HEADER);
     // Closing tunnels hands their slots back, whichever way they end.
     for (const { socket } of opened) socket.destroy();
     for (let attempt = 0; attempt < 50; attempt++) {
@@ -817,9 +829,15 @@ describe('placeholder gateway', () => {
   // refusal it must stay closed, so the mark belongs to "uncovered" alone.
   it('marks only the refusal of a host no placeholder covers', async () => {
     await start({ maxHostsPerMinute: 1 });
-    const uncovered = await tunnel({ target: 'other.example.com:443' });
-    expect(uncovered.status).toBe('HTTP/1.1 403 Forbidden');
-    expect(uncovered.head).toContain(`\r\n${PLACEHOLDER_UNCOVERED_HEADER}\r\n`);
+    for (const target of ['other.example.com:443', '203.0.113.7:443', `${HOST}:8443`]) {
+      const uncovered = await tunnel({ target });
+      expect(uncovered.status).toBe('HTTP/1.1 403 Forbidden');
+      expect(uncovered.head).toContain(`\r\n${PLACEHOLDER_UNCOVERED_HEADER}\r\n`);
+    }
+    // A target that is no host and port at all says nothing about coverage.
+    const malformed = await tunnel({ target: `${HOST}` });
+    expect(malformed.status).toBe('HTTP/1.1 400 Bad Request');
+    expect(malformed.head).not.toContain(PLACEHOLDER_UNCOVERED_HEADER);
     // A covered host refused for another reason carries no mark.
     registry.issue(
       {
