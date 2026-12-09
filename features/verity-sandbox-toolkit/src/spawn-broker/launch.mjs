@@ -499,8 +499,7 @@ const TRUSTED_CLI_CODE_LOADING_ENV = new Set([
  * Verity-materialized secret path supplied by file injection; arbitrary mutable
  * workspace data stays fail-closed because formats such as config can load
  * executable plugins.
- */
-/**
+ *
  * A refusal raised while reading one argument carries that argument's index
  * (`trustedCliArgumentIndex`, counted after the executable). The index, unlike
  * the token, can never carry a secret, so it is what reaches the agent.
@@ -527,7 +526,7 @@ export async function validateTrustedCliArguments(
       position,
     );
   } catch (error) {
-    if (error instanceof Error && position.index !== undefined) {
+    if (error instanceof Error && position.index !== undefined && Object.isExtensible(error)) {
       error.trustedCliArgumentIndex = position.index;
     }
     throw error;

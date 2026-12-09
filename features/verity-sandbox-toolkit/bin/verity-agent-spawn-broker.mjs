@@ -2265,7 +2265,7 @@ async function validateTrustedCliArguments(command, args, cwd, executablePath = 
       position
     );
   } catch (error) {
-    if (error instanceof Error && position.index !== void 0) {
+    if (error instanceof Error && position.index !== void 0 && Object.isExtensible(error)) {
       error.trustedCliArgumentIndex = position.index;
     }
     throw error;
