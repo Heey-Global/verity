@@ -3,6 +3,7 @@ import { authorizeInquiryTargetTool } from './server-project-inquiries.js';
 import { createMcpAppAuthorization } from './mcp-apps-authorization.js';
 import { installDetachedSecretApprovals } from './detached-secret-approvals.js';
 import { createBrokeredSecretAuthorization } from './brokered-secret-authorization.js';
+import { reusableSecretConsent } from './brokered-doppler-binding.js';
 import { createGatewaySessionCoordination } from './session-coordination-runtime.js';
 import type { SpawnSession } from './session-create-route.js';
 import { createLinkedSessionDelivery, listLinkedSessions } from './session-linked-delivery.js';
@@ -2015,9 +2016,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               ? { brokeredGrantBindingId: authorizationSnapshot }
               : {}),
             // Secret tools reuse consent for their bound request shape, and only the
-            // calling turn's person's own consent (ADR 0023 §3).
-            allowStandingGrant:
-              toolName === 'verity_http_request' || toolName === 'verity_secret_run',
+            // calling turn's person's own consent (ADR 0023 §3); never for plaintext.
+            allowStandingGrant: reusableSecretConsent(toolName, authorizationSnapshot),
             grantUserId: (await runningTurnInitiator(sessionId, turnId))?.userId ?? null,
             signal,
           });

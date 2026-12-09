@@ -15,6 +15,8 @@ import { listProjectSecretSources } from './project-secret-sources.js';
 import { mayApproveBuiltinSnapshot } from './permission-decision-authority.js';
 import {
   brokeredSecretSource,
+  snapshotHasPlaintext,
+  snapshotPlaintext,
   tryParseBrokeredDopplerBinding,
 } from './brokered-doppler-binding.js';
 
@@ -45,7 +47,8 @@ async function storedSnapshotState(
   record: BrokeredToolApprovalRecord,
   bindings: () => ReturnType<typeof listProjectSecretSources>,
 ): Promise<'current' | 'stale' | 'unknown'> {
-  if (!tryParseBrokeredDopplerBinding(record.authorizationSnapshot)) return 'stale';
+  const recorded = tryParseBrokeredDopplerBinding(record.authorizationSnapshot);
+  if (!recorded) return 'stale';
   let current;
   try {
     current = await bindings();
@@ -54,9 +57,9 @@ async function storedSnapshotState(
   }
   try {
     const references = brokeredSecretReferences(record.toolName, JSON.parse(record.canonicalInput));
-    return JSON.stringify(referencedSnapshot(current, references)) === record.authorizationSnapshot
-      ? 'current'
-      : 'stale';
+    // Destinations are not read here, so the plaintext set is taken as recorded.
+    const snapshot = referencedSnapshot(current, references, snapshotPlaintext(recorded));
+    return JSON.stringify(snapshot) === record.authorizationSnapshot ? 'current' : 'stale';
   } catch {
     return 'stale';
   }
@@ -84,6 +87,12 @@ export function configureDetachedSecretApprovals(input: {
   gateway: Pick<McpGatewayDeps, 'authorizationSnapshot'>;
   localActor?: boolean;
   canExecute: (userId: string, projectId: string) => Promise<boolean>;
+  /** What the Server adds to a live card's input, such as `secretDelivery` (ADR 0036). */
+  presentation?: (
+    projectId: string,
+    toolName: string,
+    request: unknown,
+  ) => Promise<Record<string, unknown>>;
 }): void {
   const { conductor, store, approvals, gateway } = input;
   const requestFor = (record: BrokeredToolApprovalRecord, historic = false) => {
@@ -177,7 +186,12 @@ export function configureDetachedSecretApprovals(input: {
       for (const record of pending) {
         const request = requestFor(record);
         if (request && (await matchesCurrentSnapshot(record))) {
-          requests.push(request);
+          const added = await input.presentation?.(
+            record.projectId,
+            record.toolName,
+            request.input,
+          );
+          requests.push({ ...request, input: { ...request.input, ...added } });
           continue;
         }
         // A receipt from before a binding change (or from before the upgrade to
@@ -201,8 +215,11 @@ export function configureDetachedSecretApprovals(input: {
       )
         return false;
       const request = requestFor(record);
+      // Plaintext is allowed for this one call only, never as a reusable grant.
+      const reusable = scope !== undefined && scope !== 'once';
       if (
         !request ||
+        (reusable && snapshotHasPlaintext(record.authorizationSnapshot)) ||
         (decision.behavior === 'allow' &&
           (!(await matchesCurrentSnapshot(record)) || !(await mayApprove(record, actorId))))
       )
@@ -220,7 +237,10 @@ export function configureDetachedSecretApprovals(input: {
 /** Install consent recovery and its history before admitting gateway calls. */
 export function installDetachedSecretApprovals(
   app: FastifyInstance,
-  deps: Pick<ServerDeps, 'eventStore' | 'mcpGateway' | 'authRegistry'>,
+  deps: Pick<
+    ServerDeps,
+    'eventStore' | 'mcpGateway' | 'authRegistry' | 'secretDestinationApprovals'
+  >,
   conductor: Conductor,
   canExecuteAs: (userId: string | null | undefined, projectId: string | null) => Promise<boolean>,
 ) {
@@ -232,6 +252,12 @@ export function installDetachedSecretApprovals(
       store: deps.eventStore,
       approvals: gateway.detachedApprovals,
       gateway,
+      ...(deps.secretDestinationApprovals === undefined
+        ? {}
+        : {
+            presentation: (projectId: string, toolName: string, request: unknown) =>
+              deps.secretDestinationApprovals!.presentation(projectId, toolName, request),
+          }),
       canExecute: (userId, projectId) =>
         canExecuteAs(
           userId === '__local__' && deps.authRegistry?.isEnabled() !== true ? undefined : userId,

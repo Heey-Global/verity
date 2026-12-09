@@ -1,6 +1,7 @@
 import { PermissionDecisionInProgressError, type Conductor } from '@verity/session';
 import { viewerId } from './view-state-routes.js';
 import type { DockerSessionGrants } from './docker-session-grants.js';
+import { snapshotHasPlaintext } from './brokered-doppler-binding.js';
 import type { EventStore } from '@verity/store';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -17,6 +18,8 @@ const permissionDecisionBody = z.discriminatedUnion('behavior', [
     scope: z.enum(['once', 'session', 'project', 'forever']).optional(),
     /** Store the card's host as the secret's destination (ADR 0036). */
     rememberDestination: z.literal(true).optional(),
+    /** The app showed the card's plaintext warning (ADR 0036). */
+    plaintextAcknowledged: z.literal(true).optional(),
   }),
   z.object({ behavior: z.literal('deny'), message: z.string().min(1).optional() }),
 ]);
@@ -25,7 +28,11 @@ export interface SessionControlRouteDeps {
   store: Pick<EventStore, 'getSession'>;
   conductor: Pick<
     Conductor,
-    'stopSession' | 'releaseUnconfirmedTermination' | 'decidePermission' | 'dequeue'
+    | 'stopSession'
+    | 'releaseUnconfirmedTermination'
+    | 'decidePermission'
+    | 'dequeue'
+    | 'secretApprovalSnapshot'
   >;
   cancelMeetingJobs: (sessionId: string) => boolean;
   permissionResolved?: (sessionId: string, toolUseId: string) => void;
@@ -100,6 +107,24 @@ export function registerSessionControlRoutes(
       return {
         error: 'You do not have permission for one or more requested secrets or resources.',
       };
+    }
+    // A card that lets a command receive plaintext is allowed once, and only by an app that
+    // showed its warning (ADR 0036); live and saved cards alike carry their snapshot.
+    if (
+      body.behavior === 'allow' &&
+      snapshotHasPlaintext(deps.conductor.secretApprovalSnapshot(id, toolUseId))
+    ) {
+      if (body.plaintextAcknowledged !== true) {
+        reply.code(409);
+        return {
+          code: 'plaintext_update_required',
+          error: 'Update the app to allow plaintext. Nothing ran.',
+        };
+      }
+      if (body.scope !== undefined && body.scope !== 'once') {
+        reply.code(400);
+        return { code: 'plaintext_once_only', error: 'Plaintext can only be allowed once.' };
+      }
     }
     if (body.behavior === 'allow' && body.rememberDestination === true) {
       // The remembered host is the card's; an edited request could go elsewhere.

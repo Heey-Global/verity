@@ -3,6 +3,7 @@ import {
   type ManagedDevServerInstanceRecord,
 } from '@verity/store';
 import type { ManagedServerProviderSnapshot } from '@verity/events';
+import type { SecretDeliveryEntry } from './secret-run-delivery.js';
 
 // What the app sees of a managed dev server and its running instances.
 
@@ -29,6 +30,8 @@ export interface ManagedInstanceView {
 
 export interface ManagedServerView {
   providerSnapshot?: ManagedServerProviderSnapshot | null | undefined;
+  /** How each secret reaches the server (ADR 0036); beside the snapshot the app echoes. */
+  secretDelivery?: SecretDeliveryEntry[];
   id: string;
   name: string;
   command: string;

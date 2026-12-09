@@ -71,6 +71,11 @@ export function createSecretDestinationPolicy(store: Pick<EventStore, 'secretDes
 
 export type SecretDestinationPolicy = ReturnType<typeof createSecretDestinationPolicy>;
 
+/** For a composition whose secrets have no destinations, such as the Doppler canary. */
+export const NO_SECRET_DESTINATIONS: Pick<SecretDestinationPolicy, 'destinationsOf'> = {
+  destinationsOf: () => Promise.resolve(new Map()),
+};
+
 /** The host a brokered HTTP request names; the request schema already requires HTTPS. */
 export function brokeredHttpHost(request: unknown): string {
   return new URL(brokeredHttpRequestSchema.parse(request).url).hostname;

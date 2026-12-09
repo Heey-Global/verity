@@ -379,6 +379,13 @@ export const trustedCliSecretSchema = z
       .describe(
         'Default `env`: the variable holds the value. Use `file` when the program wants a file — Verity writes it to /run/verity-runner/secrets/<env> and puts that path in the variable. Do not write such a file yourself: no shell runs here, and a script you wrote is not a valid executable for this tool.',
       ),
+    /** ADR 0036: the value itself for a secret with destinations, by its own approval. */
+    plaintext: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Only for a secret with destinations, and only when the program cannot work with a placeholder: it checks the key format before sending, or does not use the HTTPS proxy. The program then receives the real value and can read, copy and save it; the user approves that separately, once.',
+      ),
   })
   .strict();
 export type TrustedCliSecret = z.infer<typeof trustedCliSecretSchema>;
@@ -521,7 +528,9 @@ export const TRUSTED_CLI_TOOL_DESCRIPTION =
   'List every secret the command needs in `secrets`; a CLI that wants a key id, an issuer id and a private key gets all three from one call. Do not ask for a combined JSON alias and do not try to split one. ' +
   'There is no implicit shell. The executable and each argument are separate tokens, and the executable must be an installed root-owned program. A worktree entry script is allowed only when `entryScript` names its absolute path, SHA-256, and loading mode; Verity shows and verifies them. Put the script path directly after the interpreter: other interpreter options are refused, except the Python isolation options -I, -E, -s, -S, -P, -B and -u, which may precede inline code or the script. Use `loading: "isolated"` only when the script needs no mutable worktree files; Verity denies those reads and may reuse approval. Use `loading: "dynamic"` for imports, sourced files, and other worktree reads; scoped approval accepts that those files may change. Ordinary CLIs, inline eval, stdin, and modules also support once, session, and 30-day project approval bound to the exact invocation and execution directory. ' +
   'With `injection: "file"` Verity writes the secret to /run/verity-runner/secrets/<env>; because nothing expands `$VAR`, the argument has to spell that path out in full, in whichever form the tool takes. ' +
-  'Verity shows the exact command, every environment variable, and every secret name for approval. The command can read or disclose the secrets; output redaction is hygiene only. ' +
+  'Verity shows the exact command, every environment variable, and every secret name for approval. ' +
+  'A secret with destinations reaches the program as a placeholder that Verity replaces with the value only in HTTPS requests to those destinations. Any other secret, and one with `plaintext: true`, reaches it as the real value: the user has to allow that plaintext separately, for this one call only. ' +
+  'The command can read or disclose plaintext secrets; output redaction is hygiene only. ' +
   BROKERED_APPROVAL_WAIT_DESCRIPTION +
   'If this call is cut off before it returns, do not run the command again: call verity_secret_read_output without invocationId to find the run and read its status and output. A run missing from that list either never started or its record expired or was evicted; tell the user before running it again.';
 

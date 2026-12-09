@@ -1,4 +1,4 @@
-import type { ManagedServerProviderSnapshot } from '@verity/events';
+import type { ManagedDeliverySnapshot } from './managed-dev-server-secrets.js';
 import type {
   EventStore,
   ManagedDevServerInstanceRecord,
@@ -60,7 +60,7 @@ export interface ManagedDevServerManagerOptions {
   providerSnapshot?: (
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],
-  ) => Promise<ManagedServerProviderSnapshot | undefined>;
+  ) => Promise<ManagedDeliverySnapshot | undefined>;
   authorizeBuiltinSecrets?: (
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],

@@ -1,5 +1,6 @@
 import { createLocalSecretAccess } from './secret-access.js';
 import { NO_SECRET_PLACEHOLDERS } from './trusted-cli-placeholders.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
 import { InMemoryEventBus, type Conductor } from '@verity/session';
 import { EventStore, createSealableSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
@@ -58,8 +59,10 @@ async function exercise(toolName: Tool, drift: Drift, snapshotAvailable = true) 
   // The settings write keeps the default binding (ADR 0031), which is what changes.
   const getProjectBindings = async (projectId: string) =>
     store.projectDopplerBindings.list(projectId);
+  // A command's secret without destinations is approved as plaintext (ADR 0036).
+  const plaintext = toolName === 'verity_secret_run' ? ['API_KEY'] : [];
   const approvedSnapshot = JSON.stringify(
-    referencedSnapshot(await getProjectBindings('p1'), ['TEST_API_KEY']),
+    referencedSnapshot(await getProjectBindings('p1'), ['TEST_API_KEY'], plaintext),
   );
   const resolveSecret = vi.fn(async () => {
     if (drift === 'resolution') await changeBinding();
@@ -83,6 +86,7 @@ async function exercise(toolName: Tool, drift: Drift, snapshotAvailable = true) 
   });
   const trustedCliTool = createTrustedCliTool({
     placeholders: NO_SECRET_PLACEHOLDERS,
+    destinations: NO_SECRET_DESTINATIONS,
     requireApprovalBinding: true,
     getProjectBindings,
     secretAccess: createLocalSecretAccess(resolveSecret),
@@ -113,7 +117,9 @@ async function exercise(toolName: Tool, drift: Drift, snapshotAvailable = true) 
       resolveCaller: async (input) => tokens.resolve(input),
       authorizationSnapshot: async () =>
         snapshotAvailable
-          ? JSON.stringify(referencedSnapshot(await getProjectBindings('p1'), ['API_KEY']))
+          ? JSON.stringify(
+              referencedSnapshot(await getProjectBindings('p1'), ['API_KEY'], plaintext),
+            )
           : undefined,
       invokeTool: async (input) => {
         if (drift === 'invocation') await changeBinding();

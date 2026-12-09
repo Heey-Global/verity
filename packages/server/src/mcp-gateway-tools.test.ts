@@ -1,5 +1,6 @@
 import { createLocalSecretAccess } from './secret-access.js';
 import { NO_SECRET_PLACEHOLDERS } from './trusted-cli-placeholders.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
 import { createHash } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -51,6 +52,7 @@ describe('MCP gateway trusted CLI integration', () => {
     const order: string[] = [];
     const trustedCli = createTrustedCliTool({
       placeholders: NO_SECRET_PLACEHOLDERS,
+      destinations: NO_SECRET_DESTINATIONS,
       getProjectBindings: async () => [
         {
           id: 'default',
@@ -145,6 +147,9 @@ describe('MCP gateway trusted CLI integration', () => {
             delivered: [{ reference: 'STRIPE_KEY', destinations: ['api.stripe.com'] }],
             release,
           }),
+        },
+        destinations: {
+          destinationsOf: async () => new Map([['STRIPE_KEY', ['api.stripe.com']]]),
         },
         getProjectBindings: async () => [
           {

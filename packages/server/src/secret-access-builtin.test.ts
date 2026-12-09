@@ -28,8 +28,9 @@ import { createSecretAccess, type BuiltinSecretReader } from './secret-access.js
 import { referencedSnapshot } from './brokered-http-tool.js';
 import {
   createManagedDevServerSecretResolver,
-  managedDevServerProviderSnapshot,
+  managedDevServerDeliverySnapshot,
 } from './managed-dev-server-secrets.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
 import { createInMemorySecretAuditLog } from './secret-audit-log.js';
 import { NO_DEV_SERVER_PLACEHOLDERS } from './managed-dev-server-placeholders.test-helper.js';
 
@@ -283,11 +284,14 @@ describe('the check when a built-in secret is read for use', () => {
       { env: 'TOKEN', secretAlias: 'API_TOKEN' },
       { env: 'DATABASE', secretAlias: 'acme/prd/DB_URL' },
     ];
-    const authority = managedDevServerProviderSnapshot(sources, bindings).authority;
+    const authority = (
+      await managedDevServerDeliverySnapshot(NO_SECRET_DESTINATIONS, sources, bindings)
+    ).authority;
     const { store } = reader({ row: { ...row, usage: 'everyone' }, canCode: false });
     const release = vi.fn<ReturnType<typeof setup>['access']['release']>();
     const launch = createManagedDevServerSecretResolver({
       placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+      destinations: NO_SECRET_DESTINATIONS,
       getProjectBindings: async () => sources,
       secretAccess: { release, recordUse: undefined },
       authorizeBuiltinSnapshot: (projectId, snapshot, caller) =>
@@ -324,7 +328,9 @@ describe('the check when a built-in secret is read for use', () => {
   ])('enforces $rule before consent and across web, CLI and dev-server delivery', async (entry) => {
     const snapshot = referencedSnapshot([builtin], ['API_TOKEN']);
     const bindings = [{ env: 'TOKEN', secretAlias: 'API_TOKEN' }];
-    const authority = managedDevServerProviderSnapshot([builtin], bindings).authority;
+    const authority = (
+      await managedDevServerDeliverySnapshot(NO_SECRET_DESTINATIONS, [builtin], bindings)
+    ).authority;
     for (const [rights, userId, allowed] of [
       [entry.rights, 'user-1', true],
       [entry.denied, entry.rule === 'owner' ? 'user-2' : 'user-1', false],
@@ -334,6 +340,7 @@ describe('the check when a built-in secret is read for use', () => {
       const { access } = setup(read);
       const devServer = createManagedDevServerSecretResolver({
         placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+        destinations: NO_SECRET_DESTINATIONS,
         getProjectBindings: async () => [builtin],
         secretAccess: access,
       });

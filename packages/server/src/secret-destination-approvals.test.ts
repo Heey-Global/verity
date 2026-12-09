@@ -132,6 +132,41 @@ describe('remembering a destination from the approval card (ADR 0036)', () => {
     ).toEqual({});
   });
 
+  // The app warns from this field alone, so it has to name every plaintext secret.
+  it('tells a command card how each secret reaches the program', async () => {
+    const run = (plaintext?: true) => ({
+      command: ['/usr/bin/stripe', 'charges'],
+      secrets: [
+        { secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_KEY', ...(plaintext && { plaintext }) },
+      ],
+    });
+    expect(await approvals().presentation('p1', 'verity_secret_run', run())).toEqual({
+      secretDelivery: [
+        { reference: 'STRIPE_SECRET_KEY', delivery: 'plaintext', reason: 'no_destinations' },
+      ],
+    });
+    await store.secretDestinations.add({
+      target: { kind: 'builtin', projectId: 'p1', secretId: 'secret-1' },
+      destination: 'api.stripe.com',
+      addedBy: 'manager',
+      record: async () => {},
+    });
+    expect(await approvals().presentation('p1', 'verity_secret_run', run())).toEqual({
+      secretDelivery: [
+        {
+          reference: 'STRIPE_SECRET_KEY',
+          delivery: 'placeholder',
+          destinations: ['api.stripe.com'],
+        },
+      ],
+    });
+    expect(await approvals().presentation('p1', 'verity_secret_run', run(true))).toEqual({
+      secretDelivery: [
+        { reference: 'STRIPE_SECRET_KEY', delivery: 'plaintext', reason: 'requested' },
+      ],
+    });
+  });
+
   it('stores the host the Server presented, for a manager, and records it', async () => {
     const presentation = await approvals().presentation(
       'p1',
