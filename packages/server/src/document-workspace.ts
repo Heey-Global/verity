@@ -119,7 +119,7 @@ async function parentSlot(root: string, path: string, create: boolean) {
       await directory.close();
       directory = child;
       const actual = await realpath(`/proc/self/fd/${directory.fd}`);
-      if (actual !== actualRoot && !actual.startsWith(`${actualRoot}/`))
+      if (actual !== actualRoot && !actual.startsWith(actualRoot === '/' ? '/' : `${actualRoot}/`))
         throw new Error('document directory escaped its root');
     }
     return {
@@ -138,6 +138,7 @@ export async function readDocument(
   path: string,
   absentAfterReplacement = false,
   maxBytes = 64 * 1024 * 1024,
+  requireSingleLink = false,
 ): Promise<Buffer | undefined> {
   let slot;
   try {
@@ -155,6 +156,7 @@ export async function readDocument(
       const before = await file.stat();
       if (before.dev !== expected.dev || before.ino !== expected.ino)
         throw Object.assign(new Error('document file changed'), { code: 'DOCUMENT_ENTRY_CHANGED' });
+      if (requireSingleLink && before.nlink !== 1) throw new Error('unsafe document link');
       if (!before.isFile())
         throw Object.assign(new Error(`document is not a regular file: ${path}`), {
           code: 'EISDIR',
@@ -230,7 +232,7 @@ export async function createCanonicalDocument(root: string, path: string, bytes:
 
 /** Pin the directory before enumerating; never follow an agent-authored symlink. */
 export async function openDocumentDirectory(root: string, path: string) {
-  return (await parentSlot(root, `${path}/placeholder`, false)).directory;
+  return (await parentSlot(root, path ? `${path}/placeholder` : 'placeholder', false)).directory;
 }
 
 async function inventory(

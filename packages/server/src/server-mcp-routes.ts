@@ -1,3 +1,4 @@
+import { isWikiMaintenanceCall } from './server-wiki-maintenance.js';
 import { authorizeInquiryTargetTool } from './server-project-inquiries.js';
 import { createMcpAppAuthorization } from './mcp-apps-authorization.js';
 import { installDetachedSecretApprovals } from './detached-secret-approvals.js';
@@ -164,30 +165,6 @@ export interface ServerMcpRouteDeps {
   makeBranch: (name: string | undefined, issue?: number) => string;
   SERVER_VERSION: string;
   VERITY_CONTROL_PROJECT_ID: string;
-}
-
-/** The knowledge operations a Wiki maintenance run may call from its isolated turn. */
-const WIKI_MAINTENANCE_OPERATIONS: ReadonlySet<string> = new Set([
-  'read_wiki_page',
-  'read_wiki_occasions',
-  'close_wiki_occasions',
-  'propose_wiki',
-]);
-
-/** Whether a gateway call is one of those operations, from the maintenance session. */
-async function isWikiMaintenanceCall(
-  store: Pick<EventStore, 'wikiMaintenance'>,
-  toolName: string,
-  request: unknown,
-  sessionId: string,
-): Promise<boolean> {
-  const operation = (request as { operation?: unknown } | null)?.operation;
-  return (
-    toolName === 'verity_knowledge' &&
-    typeof operation === 'string' &&
-    WIKI_MAINTENANCE_OPERATIONS.has(operation) &&
-    (await store.wikiMaintenance.isSession(sessionId))
-  );
 }
 
 export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
@@ -924,8 +901,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           }
           return;
         }
-        // Gateway capabilities run outside the backend's read-only sandbox.
-        // Neither a standing grant nor a new approval may reopen them while planning.
+        // Gateway grants cannot reopen capabilities outside the planning sandbox.
         // The task list is Verity's own record of the session, not an external effect,
         // and recording the agreed steps belongs to planning. App help only reads the
         // static catalog, and explaining Verity is as much a part of planning.
@@ -1674,8 +1650,17 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               throw new ControlPlaneSessionAuthorityError(
                 'Knowledge access requires an active session in the calling project',
               );
-            if (request.operation === 'read_wiki_page')
-              return readWikiPage(deps.dataRoot, input.projectId, request);
+            if (
+              request.operation === 'read_wiki_page' ||
+              request.operation === 'read_wiki_working_copy'
+            )
+              return readWikiPage(
+                deps.dataRoot,
+                input.projectId,
+                request,
+                documentViewForSession(session),
+                deps.projectCloneRoot,
+              );
             if (request.operation === 'import_source') {
               const imported = await importProjectSource(
                 deps.dataRoot,
