@@ -91,6 +91,30 @@ describe('rewriteRequestHeaders', () => {
     );
   });
 
+  // The HTTP client rejects these bytes too, but with an error that names neither the
+  // header nor the placeholder; the gateway refuses every one of them the same way.
+  it('refuses any control byte a value brings in, but keeps a tab', () => {
+    for (const byte of [0x01, 0x08, 0x0b, 0x1f, 0x7f]) {
+      const value = Buffer.from([0x61, byte, 0x62]);
+      expect(() =>
+        rewriteRequestHeaders(['X-Key', PH], (p) => (p === PH ? value : undefined)),
+      ).toThrow(PlaceholderRequestRefusedError);
+    }
+    expect(
+      rewriteRequestHeaders(['X-Key', PH], (p) => (p === PH ? Buffer.from('a\tb') : undefined)),
+    ).toEqual([['X-Key', 'a\tb']]);
+  });
+
+  // A header name never carries a placeholder, not even on a header that is dropped.
+  it('refuses the prefix in a header name, in any case', () => {
+    for (const name of [`X-${PH}`, 'VERITY-PH-Key']) {
+      expect(() => headers(name, 'value')).toThrow(/placeholder prefix in header name/u);
+    }
+    expect(() => headers('Connection', 'verity-ph-x', 'verity-ph-x', 'value')).toThrow(
+      /placeholder prefix in header name/u,
+    );
+  });
+
   it('keeps every byte of a non-ASCII value', () => {
     const bytes = Buffer.from([0xc3, 0xa9, 0x41]);
     const [[, value]] = rewriteRequestHeaders(['X-Key', PH], (p) =>

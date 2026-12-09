@@ -1180,10 +1180,15 @@ export async function issueSecretPlaceholder(options: {
   throw new SecretPlaceholderRefusedError();
 }
 
-/** Extends and narrows a live placeholder; refused for an expired, revoked or unknown one. */
+/**
+ * Extends and narrows a live placeholder; refused for an expired, revoked or unknown one.
+ * An abort before the frame is sent keeps the renewal from reaching the Safe; one after it
+ * may still have been applied, as with {@link issueSecretPlaceholder}.
+ */
 export async function renewSecretPlaceholder(options: {
   socketPath: string;
   request: SecretPlaceholderRenew;
+  signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<SecretPlaceholderIssued> {
   const answer = await exchange(
@@ -1191,6 +1196,7 @@ export async function renewSecretPlaceholder(options: {
     { type: 'placeholder-renew', version: 1, request: options.request },
     {
       timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      signal: options.signal,
       failure: () => new SecretSafeUnavailableError(),
     },
   );
@@ -1199,7 +1205,11 @@ export async function renewSecretPlaceholder(options: {
   return { placeholder: renewed.data.placeholder, expiresAt: renewed.data.expiresAt };
 }
 
-/** Ends a placeholder at once. Revoking an unknown one succeeds, so a retry is safe. */
+/**
+ * Ends a placeholder at once. Revoking an unknown one succeeds, so a retry is safe. It
+ * takes no abort signal: a revoke cancelled with a client's request would leave the
+ * placeholder usable until it expires, so it always runs to its timeout.
+ */
 export async function revokeSecretPlaceholder(options: {
   socketPath: string;
   request: SecretPlaceholderRevoke;

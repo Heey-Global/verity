@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { normalizeFingerprint, startClaudeEgressMtlsGateway } from './claude-egress-mtls.js';
 import {
   guardedLookup,
+  HostAdmission,
   PLACEHOLDER_UNCOVERED_HEADER,
   startPlaceholderGateway,
   type PlaceholderGateway,
@@ -1014,5 +1015,35 @@ describe('placeholder gateway', () => {
       socket.once('close', () => resolve(true));
     });
     expect(failed).toBe(true);
+  });
+});
+
+describe('HostAdmission', () => {
+  // A gateway serves sandboxes for months; without dropping run-out windows, every peer
+  // it ever saw would stay in memory.
+  it('forgets peers whose minute has run out', () => {
+    let now = 0;
+    const admission = new HostAdmission(2, () => now);
+    for (let peer = 0; peer < 50; peer++) admission.admit(`peer-${peer}`, 'api.example.com');
+    expect(admission.peers).toBe(50);
+    now = 60_000;
+    admission.admit('fresh', 'api.example.com');
+    expect(admission.peers).toBe(1);
+  });
+
+  it('keeps counting a peer within its minute and starts afresh after it', () => {
+    let now = 0;
+    const admission = new HostAdmission(2, () => now);
+    now = 30_000;
+    expect(admission.admit('peer', 'a.example.com')).toBe(true);
+    expect(admission.admit('peer', 'b.example.com')).toBe(true);
+    now = 60_000;
+    // This admission sweeps; the peer's window, opened at 30 s, is still running.
+    admission.admit('other', 'a.example.com');
+    now = 89_999;
+    expect(admission.admit('peer', 'c.example.com')).toBe(false);
+    expect(admission.admit('peer', 'a.example.com')).toBe(true);
+    now = 90_000;
+    expect(admission.admit('peer', 'c.example.com')).toBe(true);
   });
 });

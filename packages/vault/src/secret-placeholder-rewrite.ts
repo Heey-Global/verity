@@ -53,9 +53,11 @@ function replaceIn(text: string, exchange: PlaceholderExchange, where: string): 
   return replaced;
 }
 
-/** Whether a header value holds anything a value may not contain. */
+/** Whether a header value holds only bytes a field value may carry (RFC 9110 §5.5): tab,
+ *  visible ASCII, space and obs-text. Any other control byte, such as one a secret value
+ *  brought in, is refused here rather than failing later in the HTTP client. */
 function headerSafe(value: string): boolean {
-  return !/[\r\n\0]/u.test(value);
+  return !/[^\t\x20-\x7e\x80-\xff]/u.test(value);
 }
 
 function rewriteHeaderValue(name: string, value: string, exchange: PlaceholderExchange): string {
@@ -160,6 +162,11 @@ export function rewriteRequestHeaders(
   for (let index = 0; index + 1 < rawHeaders.length; index += 2) {
     const name = rawHeaders[index]!;
     const lower = name.toLowerCase();
+    // A name never carries a placeholder, so a prefix there is refused, even on a header
+    // that would be dropped.
+    if (mentionsSecretPlaceholder(name)) {
+      throw new PlaceholderRequestRefusedError('placeholder prefix in header name');
+    }
     if (DROPPED_HEADERS.has(lower) || hopByHop.has(lower) || lower === 'host') continue;
     const value = rewriteHeaderValue(lower, rawHeaders[index + 1]!, exchange);
     if (!headerSafe(value)) throw new PlaceholderRequestRefusedError(`header ${lower}`);
