@@ -244,7 +244,10 @@ describe('trusted CLI placeholder runs', () => {
           secrets: [{ secretAlias: 'API_KEY', env, secret: PLACEHOLDER }],
           command: PRINT_ENV,
         });
-        expect(result).toMatchObject({ ok: false });
+        expect(result).toMatchObject({
+          ok: false,
+          failure: { phase: 'validation', code: 'validation_invalid_request' },
+        });
         expect(spawned).not.toHaveBeenCalled();
       } finally {
         await close();
