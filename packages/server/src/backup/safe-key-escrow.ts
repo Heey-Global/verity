@@ -43,6 +43,11 @@ export interface SafeKeyEscrowStatus {
 export interface SafeKeyEscrowSync {
   /** Never throws; a failure shows in {@link SafeKeyEscrowSync.status} as not current. */
   sync(recipient: string, keyGeneration: number): Promise<void>;
+  /**
+   * Whether the Safe escrows for a hybrid recipient (ADR 0037). It offers `hybrid-key`
+   * from the same release on; an older Safe, or one that cannot be asked, gets X25519.
+   */
+  acceptsHybrid(): Promise<boolean>;
   status(
     recipient: string,
     keyGeneration: number,
@@ -117,6 +122,11 @@ export function createSafeKeyEscrowSync(options: {
   };
 
   return {
+    acceptsHybrid: () =>
+      assertSecretSafeOperation(options.socketPath, 'hybrid-key').then(
+        () => true,
+        () => false,
+      ),
     async sync(recipient, keyGeneration) {
       // Calls arrive from setup, replacement, capture and status. Chained, the last one
       // started is the last to set the shared state the status reports.

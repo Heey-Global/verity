@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { generateBackupKeys } from './crypto.js';
+import { confirmRecoveryKey, generateBackupKeys } from './crypto.js';
 import { BackupDestination } from './destination.js';
-import { requestBackupIdentity } from './identity-request.js';
+import { backupHelperSupportsHybrid, requestBackupIdentity } from './identity-request.js';
+import { BackupSetup } from './setup.js';
 import { writeBackupIdentityFixture } from './testing.js';
 
 it('rejects a previous recipient receipt, publishes only public input and aborts waiting', async () => {
@@ -50,6 +51,32 @@ it('rejects a previous recipient receipt, publishes only public input and aborts
     await expect(requestBackupIdentity(options)).resolves.toContain(`${installationId}-ca-key-k1`);
   } finally {
     await destination?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('chooses a hybrid recovery key only when the installed helper advertises support', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'backup-capability-'));
+  try {
+    const setup = new BackupSetup(
+      async () => false,
+      Date.now,
+      false,
+      () => backupHelperSupportsHybrid(root),
+    );
+    const legacy = await setup.begin();
+    await setup.confirm(legacy.id, legacy.recoveryKey, async (host) => {
+      expect(host.recipient).toHaveLength(62);
+      await confirmRecoveryKey(legacy.recoveryKey, host);
+    });
+    await symlink('supported', join(root, 'hybrid-age-v1'));
+    const hybrid = await setup.begin();
+    await setup.confirm(hybrid.id, hybrid.recoveryKey, async (host) => {
+      expect(host.recipient).toMatch(/^age1pq1/);
+      expect(host.recipient).toHaveLength(1959);
+      await confirmRecoveryKey(hybrid.recoveryKey, host);
+    });
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -2,11 +2,14 @@
 // value is encrypted on this device for the Safe's import key, whose fingerprint
 // this device pins per Verity instance on first use.
 import {
+  createSafeImportChallenge,
   safeImportKeyFingerprint,
   sealForSafe,
+  sealForSafeHybrid,
+  verifySafeImportUpgrade,
   VerityApiError,
   type SafeImportBinding,
-  type SafeImportKey,
+  type SafeImportEnvelope,
   type SafeSecret,
   type SafeSecretUsage,
   type VerityClient,
@@ -24,11 +27,14 @@ export class SafeKeyChangedError extends Error {
   }
 }
 
-/** One pin per Verity instance: its server ID, or its address before pairing knew one. */
-async function pinStorageKey(client: VerityClient): Promise<string> {
+/**
+ * One pin per Verity instance and key kind: its server ID, or its address before pairing
+ * knew one. `v1` pins the X25519 import key, `v2` the hybrid key that replaces it.
+ */
+async function pinStorageKey(client: VerityClient, kind: 'v1' | 'v2'): Promise<string> {
   const instance = getServerProfile()?.serverId ?? client.liveBaseUrl();
   const hash = await digestStringAsync(CryptoDigestAlgorithm.SHA256, instance);
-  return `verity.safeKeyPin.v1.${hash}`;
+  return `verity.safeKeyPin.${kind}.${hash}`;
 }
 
 /** Whether saving is blocked because the key changed; checked before the sheet opens. */
@@ -42,14 +48,75 @@ export async function safeKeyChanged(client: VerityClient, projectId: string): P
   }
 }
 
+/** Base64 length of a 1216-byte X-Wing public key. */
+const XWING_PUBLIC_KEY_BASE64 = 1624;
+
+/** The pinned import key's ID and how to encrypt a value for it. */
+interface PinnedImportKey {
+  keyId: string;
+  seal(binding: SafeImportBinding, value: string): SafeImportEnvelope;
+}
+
 /**
- * The Safe's import key, checked against the fingerprint this device computed the first
+ * The Safe's import key, checked against the fingerprint this device pinned the first
  * time. The Server only sends the key, so it cannot send a matching fingerprint along.
+ *
+ * The hybrid key of ADR 0037 is preferred. A device that pinned the X25519 key moves its
+ * pin to the hybrid key only when the Safe proves it holds that X25519 key's private
+ * half for exactly this hybrid key; a Server alone cannot produce that proof. Once moved,
+ * the device never falls back to the X25519 key, so a Server cannot downgrade it.
  */
-async function pinnedImportKey(client: VerityClient, projectId: string): Promise<SafeImportKey> {
+async function pinnedImportKey(client: VerityClient, projectId: string): Promise<PinnedImportKey> {
+  const hybridPinKey = await pinStorageKey(client, 'v2');
+  const hybridPin = await SecureStore.getItemAsync(hybridPinKey);
+  const { challenge, secret } = createSafeImportChallenge(getRandomBytes);
+  try {
+    const answer = await client.safeSecrets.hybridImportKey(projectId, challenge);
+    if (answer === undefined) {
+      if (hybridPin !== null) {
+        // An unavailable Safe or a missing project answers here as well; the X25519
+        // key's own request reports those, so only a Server that dropped the hybrid
+        // key is taken for a changed key.
+        await client.safeSecrets.importKey(projectId);
+        throw new SafeKeyChangedError();
+      }
+      const key = await pinnedClassicKey(client, projectId);
+      return {
+        keyId: key.keyId,
+        seal: (binding, value) => sealForSafe(key, binding, value, getRandomBytes),
+      };
+    }
+    const key = answer.key;
+    // Only a whole X-Wing key, or a wrong-sized key would stay pinned for good.
+    if (key.publicKey.length !== XWING_PUBLIC_KEY_BASE64) throw new SafeKeyChangedError();
+    const fingerprint = safeImportKeyFingerprint(key.publicKey);
+    if (hybridPin !== null) {
+      if (hybridPin !== fingerprint) throw new SafeKeyChangedError();
+    } else {
+      const classicPin = await SecureStore.getItemAsync(await pinStorageKey(client, 'v1'));
+      // Without an X25519 pin this is the first use: the hybrid key is pinned as that was.
+      if (classicPin !== null) {
+        const classic = await pinnedClassicKey(client, projectId);
+        if (!verifySafeImportUpgrade(classic, secret, answer)) throw new SafeKeyChangedError();
+      }
+      await SecureStore.setItemAsync(hybridPinKey, fingerprint);
+    }
+    return {
+      keyId: key.keyId,
+      seal: (binding, value) => sealForSafeHybrid(key, binding, value, getRandomBytes),
+    };
+  } finally {
+    secret.fill(0);
+  }
+}
+
+/** The X25519 import key of ADR 0035, pinned on first use. */
+async function pinnedClassicKey(client: VerityClient, projectId: string) {
   const key = await client.safeSecrets.importKey(projectId);
+  // Only a 32-byte key here: the fingerprint would accept a hybrid key in its place.
+  if (key.publicKey.length !== 44) throw new SafeKeyChangedError();
   const fingerprint = safeImportKeyFingerprint(key.publicKey);
-  const storageKey = await pinStorageKey(client);
+  const storageKey = await pinStorageKey(client, 'v1');
   const pinned = await SecureStore.getItemAsync(storageKey);
   if (pinned === null) await SecureStore.setItemAsync(storageKey, fingerprint);
   else if (pinned !== fingerprint) throw new SafeKeyChangedError();
@@ -80,8 +147,7 @@ export async function createSafeSecret(
   for (let attempt = 0; ; attempt += 1) {
     const key = await pinnedImportKey(client, input.projectId);
     const id = randomUUID();
-    const envelope = sealForSafe(
-      key,
+    const envelope = key.seal(
       {
         projectId: input.projectId,
         secretId: id,
@@ -91,7 +157,6 @@ export async function createSafeSecret(
         importKeyId: key.keyId,
       },
       input.value,
-      getRandomBytes,
     );
     try {
       return await client.safeSecrets.create(input.projectId, {
@@ -118,8 +183,7 @@ export async function replaceSafeSecretValue(
 ): Promise<SafeSecret> {
   const key = await pinnedImportKey(client, input.projectId);
   const version = input.secret.version + 1;
-  const envelope = sealForSafe(
-    key,
+  const envelope = key.seal(
     {
       projectId: input.projectId,
       secretId: input.secret.id,
@@ -132,7 +196,6 @@ export async function replaceSafeSecretValue(
       importKeyId: key.keyId,
     },
     input.value,
-    getRandomBytes,
   );
   return client.safeSecrets.replace(input.projectId, input.secret.id, {
     version,

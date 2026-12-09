@@ -5,6 +5,7 @@ import {
   generateKeyPairSync,
   hkdfSync,
 } from 'node:crypto';
+import { XWing } from '@noble/post-quantum/hybrid.js';
 
 import {
   safeImportBindingText,
@@ -47,6 +48,35 @@ export function sealForSafe(
   return {
     version: 1,
     suite: 'X25519-HKDF-SHA256-AES256GCM',
+    enc: enc.toString('base64'),
+    ciphertext: ciphertext.toString('base64'),
+  };
+}
+
+/** The hybrid import of ADR 0037: X-Wing encapsulation, then the same HKDF and GCM steps. */
+export function sealForSafeHybrid(
+  importPublicKey: string,
+  binding: SafeImportBinding,
+  value: Uint8Array,
+): SafeImportEnvelope {
+  const recipient = Buffer.from(importPublicKey, 'base64');
+  const { cipherText, sharedSecret } = XWing.encapsulate(recipient);
+  const enc = Buffer.from(cipherText);
+  const okm = Buffer.from(
+    hkdfSync(
+      'sha256',
+      sharedSecret,
+      Buffer.concat([enc, recipient]),
+      safeImportKdfInfo(binding, 2),
+      44,
+    ),
+  );
+  const cipher = createCipheriv('aes-256-gcm', okm.subarray(0, 32), okm.subarray(32));
+  cipher.setAAD(Buffer.from(safeImportBindingText(binding), 'utf8'));
+  const ciphertext = Buffer.concat([cipher.update(value), cipher.final(), cipher.getAuthTag()]);
+  return {
+    version: 2,
+    suite: 'XWING-HKDF-SHA256-AES256GCM',
     enc: enc.toString('base64'),
     ciphertext: ciphertext.toString('base64'),
   };

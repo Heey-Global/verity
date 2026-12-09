@@ -2,6 +2,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   createPrivateKey,
   createPublicKey,
   diffieHellman,
@@ -12,18 +13,23 @@ import {
 } from 'node:crypto';
 import { link, open, readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { XWing } from '@noble/post-quantum/hybrid.js';
 import { Encrypter } from 'age-encryption';
 import {
   SAFE_SECRET_VALUE_MAX_BYTES,
   canonicalJson,
+  SAFE_IMPORT_UPGRADE_LABEL,
   safeImportBindingText,
   safeImportKdfInfo,
+  safeImportUpgradeProofText,
   safeSecretAad,
+  type SafeHybridImportKey,
   type SafeImportBinding,
   type SafeImportEnvelope,
   type SafeImportKey,
   type SafeKeyOwner,
 } from '@verity/secret-contracts';
+import { isBackupRecipient } from './backup-recipient.js';
 import { SafeStateNotMountedError, isMountPoint } from './safe-state-mount.js';
 
 /**
@@ -39,8 +45,6 @@ const TAG_BYTES = 16;
 const IMPORT_KEY_GENERATION = 1;
 const PKCS8_X25519 = Buffer.from('302e020100300506032b656e04220420', 'hex');
 const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
-/** A native `age` X25519 recipient; plugin, tag and passphrase recipients are refused. */
-export const AGE_X25519_RECIPIENT = /^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/;
 
 /** A data key as the Server stores it: wrapped by the master key, bound to its owner. */
 export interface WrappedOwnerKey {
@@ -67,6 +71,14 @@ export interface SafeKeyring {
   /** Non-secret identity of the master key, bound into every wrapped owner key. */
   readonly masterKeyId: string;
   readonly importKey: SafeImportKey;
+  /** The hybrid X-Wing import key of ADR 0037, derived from the same master key. */
+  readonly hybridImportKey: SafeHybridImportKey;
+  /**
+   * Proves to an app that pinned {@link importKey} that this Safe holds its private half,
+   * bound to {@link hybridImportKey}: base64 HMAC-SHA256 keyed from X25519 with the
+   * app's fresh `challenge` (raw public key, base64). See `safeHybridImportKeyAnswerSchema`.
+   */
+  proveHybridImportKey(challenge: string): string;
   createOwnerKey(owner: SafeKeyOwner): WrappedOwnerKey;
   sealValue(value: Uint8Array, identity: SafeValueIdentity, ownerKey: WrappedOwnerKey): SealedValue;
   /** The caller owns and wipes the returned buffer. */
@@ -74,7 +86,7 @@ export interface SafeKeyring {
   /** Decrypts a value the app sealed for the import key; the caller wipes it. */
   openImport(binding: SafeImportBinding, envelope: SafeImportEnvelope): Uint8Array;
   /**
-   * The master key encrypted for an `age` X25519 recipient: the backup recovery key's
+   * The master key encrypted for a native `age` recipient: the backup recovery key's
    * public half (ADR 0035). Whom to encrypt for is the escrow module's decision.
    */
   sealMasterKeyFor(recipient: string): Promise<Uint8Array>;
@@ -221,6 +233,58 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
     keyId: `imp_${createHash('sha256').update(importPublic).digest('hex').slice(0, 16)}`,
     publicKey: importPublic.toString('base64'),
   };
+  // X-Wing's secret key is its 32-byte seed; it lives as long as the master key copy.
+  const hybridSecret = derive(
+    masterKey,
+    `verity-safe-import-key/v2\ngeneration=${String(IMPORT_KEY_GENERATION)}`,
+    KEY_BYTES,
+  );
+  const hybridPublic = Buffer.from(XWing.keygen(hybridSecret).publicKey);
+  const hybridImportKey: SafeHybridImportKey = {
+    keyId: `imp_${createHash('sha256').update(hybridPublic).digest('hex').slice(0, 16)}`,
+    publicKey: hybridPublic.toString('base64'),
+  };
+
+  /** X25519 with the import key; refuses malformed and low-order peers alike. */
+  const agree = (peer: Buffer): Buffer => {
+    // OpenSSL itself refuses some malformed or low-order keys; every refusal is the
+    // same generic error, so the Server learns nothing about which check failed.
+    let shared: Buffer;
+    try {
+      shared = diffieHellman({
+        privateKey: importPrivate,
+        publicKey: createPublicKey({
+          key: Buffer.concat([SPKI_X25519, peer]),
+          format: 'der',
+          type: 'spki',
+        }),
+      });
+    } catch {
+      throw new SafeKeyringError();
+    }
+    // A low-order peer key yields an all-zero secret every party can compute.
+    if (timingSafeEqual(shared, Buffer.alloc(shared.length))) {
+      shared.fill(0);
+      throw new SafeKeyringError();
+    }
+    return shared;
+  };
+
+  /** The shared secret of an envelope and the public key it was sealed for. */
+  const decapsulate = (envelope: SafeImportEnvelope): { shared: Buffer; recipient: Buffer } => {
+    const enc = Buffer.from(envelope.enc, 'base64');
+    if (envelope.version === 1) return { shared: agree(enc), recipient: importPublic };
+    let secret: Uint8Array;
+    try {
+      // ML-KEM rejects a forged ciphertext implicitly: the secret then opens nothing.
+      secret = XWing.decapsulate(enc, hybridSecret);
+    } catch {
+      throw new SafeKeyringError();
+    }
+    const shared = Buffer.from(secret);
+    secret.fill(0);
+    return { shared, recipient: hybridPublic };
+  };
 
   const unwrap = (ownerKey: WrappedOwnerKey, owner: SafeKeyOwner): Buffer =>
     unwrapOwnerKey(masterKey, masterKeyId, ownerKey, owner);
@@ -228,6 +292,32 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
   return {
     masterKeyId,
     importKey,
+    hybridImportKey,
+    proveHybridImportKey(challenge) {
+      const peer = Buffer.from(challenge, 'base64');
+      if (peer.length !== KEY_BYTES) throw new SafeKeyringError();
+      const shared = agree(peer);
+      try {
+        const macKey = Buffer.from(
+          hkdfSync(
+            'sha256',
+            shared,
+            Buffer.concat([peer, importPublic]),
+            SAFE_IMPORT_UPGRADE_LABEL,
+            KEY_BYTES,
+          ),
+        );
+        try {
+          return createHmac('sha256', macKey)
+            .update(safeImportUpgradeProofText(hybridImportKey), 'utf8')
+            .digest('base64');
+        } finally {
+          macKey.fill(0);
+        }
+      } finally {
+        shared.fill(0);
+      }
+    },
     createOwnerKey(owner) {
       const keyId = `dek_${randomBytes(12).toString('hex')}`;
       const key = randomBytes(KEY_BYTES);
@@ -273,7 +363,7 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
       }
     },
     async sealMasterKeyFor(recipient) {
-      if (!AGE_X25519_RECIPIENT.test(recipient)) throw new SafeKeyringError();
+      if (!isBackupRecipient(recipient)) throw new SafeKeyringError();
       const encrypter = new Encrypter();
       encrypter.addRecipient(recipient);
       // age copies the plaintext into its own buffers; this copy is wiped either way.
@@ -285,32 +375,16 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
       }
     },
     openImport(binding, envelope) {
-      if (binding.importKeyId !== importKey.keyId) throw new SafeKeyringError();
-      const enc = Buffer.from(envelope.enc, 'base64');
-      // OpenSSL itself refuses some malformed or low-order keys; every refusal is the
-      // same generic error, so the Server learns nothing about which check failed.
-      let shared: Buffer;
+      const expected = envelope.version === 1 ? importKey.keyId : hybridImportKey.keyId;
+      if (binding.importKeyId !== expected) throw new SafeKeyringError();
+      const { shared, recipient } = decapsulate(envelope);
       try {
-        shared = diffieHellman({
-          privateKey: importPrivate,
-          publicKey: createPublicKey({
-            key: Buffer.concat([SPKI_X25519, enc]),
-            format: 'der',
-            type: 'spki',
-          }),
-        });
-      } catch {
-        throw new SafeKeyringError();
-      }
-      try {
-        // A low-order ephemeral key yields an all-zero secret every party can compute.
-        if (timingSafeEqual(shared, Buffer.alloc(shared.length))) throw new SafeKeyringError();
         const okm = Buffer.from(
           hkdfSync(
             'sha256',
             shared,
-            Buffer.concat([enc, importPublic]),
-            Buffer.from(safeImportKdfInfo(binding), 'utf8'),
+            Buffer.concat([Buffer.from(envelope.enc, 'base64'), recipient]),
+            Buffer.from(safeImportKdfInfo(binding, envelope.version), 'utf8'),
             KEY_BYTES + IV_BYTES,
           ),
         );

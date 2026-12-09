@@ -450,3 +450,11 @@ reaches disk or logs. Deliberately break each guard before trusting it.
 - [Knowledge realms and namespaces](0018-knowledge-realms-and-namespaces.md)
 - [Project sandbox sleep and automatic wake](0020-project-sandbox-sleep-and-automatic-wake.md)
 - [Enrollment storage and recovery lifetime](../protocols/uplink-enrollment-storage-v1.md)
+
+## Hybrid backup recipients
+
+[ADR 0037](0037-hybrid-post-quantum-key-establishment.md) adds age's native
+hybrid X25519 and ML-KEM-768 recipient for new key generations. Installations
+with older host helpers continue to generate X25519 keys. Both identity
+types use the same recovery key wrapper and existing snapshots keep their
+original recipient and recovery key.

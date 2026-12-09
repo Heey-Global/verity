@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   positiveVersionSchema,
+  safeHybridImportKeyRequestSchema,
   safeImportEnvelopeSchema,
   safeSecretNameSchema,
   safeSecretUsageSchema,
@@ -281,6 +282,32 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       // Only the key: the app computes the fingerprint it pins itself.
       return await ctx.safe.importKey();
     } catch (error) {
+      return safeFailure(reply, error);
+    }
+  });
+
+  // The hybrid key of ADR 0037. A Safe without it answers 404 like an older Server, so
+  // an app that has not moved its pin yet keeps using the X25519 key.
+  app.post('/projects/:id/safe-secrets/import-key/hybrid', async (request, reply) => {
+    const params = projectParams.safeParse(request.params);
+    const input = safeHybridImportKeyRequestSchema.safeParse(request.body);
+    if (!params.success || !input.success)
+      return reply.code(400).send({ error: 'invalid challenge' });
+    if ((await ctx.store.getProject(params.data.id)) === undefined)
+      return reply.code(404).send({ error: 'project not found' });
+    try {
+      // The proof is for the app; the Server cannot check or forge it.
+      return await ctx.safe.hybridImportKey(input.data.challenge);
+    } catch (error) {
+      if (error instanceof SecretSafeOutdatedError)
+        return refuse(
+          reply,
+          404,
+          'safe_hybrid_key_unavailable',
+          'The Secret Safe does not offer a post-quantum import key yet.',
+        );
+      if (error instanceof SafeKeyringError)
+        return reply.code(400).send({ error: 'invalid challenge' });
       return safeFailure(reply, error);
     }
   });

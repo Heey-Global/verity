@@ -58,6 +58,10 @@ setup_backup_prerequisites() {
   run_dir="${VERITY_SYSTEMD_RUN_DIR:-/run/systemd/system}"
   install -d -m 0755 -o root -g root "$libexec"
   install -o root -g root -m 0755 "$repo_root/deploy/host/verity-backup-identity" "$libexec/verity-backup-identity"
+  # Publish the marker without opening a path in the Server-writable directory as root.
+  # A failure only keeps new backup keys on X25519; it must not stop the installation.
+  ln -sfnT -- supported "$request_dir/hybrid-age-v1" ||
+    printf 'verity-install: could not publish hybrid backup support; new backup keys stay X25519\n' >&2
   if command -v systemctl >/dev/null 2>&1 && [[ -d $run_dir ]]; then
     install -d -m 0755 -o root -g root "$unit_dir"
     cat > "$unit_dir/verity-backup-identity.service" <<UNIT

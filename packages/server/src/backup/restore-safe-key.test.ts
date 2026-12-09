@@ -6,7 +6,6 @@ import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { SafeKeyEscrowStore } from '@verity/store';
 import { recipientFingerprint, safeMasterKeyId } from '@verity/vault';
 import { createSafeKeyring } from '@verity/vault/testing';
-import { Encrypter } from 'age-encryption';
 import { sql } from 'kysely';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -43,41 +42,45 @@ async function escrowFor(
   key: Uint8Array = master,
   recordedKeyId: string = safeMasterKeyId(master),
 ): Promise<void> {
-  const encrypter = new Encrypter();
-  encrypter.addRecipient(recipient);
+  const keyring = createSafeKeyring(key);
   await new SafeKeyEscrowStore(ctx.db).record({
     reason: 'initial',
     masterKeyId: recordedKeyId,
     keyGeneration: 3,
     recipientFingerprint: recipientFingerprint(recipient),
-    envelope: Buffer.from(await encrypter.encrypt(key)).toString('base64'),
+    envelope: Buffer.from(await keyring.sealMasterKeyFor(recipient)).toString('base64'),
   });
 }
 
 describe('stored secrets on a restored host', () => {
-  it('restores the escrowed key for the recovery key that opens the snapshot', async () => {
-    const { recoveryKey, host } = await generateBackupKeys();
-    await escrowFor(host.recipient);
-    expect(await inspectSafeKeyEscrow(client, recoveryKey)).toEqual({
-      status: 'restorable',
-      secrets: 0,
-    });
-    const restored = await restoreSafeKeyFromEscrow({
-      client,
-      recoveryKey,
-      recipient: host.recipient,
-      keyGeneration: 1,
-      directory,
-      owner,
-    });
-    expect(restored.status).toBe('restored');
-    expect(await readFile(join(directory, 'safe-master.key'))).toEqual(Buffer.from(master));
-    // The new installation's generation, not the snapshot's, is what the Safe pins.
-    expect(JSON.parse(await readFile(join(directory, 'safe-escrow.json'), 'utf8'))).toMatchObject({
-      recipient: host.recipient,
-      keyGeneration: 1,
-    });
-  });
+  it.each([false, true])(
+    'restores the escrowed key for the recovery key that opens the snapshot (hybrid: %s)',
+    async (hybrid) => {
+      const { recoveryKey, host } = await generateBackupKeys(hybrid);
+      await escrowFor(host.recipient);
+      expect(await inspectSafeKeyEscrow(client, recoveryKey)).toEqual({
+        status: 'restorable',
+        secrets: 0,
+      });
+      const restored = await restoreSafeKeyFromEscrow({
+        client,
+        recoveryKey,
+        recipient: host.recipient,
+        keyGeneration: 1,
+        directory,
+        owner,
+      });
+      expect(restored.status).toBe('restored');
+      expect(await readFile(join(directory, 'safe-master.key'))).toEqual(Buffer.from(master));
+      // The new installation's generation, not the snapshot's, is what the Safe pins.
+      expect(JSON.parse(await readFile(join(directory, 'safe-escrow.json'), 'utf8'))).toMatchObject(
+        {
+          recipient: host.recipient,
+          keyGeneration: 1,
+        },
+      );
+    },
+  );
 
   it('says beforehand when the snapshot has no escrow or one for another key', async () => {
     const { recoveryKey } = await generateBackupKeys();
