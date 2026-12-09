@@ -274,15 +274,16 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
   const decapsulate = (envelope: SafeImportEnvelope): { shared: Buffer; recipient: Buffer } => {
     const enc = Buffer.from(envelope.enc, 'base64');
     if (envelope.version === 1) return { shared: agree(enc), recipient: importPublic };
+    let secret: Uint8Array;
     try {
       // ML-KEM rejects a forged ciphertext implicitly: the secret then opens nothing.
-      return {
-        shared: Buffer.from(XWing.decapsulate(enc, hybridSecret)),
-        recipient: hybridPublic,
-      };
+      secret = XWing.decapsulate(enc, hybridSecret);
     } catch {
       throw new SafeKeyringError();
     }
+    const shared = Buffer.from(secret);
+    secret.fill(0);
+    return { shared, recipient: hybridPublic };
   };
 
   const unwrap = (ownerKey: WrappedOwnerKey, owner: SafeKeyOwner): Buffer =>
