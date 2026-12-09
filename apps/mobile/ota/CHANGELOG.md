@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.100.2](https://github.com/Heey-Global/verity/compare/mobile-v1.100.1...mobile-v1.100.2) (2026-12-09)
+
+
+### Features
+
+* **secrets:** destinations for project secrets, enforced for brokered HTTP (ADR 0036) ([#3357](https://github.com/Heey-Global/verity/issues/3357)) ([5fec15c](https://github.com/Heey-Global/verity/commit/5fec15ce958b11ca483964d1fba1c274e1920c83))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3361](https://github.com/Heey-Global/verity/issues/3361)) ([ba9a9c1](https://github.com/Heey-Global/verity/commit/ba9a9c1d5c87d50943bd177bd353934a615d8c6e))
+* **deps:** update dependency @devcontainers/cli to v0.92.0 ([#3362](https://github.com/Heey-Global/verity/issues/3362)) ([22b2659](https://github.com/Heey-Global/verity/commit/22b26592b8f37617a5276d4ef399f45b8a6cdd6d))
+
 ## [1.100.1](https://github.com/Heey-Global/verity/compare/mobile-v1.100.0...mobile-v1.100.1) (2026-12-07)
 
 
