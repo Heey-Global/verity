@@ -1,5 +1,28 @@
 import { createConnection } from 'node:net';
+import type { TrustedCliEntryScript } from '@verity/secret-contracts';
 import type { TrustedCliOutputSink } from './runner-supervisor-client.js';
+
+export interface TrustedCliExecutionInput {
+  turnId: string;
+  /** Gateway call id used to correlate the sanitized failure with its audit record. */
+  correlationId?: string;
+  secrets: readonly {
+    secretAlias: string;
+    env: string;
+    injection?: 'env' | 'file';
+    secret: string;
+    encoding?: 'base64';
+  }[];
+  command: readonly string[];
+  entryScript?: TrustedCliEntryScript;
+  /**
+   * The secrets are placeholders (ADR 0036): the Sandbox starts the command behind its
+   * egress connector and the project CA, or refuses with
+   * `validation_egress_proxy_unavailable`. Only for a Sandbox whose supervisor reports
+   * `secretPlaceholderVersion`; an older one ignores the flag.
+   */
+  egressProxy?: true;
+}
 
 // One trusted CLI request to the runner supervisor, over its socket.
 

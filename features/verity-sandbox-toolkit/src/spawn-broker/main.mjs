@@ -38,6 +38,12 @@ export {
   validateAgentSignalTraceLease,
 } from './session-home.mjs';
 export {
+  EGRESS_PROXY_ENV_NAMES,
+  EGRESS_PROXY_UNAVAILABLE_ERROR,
+  prepareTrustedCliEgressProxy,
+  trustedCliEgressProxyEnv,
+} from './egress-proxy.mjs';
+export {
   LEGACY_TRUSTED_CLI_ARGV_POLICY_SUFFIX,
   PROCESS_TREE_KILL_GRACE_MS,
   SCRIPT_ISOLATION_UNAVAILABLE_ERROR,

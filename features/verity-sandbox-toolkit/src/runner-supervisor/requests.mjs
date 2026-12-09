@@ -245,6 +245,10 @@ export async function handleSupervisorRequest(
         planningIsolation: capabilities.scriptIsolation,
         knowledgeIsolation: capabilities.scriptIsolation,
         scriptIsolation: capabilities.scriptIsolation,
+        // Placeholder runs (ADR 0036): this supervisor forwards `egressProxy`, and its
+        // broker starts such a run only behind a connector that tunnels to the Safe.
+        // The Server offers placeholders only to a Sandbox that reports this.
+        secretPlaceholderVersion: 1,
       };
     case 'prepare-session-home':
       return await sessionHomeRequest('prepare-session-home', request.sessionId, request);

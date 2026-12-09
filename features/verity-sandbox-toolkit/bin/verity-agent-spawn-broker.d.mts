@@ -83,6 +83,10 @@ export interface AgentSpawnBrokerOptions {
   /** Internal launch option populated only from a validated root-owned lease. */
   signalTraceSeconds?: number;
   connectorConfigPath?: string;
+  /** Test seams for placeholder runs; production probes the connector and reads the
+   *  system trust store. */
+  egressProxyFetch?: typeof fetch;
+  systemCaBundles?: readonly string[];
   shutdownGraceMs?: number;
   maxFrameBytes?: number;
   spawnChild?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -150,9 +154,31 @@ export function trustedCliLaunchSpec(
       loading: 'isolated' | 'dynamic';
       dynamicRoot?: string;
     };
+    /** Set by the broker from {@link prepareTrustedCliEgressProxy}, never by a request. */
+    egressProxyEnv?: TrustedCliEgressProxy;
   },
   options: AgentSpawnBrokerOptions,
 ): { command: string; args: string[]; spawnOptions: SpawnOptions };
+
+/** What a placeholder run (ADR 0036) is started behind, from container configuration. */
+export interface TrustedCliEgressProxy {
+  proxyUrl: string;
+  caFile: string;
+  bundleFile: string;
+}
+export const EGRESS_PROXY_ENV_NAMES: ReadonlySet<string>;
+export const EGRESS_PROXY_UNAVAILABLE_ERROR: string;
+export function prepareTrustedCliEgressProxy(
+  connectorUrl: string | undefined,
+  options?: {
+    env?: NodeJS.ProcessEnv;
+    fetch?: typeof fetch;
+    connectorTimeoutMs?: number;
+    systemCaBundles?: readonly string[];
+    secretDir?: string;
+  },
+): Promise<TrustedCliEgressProxy>;
+export function trustedCliEgressProxyEnv(proxy: TrustedCliEgressProxy): Record<string, string>;
 
 export function resolveAgentWorktreeRoots(
   options?: Pick<AgentSpawnBrokerOptions, 'worktreeRoot' | 'sharedSessionRoot'>,

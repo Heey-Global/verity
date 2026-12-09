@@ -38,6 +38,7 @@ const CODES = [
   'validation_interpreter_operand_missing',
   'validation_file_operand_missing',
   'validation_script_isolation_unavailable',
+  'validation_egress_proxy_unavailable',
   'materialization_secret_file_exists',
   'materialization_path_permissions',
   'materialization_path_missing',

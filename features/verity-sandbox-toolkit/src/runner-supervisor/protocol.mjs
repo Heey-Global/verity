@@ -419,6 +419,7 @@ export async function runTrustedCliViaBroker(rawRequest, options = {}) {
     request.command.length > 256 ||
     request.command.some((part) => typeof part !== 'string' || Buffer.byteLength(part) > 16_384) ||
     !request.command[0].startsWith('/') ||
+    (request.egressProxy !== undefined && request.egressProxy !== true) ||
     (request.entryScript !== undefined &&
       (!isObject(request.entryScript) ||
         typeof request.entryScript.path !== 'string' ||
@@ -592,6 +593,7 @@ export async function runTrustedCliViaBroker(rawRequest, options = {}) {
           // is reported to the agent as command[n].
           args: request.command.slice(1),
           ...(request.entryScript === undefined ? {} : { entryScript: request.entryScript }),
+          ...(request.egressProxy === true ? { egressProxy: true } : {}),
           cwd: startRequest.cwd,
           secrets: request.secrets.map((entry) => ({
             name: entry.env,

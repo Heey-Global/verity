@@ -91,7 +91,16 @@ The process receives `HTTPS_PROXY` pointing at the sandbox egress connector,
 with a bundle of the system roots and that CA, because `SSL_CERT_FILE` replaces
 the trust store of OpenSSL-based tools instead of adding to it. It also gets
 `NODE_USE_ENV_PROXY=1`, without which Node's own `https` and `fetch` ignore the
-proxy. A tool that ignores the proxy anyway sends the placeholder directly to
+proxy, and `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` with the same bundle, which
+Python `requests` and some curl builds read instead of `SSL_CERT_FILE`. Only
+HTTPS goes through the connector, and loopback stays direct. The Sandbox sets
+these variables from its own configuration, after the delivered secrets, and
+refuses a secret aimed at one of them. It starts such a run only when its
+connector reports a protocol that tunnels to the Safe and the project CA is
+readable; otherwise the run is refused before it starts. The Server offers
+placeholder delivery only to a Sandbox whose runner supervisor reports
+`secretPlaceholderVersion`, because an older Sandbox would ignore the request
+for a proxy. A tool that ignores the proxy anyway sends the placeholder directly to
 the provider, where it fails; such a tool needs the plaintext exception below. The connector forwards `CONNECT` for hosts that match a destination of a
 live placeholder to the Safe over the project's mutually authenticated
 channel. Every other host goes direct, still under the project's normal egress

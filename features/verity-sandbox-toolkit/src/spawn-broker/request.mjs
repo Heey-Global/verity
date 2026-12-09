@@ -22,6 +22,7 @@ import {
 import { constants, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { URL } from 'node:url';
+import { EGRESS_PROXY_ENV_NAMES } from './egress-proxy.mjs';
 import {
   trustedCliEntryScriptArgIndex,
   trustedCliSecretPath,
@@ -725,7 +726,12 @@ export async function validateSpawnRequest(raw, options) {
             secret.injection === 'env' ||
             secret.injection === 'file'),
       ) ||
-      new Set(raw.secrets.map((secret) => secret.name)).size !== raw.secrets.length
+      new Set(raw.secrets.map((secret) => secret.name)).size !== raw.secrets.length ||
+      (raw.egressProxy !== undefined && raw.egressProxy !== true) ||
+      // A placeholder run's proxy and trust store are fixed by this broker; a secret
+      // must not be able to name where its placeholders are sent.
+      (raw.egressProxy === true &&
+        raw.secrets.some((secret) => EGRESS_PROXY_ENV_NAMES.has(secret.name)))
     ) {
       throw new Error('invalid trusted CLI spawn request');
     }
@@ -828,6 +834,7 @@ export async function validateSpawnRequest(raw, options) {
       ...(raw.correlationId === undefined ? {} : { correlationId: raw.correlationId }),
       secrets: raw.secrets,
       ...(approvedEntryScript === undefined ? {} : { entryScript: approvedEntryScript }),
+      ...(raw.egressProxy === true ? { egressProxy: true } : {}),
     };
   }
   if (

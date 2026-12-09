@@ -1,4 +1,5 @@
 import { capacityLeaseRequest, ensureCapacityLeaseRoot } from './capacity-leases.mjs';
+import { prepareTrustedCliEgressProxy } from './egress-proxy.mjs';
 import { spawn } from 'node:child_process';
 import { createManagedSecretServers } from '../../bin/verity-managed-secret-servers.mjs';
 import { createConnection, createServer } from 'node:net';
@@ -644,6 +645,25 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             (request.kind === 'agent' && (request.knowledgeIsolation || request.planning)))
         ) {
           throw new Error(SCRIPT_ISOLATION_UNAVAILABLE_ERROR);
+        }
+        // Also before anything is staged: a placeholder run without its proxy would
+        // send the placeholders straight to the provider, so it never starts.
+        if (request.kind === 'trusted-cli' && request.egressProxy === true) {
+          request.egressProxyEnv = await prepareTrustedCliEgressProxy(
+            await readConnectorUrl(connectorConfigPath, connectorConfigOwner).catch(
+              () => undefined,
+            ),
+            {
+              env: options.env ?? process.env,
+              secretDir: options.secretDir,
+              ...(options.egressProxyFetch === undefined
+                ? {}
+                : { fetch: options.egressProxyFetch }),
+              ...(options.systemCaBundles === undefined
+                ? {}
+                : { systemCaBundles: options.systemCaBundles }),
+            },
+          );
         }
         if (closing || connectionClosed) throw new Error('agent spawn request was detached');
         const connectorUrl =
