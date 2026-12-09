@@ -80,8 +80,10 @@ and by whom it was added. The Safe accepts at most 32 devices.
   Safe refuses to remove the last device, so a signed removal never reopens
   trust on first use; only the host command below empties the registry.
 - **No device left:** an administrator runs a host command inside the Safe's
-  container that clears the registry. The next enrollment is trust on first use
-  again. The Safe logs the reset, and the Server notifies every device. The
+  container that asks the Safe to clear the registry. It leaves only a marker
+  beside the registry, which the Safe applies before its next registry
+  operation, so the Safe stays the only writer of the registry. The next
+  enrollment is trust on first use again. The Safe logs the reset, and the Server notifies every device. The
   command is
   `docker compose exec verity-agent-gateway node packages/vault/dist/reset-approval-devices.js`.
 

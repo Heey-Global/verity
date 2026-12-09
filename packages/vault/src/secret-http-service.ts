@@ -1267,7 +1267,7 @@ export async function revokeSecretPlaceholder(options: {
 function throwApprovalFailure(answer: unknown): never {
   const failure = errorFrameSchema.safeParse(answer);
   if (failure.success && failure.data.kind === 'approval-refused') {
-    throw new SafeApprovalRefusedError(failure.data.reason ?? 'wrong-kind');
+    throw new SafeApprovalRefusedError(failure.data.reason ?? 'unavailable');
   }
   throw new RestrictedHttpJsonRejectedError();
 }

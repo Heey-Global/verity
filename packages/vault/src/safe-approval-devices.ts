@@ -221,22 +221,14 @@ function withLog(
   };
 }
 
-/** How long a change waits for the file lock before it refuses as `busy`. */
-const LOCK_WAIT_MS = 5_000;
-/** A lock older than this was left by a process that died; changes take milliseconds. */
-const LOCK_STALE_MS = 30_000;
-
-/** Changes run one at a time per file, so two enrollments cannot both be first. */
+/** Changes run one at a time per file, so two enrollments cannot both be first. The
+ *  gateway is the only process that writes the file: the host reset only leaves a marker
+ *  (see {@link requestApprovalDeviceReset}), which this queue applies. */
 const queues = new Map<string, Promise<unknown>>();
 
-/**
- * One change at a time: in this process by a queue, across processes by a lock file, which
- * the host reset takes as well. Without it, a reset and an enrollment that read the file
- * together would each write their own result over the other's.
- */
 function serialized<T>(path: string, work: () => Promise<T>): Promise<T> {
   const previous = queues.get(path) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => withFileLock(path, work));
+  const next = previous.catch(() => undefined).then(work);
   queues.set(path, next);
   void next
     .finally(() => {
@@ -244,31 +236,6 @@ function serialized<T>(path: string, work: () => Promise<T>): Promise<T> {
     })
     .catch(() => undefined);
   return next;
-}
-
-async function withFileLock<T>(path: string, work: () => Promise<T>): Promise<T> {
-  const lock = `${path}.lock`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      await (await open(lock, 'wx', 0o600)).close();
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const held = await stat(lock).catch(() => undefined);
-      if (held !== undefined && Date.now() - held.mtimeMs > LOCK_STALE_MS) {
-        await unlink(lock).catch(() => undefined);
-        continue;
-      }
-      if (Date.now() >= deadline) throw new SafeApprovalRefusedError('busy');
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
-  try {
-    return await work();
-  } finally {
-    await unlink(lock).catch(() => undefined);
-  }
 }
 
 /**
@@ -380,22 +347,65 @@ export async function removeApprovalDevice(options: {
   });
 }
 
+/** The marker the host command leaves for a reset, beside the registry. */
+export function safeApprovalResetPath(path: string): string {
+  return `${path}.reset-requested`;
+}
+
 /**
- * Clears the registry; the next enrollment is trusted on first use again. Only the host
- * command calls this, never the Safe socket. Consumed IDs and the log are kept.
+ * Asks the gateway to clear the registry. Only the host command calls this, never the
+ * Safe socket. It writes nothing but a marker, created exclusively, so it never races the
+ * gateway's own writes; the gateway applies it before its next registry operation.
+ * Returns `false` when a reset was already pending.
  */
-export function resetApprovalDevices(options: { path: string; now?: () => Date }): Promise<number> {
-  return serialized(options.path, async () => {
-    const now = (options.now ?? (() => new Date()))();
-    const state = await readStateOrEmpty(options.path, now);
-    await writeState(options.path, {
-      format: 1,
-      devices: [],
-      consumed: state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime()),
-      log: withLog(state, [{ at: now.toISOString(), event: 'reset' }]),
-    });
-    return state.devices.length;
+export async function requestApprovalDeviceReset(options: { path: string }): Promise<boolean> {
+  try {
+    const handle = await open(safeApprovalResetPath(options.path), 'wx', 0o600);
+    try {
+      await handle.writeFile(`${new Date().toISOString()}\n`);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  }
+}
+
+/** Applies a pending host reset: the registry is cleared and the reset logged, keeping
+ *  consumed IDs. Runs inside the queue, before any read that decides on trust. */
+async function applyPendingReset(path: string, now: Date): Promise<void> {
+  const marker = safeApprovalResetPath(path);
+  try {
+    await stat(marker);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  const state = await readStateOrEmptyAsIs(path, now);
+  await writeState(path, {
+    format: 1,
+    devices: [],
+    consumed: state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime()),
+    log: withLog(state, [{ at: now.toISOString(), event: 'reset' }]),
   });
+  // A crash before this unlink applies the reset once more, which only logs it again.
+  await unlink(marker);
+  console.warn(
+    `verity-agent-gateway: approval devices reset on the host; ${String(state.devices.length)} device(s) removed`,
+  );
+}
+
+/** The registry and log, after any pending host reset; empty before the first enrollment. */
+export function listApprovalDevices(options: {
+  path: string;
+  now?: () => Date;
+}): Promise<SafeApprovalState> {
+  return serialized(options.path, () =>
+    readStateOrEmpty(options.path, (options.now ?? (() => new Date()))()),
+  );
 }
 
 /** The registry and log as stored; `undefined` before the first enrollment. */
@@ -417,6 +427,11 @@ export async function readSafeApprovalState(path: string): Promise<SafeApprovalS
 }
 
 async function readStateOrEmpty(path: string, now: Date): Promise<SafeApprovalState> {
+  await applyPendingReset(path, now);
+  return await readStateOrEmptyAsIs(path, now);
+}
+
+async function readStateOrEmptyAsIs(path: string, now: Date): Promise<SafeApprovalState> {
   return (
     (await readSafeApprovalState(path)) ?? {
       format: 1,
@@ -498,12 +513,15 @@ export async function answerApprovalDeviceFrame(
   const { path, safe } = options;
   if (path === undefined || safe === undefined) throw new SafeApprovalRefusedError('unavailable');
   if (listFrameSchema.safeParse(frame).success) {
-    const state = await readSafeApprovalState(path);
+    const state = await listApprovalDevices({
+      path,
+      ...(options.now === undefined ? {} : { now: options.now }),
+    });
     return {
       type: 'approval-devices',
-      devices: state?.devices ?? [],
-      log: state?.log.entries ?? [],
-      total: state?.log.total ?? 0,
+      devices: state.devices,
+      log: state.log.entries,
+      total: state.log.total,
     } satisfies z.infer<typeof approvalDevicesFrameSchema>;
   }
   const enroll = enrollFrameSchema.safeParse(frame);

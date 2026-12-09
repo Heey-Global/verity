@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,7 +20,9 @@ import {
   enrollApprovalDevice,
   readSafeApprovalState,
   removeApprovalDevice,
-  resetApprovalDevices,
+  listApprovalDevices,
+  requestApprovalDeviceReset,
+  safeApprovalResetPath,
   safeApprovalFingerprint,
   type SafeApprovalRefusal,
 } from './safe-approval-devices.js';
@@ -362,25 +364,6 @@ describe('approval device registry (ADR 0038)', () => {
     expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
   });
 
-  it('waits for another process holding the lock, and breaks a stale one', async () => {
-    // The host reset runs in its own process; without the lock file, its write and an
-    // enrollment's could each undo the other.
-    const lock = `${path}.lock`;
-    await writeFile(lock, '');
-    const pending = enroll(device());
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(await readSafeApprovalState(path)).toBeUndefined();
-    await rm(lock);
-    await pending;
-    expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
-    // A lock left by a process that died does not block the Safe for good.
-    await writeFile(lock, '');
-    const old = new Date(Date.now() - 60_000);
-    await utimes(lock, old, old);
-    await resetApprovalDevices({ path, now });
-    expect((await readSafeApprovalState(path))?.devices).toHaveLength(0);
-  });
-
   it('refuses everything on a damaged file instead of starting over', async () => {
     // Starting over empty would hand the next caller trust on first use.
     await writeFile(path, '{"format":1,"devices":[]', { mode: 0o600 });
@@ -398,21 +381,42 @@ describe('approval device registry (ADR 0038)', () => {
     await expect(readSafeApprovalState(path)).rejects.toBeInstanceOf(SafeApprovalStateDamagedError);
   });
 
-  it('clears the registry on the host and logs the reset', async () => {
+  it('clears the registry on the host only through the gateway, and logs it', async () => {
     const first = device();
     await enroll(first);
-    expect(await resetApprovalDevices({ path, now })).toBe(1);
+    expect(await requestApprovalDeviceReset({ path })).toBe(true);
+    expect(await requestApprovalDeviceReset({ path })).toBe(false);
+    // The host command writes no registry of its own, so it cannot race the gateway's
+    // writes; the registry is untouched until the gateway applies the marker.
+    expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
     const next = await enroll(device());
     expect(next.addedBy).toEqual({ kind: 'first-use' });
     const events = (await readSafeApprovalState(path))?.log.entries.map((entry) => entry.event);
     expect(events).toEqual(['first-use', 'reset', 'first-use']);
+    await expect(access(safeApprovalResetPath(path))).rejects.toThrow();
+  });
+
+  it('applies a pending reset before listing, and before a removal', async () => {
+    const first = device();
+    const second = device();
+    await enroll(first);
+    await enroll(second, additionOf(first, second));
+    await requestApprovalDeviceReset({ path });
+    // A removal signed by a device the host just reset must not count.
+    await refused(
+      removeApprovalDevice({ path, safe: SAFE, now, approval: removalOf(first, second) }),
+      'unknown-device',
+    );
+    await requestApprovalDeviceReset({ path });
+    expect((await listApprovalDevices({ path, now })).devices).toEqual([]);
   });
 
   it('keeps the newest log entries and counts every event', async () => {
     const first = device();
     await enroll(first);
     for (let index = 0; index < SAFE_APPROVAL_LOG_LIMIT; index++) {
-      await resetApprovalDevices({ path, now });
+      await requestApprovalDeviceReset({ path });
+      await listApprovalDevices({ path, now });
     }
     const state = await readSafeApprovalState(path);
     expect(state?.log.entries).toHaveLength(SAFE_APPROVAL_LOG_LIMIT);

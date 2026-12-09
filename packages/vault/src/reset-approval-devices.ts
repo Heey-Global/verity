@@ -1,17 +1,30 @@
-import { resetApprovalDevices, safeApprovalStatePath } from './safe-approval-devices.js';
+import { stat } from 'node:fs/promises';
+import { requestApprovalDeviceReset, safeApprovalStatePath } from './safe-approval-devices.js';
 
 /**
- * Host command for a lost last approval device (ADR 0038): clears the Safe's registry so
- * the next enrollment is trusted on first use again. It runs inside the gateway container,
- * where only someone with access to the host can start it:
+ * Host command for a lost last approval device (ADR 0038): asks the Safe to clear its
+ * registry, so the next enrollment is trusted on first use again. It runs inside the
+ * gateway container, where only someone with access to the host can start it:
  *
  *   docker compose exec verity-agent-gateway node packages/vault/dist/reset-approval-devices.js
  *
- * The reset is recorded in the registry file's log, which no Safe socket operation can change.
+ * It leaves a marker beside the registry, which the gateway applies and logs before its
+ * next registry operation; the gateway remains the only writer of the registry itself.
  */
 const masterKeyPath =
   process.env.VERITY_SAFE_MASTER_KEY_PATH ?? '/var/lib/verity-agent-gateway/safe-master.key';
-const removed = await resetApprovalDevices({ path: safeApprovalStatePath(masterKeyPath) });
+try {
+  await stat(masterKeyPath);
+} catch {
+  // A marker anywhere else would reset nothing while reporting success.
+  console.error(
+    `verity-agent-gateway: no Safe master key at ${masterKeyPath}; set VERITY_SAFE_MASTER_KEY_PATH to the gateway's key path. Nothing was reset.`,
+  );
+  process.exit(1);
+}
+const requested = await requestApprovalDeviceReset({ path: safeApprovalStatePath(masterKeyPath) });
 console.warn(
-  `verity-agent-gateway: approval devices reset on the host; ${String(removed)} device(s) removed. The next device to enroll is trusted on first use.`,
+  requested
+    ? 'verity-agent-gateway: reset of the approval devices requested. The Safe clears them before its next registry operation; the next device to enroll is then trusted on first use.'
+    : 'verity-agent-gateway: a reset of the approval devices is already pending.',
 );
