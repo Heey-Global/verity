@@ -361,6 +361,7 @@ export type TrustedCliBrokerFailureCode =
   | 'validation_env_option_mutable'
   | 'validation_code_loading_environment_mutable'
   | 'validation_interpreter_operand_missing'
+  | 'validation_file_operand_missing'
   | 'validation_script_isolation_unavailable'
   | 'materialization_secret_file_exists'
   | 'materialization_path_permissions'
@@ -370,6 +371,9 @@ export type TrustedCliBrokerFailureCode =
   | 'materialization_failed'
   | 'launch_spec_failed'
   | 'spawn_failed';
+// verity_secret_run accepts at most this many `command` elements.
+const TRUSTED_CLI_MAX_COMMAND_ELEMENTS = 256;
+
 export type TrustedCliSupervisorRefusal =
   | 'trusted CLI is unavailable for this turn'
   | 'trusted CLI turn capability is no longer active'
@@ -387,6 +391,8 @@ export class TrustedCliDispatchError extends Error {
       cause: string;
       code?: TrustedCliBrokerFailureCode;
       correlationId?: string;
+      /** Index into the request's `command` array of the refused element. */
+      commandIndex?: number;
     },
     readonly supervisorRefusal?: TrustedCliSupervisorRefusal,
   ) {
@@ -409,6 +415,10 @@ export function trustedCliDispatchMessage(error: TrustedCliDispatchError): strin
                 ? ''
                 : ` Correlation ID: ${error.brokerFailure.correlationId}.`
             }`
+      }${
+        error.brokerFailure.commandIndex === undefined
+          ? ''
+          : ` Refused element: command[${String(error.brokerFailure.commandIndex)}].`
       }`
     : error.supervisorRefusal
       ? ` Supervisor refusal: ${error.supervisorRefusal}.`
@@ -501,6 +511,7 @@ export async function runSupervisorTrustedCli(
         'validation_env_option_mutable',
         'validation_code_loading_environment_mutable',
         'validation_interpreter_operand_missing',
+        'validation_file_operand_missing',
         'validation_script_isolation_unavailable',
         'materialization_secret_file_exists',
         'materialization_path_permissions',
@@ -524,6 +535,14 @@ export async function runSupervisorTrustedCli(
               ...(typeof candidate.correlationId === 'string' &&
               /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(candidate.correlationId)
                 ? { correlationId: candidate.correlationId }
+                : {}),
+              // The broker counts arguments after the executable; the agent
+              // wrote them as one `command` array that starts with it.
+              ...(candidate.phase === 'validation' &&
+              Number.isSafeInteger(candidate.argumentIndex) &&
+              Number(candidate.argumentIndex) >= 0 &&
+              Number(candidate.argumentIndex) < TRUSTED_CLI_MAX_COMMAND_ELEMENTS
+                ? { commandIndex: Number(candidate.argumentIndex) + 1 }
                 : {}),
             }
           : undefined;

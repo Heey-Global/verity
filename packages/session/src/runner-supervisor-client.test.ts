@@ -2476,6 +2476,7 @@ describe('runSupervisorTrustedCli result validation', () => {
   );
 
   it.each([
+    'validation_file_operand_missing',
     'validation_operand_not_regular_file',
     'validation_path_missing',
     'validation_path_permissions',
@@ -2506,6 +2507,36 @@ describe('runSupervisorTrustedCli result validation', () => {
       expect(JSON.stringify(failure)).not.toContain('private-secret');
     },
   );
+
+  it.each([
+    [{ phase: 'validation', argumentIndex: 2 }, ' Refused element: command[3].'],
+    [{ phase: 'validation', argumentIndex: 255 }, ' Refused element: command[256].'],
+    [{ phase: 'validation', argumentIndex: 256 }, ''],
+    [{ phase: 'validation', argumentIndex: -1 }, ''],
+    [{ phase: 'validation', argumentIndex: '2' }, ''],
+    [{ phase: 'materialization', argumentIndex: 2 }, ''],
+  ])('reports the refused command element only when it is valid: %j', async (failure, expected) => {
+    const runtime = join(dir, 'trusted-cli-refused-element');
+    await serveByKind(join(runtime, 'supervisor.sock'), {
+      'run-trusted-cli': {
+        ok: false,
+        error: 'trusted CLI broker rejected execution: private-secret',
+        trustedCliFailure: {
+          ...failure,
+          cause: `${failure.phase} failed`,
+          code: `${failure.phase}_failed`,
+        },
+      },
+    });
+    const refusal = await runSupervisorTrustedCli(runtime, {
+      turnId: 'turn-1',
+      secrets: [{ secretAlias: 'TOKEN', env: 'TOKEN', secret: 'private-secret' }],
+      command: ['/usr/bin/true'],
+    }).catch((error: unknown) => error);
+    const message = trustedCliDispatchMessage(refusal as TrustedCliDispatchError);
+    expect(message).toContain(`Error code: ${failure.phase}_failed.${expected} The command`);
+    expect(JSON.stringify(refusal)).not.toContain('private-secret');
+  });
 
   it('does not claim pre-start when the supervisor response is lost', async () => {
     const runtime = join(dir, 'lost-trusted-cli-supervisor-response');

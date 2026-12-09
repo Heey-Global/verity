@@ -500,6 +500,11 @@ const TRUSTED_CLI_CODE_LOADING_ENV = new Set([
  * workspace data stays fail-closed because formats such as config can load
  * executable plugins.
  */
+/**
+ * A refusal raised while reading one argument carries that argument's index
+ * (`trustedCliArgumentIndex`, counted after the executable). The index, unlike
+ * the token, can never carry a secret, so it is what reaches the agent.
+ */
 export async function validateTrustedCliArguments(
   command,
   args,
@@ -508,6 +513,36 @@ export async function validateTrustedCliArguments(
   mutableDataPaths = [],
   approvedEntryScript,
   options = {},
+) {
+  const position = {};
+  try {
+    await validateTrustedCliArgumentList(
+      command,
+      args,
+      cwd,
+      executablePath,
+      mutableDataPaths,
+      approvedEntryScript,
+      options,
+      position,
+    );
+  } catch (error) {
+    if (error instanceof Error && position.index !== undefined) {
+      error.trustedCliArgumentIndex = position.index;
+    }
+    throw error;
+  }
+}
+
+async function validateTrustedCliArgumentList(
+  command,
+  args,
+  cwd,
+  executablePath,
+  mutableDataPaths,
+  approvedEntryScript,
+  options,
+  position,
 ) {
   const workspaceRealpath =
     approvedEntryScript === undefined || options.agentUid === undefined
@@ -574,7 +609,8 @@ export async function validateTrustedCliArguments(
     if (mutableDataPaths.length === 0) return token;
     return `${token} (only ${mutableDataPaths.join(', ')} may be named before it is written)`;
   };
-  for (const arg of args) {
+  for (const [index, arg] of args.entries()) {
+    position.index = index;
     if (typeof arg !== 'string') continue;
     const fileOperandRequired = requiredFileOperand;
     requiredFileOperand =
@@ -767,7 +803,7 @@ export async function validateTrustedCliArguments(
         if (!interpreter && (await namesMaterializedSecret(group.locations))) continue;
         if (interpreter) throw new Error('trusted CLI interpreter operand does not exist');
         if (group.explicit || bareExecutableOperand || fileOperandRequired) {
-          throw new Error(`trusted CLI file operand does not exist: ${describeOperand(arg)}`);
+          throw new Error(`${TRUSTED_CLI_FILE_OPERAND_MISSING}: ${describeOperand(arg)}`);
         }
         continue;
       }
@@ -912,6 +948,8 @@ export async function probeScriptSandbox(
   });
 }
 
+const TRUSTED_CLI_FILE_OPERAND_MISSING = 'trusted CLI file operand does not exist';
+
 // Never forward arbitrary exception text: it can contain argv or secret values.
 const TRUSTED_CLI_VALIDATION_CODES = new Map([
   ['invalid trusted CLI spawn request', 'validation_invalid_request'],
@@ -963,6 +1001,14 @@ export function trustedCliFailureCode(phase, error) {
   if (phase === 'validation') {
     const rule = TRUSTED_CLI_VALIDATION_CODES.get(error instanceof Error ? error.message : '');
     if (rule !== undefined) return rule;
+    // This message names the operand for the broker log, so it never matches
+    // the table above; only its fixed prefix decides the code.
+    if (
+      error instanceof Error &&
+      error.message.startsWith(`${TRUSTED_CLI_FILE_OPERAND_MISSING}: `)
+    ) {
+      return 'validation_file_operand_missing';
+    }
     // Filesystem exceptions carry paths in their messages; expose only the errno class.
     const code = error && typeof error === 'object' ? error.code : undefined;
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'validation_path_missing';
