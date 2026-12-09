@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.100.3](https://github.com/Heey-Global/verity/compare/mobile-v1.100.2...mobile-v1.100.3) (2026-12-09)
+
+
+### Features
+
+* **mobile:** show how secrets reach a program and confirm plaintext explicitly ([#3391](https://github.com/Heey-Global/verity/issues/3391)) ([ef96164](https://github.com/Heey-Global/verity/commit/ef96164ddfcaa3842fcea9492dcb99709019ec7f))
+* **vault:** hybrid post-quantum key establishment for backups and Safe imports ([#3378](https://github.com/Heey-Global/verity/issues/3378)) ([2ea494a](https://github.com/Heey-Global/verity/commit/2ea494ab7f4d60c7fc3cf7c2213462eb3bcbde08))
+
+
+### Bug Fixes
+
+* **egress:** re-assess the host automatically after native package drift ([#3386](https://github.com/Heey-Global/verity/issues/3386)) ([5f8b870](https://github.com/Heey-Global/verity/commit/5f8b8700fe9ac33b4a5517bd0b6d87fa41911469))
+* **opencode:** read session Wiki files through Verity ([#3383](https://github.com/Heey-Global/verity/issues/3383)) ([c789c3a](https://github.com/Heey-Global/verity/commit/c789c3adeb836a75d327e470e7b5fc39b1853b86))
+
 ## [1.100.2](https://github.com/Heey-Global/verity/compare/mobile-v1.100.1...mobile-v1.100.2) (2026-12-09)
 
 
