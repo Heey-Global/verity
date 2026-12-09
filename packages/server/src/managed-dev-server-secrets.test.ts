@@ -4,6 +4,7 @@ import {
   createManagedDevServerSecretResolver,
   managedDevServerProviderSnapshot,
 } from './managed-dev-server-secrets.js';
+import { NO_DEV_SERVER_PLACEHOLDERS } from './managed-dev-server-placeholders.test-helper.js';
 
 const bindings = [
   { secretAlias: 'ATTENDEE_API_KEY', env: 'API_KEY' },
@@ -32,14 +33,15 @@ describe('managed dev server secret resolution', () => {
       return value;
     });
     const resolve = createManagedDevServerSecretResolver({
+      placeholders: NO_DEV_SERVER_PLACEHOLDERS,
       getProjectBindings: async () => projectBindings(),
       secretAccess: createLocalSecretAccess(resolveSecret),
     });
-    expect(await resolve('p1', bindings, authority(), 'lena')).toEqual([
+    expect(await resolve('p1', bindings, authority(), 'lena', 'instance-1')).toEqual([
       { env: 'API_KEY', value: 'synthetic-key-0' },
       { env: 'OTHER_KEY', value: 'synthetic-key-1' },
     ]);
-    expect(await resolve('p1', bindings, authority(), 'lena')).toEqual([
+    expect(await resolve('p1', bindings, authority(), 'lena', 'instance-1')).toEqual([
       { env: 'API_KEY', value: 'synthetic-key-2' },
       { env: 'OTHER_KEY', value: 'synthetic-key-3' },
     ]);
@@ -63,13 +65,14 @@ describe('managed dev server secret resolution', () => {
     const first = new TextEncoder().encode('synthetic-sensitive-value');
     let count = 0;
     const resolve = createManagedDevServerSecretResolver({
+      placeholders: NO_DEV_SERVER_PLACEHOLDERS,
       getProjectBindings: async () => projectBindings(),
       secretAccess: createLocalSecretAccess(async () => {
         if (count++ === 0) return first;
         throw new Error('synthetic-sensitive-value');
       }),
     });
-    await expect(resolve('p1', bindings, authority(), 'lena')).rejects.toThrow(
+    await expect(resolve('p1', bindings, authority(), 'lena', 'instance-1')).rejects.toThrow(
       'Could not resolve managed server secrets',
     );
     expect(first.every((byte) => byte === 0)).toBe(true);
@@ -79,12 +82,13 @@ describe('managed dev server secret resolution', () => {
     'refuses values unsuitable for environment delivery',
     async (raw) => {
       const resolve = createManagedDevServerSecretResolver({
+        placeholders: NO_DEV_SERVER_PLACEHOLDERS,
         getProjectBindings: async () => projectBindings(),
         secretAccess: createLocalSecretAccess(async () => raw),
       });
-      await expect(resolve('p1', bindings.slice(0, 1), authority(), 'lena')).rejects.toThrow(
-        'Could not resolve',
-      );
+      await expect(
+        resolve('p1', bindings.slice(0, 1), authority(), 'lena', 'instance-1'),
+      ).rejects.toThrow('Could not resolve');
       expect(raw.every((byte) => byte === 0)).toBe(true);
     },
   );
@@ -93,6 +97,7 @@ describe('managed dev server secret resolution', () => {
 it('rejects a changed provider before retrieving any secret', async () => {
   const resolveSecret = vi.fn(async () => new Uint8Array([65]));
   const resolve = createManagedDevServerSecretResolver({
+    placeholders: NO_DEV_SERVER_PLACEHOLDERS,
     getProjectBindings: async () => [
       {
         id: 'default',
@@ -104,7 +109,7 @@ it('rejects a changed provider before retrieving any secret', async () => {
     ],
     secretAccess: createLocalSecretAccess(resolveSecret),
   });
-  await expect(resolve('p1', bindings, authority('staging'), 'lena')).rejects.toThrow(
+  await expect(resolve('p1', bindings, authority('staging'), 'lena', 'instance-1')).rejects.toThrow(
     'Could not resolve',
   );
   expect(resolveSecret).not.toHaveBeenCalled();
@@ -114,6 +119,7 @@ it('discards and zeroizes values when the provider changes during resolution', a
   const raw = Buffer.from('synthetic');
   let config = 'staging';
   const resolve = createManagedDevServerSecretResolver({
+    placeholders: NO_DEV_SERVER_PLACEHOLDERS,
     getProjectBindings: async () => [
       {
         id: 'default',
@@ -128,9 +134,9 @@ it('discards and zeroizes values when the provider changes during resolution', a
       return raw;
     }),
   });
-  await expect(resolve('p1', bindings.slice(0, 1), authority('staging'), 'lena')).rejects.toThrow(
-    'Could not resolve',
-  );
+  await expect(
+    resolve('p1', bindings.slice(0, 1), authority('staging'), 'lena', 'instance-1'),
+  ).rejects.toThrow('Could not resolve');
   expect(raw.every((byte) => byte === 0)).toBe(true);
 });
 
@@ -138,6 +144,7 @@ describe('managed dev server secret auditing', () => {
   it('records the started-by person and secret names, and starts nothing when the record fails', async () => {
     const uses: unknown[] = [];
     const resolve = createManagedDevServerSecretResolver({
+      placeholders: NO_DEV_SERVER_PLACEHOLDERS,
       getProjectBindings: async () => projectBindings(),
       secretAccess: createLocalSecretAccess(
         async () => new TextEncoder().encode('synthetic-key'),
@@ -146,7 +153,7 @@ describe('managed dev server secret auditing', () => {
         },
       ),
     });
-    await resolve('p1', bindings, authority(), 'lena');
+    await resolve('p1', bindings, authority(), 'lena', 'instance-1');
     expect(uses).toEqual([
       {
         projectId: 'p1',
@@ -159,6 +166,7 @@ describe('managed dev server secret auditing', () => {
     ]);
     // A server started without its audit record would be an unattributed secret use.
     const failing = createManagedDevServerSecretResolver({
+      placeholders: NO_DEV_SERVER_PLACEHOLDERS,
       getProjectBindings: async () => projectBindings(),
       secretAccess: createLocalSecretAccess(
         async () => new TextEncoder().encode('synthetic-key'),
@@ -167,7 +175,7 @@ describe('managed dev server secret auditing', () => {
         },
       ),
     });
-    await expect(failing('p1', bindings, authority(), 'lena')).rejects.toThrow(
+    await expect(failing('p1', bindings, authority(), 'lena', 'instance-1')).rejects.toThrow(
       'No server was started',
     );
   });

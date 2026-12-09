@@ -14,6 +14,9 @@ import {
   type ManagedDevServerRuntime,
   type ManagedLocalShares,
 } from './managed-dev-server-manager.js';
+import { NO_DEV_SERVER_PLACEHOLDERS } from './managed-dev-server-placeholders.test-helper.js';
+import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
+import { createManagedDevServerPlaceholders } from './managed-dev-server-placeholders.js';
 
 let ctx: TestDb;
 
@@ -33,6 +36,7 @@ function fakeSandbox() {
     workdir: string;
     env: Record<string, string>;
     secrets?: { env: string; value: string }[];
+    egressProxy?: true;
   }> = [];
   const stop = vi.fn<ManagedDevServerRuntime['stopManagedServer']>(async (_project, instanceId) => {
     alive.set(instanceId, { alive: false, exitCode: 143 });
@@ -171,6 +175,7 @@ describe('managed servers with secret bindings', () => {
     agentPerson?: (sessionId: string) => Promise<string | null | undefined>,
     localShares?: ManagedLocalShares,
     wakeSandbox?: () => Promise<void>,
+    extra: Partial<ConstructorParameters<typeof ManagedDevServerManager>[0]> = {},
   ) => {
     await manager.close();
     projectBindings = ctx.store.projectDopplerBindings;
@@ -191,8 +196,156 @@ describe('managed servers with secret bindings', () => {
       networkPorts: [8100, 8101],
       sandboxWorktree: (_project, worktree) => worktree.replace('/clone', '/work'),
       now: () => now,
+      ...extra,
     });
   };
+
+  // ADR 0036: placeholders live only in the Server that issued them. After it restarts,
+  // a running server whose secrets have destinations starts again with fresh ones.
+  it('restarts a running server that holds no renewed placeholders after a Server restart', async () => {
+    const resolveSecrets = vi.fn(async () => [{ env: 'API_KEY', value: 'verity-ph-x' }]);
+    let restartDue = false;
+    // As the real check answers: due, every time it is asked, until a start resolves
+    // fresh placeholders.
+    const placeholderRestartDue = vi.fn(
+      async () => restartDue && resolveSecrets.mock.calls.length < 2,
+    );
+    await withResolver(resolveSecrets, undefined, undefined, undefined, {
+      placeholderRestartDue,
+    });
+    const entry = await manager.add('s1', {
+      name: 'api',
+      command: 'node server.mjs',
+      secretBindings,
+    });
+    await manager.approve('s1', 'api', {
+      command: entry.command,
+      workdir: '.',
+      secretBindings,
+      providerSnapshot: (await manager.view('s1'))[0]!.providerSnapshot,
+    });
+    await manager.start('s1', 'api', 'agent');
+    const run = sandbox.started[0]!;
+    sandbox.listen(run.instanceId, Number(run.env.PORT));
+    await manager.tick();
+    expect((await instanceOf()).state).toBe('running');
+    expect(sandbox.stop).not.toHaveBeenCalled();
+
+    restartDue = true;
+    placeholderRestartDue.mockClear();
+    await manager.tick();
+    expect(placeholderRestartDue).toHaveBeenCalledWith(
+      expect.objectContaining({ id: run.instanceId }),
+      expect.anything(),
+    );
+    expect(sandbox.stop).toHaveBeenCalledWith(expect.anything(), run.instanceId);
+    expect(sandbox.started).toHaveLength(2);
+    expect(resolveSecrets).toHaveBeenCalledTimes(2);
+  });
+
+  // The pieces as the Server composes them: a stop the manager issues while restarting
+  // must not revoke the placeholders that restart was just given.
+  it('restarts a placeholder server behind the connector with fresh placeholders', async () => {
+    let issued = 0;
+    const revoked: string[] = [];
+    const placeholders = createManagedDevServerPlaceholders({
+      placeholders: {
+        deliver: async (input) => {
+          const placeholder = `verity-ph-${String(++issued)}`;
+          const map = new Map(input.references.map((reference) => [reference, placeholder]));
+          return {
+            placeholders: map,
+            delivered: [...map.keys()].map((reference) => ({
+              reference,
+              destinations: ['api.example.com'],
+            })),
+            release: async () => {
+              revoked.push(placeholder);
+            },
+          };
+        },
+      },
+      destinations: {
+        destinationsOf: async (_sources, references) =>
+          new Map(references.map((reference) => [reference, ['api.example.com']])),
+      },
+      store: ctx.store,
+      peerFingerprint: async () => 'c'.repeat(64),
+      getProjectBindings: (projectId) => projectBindings.list(projectId),
+    });
+    const runtime = placeholders.guard({
+      ...sandbox.runtime,
+      supportsManagedPlaceholders: async () => true,
+    });
+    await withResolver(
+      createManagedDevServerSecretResolver({
+        getProjectBindings: (projectId) => ctx.store.projectDopplerBindings.list(projectId),
+        secretAccess: createLocalSecretAccess(async () => Buffer.from('plaintext-value')),
+        placeholders,
+      }),
+      undefined,
+      undefined,
+      undefined,
+      {
+        runtime,
+        placeholderRestartDue: (instance, target) => placeholders.restartDue(instance, target),
+        releaseSecrets: (instanceId) => placeholders.release(instanceId),
+      },
+    );
+    const entry = await manager.add('s1', {
+      name: 'api',
+      command: 'node server.mjs',
+      secretBindings,
+    });
+    await manager.approve('s1', 'api', {
+      command: entry.command,
+      workdir: '.',
+      secretBindings,
+      providerSnapshot: (await manager.view('s1'))[0]!.providerSnapshot,
+    });
+    await manager.start('s1', 'api', 'agent');
+    await manager.restart('s1', 'api', 'agent');
+    expect(sandbox.started.map((run) => [run.secrets, run.egressProxy])).toEqual([
+      [[{ env: 'API_KEY', value: 'verity-ph-1' }], true],
+      [[{ env: 'API_KEY', value: 'verity-ph-2' }], true],
+    ]);
+    expect(revoked).toEqual(['verity-ph-1']);
+    expect((await instanceOf()).state).toBe('starting');
+  });
+
+  it('tells why a server whose secrets need placeholders did not start', async () => {
+    const reason = new SecretPlaceholderUnavailableError(
+      ['ATTENDEE_API_KEY'],
+      "this project's Sandbox has no egress identity to exchange them",
+      'No server was started',
+    );
+    const releaseSecrets = vi.fn(async () => undefined);
+    await withResolver(
+      async () => {
+        throw reason;
+      },
+      undefined,
+      undefined,
+      undefined,
+      { releaseSecrets },
+    );
+    const entry = await manager.add('s1', {
+      name: 'api',
+      command: 'node server.mjs',
+      secretBindings,
+    });
+    await manager.approve('s1', 'api', {
+      command: entry.command,
+      workdir: '.',
+      secretBindings,
+      providerSnapshot: (await manager.view('s1'))[0]!.providerSnapshot,
+    });
+    await manager.start('s1', 'api', 'agent');
+    expect(sandbox.started).toEqual([]);
+    expect(await instanceOf()).toMatchObject({ state: 'crashed', detail: reason.message });
+    // Whatever was issued before the start was abandoned ends now, not at the next renewal.
+    expect(releaseSecrets).toHaveBeenCalledWith((await instanceOf()).id);
+  });
 
   it('checks a managed server’s requested secrets for both the turn and the approver', async () => {
     await manager.close();
@@ -434,6 +587,7 @@ describe('managed servers with secret bindings', () => {
         });
         await withResolver(
           createManagedDevServerSecretResolver({
+            placeholders: NO_DEV_SERVER_PLACEHOLDERS,
             getProjectBindings: (projectId) => ctx.store.projectDopplerBindings.list(projectId),
             secretAccess: createLocalSecretAccess(resolveSecret),
           }),
@@ -498,6 +652,7 @@ describe('managed servers with secret bindings', () => {
       secretBindings,
       (await manager.view('s1'))[0]!.providerSnapshot?.authority,
       null,
+      sandbox.started[0]!.instanceId,
     );
     expect(sandbox.started[0]!.secrets).toEqual([{ env: 'API_KEY', value: 'synthetic-value-1' }]);
     expect(sandbox.started[0]!.env).not.toHaveProperty('API_KEY');
@@ -794,8 +949,8 @@ describe('managed servers with secret bindings', () => {
     await manager.tick();
     const authority = await ctx.store.managedDevServers.approvedProviderAuthority(entry.id);
     expect(resolveSecrets.mock.calls).toEqual([
-      ['p1', secretBindings, authority, null],
-      ['p1', secretBindings, authority, null],
+      ['p1', secretBindings, authority, null, run.instanceId],
+      ['p1', secretBindings, authority, null, run.instanceId],
     ]);
     expect(sandbox.started[1]!.secrets).toEqual([{ env: 'API_KEY', value: 'synthetic-value' }]);
     await expect(manager.restart('s1', 'api', 'agent')).rejects.toThrow('approve');

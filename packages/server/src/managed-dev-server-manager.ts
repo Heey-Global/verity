@@ -1,5 +1,6 @@
 import type { ManagedServerProviderSnapshot } from '@verity/events';
 import {
+  managedExitDetail,
   managedSiblingEnvironment,
   stopOrphanManagedProcesses,
   stopManagedServerUnlessGone,
@@ -28,6 +29,7 @@ import type { ManagedInstanceView, ManagedServerView } from './managed-dev-serve
 export type { ManagedInstanceView, ManagedServerView } from './managed-dev-server-views.js';
 import { PreviewNetworkProtectionError } from './preview-network-policy.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
 import { originalSandboxUser } from './project-sandbox.js';
 import {
   ManagedDevServerConflictError,
@@ -991,7 +993,8 @@ export class ManagedDevServerManager {
       (instance.state === 'running' || instance.state === 'starting') &&
       (by !== 'operator' || this.ranApproved(entry, instance)) &&
       sameProvider &&
-      instance.detail !== WAKING_DETAIL
+      instance.detail !== WAKING_DETAIL &&
+      !(await this.options.placeholderRestartDue?.(instance, target))
     ) {
       this.markActive(project.id, sessionId, instance.id);
       return;
@@ -1057,6 +1060,7 @@ export class ManagedDevServerManager {
           secretBindings,
           approvedAuthority,
           runAs,
+          instance.id,
         );
         if (
           approvedAuthority !==
@@ -1069,6 +1073,7 @@ export class ManagedDevServerManager {
         runAuthority = approvedAuthority;
       }
     } catch (error) {
+      await this.options.releaseSecrets?.(instance.id);
       if (by === 'recovery' && error instanceof ManagedDevServerError && error.statusCode === 503)
         return;
       await this.servers.updateInstance(instance.id, {
@@ -1078,7 +1083,9 @@ export class ManagedDevServerManager {
         detail:
           error instanceof DopplerSecretResolutionError && error.phase === 'Doppler connection'
             ? 'Could not resolve server secrets: the person who started it has not connected Doppler for this project. No server was started.'
-            : 'Could not validate or resolve server secrets. Review the provider and approve again. No server was started.',
+            : error instanceof SecretPlaceholderUnavailableError
+              ? error.message
+              : 'Could not validate or resolve server secrets. Review the provider and approve again. No server was started.',
       });
       return;
     }
@@ -1104,10 +1111,8 @@ export class ManagedDevServerManager {
       await this.servers.updateInstance(instance.id, {
         desired: 'stopped',
         state: 'crashed',
-        detail:
-          secretBindings.length > 0
-            ? 'Could not start the server through the secret broker.'
-            : result.reason,
+        // A secret-bearing start only ever reports the runtime's fixed refusals.
+        detail: result.reason,
         lastRunCommand: command,
         lastRunSecretBindings: secretBindings,
         lastRunProviderAuthority: runAuthority,
@@ -1137,6 +1142,19 @@ export class ManagedDevServerManager {
       serverId: entry.id,
       by,
     });
+  }
+
+  /** Starts the instance again with what last ran; whether it was changed. */
+  private async recover(
+    project: ProjectRecord,
+    instance: ManagedDevServerInstanceRecord,
+    entry: ManagedDevServerRecord,
+  ): Promise<boolean> {
+    const session = await this.options.store.getSession(instance.sessionId);
+    if (!session?.worktree) return false;
+    const context = { project, sessionId: instance.sessionId, worktree: session.worktree };
+    await this.startEntry(context, entry, 'recovery');
+    return true;
   }
 
   private async stopPriorRun(project: ProjectRecord, instance: ManagedDevServerInstanceRecord) {
@@ -1391,21 +1409,18 @@ export class ManagedDevServerManager {
         continue;
       }
       if (waking) {
-        const session = await this.options.store.getSession(instance.sessionId);
-        if (session?.worktree) {
-          await this.startEntry(
-            { project, sessionId: instance.sessionId, worktree: session.worktree },
-            entry,
-            'recovery',
-          );
-          changed = true;
-        }
+        changed = (await this.recover(project, instance, entry)) || changed;
         continue;
       }
       const target = await this.inSandbox(project, instance.lastRunUserId);
       const processes = await processesIn(target);
       const tagged = processes.filter((process) => process.instanceId === instance.id);
       const onPort = tagged.find((process) => process.port === instance.sandboxPort);
+      // After a Server restart its placeholders are no longer renewed: start it again.
+      if (onPort && (await this.options.placeholderRestartDue?.(instance, target))) {
+        changed = (await this.recover(project, instance, entry)) || changed;
+        continue;
+      }
       if (onPort) {
         this.liveness.verify(instance.id);
         this.missingSince.delete(instance.id);
@@ -1447,15 +1462,7 @@ export class ManagedDevServerManager {
           continue;
         }
         this.recoveries.set(instance.id, [...recent, this.now()]);
-        const session = await this.options.store.getSession(instance.sessionId);
-        if (session?.worktree) {
-          await this.startEntry(
-            { project, sessionId: instance.sessionId, worktree: session.worktree },
-            entry,
-            'recovery',
-          );
-          changed = true;
-        }
+        changed = (await this.recover(project, instance, entry)) || changed;
         continue;
       }
       // Just launched: the launcher may not be visible yet.
@@ -1471,16 +1478,7 @@ export class ManagedDevServerManager {
       }
       if (status.alive && !timedOut && !silent) continue;
       this.missingSince.delete(instance.id);
-      const elsewhere = tagged[0];
-      const detail = !status.alive
-        ? status.exitCode === null
-          ? 'The server exited'
-          : `The server exited with code ${String(status.exitCode)}`
-        : silent
-          ? 'Stopped answering on its port'
-          : elsewhere
-            ? `Did not answer on its port: it listens on ${String(elsewhere.port)} instead. Use $PORT or {port} in the command.`
-            : 'Did not answer on its port within 60 seconds';
+      const detail = managedExitDetail(status, silent, tagged[0]?.port);
       await this.unpublish(instance).catch(() => undefined);
       if (status.alive)
         await this.inSandbox(project, instance.lastRunUserId)

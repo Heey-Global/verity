@@ -52,6 +52,9 @@ export interface SecretPlaceholderLeases {
     placeholder: string;
     /** The secret's destinations now; empty when it has none left. */
     currentDestinations: () => Promise<readonly string[]>;
+    /** Called once when the placeholder ends without being released: the Safe refused
+     *  to renew it, or its secret has no destination left. */
+    onEnded?: () => void;
   }): PlaceholderHold;
   /** Renews every live placeholder of the secret now, with its current destinations. */
   refresh(secretKey: string): Promise<void>;
@@ -71,7 +74,10 @@ export function createSecretPlaceholderLeases(options: {
     secretKey: string;
     placeholder: string;
     currentDestinations: () => Promise<readonly string[]>;
+    onEnded: (() => void) | undefined;
     ended: boolean;
+    /** Revoked by the Server already; a later release has nothing left to do. */
+    revoked: boolean;
     /** Renewals and the revoke run one after another, never overlapping. */
     queue: Promise<void>;
     timer: NodeJS.Timeout;
@@ -86,6 +92,8 @@ export function createSecretPlaceholderLeases(options: {
   };
 
   const revoke = async (lease: Lease): Promise<void> => {
+    if (lease.revoked) return;
+    lease.revoked = true;
     try {
       await options.safe.revoke({ placeholder: lease.placeholder });
     } catch {
@@ -110,6 +118,7 @@ export function createSecretPlaceholderLeases(options: {
       // No destination left: the Server revokes rather than renews (ADR 0036).
       forget(lease);
       await revoke(lease);
+      lease.onEnded?.();
       return;
     }
     try {
@@ -122,6 +131,7 @@ export function createSecretPlaceholderLeases(options: {
       if (error instanceof SecretPlaceholderRefusedError) {
         // The Safe ended it: expired, revoked, or none of its destinations remain.
         forget(lease);
+        lease.onEnded?.();
         return;
       }
       log.warn('verity: a secret placeholder could not be renewed; the next renewal retries');
@@ -129,17 +139,25 @@ export function createSecretPlaceholderLeases(options: {
   };
 
   const enqueue = (lease: Lease, step: (lease: Lease) => Promise<void>): Promise<void> => {
-    lease.queue = lease.queue.then(() => step(lease));
+    // A step that throws must not leave the queue rejected: every later renewal and the
+    // final revoke would then be skipped, and the timer's rejection would go unhandled.
+    lease.queue = lease.queue.then(() =>
+      step(lease).catch(() => {
+        log.warn('verity: a secret placeholder step failed; the next one runs as planned');
+      }),
+    );
     return lease.queue;
   };
 
   return {
-    hold({ secretKey, placeholder, currentDestinations }) {
+    hold({ secretKey, placeholder, currentDestinations, onEnded }) {
       const lease: Lease = {
         secretKey,
         placeholder,
         currentDestinations,
+        onEnded,
         ended: false,
+        revoked: false,
         queue: Promise.resolve(),
         timer: setInterval(() => void enqueue(lease, renew), intervalMs),
       };

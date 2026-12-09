@@ -379,6 +379,7 @@ export class DockerProjectRuntime implements ProjectRuntime {
     found?: boolean;
     alive?: boolean;
     exitCode?: number | null;
+    managedEgressProxyVersion?: unknown;
   }> {
     try {
       const result = await this.runner(
@@ -396,12 +397,22 @@ export class DockerProjectRuntime implements ProjectRuntime {
         found?: boolean;
         alive?: boolean;
         exitCode?: number | null;
+        managedEgressProxyVersion?: unknown;
       };
       if (response.ok !== true) throw new Error('broker refused');
       return response;
     } catch {
       throw new Error('Managed secret server broker is unavailable or refused the request.');
     }
+  }
+
+  /** Whether the Sandbox's broker starts servers holding placeholders behind its egress
+   *  connector (ADR 0036). Unreachable counts as no. */
+  async supportsManagedPlaceholders(project: ProjectRecord, instanceId: string): Promise<boolean> {
+    return this.managedSecretRequest(project, { kind: 'managed-secret-status', instanceId }).then(
+      (status) => status.managedEgressProxyVersion === 1,
+      () => false,
+    );
   }
 
   async startManagedServer(
@@ -413,9 +424,23 @@ export class DockerProjectRuntime implements ProjectRuntime {
       workdir: string;
       env: Record<string, string>;
       secrets?: { env: string; value: string }[];
+      egressProxy?: true;
     },
   ): Promise<{ ok: true } | { ok: false; reason: string }> {
     if (input.secrets?.length) {
+      // An older broker ignores `egressProxy` and would start the server without the
+      // connector, sending its placeholders straight to the provider (ADR 0036).
+      if (
+        input.egressProxy === true &&
+        !(await this.supportsManagedPlaceholders(project, input.instanceId))
+      )
+        return {
+          ok: false,
+          reason:
+            "This server's secrets have destinations and go out only as placeholders, but " +
+            "the project's Sandbox cannot start servers with placeholders yet. Update the " +
+            'Sandbox to the same release as the Server. No secret value was exposed.',
+        };
       this.secretInstances.add(input.instanceId);
       try {
         await this.managedSecretRequest(project, { kind: 'managed-secret-start', ...input });

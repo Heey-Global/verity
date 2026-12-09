@@ -229,6 +229,15 @@ describe('trusted CLI placeholder delivery (ADR 0036)', () => {
       },
       /refused to issue one/u,
     ],
+    [
+      'a Safe that goes away between the check and issuing',
+      {
+        issue: async () => {
+          throw new SecretSafeUnavailableError();
+        },
+      },
+      /Secret Safe service is unreachable/u,
+    ],
   ])('refuses without plaintext for %s', async (_label, options, message) => {
     const { run, released, recordUse } = setup(options);
     const execute = vi.fn<Execute>(async () => ({ exitCode: 0, stdout: '', stderr: '' }));

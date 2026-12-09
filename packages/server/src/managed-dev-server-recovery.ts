@@ -107,3 +107,19 @@ export async function stopPreviousManagedRun(
     })) ?? instance
   );
 }
+
+/** Why a managed server that should run is no longer counted as running. */
+export function managedExitDetail(
+  status: { alive: boolean; exitCode: number | null },
+  silent: boolean,
+  elsewherePort: number | undefined,
+): string {
+  if (!status.alive)
+    return status.exitCode === null
+      ? 'The server exited'
+      : `The server exited with code ${String(status.exitCode)}`;
+  if (silent) return 'Stopped answering on its port';
+  return elsewherePort !== undefined
+    ? `Did not answer on its port: it listens on ${String(elsewherePort)} instead. Use $PORT or {port} in the command.`
+    : 'Did not answer on its port within 60 seconds';
+}

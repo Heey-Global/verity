@@ -16,6 +16,8 @@ import {
   type EventStore,
 } from '@verity/store';
 import { referencedSnapshot, type BrokeredHttpProjectBinding } from './brokered-http-tool.js';
+import type { ManagedDevServerPlaceholders } from './managed-dev-server-placeholders.js';
+import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
 
 type DisplayableDopplerBinding = BrokeredHttpProjectBinding & {
   connectionLabel?: string;
@@ -86,6 +88,8 @@ export function managedDevServerProviderSnapshot(
 export function createManagedDevServerSecretResolver(options: {
   getProjectBindings(projectId: string): Promise<readonly BrokeredHttpProjectBinding[]>;
   secretAccess: Pick<SecretAccess, 'release' | 'recordUse'>;
+  /** Secrets with destinations go out as placeholders, never as values (ADR 0036). */
+  placeholders: Pick<ManagedDevServerPlaceholders, 'deliver' | 'release'>;
   authorizeBuiltinSnapshot?: (
     projectId: string,
     snapshot: ReturnType<typeof referencedSnapshot>,
@@ -99,6 +103,7 @@ export function createManagedDevServerSecretResolver(options: {
     bindings: readonly ManagedDevServerSecretBinding[],
     approvedAuthority: string,
     startedBy: string | null,
+    instanceId: string,
   ) => {
     const normalized = normalizeManagedDevServerSecretBindings(bindings);
     const buffers: Uint8Array[] = [];
@@ -114,8 +119,21 @@ export function createManagedDevServerSecretResolver(options: {
         ),
         { userId: startedBy },
       );
+      // Before any value is released: a reference with destinations is never released.
+      const delivery = await options.placeholders.deliver({
+        projectId,
+        instanceId,
+        startedBy,
+        bindings: projectBindings,
+        references: normalized.map(({ secretAlias }) => secretAlias),
+      });
       const secrets: { env: string; value: string }[] = [];
       for (const entry of normalized) {
+        const placeholder = delivery.placeholders.get(entry.secretAlias);
+        if (placeholder !== undefined) {
+          secrets.push({ env: entry.env, value: placeholder });
+          continue;
+        }
         const raw = await options.secretAccess.release(projectBindings, {
           projectId,
           reference: entry.secretAlias,
@@ -136,6 +154,7 @@ export function createManagedDevServerSecretResolver(options: {
         references: normalized.map((entry) => entry.secretAlias),
         delivery: 'dev-server',
         sources: projectBindings,
+        ...(delivery.delivered.length > 0 ? { placeholders: delivery.delivered } : {}),
       });
       if (
         options.secretAccess.recordUse !== undefined &&
@@ -144,7 +163,11 @@ export function createManagedDevServerSecretResolver(options: {
       )
         throw new Error('provider binding changed');
       return secrets;
-    } catch {
+    } catch (error) {
+      await options.placeholders.release(instanceId);
+      // Says what is missing, which the person can fix; it never carries a value.
+      if (error instanceof SecretPlaceholderUnavailableError) throw error;
+      // eslint-disable-next-line preserve-caught-error -- a resolver error can carry provider diagnostics, which must not reach the stored server detail.
       throw new Error('Could not resolve managed server secrets. No server was started.');
     } finally {
       for (const buffer of buffers) buffer.fill(0);
