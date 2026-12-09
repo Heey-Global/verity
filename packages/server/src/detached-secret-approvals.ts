@@ -219,6 +219,14 @@ export function configureDetachedSecretApprovals(input: {
           const added = await input
             .presentation?.(record.projectId, record.toolName, request.input)
             .catch(() => ({}));
+          // A plaintext card without its warning would only end in "update the app";
+          // it stays saved and is shown once its delivery can be read again.
+          const shown = added as { secretDelivery?: unknown } | undefined;
+          if (
+            snapshotHasPlaintext(record.authorizationSnapshot) &&
+            shown?.secretDelivery === undefined
+          )
+            continue;
           requests.push({ ...request, input: { ...request.input, ...added } });
           continue;
         }
