@@ -12,7 +12,7 @@ import { captureInstallation } from './capture.js';
 import type { BackupKind } from './format.js';
 import { BackupDestination, BackupSpaceError } from './destination.js';
 import { readCaptureInventory, UNASSIGNED_BACKUP_SCOPE } from './inventory.js';
-import { requestBackupIdentity } from './identity-request.js';
+import { backupHelperSupportsHybrid, requestBackupIdentity } from './identity-request.js';
 import { backupLifecycle } from './lifecycle.js';
 import { readBackupCapabilities } from './prerequisites.js';
 import { BackupRepository, readBounded } from './repository.js';
@@ -112,12 +112,10 @@ export class BackupService {
     private readonly state: BackupStateStore,
     private readonly destination: BackupDestination,
   ) {
-    this.setup = new BackupSetup(async () => (await state.load()) !== undefined);
-    this.replacementSetup = new BackupSetup(
-      async () => (await state.load()) !== undefined,
-      Date.now,
-      true,
-    );
+    const configured = async () => (await state.load()) !== undefined;
+    const supportsHybrid = () => backupHelperSupportsHybrid(options.identityRequests);
+    this.setup = new BackupSetup(configured, Date.now, false, supportsHybrid);
+    this.replacementSetup = new BackupSetup(configured, Date.now, true, supportsHybrid);
     this.replacement = new BackupKeyReplacement(state);
     this.scheduler = new BackupScheduler({
       load: async () => (await this.configured()).schedule,

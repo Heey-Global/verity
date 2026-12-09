@@ -1,10 +1,13 @@
 import { gcm } from '@noble/ciphers/aes.js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
+import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { XWing } from '@noble/post-quantum/hybrid.js';
 import { z } from 'zod';
 
 import type { TransportRequestInit } from './api.js';
+import { VerityApiError } from './api-error.js';
 
 // Secrets stored in Verity (docs/adr/0035-built-in-safe-storage.md). The app encrypts
 // a value on the device for the Safe's import key; the Server forwards only the
@@ -46,6 +49,13 @@ const destinationsSchema = z.object({ destinations: z.array(z.string()) });
 export const safeImportKeySchema = z.object({ keyId: z.string(), publicKey: z.string() });
 export type SafeImportKey = z.infer<typeof safeImportKeySchema>;
 
+/** The Safe's hybrid import key (ADR 0037) and its proof for this device's challenge. */
+export const safeHybridImportKeyAnswerSchema = z.object({
+  key: safeImportKeySchema,
+  proof: z.string(),
+});
+export type SafeHybridImportKeyAnswer = z.infer<typeof safeHybridImportKeyAnswerSchema>;
+
 export type SafeKeyOwner =
   { kind: 'project'; projectId: string } | { kind: 'person'; personId: string };
 
@@ -59,14 +69,14 @@ export interface SafeImportBinding {
   importKeyId: string;
 }
 
-export interface SafeImportEnvelope {
-  version: 1;
-  suite: 'X25519-HKDF-SHA256-AES256GCM';
-  enc: string;
-  ciphertext: string;
-}
+export type SafeImportEnvelope =
+  | { version: 1; suite: 'X25519-HKDF-SHA256-AES256GCM'; enc: string; ciphertext: string }
+  | { version: 2; suite: 'XWING-HKDF-SHA256-AES256GCM'; enc: string; ciphertext: string };
 
 const SAFE_IMPORT_LABEL = 'verity-safe-import/v1';
+const SAFE_IMPORT_HYBRID_LABEL = 'verity-safe-import/v2';
+const SAFE_IMPORT_UPGRADE_LABEL = 'verity-safe-import-upgrade/v1';
+const XWING_PUBLIC_KEY_BYTES = 1216;
 
 /** JSON with keys sorted at every level, as `canonicalJson` in `@verity/secret-contracts`. */
 function canonical(value: unknown): string {
@@ -115,7 +125,8 @@ function fromBase64(text: string): Uint8Array {
  */
 export function safeImportKeyFingerprint(publicKey: string): string {
   const raw = fromBase64(publicKey);
-  if (raw.length !== 32) throw new Error('The secret storage key has an unexpected length.');
+  if (raw.length !== 32 && raw.length !== XWING_PUBLIC_KEY_BYTES)
+    throw new Error('The secret storage key has an unexpected length.');
   return Array.from(sha256(raw), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -157,6 +168,97 @@ export function sealForSafe(
   };
 }
 
+/**
+ * Encrypts a value for the Safe's hybrid import key (ADR 0037): X-Wing encapsulation with
+ * 64 bytes from `randomBytes`, then the construction of {@link sealForSafe} with the
+ * X-Wing ciphertext as `enc` and the label `verity-safe-import/v2`.
+ */
+export function sealForSafeHybrid(
+  importKey: SafeImportKey,
+  binding: SafeImportBinding,
+  value: string,
+  randomBytes: (length: number) => Uint8Array,
+): SafeImportEnvelope {
+  const recipient = fromBase64(importKey.publicKey);
+  if (recipient.length !== XWING_PUBLIC_KEY_BYTES)
+    throw new Error('The secret storage key has an unexpected length.');
+  const seed = randomBytes(64);
+  if (seed.length !== 64 || seed.every((byte) => byte === 0))
+    throw new Error('This device could not create a random key.');
+  const { cipherText: enc, sharedSecret: shared } = XWing.encapsulate(recipient, seed);
+  const salt = new Uint8Array(enc.length + recipient.length);
+  salt.set(enc, 0);
+  salt.set(recipient, enc.length);
+  const bindingText = safeImportBindingText(binding);
+  const okm = hkdf(sha256, shared, salt, utf8(`${SAFE_IMPORT_HYBRID_LABEL}\n${bindingText}`), 44);
+  const ciphertext = gcm(okm.subarray(0, 32), okm.subarray(32, 44), utf8(bindingText)).encrypt(
+    utf8(value),
+  );
+  seed.fill(0);
+  shared.fill(0);
+  okm.fill(0);
+  return {
+    version: 2,
+    suite: 'XWING-HKDF-SHA256-AES256GCM',
+    enc: toBase64(enc),
+    ciphertext: toBase64(ciphertext),
+  };
+}
+
+/** A fresh X25519 key pair whose public half the Safe answers with its upgrade proof. */
+export function createSafeImportChallenge(randomBytes: (length: number) => Uint8Array): {
+  challenge: string;
+  secret: Uint8Array;
+} {
+  const secret = randomBytes(32);
+  if (secret.length !== 32 || secret.every((byte) => byte === 0))
+    throw new Error('This device could not create a random key.');
+  return { challenge: toBase64(x25519.getPublicKey(secret)), secret };
+}
+
+/**
+ * Whether the Safe that holds the X25519 import key `classicKey` vouched for
+ * `answer.key` (ADR 0037): the proof is HMAC-SHA256 over the whole hybrid key, keyed by
+ * HKDF-SHA256 over X25519(challenge secret, classic key) with salt `challenge ‖ pkR`.
+ * Only the holder of the classic key's private half computes it. Wipes `secret`.
+ */
+export function verifySafeImportUpgrade(
+  classicKey: SafeImportKey,
+  secret: Uint8Array,
+  answer: SafeHybridImportKeyAnswer,
+): boolean {
+  try {
+    const recipient = fromBase64(classicKey.publicKey);
+    const proof = fromBase64(answer.proof);
+    const hybrid = fromBase64(answer.key.publicKey);
+    if (recipient.length !== 32 || proof.length !== 32 || hybrid.length !== XWING_PUBLIC_KEY_BYTES)
+      return false;
+    const challenge = x25519.getPublicKey(secret);
+    const shared = x25519.getSharedSecret(secret, recipient);
+    if (shared.every((byte) => byte === 0)) return false;
+    const salt = new Uint8Array(64);
+    salt.set(challenge, 0);
+    salt.set(recipient, 32);
+    const macKey = hkdf(sha256, shared, salt, utf8(SAFE_IMPORT_UPGRADE_LABEL), 32);
+    const expected = hmac(
+      sha256,
+      macKey,
+      utf8(
+        `${SAFE_IMPORT_UPGRADE_LABEL}\n${canonical({ keyId: answer.key.keyId, publicKey: answer.key.publicKey })}`,
+      ),
+    );
+    shared.fill(0);
+    macKey.fill(0);
+    let difference = 0;
+    for (let index = 0; index < 32; index += 1) difference |= expected[index]! ^ proof[index]!;
+    return difference === 0;
+  } catch {
+    return false;
+  } finally {
+    secret.fill(0);
+  }
+}
+
 type Request = (path: string, init: TransportRequestInit) => Promise<Response>;
 const json = (method: string, body: unknown): TransportRequestInit => ({
   method,
@@ -181,6 +283,25 @@ export function safeSecretsClient(request: Request) {
         method: 'GET',
       });
       return safeImportKeySchema.parse(await res.json());
+    },
+    /**
+     * The Safe's hybrid key with its proof for `challenge`, or `undefined` when the
+     * Server or its Safe predates ADR 0037.
+     */
+    hybridImportKey: async (
+      projectId: string,
+      challenge: string,
+    ): Promise<SafeHybridImportKeyAnswer | undefined> => {
+      try {
+        const res = await request(
+          `${project(projectId)}/safe-secrets/import-key/hybrid`,
+          json('POST', { challenge }),
+        );
+        return safeHybridImportKeyAnswerSchema.parse(await res.json());
+      } catch (error) {
+        if (error instanceof VerityApiError && error.status === 404) return undefined;
+        throw error;
+      }
     },
     create: async (
       projectId: string,

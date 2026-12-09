@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path';
 import {
   base64Schema,
   positiveVersionSchema,
+  safeHybridImportKeyAnswerSchema,
+  safeHybridImportKeyRequestSchema,
   safeImportBindingSchema,
   safeImportEnvelopeSchema,
   safeKeyOwnerSchema,
@@ -13,6 +15,7 @@ import {
   type SecretPlaceholderIssued,
   type SecretPlaceholderRenew,
   type SecretPlaceholderRevoke,
+  type SafeHybridImportKeyAnswer,
   type SafeImportBinding,
   type SafeImportEnvelope,
   type SafeImportKey,
@@ -20,6 +23,7 @@ import {
 } from '@verity/secret-contracts';
 import { z } from 'zod';
 
+import { isBackupRecipient } from './backup-recipient.js';
 import { BrokeredJwtError } from './brokered-jwt.js';
 import { closeUnixServer, listenUnix, prepareControlSocketPath } from './control-socket.js';
 import {
@@ -36,7 +40,6 @@ import {
   type RestrictedHttpJsonTransport,
 } from './restricted-http-json-connector.js';
 import {
-  AGE_X25519_RECIPIENT,
   SafeKeyringError,
   type SafeKeyring,
   type SealedValue,
@@ -115,7 +118,14 @@ const PROJECT_CONFIGURATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}@v[1-9]\d{0,15}
 /** What every Safe offers; a Server checks the operation it needs before decrypting anything. */
 const SECRET_SAFE_OPERATIONS = ['use-http', 'release'] as const;
 /** What a Safe with a usable master key offers in addition (ADR 0035). */
-const BUILTIN_SAFE_OPERATIONS = ['builtin', 'public-key', 'import', 'reseal', 'escrow'] as const;
+const BUILTIN_SAFE_OPERATIONS = [
+  'builtin',
+  'public-key',
+  'hybrid-key',
+  'import',
+  'reseal',
+  'escrow',
+] as const;
 /** What a Safe whose placeholder gateway runs offers in addition (ADR 0036). */
 const PLACEHOLDER_SAFE_OPERATION = 'placeholder';
 export type SecretSafeOperation =
@@ -201,6 +211,12 @@ const publicKeyFrameSchema = z
     key: z.object({ keyId: secretContractIdSchema, publicKey: base64Schema.length(44) }).strict(),
   })
   .strict();
+const hybridKeyRequestSchema = safeHybridImportKeyRequestSchema
+  .extend({ type: z.literal('hybrid-key') })
+  .strict();
+const hybridKeyFrameSchema = safeHybridImportKeyAnswerSchema
+  .extend({ type: z.literal('hybrid-key') })
+  .strict();
 const importFrameSchema = z
   .object({
     type: z.literal('import'),
@@ -240,7 +256,7 @@ const escrowFrameSchema = z
   .object({
     type: z.literal('escrow'),
     version: z.literal(1),
-    recipient: z.string().regex(AGE_X25519_RECIPIENT),
+    recipient: z.string().refine(isBackupRecipient),
     keyGeneration: z.number().int().min(1).max(999_999_999),
   })
   .strict();
@@ -584,6 +600,12 @@ async function logRelease(
   );
 }
 
+/**
+ * Version 1 imports opened since this Safe started. Apps from before ADR 0037 still send
+ * them; the count in the log shows when they have gone and version 1 can be retired.
+ */
+let classicImports = 0;
+
 /** Opens an imported value and seals it under its owner's data key, creating that key if needed. */
 function serveImport(
   socket: Socket,
@@ -592,6 +614,12 @@ function serveImport(
 ): void {
   const ownerKey = frame.ownerKey ?? keyring.createOwnerKey(frame.binding.owner);
   const value = keyring.openImport(frame.binding, frame.envelope);
+  if (frame.envelope.version === 1) {
+    classicImports += 1;
+    console.warn(
+      `verity-agent-gateway: accepted a version 1 (X25519-only) secret import from an app without hybrid support; ${String(classicImports)} since start`,
+    );
+  }
   try {
     const sealed = keyring.sealValue(
       value,
@@ -687,6 +715,12 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     }
     if (keyring !== undefined && publicKeyRequestSchema.safeParse(first).success) {
       writeFrame(socket, { type: 'public-key', key: keyring.importKey }, true);
+      return;
+    }
+    const hybridKey = hybridKeyRequestSchema.safeParse(first);
+    if (keyring !== undefined && hybridKey.success) {
+      const proof = keyring.proveHybridImportKey(hybridKey.data.challenge);
+      writeFrame(socket, { type: 'hybrid-key', key: keyring.hybridImportKey, proof }, true);
       return;
     }
     const imported = importFrameSchema.safeParse(first);
@@ -958,6 +992,29 @@ export async function readSafeImportKey(options: {
   const frame = publicKeyFrameSchema.safeParse(answer);
   if (!frame.success) throw new SecretSafeOutdatedError('public-key');
   return frame.data.key;
+}
+
+/**
+ * The Safe's hybrid import key (ADR 0037) with its proof for the app's `challenge`, a
+ * fresh X25519 public key. The Server forwards both; only the app checks the proof.
+ */
+export async function readSafeHybridImportKey(options: {
+  socketPath: string;
+  challenge: string;
+  timeoutMs?: number;
+}): Promise<SafeHybridImportKeyAnswer> {
+  const answer = await exchange(
+    options.socketPath,
+    { type: 'hybrid-key', challenge: options.challenge },
+    {
+      timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      failure: () => new SecretSafeUnavailableError(),
+    },
+  );
+  const frame = hybridKeyFrameSchema.safeParse(answer);
+  // A refused challenge (malformed or low-order) is answered like any refused frame.
+  if (!frame.success) throw new SafeKeyringError();
+  return { key: frame.data.key, proof: frame.data.proof };
 }
 
 /**

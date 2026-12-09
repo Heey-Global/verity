@@ -1,10 +1,11 @@
+import { isBackupRecipient } from '@verity/vault';
 import { createHash, createPrivateKey, sign, verify, X509Certificate } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { encryptStream } from './crypto.js';
 const requestSchema = z
   .object({
-    recipient: z.string().regex(/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/),
+    recipient: z.string().refine(isBackupRecipient),
     installationId: z.string().uuid(),
     keyGeneration: z.number().int().min(1).max(999999999),
   })

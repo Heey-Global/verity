@@ -196,6 +196,30 @@ describe('safe import', () => {
     );
   });
 
+  // Version 2 uses its own label, so its keys never coincide with version 1's.
+  it('separates the hybrid import by its label', () => {
+    expect(safeImportKdfInfo(binding, 2)).toBe(
+      `verity-safe-import/v2\n${safeImportBindingText(binding)}`,
+    );
+  });
+
+  it('ties each envelope version to its suite and capsule size', () => {
+    const hybrid = {
+      version: 2,
+      suite: 'XWING-HKDF-SHA256-AES256GCM',
+      enc: base64(1120),
+      ciphertext: base64(40),
+    };
+    expect(safeImportEnvelopeSchema.safeParse(hybrid).success).toBe(true);
+    for (const change of [
+      { enc: base64(32) },
+      { enc: base64(1119) },
+      { suite: 'X25519-HKDF-SHA256-AES256GCM' },
+      { version: 1 },
+    ])
+      expect(safeImportEnvelopeSchema.safeParse({ ...hybrid, ...change }).success).toBe(false);
+  });
+
   it('accepts only a 32-byte ephemeral key and bounded ciphertext', () => {
     // Same length as 32 bytes, but the last character leaves padding bits set: not a
     // canonical encoding, which a plain length check would admit.

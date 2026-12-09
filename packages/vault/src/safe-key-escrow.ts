@@ -2,12 +2,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmod, chown, link, open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import {
-  AGE_X25519_RECIPIENT,
-  SafeKeyringError,
-  safeMasterKeyId,
-  type SafeKeyring,
-} from './safe-keyring.js';
+import { isBackupRecipient } from './backup-recipient.js';
+import { SafeKeyringError, safeMasterKeyId, type SafeKeyring } from './safe-keyring.js';
 
 /**
  * Escrow of the Safe master key for the backup recovery key (ADR 0035).
@@ -60,7 +56,7 @@ const historyEntrySchema = z
 const pinSchema = z
   .object({
     format: z.literal(1),
-    recipient: z.string().regex(AGE_X25519_RECIPIENT),
+    recipient: z.string().refine(isBackupRecipient),
     keyGeneration: z.number().int().min(1).max(MAX_GENERATION),
     history: z.array(historyEntrySchema).max(HISTORY_LIMIT),
   })
@@ -105,7 +101,7 @@ async function escrowLocked(options: {
   now?: () => Date;
 }): Promise<SafeKeyEscrow> {
   const { pinPath, keyring, recipient, keyGeneration } = options;
-  if (!AGE_X25519_RECIPIENT.test(recipient)) throw new SafeKeyringError();
+  if (!isBackupRecipient(recipient)) throw new SafeKeyringError();
   if (!Number.isSafeInteger(keyGeneration) || keyGeneration < 1 || keyGeneration > MAX_GENERATION)
     throw new SafeKeyringError();
   const pin = await readPin(pinPath);
@@ -238,7 +234,7 @@ export async function restoreSafeMasterKey(options: {
   now?: () => Date;
 }): Promise<{ masterKeyId: string }> {
   const { directory, key, recipient, keyGeneration, owner } = options;
-  if (!AGE_X25519_RECIPIENT.test(recipient)) throw new SafeKeyringError();
+  if (!isBackupRecipient(recipient)) throw new SafeKeyringError();
   if (!Number.isSafeInteger(keyGeneration) || keyGeneration < 1 || keyGeneration > MAX_GENERATION)
     throw new SafeKeyringError();
   const masterKeyId = safeMasterKeyId(key);

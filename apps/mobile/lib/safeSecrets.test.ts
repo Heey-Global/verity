@@ -1,4 +1,13 @@
-import { createHash, generateKeyPairSync } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  createPublicKey,
+  diffieHellman,
+  generateKeyPairSync,
+  hkdfSync,
+  randomBytes,
+} from 'node:crypto';
+import { XWing } from '@noble/post-quantum/hybrid.js';
 import { VerityApiError, type SafeSecret, type VerityClient } from '@verity/mobile';
 
 import {
@@ -49,7 +58,54 @@ const stored = (overrides: Partial<SafeSecret> = {}): SafeSecret => ({
   ...overrides,
 });
 
-function client(publicKey: () => string) {
+const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
+
+/**
+ * A Safe with an X25519 and a hybrid import key, answering the upgrade challenge as
+ * ADR 0037 specifies, written with node:crypto rather than the app's @noble code.
+ */
+function hybridSafe() {
+  const classic = generateKeyPairSync('x25519');
+  const classicKey = Buffer.from(
+    classic.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32),
+  );
+  const hybridKey = {
+    keyId: 'imp_2',
+    publicKey: Buffer.from(XWing.keygen(randomBytes(32)).publicKey).toString('base64'),
+  };
+  return {
+    classic: { keyId: 'imp_1', publicKey: classicKey.toString('base64') },
+    hybrid: hybridKey,
+    /** The proof for `key`, which a test may swap for another key. */
+    answer(challenge: string, key = hybridKey) {
+      const peer = Buffer.from(challenge, 'base64');
+      const shared = diffieHellman({
+        privateKey: classic.privateKey,
+        publicKey: createPublicKey({
+          key: Buffer.concat([SPKI_X25519, peer]),
+          format: 'der',
+          type: 'spki',
+        }),
+      });
+      const macKey = Buffer.from(
+        hkdfSync(
+          'sha256',
+          shared,
+          Buffer.concat([peer, classicKey]),
+          'verity-safe-import-upgrade/v1',
+          32,
+        ),
+      );
+      const text = `verity-safe-import-upgrade/v1\n${JSON.stringify({ keyId: key.keyId, publicKey: key.publicKey })}`;
+      return {
+        key,
+        proof: createHmac('sha256', macKey).update(text, 'utf8').digest('base64'),
+      };
+    },
+  };
+}
+
+function client(publicKey: () => string, hybrid: (challenge: string) => unknown = () => undefined) {
   const create = jest.fn(async (_projectId: string, input: { id: string }) =>
     stored({ id: input.id }),
   );
@@ -61,6 +117,7 @@ function client(publicKey: () => string) {
       liveBaseUrl: () => 'https://verity.example',
       safeSecrets: {
         importKey: async () => ({ keyId: 'imp_1', publicKey: publicKey() }),
+        hybridImportKey: async (_projectId: string, challenge: string) => hybrid(challenge),
         create,
         replace,
       },
@@ -102,6 +159,94 @@ describe('the pinned Safe key', () => {
     // Nothing reached the Server under the unknown key, and the pin stays.
     expect(create).toHaveBeenCalledTimes(1);
     expect([...mockItems.values()]).toEqual([fingerprint]);
+  });
+});
+
+describe('the hybrid Safe key (ADR 0037)', () => {
+  const save = (verity: VerityClient, name = 'TOKEN') =>
+    createSafeSecret(verity, {
+      projectId: 'shop',
+      viewerId: 'anna',
+      name,
+      value: 'v',
+      usage: 'code',
+    });
+  const pin = (key: string) =>
+    createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex');
+
+  it('moves a pinned X25519 key to the hybrid key the Safe vouches for', async () => {
+    const safe = hybridSafe();
+    let offered = false;
+    const { client: verity, create } = client(
+      () => safe.classic.publicKey,
+      (challenge) => (offered ? safe.answer(challenge) : undefined),
+    );
+    await save(verity);
+    expect(create.mock.calls[0]![1]).toMatchObject({
+      importKeyId: 'imp_1',
+      envelope: { version: 1 },
+    });
+
+    offered = true;
+    await save(verity, 'OTHER');
+    expect(create.mock.calls[1]![1]).toMatchObject({
+      importKeyId: 'imp_2',
+      envelope: { version: 2, suite: 'XWING-HKDF-SHA256-AES256GCM' },
+    });
+    expect([...mockItems.values()].sort()).toEqual(
+      [pin(safe.classic.publicKey), pin(safe.hybrid.publicKey)].sort(),
+    );
+  });
+
+  // The Server sees the X25519 public key too. Without a proof it could pair that key
+  // with an ML-KEM key of its own, and the device would pin it.
+  it('refuses a hybrid key whose ML-KEM part the Safe did not vouch for', async () => {
+    const safe = hybridSafe();
+    const forged = Buffer.from(safe.hybrid.publicKey, 'base64');
+    forged[0] = forged[0]! ^ 1;
+    const swapped = { keyId: 'imp_2', publicKey: forged.toString('base64') };
+    let offer: ((challenge: string) => unknown) | undefined;
+    const { client: verity, create } = client(
+      () => safe.classic.publicKey,
+      (challenge) => offer?.(challenge),
+    );
+    await save(verity);
+    // The forged key with the proof the Safe gave for its own key.
+    offer = (challenge) => ({ ...safe.answer(challenge), key: swapped });
+    await expect(save(verity, 'OTHER')).rejects.toBeInstanceOf(SafeKeyChangedError);
+    // A proof computed for the forged key by anyone but the Safe fails as well.
+    offer = () => ({ key: swapped, proof: randomBytes(32).toString('base64') });
+    await expect(save(verity, 'OTHER')).rejects.toBeInstanceOf(SafeKeyChangedError);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect([...mockItems.values()]).toEqual([pin(safe.classic.publicKey)]);
+  });
+
+  it('never falls back to the X25519 key once the hybrid key is pinned', async () => {
+    const safe = hybridSafe();
+    let offered = true;
+    const { client: verity, create } = client(
+      () => safe.classic.publicKey,
+      (challenge) => (offered ? safe.answer(challenge) : undefined),
+    );
+    await save(verity);
+    // First use pins the hybrid key directly.
+    expect([...mockItems.values()]).toEqual([pin(safe.hybrid.publicKey)]);
+    offered = false;
+    expect(await safeKeyChanged(verity, 'shop')).toBe(true);
+    await expect(save(verity, 'OTHER')).rejects.toBeInstanceOf(SafeKeyChangedError);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports another hybrid key than the pinned one as changed', async () => {
+    const first = hybridSafe();
+    let safe = first;
+    const { client: verity } = client(
+      () => safe.classic.publicKey,
+      (challenge) => safe.answer(challenge),
+    );
+    await save(verity);
+    safe = hybridSafe();
+    expect(await safeKeyChanged(verity, 'shop')).toBe(true);
   });
 });
 
