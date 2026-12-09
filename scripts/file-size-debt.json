@@ -42,7 +42,7 @@
   "packages/session/src/conductor.test.ts": 9986,
   "packages/session/src/conductor.ts": 4744,
   "packages/session/src/runner-supervisor-client.test.ts": 3693,
-  "packages/session/src/runner-supervisor-client.ts": 2373,
+  "packages/session/src/runner-supervisor-client.ts": 2273,
   "packages/store/src/migrations.ts": 5586,
   "packages/store/src/projects.test.ts": 1766,
   "packages/store/src/schema.ts": 2031,

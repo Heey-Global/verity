@@ -563,6 +563,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             phase: trustedCliFailurePhase,
             cause: `${trustedCliFailurePhase} failed`,
             code: trustedCliFailureCode(trustedCliFailurePhase, error),
+            ...trustedCliFailurePhase === "validation" && Number.isSafeInteger(error?.trustedCliArgumentIndex) ? { argumentIndex: error.trustedCliArgumentIndex } : {},
             ...trustedCliCorrelationId === void 0 ? {} : { correlationId: trustedCliCorrelationId }
           }
         }
@@ -2251,6 +2252,26 @@ var TRUSTED_CLI_CODE_LOADING_ENV = /* @__PURE__ */ new Set([
   "RUBYLIB"
 ]);
 async function validateTrustedCliArguments(command, args, cwd, executablePath = "/usr/local/bin:/usr/bin:/bin", mutableDataPaths = [], approvedEntryScript, options = {}) {
+  const position = {};
+  try {
+    await validateTrustedCliArgumentList(
+      command,
+      args,
+      cwd,
+      executablePath,
+      mutableDataPaths,
+      approvedEntryScript,
+      options,
+      position
+    );
+  } catch (error) {
+    if (error instanceof Error && position.index !== void 0 && Object.isExtensible(error)) {
+      error.trustedCliArgumentIndex = position.index;
+    }
+    throw error;
+  }
+}
+async function validateTrustedCliArgumentList(command, args, cwd, executablePath, mutableDataPaths, approvedEntryScript, options, position) {
   const workspaceRealpath = approvedEntryScript === void 0 || options.agentUid === void 0 ? realpath3 : (path) => agentWorkspaceRead("realpath", path, options);
   const workspaceLstat = approvedEntryScript === void 0 || options.agentUid === void 0 ? lstat4 : (path) => agentWorkspaceRead("lstat", path, options);
   const resolvedCommand = await realpath3(command).catch(() => command);
@@ -2300,7 +2321,8 @@ async function validateTrustedCliArguments(command, args, cwd, executablePath = 
     if (mutableDataPaths.length === 0) return token;
     return `${token} (only ${mutableDataPaths.join(", ")} may be named before it is written)`;
   };
-  for (const arg of args) {
+  for (const [index, arg] of args.entries()) {
+    position.index = index;
     if (typeof arg !== "string") continue;
     const fileOperandRequired = requiredFileOperand;
     requiredFileOperand = commandName === "make" && arg === "-f" || commandName === "xargs" && arg === "-a" || (commandName === "java" || commandName === "javac") && (arg === "-cp" || arg === "-classpath" || arg === "--class-path");
@@ -2422,7 +2444,7 @@ async function validateTrustedCliArguments(command, args, cwd, executablePath = 
         if (!interpreter && await namesMaterializedSecret(group.locations)) continue;
         if (interpreter) throw new Error("trusted CLI interpreter operand does not exist");
         if (group.explicit || bareExecutableOperand || fileOperandRequired) {
-          throw new Error(`trusted CLI file operand does not exist: ${describeOperand(arg)}`);
+          throw new Error(`${TRUSTED_CLI_FILE_OPERAND_MISSING}: ${describeOperand(arg)}`);
         }
         continue;
       }
@@ -2459,6 +2481,7 @@ async function validateTrustedCliArguments(command, args, cwd, executablePath = 
       interpreter = false;
     }
   }
+  position.index = void 0;
 }
 var TRUSTED_CLI_SECRET_DIR = "/run/verity-runner/secrets";
 function trustedCliSecretPath(name, options, correlationId) {
@@ -2515,6 +2538,7 @@ async function probeScriptSandbox(helperPath = DEFAULT_SCRIPT_SANDBOX_PATH, time
     });
   });
 }
+var TRUSTED_CLI_FILE_OPERAND_MISSING = "trusted CLI file operand does not exist";
 var TRUSTED_CLI_VALIDATION_CODES = /* @__PURE__ */ new Map([
   ["invalid trusted CLI spawn request", "validation_invalid_request"],
   ["trusted CLI argv exceeds broker limit", "validation_argv_too_large"],
@@ -2564,6 +2588,9 @@ function trustedCliFailureCode(phase, error) {
   if (phase === "validation") {
     const rule = TRUSTED_CLI_VALIDATION_CODES.get(error instanceof Error ? error.message : "");
     if (rule !== void 0) return rule;
+    if (error instanceof Error && error.message.startsWith(`${TRUSTED_CLI_FILE_OPERAND_MISSING}: `)) {
+      return "validation_file_operand_missing";
+    }
     const code2 = error && typeof error === "object" ? error.code : void 0;
     if (code2 === "ENOENT" || code2 === "ENOTDIR") return "validation_path_missing";
     if (code2 === "EACCES" || code2 === "EPERM") return "validation_path_permissions";

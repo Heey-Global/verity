@@ -605,6 +605,35 @@ describe('spawn broker entry scripts', () => {
     },
   );
 
+  it('relays a missing file operand with its position, not its path', async () => {
+    const helper = join(root, 'verity-script-sandbox-noop');
+    await writeFile(helper, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const spawned: string[][] = [];
+    const broker = await startBroker(helper, spawned);
+    try {
+      const { request, worktree } = await scriptFixture('dynamic');
+      const absent = join(worktree, 'not-yet-written');
+      const refused = await runTrustedCliViaBroker(
+        {
+          turnId: request.turnId,
+          secrets: request.secrets,
+          command: ['/usr/bin/true', 'upload', absent],
+        },
+        { runtimeDir: root, brokerSocket: broker.socketPath },
+      ).catch((error: Error & { trustedCliFailure?: unknown }) => error);
+      const failure = (refused as Error & { trustedCliFailure?: unknown }).trustedCliFailure;
+      expect(failure).toMatchObject({
+        phase: 'validation',
+        code: 'validation_file_operand_missing',
+        argumentIndex: 1,
+      });
+      expect(JSON.stringify(failure)).not.toContain(absent);
+      expect(spawned).toEqual([]);
+    } finally {
+      await broker.close();
+    }
+  });
+
   it('relays the refusal to the Server as a named, non-started dispatch failure', async () => {
     const socketDir = join(root, 'project');
     await mkdir(socketDir);

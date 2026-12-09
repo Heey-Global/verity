@@ -493,6 +493,10 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
                 phase: trustedCliFailurePhase,
                 cause: `${trustedCliFailurePhase} failed`,
                 code: trustedCliFailureCode(trustedCliFailurePhase, error),
+                ...(trustedCliFailurePhase === 'validation' &&
+                Number.isSafeInteger(error?.trustedCliArgumentIndex)
+                  ? { argumentIndex: error.trustedCliArgumentIndex }
+                  : {}),
                 ...(trustedCliCorrelationId === undefined
                   ? {}
                   : { correlationId: trustedCliCorrelationId }),
