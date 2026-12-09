@@ -15,6 +15,8 @@ import type { Kysely } from 'kysely';
 import { SecretDestinationStore, type Database } from '@verity/store';
 import { CONTROL_PLANE_RUNNER_PROJECT_ID } from './embedded-support.js';
 import { brokeredHttpHost, createSecretDestinationPolicy } from './secret-destination-policy.js';
+import { plaintextReferencesOf, secretRunDelivery } from './secret-run-delivery.js';
+import { trustedCliRequestSchema } from '@verity/secret-contracts';
 
 type EmbeddedMcpGatewayContext = Pick<
   ReturnType<typeof createEmbeddedBrokeredHttp>,
@@ -160,7 +162,18 @@ export function createEmbeddedMcpGateway(
       if (toolName !== 'verity_http_request' && toolName !== 'verity_secret_run') return undefined;
       const sources = await getBrokeredProjectBindings(projectId);
       const references = brokeredSecretReferences(toolName, request);
-      const snapshot = referencedSnapshot(sources, references);
+      // A command's approval also names the secrets it receives in plaintext (ADR 0036).
+      const plaintext =
+        toolName === 'verity_secret_run'
+          ? plaintextReferencesOf(
+              await secretRunDelivery(
+                secretDestinationPolicy,
+                sources,
+                trustedCliRequestSchema.parse(request),
+              ),
+            )
+          : [];
+      const snapshot = referencedSnapshot(sources, references, plaintext);
       // A host outside a secret's destinations is refused before any card (ADR 0036).
       if (toolName === 'verity_http_request')
         await secretDestinationPolicy.assertHost(sources, references, brokeredHttpHost(request));

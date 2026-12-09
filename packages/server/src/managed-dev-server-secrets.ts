@@ -18,6 +18,15 @@ import {
 import { referencedSnapshot, type BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import type { ManagedDevServerPlaceholders } from './managed-dev-server-placeholders.js';
 import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
+import {
+  createSecretDestinationPolicy,
+  type SecretDestinationPolicy,
+} from './secret-destination-policy.js';
+import {
+  plaintextReferencesOf,
+  secretDelivery,
+  type SecretDeliveryEntry,
+} from './secret-run-delivery.js';
 
 type DisplayableDopplerBinding = BrokeredHttpProjectBinding & {
   connectionLabel?: string;
@@ -36,17 +45,30 @@ function displayText(text: string, limit: number): string {
 const BUILTIN_SOURCE_CONNECTION_ID = 'verity-safe';
 const BUILTIN_SOURCE_LABEL = 'Stored in Verity';
 
+/** A provider snapshot with how each secret reaches the server (ADR 0036). */
+export type ManagedDeliverySnapshot = ManagedServerProviderSnapshot & {
+  secretDelivery?: SecretDeliveryEntry[];
+};
+
+/** The authority of a server whose approval lets it receive plaintext (ADR 0036). */
+export const MANAGED_PLAINTEXT_AUTHORITY_PREFIX = 'managed-doppler-v2:';
+
 /** The snapshot shown during approval and checked again against the actual secret sources.
  *  A snapshot of Doppler bindings alone hashes as it did before built-in secrets, so
- *  approvals given then stay valid. */
+ *  approvals given then stay valid. With `delivery`, the secrets that go out in plaintext
+ *  are part of it under their own prefix, so an approval given without the plaintext
+ *  warning never covers them; a server with placeholders only keeps its authority. */
 export function managedDevServerProviderSnapshot(
   projectBindings: readonly DisplayableDopplerBinding[],
   secretBindings: readonly ManagedDevServerSecretBinding[],
+  delivery?: readonly SecretDeliveryEntry[],
 ) {
   const references = secretBindings.map((entry) => entry.secretAlias);
-  const snapshot = referencedSnapshot(projectBindings, references);
+  const plaintext = plaintextReferencesOf(delivery ?? []);
+  const snapshot = referencedSnapshot(projectBindings, references, plaintext);
   const authority =
-    'managed-doppler-v1:' + createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+    (plaintext.length > 0 ? MANAGED_PLAINTEXT_AUTHORITY_PREFIX : 'managed-doppler-v1:') +
+    createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
   const details = new Map(projectBindings.map((binding) => [binding.id, binding]));
   const sources = snapshot.bindings.map((binding) => {
     if ('storage' in binding)
@@ -81,7 +103,27 @@ export function managedDevServerProviderSnapshot(
     project: primary?.dopplerProject ?? sources[0]!.project,
     config: primary?.dopplerConfig ?? sources[0]!.config,
     authority,
+    ...(delivery === undefined ? {} : { secretDelivery: [...delivery] }),
   };
+}
+
+/** The snapshot with each secret's delivery, from the destinations stored now. */
+export async function managedDevServerDeliverySnapshot(
+  policy: Pick<SecretDestinationPolicy, 'destinationsOf'>,
+  projectBindings: readonly DisplayableDopplerBinding[],
+  secretBindings: readonly ManagedDevServerSecretBinding[],
+) {
+  const references = secretBindings.map((entry) => entry.secretAlias);
+  const delivery = await secretDelivery(policy, projectBindings, references);
+  return managedDevServerProviderSnapshot(projectBindings, secretBindings, delivery);
+}
+
+/** Splits a snapshot for the app: the delivery stands beside it, so an approval that
+ *  echoes the snapshot back carries only what the approve route accepts. */
+export function managedSnapshotView(snapshot: ManagedDeliverySnapshot | null) {
+  if (snapshot === null) return { providerSnapshot: null };
+  const { secretDelivery: delivery, ...providerSnapshot } = snapshot;
+  return { providerSnapshot, ...(delivery === undefined ? {} : { secretDelivery: delivery }) };
 }
 
 /** Fresh project-bound resolution; buffers are consumed and never retained in registration. */
@@ -90,6 +132,8 @@ export function createManagedDevServerSecretResolver(options: {
   secretAccess: Pick<SecretAccess, 'release' | 'recordUse'>;
   /** Secrets with destinations go out as placeholders, never as values (ADR 0036). */
   placeholders: Pick<ManagedDevServerPlaceholders, 'deliver' | 'release'>;
+  /** Which secrets go out in plaintext; the approval names exactly those (ADR 0036). */
+  destinations: Pick<SecretDestinationPolicy, 'destinationsOf'>;
   authorizeBuiltinSnapshot?: (
     projectId: string,
     snapshot: ReturnType<typeof referencedSnapshot>,
@@ -108,9 +152,18 @@ export function createManagedDevServerSecretResolver(options: {
     const normalized = normalizeManagedDevServerSecretBindings(bindings);
     const buffers: Uint8Array[] = [];
     try {
+      const authorityOf = async (sources: readonly BrokeredHttpProjectBinding[]) =>
+        (await managedDevServerDeliverySnapshot(options.destinations, sources, normalized))
+          .authority;
       const projectBindings = await options.getProjectBindings(projectId);
-      const used = managedDevServerProviderSnapshot(projectBindings, normalized).authority;
+      const snapshot = await managedDevServerDeliverySnapshot(
+        options.destinations,
+        projectBindings,
+        normalized,
+      );
+      const used = snapshot.authority;
       if (approvedAuthority !== used) throw new Error('provider binding changed');
+      const plaintext = new Set(plaintextReferencesOf(snapshot.secretDelivery ?? []));
       await options.authorizeBuiltinSnapshot?.(
         projectId,
         referencedSnapshot(
@@ -134,6 +187,8 @@ export function createManagedDevServerSecretResolver(options: {
           secrets.push({ env: entry.env, value: placeholder });
           continue;
         }
+        // Only a value the approval named as plaintext is ever released.
+        if (!plaintext.has(entry.secretAlias)) throw new Error('provider binding changed');
         const raw = await options.secretAccess.release(projectBindings, {
           projectId,
           reference: entry.secretAlias,
@@ -145,8 +200,7 @@ export function createManagedDevServerSecretResolver(options: {
           throw new Error('invalid secret');
         secrets.push({ env: entry.env, value });
       }
-      const current = await options.getProjectBindings(projectId);
-      if (managedDevServerProviderSnapshot(current, normalized).authority !== used)
+      if ((await authorityOf(await options.getProjectBindings(projectId))) !== used)
         throw new Error('provider binding changed');
       await options.secretAccess.recordUse?.({
         projectId,
@@ -158,8 +212,7 @@ export function createManagedDevServerSecretResolver(options: {
       });
       if (
         options.secretAccess.recordUse !== undefined &&
-        managedDevServerProviderSnapshot(await options.getProjectBindings(projectId), normalized)
-          .authority !== used
+        (await authorityOf(await options.getProjectBindings(projectId))) !== used
       )
         throw new Error('provider binding changed');
       return secrets;
@@ -175,7 +228,10 @@ export function createManagedDevServerSecretResolver(options: {
   };
 }
 
-type ManagedRunStore = Pick<EventStore, 'projectDopplerBindings' | 'managedDevServers'> &
+type ManagedRunStore = Pick<
+  EventStore,
+  'projectDopplerBindings' | 'managedDevServers' | 'secretDestinations'
+> &
   Parameters<typeof assertBuiltinSnapshotUsage>[0];
 
 /** A running process may expose only the authority used to resolve its own secrets. */
@@ -196,11 +252,12 @@ export async function managedRunProviderCurrent(
   }
   let snapshot;
   try {
-    if (
-      authority !==
-      managedDevServerProviderSnapshot(bindings, instance.lastRunSecretBindings).authority
-    )
-      return false;
+    const current = await managedDevServerDeliverySnapshot(
+      createSecretDestinationPolicy(store),
+      bindings,
+      instance.lastRunSecretBindings,
+    );
+    if (authority !== current.authority) return false;
     snapshot = referencedSnapshot(
       bindings,
       instance.lastRunSecretBindings.map(({ secretAlias }) => secretAlias),
@@ -301,7 +358,7 @@ export async function currentManagedProviderSnapshot(
   options: Pick<ManagedDevServerManagerOptions, 'providerSnapshot'>,
   projectId: string,
   bindings: readonly ManagedDevServerSecretBinding[],
-): Promise<ManagedServerProviderSnapshot | null> {
+): Promise<ManagedDeliverySnapshot | null> {
   if (bindings.length === 0) return null;
   try {
     return (await options.providerSnapshot?.(projectId, bindings)) ?? null;

@@ -1,5 +1,6 @@
 import { createLocalSecretAccess } from './secret-access.js';
 import { NO_SECRET_PLACEHOLDERS } from './trusted-cli-placeholders.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
 import { chmod, lstat, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { chmodSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -641,6 +642,7 @@ describe('verity-runner supervisor runtime', () => {
       );
       const tool = createTrustedCliTool({
         placeholders: NO_SECRET_PLACEHOLDERS,
+        destinations: NO_SECRET_DESTINATIONS,
         getProjectBindings: async () => [
           {
             id: 'default-binding',

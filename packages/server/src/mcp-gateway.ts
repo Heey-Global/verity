@@ -2,7 +2,7 @@ import {
   brokeredExecutionClaimId,
   brokeredExecutionClaimIds,
 } from './brokered-http-consumption.js';
-import { legacyDopplerApprovalSnapshot } from './brokered-doppler-binding.js';
+import { legacyDopplerApprovalSnapshot, snapshotHasPlaintext } from './brokered-doppler-binding.js';
 import { APPROVAL_REDEMPTION_TTL_MS } from './brokered-tool-approval-store.js';
 import { MCP_GATEWAY_APPROVAL_TIMEOUT_MS } from './mcp-gateway-timeout.js';
 import { noteGatewayFailure } from './mcp-gateway-failure.js';
@@ -1023,7 +1023,8 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
     const cardOnly =
       (toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send') ||
       (toolName === 'verity_docker' && !isDockerReadRequest(request.data));
-    if (cardOnly) standingAuthorization = false;
+    // Plaintext is allowed per call only, so no earlier grant covers it (ADR 0036).
+    if (cardOnly || snapshotHasPlaintext(authorizationSnapshot)) standingAuthorization = false;
     const approvalStore = deps.detachedApprovals;
     if (approvalStore && secretTool) {
       if (authorizationSnapshot === undefined)

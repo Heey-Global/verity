@@ -73,6 +73,7 @@ function setup(
       released.push(secretName);
       return Buffer.from(`value-of-${secretName}`);
     }, recordUse),
+    destinations: policy,
     placeholders: createTrustedCliPlaceholders({
       destinations: policy,
       safe,

@@ -2,8 +2,10 @@ import type { ManagedDevServerInstanceRecord, ProjectRecord } from '@verity/stor
 import { SecretPlaceholderRefusedError } from '@verity/vault';
 import { describe, expect, it, vi } from 'vitest';
 
-import { managedDevServerProviderSnapshot } from './managed-dev-server-secrets.js';
-import { createManagedDevServerSecretResolver } from './managed-dev-server-secrets.js';
+import {
+  createManagedDevServerSecretResolver,
+  managedDevServerDeliverySnapshot,
+} from './managed-dev-server-secrets.js';
 import type { ManagedDevServerRuntime } from './managed-dev-server-options.js';
 import { createManagedDevServerPlaceholders } from './managed-dev-server-placeholders.js';
 import type { RecordSecretUse, SecretPlaceholderSafe } from './secret-access.js';
@@ -108,9 +110,13 @@ function setup(
       return Buffer.from(`value-of-${secretName}`);
     }, recordUse),
     placeholders,
+    destinations: policy,
   });
-  const authority = managedDevServerProviderSnapshot(BINDINGS, SECRETS).authority;
-  const start = (instanceId = INSTANCE) => resolve('p1', SECRETS, authority, 'lena', instanceId);
+  // The approval as the Server binds it, from the destinations at that moment.
+  const authority = async () =>
+    (await managedDevServerDeliverySnapshot(policy, BINDINGS, SECRETS)).authority;
+  const start = async (instanceId = INSTANCE) =>
+    resolve('p1', SECRETS, await authority(), 'lena', instanceId);
   const runtime = {
     startManagedServer: vi.fn<ManagedDevServerRuntime['startManagedServer']>(async () => ({
       ok: true as const,
@@ -133,6 +139,8 @@ function setup(
     });
   return {
     safe,
+    policy,
+    authority,
     placeholders,
     released,
     recordUse,
@@ -297,16 +305,16 @@ describe('managed dev server placeholders (ADR 0036)', () => {
   });
 
   it('revokes issued placeholders when a later secret cannot be resolved', async () => {
-    const { safe, placeholders } = setup();
+    const { safe, placeholders, policy, authority } = setup();
     const failing = createManagedDevServerSecretResolver({
       getProjectBindings: async () => BINDINGS,
       secretAccess: createLocalSecretAccess(async () => {
         throw new Error('Doppler unavailable');
       }),
       placeholders,
+      destinations: policy,
     });
-    const authority = managedDevServerProviderSnapshot(BINDINGS, SECRETS).authority;
-    await expect(failing('p1', SECRETS, authority, 'lena', INSTANCE)).rejects.toThrow(
+    await expect(failing('p1', SECRETS, await authority(), 'lena', INSTANCE)).rejects.toThrow(
       'No server was started',
     );
     expect(safe.issue).toHaveBeenCalledTimes(1);

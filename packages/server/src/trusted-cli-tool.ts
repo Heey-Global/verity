@@ -1,5 +1,11 @@
 import type { SecretAccess } from './secret-access.js';
-import { assertBrokeredDopplerBinding } from './brokered-doppler-binding.js';
+import { assertApprovedPlaintext, snapshotPlaintext } from './brokered-doppler-binding.js';
+import type { SecretDestinationPolicy } from './secret-destination-policy.js';
+import {
+  plaintextReferencesOf,
+  requestedPlaintext,
+  secretRunDelivery,
+} from './secret-run-delivery.js';
 import { createHash } from 'node:crypto';
 import type { TrustedCliOutputStore } from './trusted-cli-output.js';
 import type { TrustedCliPlaceholders } from './trusted-cli-placeholders.js';
@@ -53,6 +59,8 @@ export function createTrustedCliTool(options: {
   /** Delivers secrets with destinations as placeholders (ADR 0036). Required, so no
    *  composition can deliver such a secret in plaintext by leaving it out. */
   placeholders: Pick<TrustedCliPlaceholders, 'deliver'>;
+  /** Which secrets go out in plaintext; the approval names exactly those (ADR 0036). */
+  destinations: Pick<SecretDestinationPolicy, 'destinationsOf'>;
   consumeApproval: (input: {
     projectId: string;
     sessionId: string;
@@ -92,11 +100,20 @@ export function createTrustedCliTool(options: {
     if (options.requireApprovalBinding && call.approvedBinding === undefined)
       throw new Error('approved Doppler binding is required');
     const references = request.secrets.map((entry) => entry.secretAlias);
-    const current = async () =>
-      referencedSnapshot(await options.getProjectBindings(projectId), references);
+    const requested = requestedPlaintext(request);
+    // The snapshot names the secrets that go out in plaintext now, so a destination
+    // removed since the approval fails the comparison instead of sending the value.
+    const snapshotOf = async (sources: readonly BrokeredHttpProjectBinding[]) =>
+      referencedSnapshot(
+        sources,
+        references,
+        plaintextReferencesOf(await secretRunDelivery(options.destinations, sources, request)),
+      );
+    const current = async () => snapshotOf(await options.getProjectBindings(projectId));
     const bindings = await options.getProjectBindings(projectId);
-    const binding = referencedSnapshot(bindings, references);
-    assertBrokeredDopplerBinding(binding, call.approvedBinding);
+    const binding = await snapshotOf(bindings);
+    assertApprovedPlaintext(binding, call.approvedBinding);
+    const approvedPlaintext = new Set(snapshotPlaintext(call.approvedBinding ?? binding));
     const requestHash = createHash('sha256')
       .update(canonicalJson({ tool: call.name, request }))
       .digest('hex');
@@ -111,7 +128,7 @@ export function createTrustedCliTool(options: {
     ) {
       throw new Error('trusted CLI approval was already consumed');
     }
-    assertBrokeredDopplerBinding(await current(), binding);
+    assertApprovedPlaintext(await current(), binding);
     const resolved: Uint8Array[] = [];
     const person = { sessionId, turnId };
     // Placeholders first: a run refused for want of one must not release any value.
@@ -119,7 +136,8 @@ export function createTrustedCliTool(options: {
       projectId,
       person,
       bindings,
-      references,
+      // A secret the agent asked to receive in plaintext gets no placeholder.
+      references: references.filter((reference) => !requested.has(reference)),
     });
     try {
       const secrets: {
@@ -137,6 +155,12 @@ export function createTrustedCliTool(options: {
         if (placeholder !== undefined) {
           raw = Buffer.from(placeholder, 'utf8');
         } else {
+          // Only a value the approval named as plaintext is ever released.
+          if (!approvedPlaintext.has(entry.secretAlias))
+            throw new Error(
+              `${entry.secretAlias} would go out in plaintext although the approval did not ` +
+                'allow that. Nothing ran and no secret value was exposed; submit the command again.',
+            );
           raw = await options.secretAccess.release(bindings, {
             projectId,
             reference: entry.secretAlias,
@@ -178,7 +202,7 @@ export function createTrustedCliTool(options: {
         ...(delivery.placeholders.size === 0 ? {} : { egressProxy: true as const }),
       };
       const dispatch: typeof execute = async (execution, streamOptions) => {
-        assertBrokeredDopplerBinding(await current(), binding);
+        assertApprovedPlaintext(await current(), binding);
         await options.secretAccess.recordUse?.({
           projectId,
           person,
@@ -188,7 +212,7 @@ export function createTrustedCliTool(options: {
           ...(delivery.delivered.length === 0 ? {} : { placeholders: delivery.delivered }),
         });
         if (options.secretAccess.recordUse !== undefined)
-          assertBrokeredDopplerBinding(await current(), binding);
+          assertApprovedPlaintext(await current(), binding);
         return execute(execution, streamOptions);
       };
       const redactors =

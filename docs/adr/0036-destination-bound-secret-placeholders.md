@@ -142,6 +142,32 @@ keeps recording plaintext releases of built-in secrets on its volume (ADR
 0035). A reference of a CLI or dev server `secret_used` event that is not listed
 among its placeholders was delivered in plaintext.
 
+- The card shows how each secret reaches the program: the Server writes
+  `secretDelivery` into it, one entry per secret, either `placeholder` with its
+  destinations or `plaintext` with a reason (`no_destinations`, or `requested`
+  when the agent set `plaintext: true` on a `verity_secret_run` secret for a tool
+  that checks the key format or cannot use the proxy). Dev servers have no such
+  request; their secrets with destinations are always placeholders.
+- The approval is bound to the plaintext set. The authorization snapshot of a
+  command lists the references it receives in plaintext, and only when there
+  are any, so approvals of calls without plaintext keep their form. Reusable
+  grants and the legacy snapshot form of earlier releases never cover a call
+  with plaintext.
+- Plaintext is allowed once. The decision route refuses another scope for such a
+  card, and allows it only with `plaintextAcknowledged: true` from an app that
+  showed the warning; an older app is told to update, and nothing runs. Saved
+  approvals answered later are checked the same way.
+- At execution the trusted CLI releases a value only for a reference the
+  approval named as plaintext. A secret that lost its destinations since the
+  approval refuses the run; one that gained a destination goes out as a
+  placeholder.
+- A dev server whose secrets include plaintext gets the authority prefix
+  `managed-doppler-v2:`, whose hash covers the plaintext set; its approval also
+  requires the acknowledgement. Servers with placeholders only keep their
+  `managed-doppler-v1:` authority and their approval. A change of the plaintext
+  set changes the authority, so the server is not started until it is approved
+  again.
+
 ## Security boundary
 
 - The value no longer reaches the sandbox, the agent's context, the process

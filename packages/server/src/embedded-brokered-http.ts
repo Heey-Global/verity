@@ -2,6 +2,7 @@ import type {
   Database,
   EventStore,
   ManagedDevServerInstanceRecord,
+  ManagedDevServerSecretBinding,
   ProjectRecord,
 } from '@verity/store';
 import type { ManagedDevServerRuntime } from './managed-dev-server-options.js';
@@ -37,7 +38,10 @@ import {
   createTrustedCliPlaceholders,
 } from './trusted-cli-placeholders.js';
 import { createManagedDevServerPlaceholders } from './managed-dev-server-placeholders.js';
-import { createManagedDevServerSecretResolver } from './managed-dev-server-secrets.js';
+import {
+  createManagedDevServerSecretResolver,
+  managedDevServerDeliverySnapshot,
+} from './managed-dev-server-secrets.js';
 import { resolveTurnSandbox } from './turn-sandbox.js';
 import { requestRunnerSupervisor } from '@verity/session';
 import { join } from 'node:path';
@@ -216,13 +220,25 @@ export function createEmbeddedBrokeredHttp(
     secretAccess,
     brokeredHttpTool,
     trustedCliPlaceholders,
+    secretDestinationPolicy,
     /** The managed dev server manager's secret options, and the guard for its runtime. */
     managedDevServerSecrets: {
+      /** What the approval shows and binds, with how each secret reaches the server. */
+      providerSnapshot: async (
+        projectId: string,
+        bindings: readonly ManagedDevServerSecretBinding[],
+      ) =>
+        managedDevServerDeliverySnapshot(
+          secretDestinationPolicy,
+          await listProjectSecretSources(eventStore, projectId),
+          bindings,
+        ),
       resolveSecrets: createManagedDevServerSecretResolver({
         authorizeBuiltinSnapshot,
         getProjectBindings: getBrokeredProjectBindings,
         secretAccess,
         placeholders: devServerPlaceholders,
+        destinations: secretDestinationPolicy,
       }),
       placeholderRestartDue: (instance: ManagedDevServerInstanceRecord, target: ProjectRecord) =>
         devServerPlaceholders.restartDue(instance, target),

@@ -271,6 +271,7 @@ export function build(
           pendingPermissions: () => [],
           isBusy: () => false,
           decidePermission: options.decidePermission ?? (async () => false),
+          secretApprovalSnapshot: () => undefined,
           // Typed as the real method, so the four-argument call the route makes is checked
           // against `Conductor` at compile time rather than only at run time — the cast
           // below would otherwise let an arity change through silently.

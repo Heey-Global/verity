@@ -21,12 +21,14 @@ import {
  *  secret (ADR 0035). */
 export type BrokeredHttpProjectBinding = ProjectSecretSource;
 
-/** The sources a call's references read from, as its approval is bound to them. */
+/** The sources a call's references read from, as its approval is bound to them, with
+ *  the references a command receives in plaintext. */
 export function referencedSnapshot(
   bindings: readonly ProjectSecretSource[],
   references: readonly string[],
+  plaintext: readonly string[] = [],
 ): BrokeredDopplerBinding {
-  return brokeredDopplerSnapshot(referencedBindings(bindings, references));
+  return brokeredDopplerSnapshot(referencedBindings(bindings, references), plaintext);
 }
 
 /** Every secret reference a secret tool request reads; a malformed request reads none

@@ -13,6 +13,7 @@ import { runAgentSpawnBroker } from '../../../features/verity-sandbox-toolkit/bi
 import { runTrustedCliViaBroker } from '../../../features/verity-sandbox-toolkit/bin/verity-runner-supervisor.mjs';
 import { createBrokeredHttpTool } from './brokered-http-tool.js';
 import { NO_SECRET_PLACEHOLDERS } from './trusted-cli-placeholders.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
 import { createTrustedCliTool } from './trusted-cli-tool.js';
 
 const required = (name: string): string => {
@@ -78,6 +79,7 @@ const cliTool = createTrustedCliTool({
   secretAccess,
   // The canary binding has no destinations, so its value is released as before.
   placeholders: NO_SECRET_PLACEHOLDERS,
+  destinations: NO_SECRET_DESTINATIONS,
   consumeApproval: () => Promise.resolve(true),
 });
 const httpCall: BrokeredToolCall = {

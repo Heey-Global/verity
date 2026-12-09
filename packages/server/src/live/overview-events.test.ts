@@ -12,6 +12,7 @@ type Decide = ServerContext['conductor']['decidePermission'];
 class FakeConductor {
   accept = true;
   readonly calls: string[] = [];
+  secretApprovalSnapshot = (): string | undefined => undefined;
   decidePermission: Decide = async (_sessionId, toolUseId) => {
     this.calls.push(toolUseId);
     return this.accept;

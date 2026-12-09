@@ -2,9 +2,12 @@ import { createLocalSecretAccess } from './secret-access.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createManagedDevServerSecretResolver,
+  managedDevServerDeliverySnapshot,
   managedDevServerProviderSnapshot,
+  managedSnapshotView,
 } from './managed-dev-server-secrets.js';
 import { NO_DEV_SERVER_PLACEHOLDERS } from './managed-dev-server-placeholders.test-helper.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
 
 const bindings = [
   { secretAlias: 'ATTENDEE_API_KEY', env: 'API_KEY' },
@@ -20,8 +23,17 @@ const projectBindings = (config = 'dev') => [
     dopplerConfig: config,
   },
 ];
-const authority = (config = 'dev') =>
-  managedDevServerProviderSnapshot(projectBindings(config), bindings).authority;
+// No secret has destinations, so the approval names each as plaintext (ADR 0036).
+const authority = (config = 'dev', approved = bindings) =>
+  managedDevServerProviderSnapshot(
+    projectBindings(config),
+    approved,
+    approved.map(({ secretAlias }) => ({
+      reference: secretAlias,
+      delivery: 'plaintext' as const,
+      reason: 'no_destinations' as const,
+    })),
+  ).authority;
 
 describe('managed dev server secret resolution', () => {
   it('resolves fresh project-scoped values for every start and zeroizes consumed buffers', async () => {
@@ -34,6 +46,7 @@ describe('managed dev server secret resolution', () => {
     });
     const resolve = createManagedDevServerSecretResolver({
       placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+      destinations: NO_SECRET_DESTINATIONS,
       getProjectBindings: async () => projectBindings(),
       secretAccess: createLocalSecretAccess(resolveSecret),
     });
@@ -66,6 +79,7 @@ describe('managed dev server secret resolution', () => {
     let count = 0;
     const resolve = createManagedDevServerSecretResolver({
       placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+      destinations: NO_SECRET_DESTINATIONS,
       getProjectBindings: async () => projectBindings(),
       secretAccess: createLocalSecretAccess(async () => {
         if (count++ === 0) return first;
@@ -83,11 +97,18 @@ describe('managed dev server secret resolution', () => {
     async (raw) => {
       const resolve = createManagedDevServerSecretResolver({
         placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+        destinations: NO_SECRET_DESTINATIONS,
         getProjectBindings: async () => projectBindings(),
         secretAccess: createLocalSecretAccess(async () => raw),
       });
       await expect(
-        resolve('p1', bindings.slice(0, 1), authority(), 'lena', 'instance-1'),
+        resolve(
+          'p1',
+          bindings.slice(0, 1),
+          authority('dev', bindings.slice(0, 1)),
+          'lena',
+          'instance-1',
+        ),
       ).rejects.toThrow('Could not resolve');
       expect(raw.every((byte) => byte === 0)).toBe(true);
     },
@@ -98,6 +119,7 @@ it('rejects a changed provider before retrieving any secret', async () => {
   const resolveSecret = vi.fn(async () => new Uint8Array([65]));
   const resolve = createManagedDevServerSecretResolver({
     placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+    destinations: NO_SECRET_DESTINATIONS,
     getProjectBindings: async () => [
       {
         id: 'default',
@@ -120,6 +142,7 @@ it('discards and zeroizes values when the provider changes during resolution', a
   let config = 'staging';
   const resolve = createManagedDevServerSecretResolver({
     placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+    destinations: NO_SECRET_DESTINATIONS,
     getProjectBindings: async () => [
       {
         id: 'default',
@@ -135,7 +158,13 @@ it('discards and zeroizes values when the provider changes during resolution', a
     }),
   });
   await expect(
-    resolve('p1', bindings.slice(0, 1), authority('staging'), 'lena', 'instance-1'),
+    resolve(
+      'p1',
+      bindings.slice(0, 1),
+      authority('staging', bindings.slice(0, 1)),
+      'lena',
+      'instance-1',
+    ),
   ).rejects.toThrow('Could not resolve');
   expect(raw.every((byte) => byte === 0)).toBe(true);
 });
@@ -145,6 +174,7 @@ describe('managed dev server secret auditing', () => {
     const uses: unknown[] = [];
     const resolve = createManagedDevServerSecretResolver({
       placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+      destinations: NO_SECRET_DESTINATIONS,
       getProjectBindings: async () => projectBindings(),
       secretAccess: createLocalSecretAccess(
         async () => new TextEncoder().encode('synthetic-key'),
@@ -167,6 +197,7 @@ describe('managed dev server secret auditing', () => {
     // A server started without its audit record would be an unattributed secret use.
     const failing = createManagedDevServerSecretResolver({
       placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+      destinations: NO_SECRET_DESTINATIONS,
       getProjectBindings: async () => projectBindings(),
       secretAccess: createLocalSecretAccess(
         async () => new TextEncoder().encode('synthetic-key'),
@@ -178,5 +209,64 @@ describe('managed dev server secret auditing', () => {
     await expect(failing('p1', bindings, authority(), 'lena', 'instance-1')).rejects.toThrow(
       'No server was started',
     );
+  });
+});
+
+describe('plaintext in a managed server approval (ADR 0036)', () => {
+  const placeholders = bindings.map(({ secretAlias }) => ({
+    reference: secretAlias,
+    delivery: 'placeholder' as const,
+    destinations: ['api.example.com'],
+  }));
+
+  // A server whose secrets all have destinations keeps the approval it had; one that
+  // reads plaintext needs a new one, given with the warning.
+  it('keeps the authority for placeholders and gives plaintext its own', () => {
+    const before = managedDevServerProviderSnapshot(projectBindings(), bindings).authority;
+    expect(
+      managedDevServerProviderSnapshot(projectBindings(), bindings, placeholders).authority,
+    ).toBe(before);
+    expect(authority()).toMatch(/^managed-doppler-v2:[a-f0-9]{64}$/u);
+    expect(authority()).not.toBe(before);
+    // Which secrets go out in plaintext is part of it, not just that some do.
+    const [first, second] = placeholders;
+    const plaintextFirst = [
+      { ...first!, delivery: 'plaintext' as const, reason: 'no_destinations' as const },
+      second!,
+    ];
+    expect(
+      managedDevServerProviderSnapshot(projectBindings(), bindings, plaintextFirst).authority,
+    ).not.toBe(authority());
+  });
+
+  it('shows the delivery beside the snapshot the app echoes back', () => {
+    const snapshot = managedDevServerProviderSnapshot(projectBindings(), bindings, placeholders);
+    const view = managedSnapshotView(snapshot);
+    expect(view).toMatchObject({ secretDelivery: placeholders });
+    expect(view.providerSnapshot).not.toHaveProperty('secretDelivery');
+    expect(managedSnapshotView(null)).toEqual({ providerSnapshot: null });
+  });
+
+  it('starts nothing when a destination was removed after the approval', async () => {
+    const destinations: Record<string, string[]> = { ATTENDEE_API_KEY: ['api.example.com'] };
+    const policy = {
+      destinationsOf: async (_sources: unknown, references: readonly string[]) =>
+        new Map(references.map((reference) => [reference, destinations[reference] ?? []])),
+    };
+    const approved = bindings.slice(0, 1);
+    const approval = (await managedDevServerDeliverySnapshot(policy, projectBindings(), approved))
+      .authority;
+    destinations.ATTENDEE_API_KEY = [];
+    const resolveSecret = vi.fn(async () => Buffer.from('synthetic-value'));
+    const resolve = createManagedDevServerSecretResolver({
+      placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+      destinations: policy,
+      getProjectBindings: async () => projectBindings(),
+      secretAccess: createLocalSecretAccess(resolveSecret),
+    });
+    await expect(resolve('p1', approved, approval, 'lena', 'instance-1')).rejects.toThrow(
+      'No server was started',
+    );
+    expect(resolveSecret).not.toHaveBeenCalled();
   });
 });

@@ -2,7 +2,9 @@ import {
   brokeredHttpRequestAliases,
   brokeredHttpRequestSchema,
   secretDestinationSchema,
+  trustedCliRequestSchema,
 } from '@verity/secret-contracts';
+import { secretRunDelivery, type SecretDeliveryEntry } from './secret-run-delivery.js';
 import {
   SafeSecretManageRequiredError,
   SecretDestinationLimitError,
@@ -41,14 +43,40 @@ export function createSecretDestinationApprovals(deps: {
 }) {
   const policy = createSecretDestinationPolicy(deps.store);
 
+  /** A command's delivery as its approval binds it; undefined when it cannot be read,
+   *  in which case the gateway could not bind an approval either. */
+  const delivery = async (
+    projectId: string,
+    request: unknown,
+  ): Promise<SecretDeliveryEntry[] | undefined> => {
+    const parsed = trustedCliRequestSchema.safeParse(request);
+    if (!parsed.success) return undefined;
+    try {
+      return await secretRunDelivery(policy, await deps.getProjectBindings(projectId), parsed.data);
+    } catch {
+      return undefined;
+    }
+  };
+
   return {
-    /** The card's destination field, or nothing when every secret already has destinations. */
+    /**
+     * The card's destination field, or nothing when every secret already has destinations;
+     * for a command, how each of its secrets reaches the program (ADR 0036).
+     */
     async presentation(
       projectId: string,
       toolName: string,
       request: unknown,
-    ): Promise<{ secretDestination: SecretDestinationPresentation | undefined }> {
+    ): Promise<{
+      secretDestination: SecretDestinationPresentation | undefined;
+      secretDelivery?: SecretDeliveryEntry[] | undefined;
+    }> {
       // Always set, so a field of that name in the agent's input never reaches the card.
+      if (toolName === 'verity_secret_run')
+        return {
+          secretDestination: undefined,
+          secretDelivery: await delivery(projectId, request),
+        };
       if (toolName !== 'verity_http_request') return { secretDestination: undefined };
       const parsed = brokeredHttpRequestSchema.safeParse(request);
       if (!parsed.success) return { secretDestination: undefined };
@@ -73,6 +101,8 @@ export function createSecretDestinationApprovals(deps: {
         ? { secretDestination: undefined }
         : { secretDestination: { projectId, host: host.data, references: [...new Set(open)] } };
     },
+
+    delivery,
 
     /**
      * Stores the card's host as a destination of each secret it named, for the approving

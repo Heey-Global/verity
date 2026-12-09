@@ -10,6 +10,7 @@ import {
 import {
   assertManagedLogReader,
   currentManagedProviderSnapshot,
+  managedSnapshotView,
   managedProviderApproved,
   managedRunApproved,
   approvedManagedRunAuthority,
@@ -291,7 +292,7 @@ export class ManagedDevServerManager {
           name: entry.name,
           command: entry.command,
           secretBindings: entry.secretBindings,
-          providerSnapshot: snapshot,
+          ...managedSnapshotView(snapshot),
           workdir: entry.workdir,
           approved,
           accessSwitches: true as const,

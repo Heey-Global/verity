@@ -6,9 +6,11 @@ import type { ListeningProcess } from './listening-ports.js';
 import type { LocalPreviewShare } from './local-preview-manager.js';
 import {
   createManagedDevServerSecretResolver,
+  managedDevServerDeliverySnapshot,
   managedDevServerProviderSnapshot,
   managedRunProviderCurrent,
 } from './managed-dev-server-secrets.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 import {
   ManagedDevServerManager,
   type ManagedDevServerRuntime,
@@ -191,8 +193,13 @@ describe('managed servers with secret bindings', () => {
       ...(agentPerson !== undefined ? { agentPerson } : {}),
       ...(localShares !== undefined ? { localShares } : {}),
       ...(wakeSandbox !== undefined ? { wakeSandbox } : {}),
+      // As composed: the approval names the secrets that go out in plaintext (ADR 0036).
       providerSnapshot: async (projectId, bindings) =>
-        managedDevServerProviderSnapshot(await projectBindings.list(projectId), bindings),
+        managedDevServerDeliverySnapshot(
+          createSecretDestinationPolicy(ctx.store),
+          await projectBindings.list(projectId),
+          bindings,
+        ),
       networkPorts: [8100, 8101],
       sandboxWorktree: (_project, worktree) => worktree.replace('/clone', '/work'),
       now: () => now,
@@ -248,6 +255,10 @@ describe('managed servers with secret bindings', () => {
   it('restarts a placeholder server behind the connector with fresh placeholders', async () => {
     let issued = 0;
     const revoked: string[] = [];
+    const destinations = {
+      destinationsOf: async (_sources: unknown, references: readonly string[]) =>
+        new Map(references.map((reference) => [reference, ['api.example.com']])),
+    };
     const placeholders = createManagedDevServerPlaceholders({
       placeholders: {
         deliver: async (input) => {
@@ -265,10 +276,7 @@ describe('managed servers with secret bindings', () => {
           };
         },
       },
-      destinations: {
-        destinationsOf: async (_sources, references) =>
-          new Map(references.map((reference) => [reference, ['api.example.com']])),
-      },
+      destinations,
       store: ctx.store,
       peerFingerprint: async () => 'c'.repeat(64),
       getProjectBindings: (projectId) => projectBindings.list(projectId),
@@ -282,12 +290,19 @@ describe('managed servers with secret bindings', () => {
         getProjectBindings: (projectId) => ctx.store.projectDopplerBindings.list(projectId),
         secretAccess: createLocalSecretAccess(async () => Buffer.from('plaintext-value')),
         placeholders,
+        destinations,
       }),
       undefined,
       undefined,
       undefined,
       {
         runtime,
+        providerSnapshot: async (projectId, bindings) =>
+          managedDevServerDeliverySnapshot(
+            destinations,
+            await projectBindings.list(projectId),
+            bindings,
+          ),
         placeholderRestartDue: (instance, target) => placeholders.restartDue(instance, target),
         releaseSecrets: (instanceId) => placeholders.release(instanceId),
       },
@@ -588,6 +603,7 @@ describe('managed servers with secret bindings', () => {
         await withResolver(
           createManagedDevServerSecretResolver({
             placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+            destinations: createSecretDestinationPolicy(ctx.store),
             getProjectBindings: (projectId) => ctx.store.projectDopplerBindings.list(projectId),
             secretAccess: createLocalSecretAccess(resolveSecret),
           }),

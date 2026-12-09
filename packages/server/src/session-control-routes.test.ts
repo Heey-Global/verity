@@ -3,10 +3,20 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
+import { brokeredDopplerSnapshot } from './brokered-doppler-binding.js';
+import { BUILTIN_SOURCE_PREFIX } from './doppler-secret-reference.js';
 import {
   registerSessionControlRoutes,
   type SessionControlRouteDeps,
 } from './session-control-routes.js';
+
+const database = {
+  bindingId: `${BUILTIN_SOURCE_PREFIX}s1`,
+  storage: 'builtin' as const,
+  secretId: 's1',
+  name: 'DB',
+  version: 1,
+};
 
 describe('Session control routes', () => {
   let app: FastifyInstance;
@@ -26,6 +36,7 @@ describe('Session control routes', () => {
         releaseUnconfirmedTermination: vi.fn(async () => false),
         decidePermission: vi.fn(async () => true),
         dequeue: vi.fn(async () => undefined),
+        secretApprovalSnapshot: vi.fn(() => undefined),
       },
       cancelMeetingJobs: vi.fn(() => false),
       permissionResolved: vi.fn(),
@@ -187,5 +198,43 @@ describe('Session control routes', () => {
     expect(deny.statusCode).toBe(200);
     expect(mayAllowPermission).toHaveBeenCalledOnce();
     await restricted.close();
+  });
+
+  // The plaintext is named by the card's bound snapshot, never by the request body: an
+  // older app, or a reusable scope, must not let a command receive a value unannounced.
+  it('allows a plaintext card only once and only with the acknowledgement', async () => {
+    vi.mocked(deps.conductor.secretApprovalSnapshot).mockReturnValue(
+      JSON.stringify(brokeredDopplerSnapshot([database], ['DB'])),
+    );
+    const decide = (payload: Record<string, unknown>) =>
+      app.inject({ method: 'POST', url: '/sessions/s1/permissions/tool-1', payload });
+
+    const older = await decide({ behavior: 'allow' });
+    expect(older.statusCode).toBe(409);
+    expect(older.json()).toMatchObject({ code: 'plaintext_update_required' });
+    const reusable = await decide({
+      behavior: 'allow',
+      scope: 'session',
+      plaintextAcknowledged: true,
+    });
+    expect(reusable.statusCode).toBe(400);
+    expect(reusable.json()).toMatchObject({ code: 'plaintext_once_only' });
+    expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
+
+    expect((await decide({ behavior: 'deny' })).statusCode).toBe(200);
+    expect((await decide({ behavior: 'allow', plaintextAcknowledged: true })).statusCode).toBe(200);
+    expect(deps.conductor.decidePermission).toHaveBeenCalledTimes(2);
+  });
+
+  it('decides a card without plaintext as before', async () => {
+    vi.mocked(deps.conductor.secretApprovalSnapshot).mockReturnValue(
+      JSON.stringify(brokeredDopplerSnapshot([database])),
+    );
+    const response = await app.inject({
+      method: 'POST',
+      url: '/sessions/s1/permissions/tool-1',
+      payload: { behavior: 'allow', scope: 'session' },
+    });
+    expect(response.statusCode).toBe(200);
   });
 });

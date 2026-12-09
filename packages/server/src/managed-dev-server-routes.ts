@@ -11,6 +11,7 @@ import {
   type ManagedDevServerManager,
   type ManagedServerView,
 } from './managed-dev-server-manager.js';
+import { MANAGED_PLAINTEXT_AUTHORITY_PREFIX } from './managed-dev-server-secrets.js';
 
 const sessionParams = z.object({ sessionId: z.string().min(1) });
 /** Start from Shared online leaves Local off; absent keeps what the instance had. */
@@ -91,7 +92,7 @@ export function registerManagedDevServerRoutes(
     if (!m) return;
     return respond(reply, async () => {
       const { sessionId, serverId } = serverParams.parse(request.params);
-      const { local, ...seen } = z
+      const { local, plaintextAcknowledged, ...seen } = z
         .object({
           command: z.string().min(1),
           workdir: z.string().min(1),
@@ -103,16 +104,28 @@ export function registerManagedDevServerRoutes(
             .extend({
               authority: z
                 .string()
-                .regex(/^managed-doppler-v1:[a-f0-9]{64}$/)
+                .regex(/^managed-doppler-v[12]:[a-f0-9]{64}$/)
                 .optional(),
             })
             .strict()
             .nullable()
             .optional(),
           local: z.boolean().optional(),
+          /** The app showed the plaintext warning (ADR 0036). */
+          plaintextAcknowledged: z.literal(true).optional(),
         })
         .strict()
         .parse(request.body);
+      // An authority naming plaintext is approved only by an app that warned about it; the
+      // manager refuses any other authority than the current one.
+      if (
+        seen.providerSnapshot?.authority?.startsWith(MANAGED_PLAINTEXT_AUTHORITY_PREFIX) &&
+        plaintextAcknowledged !== true
+      )
+        return reply.code(409).send({
+          code: 'plaintext_update_required',
+          error: 'Update the app to allow plaintext. Nothing was approved.',
+        });
       return {
         servers: await m.approve(sessionId, serverId, seen, {
           local,

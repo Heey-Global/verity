@@ -1,5 +1,4 @@
 import { createEmbeddedConductor } from './embedded-conductor.js';
-import { listProjectSecretSources } from './project-secret-sources.js';
 import { createEmbeddedAudit, createEmbeddedAuditBindings } from './embedded-audit.js';
 import { createEmbeddedProjectRuntimeBindings } from './embedded-project-runtime.js';
 import {
@@ -136,7 +135,6 @@ import {
   installEmbeddedBuildStorage,
 } from './embedded-build-storage.js';
 import { createProjectImageReferences } from './derived-image-references.js';
-import * as devServerSecrets from './managed-dev-server-secrets.js';
 import { LocalPreviewManager } from './local-preview-manager.js';
 import { localPreviewPorts } from './local-preview-ports.js';
 import { ManagedDevServerManager } from './managed-dev-server-manager.js';
@@ -309,6 +307,7 @@ export async function buildEmbeddedServer(
     secretAccess,
     brokeredHttpTool,
     trustedCliPlaceholders,
+    secretDestinationPolicy,
     managedDevServerSecrets,
     guardManagedRuntime,
     serverDeps: brokeredServerDeps,
@@ -318,6 +317,7 @@ export async function buildEmbeddedServer(
     secretAccess,
     brokeredHttpConsumptions,
     trustedCliPlaceholders,
+    secretDestinationPolicy,
   });
   // ── Loopback MCP gateway (ADR 0014) ───────────────────────────────────────
   // An ACP session has no model-specific tool relay, so the brokered tools reach it as an MCP
@@ -889,11 +889,6 @@ export async function buildEmbeddedServer(
       canSupervise: () => previewRecoveryReady && !secretCipher.isSealed(),
       sandboxRunning: (name) => isManagedSandboxRunning(projectDocker, name),
       authorizeBuiltinSecrets,
-      providerSnapshot: async (projectId, bindings) =>
-        devServerSecrets.managedDevServerProviderSnapshot(
-          await listProjectSecretSources(eventStore, projectId),
-          bindings,
-        ),
       ...managedDevServerSecrets,
       sandboxContainer: async (project, userId, start) => {
         const sandbox = await resolveTurnSandbox(

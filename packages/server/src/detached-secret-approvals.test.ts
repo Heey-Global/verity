@@ -51,7 +51,10 @@ const secretRun = (id: string, bindings: ProjectDopplerBinding[]) => ({
     secrets: [{ secretAlias: 'SERVICE_REGION', env: 'SERVICE_REGION' }],
     command: ['/usr/bin/env'],
   }),
-  authorizationSnapshot: JSON.stringify(referencedSnapshot(bindings, ['SERVICE_REGION'])),
+  // The secret has no destinations, so the gateway binds it as plaintext (ADR 0036).
+  authorizationSnapshot: JSON.stringify(
+    referencedSnapshot(bindings, ['SERVICE_REGION'], ['SERVICE_REGION']),
+  ),
 });
 
 function harness({
@@ -59,7 +62,13 @@ function harness({
   approved = [],
   decisions = [],
   bindings = async () => [],
+  presentation,
 }: {
+  presentation?: (
+    projectId: string,
+    toolName: string,
+    request: unknown,
+  ) => Promise<Record<string, unknown>>;
   pending?: BrokeredToolApprovalRecord[];
   approved?: BrokeredToolApprovalRecord[];
   decisions?: BrokeredToolApprovalRecord[];
@@ -90,6 +99,7 @@ function harness({
       getSession,
       projectDopplerBindings: { list: bindings },
       safeSecrets: { listAvailable: async () => [], getAvailable: getSecret },
+      secretDestinations: { ofBuiltin: async () => new Map(), ofDoppler: async () => new Map() },
       hasProjectPermission,
     } as unknown as Parameters<typeof configureDetachedSecretApprovals>[0]['store'],
     approvals: {
@@ -102,6 +112,7 @@ function harness({
     } as unknown as BrokeredToolApprovalStore,
     gateway: { authorizationSnapshot: snapshot },
     canExecute,
+    ...(presentation === undefined ? {} : { presentation }),
   });
   return {
     provider,
@@ -271,6 +282,49 @@ it('retires pending receipts whose bindings changed, but keeps those it cannot j
     ['obsolete', 'session'],
     ['malformed', 'session'],
   ]);
+});
+
+// The app warns about plaintext from `secretDelivery` alone, so a saved plaintext card
+// is shown with it or not at all (ADR 0036).
+it('shows a saved plaintext card only with its delivery', async () => {
+  const run = secretRun('run', [staging]);
+  const delivery = [
+    { reference: 'SERVICE_REGION', delivery: 'plaintext', reason: 'no_destinations' },
+  ];
+  let present = async (): Promise<Record<string, unknown>> => ({ secretDelivery: delivery });
+  const { provider, snapshot, retirePending } = harness({
+    pending: [run],
+    bindings: async () => [staging],
+    presentation: () => present(),
+  });
+  snapshot.mockResolvedValue(run.authorizationSnapshot);
+
+  expect(await provider.list('session')).toMatchObject([
+    { toolUseId: 'run', input: { secretDelivery: delivery } },
+  ]);
+  present = async () => {
+    throw new Error('destinations unavailable');
+  };
+  expect(await provider.list('session')).toEqual([]);
+  expect(retirePending).not.toHaveBeenCalled();
+});
+
+// Bound before plaintext approvals, it names no plaintext, yet its secret has no
+// destinations: it can never run, so it must not linger without a card (ADR 0036).
+it('retires a receipt from before plaintext approvals for a secret without destinations', async () => {
+  const earlier = {
+    ...secretRun('earlier', [staging]),
+    authorizationSnapshot: JSON.stringify(referencedSnapshot([staging], ['SERVICE_REGION'])),
+  };
+  const kept = secretRun('kept', [staging]);
+  const { provider, snapshot, retirePending } = harness({
+    pending: [earlier, kept],
+    bindings: async () => [staging],
+  });
+  snapshot.mockRejectedValue(new Error('temporarily unavailable'));
+
+  await provider.list('session');
+  expect(retirePending.mock.calls).toEqual([['earlier', 'session']]);
 });
 
 it.each([
