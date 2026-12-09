@@ -1,0 +1,420 @@
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import {
+  deviceApprovalSigningText,
+  type ApprovalDevice,
+  type DeviceApprovalStatement,
+  type DeviceSignedApproval,
+} from '@verity/secret-contracts';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  SAFE_APPROVAL_LOG_LIMIT,
+  SafeApprovalRefusedError,
+  SafeApprovalStateDamagedError,
+  enrollApprovalDevice,
+  readSafeApprovalState,
+  removeApprovalDevice,
+  resetApprovalDevices,
+  safeApprovalFingerprint,
+  type SafeApprovalRefusal,
+} from './safe-approval-devices.js';
+import { createSafeKeyring } from './safe-keyring.js';
+import {
+  assertSecretSafeOperation,
+  enrollSafeApprovalDevice,
+  listSafeApprovalDevices,
+  removeSafeApprovalDevice,
+  secretHttpSocketPath,
+  startSecretHttpServer,
+  SecretSafeOutdatedError,
+  type SecretHttpServer,
+} from './secret-http-service.js';
+
+const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
+const SAFE = safeApprovalFingerprint(keyring.importKey.publicKey);
+const NOW = new Date('2026-12-09T14:30:00Z');
+const now = (): Date => NOW;
+
+let root: string;
+let path: string;
+let server: SecretHttpServer | undefined;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'vad-'));
+  path = join(root, 'safe-approvals.json');
+});
+afterEach(async () => {
+  await server?.close();
+  server = undefined;
+  await rm(root, { recursive: true, force: true });
+});
+
+interface TestDevice extends ApprovalDevice {
+  privateKey: KeyObject;
+}
+
+function device(label = 'iPhone'): TestDevice {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = privateKey.export({ format: 'jwk' });
+  const raw = Buffer.concat([
+    Buffer.from([4]),
+    Buffer.from(jwk.x ?? '', 'base64url'),
+    Buffer.from(jwk.y ?? '', 'base64url'),
+  ]);
+  return {
+    keyId: createHash('sha256').update(raw).digest('hex'),
+    publicKey: raw.toString('base64url'),
+    label,
+    personId: 'anna',
+    privateKey,
+  };
+}
+
+const deviceFields = ({ keyId, publicKey, label, personId }: TestDevice): ApprovalDevice => ({
+  keyId,
+  publicKey,
+  label,
+  personId,
+});
+
+function common(signer: TestDevice, overrides: { issuedAt?: Date; seconds?: number } = {}) {
+  const issued = overrides.issuedAt ?? NOW;
+  return {
+    v: 1 as const,
+    safe: SAFE,
+    approvalId: randomBytes(16).toString('base64url'),
+    deviceKeyId: signer.keyId,
+    issuedAt: issued.toISOString(),
+    expiresAt: new Date(issued.getTime() + (overrides.seconds ?? 120) * 1000).toISOString(),
+  };
+}
+
+function signed(signer: TestDevice, statement: DeviceApprovalStatement): DeviceSignedApproval {
+  const signature = sign('sha256', Buffer.from(deviceApprovalSigningText(statement), 'utf8'), {
+    key: signer.privateKey,
+    dsaEncoding: 'ieee-p1363',
+  }).toString('base64url');
+  return { statement, signature };
+}
+
+const enrollmentOf = (subject: TestDevice, statement: Partial<DeviceApprovalStatement> = {}) =>
+  signed(subject, {
+    ...common(subject),
+    kind: 'device-enroll',
+    device: deviceFields(subject),
+    ...statement,
+  } as DeviceApprovalStatement);
+
+const additionOf = (approver: TestDevice, subject: TestDevice) =>
+  signed(approver, { ...common(approver), kind: 'device-add', device: deviceFields(subject) });
+
+const removalOf = (approver: TestDevice, removed: TestDevice) =>
+  signed(approver, { ...common(approver), kind: 'device-remove', removedKeyId: removed.keyId });
+
+async function refused(promise: Promise<unknown>, reason: SafeApprovalRefusal): Promise<void> {
+  await expect(promise).rejects.toEqual(new SafeApprovalRefusedError(reason));
+}
+
+const enroll = (subject: TestDevice, approval?: DeviceSignedApproval) =>
+  enrollApprovalDevice({
+    path,
+    safe: SAFE,
+    now,
+    enrollment: {
+      enrollment: enrollmentOf(subject),
+      ...(approval === undefined ? {} : { approval }),
+    },
+  });
+
+describe('approval device registry (ADR 0038)', () => {
+  it('trusts the first device on first use and records it', async () => {
+    const first = device();
+    // A permissive umask, so the file's own mode is what keeps others out.
+    const previous = process.umask(0o022);
+    const entry = await enroll(first).finally(() => process.umask(previous));
+    expect(entry).toMatchObject({ keyId: first.keyId, addedBy: { kind: 'first-use' } });
+    const state = await readSafeApprovalState(path);
+    expect(state?.devices.map((d) => d.keyId)).toEqual([first.keyId]);
+    expect(state?.log.entries).toEqual([
+      { at: NOW.toISOString(), event: 'first-use', keyId: first.keyId },
+    ]);
+    // The registry decides whose signatures the Safe trusts; nobody else may read it.
+    expect((await stat(path)).mode & 0o777).toBe(0o600);
+  });
+
+  it('adds a further device only with a registered device signing for it', async () => {
+    const first = device();
+    const second = device('iPad');
+    await enroll(first);
+    // Without the add, a stolen login could enroll its own key after the first device.
+    await refused(enroll(second), 'approval-required');
+    const entry = await enroll(second, additionOf(first, second));
+    expect(entry.addedBy).toEqual({ kind: 'device', keyId: first.keyId });
+    const state = await readSafeApprovalState(path);
+    expect(state?.log.entries.at(-1)).toEqual({
+      at: NOW.toISOString(),
+      event: 'added',
+      keyId: second.keyId,
+      by: first.keyId,
+    });
+  });
+
+  it('refuses to register a key twice', async () => {
+    // A second entry would survive a removal by key ID and keep the key trusted.
+    const first = device();
+    await enroll(first);
+    await refused(enroll(first), 'already-registered');
+  });
+
+  it('refuses an add signed by a key outside the registry', async () => {
+    const first = device();
+    const stranger = device();
+    const second = device();
+    await enroll(first);
+    await refused(enroll(second, additionOf(stranger, second)), 'unknown-device');
+    // Claiming a registered key ID does not help without its private key.
+    const forged = signed(stranger, {
+      ...common(first),
+      kind: 'device-add',
+      device: deviceFields(second),
+    });
+    await refused(enroll(second, forged), 'bad-signature');
+  });
+
+  it('refuses an add on an empty registry instead of trusting the key on first use', async () => {
+    const first = device();
+    const second = device();
+    await refused(enroll(second, additionOf(first, second)), 'unknown-device');
+    expect(await readSafeApprovalState(path)).toBeUndefined();
+  });
+
+  it('requires the enrollment to be signed by the key it registers', async () => {
+    const first = device();
+    const other = device();
+    // Signed by another key: no proof that anyone holds the registered one.
+    const foreign = signed(other, {
+      ...common(first),
+      kind: 'device-enroll',
+      device: deviceFields(first),
+    });
+    await refused(
+      enrollApprovalDevice({ path, safe: SAFE, now, enrollment: { enrollment: foreign } }),
+      'bad-signature',
+    );
+    // A key ID that does not name the key would let one key appear under another's ID.
+    const mislabelled = { ...deviceFields(first), keyId: other.keyId };
+    const statement = {
+      ...common(other),
+      kind: 'device-enroll' as const,
+      device: { ...mislabelled, publicKey: first.publicKey },
+    };
+    await refused(
+      enrollApprovalDevice({
+        path,
+        safe: SAFE,
+        now,
+        enrollment: { enrollment: signed(first, statement) },
+      }),
+      'bad-key',
+    );
+  });
+
+  it('refuses a key that is not a point on the curve', async () => {
+    const first = device();
+    const raw = Buffer.from(first.publicKey, 'base64url');
+    raw.fill(7, 1);
+    const publicKey = raw.toString('base64url');
+    const keyId = createHash('sha256').update(raw).digest('hex');
+    const statement = {
+      ...common(first),
+      deviceKeyId: keyId,
+      kind: 'device-enroll' as const,
+      device: { ...deviceFields(first), keyId, publicKey },
+    };
+    await refused(
+      enrollApprovalDevice({
+        path,
+        safe: SAFE,
+        now,
+        enrollment: { enrollment: signed(first, statement) },
+      }),
+      'bad-key',
+    );
+  });
+
+  it('checks the Safe, the time window and replays', async () => {
+    const first = device();
+    const other = (statement: Partial<DeviceApprovalStatement>) =>
+      enrollApprovalDevice({
+        path,
+        safe: SAFE,
+        now,
+        enrollment: { enrollment: enrollmentOf(first, statement) },
+      });
+    await refused(other({ safe: 'e'.repeat(64) }), 'wrong-safe');
+    // Within the clock tolerance an early statement counts; beyond it, it does not.
+    await refused(
+      other({ ...common(first, { issuedAt: new Date(NOW.getTime() + 61_000) }) }),
+      'not-yet-valid',
+    );
+    // Exactly at its end a statement is over: the tolerance never extends `expiresAt`.
+    await refused(
+      other({ ...common(first, { issuedAt: new Date(NOW.getTime() - 120_000) }) }),
+      'expired',
+    );
+    await other({ ...common(first, { issuedAt: new Date(NOW.getTime() + 60_000) }) });
+  });
+
+  it('uses each approval once, also after the device it removed comes back', async () => {
+    const first = device();
+    const second = device();
+    await enroll(first);
+    await enroll(second, additionOf(first, second));
+    const removal = removalOf(first, second);
+    await removeApprovalDevice({ path, safe: SAFE, now, approval: removal });
+    await enroll(second, additionOf(first, second));
+    await refused(removeApprovalDevice({ path, safe: SAFE, now, approval: removal }), 'replayed');
+    expect((await readSafeApprovalState(path))?.devices).toHaveLength(2);
+  });
+
+  it('removes a device by a signed removal but never the last one', async () => {
+    const first = device();
+    const second = device();
+    await enroll(first);
+    await enroll(second, additionOf(first, second));
+    // A device can remove itself while another remains.
+    await removeApprovalDevice({ path, safe: SAFE, now, approval: removalOf(second, second) });
+    // Removing the last device would reopen trust on first use without the host.
+    await refused(
+      removeApprovalDevice({ path, safe: SAFE, now, approval: removalOf(first, first) }),
+      'last-device',
+    );
+    await refused(
+      removeApprovalDevice({ path, safe: SAFE, now, approval: removalOf(first, second) }),
+      'not-registered',
+    );
+    expect((await readSafeApprovalState(path))?.devices.map((d) => d.keyId)).toEqual([first.keyId]);
+  });
+
+  it('caps the registry', async () => {
+    const first = device();
+    await enroll(first);
+    for (let index = 1; index < 32; index++) {
+      const next = device();
+      await enroll(next, additionOf(first, next));
+    }
+    const extra = device();
+    await refused(enroll(extra, additionOf(first, extra)), 'registry-full');
+  });
+
+  it('lets only one of two concurrent first enrollments be trusted on first use', async () => {
+    const results = await Promise.allSettled([enroll(device()), enroll(device())]);
+    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
+  });
+
+  it('refuses everything on a damaged file instead of starting over', async () => {
+    // Starting over empty would hand the next caller trust on first use.
+    await writeFile(path, '{"format":1,"devices":[]', { mode: 0o600 });
+    await expect(enroll(device())).rejects.toBeInstanceOf(SafeApprovalStateDamagedError);
+    expect(await readFile(path, 'utf8')).toBe('{"format":1,"devices":[]');
+  });
+
+  it('refuses a log whose count was lowered by hand', async () => {
+    // A lowered count would hide how many changes a flood pushed out of the kept entries.
+    const first = device();
+    await enroll(first);
+    const state = JSON.parse(await readFile(path, 'utf8')) as { log: { total: number } };
+    state.log.total = 0;
+    await writeFile(path, JSON.stringify(state));
+    await expect(readSafeApprovalState(path)).rejects.toBeInstanceOf(SafeApprovalStateDamagedError);
+  });
+
+  it('clears the registry on the host and logs the reset', async () => {
+    const first = device();
+    await enroll(first);
+    expect(await resetApprovalDevices({ path, now })).toBe(1);
+    const next = await enroll(device());
+    expect(next.addedBy).toEqual({ kind: 'first-use' });
+    const events = (await readSafeApprovalState(path))?.log.entries.map((entry) => entry.event);
+    expect(events).toEqual(['first-use', 'reset', 'first-use']);
+  });
+
+  it('keeps the newest log entries and counts every event', async () => {
+    const first = device();
+    await enroll(first);
+    for (let index = 0; index < SAFE_APPROVAL_LOG_LIMIT; index++) {
+      await resetApprovalDevices({ path, now });
+    }
+    const state = await readSafeApprovalState(path);
+    expect(state?.log.entries).toHaveLength(SAFE_APPROVAL_LOG_LIMIT);
+    expect(state?.log.total).toBe(SAFE_APPROVAL_LOG_LIMIT + 1);
+  });
+});
+
+describe('approval devices on the Safe socket (ADR 0038)', () => {
+  async function start(withRegistry: boolean): Promise<string> {
+    const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+    server = await startSecretHttpServer({
+      socketPath,
+      keyring,
+      ...(withRegistry ? { approvalStatePath: path } : {}),
+      resolveSecret: () => Promise.reject(new Error('unused')),
+    });
+    return socketPath;
+  }
+
+  it('offers device approval and relays enrollment, listing and removal', async () => {
+    const socketPath = await start(true);
+    await assertSecretSafeOperation(socketPath, 'device-approval');
+    const first = device();
+    const second = device();
+    // The live clock: these statements are made for now, not for the fixed test time.
+    const live = (subject: TestDevice, statement: DeviceApprovalStatement) =>
+      signed(subject, {
+        ...statement,
+        issuedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 120_000).toISOString(),
+      });
+    await enrollSafeApprovalDevice({
+      socketPath,
+      enrollment: { enrollment: live(first, enrollmentOf(first).statement) },
+    });
+    // The Server relays the add; the reason for a refusal reaches it, never key material.
+    await expect(
+      enrollSafeApprovalDevice({
+        socketPath,
+        enrollment: { enrollment: live(second, enrollmentOf(second).statement) },
+      }),
+    ).rejects.toEqual(new SafeApprovalRefusedError('approval-required'));
+    await enrollSafeApprovalDevice({
+      socketPath,
+      enrollment: {
+        enrollment: live(second, enrollmentOf(second).statement),
+        approval: live(first, additionOf(first, second).statement),
+      },
+    });
+    const listed = await listSafeApprovalDevices({ socketPath });
+    expect(listed.devices.map((d) => d.keyId)).toEqual([first.keyId, second.keyId]);
+    expect(listed.log.map((entry) => entry.event)).toEqual(['first-use', 'added']);
+    expect(
+      await removeSafeApprovalDevice({
+        socketPath,
+        approval: live(first, removalOf(first, second).statement),
+      }),
+    ).toBe(second.keyId);
+  });
+
+  it('offers nothing without a registry', async () => {
+    const socketPath = await start(false);
+    await expect(assertSecretSafeOperation(socketPath, 'device-approval')).rejects.toBeInstanceOf(
+      SecretSafeOutdatedError,
+    );
+    await expect(
+      enrollSafeApprovalDevice({ socketPath, enrollment: { enrollment: enrollmentOf(device()) } }),
+    ).rejects.toBeInstanceOf(SafeApprovalRefusedError);
+  });
+});

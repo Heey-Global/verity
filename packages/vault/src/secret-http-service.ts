@@ -20,6 +20,10 @@ import {
   type SafeImportEnvelope,
   type SafeImportKey,
   type SafeKeyOwner,
+  SAFE_DEVICE_APPROVAL_OPERATION,
+  type ApprovalDeviceEnrollment,
+  type DeviceSignedApproval,
+  type RegisteredApprovalDevice,
 } from '@verity/secret-contracts';
 import { z } from 'zod';
 
@@ -51,6 +55,15 @@ import {
   recipientFingerprint,
   type SafeKeyEscrow,
 } from './safe-key-escrow.js';
+import {
+  SAFE_APPROVAL_REFUSALS,
+  SafeApprovalRefusedError,
+  answerApprovalDeviceFrame,
+  approvalDeviceEnrolledFrameSchema,
+  approvalDeviceRemovedFrameSchema,
+  approvalDevicesFrameSchema,
+  safeApprovalFingerprint,
+} from './safe-approval-devices.js';
 import { SafeReleaseLogDamagedError, recordSafeRelease } from './safe-release-log.js';
 import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import {
@@ -126,12 +139,15 @@ const BUILTIN_SAFE_OPERATIONS = [
   'reseal',
   'escrow',
 ] as const;
+/** What a Safe with built-in storage and an approval registry offers (ADR 0038). */
+const DEVICE_APPROVAL_SAFE_OPERATION = SAFE_DEVICE_APPROVAL_OPERATION;
 /** What a Safe whose placeholder gateway runs offers in addition (ADR 0036). */
 const PLACEHOLDER_SAFE_OPERATION = 'placeholder';
 export type SecretSafeOperation =
   | (typeof SECRET_SAFE_OPERATIONS)[number]
   | (typeof BUILTIN_SAFE_OPERATIONS)[number]
-  | typeof PLACEHOLDER_SAFE_OPERATION;
+  | typeof PLACEHOLDER_SAFE_OPERATION
+  | typeof DEVICE_APPROVAL_SAFE_OPERATION;
 
 /** The Safe's fixed limits; the Server cannot widen them. */
 const PROFILE = {
@@ -297,7 +313,8 @@ const resultFrameSchema = z
 const errorFrameSchema = z
   .object({
     type: z.literal('error'),
-    kind: z.enum(['rejected', 'jwt', 'doppler', 'escrow-refused']),
+    kind: z.enum(['rejected', 'jwt', 'doppler', 'escrow-refused', 'approval-refused']),
+    reason: z.enum(SAFE_APPROVAL_REFUSALS).optional(),
     message: z.string().regex(JWT_MESSAGE).optional(),
     phase: z.enum(DOPPLER_SECRET_RESOLUTION_PHASES).optional(),
     httpStatus: z.number().int().min(100).max(599).optional(),
@@ -432,6 +449,9 @@ export async function startSecretHttpServer(options: {
   escrowPinPath?: string | undefined;
   /** Where the Safe records plaintext releases of built-in values; without it it releases none. */
   releaseLogPath?: string | undefined;
+  /** The approval device registry (ADR 0038); without it, or without built-in storage, the
+   *  Safe offers no `device-approval`. */
+  approvalStatePath?: string | undefined;
   /** The live placeholders while the placeholder gateway listens; without them the Safe
    *  issues none and does not offer the `placeholder` operation. */
   placeholders?: (() => SecretPlaceholderRegistry | undefined) | undefined;
@@ -467,6 +487,7 @@ export async function startSecretHttpServer(options: {
       keyring: options.keyring,
       escrowPinPath: options.escrowPinPath,
       releaseLogPath: options.releaseLogPath,
+      approvalStatePath: options.keyring === undefined ? undefined : options.approvalStatePath,
       placeholders: options.placeholders,
       placeholderPeerProject: options.placeholderPeerProject,
     });
@@ -488,6 +509,9 @@ function errorFrame(error: unknown): z.infer<typeof errorFrameSchema> {
     return { type: 'error', kind: 'jwt', message: error.message };
   }
   if (error instanceof SafeKeyEscrowRefusedError) return { type: 'error', kind: 'escrow-refused' };
+  if (error instanceof SafeApprovalRefusedError) {
+    return { type: 'error', kind: 'approval-refused', reason: error.reason };
+  }
   if (error instanceof DopplerSecretResolutionError) {
     const frame = errorFrameSchema.safeParse({
       type: 'error',
@@ -508,6 +532,7 @@ interface ConnectionContext {
   keyring: SafeKeyring | undefined;
   escrowPinPath: string | undefined;
   releaseLogPath: string | undefined;
+  approvalStatePath: string | undefined;
   placeholders: (() => SecretPlaceholderRegistry | undefined) | undefined;
   placeholderPeerProject: ((fingerprint: string) => string | undefined) | undefined;
 }
@@ -688,6 +713,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
               (operation) => operation !== 'escrow' || context.escrowPinPath !== undefined,
             )),
         ...(context.placeholders?.() === undefined ? [] : [PLACEHOLDER_SAFE_OPERATION]),
+        ...(context.approvalStatePath === undefined ? [] : [DEVICE_APPROVAL_SAFE_OPERATION]),
       ];
       writeFrame(socket, { type: 'status', operations }, true);
       return;
@@ -706,6 +732,15 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     });
     if (placeholderAnswer !== undefined) {
       writeFrame(socket, placeholderAnswer, true);
+      return;
+    }
+    const approvalAnswer = await answerApprovalDeviceFrame(first, {
+      path: context.approvalStatePath,
+      safe:
+        keyring === undefined ? undefined : safeApprovalFingerprint(keyring.importKey.publicKey),
+    });
+    if (approvalAnswer !== undefined) {
+      writeFrame(socket, approvalAnswer, true);
       return;
     }
     const release = releaseFrameSchema.safeParse(first);
@@ -1226,6 +1261,74 @@ export async function revokeSecretPlaceholder(options: {
   if (!placeholderRevokedFrameSchema.safeParse(answer).success) {
     throw new SecretPlaceholderRefusedError();
   }
+}
+
+/** Throws the Safe's refusal of a device approval, or a plain one for anything else. */
+function throwApprovalFailure(answer: unknown): never {
+  const failure = errorFrameSchema.safeParse(answer);
+  if (failure.success && failure.data.kind === 'approval-refused') {
+    throw new SafeApprovalRefusedError(failure.data.reason ?? 'wrong-kind');
+  }
+  throw new RestrictedHttpJsonRejectedError();
+}
+
+async function approvalExchange(socketPath: string, frame: unknown, timeoutMs?: number) {
+  return exchange(socketPath, frame, {
+    timeoutMs: timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+    failure: () => new SecretSafeUnavailableError(),
+  });
+}
+
+/** The Safe's approval devices and the newest entries of its registry log (ADR 0038). */
+export async function listSafeApprovalDevices(options: {
+  socketPath: string;
+  timeoutMs?: number;
+}): Promise<z.infer<typeof approvalDevicesFrameSchema>> {
+  const answer = await approvalExchange(
+    options.socketPath,
+    { type: 'approval-devices' },
+    options.timeoutMs,
+  );
+  const frame = approvalDevicesFrameSchema.safeParse(answer);
+  if (frame.success) return frame.data;
+  return throwApprovalFailure(answer);
+}
+
+/** Relays a device's enrollment; throws {@link SafeApprovalRefusedError} with the reason. */
+export async function enrollSafeApprovalDevice(options: {
+  socketPath: string;
+  enrollment: ApprovalDeviceEnrollment;
+  timeoutMs?: number;
+}): Promise<RegisteredApprovalDevice> {
+  const answer = await approvalExchange(
+    options.socketPath,
+    { type: 'approval-device-enroll', enrollment: options.enrollment },
+    options.timeoutMs,
+  );
+  const frame = approvalDeviceEnrolledFrameSchema.safeParse(answer);
+  if (
+    frame.success &&
+    frame.data.device.keyId === options.enrollment.enrollment.statement.deviceKeyId
+  ) {
+    return frame.data.device;
+  }
+  return throwApprovalFailure(answer);
+}
+
+/** Relays a signed removal; throws {@link SafeApprovalRefusedError} with the reason. */
+export async function removeSafeApprovalDevice(options: {
+  socketPath: string;
+  approval: DeviceSignedApproval;
+  timeoutMs?: number;
+}): Promise<string> {
+  const answer = await approvalExchange(
+    options.socketPath,
+    { type: 'approval-device-remove', approval: options.approval },
+    options.timeoutMs,
+  );
+  const frame = approvalDeviceRemovedFrameSchema.safeParse(answer);
+  if (frame.success) return frame.data.keyId;
+  return throwApprovalFailure(answer);
 }
 
 function connect(socketPath: string): Promise<Socket> {

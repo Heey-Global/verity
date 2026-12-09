@@ -81,7 +81,14 @@ and by whom it was added. The Safe accepts at most 32 devices.
   trust on first use; only the host command below empties the registry.
 - **No device left:** an administrator runs a host command inside the Safe's
   container that clears the registry. The next enrollment is trust on first use
-  again. The Safe logs the reset, and the Server notifies every device.
+  again. The Safe logs the reset, and the Server notifies every device. The
+  command is
+  `docker compose exec verity-agent-gateway node packages/vault/dist/reset-approval-devices.js`.
+
+The registry, the consumed approval IDs and the log share one file,
+`safe-approvals.json` beside the master key, written atomically with mode
+`0600`. A damaged file refuses every approval rather than start over, which
+would reopen trust on first use.
 
 ### What a device signs
 

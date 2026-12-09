@@ -332,6 +332,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   reseal: 'change the usage rule for secrets stored in Verity',
   escrow: 'back up the key of secrets stored in Verity',
   placeholder: 'deliver secrets as placeholders bound to their destinations',
+  'device-approval': 'check approvals signed on a registered device',
 };
 
 /** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
@@ -342,6 +343,8 @@ const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   'import',
   'reseal',
   'escrow',
+  // The approval registry lives beside the master key and needs it.
+  'device-approval',
 ]);
 
 function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {

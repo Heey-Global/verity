@@ -20,6 +20,7 @@ import type {
 } from './secret-placeholder-gateway.js';
 import { createPlaceholderGatewayController } from './secret-placeholder-runtime.js';
 import { safeKeyEscrowPinPath } from './safe-key-escrow.js';
+import { safeApprovalStatePath } from './safe-approval-devices.js';
 import { safeReleaseLogPath } from './safe-release-log.js';
 import { AgentGatewayPersonalCredentials } from './agent-gateway-personal.js';
 import {
@@ -524,6 +525,10 @@ export async function startAgentGatewayRuntime(options: {
         keyring === undefined || options.safeMasterKeyPath === undefined
           ? undefined
           : safeReleaseLogPath(options.safeMasterKeyPath),
+      approvalStatePath:
+        keyring === undefined || options.safeMasterKeyPath === undefined
+          ? undefined
+          : safeApprovalStatePath(options.safeMasterKeyPath),
       placeholders: () => placeholders.registry(),
       placeholderPeerProject: projectOfPeer,
       socketPath: secretHttpSocketPath(options.controlSocketPath),
