@@ -41,7 +41,7 @@ triggers an automatic downgrade.
 4. Add destination-bound placeholders for project secrets and supported tools
    ([ADR 0036](0036-destination-bound-secret-placeholders.md)).
 5. Add per-use device approval for selected secrets, canaries and an emergency
-   stop.
+   stop ([ADR 0038](0038-device-signed-approvals.md)).
 6. Support a separate Safe host and short-lived provider credentials via OIDC.
 
 ## Security boundary

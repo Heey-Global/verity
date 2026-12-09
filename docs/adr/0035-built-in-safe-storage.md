@@ -244,7 +244,8 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   tell an approved request from a forged one. Built-in storage keeps values out
   of the database, backups, logs and every process that cannot reach the Safe's
   socket; it protects against a compromised Server only once approvals are
-  signed on a device and checked by the Safe (ADR 0034 step 5).
+  signed on a device and checked by the Safe (ADR 0034 step 5,
+  [ADR 0038](0038-device-signed-approvals.md)).
 - Until then the Safe records every plaintext release of a built-in value in
   `safe-releases.json` beside its master key: time, secret ID, the secret's
   project, the project it was used in, name and version, never the value. The
@@ -267,7 +268,8 @@ nothing in this step uses them. Owner keys keep room for a system owner.
   example a token for an account it controls, or replay a person's earlier
   import to bring back a deleted secret. The binding only stops it from
   redirecting a value a person sent to another secret or version. Signing imports with a
-  device-held key belongs to the per-use device approval of ADR 0034 step 5.
+  device-held key belongs to the per-use device approval of ADR 0034 step 5
+  ([ADR 0038](0038-device-signed-approvals.md)).
 - The Server holds no key that opens built-in values. Root on the shared host
   can still read the Safe's volume and memory, as ADR 0034 notes, and so can
   every process with the Docker socket, which is the Server. Agent turns on
