@@ -45,7 +45,9 @@ export function secretDeliveryOf(
   // acknowledgement, for a secret the card does not show.
   const reported = new Set(parsed.data.map((entry) => entry.reference));
   const requested = new Set(references);
-  return reported.size === requested.size &&
+  // One entry each: two for the same secret could contradict each other.
+  return parsed.data.length === reported.size &&
+    reported.size === requested.size &&
     [...requested].every((reference) => reported.has(reference))
     ? parsed.data
     : 'unreadable';
