@@ -48,13 +48,17 @@ describe('managed public links', () => {
       isDefault: true,
       tokenRevision: '11111111-1111-4111-8111-111111111111',
     };
-    const approved = managedDevServerProviderSnapshot([dopplerBinding], secretBindings).authority;
+    // API_KEY has no destinations, so the server receives it in plaintext (ADR 0036).
+    const approved = managedDevServerProviderSnapshot([dopplerBinding], secretBindings, [
+      { reference: 'API_KEY', delivery: 'plaintext', reason: 'no_destinations' },
+    ]).authority;
     const listBindings = vi.fn(async () => [dopplerBinding]);
     const store = {
       ...f.store,
       managedDevServers: { getInstance, approvedProviderAuthority: async () => approved },
       projectDopplerBindings: { list: listBindings },
       safeSecrets: { listAvailable: async () => [] },
+      secretDestinations: { ofBuiltin: async () => new Map(), ofDoppler: async () => new Map() },
       getSession: vi.fn<EventStore['getSession']>(
         async () =>
           ({ sessionId: 's1', projectId: 'p1', worktree: '/wt/s1' }) as Awaited<

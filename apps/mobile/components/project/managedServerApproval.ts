@@ -31,7 +31,7 @@ export function managedServerApproval(server: ManagedDevServer) {
 }
 
 /** How each secret reaches the server, as the Server reports it; null on an older one. */
-export function managedServerDelivery(server: ManagedDevServer) {
+function managedServerDelivery(server: ManagedDevServer) {
   if (server.secretBindings.length === 0) return null;
   const references = server.secretBindings.map((binding) => binding.secretAlias);
   const delivery = secretDeliveryOf(server.secretDelivery, references);

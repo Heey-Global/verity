@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import {
   approvedManagedRunAuthority,
-  managedDevServerProviderSnapshot,
+  managedDevServerDeliverySnapshot,
   managedPreviewInstance,
   managedRunProviderCurrent,
 } from './managed-dev-server-secrets.js';
@@ -18,6 +18,7 @@ import { authorizePairedRoute } from './paired-route-policy.js';
 import { registerProjectTeamRoutes } from './project-team-routes.js';
 import { recordSafeSecretChange } from './safe-secret-routes.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 import type { TeamAvailability } from './uplink-feature-state.js';
 
 const ADMIN = '00000000-0000-4000-8000-000000000001';
@@ -271,8 +272,13 @@ describe('project team routes', () => {
         ...config,
       });
       const seen = {
-        providerAuthority: managedDevServerProviderSnapshot(sources, config.secretBindings)
-          .authority,
+        providerAuthority: (
+          await managedDevServerDeliverySnapshot(
+            createSecretDestinationPolicy(ctx.store),
+            sources,
+            config.secretBindings,
+          )
+        ).authority,
         command: server.command,
         workdir: server.workdir,
         secretBindings: config.secretBindings,
