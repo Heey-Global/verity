@@ -65,10 +65,10 @@ ENOTDIR), `validation_path_permissions` (EACCES or EPERM), and
 `validation_file_operand_missing` means an argument that names a file does not
 exist yet: one spelled as a path (`/…`, `./…`, `../…`), a command operand, or
 the operand of an option that takes a file (such as `make -f`). Only a path
-Verity writes a file-injected secret to may be named before it exists. When a refusal comes from one argument,
-the broker also reports its position (`argumentIndex`, counted after the
-executable), and the tool result names it as `command[n]`. The argument's text
-is never returned.
+Verity writes a file-injected secret to may be named before it exists. When
+validation stops while examining an argument, the broker also reports that
+argument's position (`argumentIndex`, counted after the executable), and
+the tool result names it as `command[n]`. The argument's text is never returned.
 The broker must be able to read an approved entry script to verify its content
 hash; approval does not grant filesystem permissions.
 
