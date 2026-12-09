@@ -132,6 +132,11 @@ describe('placeholder dialogues on the Safe socket', () => {
         signal: AbortSignal.abort(),
       }),
     ).rejects.toBeInstanceOf(SecretSafeUnavailableError);
+    // A frame written despite the abort would be handled before this later round trip.
+    await revokeSecretPlaceholder({
+      socketPath,
+      request: { placeholder: `verity-ph-${'Z'.repeat(43)}` },
+    });
     // A renewal that arrived would have narrowed the placeholder to files.example.com.
     expect(placeholders.exchange(PEER, 'api.example.com', placeholder)).toBeDefined();
   });

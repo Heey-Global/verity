@@ -194,7 +194,8 @@ export class HostAdmission {
 
   constructor(
     private readonly maxPerMinute: number,
-    private readonly now: () => number = Date.now,
+    // Monotonic, so a wall clock stepped back cannot pause the sweep.
+    private readonly now: () => number = () => performance.now(),
   ) {
     this.sweptAt = now();
   }
