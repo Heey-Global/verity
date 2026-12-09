@@ -68,8 +68,9 @@ export function createEmbeddedAgentGatewayBindingCallbacks({
       agentGatewayState.bindingProjection = projection;
       await projection;
     },
-    onGatewayLeafChanged(material): void {
+    onGatewayLeafChanged(material, placeholderCa): void {
       agentGatewayState.tls = material;
+      agentGatewayState.placeholderCa = placeholderCa;
       syncAgentGateway();
     },
   };
@@ -126,6 +127,7 @@ export function createEmbeddedAgentGatewayIdentityProjection({
       // committed. The newly read material supersedes their input as well as their routes.
       agentGatewayState.routingSnapshotGeneration += 1;
       agentGatewayState.tls = material.tls;
+      agentGatewayState.placeholderCa = material.placeholderCa;
       agentGatewayState.bindings = routedBindings;
       // This snapshot supersedes a failed binding scan of the same certificate
       // generation. Keep the error visible to its caller, while allowing turns

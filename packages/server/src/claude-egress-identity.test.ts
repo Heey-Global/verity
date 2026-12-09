@@ -183,14 +183,18 @@ describe('Claude egress identity service', () => {
       onGatewayLeafChanged,
     });
 
-    await service.gatewayMaterial();
+    const material = await service.gatewayMaterial();
 
     expect(store.ca?.caCertPem).not.toBe(staleCaCert); // fresh CA minted
     expect(store.clients.size).toBe(0); // stale client certs dropped
     expect(onGatewayLeafChanged).toHaveBeenCalledOnce();
+    // The placeholder gateway signs with the new CA, the one the new leaf chains to.
+    const placeholderCa = { cert: store.ca?.caCertPem, key: store.ca?.caKeyPem };
     expect(onGatewayLeafChanged).toHaveBeenCalledWith(
       expect.objectContaining({ ca: store.ca?.caCertPem, cert: store.ca?.gatewayCertPem }),
+      placeholderCa,
     );
+    expect(material.placeholderCa).toEqual(placeholderCa);
   });
 
   it('refreshes only the gateway leaf when the server name changes, keeping client certs', async () => {
@@ -234,11 +238,10 @@ describe('Claude egress identity service', () => {
       { projectId: 'project-1', userId: SANDBOX_USER, fingerprint256: 'c'.repeat(64) },
     ]);
     expect(onGatewayLeafChanged).toHaveBeenCalledOnce();
-    expect(onGatewayLeafChanged).toHaveBeenCalledWith({
-      ca: store.ca?.caCertPem,
-      cert: store.ca?.gatewayCertPem,
-      key: store.ca?.gatewayKeyPem,
-    });
+    expect(onGatewayLeafChanged).toHaveBeenCalledWith(
+      { ca: store.ca?.caCertPem, cert: store.ca?.gatewayCertPem, key: store.ca?.gatewayKeyPem },
+      { cert: store.ca?.caCertPem, key: store.ca?.caKeyPem },
+    );
   });
 
   it('retries live TLS reconciliation after a persisted rotation callback fails', async () => {
