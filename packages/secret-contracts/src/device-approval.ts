@@ -123,6 +123,10 @@ export type EmergencyStopCause = z.infer<typeof emergencyStopCauseSchema>;
 /** The Safe numbers a project's stops, starting at 1, and never reuses a number. */
 const stopSequenceSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
+/** A brokered request uses its own secret and, for a JWT, at most its key ID, issuer and
+ *  subject (`brokeredHttpRequestAliases`). */
+const BROKERED_HTTP_SECRETS_MAX = 4;
+
 /** A secret at one version: a replaced value is a new version and needs a new approval. */
 const approvedSecretSchema = z
   .object({ secretId: secretContractIdSchema, version: positiveVersionSchema })
@@ -131,11 +135,11 @@ const deliveredSecretSchema = approvedSecretSchema
   .extend({ delivery: z.enum(['placeholder', 'plaintext']) })
   .strict();
 
-function uniqueSecrets<T extends { secretId: string }>(schema: z.ZodType<T>) {
+function uniqueSecrets<T extends { secretId: string }>(schema: z.ZodType<T>, max: number) {
   return z
     .array(schema)
     .min(1)
-    .max(MAX_TRUSTED_CLI_SECRETS)
+    .max(max)
     .refine(
       (list) => new Set(list.map((entry) => entry.secretId)).size === list.length,
       'each secret appears once',
@@ -159,7 +163,7 @@ const statementVariants = [
       ...common,
       kind: z.literal('http'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(approvedSecretSchema),
+      secrets: uniqueSecrets(approvedSecretSchema, BROKERED_HTTP_SECRETS_MAX),
       /** SHA-256 hex of {@link deviceApprovalRequestPreimage} of the brokered request. */
       requestSha256: sha256HexSchema,
       /** The normalized host the request goes to. */
@@ -171,7 +175,7 @@ const statementVariants = [
       ...common,
       kind: z.literal('cli'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(deliveredSecretSchema),
+      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS),
       requestSha256: sha256HexSchema,
     })
     .strict(),
@@ -180,7 +184,7 @@ const statementVariants = [
       ...common,
       kind: z.literal('dev-server'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(deliveredSecretSchema),
+      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS),
       requestSha256: sha256HexSchema,
     })
     .strict(),

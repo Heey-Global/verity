@@ -282,6 +282,12 @@ describe('device approval statements (ADR 0038)', () => {
         ],
       },
       { secrets: [] },
+      {
+        secrets: ['sec_1', 'sec_2', 'sec_3', 'sec_4', 'sec_5'].map((secretId) => ({
+          secretId,
+          version: 1,
+        })),
+      },
       { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] },
       { v: 2 },
       { approvalId: 'AAECAwQFBgcICQoLDA0ODx' },

@@ -120,7 +120,8 @@ of a canonical encoding of the request the card shows, as its tool schema parses
 it, with defaults such as the HTTP method filled in. The app computes it from
 that request, and the Safe from the request it executes. Both run the same
 code from `@verity/secret-contracts`. The digest of a dev server request is
-defined with the Server step of the rollout.
+defined with the Server step of the rollout; until then the Safe refuses
+`dev-server` statements, since the app could not recompute their digest.
 
 The signed bytes are the domain `verity-device-approval-v1`, a line feed and
 the canonical JSON of the statement: object keys sorted, no whitespace. The
