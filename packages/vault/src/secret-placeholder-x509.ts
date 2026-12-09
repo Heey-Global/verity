@@ -74,14 +74,17 @@ function element(der: Buffer, offset: number): { tag: number; start: number; end
   return { tag, start, end: start + size };
 }
 
-/** The key identifier of a public key: SHA-1 of its key bits (RFC 5280 §4.2.1.2). */
+/** The key identifier of a public key: the leftmost 160 bits of the SHA-256 of its key
+ *  bits (RFC 7093 §2, method 1). An identifier, not a signature; a CA's own identifier
+ *  is reused as it is wherever it has one. */
 function keyIdentifier(spkiDer: Buffer): Buffer {
   const spki = element(spkiDer, 0);
   const keyBits = element(spkiDer, element(spkiDer, spki.start).end);
   // Skip the BIT STRING's unused-bits octet.
-  return createHash('sha1')
+  return createHash('sha256')
     .update(spkiDer.subarray(keyBits.start + 1, keyBits.end))
-    .digest();
+    .digest()
+    .subarray(0, 20);
 }
 
 /**
