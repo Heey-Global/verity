@@ -1064,6 +1064,8 @@ async function runTrustedCliViaBroker(rawRequest, options = {}) {
           kind: "spawn-trusted-cli",
           ...request.correlationId === void 0 ? {} : { correlationId: request.correlationId },
           command: request.command[0],
+          // Kept 1:1 with the tool's `command`: a refusal's argumentIndex + 1
+          // is reported to the agent as command[n].
           args: request.command.slice(1),
           ...request.entryScript === void 0 ? {} : { entryScript: request.entryScript },
           cwd: startRequest.cwd,
