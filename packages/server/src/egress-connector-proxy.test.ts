@@ -224,6 +224,29 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
     );
   });
 
+  // Node's HTTP server no longer tracks a socket that became a tunnel; without the
+  // connector ending them, one open tunnel would keep a stopping connector alive.
+  it('ends open tunnels when it stops', async () => {
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const directPort = await fakeDirect();
+    const started = await runEgressConnector({
+      port: 0,
+      localAuthority: '127.0.0.1:0',
+      egressUrl: EGRESS_URL,
+      egressAuthority: 'claude-gateway.internal:9443',
+      ca: 'ca',
+      cert: 'cert',
+      key: 'key',
+      shutdownGraceMs: 50,
+      connectDirect: () => createConnection({ host: '127.0.0.1', port: directPort }),
+    });
+    const { status, socket } = await tunnel(started.port, 'git.example.com:8443');
+    expect(status).toBe('HTTP/1.1 200 Connection Established');
+    const ended = once(socket, 'close');
+    await started.close();
+    await ended;
+  });
+
   it('refuses a malformed tunnel target', async () => {
     vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     const safe = await fakeSafe('200 Connection Established');
