@@ -129,6 +129,22 @@ describe('device approval encoding (ADR 0038)', () => {
 });
 
 describe('device approval statements (ADR 0038)', () => {
+  it('keeps the validity ADR 0038 promises on the card', () => {
+    // The bounds test reads this table, so it cannot notice a changed entry itself. These
+    // are the durations people are told: a longer one keeps an approval usable for longer.
+    expect(DEVICE_APPROVAL_MAX_SECONDS).toEqual({
+      http: 300,
+      cli: 3600,
+      'dev-server': 43200,
+      value: 300,
+      protection: 300,
+      resume: 300,
+      'device-enroll': 300,
+      'device-add': 300,
+      'device-remove': 300,
+    });
+  });
+
   it('bounds each kind by its longest validity', () => {
     // A longer window would keep a stolen approval usable beyond what the card promised.
     const at = (seconds: number) => new Date(Date.UTC(2026, 11, 9, 14) + seconds * 1000);
@@ -136,24 +152,51 @@ describe('device approval statements (ADR 0038)', () => {
     const { host: _host, ...withoutHost } = { ...httpStatement(), kind: 'http' as const };
     void _host;
     const base = { ...withoutHost, issuedAt: iso(at(0)) };
+    const fiveMinute = (seconds: number) => ({
+      ...commonFields(),
+      issuedAt: iso(at(0)),
+      expiresAt: iso(at(seconds)),
+    });
     for (const [kind, extra] of [
       ['http', { host: 'events.example.com' }],
       ['cli', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'placeholder' }] }],
       ['dev-server', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] }],
       ['resume', {}],
+      ['value', {}],
+      ['protection', {}],
+      ['device-remove', {}],
     ] as const) {
       const max = DEVICE_APPROVAL_MAX_SECONDS[kind];
       const statement = (seconds: number) =>
-        kind === 'resume'
+        kind === 'value'
           ? {
-              ...commonFields(),
-              issuedAt: iso(at(0)),
+              ...fiveMinute(seconds),
               kind,
               projectId: 'shop',
-              stoppedSince: iso(at(-60)),
-              expiresAt: iso(at(seconds)),
+              secretId: 'sec_1',
+              version: 3,
+              bindingSha256: 'c'.repeat(64),
             }
-          : { ...base, ...extra, kind, expiresAt: iso(at(seconds)) };
+          : kind === 'protection'
+            ? {
+                ...fiveMinute(seconds),
+                kind,
+                projectId: 'shop',
+                secretId: 'sec_1',
+                protection: 'device',
+              }
+            : kind === 'device-remove'
+              ? { ...fiveMinute(seconds), kind, removedKeyId: 'f'.repeat(64) }
+              : kind === 'resume'
+                ? {
+                    ...commonFields(),
+                    issuedAt: iso(at(0)),
+                    kind,
+                    projectId: 'shop',
+                    stoppedSince: iso(at(-60)),
+                    expiresAt: iso(at(seconds)),
+                  }
+                : { ...base, ...extra, kind, expiresAt: iso(at(seconds)) };
       expect(deviceApprovalStatementSchema.safeParse(statement(max)).success, kind).toBe(true);
       expect(deviceApprovalStatementSchema.safeParse(statement(max + 1)).success, kind).toBe(false);
       expect(deviceApprovalStatementSchema.safeParse(statement(0)).success, kind).toBe(false);

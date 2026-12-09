@@ -297,7 +297,11 @@ export const emergencyStopCauseSchema = z.discriminatedUnion('kind', [
 ]);
 export type EmergencyStopCause = z.infer<typeof emergencyStopCauseSchema>;
 
-/** A project's emergency stop as the Safe keeps it. Only a signed `resume` ends a stop. */
+/**
+ * A project's emergency stop as the Safe keeps it. Only a signed `resume` naming this
+ * `since` ends it. A new cause while stopped, such as a canary that fires, replaces both
+ * `since` and `cause`, so a resume signed for the earlier cause no longer matches.
+ */
 export const emergencyStopStateSchema = z.discriminatedUnion('stopped', [
   z.object({ projectId: secretContractIdSchema, stopped: z.literal(false) }).strict(),
   z

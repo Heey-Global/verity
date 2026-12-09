@@ -107,6 +107,11 @@ The kinds and their own fields:
 | `device-add`    | the new device's key, label and person     | 5 minutes        |
 | `device-remove` | the removed key ID                         | 5 minutes        |
 
+Every kind except the three device kinds also names a `projectId`. For a
+use, this is the project the agent works in, which for a secret shared into
+it (ADR 0035) differs from the secret's own project. For `value` and
+`protection`, it is the secret's own project.
+
 Secrets are named by secret ID and version, never by name alone, so a renamed
 or replaced secret is not covered. The Server resolves the names in a request
 to secret IDs, and the card shows them. The Safe uses exactly the signed
@@ -140,7 +145,8 @@ together.
 A canary is a protected secret with a decoy value that no legitimate work
 uses. The Safe never injects, releases or issues a placeholder for it. Any
 attempt to use it, signed or not, starts the emergency stop for the
-secret's project and records the attempt in the Safe's log. The Server sends a
+project it was used in and, if the canary is shared, for its own project too.
+The Safe records the attempt in its log. The Server sends a
 security alert to every device of the project's members. The stop happens in
 the Safe, so a compromised Server cannot suppress it, only the notification.
 
@@ -151,9 +157,15 @@ the browser. Stopping needs no signature, because it only takes capability
 away. The Safe then:
 
 - revokes every live placeholder of the project;
-- refuses every use, release and import for the project's secrets, built-in
-  and Doppler;
+- refuses every use and release in the project, including secrets shared
+  into it, built-in and Doppler;
+- refuses every use of the project's own secrets in other projects they are
+  shared into, and every import of a value for them;
 - keeps the state on its volume across restarts.
+
+A project has one stop with one start time and one cause. A canary that
+fires, or a manual stop that arrives, while the project is already stopped
+replaces both, so the stop starts anew.
 
 Doppler values are refused only on the Safe's paths. A compromised Server
 still holds the Doppler token.
@@ -162,7 +174,8 @@ Only a signed `resume` statement ends the stop. The app shows the cause, for
 example a triggered canary, before the person resumes. The statement names
 the start time of the stop the person saw, and the Safe refuses it for any
 other stop. A resume signed for a manual stop therefore cannot end a canary
-stop that begins while the statement is still valid.
+stop that begins while the statement is still valid, even if the project
+was still stopped when the canary fired.
 
 ### Capability
 

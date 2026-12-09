@@ -15,7 +15,7 @@ export default function ApprovalMockup() {
             secretAlias: 'ATTENDEE_API_KEY',
             url: 'https://events.example.com/v1/attendees',
             method: 'GET',
-            auth: { header: 'Authorization', scheme: 'Bearer' },
+            auth: { kind: 'static', header: 'Authorization', scheme: 'Bearer' },
           },
           secretSource: { project: '', config: '', builtin: true },
         }}
