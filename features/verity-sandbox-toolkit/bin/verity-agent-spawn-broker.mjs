@@ -245,6 +245,10 @@ var SYSTEM_CA_BUNDLES = [
   "/etc/ssl/cert.pem"
 ];
 var PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/u;
+var PEM_CERTIFICATES = new RegExp(PEM_CERTIFICATE.source, "gu");
+function certificates(pem) {
+  return (pem.match(PEM_CERTIFICATES) ?? []).join("\n");
+}
 var MAX_BUNDLE_BYTES = 4 * 1024 * 1024;
 var TRUSTED_CLI_SECRET_DIR = "/run/verity-runner/secrets";
 async function prepareTrustedCliEgressProxy(connectorUrl, options = {}) {
@@ -282,8 +286,8 @@ async function writeCaBundle(ca, options) {
     roots = void 0;
   }
   if (roots === void 0) throw new Error("no system CA bundle");
-  const bundle = `${roots.trimEnd()}
-${ca.trim()}
+  const bundle = `${certificates(roots)}
+${certificates(ca)}
 `;
   if (Buffer.byteLength(bundle) > MAX_BUNDLE_BYTES) throw new Error("CA bundle too large");
   const root = options.secretDir ?? TRUSTED_CLI_SECRET_DIR;

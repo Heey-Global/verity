@@ -18,8 +18,9 @@ export interface TrustedCliExecutionInput {
   /**
    * The secrets are placeholders (ADR 0036): the Sandbox starts the command behind its
    * egress connector and the project CA, or refuses with
-   * `validation_egress_proxy_unavailable`. Only for a Sandbox whose supervisor reports
-   * `secretPlaceholderVersion`; an older one ignores the flag.
+   * `validation_egress_proxy_unavailable`. Set it only after the supervisor's status
+   * reported `secretPlaceholderVersion`: an older Sandbox ignores the flag and would
+   * start the command without the proxy.
    */
   egressProxy?: true;
 }

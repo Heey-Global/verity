@@ -302,6 +302,16 @@ describe('trusted CLI egress proxy preparation', () => {
     );
   });
 
+  it('copies only certificates into the world-readable trust store', async () => {
+    const caFile = join(runtimeDir, 'combined.pem');
+    const key = '-----BEGIN PRIVATE KEY-----\nU0VDUkVULUtFWQ==\n-----END PRIVATE KEY-----';
+    await writeFile(caFile, `${key}\n${PROJECT_CA}`);
+    const proxy = await prepare({ caFile });
+    const bundle = await readFile(proxy.bundleFile, 'utf8');
+    expect(bundle).toContain(PROJECT_CA.trim());
+    expect(bundle).not.toContain('PRIVATE KEY');
+  });
+
   it.each([
     ['an older connector', { protocolVersion: 1, ready: true }],
     ['a connector that is not ready', { protocolVersion: 2, ready: false }],

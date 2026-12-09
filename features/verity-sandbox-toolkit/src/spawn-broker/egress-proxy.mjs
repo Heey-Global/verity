@@ -50,6 +50,13 @@ const SYSTEM_CA_BUNDLES = [
 ];
 
 const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/u;
+const PEM_CERTIFICATES = new RegExp(PEM_CERTIFICATE.source, 'gu');
+
+/** Only the certificate blocks of `pem`: the bundle is world-readable, and a file that
+ *  also carried a key or anything else must not pass that on to every run. */
+function certificates(pem) {
+  return (pem.match(PEM_CERTIFICATES) ?? []).join('\n');
+}
 
 const MAX_BUNDLE_BYTES = 4 * 1024 * 1024;
 
@@ -111,9 +118,10 @@ async function writeCaBundle(ca, options) {
     roots = undefined;
   }
   if (roots === undefined) throw new Error('no system CA bundle');
-  const bundle = `${roots.trimEnd()}\n${ca.trim()}\n`;
+  const bundle = `${certificates(roots)}\n${certificates(ca)}\n`;
   if (Buffer.byteLength(bundle) > MAX_BUNDLE_BYTES) throw new Error('CA bundle too large');
   const root = options.secretDir ?? TRUSTED_CLI_SECRET_DIR;
+  // Prepared exactly as `materializeTrustedCliSecrets` prepares it for file secrets.
   await mkdir(root, { recursive: true, mode: 0o711 });
   await chmod(root, 0o711);
   const bundleFile = join(root, 'egress-ca-bundle.pem');
