@@ -710,6 +710,26 @@ describe('verity-runner supervisor runtime', () => {
     ).rejects.toThrow(/module execution is not immutable/u);
   });
 
+  it('allows Python isolation options before inline code, and nothing that loads code', async () => {
+    for (const options of [['-I'], ['-E', '-s', '-S', '-P', '-B', '-u']]) {
+      await expect(
+        validateTrustedCliArguments('/usr/bin/python3', [...options, '-c', 'print(1)'], '/work'),
+      ).resolves.toBeUndefined();
+    }
+    await expect(
+      validateTrustedCliArguments('/usr/bin/python3', ['-I', '-m', 'mutable_module'], '/work'),
+    ).rejects.toThrow(/module execution is not immutable/u);
+    for (const option of ['-X', '-W', '-Is', '-i']) {
+      await expect(
+        validateTrustedCliArguments('/usr/bin/python3', [option, '-c', 'print(1)'], '/work'),
+      ).rejects.toThrow(/interpreter option execution is not immutable/u);
+    }
+    // Only Python's meaning of these letters is known to be harmless.
+    await expect(
+      validateTrustedCliArguments('/usr/bin/ruby', ['-I', '/work/lib', '-e', 'p 1'], '/work'),
+    ).rejects.toThrow(/interpreter option execution is not immutable/u);
+  });
+
   it('allows combined shell inline flags as visible one-time code', async () => {
     await expect(
       validateTrustedCliArguments('/bin/sh', ['-ec', 'echo hi'], '/work'),
@@ -740,6 +760,10 @@ describe('verity-runner supervisor runtime', () => {
     );
     await expect(
       validateTrustedCliArguments('/usr/bin/busybox', ['ash', script], root),
+    ).rejects.toThrow(/root-owned and immutable/u);
+    // Skipping an isolation option must not wave the unattested script through.
+    await expect(
+      validateTrustedCliArguments('/usr/bin/python3.12', ['-I', '-B', script], root),
     ).rejects.toThrow(/root-owned and immutable/u);
     await rm(root, { recursive: true, force: true });
   });

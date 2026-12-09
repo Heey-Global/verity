@@ -355,6 +355,31 @@ function trustedCliInterpreterName(token) {
     : undefined;
 }
 
+/**
+ * Python options that only narrow what the interpreter loads (`-I`, `-E`, `-s`,
+ * `-S`, `-P`), keep it from writing bytecode (`-B`) or unbuffer its output
+ * (`-u`). None of them names or loads code, so they may stand between the
+ * interpreter and its inline code or approved entry script. Agents add `-I` by
+ * habit; refusing it rejected every such run before the secret was released,
+ * with nothing in the refusal saying which token to drop.
+ */
+const TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = new Set(['-I', '-E', '-s', '-S', '-P', '-B', '-u']);
+
+/**
+ * Where an approved entry script stands in `args`: after any Python isolation
+ * options, otherwise first. Request validation, the grant descriptor and the
+ * snapshot that replaces the script must all agree on this one position.
+ */
+const isTrustedCliPythonName = (name) => /^python\d*(?:\.\d+)*$/u.test(name);
+
+export function trustedCliEntryScriptArgIndex(command, args) {
+  if (typeof command !== 'string') return 0;
+  if (!isTrustedCliPythonName(command.slice(command.lastIndexOf('/') + 1))) return 0;
+  let index = 0;
+  while (index < args.length && TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(args[index])) index += 1;
+  return index;
+}
+
 export const TRUSTED_CLI_ARGV_POLICY_SUFFIX = '.verity-trusted-cli-policy.json';
 export const LEGACY_TRUSTED_CLI_ARGV_POLICY_SUFFIX = '.breeze-trusted-cli-policy.json';
 // Paginated diagnostic modes can exceed 64 routes; keep the whole policy bounded
@@ -580,6 +605,13 @@ export async function validateTrustedCliArguments(
     }
     if (interpreter && (shellInline || arg === '-c' || otherInline)) {
       inlineCodeFollows = true;
+      continue;
+    }
+    if (
+      interpreter &&
+      isTrustedCliPythonName(interpreterName) &&
+      TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(arg)
+    ) {
       continue;
     }
     if (interpreter && interpreterName.startsWith('python') && /^-m/u.test(arg)) {
@@ -1091,6 +1123,12 @@ export async function materializeTrustedCliEntryScript(request, options) {
   if (request.entryScript === undefined) {
     return { args: request.args, cleanup: async () => true };
   }
+  // Replacing any token other than the attested path would let the
+  // interpreter run the live worktree file next to the snapshot.
+  const entryIndex = trustedCliEntryScriptArgIndex(request.command, request.args);
+  if (request.args[entryIndex] !== request.entryScript.path) {
+    throw new Error('trusted CLI entry script is not at the attested argument position');
+  }
   const bytes = await agentWorkspaceRead('readEntry', request.entryScript.path, options);
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest !== request.entryScript.sha256) {
@@ -1166,7 +1204,7 @@ export async function materializeTrustedCliEntryScript(request, options) {
       }
     };
     return {
-      args: [snapshot, ...request.args.slice(1)],
+      args: [...request.args.slice(0, entryIndex), snapshot, ...request.args.slice(entryIndex + 1)],
       entrySandbox: {
         root: snapshotRoot,
         cwd: request.entryScript.loading === 'isolated' ? snapshotCwd : request.cwd,
