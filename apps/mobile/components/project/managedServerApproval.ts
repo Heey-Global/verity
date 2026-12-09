@@ -112,8 +112,9 @@ export function managedServerSecretDescription(
             : '';
       return `${secretAlias} → ${env}${how}`;
     });
+    const bound = new Set(seen.secretBindings.map(({ secretAlias }) => secretAlias));
     const plaintext = delivery.flatMap((entry) =>
-      entry.delivery === 'plaintext' ? [entry.reference] : [],
+      entry.delivery === 'plaintext' && bound.has(entry.reference) ? [entry.reference] : [],
     );
     return `\n\nSecrets\n${lines.join('\n')}\n${from}${
       plaintext.length > 0

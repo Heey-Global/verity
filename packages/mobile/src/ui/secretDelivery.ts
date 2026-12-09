@@ -7,21 +7,23 @@ import { z } from 'zod';
  * always sets the field on the cards it raises, so a value of that name in the agent's
  * input never reaches a card.
  */
-const reference = z.string().min(1).max(200);
+// No upper bounds: the Server sets them, and a limit drifting from its own would make a
+// valid report unreadable, which leaves the card unable to allow it.
+const reference = z.string().min(1);
 const entrySchema = z.discriminatedUnion('delivery', [
   z.object({
     reference,
     delivery: z.literal('placeholder'),
-    destinations: z.array(z.string().min(1).max(253)).min(1).max(32),
+    destinations: z.array(z.string().min(1)).min(1),
   }),
   z.object({
     reference,
     delivery: z.literal('plaintext'),
     // A reason this app does not know still shows the warning, under a generic sentence.
-    reason: z.string().min(1).max(64),
+    reason: z.string().min(1),
   }),
 ]);
-const deliverySchema = z.array(entrySchema).min(1).max(16);
+const deliverySchema = z.array(entrySchema).min(1);
 
 export type SecretDeliveryEntry = z.infer<typeof entrySchema>;
 export type SecretPlaintextEntry = Extract<SecretDeliveryEntry, { delivery: 'plaintext' }>;
