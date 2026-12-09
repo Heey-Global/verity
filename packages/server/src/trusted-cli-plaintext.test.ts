@@ -91,7 +91,7 @@ describe('plaintext approval of a trusted CLI run', () => {
 
     // An approval from before plaintext approvals names no plaintext.
     released.length = 0;
-    const { plaintext: _, ...older } = approved;
+    const older = { bindings: approved.bindings };
     const ran = execute();
     await expect(run(secrets, older, ran)).rejects.toThrow(/no destinations now/u);
     expect(released).toEqual([]);
