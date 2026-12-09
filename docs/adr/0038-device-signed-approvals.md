@@ -115,8 +115,8 @@ it (ADR 0035) differs from the secret's own project. For `value` and
 Secrets are named by secret ID and version, never by name alone, so a renamed
 or replaced secret is not covered. The Server resolves the names in a request
 to secret IDs, and the card shows them. The Safe uses exactly the signed
-secrets and refuses a request that needs another one. The request digest is the SHA-256 of a
-canonical encoding of the request the card shows, as its tool schema parses
+secrets and refuses a request that needs another one. The request digest is the SHA-256 over the UTF-8 bytes
+of a canonical encoding of the request the card shows, as its tool schema parses
 it, with defaults such as the HTTP method filled in. The app computes it from
 that request, and the Safe from the request it executes. Both run the same
 code from `@verity/secret-contracts`. The digest of a dev server request is

@@ -1,5 +1,5 @@
 {
-  "description": "Device-signed approval version 1 (ADR 0038). Generated once with ECDSA P-256 / SHA-256 (r || s); only the public key is recorded. The app, the Safe and the contracts must all reproduce it.",
+  "description": "Device-signed approval version 1 (ADR 0038). Generated once with ECDSA P-256 / SHA-256 (r || s); only the public key is recorded. The app, the Safe and the contracts must all reproduce it. Digests are SHA-256 over the UTF-8 bytes of the preimage; cliRequest carries non-ASCII text to catch any other encoding.",
   "publicKey": "BBOQU9eCNJ_TUk2mWvmDEvD66D0gRLh0XjWR-tesHC5zZfU3ULFvjNzzyz0FCXWBxbGw1CtYnO3S0I1Yrh_aIcg",
   "keyId": "3fb24101f3d1dc7a7e6512f607336975880084cc33a827025d79057c5ebf82d6",
   "statement": {
@@ -35,5 +35,19 @@
     },
     "preimage": "verity-device-approval-request-v1\nhttp\n{\"auth\":{\"header\":\"Authorization\",\"kind\":\"static\",\"scheme\":\"Bearer\"},\"method\":\"GET\",\"secretAlias\":\"ATTENDEE_API_KEY\",\"url\":\"https://events.example.com/v1/attendees\"}",
     "sha256": "fda2a6ec495795c732768f11ab32b694d3efd967b47c0f5e7d7d7c895503e009"
+  },
+  "cliRequest": {
+    "kind": "cli",
+    "value": {
+      "command": ["/usr/bin/curl", "-sS", "https://events.example.com/v1/attendees?q=Müller 🎟"],
+      "secrets": [
+        {
+          "secretAlias": "ATTENDEE_API_KEY",
+          "env": "ATTENDEE_API_KEY"
+        }
+      ]
+    },
+    "preimage": "verity-device-approval-request-v1\ncli\n{\"command\":[\"/usr/bin/curl\",\"-sS\",\"https://events.example.com/v1/attendees?q=Müller 🎟\"],\"secrets\":[{\"env\":\"ATTENDEE_API_KEY\",\"secretAlias\":\"ATTENDEE_API_KEY\"}]}",
+    "sha256": "c3691acb18a10a412f5e0193d9848bc457c7a616e75ce95144e268264c98531f"
   }
 }

@@ -274,7 +274,7 @@ export function deviceApprovalSigningText(statement: DeviceApprovalStatement): s
 }
 
 /**
- * The text whose SHA-256 is a statement's `requestSha256`: the request domain, the kind
+ * The text whose SHA-256, over its UTF-8 bytes, is a statement's `requestSha256`: the request domain, the kind
  * and the canonical JSON of the request as its tool schema parses it, with defaults such
  * as the HTTP method filled in. The app computes it from the request its card shows and
  * the Safe from the request it executes; parsing here keeps both on the same form, and an

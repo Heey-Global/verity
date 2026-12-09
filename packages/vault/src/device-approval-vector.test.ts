@@ -7,6 +7,7 @@ import {
   devicePublicKeySchema,
   deviceSignatureSchema,
   type BrokeredHttpRequest,
+  type TrustedCliRequest,
   type DeviceApprovalStatement,
 } from '@verity/secret-contracts';
 
@@ -27,6 +28,7 @@ const vector = JSON.parse(
   signingText: string;
   signature: string;
   request: { kind: 'http'; value: BrokeredHttpRequest; preimage: string; sha256: string };
+  cliRequest: { kind: 'cli'; value: TrustedCliRequest; preimage: string; sha256: string };
 };
 
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
@@ -96,6 +98,14 @@ describe('device approval vector (ADR 0038)', () => {
     const preimage = deviceApprovalRequestPreimage(vector.request.kind, vector.request.value);
     expect(preimage).toBe(vector.request.preimage);
     expect(sha256(preimage)).toBe(vector.request.sha256);
+  });
+
+  it('hashes the UTF-8 bytes of a non-ASCII command', () => {
+    // An app that hashed another encoding of the same text would get a different digest
+    // only when a request leaves ASCII, so the vector carries such a request.
+    const preimage = deviceApprovalRequestPreimage(vector.cliRequest.kind, vector.cliRequest.value);
+    expect(preimage).toBe(vector.cliRequest.preimage);
+    expect(sha256(Buffer.from(preimage, 'utf8'))).toBe(vector.cliRequest.sha256);
   });
 
   it('accepts what a fresh P-256 key exports and signs', () => {
