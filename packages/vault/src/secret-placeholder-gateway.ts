@@ -136,17 +136,35 @@ function peerFingerprint(socket: Socket): string | undefined {
   }
 }
 
-/** `host:443` from a `CONNECT` target, normalized, or `undefined`. */
-function connectHost(target: string | undefined): string | undefined {
-  const match = /^([^:[\]]+):443$/u.exec(target ?? '');
+/**
+ * What a `CONNECT` target is to the gateway: a host a placeholder could cover, one no
+ * placeholder ever can (another port, an address, a name no destination takes), or
+ * no `host:port` at all.
+ */
+function connectTarget(target: string | undefined): { host: string } | 'uncoverable' | 'malformed' {
+  const match = /^(\[[^\]\s]*\]|[^:[\]\s/@]+):(\d{1,5})$/u.exec(target ?? '');
+  if (match === null) return 'malformed';
+  const bracketed = match[1]!.startsWith('[');
+  const name = bracketed ? match[1]!.slice(1, -1) : match[1]!;
+  // Only an IPv6 address is written in brackets.
+  if (bracketed && isIP(name) !== 6) return 'malformed';
   // Destinations are never addresses, and Node would skip the guarded lookup for one.
-  if (match === null || isIP(match[1]!) !== 0) return undefined;
-  return normalizeDestinationHost(match[1]!);
+  if (match[2] !== '443' || isIP(name) !== 0) return 'uncoverable';
+  const host = normalizeDestinationHost(name);
+  return host === undefined ? 'uncoverable' : { host };
 }
 
+/**
+ * Marks the one refusal after which the sandbox connector may open the tunnel
+ * directly: no live placeholder of this peer covers the host. Any other refusal,
+ * including a plain 403 from elsewhere, keeps the tunnel closed.
+ */
+export const PLACEHOLDER_UNCOVERED_HEADER = 'Verity-Placeholder: uncovered';
+
 /** Answers a `CONNECT` with `status` and closes it. */
-export function refuseTunnel(socket: Socket, status: string): void {
-  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+export function refuseTunnel(socket: Socket, status: string, header?: string): void {
+  const extra = header === undefined ? '' : `${header}\r\n`;
+  socket.end(`HTTP/1.1 ${status}\r\n${extra}Connection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
 function refuse(response: ServerResponse, status: number, reason: string): void {
@@ -245,8 +263,15 @@ export async function startPlaceholderGateway(
     socket.once('close', () => carriers.delete(socket));
     void (async () => {
       const peer = peerFingerprint(socket);
-      const host = connectHost(request.url);
       if (peer === undefined) return refuseTunnel(socket, '407 Proxy Authentication Required');
+      const target = connectTarget(request.url);
+      if (target === 'malformed') return refuseTunnel(socket, '400 Bad Request');
+      // Before any limit: the sandbox connector asks here about every HTTPS host, and an
+      // ordinary one must never be refused for the tunnels placeholder hosts hold.
+      if (target === 'uncoverable' || !registry.coversHost(peer, target.host)) {
+        return refuseTunnel(socket, '403 Forbidden', PLACEHOLDER_UNCOVERED_HEADER);
+      }
+      const { host } = target;
       const held = perPeer.get(peer) ?? 0;
       if (held >= MAX_TUNNELS_PER_PEER) return refuseTunnel(socket, '429 Too Many Requests');
       perPeer.set(peer, held + 1);
@@ -260,9 +285,6 @@ export async function startPlaceholderGateway(
         else perPeer.set(peer, left);
       };
       socket.once('close', release);
-      if (host === undefined || !registry.coversHost(peer, host)) {
-        return refuseTunnel(socket, '403 Forbidden');
-      }
       if (!admitHost(peer, host)) return refuseTunnel(socket, '429 Too Many Requests');
       let leaf;
       try {
