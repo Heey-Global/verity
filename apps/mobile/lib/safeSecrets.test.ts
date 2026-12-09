@@ -237,6 +237,32 @@ describe('the hybrid Safe key (ADR 0037)', () => {
     expect(create).toHaveBeenCalledTimes(1);
   });
 
+  // A Safe that is down answers the hybrid request with 404 too; that is no tampering.
+  it('reports an unavailable Safe as such, not as a changed key', async () => {
+    const safe = hybridSafe();
+    let down = false;
+    const { client: verity } = client(
+      () => {
+        if (down) throw new VerityApiError(503, 'unavailable', { code: 'safe_unavailable' });
+        return safe.classic.publicKey;
+      },
+      (challenge) => (down ? undefined : safe.answer(challenge)),
+    );
+    await save(verity);
+    down = true;
+    await expect(save(verity, 'OTHER')).rejects.toMatchObject({ code: 'safe_unavailable' });
+  });
+
+  it('pins no hybrid key of the wrong size', async () => {
+    const safe = hybridSafe();
+    const { client: verity } = client(
+      () => safe.classic.publicKey,
+      (challenge) => safe.answer(challenge, safe.classic),
+    );
+    await expect(save(verity)).rejects.toBeInstanceOf(SafeKeyChangedError);
+    expect(mockItems.size).toBe(0);
+  });
+
   it('reports another hybrid key than the pinned one as changed', async () => {
     const first = hybridSafe();
     let safe = first;

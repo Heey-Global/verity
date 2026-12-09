@@ -48,6 +48,9 @@ export async function safeKeyChanged(client: VerityClient, projectId: string): P
   }
 }
 
+/** Base64 length of a 1216-byte X-Wing public key. */
+const XWING_PUBLIC_KEY_BASE64 = 1624;
+
 /** The pinned import key's ID and how to encrypt a value for it. */
 interface PinnedImportKey {
   keyId: string;
@@ -67,45 +70,44 @@ async function pinnedImportKey(client: VerityClient, projectId: string): Promise
   const hybridPinKey = await pinStorageKey(client, 'v2');
   const hybridPin = await SecureStore.getItemAsync(hybridPinKey);
   const { challenge, secret } = createSafeImportChallenge(getRandomBytes);
-  let answer;
   try {
-    answer = await client.safeSecrets.hybridImportKey(projectId, challenge);
-  } catch (error) {
-    secret.fill(0);
-    throw error;
-  }
-  if (answer === undefined) {
-    secret.fill(0);
-    if (hybridPin !== null) throw new SafeKeyChangedError();
-    const key = await pinnedClassicKey(client, projectId);
+    const answer = await client.safeSecrets.hybridImportKey(projectId, challenge);
+    if (answer === undefined) {
+      if (hybridPin !== null) {
+        // An unavailable Safe or a missing project answers here as well; the X25519
+        // key's own request reports those, so only a Server that dropped the hybrid
+        // key is taken for a changed key.
+        await client.safeSecrets.importKey(projectId);
+        throw new SafeKeyChangedError();
+      }
+      const key = await pinnedClassicKey(client, projectId);
+      return {
+        keyId: key.keyId,
+        seal: (binding, value) => sealForSafe(key, binding, value, getRandomBytes),
+      };
+    }
+    const key = answer.key;
+    // Only a whole X-Wing key, or a wrong-sized key would stay pinned for good.
+    if (key.publicKey.length !== XWING_PUBLIC_KEY_BASE64) throw new SafeKeyChangedError();
+    const fingerprint = safeImportKeyFingerprint(key.publicKey);
+    if (hybridPin !== null) {
+      if (hybridPin !== fingerprint) throw new SafeKeyChangedError();
+    } else {
+      const classicPin = await SecureStore.getItemAsync(await pinStorageKey(client, 'v1'));
+      // Without an X25519 pin this is the first use: the hybrid key is pinned as that was.
+      if (classicPin !== null) {
+        const classic = await pinnedClassicKey(client, projectId);
+        if (!verifySafeImportUpgrade(classic, secret, answer)) throw new SafeKeyChangedError();
+      }
+      await SecureStore.setItemAsync(hybridPinKey, fingerprint);
+    }
     return {
       keyId: key.keyId,
-      seal: (binding, value) => sealForSafe(key, binding, value, getRandomBytes),
+      seal: (binding, value) => sealForSafeHybrid(key, binding, value, getRandomBytes),
     };
-  }
-  const key = answer.key;
-  const fingerprint = safeImportKeyFingerprint(key.publicKey);
-  if (hybridPin !== null) {
+  } finally {
     secret.fill(0);
-    if (hybridPin !== fingerprint) throw new SafeKeyChangedError();
-  } else {
-    const classicPin = await SecureStore.getItemAsync(await pinStorageKey(client, 'v1'));
-    if (classicPin === null) {
-      // First use on this instance: the hybrid key is pinned as the X25519 key was.
-      secret.fill(0);
-    } else {
-      const classic = await pinnedClassicKey(client, projectId).catch((error: unknown) => {
-        secret.fill(0);
-        throw error;
-      });
-      if (!verifySafeImportUpgrade(classic, secret, answer)) throw new SafeKeyChangedError();
-    }
-    await SecureStore.setItemAsync(hybridPinKey, fingerprint);
   }
-  return {
-    keyId: key.keyId,
-    seal: (binding, value) => sealForSafeHybrid(key, binding, value, getRandomBytes),
-  };
 }
 
 /** The X25519 import key of ADR 0035, pinned on first use. */
