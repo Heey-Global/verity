@@ -835,9 +835,11 @@ describe('placeholder gateway', () => {
       expect(uncovered.head).toContain(`\r\n${PLACEHOLDER_UNCOVERED_HEADER}\r\n`);
     }
     // A target that is no host and port at all says nothing about coverage.
-    const malformed = await tunnel({ target: `${HOST}` });
-    expect(malformed.status).toBe('HTTP/1.1 400 Bad Request');
-    expect(malformed.head).not.toContain(PLACEHOLDER_UNCOVERED_HEADER);
+    for (const target of [HOST, `[${HOST}]:443`]) {
+      const malformed = await tunnel({ target });
+      expect(malformed.status).toBe('HTTP/1.1 400 Bad Request');
+      expect(malformed.head).not.toContain(PLACEHOLDER_UNCOVERED_HEADER);
+    }
     // A covered host refused for another reason carries no mark.
     registry.issue(
       {

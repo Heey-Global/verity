@@ -160,6 +160,8 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
       ['403 Forbidden', 'HTTP/1.1 403 Refused'],
       ['503 Service Unavailable', 'HTTP/1.1 503 Refused'],
       ['429 Too Many Requests', 'HTTP/1.1 429 Refused'],
+      // The Safe refusing the sandbox's identity is no credential the client could send.
+      ['407 Proxy Authentication Required', 'HTTP/1.1 502 Bad Gateway'],
       ['302 Found', 'HTTP/1.1 502 Bad Gateway'],
     ] as const) {
       const safe = await fakeSafe(answer);
@@ -167,6 +169,13 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
       expect((await tunnel(port, 'api.example.com:443')).status).toBe(expected);
       expect(connectDirect).not.toHaveBeenCalled();
     }
+    // A Safe that ends the connection without any answer.
+    const silent = await listen(createServer((socket) => socket.end()));
+    const quiet = await connector({ safePort: silent, directPort });
+    expect((await tunnel(quiet.port, 'api.example.com:443')).status).toBe(
+      'HTTP/1.1 502 Bad Gateway',
+    );
+    expect(quiet.connectDirect).not.toHaveBeenCalled();
     const closed = await listen(createServer());
     await closers.pop()!();
     const { port, connectDirect } = await connector({ safePort: closed, directPort });

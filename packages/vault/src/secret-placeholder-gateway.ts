@@ -144,7 +144,10 @@ function peerFingerprint(socket: Socket): string | undefined {
 function connectTarget(target: string | undefined): { host: string } | 'uncoverable' | 'malformed' {
   const match = /^(\[[^\]\s]*\]|[^:[\]\s/@]+):(\d{1,5})$/u.exec(target ?? '');
   if (match === null) return 'malformed';
-  const name = match[1]!.replace(/^\[(.*)\]$/u, '$1');
+  const bracketed = match[1]!.startsWith('[');
+  const name = bracketed ? match[1]!.slice(1, -1) : match[1]!;
+  // Only an IPv6 address is written in brackets.
+  if (bracketed && isIP(name) !== 6) return 'malformed';
   // Destinations are never addresses, and Node would skip the guarded lookup for one.
   if (match[2] !== '443' || isIP(name) !== 0) return 'uncoverable';
   const host = normalizeDestinationHost(name);

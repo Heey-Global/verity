@@ -216,6 +216,14 @@ export function createEgressConnectorTunnelHandler(options) {
       SAFE_HEAD_TIMEOUT_MS,
     );
     deadline.unref();
+    // A Safe that ends without an answer leaves the client waiting no longer.
+    safe.once('close', () => {
+      clearTimeout(deadline);
+      if (answered) return;
+      answered = true;
+      if (!client.destroyed) answerTunnel(client, '502 Bad Gateway');
+      finish('safe-unreachable', 502);
+    });
     client.once('close', () => {
       clearTimeout(deadline);
       if (!answered) finish('client-closed', 0);
@@ -255,7 +263,10 @@ export function createEgressConnectorTunnelHandler(options) {
         openDirect(client, head, connectDirect, host, port, finish);
         return;
       }
-      const relayed = Number.isInteger(status) && status >= 400 && status < 600 ? status : 502;
+      // 407 would ask the client for proxy credentials it cannot have: the Safe refused
+      // this sandbox's identity, which is the gateway's fault, not the client's.
+      const relayed =
+        Number.isInteger(status) && status >= 400 && status < 600 && status !== 407 ? status : 502;
       answerTunnel(client, `${String(relayed)} ${relayed === 502 ? 'Bad Gateway' : 'Refused'}`);
       finish('safe-refused', relayed);
     };
