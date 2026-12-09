@@ -11,6 +11,7 @@ export const projectEgressHealthReasons = [
   'assessment_authorization_invalid',
   'docker_host_unsupported',
   'native_package_unavailable',
+  'native_packages_changed',
   'relay_runtime_missing',
 
   'provisioning_failed',
@@ -97,6 +98,7 @@ export function projectEgressInstallationFailure(input: unknown): ProjectEgressH
     status.reason !== 'assessment_authorization_invalid' &&
     status.reason !== 'docker_host_unsupported' &&
     status.reason !== 'native_package_unavailable' &&
+    status.reason !== 'native_packages_changed' &&
     status.reason !== 'relay_runtime_missing' &&
     status.reason !== 'provisioning_failed' &&
     status.reason !== 'controller_failed'

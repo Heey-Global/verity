@@ -808,6 +808,60 @@ export async function markManagedStagingAssessment(
   }
 }
 
+export const MANAGED_EGRESS_REASSESSMENT_FILE = 'project-egress-package-drift.json';
+
+/** When the Updater last re-assessed host package drift for an image, or `undefined`.
+ *  Corrupt or foreign records read as `undefined`: the caller's own rate limit is
+ *  then the only bound, and one extra attempt is the worst outcome. */
+export async function readManagedEgressReassessment(
+  rootPath: string,
+  image: string,
+): Promise<number | undefined> {
+  const root = await openUpdaterOwnedRoot(rootPath);
+  try {
+    const value = await readJson(
+      join(`/proc/self/fd/${root.fd}`, MANAGED_EGRESS_REASSESSMENT_FILE),
+    );
+    if (
+      typeof value !== 'object' ||
+      value === null ||
+      !('version' in value) ||
+      value.version !== 1 ||
+      !('image' in value) ||
+      value.image !== image ||
+      !('attemptedAt' in value) ||
+      typeof value.attemptedAt !== 'number' ||
+      !Number.isSafeInteger(value.attemptedAt)
+    )
+      return undefined;
+    return value.attemptedAt;
+  } finally {
+    await root.close();
+  }
+}
+
+/** Written before host authority is granted, so a crashed attempt still counts. */
+export async function markManagedEgressReassessment(
+  rootPath: string,
+  image: string,
+  attemptedAt: number,
+): Promise<void> {
+  const root = await openUpdaterOwnedRoot(rootPath);
+  try {
+    const pinned = `/proc/self/fd/${root.fd}`;
+    const state = await readManagedDeploymentFiles(pinned);
+    if (!state.managed || state.spec.image !== image)
+      throw new Error('reassessment deployment changed');
+    await writeAtomic(pinned, MANAGED_EGRESS_REASSESSMENT_FILE, {
+      version: 1,
+      image,
+      attemptedAt,
+    });
+  } finally {
+    await root.close();
+  }
+}
+
 /** The Updater owns this preference; Server image replacement must not reset it. */
 export async function readManagedUpdateChannel(rootPath: string): Promise<'stable' | 'staging'> {
   const root = await openUpdaterOwnedRoot(rootPath);

@@ -1,5 +1,6 @@
 import { offeredPostgresUpgrade } from './self-update/postgres-major-upgrade.js';
 import { reconcileInstalledProjectEgressHost } from './self-update/project-egress-provisioning.js';
+import { reassessProjectEgressPackageDrift } from './self-update/project-egress-drift.js';
 import {
   freeBytesBesideVolume,
   recoverStoppedControlPlanePostgres,
@@ -182,6 +183,31 @@ export async function startManagedUpdaterMain(): Promise<void> {
     .catch(() => {
       console.error('Installed Staging network preparation remains pending');
     });
+  // A Staging host whose packages moved under an unattended upgrade stops its
+  // network protection controller; re-assess it without waiting for an update.
+  let egressDriftPending = false;
+  const checkEgressDrift = () => {
+    if (stopping || egressDriftPending) return;
+    egressDriftPending = true;
+    void runner
+      .enqueueExclusive(async () => {
+        const result = await reassessProjectEgressPackageDrift({
+          managedRoot: MANAGED_DEPLOYMENT_ROOT,
+          docker,
+        });
+        if (result === 'reassessed' || result === 'deferred')
+          console.log(`[self-update] Network protection package drift: ${result}`);
+      })
+      .catch(() => {
+        console.error('Network protection package drift could not be re-assessed');
+      })
+      .finally(() => {
+        egressDriftPending = false;
+      });
+  };
+  checkEgressDrift();
+  const egressDriftWatch = setInterval(checkEgressDrift, 30 * 60_000);
+  egressDriftWatch.unref?.();
   // Open the control boundary first: the repair uses the normal standby and
   // quiesce exchange. It never recreates a live Server outside that lifecycle.
   void runner
@@ -231,6 +257,7 @@ export async function startManagedUpdaterMain(): Promise<void> {
   const stop = async (): Promise<void> => {
     stopping = true;
     clearInterval(postgresWatch);
+    clearInterval(egressDriftWatch);
     if (matrixRetry !== undefined) clearTimeout(matrixRetry);
     await updater.close();
     // Every step is journalled before it runs, so being killed here is safe —
