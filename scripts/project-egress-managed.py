@@ -208,7 +208,9 @@ def record_controller_status(root, reason, stopping=False):
     preflight looked like a missing socket instead of a failed host service.
     A start preflight records its outcome (`ready` or a failure reason); a stop
     only replaces `ready`, so it never hides the preflight reason that caused it.
-    Provisioning outcomes (in progress, unsupported, failed) are never replaced.
+    Outcomes only provisioning writes (in progress, unsupported, failed) are never
+    replaced. The preflight reasons both share describe the most recent preflight:
+    a controller that passes its own after a failed upgrade is serving again.
     The boot copy under /etc already records an unavailable reboot fallback.
     """
     if reason not in CONTROLLER_REASONS:

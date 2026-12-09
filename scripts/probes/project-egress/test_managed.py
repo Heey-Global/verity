@@ -781,6 +781,12 @@ class ManagedTests(unittest.TestCase):
         self.assertTrue(stops[0].endswith('project-egress-host-main.mjs deny'))
         self.assertEqual(stops[1], 'ExecStopPost=-/usr/bin/python3 /usr/local/libexec/verity/'
                                    'project-egress-managed.py record-controller-stop')
+        # The hooks run inside this unit and fail quietly: without root and these
+        # writable paths they would silently leave the stale `ready` in place.
+        self.assertIn('User=root', host)
+        writable = ' '.join(line.partition('=')[2] for line in host if line.startswith('ReadWritePaths='))
+        self.assertIn('/var/lib/verity-egress', writable.split())
+        self.assertIn('/run/verity-egress', writable.split())
 
     def test_accepted_install_never_stops_or_restarts_docker(self):
         self.assertTrue(self.provision()['available'])
