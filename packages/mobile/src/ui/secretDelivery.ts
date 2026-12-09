@@ -31,7 +31,7 @@ export type SecretPlaceholderEntry = Extract<SecretDeliveryEntry, { delivery: 'p
 
 /**
  * The delivery the Server reported for exactly these secrets; null for an older Server that
- * reports none. A report this app cannot read, or one that leaves a secret out, is
+ * reports none. A report this app cannot read, or one for other secrets, is
  * `unreadable`: read as absent it would drop the plaintext warning it may carry.
  */
 export function secretDeliveryOf(
@@ -41,8 +41,14 @@ export function secretDeliveryOf(
   if (value === undefined || value === null) return null;
   const parsed = deliverySchema.safeParse(value);
   if (!parsed.success) return 'unreadable';
+  // Exactly these secrets: an entry for another one would raise a warning, or an
+  // acknowledgement, for a secret the card does not show.
   const reported = new Set(parsed.data.map((entry) => entry.reference));
-  return references.every((reference) => reported.has(reference)) ? parsed.data : 'unreadable';
+  const requested = new Set(references);
+  return reported.size === requested.size &&
+    [...requested].every((reference) => reported.has(reference))
+    ? parsed.data
+    : 'unreadable';
 }
 
 /** The plaintext entries of a readable delivery. */

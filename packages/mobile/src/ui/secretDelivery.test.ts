@@ -34,6 +34,7 @@ describe('secretDeliveryOf', () => {
     ['a placeholder without destinations', [{ ...placeholder, destinations: [] }, plaintext]],
     ['a delivery kind this app does not know', [placeholder, { ...plaintext, delivery: 'raw' }]],
     ['a report that leaves a secret out', [placeholder]],
+    ['a report naming another secret', [placeholder, plaintext, { ...plaintext, reference: 'X' }]],
   ])('calls %s unreadable', (_, value) => {
     expect(secretDeliveryOf(value, both)).toBe('unreadable');
   });
