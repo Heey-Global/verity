@@ -163,7 +163,8 @@ away. The Safe then:
   shared into, and every import of a value for them;
 - keeps the state on its volume across restarts.
 
-The Safe numbers a project's stops and never reuses a number. A canary that
+The Safe numbers a project's stops and never reuses a number; it keeps the
+last number after a resume. A canary that
 fires while the project is already stopped starts a new stop with the next
 number and its own cause. A manual stop while stopped changes nothing, so it
 cannot replace a canary cause the person has not seen yet.

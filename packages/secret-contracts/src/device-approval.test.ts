@@ -404,8 +404,14 @@ describe('device enrollment (ADR 0038)', () => {
 
 describe('emergency stop (ADR 0038)', () => {
   it('names a cause for every stop', () => {
+    expect(
+      emergencyStopStateSchema.safeParse({ projectId: 'shop', stopped: false, lastSequence: 0 })
+        .success,
+    ).toBe(true);
+    // Without the last number, a resumed project would count from 1 again, and a withheld
+    // resume for an earlier stop could end a new one with the same number and cause.
     expect(emergencyStopStateSchema.safeParse({ projectId: 'shop', stopped: false }).success).toBe(
-      true,
+      false,
     );
     expect(
       emergencyStopStateSchema.safeParse({

@@ -309,7 +309,15 @@ export function deviceApprovalRequestPreimage(kind: 'http' | 'cli', request: unk
  * matches. A manual stop while stopped changes nothing, so it cannot hide a canary.
  */
 export const emergencyStopStateSchema = z.discriminatedUnion('stopped', [
-  z.object({ projectId: secretContractIdSchema, stopped: z.literal(false) }).strict(),
+  z
+    .object({
+      projectId: secretContractIdSchema,
+      stopped: z.literal(false),
+      /** The number of the last stop, 0 before the first. Kept after a resume, so the
+       *  next stop never reuses a number an earlier, withheld resume names. */
+      lastSequence: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    })
+    .strict(),
   z
     .object({
       projectId: secretContractIdSchema,

@@ -23,7 +23,7 @@ export default function EmergencyStopMockup() {
       {stopped ? (
         <HintBox
           title="Project secrets stopped"
-          message="The Safe has revoked active placeholders. Secret use and imports are blocked."
+          message="Stopped by Anna at 14:32. The Safe has revoked active placeholders and blocks secret use and imports."
         >
           <Button label="Resume with Face ID" onPress={() => setStopped(false)} size="small" />
         </HintBox>
