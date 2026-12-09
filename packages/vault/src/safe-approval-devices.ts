@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
-import { open, readFile, rename, unlink } from 'node:fs/promises';
+import { open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
@@ -91,6 +91,7 @@ export const SAFE_APPROVAL_REFUSALS = [
   'not-registered',
   'last-device',
   'busy',
+  'unavailable',
 ] as const;
 export type SafeApprovalRefusal = (typeof SAFE_APPROVAL_REFUSALS)[number];
 
@@ -220,12 +221,22 @@ function withLog(
   };
 }
 
+/** How long a change waits for the file lock before it refuses as `busy`. */
+const LOCK_WAIT_MS = 5_000;
+/** A lock older than this was left by a process that died; changes take milliseconds. */
+const LOCK_STALE_MS = 30_000;
+
 /** Changes run one at a time per file, so two enrollments cannot both be first. */
 const queues = new Map<string, Promise<unknown>>();
 
+/**
+ * One change at a time: in this process by a queue, across processes by a lock file, which
+ * the host reset takes as well. Without it, a reset and an enrollment that read the file
+ * together would each write their own result over the other's.
+ */
 function serialized<T>(path: string, work: () => Promise<T>): Promise<T> {
   const previous = queues.get(path) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(work);
+  const next = previous.catch(() => undefined).then(() => withFileLock(path, work));
   queues.set(path, next);
   void next
     .finally(() => {
@@ -235,19 +246,44 @@ function serialized<T>(path: string, work: () => Promise<T>): Promise<T> {
   return next;
 }
 
+async function withFileLock<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const lock = `${path}.lock`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      await (await open(lock, 'wx', 0o600)).close();
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const held = await stat(lock).catch(() => undefined);
+      if (held !== undefined && Date.now() - held.mtimeMs > LOCK_STALE_MS) {
+        await unlink(lock).catch(() => undefined);
+        continue;
+      }
+      if (Date.now() >= deadline) throw new SafeApprovalRefusedError('busy');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    await unlink(lock).catch(() => undefined);
+  }
+}
+
 /**
  * Registers a device. With an empty registry, its own enrollment suffices: trust on first
  * use, logged as such. Otherwise a registered device must sign a `device-add` for it.
  * Resolves after the registry is on disk.
  */
-export function enrollApprovalDevice(options: {
+export async function enrollApprovalDevice(options: {
   path: string;
   safe: string;
   enrollment: ApprovalDeviceEnrollment;
   now?: () => Date;
 }): Promise<RegisteredApprovalDevice> {
   const enrollment = approvalDeviceEnrollmentSchema.parse(options.enrollment);
-  return serialized(options.path, async () => {
+  return await serialized(options.path, async () => {
     const now = (options.now ?? (() => new Date()))();
     const state = await readStateOrEmpty(options.path, now);
     const { statement } = enrollment.enrollment;
@@ -311,14 +347,14 @@ export function enrollApprovalDevice(options: {
  * Removes a device by a registered device's signed `device-remove`, also its own. The last
  * device stays: removing it would reopen trust on first use without the host command.
  */
-export function removeApprovalDevice(options: {
+export async function removeApprovalDevice(options: {
   path: string;
   safe: string;
   approval: DeviceSignedApproval;
   now?: () => Date;
 }): Promise<string> {
   const approval = deviceSignedApprovalSchema.parse(options.approval);
-  return serialized(options.path, async () => {
+  return await serialized(options.path, async () => {
     const now = (options.now ?? (() => new Date()))();
     const state = await readStateOrEmpty(options.path, now);
     const { statement } = approval;
@@ -460,7 +496,7 @@ export async function answerApprovalDeviceFrame(
   const type = (frame as { type?: unknown } | null)?.type;
   if (typeof type !== 'string' || !type.startsWith('approval-device')) return undefined;
   const { path, safe } = options;
-  if (path === undefined || safe === undefined) throw new SafeApprovalRefusedError('wrong-safe');
+  if (path === undefined || safe === undefined) throw new SafeApprovalRefusedError('unavailable');
   if (listFrameSchema.safeParse(frame).success) {
     const state = await readSafeApprovalState(path);
     return {

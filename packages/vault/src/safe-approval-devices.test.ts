@@ -1,9 +1,11 @@
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  DEVICE_APPROVAL_DOMAIN,
+  canonicalJson,
   deviceApprovalSigningText,
   type ApprovalDevice,
   type DeviceApprovalStatement,
@@ -184,6 +186,50 @@ describe('approval device registry (ADR 0038)', () => {
     await refused(enroll(second, forged), 'bad-signature');
   });
 
+  it('binds the add to the enrolling device and accepts no other statement', async () => {
+    // The Server relays both halves: it must not pair a person's add for one device with
+    // an enrollment of its own key, or pass off another signed statement as the add.
+    const first = device();
+    const meant = device();
+    const own = device();
+    await enroll(first);
+    const enrollAs = (subject: TestDevice, approval: DeviceSignedApproval) =>
+      enrollApprovalDevice({
+        path,
+        safe: SAFE,
+        now,
+        enrollment: { enrollment: enrollmentOf(subject), approval },
+      });
+    await expect(enrollAs(own, additionOf(first, meant))).rejects.toThrow();
+    await expect(enrollAs(own, removalOf(first, first))).rejects.toThrow();
+    expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
+  });
+
+  it('refuses an enrollment signed under another key ID than the device it names', async () => {
+    const first = device();
+    const other = device();
+    const statement = {
+      ...common(other),
+      kind: 'device-enroll' as const,
+      device: deviceFields(first),
+    };
+    // Signed over the raw bytes: the contract refuses to encode such a statement at all.
+    const signature = sign(
+      'sha256',
+      Buffer.from(`${DEVICE_APPROVAL_DOMAIN}\n${canonicalJson(statement)}`, 'utf8'),
+      { key: first.privateKey, dsaEncoding: 'ieee-p1363' },
+    ).toString('base64url');
+    await expect(
+      enrollApprovalDevice({
+        path,
+        safe: SAFE,
+        now,
+        enrollment: { enrollment: { statement, signature } },
+      }),
+    ).rejects.toThrow();
+    expect(await readSafeApprovalState(path)).toBeUndefined();
+  });
+
   it('refuses an add on an empty registry instead of trusting the key on first use', async () => {
     const first = device();
     const second = device();
@@ -314,6 +360,25 @@ describe('approval device registry (ADR 0038)', () => {
     const results = await Promise.allSettled([enroll(device()), enroll(device())]);
     expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
+  });
+
+  it('waits for another process holding the lock, and breaks a stale one', async () => {
+    // The host reset runs in its own process; without the lock file, its write and an
+    // enrollment's could each undo the other.
+    const lock = `${path}.lock`;
+    await writeFile(lock, '');
+    const pending = enroll(device());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await readSafeApprovalState(path)).toBeUndefined();
+    await rm(lock);
+    await pending;
+    expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
+    // A lock left by a process that died does not block the Safe for good.
+    await writeFile(lock, '');
+    const old = new Date(Date.now() - 60_000);
+    await utimes(lock, old, old);
+    await resetApprovalDevices({ path, now });
+    expect((await readSafeApprovalState(path))?.devices).toHaveLength(0);
   });
 
   it('refuses everything on a damaged file instead of starting over', async () => {
