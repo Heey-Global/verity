@@ -304,7 +304,9 @@ function splice(client, upstream) {
   client.pipe(upstream);
   upstream.pipe(client);
   client.once('close', () => upstream.destroy());
-  upstream.once('close', () => client.destroy());
+  upstream.once('close', (hadError) => {
+    if (hadError || !upstream.readableEnded) client.destroy();
+  });
 }
 
 function answerTunnel(client, status) {
