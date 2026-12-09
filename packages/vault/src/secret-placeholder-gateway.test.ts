@@ -1034,14 +1034,16 @@ describe('HostAdmission', () => {
   it('keeps counting a peer within its minute and starts afresh after it', () => {
     let now = 0;
     const admission = new HostAdmission(2, () => now);
+    now = 30_000;
     expect(admission.admit('peer', 'a.example.com')).toBe(true);
     expect(admission.admit('peer', 'b.example.com')).toBe(true);
-    now = 59_999;
-    // A sweep by another peer must not reset a window that is still running.
+    now = 60_000;
+    // This admission sweeps; the peer's window, opened at 30 s, is still running.
     admission.admit('other', 'a.example.com');
+    now = 89_999;
     expect(admission.admit('peer', 'c.example.com')).toBe(false);
     expect(admission.admit('peer', 'a.example.com')).toBe(true);
-    now = 60_000;
+    now = 90_000;
     expect(admission.admit('peer', 'c.example.com')).toBe(true);
   });
 });

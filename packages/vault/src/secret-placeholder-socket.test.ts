@@ -116,22 +116,23 @@ describe('placeholder dialogues on the Safe socket', () => {
     ).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
   });
 
-  // The Server cancels these with its request; a cancelled one must not reach the Safe.
-  it('sends no renew or revoke once its signal is aborted', async () => {
+  // The Server cancels a renewal with its request; a cancelled one must not reach the Safe.
+  it('sends no renewal once its signal is aborted', async () => {
     const placeholders = new SecretPlaceholderRegistry();
     const socketPath = await start({ placeholders });
-    const { placeholder } = await issueSecretPlaceholder({ socketPath, request, source });
-    const signal = AbortSignal.abort();
+    const { placeholder } = await issueSecretPlaceholder({
+      socketPath,
+      request: { ...request, destinations: ['api.example.com', 'files.example.com'] },
+      source,
+    });
     await expect(
       renewSecretPlaceholder({
         socketPath,
-        request: { placeholder, destinations: ['api.example.com'], ttlSeconds: 60 },
-        signal,
+        request: { placeholder, destinations: ['files.example.com'], ttlSeconds: 60 },
+        signal: AbortSignal.abort(),
       }),
     ).rejects.toBeInstanceOf(SecretSafeUnavailableError);
-    await expect(
-      revokeSecretPlaceholder({ socketPath, request: { placeholder }, signal }),
-    ).rejects.toBeInstanceOf(SecretSafeUnavailableError);
+    // A renewal that arrived would have narrowed the placeholder to files.example.com.
     expect(placeholders.exchange(PEER, 'api.example.com', placeholder)).toBeDefined();
   });
 
