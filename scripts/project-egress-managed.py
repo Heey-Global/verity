@@ -195,6 +195,8 @@ def write_status(root, gid, reason, available=False):
 
 # Preflight reasons the Server's readiness vocabulary already names; every other
 # controller failure is reported as controller_failed. Never a raw error.
+# packages/server/src/project-egress-health.test.ts reads this tuple of quoted
+# names and requires the Server to accept each one; keep the frozenset((...)) form.
 CONTROLLER_PREFLIGHT_REASONS = frozenset(('docker_host_unsupported', 'relay_runtime_missing',
                                           'native_package_unavailable'))
 CONTROLLER_REASONS = CONTROLLER_PREFLIGHT_REASONS | {'ready', 'controller_failed'}
