@@ -70,14 +70,59 @@ describe('device approval encoding (ADR 0038)', () => {
     expect(() => deviceApprovalSigningText({ ...httpStatement(), projectId: 'shöp' })).toThrow();
   });
 
-  it('separates request digests by kind and from statements', () => {
-    const request = { url: 'https://events.example.com/v1', secretAlias: 'ATTENDEE_API_KEY' };
+  it('sorts nested keys and keeps list order for a command', () => {
+    // `delivery` sorts before `secretId`; an encoder that sorted only the top level would
+    // sign different bytes from the Safe for every command approval.
+    const { host: _host, ...rest } = httpStatement();
+    void _host;
+    const statement: DeviceApprovalStatement = {
+      ...rest,
+      kind: 'cli',
+      expiresAt: '2026-12-09T15:30:00Z',
+      secrets: [
+        { secretId: 'sec_1', version: 2, delivery: 'placeholder' },
+        { secretId: 'sec_2', version: 1, delivery: 'plaintext' },
+      ],
+    };
+    expect(deviceApprovalSigningText(statement)).toBe(
+      'verity-device-approval-v1\n' +
+        '{"approvalId":"AAECAwQFBgcICQoLDA0ODw",' +
+        `"deviceKeyId":"${VECTOR.keyId}",` +
+        '"expiresAt":"2026-12-09T15:30:00Z","issuedAt":"2026-12-09T14:30:00Z","kind":"cli",' +
+        `"projectId":"shop","requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
+        '"secrets":[{"delivery":"placeholder","secretId":"sec_1","version":2},' +
+        '{"delivery":"plaintext","secretId":"sec_2","version":1}],"v":1}',
+    );
+  });
+
+  it('digests the request as its tool parses it, per kind', () => {
+    // The app hashes what its card shows and the Safe what it executes. Without parsing,
+    // a default the Safe fills in, such as the method, would make every digest differ.
+    const request = {
+      url: 'https://events.example.com/v1/attendees',
+      secretAlias: 'ATTENDEE_API_KEY',
+      auth: { kind: 'static' as const, header: 'Authorization', scheme: 'Bearer' as const },
+    };
     const preimage = deviceApprovalRequestPreimage('http', request);
     expect(preimage).toBe(
       'verity-device-approval-request-v1\nhttp\n' +
-        '{"secretAlias":"ATTENDEE_API_KEY","url":"https://events.example.com/v1"}',
+        '{"auth":{"header":"Authorization","kind":"static","scheme":"Bearer"},"method":"GET",' +
+        '"secretAlias":"ATTENDEE_API_KEY","url":"https://events.example.com/v1/attendees"}',
     );
-    expect(deviceApprovalRequestPreimage('cli', request)).not.toBe(preimage);
+    expect(deviceApprovalRequestPreimage('http', { ...request, method: 'GET' })).toBe(preimage);
+    expect(() =>
+      deviceApprovalRequestPreimage('http', { ...request, extra: 1 } as typeof request),
+    ).toThrow();
+    const command = {
+      command: ['/usr/bin/curl', '-sS', 'https://events.example.com/v1'],
+      secrets: [{ secretAlias: 'ATTENDEE_API_KEY', env: 'ATTENDEE_API_KEY' }],
+    };
+    expect(deviceApprovalRequestPreimage('cli', command)).toMatch(
+      /^verity-device-approval-request-v1\ncli\n\{"command":/u,
+    );
+    expect(() =>
+      deviceApprovalRequestPreimage('cli', request as unknown as typeof command),
+    ).toThrow();
   });
 });
 
@@ -104,6 +149,31 @@ describe('device approval statements (ADR 0038)', () => {
       expect(deviceApprovalStatementSchema.safeParse(statement(max)).success, kind).toBe(true);
       expect(deviceApprovalStatementSchema.safeParse(statement(max + 1)).success, kind).toBe(false);
       expect(deviceApprovalStatementSchema.safeParse(statement(0)).success, kind).toBe(false);
+    }
+  });
+
+  it('accepts each remaining kind with its own fields', () => {
+    const base = commonFields();
+    for (const statement of [
+      {
+        ...base,
+        kind: 'value',
+        projectId: 'shop',
+        secretId: 'sec_1',
+        version: 3,
+        bindingSha256: 'c'.repeat(64),
+      },
+      { ...base, kind: 'protection', projectId: 'shop', secretId: 'sec_1', protection: 'canary' },
+      { ...base, kind: 'resume', projectId: 'shop' },
+      { ...base, kind: 'device-remove', removedKeyId: 'f'.repeat(64) },
+    ]) {
+      expect(deviceApprovalStatementSchema.safeParse(statement).success, statement.kind).toBe(true);
+      // A field of another kind is refused rather than signed along unchecked.
+      expect(
+        deviceApprovalStatementSchema.safeParse({ ...statement, host: 'events.example.com' })
+          .success,
+        statement.kind,
+      ).toBe(false);
     }
   });
 

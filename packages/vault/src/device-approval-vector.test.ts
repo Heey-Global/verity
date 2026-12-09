@@ -6,6 +6,7 @@ import {
   deviceApprovalSigningText,
   devicePublicKeySchema,
   deviceSignatureSchema,
+  type BrokeredHttpRequest,
   type DeviceApprovalStatement,
 } from '@verity/secret-contracts';
 
@@ -25,7 +26,7 @@ const vector = JSON.parse(
   statement: DeviceApprovalStatement;
   signingText: string;
   signature: string;
-  request: { kind: 'http'; value: unknown; preimage: string; sha256: string };
+  request: { kind: 'http'; value: BrokeredHttpRequest; preimage: string; sha256: string };
 };
 
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');

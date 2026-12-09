@@ -26,9 +26,14 @@
     "kind": "http",
     "value": {
       "secretAlias": "ATTENDEE_API_KEY",
-      "url": "https://events.example.com/v1"
+      "url": "https://events.example.com/v1/attendees",
+      "auth": {
+        "kind": "static",
+        "header": "Authorization",
+        "scheme": "Bearer"
+      }
     },
-    "preimage": "verity-device-approval-request-v1\nhttp\n{\"secretAlias\":\"ATTENDEE_API_KEY\",\"url\":\"https://events.example.com/v1\"}",
-    "sha256": "7db6825486afb42452d6de130dec0c62fe12a836b9de548fdcc8f159bf23bdb9"
+    "preimage": "verity-device-approval-request-v1\nhttp\n{\"auth\":{\"header\":\"Authorization\",\"kind\":\"static\",\"scheme\":\"Bearer\"},\"method\":\"GET\",\"secretAlias\":\"ATTENDEE_API_KEY\",\"url\":\"https://events.example.com/v1/attendees\"}",
+    "sha256": "fda2a6ec495795c732768f11ab32b694d3efd967b47c0f5e7d7d7c895503e009"
   }
 }

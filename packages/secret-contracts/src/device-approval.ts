@@ -7,7 +7,11 @@ import {
   sha256HexSchema,
 } from './common.js';
 import { secretDestinationSchema } from './placeholder.js';
-import { MAX_TRUSTED_CLI_SECRETS } from './tool.js';
+import {
+  MAX_TRUSTED_CLI_SECRETS,
+  brokeredHttpRequestSchema,
+  trustedCliRequestSchema,
+} from './tool.js';
 
 /**
  * Device-signed approvals (ADR 0038). A registered device signs one statement per use of
@@ -27,7 +31,9 @@ export const DEVICE_APPROVAL_REQUEST_DOMAIN = 'verity-device-approval-request-v1
 export const SAFE_DEVICE_APPROVAL_OPERATION = 'device-approval' as const;
 /** The most approval devices one Safe registers. */
 export const SAFE_APPROVAL_DEVICES_MAX = 32;
-/** How far a statement's `issuedAt` may lie in the Safe's future. */
+/** How far a statement's `issuedAt` may lie in the Safe's future. It never extends
+ *  `expiresAt`: the Safe refuses a statement at its signed end, and keeps a consumed
+ *  approval ID at least that long, so the tolerance opens no window for a replay. */
 export const DEVICE_APPROVAL_CLOCK_SKEW_SECONDS = 60;
 
 /** The longest validity of each statement kind, in seconds. A command or dev server is
@@ -242,15 +248,29 @@ export function deviceApprovalSigningText(statement: DeviceApprovalStatement): s
 }
 
 /**
- * The text whose SHA-256 is a statement's `requestSha256`: the request the card shows,
- * as parsed by its tool schema, in canonical JSON after the request domain and the kind.
- * The app computes it from what it displays and the Safe from what it executes.
+ * The text whose SHA-256 is a statement's `requestSha256`: the request domain, the kind
+ * and the canonical JSON of the request as its tool schema parses it, with defaults such
+ * as the HTTP method filled in. The app computes it from the request its card shows and
+ * the Safe from the request it executes; parsing here keeps both on the same form, and an
+ * input the tool would refuse throws instead of producing a digest nobody can match.
+ *
+ * Dev servers have no request contract yet; their digest is defined with the Server step
+ * of ADR 0038's rollout.
  */
 export function deviceApprovalRequestPreimage(
-  kind: 'http' | 'cli' | 'dev-server',
-  request: unknown,
-): string {
-  return `${DEVICE_APPROVAL_REQUEST_DOMAIN}\n${kind}\n${canonicalJson(request)}`;
+  kind: 'http',
+  request: z.input<typeof brokeredHttpRequestSchema>,
+): string;
+export function deviceApprovalRequestPreimage(
+  kind: 'cli',
+  request: z.input<typeof trustedCliRequestSchema>,
+): string;
+export function deviceApprovalRequestPreimage(kind: 'http' | 'cli', request: unknown): string {
+  const parsed =
+    kind === 'http'
+      ? brokeredHttpRequestSchema.parse(request)
+      : trustedCliRequestSchema.parse(request);
+  return `${DEVICE_APPROVAL_REQUEST_DOMAIN}\n${kind}\n${canonicalJson(parsed)}`;
 }
 
 /** Why a project's secrets are stopped. */

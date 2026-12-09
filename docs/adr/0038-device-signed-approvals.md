@@ -93,33 +93,43 @@ Every signed statement contains:
 
 The kinds and their own fields:
 
-| Kind          | Covers                                        | Longest validity |
-| ------------- | --------------------------------------------- | ---------------- |
-| `http`        | secrets, request digest, destination host     | 5 minutes        |
-| `cli`         | secrets with delivery, request digest         | 1 hour           |
-| `dev-server`  | secrets with delivery, request digest         | 12 hours         |
-| `value`       | secret, new version, import binding digest    | 5 minutes        |
-| `protection`  | secret, new protection state                  | 5 minutes        |
-| `resume`      | project whose emergency stop ends             | 5 minutes        |
-| `device-enroll`| the device's own key, label and person        | 5 minutes        |
-| `device-add`  | the new device's key, label and person        | 5 minutes        |
-| `device-remove`| the removed key ID                           | 5 minutes        |
+| Kind            | Covers                                     | Longest validity |
+| --------------- | ------------------------------------------ | ---------------- |
+| `http`          | secrets, request digest, destination host  | 5 minutes        |
+| `cli`           | secrets with delivery, request digest      | 1 hour           |
+| `dev-server`    | secrets with delivery, request digest      | 12 hours         |
+| `value`         | secret, new version, import binding digest | 5 minutes        |
+| `protection`    | secret, new protection state               | 5 minutes        |
+| `resume`        | project whose emergency stop ends          | 5 minutes        |
+| `device-enroll` | the device's own key, label and person     | 5 minutes        |
+| `device-add`    | the new device's key, label and person     | 5 minutes        |
+| `device-remove` | the removed key ID                         | 5 minutes        |
 
 Secrets are named by secret ID and version, never by name alone, so a renamed
 or replaced secret is not covered. The request digest is the SHA-256 of a
-canonical encoding of the request the card shows. The app computes it from
+canonical encoding of the request the card shows, as its tool schema parses
+it, with defaults such as the HTTP method filled in. The app computes it from
 that request, and the Safe from the request it executes. Both run the same
-code from `@verity/secret-contracts`.
+code from `@verity/secret-contracts`. The digest of a dev server request is
+defined with the Server step of the rollout.
 
 The signed bytes are the domain `verity-device-approval-v1`, a line feed and
 the canonical JSON of the statement: object keys sorted, no whitespace. The
 schemas allow only printable ASCII in a statement, so every platform produces
 the same bytes. Test vectors in the contracts fix the encoding.
 
-The Safe checks a signature against its own registry, its own clock with
-60 seconds of tolerance, and its record of consumed approval IDs. It writes a
-consumed ID to its volume before it acts, and keeps it until the statement
-expires, so a restart does not make an approval usable again.
+The Safe checks a signature against its own registry, its own clock and its
+record of consumed approval IDs. It accepts an `issuedAt` up to 60 seconds in
+its future, but never a statement at or after its `expiresAt`. It writes a
+consumed ID to its volume before it acts, and keeps it at least until the
+statement expires, so neither the tolerance nor a restart makes an approval
+usable again.
+
+For an enrollment, the Safe also checks what the schemas cannot: that the key
+ID is the SHA-256 of the public key, that the point lies on the curve, and
+that the enrollment verifies against the key it names rather than one in the
+registry. It consumes the approval IDs of an enrollment and its `device-add`
+together.
 
 ### Canaries
 
