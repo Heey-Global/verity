@@ -286,7 +286,7 @@ export function safeSecretsClient(request: Request) {
     },
     /**
      * The Safe's hybrid key with its proof for `challenge`, or `undefined` when the
-     * Server or its Safe predates ADR 0037.
+     * Server or its Safe predates ADR 0037 (or refuses this person, see below).
      */
     hybridImportKey: async (
       projectId: string,
@@ -299,7 +299,11 @@ export function safeSecretsClient(request: Request) {
         );
         return safeHybridImportKeyAnswerSchema.parse(await res.json());
       } catch (error) {
-        if (error instanceof VerityApiError && error.status === 404) return undefined;
+        // An older Server has no such route: 404, or 403 for a paired member, since it
+        // keeps unknown routes for administrators. A real lack of rights shows on the
+        // X25519 key's request, which the caller makes next.
+        if (error instanceof VerityApiError && (error.status === 404 || error.status === 403))
+          return undefined;
         throw error;
       }
     },

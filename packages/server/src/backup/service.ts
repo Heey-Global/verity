@@ -113,7 +113,10 @@ export class BackupService {
     private readonly destination: BackupDestination,
   ) {
     const configured = async () => (await state.load()) !== undefined;
-    const supportsHybrid = () => backupHelperSupportsHybrid(options.identityRequests);
+    // Both the host helper and, when it escrows, the Safe must accept a hybrid recipient.
+    const supportsHybrid = async () =>
+      (await backupHelperSupportsHybrid(options.identityRequests)) &&
+      (options.safeKeyEscrow === undefined || (await options.safeKeyEscrow.acceptsHybrid()));
     this.setup = new BackupSetup(configured, Date.now, false, supportsHybrid);
     this.replacementSetup = new BackupSetup(configured, Date.now, true, supportsHybrid);
     this.replacement = new BackupKeyReplacement(state);

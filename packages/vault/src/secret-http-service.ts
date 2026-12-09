@@ -1012,9 +1012,12 @@ export async function readSafeHybridImportKey(options: {
     },
   );
   const frame = hybridKeyFrameSchema.safeParse(answer);
-  // A refused challenge (malformed or low-order) is answered like any refused frame.
-  if (!frame.success) throw new SafeKeyringError();
-  return { key: frame.data.key, proof: frame.data.proof };
+  if (frame.success) return { key: frame.data.key, proof: frame.data.proof };
+  // The Safe refuses a malformed or low-order challenge with `rejected`; any other answer
+  // is the Safe's own failure, not the device's.
+  const failure = errorFrameSchema.safeParse(answer);
+  if (failure.success && failure.data.kind === 'rejected') throw new SafeKeyringError();
+  throw new SecretSafeUnavailableError();
 }
 
 /**

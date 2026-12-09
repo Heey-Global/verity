@@ -189,7 +189,7 @@ describe('hybrid import (ADR 0037)', () => {
     );
   });
 
-  it('reads a missing hybrid key as an older Server', async () => {
+  it('reads a missing or administrator-only hybrid route as an older Server', async () => {
     const request = vi.fn(async () => {
       throw new VerityApiError(404, 'Not Found');
     });
@@ -203,6 +203,10 @@ describe('hybrid import (ADR 0037)', () => {
         body: JSON.stringify({ challenge: vector.challenge }),
       }),
     );
+    request.mockImplementationOnce(async () => {
+      throw new VerityApiError(403, 'forbidden');
+    });
+    await expect(safeSecretsClient(request).hybridImportKey('shop', 'c')).resolves.toBe(undefined);
     request.mockImplementationOnce(async () => {
       throw new VerityApiError(503, 'unavailable');
     });

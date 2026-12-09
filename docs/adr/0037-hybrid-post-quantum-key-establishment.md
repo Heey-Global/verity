@@ -29,7 +29,9 @@ a quantum adversary.
 ### Backups
 
 Use age's native hybrid recipient (`age1pq1…`) for new backup key
-generations when the installed host helper advertises support. Use age's
+generations when the installed host helper advertises support and, where the
+Safe escrows its master key, the Safe offers the hybrid import key, which
+ships together with hybrid escrow. Use age's
 existing implementation and wire format for this construction.
 
 An older host helper still gets a native X25519 recipient. The existing
@@ -96,7 +98,10 @@ is reported as a changed key.
   version 1 envelopes and writes a log line with a running count for each
   one, so version 1 can be retired once these lines stop.
 - A Server or Safe from before this decision answers the hybrid key request
-  with 404. An app that has not moved its pin then keeps using version 1.
+  with 404, or with 403 for a paired member because an older Server keeps
+  unknown routes for administrators. An app that has not moved its pin then
+  keeps using version 1; a real lack of rights shows on the X25519 key's
+  request.
 - Version 1 itself is unchanged, including the X25519 import key, so
   existing pins stay valid.
 
