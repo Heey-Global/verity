@@ -2,7 +2,7 @@ import { isUtf8 } from 'node:buffer';
 import { opendir, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { z } from 'zod';
-import type { knowledgeToolRequestSchema } from '@verity/events';
+import { WIKI_WORKING_COPY_PATH_LIMIT, type knowledgeToolRequestSchema } from '@verity/events';
 import { openDocumentDirectory, readDocument } from './document-workspace.js';
 import { projectKnowledgeDir, sharedKnowledgeDir } from './knowledge-folder.js';
 
@@ -94,7 +94,11 @@ async function readWikiEntry(root: string, path: string, request: Request) {
           break;
         }
         if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
-        if (request.operation === 'read_wiki_working_copy' && invalidWorkingCopyName(entry.name))
+        if (
+          request.operation === 'read_wiki_working_copy' &&
+          (invalidWorkingCopyName(entry.name) ||
+            (path ? path.length + 1 : 0) + entry.name.length > WIKI_WORKING_COPY_PATH_LIMIT)
+        )
           continue;
         if (entry.isFile() || entry.isDirectory())
           entries.push({ name: entry.name, kind: entry.isDirectory() ? 'directory' : 'file' });
@@ -120,7 +124,11 @@ async function readWikiEntry(root: string, path: string, request: Request) {
   );
   if (!bytes) throw new Error('Knowledge file not found');
   if (!isUtf8(bytes) || bytes.includes(0))
-    throw new Error('Knowledge file is not text; read its .text counterpart');
+    throw new Error(
+      request.operation === 'read_wiki_working_copy'
+        ? 'Wiki working-copy file is not UTF-8 text'
+        : 'Knowledge file is not text; read its .text counterpart',
+    );
   const text = bytes.toString('utf8');
   const end = Math.min(text.length, offset + PAGE_CHARS);
   return {

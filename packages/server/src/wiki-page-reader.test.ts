@@ -140,3 +140,19 @@ it('accepts a configured workspace root alias and rejects aliases below it', asy
     readWikiPage(dataRoot, 'p', request, join(alias, 'redirect'), alias),
   ).rejects.toThrow();
 });
+
+it('omits entries beyond the working-copy path limit', async () => {
+  const wiki = join(dataRoot, 'wiki');
+  const dir = `${'a'.repeat(250)}/${'b'.repeat(250)}`;
+  await mkdir(join(wiki, dir), { recursive: true });
+  await writeFile(join(wiki, dir, '1234567.md'), 'At the limit');
+  await writeFile(join(wiki, dir, '12345678.md'), 'Beyond the limit');
+  expect(
+    await readWikiPage(
+      dataRoot,
+      'p',
+      { operation: 'read_wiki_working_copy', path: dir, list: true },
+      wiki,
+    ),
+  ).toMatchObject({ entries: [{ name: '1234567.md', kind: 'file' }] });
+});

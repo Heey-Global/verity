@@ -29,6 +29,8 @@ const singleLine = z
  * Agents read and write project knowledge as files under `/knowledge`; this tool
  * brokers the writes that cross read-only knowledge mount boundaries.
  */
+export const WIKI_WORKING_COPY_PATH_LIMIT = 512;
+
 export const knowledgeToolRequestSchema = z.discriminatedUnion('operation', [
   z
     .object({
@@ -120,7 +122,7 @@ export const knowledgeToolRequestSchema = z.discriminatedUnion('operation', [
   z
     .object({
       operation: z.literal('read_wiki_working_copy'),
-      path: z.string().min(1).max(512),
+      path: z.string().min(1).max(WIKI_WORKING_COPY_PATH_LIMIT),
       list: z.boolean().optional(),
       offset: z.number().int().min(0).max(4_000_000).optional(),
     })
