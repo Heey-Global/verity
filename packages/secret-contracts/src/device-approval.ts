@@ -99,8 +99,9 @@ export const approvalDeviceSchema = z
   .strict();
 export type ApprovalDevice = z.infer<typeof approvalDeviceSchema>;
 
-/** A registry entry with how the device got there: the first device on first use, an
- *  existing device's `device-add`, or after a reset on the host. */
+/** A registry entry with how the device got there: on first use of an empty registry, or
+ *  by an existing device's `device-add`. A device enrolled after a host reset is a
+ *  `first-use` entry; the Safe's log records the reset itself. */
 export const registeredApprovalDeviceSchema = approvalDeviceSchema
   .extend({
     addedAt: isoUtcTimestampSchema,
