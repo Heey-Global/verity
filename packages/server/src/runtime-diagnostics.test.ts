@@ -190,6 +190,11 @@ describe('runtime diagnostics', () => {
       projectEgress: () => Promise.reject(new Error('probe failed')),
     })({});
     expect(unanswered).not.toHaveProperty('projectEgress');
+    const unknown = await createRuntimeDiagnostics({
+      ...fixture(),
+      projectEgress: async () => ({ available: false, reason: 'host detail' as 'timeout' }),
+    })({});
+    expect(unknown).not.toHaveProperty('projectEgress');
   });
 
   it('correlates scoped lifecycle, memory and technical errors without exposing raw source data', async () => {

@@ -286,6 +286,9 @@ const storageReclamationSchema = z.object({
   activeBuildkitBytes: number.nullable(),
 });
 export type StorageReclamation = z.infer<typeof storageReclamationSchema>;
+const projectEgressDiagnosticSchema = z
+  .object({ available: z.boolean(), reason: z.enum(projectEgressHealthReasons) })
+  .strict();
 export const runtimeDiagnosticSnapshotSchema = z.object({
   dependencyCapacity: z
     .object({
@@ -335,10 +338,7 @@ export const runtimeDiagnosticSnapshotSchema = z.object({
   buildStorageEvidence: buildStorageEvidenceSchema.optional(),
   builderMigration: builderMigrationSchema.optional(),
   /** Network protection host service readiness: a fixed reason code, never host detail. */
-  projectEgress: z
-    .object({ available: z.boolean(), reason: z.enum(projectEgressHealthReasons) })
-    .strict()
-    .optional(),
+  projectEgress: projectEgressDiagnosticSchema.optional(),
   observedAt: timestamp,
   window: z.object({ since: timestamp, until: timestamp }),
   resources: z.object({
@@ -1173,9 +1173,13 @@ export function createRuntimeDiagnostics(deps: {
     let projectEgress: ProjectEgressHealth | undefined;
     try {
       const health = await deps.projectEgress?.();
-      // Copy only the public fields; a lifecycle may carry more.
-      if (health !== undefined)
-        projectEgress = { available: health.available, reason: health.reason };
+      // Copy only the public fields; a reason outside the vocabulary drops the
+      // section instead of failing the whole snapshot.
+      const parsed = projectEgressDiagnosticSchema.safeParse({
+        available: health?.available,
+        reason: health?.reason,
+      });
+      if (health !== undefined && parsed.success) projectEgress = parsed.data;
     } catch {
       /* An unanswered readiness probe is reported by its absence, not as unavailable. */
     }

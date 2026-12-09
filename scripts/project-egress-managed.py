@@ -215,8 +215,10 @@ def record_controller_status(root, reason, stopping=False):
         raise ValueError('Unsupported controller status reason')
     state = root / 'var/lib/verity-egress'
     base.trusted_parent(state / 'install.lock', root)
-    lock_fd = os.open(state / 'install.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(lock_fd, 'a') as lock:
+    # Read-only and never created here: provisioning owns the lock file, and the
+    # controller's sandbox needs no write access to take a shared-file flock.
+    lock_fd = os.open(state / 'install.lock', os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(lock_fd, 'rb') as lock:
         info = os.fstat(lock.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError('Untrusted managed installation lock')
