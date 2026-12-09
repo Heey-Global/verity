@@ -12,9 +12,13 @@ export function createEmbeddedTrustedCli(
     getBrokeredProjectBindings,
     secretAccess,
     brokeredHttpConsumptions,
+    trustedCliPlaceholders,
   }: Pick<
     ReturnType<typeof createEmbeddedBrokeredHttp>,
-    'getBrokeredProjectBindings' | 'secretAccess' | 'brokeredHttpConsumptions'
+    | 'getBrokeredProjectBindings'
+    | 'secretAccess'
+    | 'brokeredHttpConsumptions'
+    | 'trustedCliPlaceholders'
   >,
 ) {
   const trustedCliOutput = createTrustedCliOutputStore(db, secretCipher);
@@ -23,6 +27,7 @@ export function createEmbeddedTrustedCli(
     outputStore: trustedCliOutput,
     getProjectBindings: getBrokeredProjectBindings,
     secretAccess,
+    placeholders: trustedCliPlaceholders,
     consumeApproval: (input) => brokeredHttpConsumptions.consume(input),
   });
 

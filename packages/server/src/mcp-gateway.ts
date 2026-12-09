@@ -87,6 +87,7 @@ import {
   ControlPlaneSessionToolError,
 } from './session-handoff-tool.js';
 import { dopplerResolutionMessage, snapshotRefusalMessage } from './mcp-gateway-secret-refusals.js';
+import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
 
 /**
  * The loopback MCP gateway: the brokered secret tools, served over HTTP to an ACP session
@@ -1314,6 +1315,17 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
       // Control binding while the card is parked.
       if (error instanceof ControlPlaneSessionToolError) return refuseControlPlane(error);
       if (error instanceof KnowledgeError) {
+        return reject(
+          projectId,
+          callId,
+          'unavailable',
+          keyed,
+          toolName,
+          toolError(id, error.message),
+        );
+      }
+      // Names the references and the missing component only (ADR 0036).
+      if (error instanceof SecretPlaceholderUnavailableError) {
         return reject(
           projectId,
           callId,

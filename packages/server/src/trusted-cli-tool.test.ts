@@ -1,4 +1,5 @@
 import { createLocalSecretAccess } from './secret-access.js';
+import { NO_SECRET_PLACEHOLDERS } from './trusted-cli-placeholders.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BrokeredDopplerBinding } from './brokered-doppler-binding.js';
@@ -10,6 +11,7 @@ describe('trusted CLI tool', () => {
     const secret = Buffer.from('private-key-marker');
     const order: string[] = [];
     const tool = createTrustedCliTool({
+      placeholders: NO_SECRET_PLACEHOLDERS,
       getProjectBindings: async () => [
         {
           id: 'default',
@@ -68,6 +70,7 @@ describe('trusted CLI tool', () => {
       ['ASC_API_ISSUER_ID', Buffer.from('69a6de70-issuer')],
     ]);
     const tool = createTrustedCliTool({
+      placeholders: NO_SECRET_PLACEHOLDERS,
       getProjectBindings: async () => [
         {
           id: 'default',
@@ -125,6 +128,7 @@ describe('trusted CLI tool', () => {
     const first = Buffer.from('first-secret');
     const execute = vi.fn();
     const tool = createTrustedCliTool({
+      placeholders: NO_SECRET_PLACEHOLDERS,
       getProjectBindings: async () => [
         {
           id: 'default',
@@ -169,6 +173,7 @@ describe('trusted CLI tool', () => {
     const resolveSecret = vi.fn();
     const execute = vi.fn();
     const tool = createTrustedCliTool({
+      placeholders: NO_SECRET_PLACEHOLDERS,
       getProjectBindings: async () => [
         {
           id: 'default',
@@ -242,6 +247,7 @@ describe('trusted CLI tool', () => {
         Buffer.from(`value-from-${request.connectionId}`),
       );
       const tool = createTrustedCliTool({
+        placeholders: NO_SECRET_PLACEHOLDERS,
         requireApprovalBinding: true,
         getProjectBindings: async () => bindings,
         consumeApproval: async () => {
@@ -281,6 +287,7 @@ describe('trusted CLI tool', () => {
     it('refuses the call when a binding it reads moved to another connection', async () => {
       const resolveSecret = vi.fn(async () => Buffer.from('value'));
       const tool = createTrustedCliTool({
+        placeholders: NO_SECRET_PLACEHOLDERS,
         requireApprovalBinding: true,
         getProjectBindings: async () => [portal, { ...billing, connectionId: 'platform' }],
         consumeApproval: async () => true,
@@ -299,6 +306,7 @@ describe('trusted CLI tool', () => {
 describe('trusted CLI tool auditing', () => {
   const run = (recordUse: Parameters<typeof createLocalSecretAccess>[1], order: string[]) =>
     createTrustedCliTool({
+      placeholders: NO_SECRET_PLACEHOLDERS,
       getProjectBindings: async () => [
         {
           id: 'default',

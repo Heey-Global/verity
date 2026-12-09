@@ -1,4 +1,5 @@
 import { matrixRequestSchema } from './matrix-tool.js';
+import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
 import { gatewayCallFailure } from './mcp-gateway-failure.js';
 import type { EventStore } from '@verity/store';
 import { connectorToolAvailable } from './agent-tool-availability.js';
@@ -879,6 +880,27 @@ describe('MCP gateway — refusals (ADR 0014 D2)', () => {
       });
     },
   );
+
+  // Otherwise the agent reads only "could not serve this call" and cannot tell that the
+  // Sandbox or the Safe needs an update, nor that no value was exposed (ADR 0036).
+  it('tells the agent why a placeholder could not be delivered', async () => {
+    const { gateway } = harness({
+      invokeTool: vi.fn(async () => {
+        throw new SecretPlaceholderUnavailableError(['STRIPE_KEY'], 'the Sandbox is outdated');
+      }),
+    });
+    const response = await gateway.handle({
+      projectId: 'p1',
+      token: 'session-token',
+      body: call(
+        { command: ['/usr/bin/true'], secrets: [{ secretAlias: 'STRIPE_KEY', env: 'STRIPE_KEY' }] },
+        'verity_secret_run',
+      ),
+    });
+    expect(resultOf(response.body).content[0]?.text).toBe(
+      new SecretPlaceholderUnavailableError(['STRIPE_KEY'], 'the Sandbox is outdated').message,
+    );
+  });
 
   it('refuses a call it cannot key, rather than recording one it cannot reconcile', async () => {
     const { gateway, records, requestApproval, invokeTool } = harness({

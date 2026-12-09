@@ -37,6 +37,7 @@ import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import type { SafeStorageClient } from './secret-access.js';
 import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audit-log.js';
 import { viewerId } from './view-state-routes.js';
+import type { SecretPlaceholderLeases } from './secret-placeholder-leases.js';
 
 const projectParams = z.object({ id: z.string().min(1).max(200) }).strict();
 const secretParams = z
@@ -71,6 +72,8 @@ export interface SafeSecretRouteDeps {
    */
   defaultDopplerNames(projectId: string, userId: string): Promise<readonly string[] | undefined>;
   audit: Pick<SecretAuditLog, 'append'>;
+  /** Live placeholders, renewed at once when a secret loses a destination (ADR 0036). */
+  placeholderLeases?: Pick<SecretPlaceholderLeases, 'refresh'>;
 }
 
 export interface SafeSecretRouteContext extends SafeSecretRouteDeps {

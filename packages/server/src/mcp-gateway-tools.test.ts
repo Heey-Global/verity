@@ -1,4 +1,5 @@
 import { createLocalSecretAccess } from './secret-access.js';
+import { NO_SECRET_PLACEHOLDERS } from './trusted-cli-placeholders.js';
 import { createHash } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -49,6 +50,7 @@ describe('MCP gateway trusted CLI integration', () => {
 
     const order: string[] = [];
     const trustedCli = createTrustedCliTool({
+      placeholders: NO_SECRET_PLACEHOLDERS,
       getProjectBindings: async () => [
         {
           id: 'default',

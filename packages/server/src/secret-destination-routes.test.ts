@@ -3,7 +3,7 @@ import rateLimit from '@fastify/rate-limit';
 import { EventStore, createSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { verifySecretAuditChain } from '@verity/secret-contracts';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { authorizePairedRoute } from './paired-route-policy.js';
 import { installSafeSecrets } from './safe-secret-routes.js';
@@ -69,7 +69,9 @@ beforeEach(async () => {
 });
 
 /** The routes behind the real route policy, as the Server mounts them. */
-async function server(options: { policy?: boolean } = {}): Promise<FastifyInstance> {
+async function server(
+  options: { policy?: boolean; refresh?: (secretKey: string) => Promise<void> } = {},
+): Promise<FastifyInstance> {
   const app = Fastify();
   await app.register(rateLimit, { max: 100, timeWindow: 60_000 });
   app.decorateRequest('localUserId', null);
@@ -100,7 +102,10 @@ async function server(options: { policy?: boolean } = {}): Promise<FastifyInstan
     defaultDopplerNames: async () => [],
     safe: {} as never,
   });
-  installSecretDestinations(app, { store });
+  installSecretDestinations(app, {
+    store,
+    ...(options.refresh === undefined ? {} : { placeholderLeases: { refresh: options.refresh } }),
+  });
   return app;
 }
 
@@ -148,6 +153,17 @@ describe('secret destinations (ADR 0036)', () => {
         destination: 'api.stripe.com',
       },
     ]);
+  });
+
+  // Without this, a removed host stays reachable through a live placeholder until its next
+  // renewal, up to five minutes later (ADR 0036: "revokes ... at once").
+  it('renews the secret’s live placeholders as soon as a destination is removed', async () => {
+    const refresh = vi.fn(async () => undefined);
+    const app = await server({ refresh });
+    await call(app, 'manager', 'POST', url, { destination: 'api.stripe.com' });
+    expect(refresh).not.toHaveBeenCalled();
+    await call(app, 'manager', 'DELETE', `${url}/api.stripe.com`);
+    expect(refresh).toHaveBeenCalledExactlyOnceWith('builtin:secret-1');
   });
 
   it('refuses members without Manage at the route and again in the store', async () => {

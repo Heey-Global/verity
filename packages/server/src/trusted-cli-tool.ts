@@ -2,6 +2,7 @@ import type { SecretAccess } from './secret-access.js';
 import { assertBrokeredDopplerBinding } from './brokered-doppler-binding.js';
 import { createHash } from 'node:crypto';
 import type { TrustedCliOutputStore } from './trusted-cli-output.js';
+import type { TrustedCliPlaceholders } from './trusted-cli-placeholders.js';
 import {
   collectTrustedCliOutput,
   createTrustedCliOutputRedactors,
@@ -49,6 +50,9 @@ export function createTrustedCliTool(options: {
   outputStore?: TrustedCliOutputStore;
   getProjectBindings: (projectId: string) => Promise<readonly BrokeredHttpProjectBinding[]>;
   secretAccess: Pick<SecretAccess, 'release' | 'recordUse'>;
+  /** Delivers secrets with destinations as placeholders (ADR 0036). Required, so no
+   *  composition can deliver such a secret in plaintext by leaving it out. */
+  placeholders: Pick<TrustedCliPlaceholders, 'deliver'>;
   consumeApproval: (input: {
     projectId: string;
     sessionId: string;
@@ -75,6 +79,8 @@ export function createTrustedCliTool(options: {
         }[];
         command: readonly string[];
         entryScript?: TrustedCliEntryScript;
+        /** Start behind the Sandbox egress connector, which placeholders need. */
+        egressProxy?: true;
       },
       options?: TrustedCliOutputOptions,
     ) => Promise<TrustedCliToolResult>,
@@ -107,6 +113,14 @@ export function createTrustedCliTool(options: {
     }
     assertBrokeredDopplerBinding(await current(), binding);
     const resolved: Uint8Array[] = [];
+    const person = { sessionId, turnId };
+    // Placeholders first: a run refused for want of one must not release any value.
+    const delivery = await options.placeholders.deliver({
+      projectId,
+      person,
+      bindings,
+      references,
+    });
     try {
       const secrets: {
         secretAlias: string;
@@ -118,12 +132,18 @@ export function createTrustedCliTool(options: {
       // third secret must not have already started the command with the first two
       // in its environment.
       for (const entry of request.secrets) {
-        const raw = await options.secretAccess.release(bindings, {
-          projectId,
-          reference: entry.secretAlias,
-          person: { sessionId, turnId },
-        });
-        resolved.push(raw);
+        const placeholder = delivery.placeholders.get(entry.secretAlias);
+        let raw: Uint8Array;
+        if (placeholder !== undefined) {
+          raw = Buffer.from(placeholder, 'utf8');
+        } else {
+          raw = await options.secretAccess.release(bindings, {
+            projectId,
+            reference: entry.secretAlias,
+            person,
+          });
+          resolved.push(raw);
+        }
         let secret: string;
         let encoding: 'base64' | undefined;
         if (entry.injection === 'file') {
@@ -155,15 +175,17 @@ export function createTrustedCliTool(options: {
         secrets,
         command: request.command,
         ...(request.entryScript === undefined ? {} : { entryScript: request.entryScript }),
+        ...(delivery.placeholders.size === 0 ? {} : { egressProxy: true as const }),
       };
       const dispatch: typeof execute = async (execution, streamOptions) => {
         assertBrokeredDopplerBinding(await current(), binding);
         await options.secretAccess.recordUse?.({
           projectId,
-          person: { sessionId, turnId },
+          person,
           references,
           delivery: 'cli',
           sources: bindings,
+          ...(delivery.delivered.length === 0 ? {} : { placeholders: delivery.delivered }),
         });
         if (options.secretAccess.recordUse !== undefined)
           assertBrokeredDopplerBinding(await current(), binding);
@@ -182,6 +204,7 @@ export function createTrustedCliTool(options: {
       return await dispatch(input);
     } finally {
       for (const secret of resolved) secret.fill(0);
+      await delivery.release();
     }
   };
 }
