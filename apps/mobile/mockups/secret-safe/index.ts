@@ -19,6 +19,9 @@ import NewDestinationManage from './new-destination-manage';
 import NewDestinationMember from './new-destination-member';
 import PlaceholderApproval from './placeholder-approval';
 import PlaintextApproval from './plaintext-approval';
+import MixedApproval from './mixed-approval';
+import RequestedPlaintextApproval from './requested-plaintext-approval';
+import DevServerPlaintextApproval from './dev-server-plaintext-approval';
 
 export const secretSafeSpec: MockupSpec = {
   id: 'secret-safe',
@@ -29,6 +32,9 @@ export const secretSafeSpec: MockupSpec = {
     'new-destination-manage': { title: 'Session', Component: NewDestinationManage },
     'new-destination-member': { title: 'Session', Component: NewDestinationMember },
     'placeholder-approval': { title: 'Session', Component: PlaceholderApproval },
+    'mixed-approval': { title: 'Session', Component: MixedApproval },
+    'requested-plaintext-approval': { title: 'Session', Component: RequestedPlaintextApproval },
+    'dev-server-plaintext-approval': { title: 'Dev server', Component: DevServerPlaintextApproval },
     'plaintext-approval': { title: 'Session', Component: PlaintextApproval },
     'project-settings': { title: 'Project settings', Component: ProjectSettings },
     secrets: { title: 'Secrets', Component: Secrets },

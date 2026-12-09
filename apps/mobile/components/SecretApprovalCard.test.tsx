@@ -256,3 +256,117 @@ it('spells out line breaks inside a command binding instead of drawing extra lin
     screen.getByText('/usr/local/bin/release-tool-with-a-long-name publish').props.numberOfLines,
   ).toBeUndefined();
 });
+
+const run = (secretDelivery: unknown) => ({
+  tool: 'verity_secret_run',
+  input: {
+    command: ['npm', 'run', 'sync'],
+    secrets: [
+      { secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_SECRET_KEY' },
+      { secretAlias: 'DATABASE_PASSWORD', env: 'PGPASSWORD' },
+    ],
+    secretDelivery,
+  },
+});
+const stripePlaceholder = {
+  reference: 'STRIPE_SECRET_KEY',
+  delivery: 'placeholder',
+  destinations: ['api.stripe.com'],
+};
+
+it('shows where a placeholder goes and keeps the reusable choices', async () => {
+  const allow = jest.fn();
+  await render(
+    <SecretApprovalCard
+      request={run([
+        stripePlaceholder,
+        {
+          reference: 'DATABASE_PASSWORD',
+          delivery: 'placeholder',
+          destinations: ['db.example.com'],
+        },
+      ])}
+      actions={{ allow, deny: jest.fn(), deciding: false, disabled: false }}
+    />,
+  );
+
+  expect(screen.getByText('Placeholder → api.stripe.com')).toBeTruthy();
+  expect(screen.getByText('Placeholder → db.example.com')).toBeTruthy();
+  // Placeholders never reach the program as the value, so the plaintext hint would lie.
+  expect(screen.queryByText(/gets the secret itself/)).toBeNull();
+  expect(screen.queryByText('Plaintext access')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow this session' }));
+  expect(allow).toHaveBeenCalledWith('session');
+});
+
+// Allowing plaintext through the ordinary answer would reach the Server without the
+// acknowledgement, and a reusable scope would cover later plaintext without a warning.
+it('allows plaintext only once and only with the acknowledgement', async () => {
+  const allow = jest.fn();
+  const allowPlaintext = jest.fn();
+  await render(
+    <SecretApprovalCard
+      request={run([
+        stripePlaceholder,
+        { reference: 'DATABASE_PASSWORD', delivery: 'plaintext', reason: 'no_destinations' },
+      ])}
+      actions={{ allow, allowPlaintext, deny: jest.fn(), deciding: false, disabled: false }}
+    />,
+  );
+
+  expect(screen.getByText('Placeholder → api.stripe.com')).toBeTruthy();
+  expect(screen.getByText('Plaintext access')).toBeTruthy();
+  // Inside the scrolling body the warning can sit below the fold, under the button.
+  expect(
+    within(screen.getByTestId('secret-approval-body')).queryByText('Plaintext access'),
+  ).toBeNull();
+  expect(
+    screen.getByText(
+      'DATABASE_PASSWORD · This secret has no destinations.\n\nThe program receives the actual secret value and can read, copy, and save it.',
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Allow in project for 30 days' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow plaintext once' }));
+  expect(allowPlaintext).toHaveBeenCalledTimes(1);
+  expect(allow).not.toHaveBeenCalled();
+});
+
+it('names why the agent gets plaintext for a secret with destinations', async () => {
+  await render(
+    <SecretApprovalCard
+      request={run([
+        { reference: 'STRIPE_SECRET_KEY', delivery: 'plaintext', reason: 'requested' },
+        {
+          reference: 'DATABASE_PASSWORD',
+          delivery: 'placeholder',
+          destinations: ['db.example.com'],
+        },
+      ])}
+      actions={{ allow: jest.fn(), deny: jest.fn(), deciding: false, disabled: false }}
+    />,
+  );
+
+  expect(
+    screen.getByText(/STRIPE_SECRET_KEY · The agent requested plaintext even though/),
+  ).toBeTruthy();
+  // A caller that cannot send the acknowledgement cannot allow plaintext at all.
+  expect(screen.getByRole('button', { name: 'Allow plaintext once' })).toBeDisabled();
+});
+
+// Read as absent, a report this app cannot parse would drop the plaintext warning it may
+// carry and offer the reusable choices for a value that goes out in plaintext.
+it('cannot allow a command whose delivery it cannot read', async () => {
+  const allow = jest.fn();
+  await render(
+    <SecretApprovalCard
+      request={run([stripePlaceholder])}
+      actions={{ allow, allowPlaintext: allow, deny: jest.fn(), deciding: false, disabled: false }}
+    />,
+  );
+
+  expect(screen.getByText('Update the app')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
+  expect(screen.queryByText(/gets the secret itself/)).toBeNull();
+});

@@ -21,14 +21,35 @@ export const stripeCommand: ApprovalRequest = {
   secretSource: source,
 };
 
+const placeholder = {
+  reference: secretAlias,
+  delivery: 'placeholder',
+  destinations: ['api.stripe.com'],
+};
+
+/** The Stripe command with each secret's delivery as the Server reports it. */
+export function stripeRun(
+  secretDelivery: readonly object[],
+  secrets: readonly object[] = [{ secretAlias, env: secretAlias }],
+): ApprovalRequest {
+  return {
+    ...stripeCommand,
+    input: { ...(stripeCommand.input as object), secrets, secretDelivery },
+  };
+}
+
+export const stripePlaceholder = placeholder;
+
 export function ApprovalPreview({
   request,
   details,
   allowLabel = 'Allow once',
+  onceOnly = true,
 }: {
   request: ApprovalRequest;
-  details: ReactNode;
+  details?: ReactNode;
   allowLabel?: string;
+  onceOnly?: boolean;
 }) {
   return (
     <View style={styles.page}>
@@ -37,10 +58,11 @@ export function ApprovalPreview({
         pendingDetails={details}
         actions={{
           allow: ignore,
+          allowPlaintext: ignore,
           deny: ignore,
           deciding: false,
           disabled: false,
-          onceOnly: true,
+          onceOnly,
           allowLabel,
         }}
       />

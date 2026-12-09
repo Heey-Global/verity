@@ -20,7 +20,8 @@ import { AssistantSchedulingOverview } from '../../components/AssistantSchedulin
 import { SchedulingRequestsCard } from '../../components/SchedulingRequestsCard';
 import {
   managedServerApproval,
-  confirmManagedServerApproval,
+  confirmAndApproveManagedServer,
+  networkApproval,
 } from '../../components/project/managedServerApproval';
 import { useGoogleAccountAvailability } from '../../hooks/useGoogleAccountAvailability';
 import { useFocusedSessionRead } from '../../hooks/useFocusedSessionRead';
@@ -3894,17 +3895,14 @@ export const SessionChat = memo(function SessionChat({
                 let current = entry;
                 const seen = managedServerApproval(current);
                 if (!current.approved || current.instance?.awaitingApproval) {
-                  const allowed = await confirmManagedServerApproval(seen, {
-                    title: `Allow ${current.name} on your network?`,
-                    action: 'Allow',
-                    warning: 'Anyone on your network can open it while it runs.',
-                  });
-                  if (!allowed) return;
-                  const approved = await client.approveManagedDevServer(
+                  const approved = await confirmAndApproveManagedServer(
+                    client,
                     sessionId,
-                    current.id,
+                    current,
                     seen,
+                    networkApproval(current.name),
                   );
+                  if (approved === null) return;
                   current = approved.find((value) => value.id === current.id) ?? current;
                 }
                 const url = current.instance?.url;
@@ -6238,6 +6236,8 @@ function PermissionPrompt({
           allow,
           allowAndRemember: () =>
             onDecide(pending.toolUseId, { behavior: 'allow', rememberDestination: true }),
+          allowPlaintext: () =>
+            onDecide(pending.toolUseId, { behavior: 'allow', plaintextAcknowledged: true }),
           deny: () => onDecide(pending.toolUseId, { behavior: 'deny' }),
         }}
         onDismiss={onDismiss}

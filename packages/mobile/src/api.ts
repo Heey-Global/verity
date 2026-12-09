@@ -941,6 +941,7 @@ export type SessionDevServer = z.infer<typeof sessionDevServerSchema>;
 const managedDevServerSchema = z.object({
   providerSnapshot: managedServerProviderSnapshotSchema.nullable().optional(),
   secretBindings: z.array(z.object({ secretAlias: z.string(), env: z.string() })).default([]),
+  secretDelivery: z.unknown().optional(), // ADR 0036; read with `secretDeliveryOf`
   id: z.string(),
   name: z.string(),
   command: z.string(),
@@ -1882,10 +1883,11 @@ export type PermissionDecision =
   | {
       behavior: 'allow';
       updatedInput?: Record<string, unknown>;
-      /** Standing grant for the same (alias, tool, target), ADR 0011 D2; absent = once.
-       * `rememberDestination` stores the card's host for its secrets (ADR 0036). */
+      /** Standing grant for the same (alias, tool, target), ADR 0011 D2; absent = once. ADR
+       * 0036: `rememberDestination` keeps the host, `plaintextAcknowledged` the warning seen. */
       scope?: 'once' | 'session' | 'project' | 'forever';
       rememberDestination?: true;
+      plaintextAcknowledged?: true;
     }
   | { behavior: 'deny'; message?: string };
 
@@ -5293,16 +5295,14 @@ export class VerityClient {
       workdir: string;
       secretBindings?: { secretAlias: string; env: string }[];
     },
-    options: { local?: boolean } = {},
+    options: { local?: boolean; plaintextAcknowledged?: true } = {},
   ): Promise<ManagedDevServer[]> {
     const res = await this.request(
       `/sessions/${encodeURIComponent(sessionId)}/managed-dev-servers/${encodeURIComponent(serverId)}/approve`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(
-          options.local === undefined ? seen : { ...seen, local: options.local },
-        ),
+        body: JSON.stringify({ ...seen, ...options }),
       },
     );
     return z

@@ -238,6 +238,14 @@ export {
   type SecretDestinationOffer,
 } from './ui/secretDestinationOffer.js';
 export {
+  plaintextReasonSentence,
+  secretDeliveryOf,
+  secretPlaintextEntries,
+  type SecretDeliveryEntry,
+  type SecretPlaceholderEntry,
+  type SecretPlaintextEntry,
+} from './ui/secretDelivery.js';
+export {
   SECRET_DESTINATION_LIMIT,
   suggestDestinations,
   type DestinationSuggestion,
