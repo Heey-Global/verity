@@ -10,8 +10,6 @@ const PHASES = ['validation', 'materialization', 'launch-spec', 'spawn'] as cons
 export type TrustedCliBrokerFailurePhase = (typeof PHASES)[number];
 
 const CODES = [
-  'materialization',
-  'spawn',
   'validation_path_missing',
   'validation_path_permissions',
   'validation_path_symlink_loop',
