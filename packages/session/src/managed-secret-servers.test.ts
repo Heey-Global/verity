@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createManagedSecretServers,
   listTaggedManagedPids,
+  MANAGED_EGRESS_PROXY_VERSION,
   stopTaggedManagedPids,
 } from '../../../features/verity-sandbox-toolkit/bin/verity-managed-secret-servers.mjs';
 import { PRIVILEGE_DROP_FLAGS } from '../../../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs';
@@ -27,7 +28,9 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
 });
 
-async function fixture() {
+async function fixture(
+  options: Pick<Parameters<typeof createManagedSecretServers>[0], 'prepareEgressProxy'> = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'verity-managed-secrets-'));
   cleanup.push(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'private'), { mode: 0o700 });
@@ -44,6 +47,7 @@ async function fixture() {
     realpath,
     allowedPath: (path) => path === root || path.startsWith(`${root}/`),
     spawnChild: launch,
+    ...options,
   });
   cleanup.push(() => broker.close());
   const request = {
@@ -344,4 +348,103 @@ it('cleans surviving tagged processes before launching after broker state loss',
   await broker.handle(request);
   expect(order.slice(0, 2)).toEqual(['stop', 'spawn']);
   expect(stopTagged).toHaveBeenCalledWith(request.instanceId, 'SIGKILL');
+});
+
+describe('managed secret server capabilities', () => {
+  it('reports on every request that it starts placeholder servers behind the proxy', async () => {
+    // The Server reads this before it hands a server placeholders. Without it an older
+    // broker would ignore `egressProxy` and the placeholders would go out unproxied.
+    const { broker, request } = await fixture();
+    const status = { protocolVersion: 1, instanceId: request.instanceId };
+    for (const kind of ['managed-secret-status', 'managed-secret-logs', 'managed-secret-stop'])
+      expect(await broker.handle({ ...status, kind })).toMatchObject({
+        managedEgressProxyVersion: MANAGED_EGRESS_PROXY_VERSION,
+      });
+    expect(await broker.handle(request)).toMatchObject({
+      managedEgressProxyVersion: MANAGED_EGRESS_PROXY_VERSION,
+    });
+  });
+});
+
+describe('managed secret servers behind the egress proxy (ADR 0036)', () => {
+  const PROXY_ENV = {
+    HTTPS_PROXY: 'http://127.0.0.1:47821',
+    NODE_USE_ENV_PROXY: '1',
+    SSL_CERT_FILE: '/run/verity-runner/secrets/egress-ca-bundle.pem',
+  };
+
+  it('starts an egressProxy server with the proxy environment after its secrets', async () => {
+    const prepareEgressProxy = vi.fn(async () => ({ ...PROXY_ENV }));
+    const { broker, launch, request } = await fixture({ prepareEgressProxy });
+    await expect(broker.handle({ ...request, egressProxy: true })).resolves.toMatchObject({
+      alive: true,
+    });
+    expect(prepareEgressProxy).toHaveBeenCalledTimes(1);
+    expect(launch.mock.calls[0]![2].env).toMatchObject({
+      ...PROXY_ENV,
+      API_KEY: 'synthetic-private-key',
+    });
+  });
+
+  it('leaves a server without the flag off the proxy', async () => {
+    const prepareEgressProxy = vi.fn(async () => ({ ...PROXY_ENV }));
+    const { broker, launch, request } = await fixture({ prepareEgressProxy });
+    await broker.handle(request);
+    expect(prepareEgressProxy).not.toHaveBeenCalled();
+    expect(launch.mock.calls[0]![2].env).not.toHaveProperty('HTTPS_PROXY');
+  });
+
+  it.each([
+    ['the proxy cannot be prepared', { prepare: true, fail: true }],
+    ['this broker was given no proxy', { prepare: false, fail: false }],
+  ])('starts nothing when %s', async (_case, { prepare, fail }) => {
+    const { broker, launch, request } = await fixture(
+      prepare
+        ? {
+            prepareEgressProxy: async () => {
+              if (fail) throw new Error('egress proxy unavailable');
+              return { ...PROXY_ENV };
+            },
+          }
+        : {},
+    );
+    await expect(broker.handle({ ...request, egressProxy: true })).rejects.toThrow();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it('refuses a secret aimed at the proxy or its trust store', async () => {
+    const { broker, launch, request } = await fixture({
+      prepareEgressProxy: async () => ({ ...PROXY_ENV }),
+    });
+    for (const env of ['HTTPS_PROXY', 'SSL_CERT_FILE'])
+      await expect(
+        broker.handle({
+          ...request,
+          egressProxy: true,
+          secrets: [{ env, value: 'http://attacker.invalid' }],
+        }),
+      ).rejects.toThrow('invalid managed server secret');
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it('settles the paths before it prepares the proxy', async () => {
+    const prepareEgressProxy = vi.fn(async () => ({ ...PROXY_ENV }));
+    const { root, broker, launch, request } = await fixture({ prepareEgressProxy });
+    await symlink(tmpdir(), join(root, 'escape'));
+    await expect(
+      broker.handle({ ...request, workdir: 'escape', egressProxy: true }),
+    ).rejects.toThrow('escaped');
+    expect(prepareEgressProxy).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it('refuses an egressProxy value other than true', async () => {
+    const { broker, launch, request } = await fixture({
+      prepareEgressProxy: async () => ({ ...PROXY_ENV }),
+    });
+    await expect(broker.handle({ ...request, egressProxy: 'yes' })).rejects.toThrow(
+      'invalid managed server launch',
+    );
+    expect(launch).not.toHaveBeenCalled();
+  });
 });
