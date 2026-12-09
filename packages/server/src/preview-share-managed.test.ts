@@ -2,7 +2,7 @@ import type { EventStore } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
 import type { DockerClient } from './docker.js';
 import { managedDevServerDeliverySnapshot } from './managed-dev-server-secrets.js';
-import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 import { fixture } from './preview-share-manager.test-helper.js';
 import { PreviewShareManager } from './preview-share-manager.js';
 
@@ -49,10 +49,15 @@ describe('managed public links', () => {
       isDefault: true,
       tokenRevision: '11111111-1111-4111-8111-111111111111',
     };
-    // The run check derives the authority with each secret's delivery; API_KEY has none.
+    // API_KEY has no destinations, so the run check derives a plaintext authority. Deriving
+    // it from the store the manager reads keeps both on the same destinations.
+    const secretDestinations = {
+      ofBuiltin: async () => new Map<string, string[]>(),
+      ofDoppler: async () => new Map<string, string[]>(),
+    } as unknown as EventStore['secretDestinations'];
     const approved = (
       await managedDevServerDeliverySnapshot(
-        NO_SECRET_DESTINATIONS,
+        createSecretDestinationPolicy({ secretDestinations }),
         [dopplerBinding],
         secretBindings,
       )
@@ -63,7 +68,7 @@ describe('managed public links', () => {
       managedDevServers: { getInstance, approvedProviderAuthority: async () => approved },
       projectDopplerBindings: { list: listBindings },
       safeSecrets: { listAvailable: async () => [] },
-      secretDestinations: { ofBuiltin: async () => new Map(), ofDoppler: async () => new Map() },
+      secretDestinations,
       getSession: vi.fn<EventStore['getSession']>(
         async () =>
           ({ sessionId: 's1', projectId: 'p1', worktree: '/wt/s1' }) as Awaited<
