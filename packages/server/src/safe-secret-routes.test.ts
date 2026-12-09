@@ -16,7 +16,7 @@ import {
   type SafeImportBinding,
   type SafeImportEnvelope,
 } from '@verity/secret-contracts';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
@@ -539,6 +539,20 @@ describe('secrets stored in Verity', () => {
       version: 1,
       action: 'deleted',
     });
+  });
+
+  // Otherwise a deleted secret keeps working through a live placeholder until its next
+  // renewal, up to five minutes later (ADR 0036).
+  it('ends the live placeholders of a deleted secret at once, and only after it is gone', async () => {
+    const refresh = vi.fn(async () => undefined);
+    const app = await server({ placeholderLeases: { refresh } });
+    await add(app, 'TOKEN', 'secret-1');
+    const remove = (version: number) =>
+      call(app, 'manager', 'DELETE', '/projects/p1/safe-secrets/secret-1', { version });
+    expect((await remove(2)).statusCode).toBe(409);
+    expect(refresh).not.toHaveBeenCalled();
+    expect((await remove(1)).statusCode).toBe(204);
+    expect(refresh).toHaveBeenCalledExactlyOnceWith('builtin:secret-1');
   });
 
   it('stores nothing when the Safe refuses the value', async () => {
