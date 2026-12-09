@@ -90,7 +90,8 @@ and by whom it was added. The Safe accepts at most 32 devices.
 The registry, the consumed approval IDs and the log share one file,
 `safe-approvals.json` beside the master key, written atomically with mode
 `0600`. A damaged file refuses every approval rather than start over, which
-would reopen trust on first use.
+would reopen trust on first use. Only the host reset starts over then; it
+keeps the damaged file beside the new one for inspection.
 
 ### What a device signs
 

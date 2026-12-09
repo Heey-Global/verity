@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
-import { access, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -102,6 +102,16 @@ function signed(signer: TestDevice, statement: DeviceApprovalStatement): DeviceS
     dsaEncoding: 'ieee-p1363',
   }).toString('base64url');
   return { statement, signature };
+}
+
+/** Signed over the raw bytes, for statements the contract refuses to encode at all. */
+function rawSigned(signer: TestDevice, statement: object): DeviceSignedApproval {
+  const signature = sign(
+    'sha256',
+    Buffer.from(`${DEVICE_APPROVAL_DOMAIN}\n${canonicalJson(statement)}`, 'utf8'),
+    { key: signer.privateKey, dsaEncoding: 'ieee-p1363' },
+  ).toString('base64url');
+  return { statement, signature } as DeviceSignedApproval;
 }
 
 const enrollmentOf = (subject: TestDevice, statement: Partial<DeviceApprovalStatement> = {}) =>
@@ -215,18 +225,12 @@ describe('approval device registry (ADR 0038)', () => {
       kind: 'device-enroll' as const,
       device: deviceFields(first),
     };
-    // Signed over the raw bytes: the contract refuses to encode such a statement at all.
-    const signature = sign(
-      'sha256',
-      Buffer.from(`${DEVICE_APPROVAL_DOMAIN}\n${canonicalJson(statement)}`, 'utf8'),
-      { key: first.privateKey, dsaEncoding: 'ieee-p1363' },
-    ).toString('base64url');
     await expect(
       enrollApprovalDevice({
         path,
         safe: SAFE,
         now,
-        enrollment: { enrollment: { statement, signature } },
+        enrollment: { enrollment: rawSigned(first, statement) },
       }),
     ).rejects.toThrow();
     expect(await readSafeApprovalState(path)).toBeUndefined();
@@ -362,6 +366,37 @@ describe('approval device registry (ADR 0038)', () => {
     const results = await Promise.allSettled([enroll(device()), enroll(device())]);
     expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
     expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
+  });
+
+  it('starts over on a damaged file only when the host asks for it', async () => {
+    await writeFile(path, '{"format":1', { mode: 0o600 });
+    await expect(enroll(device())).rejects.toBeInstanceOf(SafeApprovalStateDamagedError);
+    // Without this, the documented way out after a damaged file would do nothing.
+    await requestApprovalDeviceReset({ path });
+    expect((await enroll(device())).addedBy).toEqual({ kind: 'first-use' });
+    const kept = (await readdir(root)).filter((name) => name.includes('.damaged-'));
+    expect(kept).toHaveLength(1);
+    expect(await readFile(join(root, kept[0] ?? ''), 'utf8')).toBe('{"format":1');
+  });
+
+  it('refuses a statement valid for longer than its kind allows', async () => {
+    // A far-future expiry would keep its ID in the consumed record until it filled up.
+    const first = device();
+    await expect(
+      enrollApprovalDevice({
+        path,
+        safe: SAFE,
+        now,
+        enrollment: {
+          enrollment: rawSigned(first, {
+            ...common(first, { seconds: 301 }),
+            kind: 'device-enroll',
+            device: deviceFields(first),
+          }),
+        },
+      }),
+    ).rejects.toThrow();
+    expect(await readSafeApprovalState(path)).toBeUndefined();
   });
 
   it('refuses everything on a damaged file instead of starting over', async () => {

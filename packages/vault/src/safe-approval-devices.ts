@@ -178,6 +178,7 @@ function checkStatement(
 
 /**
  * Checks a statement signed by a registered device: Safe, time, replay and signature.
+ * `state` must come from inside the queue, after any pending host reset was applied.
  * Returns the signing device. The caller consumes the approval ID in the same write as
  * the change it authorizes.
  */
@@ -384,7 +385,21 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
   }
-  const state = await readStateOrEmptyAsIs(path, now);
+  let state: SafeApprovalState;
+  try {
+    state = await readStateOrEmptyAsIs(path, now);
+  } catch (error) {
+    if (!(error instanceof SafeApprovalStateDamagedError)) throw error;
+    // The reset is the host's deliberate start-over, also for a damaged file: keep that
+    // file for inspection and begin a new log, which records the reset first.
+    await rename(path, `${path}.damaged-${now.getTime()}`);
+    state = {
+      format: 1,
+      devices: [],
+      consumed: [],
+      log: { since: now.toISOString(), total: 0, entries: [] },
+    };
+  }
   await writeState(path, {
     format: 1,
     devices: [],
@@ -408,7 +423,8 @@ export function listApprovalDevices(options: {
   );
 }
 
-/** The registry and log as stored; `undefined` before the first enrollment. */
+/** The registry and log as stored; `undefined` before the first enrollment. It does not
+ *  apply a pending host reset: decide on trust only through the queued functions here. */
 export async function readSafeApprovalState(path: string): Promise<SafeApprovalState | undefined> {
   let raw: Buffer;
   try {
