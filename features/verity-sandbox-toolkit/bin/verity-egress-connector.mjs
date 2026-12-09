@@ -192,7 +192,15 @@ export function createEgressConnectorTunnelHandler(options) {
       openDirect(client, head, connectDirect, host, port, finish);
       return;
     }
-    const safe = connectEgress();
+    let safe;
+    try {
+      safe = connectEgress();
+    } catch {
+      // Unusable mTLS material: this tunnel fails closed, the connector keeps serving.
+      answerTunnel(client, '502 Bad Gateway');
+      finish('safe-unreachable', 502);
+      return;
+    }
     let answered = false;
     safe.on('error', () => {
       if (answered) {
@@ -301,9 +309,10 @@ function isLocalAddress(address) {
 }
 
 /**
- * A direct connection, never to the sandbox's own loopback: this process runs as
- * the Runner identity, and a tunnel must not lend that identity to a caller. The
- * project's egress admission decides everything else, as for the caller itself.
+ * A direct connection, never to the sandbox's own loopback: a tunnel is egress, and
+ * loopback is no egress destination; it is also where this connector listens, so a
+ * tunnel could otherwise point back at it. The project's egress admission decides
+ * everything else, as it does for a connection the caller opens itself.
  */
 function connectPublic(host, port) {
   if (host === 'localhost' || host.endsWith('.localhost') || isLocalAddress(host)) {

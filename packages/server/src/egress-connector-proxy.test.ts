@@ -186,6 +186,35 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
     expect(safe.seen).toEqual([]);
   });
 
+  // The same process serves model egress: unusable mTLS material must fail the one
+  // tunnel, not take the connector down.
+  it('fails a tunnel closed when the Safe connection cannot be created', async () => {
+    vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    const directPort = await fakeDirect();
+    const connectDirect = vi.fn(() => createConnection({ host: '127.0.0.1', port: directPort }));
+    const started = await runEgressConnector({
+      port: 0,
+      localAuthority: '127.0.0.1:0',
+      egressUrl: EGRESS_URL,
+      egressAuthority: 'claude-gateway.internal:9443',
+      ca: 'ca',
+      cert: 'cert',
+      key: 'key',
+      connectEgress: () => {
+        throw new Error('bad secure context');
+      },
+      connectDirect,
+    });
+    closers.push(() => started.close());
+    expect((await tunnel(started.port, 'api.example.com:443')).status).toBe(
+      'HTTP/1.1 502 Bad Gateway',
+    );
+    expect(connectDirect).not.toHaveBeenCalled();
+    expect((await tunnel(started.port, 'git.example.com:8443')).status).toBe(
+      'HTTP/1.1 200 Connection Established',
+    );
+  });
+
   it('refuses a malformed tunnel target', async () => {
     vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     const safe = await fakeSafe('200 Connection Established');
