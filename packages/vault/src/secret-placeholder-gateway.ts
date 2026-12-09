@@ -171,6 +171,10 @@ export async function startPlaceholderGateway(
   // The inner server never listens, so Node does not track its connections: these are
   // closed here, and each is ended after a quiet period of its own.
   const open = new Set<Socket>();
+  // The connections tunnels arrive on, including those another listener handed over:
+  // that listener no longer tracks them, and one still waiting for its certificate is in
+  // no tunnel yet, so the gateway ends them itself when it closes.
+  const carriers = new Set<Socket>();
   // Tunnels each peer holds, so one sandbox cannot take every connection of the gateway.
   const perPeer = new Map<string, number>();
   const recentHosts = new Map<string, { since: number; hosts: Set<string> }>();
@@ -234,6 +238,8 @@ export async function startPlaceholderGateway(
     // Node drops its own error listener before `connect`; without this one a client
     // reset during certificate issuance would crash the whole gateway process.
     socket.on('error', () => socket.destroy());
+    carriers.add(socket);
+    socket.once('close', () => carriers.delete(socket));
     void (async () => {
       const peer = peerFingerprint(socket);
       const host = connectHost(request.url);
@@ -313,6 +319,7 @@ export async function startPlaceholderGateway(
     },
     async close() {
       for (const tunnel of open) tunnel.destroy();
+      for (const carrier of carriers) carrier.destroy();
       await closeServerBounded(outer, SHUTDOWN_GRACE_MS);
     },
   };

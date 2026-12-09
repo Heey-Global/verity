@@ -282,15 +282,18 @@ describe('project Claude Unix listener', () => {
   it('holds as many connections as the relay forwards, more than placeholder tunnels', async () => {
     const source = (path: string): string =>
       readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
-    const relayLimit = Number(
-      /CLAUDE_RELAY_LIMITS[^=]*=\s*Object\.freeze\(\{\s*maxConnections:\s*(\d+)/u.exec(
-        source('packages/project-relay/src/relay.ts'),
-      )?.[1],
+    const constant = (path: string, pattern: RegExp): number => {
+      const match = pattern.exec(source(path));
+      if (match === null) throw new Error(`${path} no longer declares ${pattern.source}`);
+      return Number(match[1]);
+    };
+    const relayLimit = constant(
+      'packages/project-relay/src/relay.ts',
+      /CLAUDE_RELAY_LIMITS[^=]*=\s*Object\.freeze\(\{\s*maxConnections:\s*(\d+)/u,
     );
-    const tunnelsPerSandbox = Number(
-      /const MAX_TUNNELS_PER_PEER = (\d+);/u.exec(
-        source('packages/vault/src/secret-placeholder-gateway.ts'),
-      )?.[1],
+    const tunnelsPerSandbox = constant(
+      'packages/vault/src/secret-placeholder-gateway.ts',
+      /const MAX_TUNNELS_PER_PEER = (\d+);/u,
     );
     expect(PROJECT_GATEWAY_LEG_MAX_CONNECTIONS).toBe(relayLimit);
     expect(PROJECT_GATEWAY_LEG_MAX_CONNECTIONS).toBeGreaterThan(tunnelsPerSandbox);
