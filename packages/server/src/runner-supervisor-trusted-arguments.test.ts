@@ -524,6 +524,61 @@ describe('verity-runner supervisor runtime', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('gives the mount-namespace root an account file naming only root and the caller', async () => {
+    // Without one, getpwuid() fails inside the new root, and ssh, ssh-keygen and
+    // `id -un` abort with "No user exists for uid ..." in every agent turn.
+    const namespaceProbe = await execFileAsync('/usr/bin/unshare', [
+      '--user',
+      '--map-root-user',
+      '--mount',
+      '/bin/true',
+    ]).then(
+      () => true,
+      () => false,
+    );
+    if (!namespaceProbe || process.arch !== 'x64') return;
+    const root = mkdtempSync(join(tmpdir(), 'verity-script-accounts-'));
+    const helper = join(root, 'verity-script-sandbox');
+    const home = join(root, 'home');
+    await mkdir(home);
+    await copyFile(
+      resolve('features/verity-sandbox-toolkit/prebuilt/linux-amd64/verity-script-sandbox'),
+      helper,
+    );
+    await chmod(helper, 0o755);
+    const run = (command: string[]) =>
+      execFileAsync(
+        helper,
+        ['--root', home, '--cwd', home, '--loading', 'isolated', '--', ...command],
+        { env: { ...process.env, HOME: home, VERITY_SCRIPT_SANDBOX_FORCE_MOUNT_NAMESPACE: '1' } },
+      );
+    const uid = String(process.getuid!());
+    // The helper reads /etc/passwd itself, not NSS, so the expectation does too.
+    // A caller the file does not name is called `dev`, the Sandbox's agent account.
+    const hostAccounts = await readFile('/etc/passwd', 'utf8').catch(() => '');
+    const name =
+      hostAccounts
+        .split('\n')
+        .map((line) => line.split(':'))
+        .find((fields) => fields.length === 7 && fields[2] === uid)?.[0] ?? 'dev';
+    const { stdout } = await run(['/usr/bin/cat', '/etc/passwd', '/etc/group']);
+    const lines = stdout.trim().split('\n');
+    // Only root and the caller: the image's other accounts stay out of view.
+    expect(
+      lines.filter((line) => line.split(':').length === 7).map((line) => line.split(':')[2]),
+    ).toEqual(uid === '0' ? ['0'] : ['0', uid]);
+    const caller = lines.find((line) => line.split(':').length === 7 && line.split(':')[2] === uid);
+    // The caller keeps its image name and gets the home it can write, so
+    // ~/.ssh/known_hosts lands somewhere inside the root.
+    if (uid !== '0') expect(caller?.split(':')[0]).toBe(name);
+    expect(caller?.split(':')[5]).toBe(home);
+    await expect(run(['/usr/bin/id', '-un'])).resolves.toMatchObject({
+      stdout: `${name}\n`,
+    });
+    await expect(run(['/usr/bin/cat', '/etc/shadow'])).rejects.toMatchObject({ code: 1 });
+    await rm(root, { recursive: true, force: true });
+  });
+
   it('follows wrappers to a non-executable script handed to an interpreter', async () => {
     const root = mkdtempSync(join(tmpdir(), 'verity-trusted-wrapped-interp-'));
     const script = join(root, 'payload.sh');

@@ -7,6 +7,8 @@
 #include <linux/seccomp.h>
 #include <stddef.h>
 #include <poll.h>
+#include <grp.h>
+#include <pwd.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <linux/landlock.h>
@@ -248,6 +250,77 @@ static void bind_into(const char *sandbox, const char *source, int writable) {
   if (!writable) make_read_only_recursive(target);
 }
 
+static int identity_field_ok(const char *value) {
+  return value != NULL && value[0] != '\0' && strlen(value) < 256 && strpbrk(value, ":\n") == NULL;
+}
+
+static void write_identity_file(const char *sandbox, const char *path, const char *content) {
+  char target[PATH_MAX];
+  if (snprintf(target, sizeof(target), "%s%s", sandbox, path) >= (int)sizeof(target)) {
+    errno = ENAMETOOLONG;
+    fail(path);
+  }
+  make_parents(target);
+  int fd = open(target, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0444);
+  if (fd < 0) fail(path);
+  /* World-readable like the files it stands in for, whatever the umask. */
+  if (fchmod(fd, 0444) < 0) fail(path);
+  size_t length = strlen(content);
+  if (write(fd, content, length) != (ssize_t)length) fail(path);
+  close(fd);
+}
+
+/* The new root carries no /etc/passwd or /etc/group, so getpwuid() fails and
+   ssh, ssh-keygen and every other tool that looks up its own user abort with
+   "No user exists for uid ...". The image's files are not bound in: they list
+   every account of the image, and name a home directory this root does not
+   contain. Instead the root gets a private pair that names only root and the
+   caller, keeping the caller's name and shell from the image where it has an
+   entry, with the caller's own $HOME as its home directory, the one place it
+   can keep files such as ~/.ssh/known_hosts. */
+static void write_identity_files(const char *sandbox, uid_t uid, gid_t gid) {
+  char user[256] = "dev";
+  char group[256] = "dev";
+  char shell[256] = "/bin/sh";
+  FILE *accounts = fopen("/etc/passwd", "re");
+  if (accounts != NULL) {
+    struct passwd *entry;
+    while ((entry = fgetpwent(accounts)) != NULL) {
+      if (entry->pw_uid != uid) continue;
+      if (identity_field_ok(entry->pw_name)) snprintf(user, sizeof(user), "%s", entry->pw_name);
+      if (identity_field_ok(entry->pw_shell) && entry->pw_shell[0] == '/')
+        snprintf(shell, sizeof(shell), "%s", entry->pw_shell);
+      break;
+    }
+    fclose(accounts);
+  }
+  FILE *groups = fopen("/etc/group", "re");
+  if (groups != NULL) {
+    struct group *entry;
+    while ((entry = fgetgrent(groups)) != NULL) {
+      if (entry->gr_gid != gid) continue;
+      if (identity_field_ok(entry->gr_name)) snprintf(group, sizeof(group), "%s", entry->gr_name);
+      break;
+    }
+    fclose(groups);
+  }
+  const char *home = getenv("HOME");
+  if (!identity_field_ok(home) || home[0] != '/') home = "/";
+  char content[1024];
+  int length = uid == 0
+      ? snprintf(content, sizeof(content), "root:x:0:0:root:%s:%s\n", home, shell)
+      : snprintf(content, sizeof(content),
+                 "root:x:0:0:root:/root:/usr/sbin/nologin\n%s:x:%u:%u::%s:%s\n", user,
+                 (unsigned int)uid, (unsigned int)gid, home, shell);
+  if (length < 0 || length >= (int)sizeof(content)) { errno = ENAMETOOLONG; fail("passwd entry"); }
+  write_identity_file(sandbox, "/etc/passwd", content);
+  length = gid == 0 ? snprintf(content, sizeof(content), "root:x:0:\n")
+                    : snprintf(content, sizeof(content), "root:x:0:\n%s:x:%u:\n", group,
+                               (unsigned int)gid);
+  if (length < 0 || length >= (int)sizeof(content)) { errno = ENAMETOOLONG; fail("group entry"); }
+  write_identity_file(sandbox, "/etc/group", content);
+}
+
 static void symlink_into(const char *sandbox, const char *target, const char *link_path) {
   char path[PATH_MAX];
   if (snprintf(path, sizeof(path), "%s%s", sandbox, link_path) >= (int)sizeof(path)) {
@@ -357,6 +430,7 @@ static void isolate_with_mounts(const char *root, const char *dynamic_root, char
       "/etc/gai.conf", "/etc/host.conf", "/etc/localtime"};
   for (size_t i = 0; i < sizeof(runtime_files) / sizeof(runtime_files[0]); i++)
     if (access(runtime_files[i], F_OK) == 0) bind_into(sandbox, runtime_files[i], 0);
+  write_identity_files(sandbox, uid, gid);
   const char *devices[] = {"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"};
   for (size_t i = 0; i < sizeof(devices) / sizeof(devices[0]); i++)
     if (access(devices[i], F_OK) == 0) bind_into(sandbox, devices[i], 1);
