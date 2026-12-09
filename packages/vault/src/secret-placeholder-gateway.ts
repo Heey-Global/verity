@@ -93,6 +93,13 @@ export interface PlaceholderGatewayOptions {
 
 export interface PlaceholderGateway {
   readonly port: number;
+  /**
+   * Takes a `CONNECT` another mTLS listener of the gateway received, such as the
+   * model-account one a sandbox already reaches through its relay. The socket must be
+   * the authenticated TLS socket of that listener; the peer and every check are the
+   * same as for a `CONNECT` to this gateway's own port.
+   */
+  acceptTunnel(request: IncomingMessage, socket: Socket, head: Buffer): void;
   reloadTls(material: ClaudeEgressMtlsMaterial): void;
   close(): Promise<void>;
 }
@@ -137,7 +144,8 @@ function connectHost(target: string | undefined): string | undefined {
   return normalizeDestinationHost(match[1]!);
 }
 
-function refuseTunnel(socket: Socket, status: string): void {
+/** Answers a `CONNECT` with `status` and closes it. */
+export function refuseTunnel(socket: Socket, status: string): void {
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
@@ -222,7 +230,7 @@ export async function startPlaceholderGateway(
   outer.on('request', (_request, response: ServerResponse) => {
     refuse(response, 405, 'the placeholder gateway accepts CONNECT only');
   });
-  outer.on('connect', (request: IncomingMessage, socket: Socket, head: Buffer) => {
+  const acceptTunnel = (request: IncomingMessage, socket: Socket, head: Buffer): void => {
     // Node drops its own error listener before `connect`; without this one a client
     // reset during certificate issuance would crash the whole gateway process.
     socket.on('error', () => socket.destroy());
@@ -284,7 +292,8 @@ export async function startPlaceholderGateway(
       tunnel.on('error', () => tunnel.destroy());
       socket.on('error', () => tunnel.destroy());
     })().catch(() => socket.destroy());
-  });
+  };
+  outer.on('connect', acceptTunnel);
   outer.on('tlsClientError', (_error, socket) => socket.destroy());
 
   await new Promise<void>((resolve, reject) => {
@@ -298,6 +307,7 @@ export async function startPlaceholderGateway(
   if (address === null || typeof address === 'string') throw new Error('No gateway address');
   return {
     port: address.port,
+    acceptTunnel,
     reloadTls(material) {
       outer.setSecureContext(claudeEgressMtlsServerOptions(material));
     },

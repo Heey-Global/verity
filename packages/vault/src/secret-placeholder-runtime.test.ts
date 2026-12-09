@@ -12,7 +12,12 @@ const PEER = 'ab'.repeat(32);
 
 function setup({ port }: { port: number | undefined } = { port: 9445 }) {
   const started: PlaceholderGatewayOptions[] = [];
-  const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+  const gateway = {
+    port: 9445,
+    acceptTunnel: vi.fn(),
+    reloadTls: vi.fn(),
+    close: vi.fn(async () => undefined),
+  };
   const issued: string[] = [];
   const controller = createPlaceholderGatewayController({
     port,
@@ -119,7 +124,12 @@ describe('placeholder gateway controller', () => {
 
   it('closes a gateway whose start was still pending', async () => {
     let release: () => void = () => undefined;
-    const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+    const gateway = {
+      port: 9445,
+      acceptTunnel: vi.fn(),
+      reloadTls: vi.fn(),
+      close: vi.fn(async () => undefined),
+    };
     const controller = createPlaceholderGatewayController({
       port: 9445,
       start: () =>
@@ -146,7 +156,12 @@ describe('placeholder gateway controller', () => {
   });
 
   it('rotates the egress TLS even when the new CA cannot be used', async () => {
-    const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+    const gateway = {
+      port: 9445,
+      acceptTunnel: vi.fn(),
+      reloadTls: vi.fn(),
+      close: vi.fn(async () => undefined),
+    };
     const controller = createPlaceholderGatewayController({
       port: 9445,
       start: async () => gateway,

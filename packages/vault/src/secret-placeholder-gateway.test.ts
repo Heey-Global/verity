@@ -14,7 +14,7 @@ import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { normalizeFingerprint } from './claude-egress-mtls.js';
+import { normalizeFingerprint, startClaudeEgressMtlsGateway } from './claude-egress-mtls.js';
 import {
   guardedLookup,
   startPlaceholderGateway,
@@ -177,13 +177,13 @@ async function start(
 
 /** Opens a tunnel as the sandbox connector would and answers the CONNECT status line. */
 function tunnel(
-  options: { client?: string; target?: string } = {},
+  options: { client?: string; target?: string; port?: number } = {},
 ): Promise<{ status: string; socket: TLSSocket }> {
   const client = options.client ?? 'project';
   return new Promise((resolve, reject) => {
     const socket = tlsConnect({
       host: '127.0.0.1',
-      port: gateway!.port,
+      port: options.port ?? gateway!.port,
       servername: 'localhost',
       ca: pem('egress.crt'),
       cert: pem(`${client}.crt`),
@@ -223,7 +223,7 @@ async function send(
     method?: string;
     servername?: string;
   },
-  options: { client?: string } = {},
+  options: { client?: string; port?: number } = {},
 ): Promise<Reply> {
   const { status, socket } = await tunnel(options);
   expect(status).toBe('HTTP/1.1 200 Connection Established');
@@ -694,6 +694,39 @@ describe('placeholder gateway', () => {
     };
     const reply = await send({ headers: { authorization: `Bearer ${placeholder}` } });
     expect(reply.status).toBe(502);
+  });
+
+  // A sandbox reaches the gateway only through its relay's model-account leg, so a
+  // CONNECT there must arrive here with the same peer and the same checks; without
+  // the hand-over the connector would get a closed connection and no placeholder works.
+  it('serves a CONNECT the model-account listener hands over', async () => {
+    const placeholder = await start();
+    const claude = await startClaudeEgressMtlsGateway({
+      port: 0,
+      host: '127.0.0.1',
+      listenerAuthority: 'localhost',
+      tls: { ca: pem('egress.crt'), cert: pem('gateway.crt'), key: pem('gateway.key') },
+      peerBindings: [{ projectId: 'project-1', fingerprint256: peer }],
+      accessToken: () => Promise.resolve('model-token'),
+      onRequestEnd: () => undefined,
+      onConnect: (request, socket, head) => gateway!.acceptTunnel(request, socket, head),
+    });
+    try {
+      const reply = await send(
+        { headers: { authorization: `Bearer ${placeholder}` } },
+        { port: claude.port },
+      );
+      expect(reply.status).toBe(200);
+      expect(seen?.headers.authorization).toBe(`Bearer ${VALUE}`);
+      expect((await tunnel({ port: claude.port, target: 'other.example.com:443' })).status).toBe(
+        'HTTP/1.1 403 Forbidden',
+      );
+      expect((await tunnel({ port: claude.port, client: 'other' })).status).toBe(
+        'HTTP/1.1 403 Forbidden',
+      );
+    } finally {
+      await claude.close();
+    }
   });
 
   it('admits CONNECT only to a host a live placeholder of the peer covers', async () => {

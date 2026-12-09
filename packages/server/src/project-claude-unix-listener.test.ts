@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { Duplex } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  PROJECT_GATEWAY_LEG_MAX_CONNECTIONS,
   startProjectClaudeUnixListener,
   type ProjectClaudeUnixListener,
 } from './project-claude-unix-listener.js';
@@ -273,6 +274,44 @@ describe('project Claude Unix listener', () => {
     await secondClosed;
     expect(upstreamConnections).toBe(1);
     first.socket.destroy();
+  });
+
+  // The Claude leg also carries a sandbox's placeholder tunnels (ADR 0036). Below the
+  // relay's own limit, or below what the placeholder gateway lets one sandbox hold,
+  // busy tunnels would leave the agent's model requests without a connection.
+  it('holds as many connections as the relay forwards, more than placeholder tunnels', async () => {
+    const source = (path: string): string =>
+      readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+    const relayLimit = Number(
+      /CLAUDE_RELAY_LIMITS[^=]*=\s*Object\.freeze\(\{\s*maxConnections:\s*(\d+)/u.exec(
+        source('packages/project-relay/src/relay.ts'),
+      )?.[1],
+    );
+    const tunnelsPerSandbox = Number(
+      /const MAX_TUNNELS_PER_PEER = (\d+);/u.exec(
+        source('packages/vault/src/secret-placeholder-gateway.ts'),
+      )?.[1],
+    );
+    expect(PROJECT_GATEWAY_LEG_MAX_CONNECTIONS).toBe(relayLimit);
+    expect(PROJECT_GATEWAY_LEG_MAX_CONNECTIONS).toBeGreaterThan(tunnelsPerSandbox);
+
+    const port = await echoGateway();
+    root = mkdtempSync(join(tmpdir(), 'verity-claude-uds-default-limit-'));
+    listener = await startProjectClaudeUnixListener({
+      socketRoot: root,
+      identity,
+      ownerUid: UID,
+      relayGid: GID,
+      gatewayHost: '127.0.0.1',
+      gatewayPort: port,
+    });
+    const held = await Promise.all(
+      Array.from({ length: tunnelsPerSandbox + 1 }, (_, index) =>
+        socketCall(listener!.socketPath, `call-${String(index)}`),
+      ),
+    );
+    expect(held.map((call) => call.body)).toEqual(held.map((_, index) => `call-${String(index)}`));
+    for (const call of held) call.socket.destroy();
   });
 
   it('closes the downstream when the fixed upstream refuses the connection', async () => {

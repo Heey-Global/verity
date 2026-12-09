@@ -287,6 +287,9 @@ export async function startAgentGatewayRuntime(options: {
               return Promise.resolve(accessToken);
             },
             onRequestEnd: options.onClaudeRequestEnd ?? logClaudeEgressRequestEnd,
+            // The sandbox's connector already reaches this listener through its relay;
+            // a CONNECT here goes to the placeholder gateway with the same peer.
+            onConnect: (request, socket, head) => placeholders.acceptTunnel(request, socket, head),
           });
         }
         if (
