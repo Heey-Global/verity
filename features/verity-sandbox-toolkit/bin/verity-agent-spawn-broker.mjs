@@ -635,6 +635,15 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
       releaseSlot();
     };
   };
+  const prepareEgressProxy = async () => prepareTrustedCliEgressProxy(
+    await readConnectorUrl(connectorConfigPath, connectorConfigOwner).catch(() => void 0),
+    {
+      env: options.env ?? process.env,
+      secretDir: options.secretDir,
+      ...options.egressProxyFetch === void 0 ? {} : { fetch: options.egressProxyFetch },
+      ...options.systemCaBundles === void 0 ? {} : { systemCaBundles: options.systemCaBundles }
+    }
+  );
   const managedSecrets = createManagedSecretServers({
     uid: identity2.uid,
     gid: identity2.gid,
@@ -644,7 +653,9 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
     spawnChild,
     realpath: (path) => agentWorkspaceRead("realpath", path, options),
     stopTagged: (id, signal) => agentWorkspaceRead("managedStop", id + ":" + signal, options),
-    allowedPath: (path) => withinAgentWorktreeRoots(path, managedRoots)
+    allowedPath: (path) => withinAgentWorktreeRoots(path, managedRoots),
+    // The same checks and environment as a placeholder trusted CLI run.
+    prepareEgressProxy: async () => trustedCliEgressProxyEnv(await prepareEgressProxy())
   });
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -788,17 +799,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
           throw new Error(SCRIPT_ISOLATION_UNAVAILABLE_ERROR);
         }
         if (request.kind === "trusted-cli" && request.egressProxy === true) {
-          request.egressProxyEnv = await prepareTrustedCliEgressProxy(
-            await readConnectorUrl(connectorConfigPath, connectorConfigOwner).catch(
-              () => void 0
-            ),
-            {
-              env: options.env ?? process.env,
-              secretDir: options.secretDir,
-              ...options.egressProxyFetch === void 0 ? {} : { fetch: options.egressProxyFetch },
-              ...options.systemCaBundles === void 0 ? {} : { systemCaBundles: options.systemCaBundles }
-            }
-          );
+          request.egressProxyEnv = await prepareEgressProxy();
         }
         if (closing || connectionClosed) throw new Error("agent spawn request was detached");
         const connectorUrl = request.kind === "agent" ? await readConnectorUrl(connectorConfigPath, connectorConfigOwner) : void 0;

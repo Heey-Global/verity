@@ -7,6 +7,14 @@ const SECRET_ENV = /^[A-Z_][A-Z0-9_]{0,127}$/u;
 const RESERVED_ENV =
   /^(?:VERITY_|DOPPLER_|LD_|DYLD_|MALLOC_|LC_|NODE_|PYTHON|BASH|ENV$|PATH$|HOME$|SHELL$|LANG$|USER$|LOGNAME$|HOSTALIASES$|LOCALDOMAIN$|RES_OPTIONS$|TMPDIR$|TZDIR$|PORT$|IFS$|CDPATH$|SHELLOPTS$|BASHOPTS$|GCONV_PATH$|GETCONF_DIR$|GLIBC_TUNABLES$|LOCPATH$|NLSPATH$|PERL|RUBY|JAVA_TOOL_OPTIONS$|_JAVA_OPTIONS$|JDK_JAVA_OPTIONS$)/u;
 
+/**
+ * Reported by every managed request: this broker starts `egressProxy` servers behind
+ * the egress connector, or refuses them (ADR 0036). An older broker would ignore the
+ * flag and start the server with its placeholders but no proxy, so the Server asks
+ * for this before it starts one.
+ */
+export const MANAGED_EGRESS_PROXY_VERSION = 1;
+
 /** Return only tagged PIDs; no environment values leave this helper. */
 export async function listTaggedManagedPids(instanceId, procDir = '/proc') {
   if (!ID.test(instanceId)) throw new Error('invalid managed server identity');
@@ -93,7 +101,11 @@ export function createManagedSecretServers(options) {
       clearTimeout(escalation);
     }
   };
-  const execute = async (raw) => {
+  const execute = async (raw) => ({
+    ...(await operate(raw)),
+    managedEgressProxyVersion: MANAGED_EGRESS_PROXY_VERSION,
+  });
+  const operate = async (raw) => {
     if (raw.protocolVersion !== 1 || !ID.test(raw.instanceId ?? ''))
       throw new Error('invalid managed server request');
     const record = records.get(raw.instanceId);
@@ -134,7 +146,8 @@ export function createManagedSecretServers(options) {
       !raw.secrets.length ||
       raw.secrets.length > 16 ||
       !raw.env ||
-      typeof raw.env !== 'object'
+      typeof raw.env !== 'object' ||
+      (raw.egressProxy !== undefined && raw.egressProxy !== true)
     )
       throw new Error('invalid managed server launch');
     const targets = new Set();
@@ -169,6 +182,18 @@ export function createManagedSecretServers(options) {
     const target = await options.realpath(resolve(worktree, raw.workdir));
     if (target !== worktree && !target.startsWith(`${worktree}/`))
       throw new Error('managed server directory escaped');
+    // After the paths are settled, before anything is spawned: a server holding
+    // placeholders without its proxy would send them straight to the provider, so it
+    // never starts. A refused request never reaches the connector or the CA bundle.
+    let proxyEnv = {};
+    if (raw.egressProxy === true) {
+      if (options.prepareEgressProxy === undefined)
+        throw new Error('managed server egress proxy is unavailable');
+      proxyEnv = await options.prepareEgressProxy();
+      // The proxy and its trust store are this broker's; no secret may replace them.
+      if (Object.keys(proxyEnv).some((key) => targets.has(key)))
+        throw new Error('invalid managed server secret');
+    }
     // A broker crash loses records while detached applications can still be running.
     await options.stopTagged?.(raw.instanceId, 'SIGKILL');
     const child = spawnChild(
@@ -195,6 +220,7 @@ export function createManagedSecretServers(options) {
           LANG: options.env?.LANG ?? 'C.UTF-8',
           ...env,
           ...secretEnv,
+          ...proxyEnv,
           VERITY_DEV_SERVER_INSTANCE: raw.instanceId,
         },
       },

@@ -1,6 +1,6 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
-import { createServer as createSocketServer } from 'node:net';
+import { createConnection, createServer as createSocketServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,6 +76,7 @@ async function startBroker(options: { connectorFile?: boolean } = {}) {
   await writeFile(systemBundle, SYSTEM_ROOT, { mode: 0o644 });
   const secretDir = join(runtimeDir, 'trusted-cli-secrets');
   const spawned = vi.fn();
+  const managedEnv = vi.fn<(env: NodeJS.ProcessEnv | undefined) => void>();
   const broker = await runAgentSpawnBroker({
     runtimeDir,
     enforceRoot: false,
@@ -87,6 +88,10 @@ async function startBroker(options: { connectorFile?: boolean } = {}) {
     systemCaBundles: [join(runtimeDir, 'missing.crt'), systemBundle],
     spawnChild: (_command, args, spawnOptions) => {
       spawned();
+      if (args.includes('verity-managed-secret')) {
+        managedEnv(spawnOptions.env);
+        return spawn('/bin/sh', args.slice(-6), spawnOptions);
+      }
       return spawn(args[7]!, args.slice(8), spawnOptions);
     },
   });
@@ -119,7 +124,24 @@ async function startBroker(options: { connectorFile?: boolean } = {}) {
     else process.env.VERITY_AGENT_SPAWN_BROKER_SOCKET = previous;
     await broker.close();
   };
-  return { run, close, spawned, caFile, secretDir };
+  /** A managed dev server request, as the Server's bridge sends it to the broker socket. */
+  const managed = (request: Record<string, unknown>) =>
+    new Promise<Record<string, unknown>>((resolve, reject) => {
+      const socket = createConnection(broker.socketPath);
+      let output = '';
+      socket.on('error', reject);
+      socket.on('data', (chunk) => (output += chunk.toString()));
+      socket.on('end', () => {
+        try {
+          resolve(JSON.parse(output.trim()) as Record<string, unknown>);
+        } catch {
+          reject(new Error(`broker answered without a response: ${JSON.stringify(output)}`));
+        }
+      });
+      // As the bridge does: write and wait. A half-closed socket reads as a caller gone.
+      socket.write(`${JSON.stringify({ protocolVersion: 1, ...request })}\n`);
+    });
+  return { run, managed, close, spawned, managedEnv, caFile, secretDir };
 }
 
 const PRINT_ENV = [
@@ -441,5 +463,60 @@ describe('trusted CLI egress proxy preparation', () => {
     );
     expect(spec.spawnOptions.env).toMatchObject({ HTTPS_PROXY: 'http://proxy.example:3128' });
     expect(spec.spawnOptions.env).not.toHaveProperty('NODE_USE_ENV_PROXY');
+  });
+});
+
+describe('managed dev servers holding placeholders', () => {
+  const INSTANCE = '6f1c1c55-3d6b-4c43-9a3e-2b8f0c6f7d10';
+  const start = {
+    kind: 'managed-secret-start',
+    instanceId: INSTANCE,
+    worktree: '',
+    workdir: '.',
+    command: 'sleep 30',
+    env: { PORT: '41000' },
+    secrets: [{ env: 'API_KEY', value: PLACEHOLDER }],
+  };
+
+  it('start behind the connector with the same trust store as a trusted CLI run', async () => {
+    const { managed, close, managedEnv, secretDir } = await startBroker();
+    try {
+      expect(await managed({ kind: 'managed-secret-status', instanceId: INSTANCE })).toMatchObject({
+        ok: true,
+        found: false,
+        managedEgressProxyVersion: 1,
+      });
+      expect(await managed({ ...start, worktree: runtimeDir, egressProxy: true })).toMatchObject({
+        ok: true,
+        alive: true,
+      });
+      const bundle = join(secretDir, 'egress-ca-bundle.pem');
+      expect(managedEnv.mock.calls[0]![0]).toMatchObject({
+        API_KEY: PLACEHOLDER,
+        HTTPS_PROXY: connectorUrl,
+        NODE_USE_ENV_PROXY: '1',
+        NODE_EXTRA_CA_CERTS: bundle,
+        SSL_CERT_FILE: bundle,
+      });
+    } finally {
+      await managed({ kind: 'managed-secret-stop', instanceId: INSTANCE }).catch(() => undefined);
+      await close();
+    }
+  });
+
+  it.each([
+    ['an older connector', { connectorFile: true }, { protocolVersion: 1, ready: true }],
+    ['no connector', { connectorFile: false }, { protocolVersion: 2, ready: true }],
+  ])('never start behind %s', async (_label, options, body) => {
+    readyBody = body;
+    const { managed, close, spawned } = await startBroker(options);
+    try {
+      expect(await managed({ ...start, worktree: runtimeDir, egressProxy: true })).toMatchObject({
+        ok: false,
+      });
+      expect(spawned).not.toHaveBeenCalled();
+    } finally {
+      await close();
+    }
   });
 });
