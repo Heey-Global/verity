@@ -748,9 +748,13 @@ describe('placeholder gateway', () => {
       const { status, socket } = await tunnel({ port: claude.port });
       expect(status).toBe('HTTP/1.1 200 Connection Established');
       const ended = new Promise<void>((resolve) => socket.once('close', () => resolve()));
-      await gateway!.close();
-      gateway = undefined;
+      const closed = gateway!;
+      await closed.close();
       await ended;
+      // The model-account listener still accepts; a closed gateway opens nothing more.
+      gateway = { ...closed, close: () => Promise.resolve() };
+      expect((await tunnel({ port: claude.port })).status).toBe('HTTP/1.1 503 Service Unavailable');
+      gateway = undefined;
       const closing = claude.close();
       const late = Symbol('late');
       const raced = await Promise.race([
