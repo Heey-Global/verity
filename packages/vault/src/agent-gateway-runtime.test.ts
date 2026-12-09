@@ -1,3 +1,4 @@
+import type { IncomingMessage } from 'node:http';
 import { Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { execFileSync } from 'node:child_process';
@@ -70,16 +71,21 @@ describe('standalone agent gateway runtime', () => {
       cert: await readFile(join(root, 'ca.crt'), 'utf8'),
       key: await readFile(join(root, 'ca.key'), 'utf8'),
     };
-    const gateway = { port: 9445, reloadTls: vi.fn(), close: vi.fn(async () => undefined) };
+    const gateway = {
+      port: 9445,
+      acceptTunnel: vi.fn(),
+      reloadTls: vi.fn(),
+      close: vi.fn(async () => undefined),
+    };
     const startPlaceholderGateway = vi.fn<
       (options: PlaceholderGatewayOptions) => Promise<typeof gateway>
     >(async () => gateway);
+    let claudeOptions: ClaudeEgressMtlsGatewayOptions | undefined;
     const runtime = await startAgentGatewayRuntime({
-      ...runtimeOptions(root, async () => ({
-        port: 9443,
-        close: vi.fn(async () => undefined),
-        reloadTls: vi.fn(),
-      })),
+      ...runtimeOptions(root, async (options) => {
+        claudeOptions = options;
+        return { port: 9443, close: vi.fn(async () => undefined), reloadTls: vi.fn() };
+      }),
       placeholderPort: 9445,
       startPlaceholderGateway,
       secretHttp: { resolveSecret: async () => Buffer.from('sk_live_value') },
@@ -99,6 +105,13 @@ describe('standalone agent gateway runtime', () => {
       placeholder: { ca },
     });
     expect(runtime.status()).toMatchObject({ placeholderReady: true, placeholderPort: 9445 });
+    // The sandbox's connector reaches the placeholder gateway through the model-account
+    // listener: its CONNECTs are handed over as they are.
+    const connect = () => ({ end: vi.fn(), on: vi.fn(), destroy: vi.fn() });
+    const handed = connect();
+    const request = { url: 'api.example.com:443' } as IncomingMessage;
+    claudeOptions!.onConnect!(request, handed as unknown as Socket, Buffer.alloc(0));
+    expect(gateway.acceptTunnel).toHaveBeenCalledExactlyOnceWith(request, handed, Buffer.alloc(0));
     // The same CA in another PEM layout is no new CA: nothing restarts.
     await configureAgentGateway(join(root, 'control.sock'), {
       ...configuration,
@@ -141,6 +154,11 @@ describe('standalone agent gateway runtime', () => {
     expect(gateway.close).toHaveBeenCalledOnce();
     expect(runtime.status()).toMatchObject({ placeholderReady: false });
     await expect(assertSecretSafeOperation(safeSocket, 'placeholder')).rejects.toThrow();
+    // Without a gateway a CONNECT is told so, distinct from a host no placeholder covers.
+    const refused = connect();
+    claudeOptions!.onConnect!(request, refused as unknown as Socket, Buffer.alloc(0));
+    expect(refused.end).toHaveBeenCalledWith(expect.stringMatching(/^HTTP\/1\.1 503 /u));
+    expect(gateway.acceptTunnel).toHaveBeenCalledOnce();
   });
 
   // Model-account egress must keep working when the placeholder gateway cannot start,

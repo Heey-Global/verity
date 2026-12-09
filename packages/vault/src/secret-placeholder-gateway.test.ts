@@ -14,7 +14,7 @@ import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { normalizeFingerprint } from './claude-egress-mtls.js';
+import { normalizeFingerprint, startClaudeEgressMtlsGateway } from './claude-egress-mtls.js';
 import {
   guardedLookup,
   startPlaceholderGateway,
@@ -177,13 +177,13 @@ async function start(
 
 /** Opens a tunnel as the sandbox connector would and answers the CONNECT status line. */
 function tunnel(
-  options: { client?: string; target?: string } = {},
+  options: { client?: string; target?: string; port?: number } = {},
 ): Promise<{ status: string; socket: TLSSocket }> {
   const client = options.client ?? 'project';
   return new Promise((resolve, reject) => {
     const socket = tlsConnect({
       host: '127.0.0.1',
-      port: gateway!.port,
+      port: options.port ?? gateway!.port,
       servername: 'localhost',
       ca: pem('egress.crt'),
       cert: pem(`${client}.crt`),
@@ -223,7 +223,7 @@ async function send(
     method?: string;
     servername?: string;
   },
-  options: { client?: string } = {},
+  options: { client?: string; port?: number } = {},
 ): Promise<Reply> {
   const { status, socket } = await tunnel(options);
   expect(status).toBe('HTTP/1.1 200 Connection Established');
@@ -694,6 +694,116 @@ describe('placeholder gateway', () => {
     };
     const reply = await send({ headers: { authorization: `Bearer ${placeholder}` } });
     expect(reply.status).toBe(502);
+  });
+
+  // A sandbox reaches the gateway only through its relay's model-account leg, so a
+  // CONNECT there must arrive here with the same peer and the same checks; without
+  // the hand-over the connector would get a closed connection and no placeholder works.
+  it('serves a CONNECT the model-account listener hands over', async () => {
+    const placeholder = await start();
+    const claude = await startClaudeEgressMtlsGateway({
+      port: 0,
+      host: '127.0.0.1',
+      listenerAuthority: 'localhost',
+      tls: { ca: pem('egress.crt'), cert: pem('gateway.crt'), key: pem('gateway.key') },
+      peerBindings: [{ projectId: 'project-1', fingerprint256: peer }],
+      accessToken: () => Promise.resolve('model-token'),
+      onRequestEnd: () => undefined,
+      onConnect: (request, socket, head) => gateway!.acceptTunnel(request, socket, head),
+    });
+    try {
+      const reply = await send(
+        { headers: { authorization: `Bearer ${placeholder}` } },
+        { port: claude.port },
+      );
+      expect(reply.status).toBe(200);
+      expect(seen?.headers.authorization).toBe(`Bearer ${VALUE}`);
+      expect((await tunnel({ port: claude.port, target: 'other.example.com:443' })).status).toBe(
+        'HTTP/1.1 403 Forbidden',
+      );
+      expect((await tunnel({ port: claude.port, client: 'other' })).status).toBe(
+        'HTTP/1.1 403 Forbidden',
+      );
+    } finally {
+      await claude.close();
+    }
+  });
+
+  // The model-account listener stops tracking a socket it hands over. A tunnel the
+  // gateway does not end itself would outlive it, its CA and every revocation, and
+  // would hold that listener's shutdown for its whole grace period.
+  it('ends handed-over tunnels when it closes', async () => {
+    await start();
+    const claude = await startClaudeEgressMtlsGateway({
+      port: 0,
+      host: '127.0.0.1',
+      listenerAuthority: 'localhost',
+      tls: { ca: pem('egress.crt'), cert: pem('gateway.crt'), key: pem('gateway.key') },
+      peerBindings: [{ projectId: 'project-1', fingerprint256: peer }],
+      accessToken: () => Promise.resolve('model-token'),
+      onRequestEnd: () => undefined,
+      onConnect: (request, socket, head) => gateway!.acceptTunnel(request, socket, head),
+    });
+    try {
+      const { status, socket } = await tunnel({ port: claude.port });
+      expect(status).toBe('HTTP/1.1 200 Connection Established');
+      const ended = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+      const closed = gateway!;
+      await closed.close();
+      await ended;
+      // The model-account listener still accepts; a closed gateway opens nothing more.
+      gateway = { ...closed, close: () => Promise.resolve() };
+      expect((await tunnel({ port: claude.port })).status).toBe('HTTP/1.1 503 Service Unavailable');
+      gateway = undefined;
+      const closing = claude.close();
+      const late = Symbol('late');
+      const raced = await Promise.race([
+        closing.then(() => 'closed'),
+        new Promise((resolve) => setTimeout(() => resolve(late), 2_000)),
+      ]);
+      expect(raced).toBe('closed');
+    } finally {
+      await claude.close().catch(() => undefined);
+    }
+  });
+
+  // A CONNECT still waiting for its host certificate is in no tunnel yet; closing must
+  // end it too, or it would open a tunnel on a gateway that no longer exists.
+  it('ends a connection still waiting for its certificate when it closes', async () => {
+    await start();
+    await gateway!.close();
+    let issuing!: () => void;
+    const issued = new Promise<void>((resolve) => {
+      issuing = resolve;
+    });
+    gateway = await startPlaceholderGateway({
+      port: 0,
+      host: '127.0.0.1',
+      tls: { ca: pem('egress.crt'), cert: pem('gateway.crt'), key: pem('gateway.key') },
+      registry,
+      issueLeaf: () => {
+        issuing();
+        return new Promise(() => undefined);
+      },
+      upstream: { port: upstreamPort, ca: pem('upstream-ca.crt'), lookup: loopback },
+    });
+    const socket = tlsConnect({
+      host: '127.0.0.1',
+      port: gateway.port,
+      servername: 'localhost',
+      ca: pem('egress.crt'),
+      cert: pem('project.crt'),
+      key: pem('project.key'),
+    });
+    socket.on('error', () => undefined);
+    const ended = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+    socket.once('secureConnect', () =>
+      socket.write(`CONNECT ${HOST}:443 HTTP/1.1\r\nHost: ${HOST}:443\r\n\r\n`),
+    );
+    await issued;
+    await gateway.close();
+    gateway = undefined;
+    await ended;
   });
 
   it('admits CONNECT only to a host a live placeholder of the peer covers', async () => {

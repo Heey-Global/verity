@@ -1,8 +1,11 @@
 import { X509Certificate } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+import type { Socket } from 'node:net';
 
 import type { AgentGatewayConfiguration } from './agent-gateway-control.js';
 import type { ClaudeEgressMtlsMaterial } from './claude-egress-mtls.js';
 import {
+  refuseTunnel,
   startPlaceholderGateway,
   type PlaceholderGateway,
   type PlaceholderGatewayOptions,
@@ -40,6 +43,9 @@ export interface PlaceholderGatewayController {
     tls: ClaudeEgressMtlsMaterial,
   ): Promise<void>;
   status(): { placeholderReady: boolean; placeholderPort?: number };
+  /** Hands a `CONNECT` from another mTLS listener to the gateway; refused with 503
+   *  while no gateway runs, so a sandbox can tell it from a host no placeholder covers. */
+  acceptTunnel(request: IncomingMessage, socket: Socket, head: Buffer): void;
   /** Revokes placeholders of peers the gateway's bindings no longer give their project. */
   retainPeers(projectOfPeer: (fingerprint: string) => string | undefined): void;
   close(): Promise<void>;
@@ -141,6 +147,14 @@ export function createPlaceholderGatewayController(options: {
     registry: () => (gateway === undefined ? undefined : registry),
     configure: (section, tls) => serialized(() => apply(section, tls)),
     retainPeers: (projectOfPeer) => registry.retainPeers(projectOfPeer),
+    acceptTunnel: (request, socket, head) => {
+      if (gateway === undefined) {
+        socket.on('error', () => socket.destroy());
+        refuseTunnel(socket, '503 Service Unavailable');
+        return;
+      }
+      gateway.acceptTunnel(request, socket, head);
+    },
     status: () => ({
       placeholderReady: gateway !== undefined,
       ...(gateway === undefined ? {} : { placeholderPort: gateway.port }),
