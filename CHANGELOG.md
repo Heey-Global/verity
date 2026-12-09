@@ -6,6 +6,28 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.127.0](https://github.com/Heey-Global/verity/compare/v4.126.0...v4.127.0) (2026-12-09)
+
+
+### Features
+
+* **mobile:** show how secrets reach a program and confirm plaintext explicitly ([#3391](https://github.com/Heey-Global/verity/issues/3391)) ([ef96164](https://github.com/Heey-Global/verity/commit/ef96164ddfcaa3842fcea9492dcb99709019ec7f))
+* **sandbox:** egress connector proxies HTTPS for placeholder destinations ([#3382](https://github.com/Heey-Global/verity/issues/3382)) ([46f6747](https://github.com/Heey-Global/verity/commit/46f674774d215bee62453d17163a3754faeea675))
+* **sandbox:** start managed dev servers holding placeholders behind the egress connector ([#3389](https://github.com/Heey-Global/verity/issues/3389)) ([9c82d13](https://github.com/Heey-Global/verity/commit/9c82d13a8a377c2b6a9aa5829669e5c81a2d2a7e))
+* **sandbox:** start trusted CLI placeholder runs behind the egress connector ([#3387](https://github.com/Heey-Global/verity/issues/3387)) ([35d928d](https://github.com/Heey-Global/verity/commit/35d928d6be3056fc97543b8038f1c6afaaeecb91))
+* **secrets:** deliver managed dev server secrets with destinations as placeholders ([#3390](https://github.com/Heey-Global/verity/issues/3390)) ([28ea146](https://github.com/Heey-Global/verity/commit/28ea1462a106acae3749eccf1121d992c51248c3))
+* **secrets:** deliver trusted CLI secrets with destinations as placeholders ([#3388](https://github.com/Heey-Global/verity/issues/3388)) ([b04e620](https://github.com/Heey-Global/verity/commit/b04e620182e6f6391032df98041fc024197d407e))
+* **vault:** hybrid post-quantum key establishment for backups and Safe imports ([#3378](https://github.com/Heey-Global/verity/issues/3378)) ([2ea494a](https://github.com/Heey-Global/verity/commit/2ea494ab7f4d60c7fc3cf7c2213462eb3bcbde08))
+* **vault:** reach the placeholder gateway through the model egress leg ([#3377](https://github.com/Heey-Global/verity/issues/3377)) ([f01f935](https://github.com/Heey-Global/verity/commit/f01f935a368319de7267a8a5c5257927b94007a9))
+
+
+### Bug Fixes
+
+* **egress:** re-assess the host automatically after native package drift ([#3386](https://github.com/Heey-Global/verity/issues/3386)) ([5f8b870](https://github.com/Heey-Global/verity/commit/5f8b8700fe9ac33b4a5517bd0b6d87fa41911469))
+* **egress:** report a stopped host controller and recover it on update ([#3384](https://github.com/Heey-Global/verity/issues/3384)) ([a97ea49](https://github.com/Heey-Global/verity/commit/a97ea49f3ffe8d1b32aa15c27ac5b584ef0f9bb2))
+* **opencode:** read session Wiki files through Verity ([#3383](https://github.com/Heey-Global/verity/issues/3383)) ([c789c3a](https://github.com/Heey-Global/verity/commit/c789c3adeb836a75d327e470e7b5fc39b1853b86))
+* **secrets:** name the refused argument instead of a bare validation_failed ([#3385](https://github.com/Heey-Global/verity/issues/3385)) ([4a3c3c6](https://github.com/Heey-Global/verity/commit/4a3c3c6d5c3d5a4fe694eb811256d4c46f1485fa))
+
 ## [4.126.0](https://github.com/Heey-Global/verity/compare/v4.125.0...v4.126.0) (2026-12-09)
 
 
