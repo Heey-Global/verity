@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { normalizeFingerprint, startClaudeEgressMtlsGateway } from './claude-egress-mtls.js';
 import {
   guardedLookup,
+  PLACEHOLDER_UNCOVERED_HEADER,
   startPlaceholderGateway,
   type PlaceholderGateway,
 } from './secret-placeholder-gateway.js';
@@ -178,7 +179,7 @@ async function start(
 /** Opens a tunnel as the sandbox connector would and answers the CONNECT status line. */
 function tunnel(
   options: { client?: string; target?: string; port?: number } = {},
-): Promise<{ status: string; socket: TLSSocket }> {
+): Promise<{ status: string; head: string; socket: TLSSocket }> {
   const client = options.client ?? 'project';
   return new Promise((resolve, reject) => {
     const socket = tlsConnect({
@@ -200,10 +201,16 @@ function tunnel(
         const end = buffered.indexOf('\r\n\r\n');
         if (end < 0) return;
         socket.off('data', onData);
-        resolve({ status: buffered.slice(0, buffered.indexOf('\r\n')), socket });
+        resolve({
+          status: buffered.slice(0, buffered.indexOf('\r\n')),
+          head: buffered.slice(0, end + 4),
+          socket,
+        });
       };
       socket.on('data', onData);
-      socket.once('end', () => resolve({ status: buffered.split('\r\n')[0] ?? '', socket }));
+      socket.once('end', () =>
+        resolve({ status: buffered.split('\r\n')[0] ?? '', head: buffered, socket }),
+      );
     });
   });
 }
@@ -804,6 +811,30 @@ describe('placeholder gateway', () => {
     await gateway.close();
     gateway = undefined;
     await ended;
+  });
+
+  // The sandbox connector opens a tunnel directly only after this mark; on any other
+  // refusal it must stay closed, so the mark belongs to "uncovered" alone.
+  it('marks only the refusal of a host no placeholder covers', async () => {
+    await start({ maxHostsPerMinute: 1 });
+    const uncovered = await tunnel({ target: 'other.example.com:443' });
+    expect(uncovered.status).toBe('HTTP/1.1 403 Forbidden');
+    expect(uncovered.head).toContain(`\r\n${PLACEHOLDER_UNCOVERED_HEADER}\r\n`);
+    // A covered host refused for another reason carries no mark.
+    registry.issue(
+      {
+        purpose: 'cli',
+        projectId: 'project-1',
+        peerFingerprint: peer,
+        destinations: ['second.example.com'],
+        ttlSeconds: 60,
+      },
+      Buffer.from(VALUE),
+    );
+    expect((await tunnel()).status).toBe('HTTP/1.1 200 Connection Established');
+    const limited = await tunnel({ target: 'second.example.com:443' });
+    expect(limited.status).toBe('HTTP/1.1 429 Too Many Requests');
+    expect(limited.head).not.toContain(PLACEHOLDER_UNCOVERED_HEADER);
   });
 
   it('admits CONNECT only to a host a live placeholder of the peer covers', async () => {

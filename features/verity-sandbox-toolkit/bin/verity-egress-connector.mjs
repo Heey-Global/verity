@@ -135,6 +135,8 @@ export function createEgressConnectorHandler(options) {
 const TUNNEL_TARGET =
   /^(?<host>[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?):(?<port>\d{1,5})$/u;
 const MAX_SAFE_HEAD_BYTES = 16 * 1024;
+/** The Safe's own mark on "no live placeholder covers this host" (ADR 0036). */
+const UNCOVERED_HEADER = /\r\nverity-placeholder:[ \t]*uncovered[ \t]*\r\n/iu;
 const SAFE_HEAD_TIMEOUT_MS = 30_000;
 
 /**
@@ -143,8 +145,10 @@ const SAFE_HEAD_TIMEOUT_MS = 30_000;
  * authenticated leg the model egress uses: the Safe tunnels a host a live
  * placeholder of this sandbox covers and answers 403 for any other. Only that
  * 403 sends the tunnel direct, where the project's egress admission applies as
- * to any connection from the sandbox. Every other answer, or a Safe that cannot
- * be reached, fails the tunnel: a placeholder destination must never go direct.
+ * to any connection from the sandbox. Every other answer, a 403 without the
+ * Safe's mark included, or a Safe that cannot be reached, fails the tunnel: a
+ * placeholder destination must never go direct. Destinations are HTTPS on port
+ * 443 only, so another port goes direct without asking.
  */
 export function createEgressConnectorTunnelHandler(options) {
   const { egressUrl } = validateEgressConnectorOptions(options);
@@ -157,7 +161,12 @@ export function createEgressConnectorTunnelHandler(options) {
         ca: options.ca,
         cert: options.cert,
         key: options.key,
-        servername: options.servername ?? egressUrl.hostname,
+        // SNI names a host, never an address.
+        ...(options.servername !== undefined
+          ? { servername: options.servername }
+          : isIP(egressUrl.hostname.replace(/^\[(.*)\]$/u, '$1')) === 0
+            ? { servername: egressUrl.hostname }
+            : {}),
         minVersion: 'TLSv1.3',
         rejectUnauthorized: true,
       }));
@@ -201,6 +210,8 @@ export function createEgressConnectorTunnelHandler(options) {
     deadline.unref();
     client.once('close', () => {
       clearTimeout(deadline);
+      if (!answered) finish('client-closed', 0);
+      answered = true;
       if (!safe.readableEnded) safe.destroy();
     });
     // Held until the handshake completes; the Safe sees it only from an authenticated peer.
@@ -228,7 +239,10 @@ export function createEgressConnectorTunnelHandler(options) {
         return;
       }
       safe.destroy();
-      if (status === 403) {
+      if (
+        status === 403 &&
+        UNCOVERED_HEADER.test(buffered.subarray(0, end + 2).toString('latin1'))
+      ) {
         // No live placeholder of this sandbox covers the host: an ordinary connection.
         openDirect(client, head, connectDirect, host, port, finish);
         return;

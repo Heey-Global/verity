@@ -49,3 +49,5 @@ export {
   type SafeReleaseLog,
   type SafeReleaseLogEntry,
 } from './safe-release-log.js';
+/** The sandbox connector opens a tunnel directly only after this mark (ADR 0036). */
+export { PLACEHOLDER_UNCOVERED_HEADER } from './secret-placeholder-gateway.js';

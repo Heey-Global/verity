@@ -144,9 +144,17 @@ function connectHost(target: string | undefined): string | undefined {
   return normalizeDestinationHost(match[1]!);
 }
 
+/**
+ * Marks the one refusal after which the sandbox connector may open the tunnel
+ * directly: no live placeholder of this peer covers the host. Any other refusal,
+ * including a plain 403 from elsewhere, keeps the tunnel closed.
+ */
+export const PLACEHOLDER_UNCOVERED_HEADER = 'Verity-Placeholder: uncovered';
+
 /** Answers a `CONNECT` with `status` and closes it. */
-export function refuseTunnel(socket: Socket, status: string): void {
-  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+export function refuseTunnel(socket: Socket, status: string, header?: string): void {
+  const extra = header === undefined ? '' : `${header}\r\n`;
+  socket.end(`HTTP/1.1 ${status}\r\n${extra}Connection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
 function refuse(response: ServerResponse, status: number, reason: string): void {
@@ -261,7 +269,7 @@ export async function startPlaceholderGateway(
       };
       socket.once('close', release);
       if (host === undefined || !registry.coversHost(peer, host)) {
-        return refuseTunnel(socket, '403 Forbidden');
+        return refuseTunnel(socket, '403 Forbidden', PLACEHOLDER_UNCOVERED_HEADER);
       }
       if (!admitHost(peer, host)) return refuseTunnel(socket, '429 Too Many Requests');
       let leaf;

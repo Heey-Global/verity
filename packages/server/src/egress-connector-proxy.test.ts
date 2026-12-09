@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 import { createConnection, createServer, type Server, type Socket } from 'node:net';
+import { PLACEHOLDER_UNCOVERED_HEADER } from '@verity/vault';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { runEgressConnector } from '../../../features/verity-sandbox-toolkit/bin/verity-egress-connector.mjs';
@@ -28,7 +29,10 @@ async function listen(server: Server): Promise<number> {
 }
 
 /** A stand-in Safe: records the CONNECT line, answers `status`, then echoes as `safe:`. */
-async function fakeSafe(status: string): Promise<{ port: number; seen: string[] }> {
+async function fakeSafe(
+  status: string,
+  header?: string,
+): Promise<{ port: number; seen: string[] }> {
   const seen: string[] = [];
   const port = await listen(
     createServer((socket) => {
@@ -38,7 +42,8 @@ async function fakeSafe(status: string): Promise<{ port: number; seen: string[] 
         if (!head.includes('\r\n\r\n')) return;
         socket.off('data', onData);
         seen.push(head.split('\r\n')[0]!);
-        socket.write(`HTTP/1.1 ${status}\r\nContent-Length: 0\r\n\r\n`);
+        const extra = header === undefined ? '' : `${header}\r\n`;
+        socket.write(`HTTP/1.1 ${status}\r\n${extra}Content-Length: 0\r\n\r\n`);
         if (!status.startsWith('200')) {
           socket.end();
           return;
@@ -132,10 +137,11 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
   });
 
   // Only the Safe's "no placeholder covers this host" sends a tunnel direct, where the
-  // project's egress admission applies as to any connection from the sandbox.
+  // project's egress admission applies as to any connection from the sandbox. The mark
+  // is the gateway's own, so the two sides cannot drift apart.
   it('goes direct only when the Safe answers that no placeholder covers the host', async () => {
     vi.spyOn(process.stderr, 'write').mockReturnValue(true);
-    const safe = await fakeSafe('403 Forbidden');
+    const safe = await fakeSafe('403 Forbidden', PLACEHOLDER_UNCOVERED_HEADER);
     const directPort = await fakeDirect();
     const { port, connectDirect } = await connector({ safePort: safe.port, directPort });
     const { status, socket } = await tunnel(port, 'registry.npmjs.org:443');
@@ -150,6 +156,8 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
     vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     const directPort = await fakeDirect();
     for (const [answer, expected] of [
+      // A 403 without the Safe's mark says nothing about placeholders.
+      ['403 Forbidden', 'HTTP/1.1 403 Refused'],
       ['503 Service Unavailable', 'HTTP/1.1 503 Refused'],
       ['429 Too Many Requests', 'HTTP/1.1 429 Refused'],
       ['302 Found', 'HTTP/1.1 502 Bad Gateway'],
