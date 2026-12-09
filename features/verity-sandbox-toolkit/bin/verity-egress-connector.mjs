@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 
+import { lookup as dnsLookup } from 'node:dns';
 import { createServer } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { readFile } from 'node:fs/promises';
+import { connect as netConnect, isIP } from 'node:net';
+import { connect as tlsConnect } from 'node:tls';
 import { fileURLToPath, URL } from 'node:url';
 
-export const CONNECTOR_PROTOCOL_VERSION = 1;
+/** 2: also an HTTPS proxy that hands placeholder destinations to the Safe (ADR 0036). */
+export const CONNECTOR_PROTOCOL_VERSION = 2;
 export const CONNECTOR_HOST = '127.0.0.1';
 const READY_PATH = '/__verity/ready';
 const CONSUMED_HEADERS = new Set([
@@ -128,6 +132,190 @@ export function createEgressConnectorHandler(options) {
   };
 }
 
+const TUNNEL_TARGET =
+  /^(?<host>[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?):(?<port>\d{1,5})$/u;
+const MAX_SAFE_HEAD_BYTES = 16 * 1024;
+const SAFE_HEAD_TIMEOUT_MS = 30_000;
+
+/**
+ * The HTTPS proxy role (ADR 0036). A process given `HTTPS_PROXY` sends every
+ * `CONNECT` here. The connector asks the Safe first, over the same mutually
+ * authenticated leg the model egress uses: the Safe tunnels a host a live
+ * placeholder of this sandbox covers and answers 403 for any other. Only that
+ * 403 sends the tunnel direct, where the project's egress admission applies as
+ * to any connection from the sandbox. Every other answer, or a Safe that cannot
+ * be reached, fails the tunnel: a placeholder destination must never go direct.
+ */
+export function createEgressConnectorTunnelHandler(options) {
+  const { egressUrl } = validateEgressConnectorOptions(options);
+  const connectEgress =
+    options.connectEgress ??
+    (() =>
+      tlsConnect({
+        host: egressUrl.hostname.replace(/^\[(.*)\]$/u, '$1'),
+        port: Number(egressUrl.port || 443),
+        ca: options.ca,
+        cert: options.cert,
+        key: options.key,
+        servername: options.servername ?? egressUrl.hostname,
+        minVersion: 'TLSv1.3',
+        rejectUnauthorized: true,
+      }));
+  const connectDirect = options.connectDirect ?? connectPublic;
+  return (request, client, head) => {
+    client.on('error', () => client.destroy());
+    const startedAt = Date.now();
+    let finished = false;
+    const finish = (route, status) => {
+      if (finished) return;
+      finished = true;
+      logTunnelEnd({ route, status, durationMs: Date.now() - startedAt });
+    };
+    const target = TUNNEL_TARGET.exec(request.url ?? '');
+    const port = Number(target?.groups?.port);
+    if (target === null || !Number.isInteger(port) || port < 1 || port > 65535) {
+      answerTunnel(client, '400 Bad Request');
+      finish('refused', 400);
+      return;
+    }
+    const host = target.groups.host.toLowerCase();
+    if (port !== 443) {
+      openDirect(client, head, connectDirect, host, port, finish);
+      return;
+    }
+    const safe = connectEgress();
+    let answered = false;
+    safe.on('error', () => {
+      if (answered) {
+        client.destroy();
+        return;
+      }
+      answered = true;
+      if (!client.destroyed) answerTunnel(client, '502 Bad Gateway');
+      finish('safe-unreachable', 502);
+    });
+    const deadline = setTimeout(
+      () => safe.destroy(new Error('Safe answer timed out')),
+      SAFE_HEAD_TIMEOUT_MS,
+    );
+    deadline.unref();
+    client.once('close', () => {
+      clearTimeout(deadline);
+      if (!safe.readableEnded) safe.destroy();
+    });
+    // Held until the handshake completes; the Safe sees it only from an authenticated peer.
+    safe.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
+    let buffered = Buffer.alloc(0);
+    const onData = (chunk) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      const end = buffered.indexOf('\r\n\r\n');
+      if (end < 0) {
+        if (buffered.length > MAX_SAFE_HEAD_BYTES) safe.destroy(new Error('Safe answer too large'));
+        return;
+      }
+      safe.off('data', onData);
+      clearTimeout(deadline);
+      answered = true;
+      const statusLine = buffered.subarray(0, buffered.indexOf('\r\n')).toString('latin1');
+      const status = Number(/^HTTP\/1\.[01] (\d{3})(?: |$)/u.exec(statusLine)?.[1]);
+      const rest = buffered.subarray(end + 4);
+      if (status === 200) {
+        client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (rest.length > 0) client.write(rest);
+        if (head.length > 0) safe.write(head);
+        splice(client, safe);
+        safe.once('close', () => finish('safe', 200));
+        return;
+      }
+      safe.destroy();
+      if (status === 403) {
+        // No live placeholder of this sandbox covers the host: an ordinary connection.
+        openDirect(client, head, connectDirect, host, port, finish);
+        return;
+      }
+      const relayed = Number.isInteger(status) && status >= 400 && status < 600 ? status : 502;
+      answerTunnel(client, `${String(relayed)} ${relayed === 502 ? 'Bad Gateway' : 'Refused'}`);
+      finish('safe-refused', relayed);
+    };
+    safe.on('data', onData);
+  };
+}
+
+function openDirect(client, head, connectDirect, host, port, finish) {
+  let upstream;
+  try {
+    upstream = connectDirect(host, port);
+  } catch {
+    answerTunnel(client, '502 Bad Gateway');
+    finish('direct-failed', 502);
+    return;
+  }
+  let connected = false;
+  upstream.once('connect', () => {
+    connected = true;
+    client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    if (head.length > 0) upstream.write(head);
+    splice(client, upstream);
+  });
+  upstream.on('error', () => {
+    if (!connected && !client.destroyed) answerTunnel(client, '502 Bad Gateway');
+    else client.destroy();
+  });
+  upstream.once('close', () =>
+    finish(connected ? 'direct' : 'direct-failed', connected ? 200 : 502),
+  );
+  client.once('close', () => upstream.destroy());
+}
+
+function splice(client, upstream) {
+  client.pipe(upstream);
+  upstream.pipe(client);
+  client.once('close', () => upstream.destroy());
+  upstream.once('close', () => client.destroy());
+}
+
+function answerTunnel(client, status) {
+  client.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+/** True for an address only the sandbox itself, or nothing, answers on. */
+function isLocalAddress(address) {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/iu.exec(address)?.[1];
+  const value = (mapped ?? address).toLowerCase();
+  if (isIP(value) === 4) return value.startsWith('127.') || value.startsWith('0.');
+  return value === '::1' || value === '::';
+}
+
+/**
+ * A direct connection, never to the sandbox's own loopback: this process runs as
+ * the Runner identity, and a tunnel must not lend that identity to a caller. The
+ * project's egress admission decides everything else, as for the caller itself.
+ */
+function connectPublic(host, port) {
+  if (host === 'localhost' || host.endsWith('.localhost') || isLocalAddress(host)) {
+    throw new Error('loopback target');
+  }
+  return netConnect({
+    host,
+    port,
+    lookup: (name, lookupOptions, callback) => {
+      dnsLookup(name, { ...lookupOptions, all: true }, (error, addresses) => {
+        if (error) return callback(error, '', 4);
+        if (addresses.length === 0 || addresses.some(({ address }) => isLocalAddress(address))) {
+          return callback(Object.assign(new Error('loopback target'), { code: 'EACCES' }), '', 4);
+        }
+        if (lookupOptions.all === true) return callback(null, addresses);
+        return callback(null, addresses[0].address, addresses[0].family);
+      });
+    },
+  });
+}
+
+/** One JSON line per tunnel, naming neither host nor bytes: only how it was routed. */
+function logTunnelEnd(input) {
+  process.stderr.write(`${JSON.stringify({ event: 'egress-connector-tunnel', ...input })}\n`);
+}
+
 export async function runEgressConnector(options) {
   const { port } = validateEgressConnectorOptions(options);
   const server = createServer();
@@ -146,6 +334,7 @@ export async function runEgressConnector(options) {
       ? { ...options, localAuthority: `${CONNECTOR_HOST}:${boundPort}` }
       : options;
   server.on('request', createEgressConnectorHandler(effectiveOptions));
+  server.on('connect', createEgressConnectorTunnelHandler(effectiveOptions));
   return {
     host: CONNECTOR_HOST,
     port: boundPort,

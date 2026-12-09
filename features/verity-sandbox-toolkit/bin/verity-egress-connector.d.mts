@@ -16,6 +16,10 @@ export interface EgressConnectorOptions {
   key: string | Buffer;
   servername?: string;
   shutdownGraceMs?: number;
+  /** Test seam: the connection to the Safe a `CONNECT` is first offered to. */
+  connectEgress?: () => import('node:stream').Duplex;
+  /** Test seam: a direct connection for a host no placeholder covers. */
+  connectDirect?: (host: string, port: number) => import('node:net').Socket;
   forward?: (request: {
     url: URL;
     method: string;
@@ -34,6 +38,9 @@ export function validateEgressConnectorOptions(options: EgressConnectorOptions):
 export function createEgressConnectorHandler(
   options: EgressConnectorOptions,
 ): import('node:http').RequestListener;
+export function createEgressConnectorTunnelHandler(
+  options: EgressConnectorOptions,
+): (request: IncomingMessage, client: import('node:stream').Duplex, head: Buffer) => void;
 export function closeServerBounded(
   server: { close(callback: (error?: Error) => void): unknown; closeAllConnections(): void },
   graceMs: number,
