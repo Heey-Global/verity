@@ -186,11 +186,11 @@ export function configureDetachedSecretApprovals(input: {
       for (const record of pending) {
         const request = requestFor(record);
         if (request && (await matchesCurrentSnapshot(record))) {
-          const added = await input.presentation?.(
-            record.projectId,
-            record.toolName,
-            request.input,
-          );
+          // One card that cannot be presented must not hide the others; the decision
+          // route still checks its snapshot.
+          const added = await input
+            .presentation?.(record.projectId, record.toolName, request.input)
+            .catch(() => ({}));
           requests.push({ ...request, input: { ...request.input, ...added } });
           continue;
         }
