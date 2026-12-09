@@ -116,7 +116,7 @@ describe('placeholder dialogues on the Safe socket', () => {
     ).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
   });
 
-  // The Server cancels a renewal with its request; a cancelled one must not reach the Safe.
+  // A renewal cancelled before it is sent must not reach the Safe.
   it('sends no renewal once its signal is aborted', async () => {
     const placeholders = new SecretPlaceholderRegistry();
     const socketPath = await start({ placeholders });

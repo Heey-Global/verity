@@ -111,7 +111,7 @@ describe('rewriteRequestHeaders', () => {
       expect(() => headers(name, 'value')).toThrow(/placeholder prefix in header name/u);
     }
     expect(() => headers('Connection', 'verity-ph-x', 'verity-ph-x', 'value')).toThrow(
-      PlaceholderRequestRefusedError,
+      /placeholder prefix in header name/u,
     );
   });
 

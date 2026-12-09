@@ -1180,7 +1180,11 @@ export async function issueSecretPlaceholder(options: {
   throw new SecretPlaceholderRefusedError();
 }
 
-/** Extends and narrows a live placeholder; refused for an expired, revoked or unknown one. */
+/**
+ * Extends and narrows a live placeholder; refused for an expired, revoked or unknown one.
+ * An abort before the frame is sent keeps the renewal from reaching the Safe; one after it
+ * may still have been applied, as with {@link issueSecretPlaceholder}.
+ */
 export async function renewSecretPlaceholder(options: {
   socketPath: string;
   request: SecretPlaceholderRenew;
