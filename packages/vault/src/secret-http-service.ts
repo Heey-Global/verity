@@ -58,6 +58,7 @@ import {
 import {
   SAFE_APPROVAL_REFUSALS,
   SafeApprovalRefusedError,
+  SafeApprovalStateDamagedError,
   answerApprovalDeviceFrame,
   approvalDeviceEnrolledFrameSchema,
   approvalDeviceRemovedFrameSchema,
@@ -511,6 +512,10 @@ function errorFrame(error: unknown): z.infer<typeof errorFrameSchema> {
   if (error instanceof SafeKeyEscrowRefusedError) return { type: 'error', kind: 'escrow-refused' };
   if (error instanceof SafeApprovalRefusedError) {
     return { type: 'error', kind: 'approval-refused', reason: error.reason };
+  }
+  // The registry file needs the host reset of ADR 0038; the Server can say so.
+  if (error instanceof SafeApprovalStateDamagedError) {
+    return { type: 'error', kind: 'approval-refused', reason: 'damaged' };
   }
   if (error instanceof DopplerSecretResolutionError) {
     const frame = errorFrameSchema.safeParse({
@@ -1327,7 +1332,14 @@ export async function removeSafeApprovalDevice(options: {
     options.timeoutMs,
   );
   const frame = approvalDeviceRemovedFrameSchema.safeParse(answer);
-  if (frame.success) return frame.data.keyId;
+  const { statement } = options.approval;
+  if (
+    frame.success &&
+    statement.kind === 'device-remove' &&
+    frame.data.keyId === statement.removedKeyId
+  ) {
+    return frame.data.keyId;
+  }
   return throwApprovalFailure(answer);
 }
 

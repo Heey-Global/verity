@@ -212,8 +212,8 @@ describe('approval device registry (ADR 0038)', () => {
         now,
         enrollment: { enrollment: enrollmentOf(subject), approval },
       });
-    await expect(enrollAs(own, additionOf(first, meant))).rejects.toThrow();
-    await expect(enrollAs(own, removalOf(first, first))).rejects.toThrow();
+    await refused(enrollAs(own, additionOf(first, meant)), 'malformed');
+    await refused(enrollAs(own, removalOf(first, first)), 'malformed');
     expect((await readSafeApprovalState(path))?.devices).toHaveLength(1);
   });
 
@@ -232,7 +232,7 @@ describe('approval device registry (ADR 0038)', () => {
         now,
         enrollment: { enrollment: rawSigned(first, statement) },
       }),
-    ).rejects.toThrow();
+    ).rejects.toEqual(new SafeApprovalRefusedError('malformed'));
     expect(await readSafeApprovalState(path)).toBeUndefined();
   });
 
@@ -297,7 +297,19 @@ describe('approval device registry (ADR 0038)', () => {
     );
   });
 
-  it('checks the Safe, the time window and replays', async () => {
+  it('uses an enrollment once, also after a host reset', async () => {
+    // The reset clears devices, not consumed IDs: a relayed old enrollment stays spent.
+    const first = device();
+    const enrollment = enrollmentOf(first);
+    await enrollApprovalDevice({ path, safe: SAFE, now, enrollment: { enrollment } });
+    await requestApprovalDeviceReset({ path });
+    await refused(
+      enrollApprovalDevice({ path, safe: SAFE, now, enrollment: { enrollment } }),
+      'replayed',
+    );
+  });
+
+  it('checks the Safe and the time window', async () => {
     const first = device();
     const other = (statement: Partial<DeviceApprovalStatement>) =>
       enrollApprovalDevice({
@@ -395,7 +407,7 @@ describe('approval device registry (ADR 0038)', () => {
           }),
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toEqual(new SafeApprovalRefusedError('malformed'));
     expect(await readSafeApprovalState(path)).toBeUndefined();
   });
 
@@ -510,6 +522,14 @@ describe('approval devices on the Safe socket (ADR 0038)', () => {
         approval: live(first, removalOf(first, second).statement),
       }),
     ).toBe(second.keyId);
+  });
+
+  it('tells the Server when the registry needs the host reset', async () => {
+    const socketPath = await start(true);
+    await writeFile(path, '{"format":1', { mode: 0o600 });
+    await expect(listSafeApprovalDevices({ socketPath })).rejects.toEqual(
+      new SafeApprovalRefusedError('damaged'),
+    );
   });
 
   it('offers nothing without a registry', async () => {

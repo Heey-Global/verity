@@ -92,6 +92,8 @@ export const SAFE_APPROVAL_REFUSALS = [
   'last-device',
   'busy',
   'unavailable',
+  'malformed',
+  'damaged',
 ] as const;
 export type SafeApprovalRefusal = (typeof SAFE_APPROVAL_REFUSALS)[number];
 
@@ -250,7 +252,9 @@ export async function enrollApprovalDevice(options: {
   enrollment: ApprovalDeviceEnrollment;
   now?: () => Date;
 }): Promise<RegisteredApprovalDevice> {
-  const enrollment = approvalDeviceEnrollmentSchema.parse(options.enrollment);
+  const parsed = approvalDeviceEnrollmentSchema.safeParse(options.enrollment);
+  if (!parsed.success) throw new SafeApprovalRefusedError('malformed');
+  const enrollment = parsed.data;
   return await serialized(options.path, async () => {
     const now = (options.now ?? (() => new Date()))();
     const state = await readStateOrEmpty(options.path, now);
@@ -285,6 +289,16 @@ export async function enrollApprovalDevice(options: {
     } else {
       if (enrollment.approval === undefined) {
         throw new SafeApprovalRefusedError('approval-required');
+      }
+      // The contract already binds the add to this device; the Safe checks it again, as
+      // this binding is what keeps a relayed statement from admitting the Server's key.
+      const add = enrollment.approval.statement;
+      if (add.kind !== 'device-add') throw new SafeApprovalRefusedError('wrong-kind');
+      if (
+        add.device.keyId !== statement.device.keyId ||
+        add.device.publicKey !== statement.device.publicKey
+      ) {
+        throw new SafeApprovalRefusedError('malformed');
       }
       const approver = verifyRegisteredApproval(state, enrollment.approval, {
         safe: options.safe,
@@ -321,7 +335,9 @@ export async function removeApprovalDevice(options: {
   approval: DeviceSignedApproval;
   now?: () => Date;
 }): Promise<string> {
-  const approval = deviceSignedApprovalSchema.parse(options.approval);
+  const parsed = deviceSignedApprovalSchema.safeParse(options.approval);
+  if (!parsed.success) throw new SafeApprovalRefusedError('malformed');
+  const approval = parsed.data;
   return await serialized(options.path, async () => {
     const now = (options.now ?? (() => new Date()))();
     const state = await readStateOrEmpty(options.path, now);
