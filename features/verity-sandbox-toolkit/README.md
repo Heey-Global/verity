@@ -62,9 +62,10 @@ A validation refusal occurs before the command starts or secrets are staged.
 Filesystem failures use closed codes: `validation_path_missing` (ENOENT or
 ENOTDIR), `validation_path_permissions` (EACCES or EPERM), and
 `validation_path_symlink_loop` (ELOOP). These codes omit exception text and paths.
-`validation_file_operand_missing` means an argument spelled as a path (`/…`,
-`./…`, `../…`) does not exist yet; only a path Verity writes a file-injected
-secret to may be named before it exists. When a refusal comes from one argument,
+`validation_file_operand_missing` means an argument that names a file does not
+exist yet: one spelled as a path (`/…`, `./…`, `../…`), a command operand, or
+the operand of an option that takes a file (such as `make -f`). Only a path
+Verity writes a file-injected secret to may be named before it exists. When a refusal comes from one argument,
 the broker also reports its position (`argumentIndex`, counted after the
 executable), and the tool result names it as `command[n]`. The argument's text
 is never returned.

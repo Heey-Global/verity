@@ -2510,8 +2510,8 @@ describe('runSupervisorTrustedCli result validation', () => {
 
   it.each([
     [{ phase: 'validation', argumentIndex: 2 }, ' Refused element: command[3].'],
-    [{ phase: 'validation', argumentIndex: 254 }, ' Refused element: command[255].'],
-    [{ phase: 'validation', argumentIndex: 255 }, ''],
+    [{ phase: 'validation', argumentIndex: 3 }, ' Refused element: command[4].'],
+    [{ phase: 'validation', argumentIndex: 4 }, ''],
     [{ phase: 'validation', argumentIndex: -1 }, ''],
     [{ phase: 'validation', argumentIndex: '2' }, ''],
     [{ phase: 'materialization', argumentIndex: 2 }, ''],
@@ -2531,7 +2531,7 @@ describe('runSupervisorTrustedCli result validation', () => {
     const refusal = await runSupervisorTrustedCli(runtime, {
       turnId: 'turn-1',
       secrets: [{ secretAlias: 'TOKEN', env: 'TOKEN', secret: 'private-secret' }],
-      command: ['/usr/bin/true'],
+      command: ['/usr/bin/true', 'a', 'b', 'c', 'd'],
     }).catch((error: unknown) => error);
     const message = trustedCliDispatchMessage(refusal as TrustedCliDispatchError);
     expect(message).toContain(`Error code: ${failure.phase}_failed.${expected} The command`);

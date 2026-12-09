@@ -371,9 +371,6 @@ export type TrustedCliBrokerFailureCode =
   | 'materialization_failed'
   | 'launch_spec_failed'
   | 'spawn_failed';
-// verity_secret_run accepts at most this many `command` elements.
-const TRUSTED_CLI_MAX_COMMAND_ELEMENTS = 256;
-
 export type TrustedCliSupervisorRefusal =
   | 'trusted CLI is unavailable for this turn'
   | 'trusted CLI turn capability is no longer active'
@@ -541,7 +538,7 @@ export async function runSupervisorTrustedCli(
               ...(candidate.phase === 'validation' &&
               Number.isSafeInteger(candidate.argumentIndex) &&
               Number(candidate.argumentIndex) >= 0 &&
-              Number(candidate.argumentIndex) < TRUSTED_CLI_MAX_COMMAND_ELEMENTS - 1
+              Number(candidate.argumentIndex) < input.command.length - 1
                 ? { commandIndex: Number(candidate.argumentIndex) + 1 }
                 : {}),
             }
