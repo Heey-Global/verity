@@ -76,7 +76,9 @@ and by whom it was added. The Safe accepts at most 32 devices.
 - **Further devices:** the new device signs its own enrollment, which proves it
   holds the key, and a registered device signs a `device-add` statement for the
   same key. The Safe accepts only both together.
-- **Removal:** a registered device signs `device-remove`, also for itself.
+- **Removal:** a registered device signs `device-remove`, also for itself. The
+  Safe refuses to remove the last device, so a signed removal never reopens
+  trust on first use; only the host command below empties the registry.
 - **No device left:** an administrator runs a host command inside the Safe's
   container that clears the registry. The next enrollment is trust on first use
   again. The Safe logs the reset, and the Server notifies every device.

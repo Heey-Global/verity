@@ -123,6 +123,8 @@ describe('device approval encoding (ADR 0038)', () => {
     expect(() =>
       deviceApprovalRequestPreimage('cli', request as unknown as typeof command),
     ).toThrow();
+    // Dev servers have no digest yet; an untyped caller must not get the CLI one under it.
+    expect(() => deviceApprovalRequestPreimage('dev-server' as 'cli', command)).toThrow();
   });
 });
 
@@ -138,14 +140,19 @@ describe('device approval statements (ADR 0038)', () => {
       ['http', { host: 'events.example.com' }],
       ['cli', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'placeholder' }] }],
       ['dev-server', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] }],
+      ['resume', {}],
     ] as const) {
       const max = DEVICE_APPROVAL_MAX_SECONDS[kind];
-      const statement = (seconds: number) => ({
-        ...base,
-        ...extra,
-        kind,
-        expiresAt: iso(at(seconds)),
-      });
+      const statement = (seconds: number) =>
+        kind === 'resume'
+          ? {
+              ...commonFields(),
+              issuedAt: iso(at(0)),
+              kind,
+              projectId: 'shop',
+              expiresAt: iso(at(seconds)),
+            }
+          : { ...base, ...extra, kind, expiresAt: iso(at(seconds)) };
       expect(deviceApprovalStatementSchema.safeParse(statement(max)).success, kind).toBe(true);
       expect(deviceApprovalStatementSchema.safeParse(statement(max + 1)).success, kind).toBe(false);
       expect(deviceApprovalStatementSchema.safeParse(statement(0)).success, kind).toBe(false);
@@ -208,6 +215,8 @@ describe('device approval statements (ADR 0038)', () => {
       false,
     );
     expect(devicePublicKeySchema.safeParse(`C${VECTOR.publicKey.slice(1)}`).success).toBe(false);
+    // `BQ` is first byte 0x05: the same point under another key ID.
+    expect(devicePublicKeySchema.safeParse(`BQ${VECTOR.publicKey.slice(2)}`).success).toBe(false);
     expect(deviceSignatureSchema.safeParse(VECTOR.signature).success).toBe(true);
     expect(deviceSignatureSchema.safeParse(`${VECTOR.signature.slice(0, -1)}x`).success).toBe(
       false,
@@ -284,6 +293,8 @@ describe('device enrollment (ADR 0038)', () => {
         JSON.stringify(change),
       ).toBe(false);
     }
+    // A device-add in place of the enrollment: no proof that the new key exists.
+    expect(approvalDeviceEnrollmentSchema.safeParse({ enrollment: addition }).success).toBe(false);
     // Any other statement in place of the device-add.
     expect(
       approvalDeviceEnrollmentSchema.safeParse({

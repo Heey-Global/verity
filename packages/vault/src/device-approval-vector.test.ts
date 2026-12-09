@@ -34,6 +34,8 @@ const sha256 = (data: string | Buffer): string => createHash('sha256').update(da
 /** The raw uncompressed point as a key, and `r || s` signatures, as the Safe will verify. */
 function verifies(publicKey: string, text: string, signature: string): boolean {
   const raw = Buffer.from(publicKey, 'base64url');
+  // The point alone would accept the key under any first byte, each with its own key ID.
+  if (raw.length !== 65 || raw[0] !== 4) return false;
   const key = createPublicKey({
     format: 'jwk',
     key: {
@@ -55,6 +57,14 @@ describe('device approval vector (ADR 0038)', () => {
   it('encodes the statement to the recorded text, which the recorded signature covers', () => {
     expect(deviceApprovalSigningText(vector.statement)).toBe(vector.signingText);
     expect(verifies(vector.publicKey, vector.signingText, vector.signature)).toBe(true);
+  });
+
+  it('refuses the same point under another first byte', () => {
+    const raw = Buffer.from(vector.publicKey, 'base64url');
+    raw[0] = 5;
+    const respelled = raw.toString('base64url');
+    expect(devicePublicKeySchema.safeParse(respelled).success).toBe(false);
+    expect(verifies(respelled, vector.signingText, vector.signature)).toBe(false);
   });
 
   it('derives the key ID from the raw point, not from a DER or base64 form', () => {

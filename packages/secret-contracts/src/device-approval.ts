@@ -50,20 +50,24 @@ export const DEVICE_APPROVAL_MAX_SECONDS = {
   'device-remove': 5 * 60,
 } as const;
 
-/** Unpadded base64url of exactly `bytes` bytes; the last character carries no stray bits. */
-function exactBase64Url(bytes: number, first = '[A-Za-z0-9_-]') {
+/** Unpadded base64url of exactly `bytes` bytes; the last character carries no stray bits.
+ *  `prefix` replaces the first characters, one class per character. */
+function exactBase64Url(bytes: number, prefix: readonly string[] = []) {
   const chars = Math.ceil((bytes * 8) / 6);
   const spare = chars * 6 - bytes * 8;
   const last = spare === 0 ? '[A-Za-z0-9_-]' : spare === 2 ? '[AEIMQUYcgkosw048]' : '[AQgw]';
-  return z.string().regex(new RegExp(`^${first}[A-Za-z0-9_-]{${chars - 2}}${last}$`));
+  const middle = chars - prefix.length - 1;
+  return z.string().regex(new RegExp(`^${prefix.join('')}[A-Za-z0-9_-]{${middle}}${last}$`));
 }
 
 /**
  * A device's public key: the 65-byte uncompressed P-256 point (`0x04 || x || y`), as the
  * Secure Enclave and Android's keystore export it, in unpadded base64url. The leading
- * `0x04` makes the first character `B`. The Safe checks that the point is on the curve.
+ * `0x04` fixes the first character to `B` and the second to `A`-`P`: anything else would
+ * be another first byte, and so another key ID for the same point. The Safe checks that
+ * the point is on the curve.
  */
-export const devicePublicKeySchema = exactBase64Url(65, 'B');
+export const devicePublicKeySchema = exactBase64Url(65, ['B', '[A-P]']);
 /** The SHA-256 of the decoded {@link devicePublicKeySchema} bytes, lowercase hex. */
 export const deviceKeyIdSchema = sha256HexSchema;
 /** ECDSA P-256 / SHA-256 signature as `r || s`, 64 bytes, unpadded base64url. */
@@ -266,6 +270,9 @@ export function deviceApprovalRequestPreimage(
   request: z.input<typeof trustedCliRequestSchema>,
 ): string;
 export function deviceApprovalRequestPreimage(kind: 'http' | 'cli', request: unknown): string {
+  // Untyped callers could pass another kind; it has no digest yet and must not borrow one.
+  if (kind !== 'http' && kind !== 'cli')
+    throw new TypeError(`no request digest for ${String(kind)}`);
   const parsed =
     kind === 'http'
       ? brokeredHttpRequestSchema.parse(request)
