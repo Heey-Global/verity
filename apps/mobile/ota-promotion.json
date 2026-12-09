@@ -1,18 +1,18 @@
 {
   "schema": 1,
-  "version": "1.100.1",
+  "version": "1.100.3",
   "runtime": "1.100.0",
   "channel": "production",
-  "commit": "c0e9c5dbd4352cd6b404a66baa19ecafb10e7786",
-  "tag": "mobile-v1.100.1",
-  "branch": "staging-mobile-v1.100.1-c0e9c5dbd4352cd6b404a66baa19ecafb10e7786",
-  "baseline": "mobile-v1.100.0",
-  "group": "f03b0e5d-5c94-41c1-94ea-a73cc8e823eb",
+  "commit": "3ce6a56056fc4b156286b954317416137ab694c3",
+  "tag": "mobile-v1.100.3",
+  "branch": "staging-mobile-v1.100.3-3ce6a56056fc4b156286b954317416137ab694c3",
+  "baseline": "mobile-v1.100.1",
+  "group": "226c1be6-6cf4-4f6a-8624-29f3a58e55f5",
   "notes": [
-    "add the verity\\_docker approval card and a session allowance for reads (#3347)",
-    "sign preview connector images and expose update digests (#3334)",
-    "escrow the Safe master key for the backup recovery key (#3329)",
-    "avoid calling animated refs on the UI runtime (#3328)",
-    "manage secrets stored in Verity with on-device encryption (#3326)"
+    "show how secrets reach a program and confirm plaintext explicitly (#3391)",
+    "re-assess the host automatically after native package drift (#3386)",
+    "read session Wiki files through Verity (#3383)",
+    "hybrid post-quantum key establishment for backups and Safe imports (#3378)",
+    "destinations for project secrets, enforced for brokered HTTP (ADR 0036) (#3357)"
   ]
 }
