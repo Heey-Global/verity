@@ -144,7 +144,9 @@ export function trustedCliEgressProxyEnv(proxy) {
     no_proxy: noProxy,
     // Without it Node's own `https` and `fetch` ignore the proxy variables.
     NODE_USE_ENV_PROXY: '1',
-    NODE_EXTRA_CA_CERTS: proxy.caFile,
+    // The bundle, not the container's CA file: the broker reads that one as root, and
+    // Node silently ignores an extra CA file the process itself cannot read.
+    NODE_EXTRA_CA_CERTS: proxy.bundleFile,
     SSL_CERT_FILE: proxy.bundleFile,
     // Python `requests` reads its own variable and otherwise trusts only `certifi`.
     REQUESTS_CA_BUNDLE: proxy.bundleFile,

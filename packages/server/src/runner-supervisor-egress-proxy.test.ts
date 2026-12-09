@@ -130,7 +130,7 @@ const PRINT_ENV = [
 
 describe('trusted CLI placeholder runs', () => {
   it('start behind the connector with the project CA and a combined trust store', async () => {
-    const { run, close, caFile, secretDir } = await startBroker();
+    const { run, close, secretDir } = await startBroker();
     try {
       const result = await run({
         egressProxy: true,
@@ -145,7 +145,7 @@ describe('trusted CLI placeholder runs', () => {
           connectorUrl,
           connectorUrl,
           '1',
-          caFile,
+          bundle,
           bundle,
           bundle,
           'localhost,127.0.0.1,::1',
@@ -267,7 +267,7 @@ describe('trusted CLI placeholder runs', () => {
     }
   });
 
-  it('are advertised by the supervisor, which the Server checks before issuing any', async () => {
+  it('are advertised by the supervisor, for the Server to check before it issues any', async () => {
     await expect(
       handleSupervisorRequest(runtimeDir, 'runner-1', { protocolVersion: 1, kind: 'status' }),
     ).resolves.toMatchObject({ ok: true, secretPlaceholderVersion: 1 });
@@ -353,7 +353,7 @@ describe('trusted CLI egress proxy preparation', () => {
       HTTPS_PROXY: proxy.proxyUrl,
       https_proxy: proxy.proxyUrl,
       NODE_USE_ENV_PROXY: '1',
-      NODE_EXTRA_CA_CERTS: proxy.caFile,
+      NODE_EXTRA_CA_CERTS: proxy.bundleFile,
       SSL_CERT_FILE: proxy.bundleFile,
     });
     expect(spec.spawnOptions.env).not.toHaveProperty('HTTP_PROXY');
@@ -373,7 +373,7 @@ describe('trusted CLI egress proxy preparation', () => {
       { agentUid: 1000, agentGid: 1000 },
     );
     const separator = spec.args.indexOf('--');
-    expect(spec.args.slice(0, separator).join(' ')).toContain('--secret /ca --secret /bundle');
+    expect(spec.args.slice(0, separator).join(' ')).toContain('--secret /bundle');
   });
 
   it('leaves a run without placeholders without a proxy', () => {

@@ -92,7 +92,9 @@ with a bundle of the system roots and that CA, because `SSL_CERT_FILE` replaces
 the trust store of OpenSSL-based tools instead of adding to it. It also gets
 `NODE_USE_ENV_PROXY=1`, without which Node's own `https` and `fetch` ignore the
 proxy, and `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` with the same bundle, which
-Python `requests` and some curl builds read instead of `SSL_CERT_FILE`. Only
+Python `requests` and some curl builds read instead of `SSL_CERT_FILE`.
+`NODE_EXTRA_CA_CERTS` points at that bundle too, which contains the CA and which
+the process can always read. Only
 HTTPS goes through the connector, and loopback stays direct. The Sandbox sets
 these variables from its own configuration, after the delivered secrets, and
 refuses a secret aimed at one of them. It starts such a run only when its

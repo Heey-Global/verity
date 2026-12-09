@@ -1303,12 +1303,7 @@ export function trustedCliLaunchSpec(request, options) {
           // The confined script must still read the trust store its proxy needs.
           ...(request.egressProxyEnv === undefined
             ? []
-            : [
-                '--secret',
-                request.egressProxyEnv.caFile,
-                '--secret',
-                request.egressProxyEnv.bundleFile,
-              ]),
+            : ['--secret', request.egressProxyEnv.bundleFile]),
           '--',
           request.command,
           ...request.args,
