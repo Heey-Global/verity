@@ -16,6 +16,7 @@ import {
 } from 'node:fs/promises';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { CAPACITY_LEASE_ROOT } from './capacity-leases.mjs';
+import { EGRESS_PROXY_UNAVAILABLE_ERROR, trustedCliEgressProxyEnv } from './egress-proxy.mjs';
 import { join, resolve } from 'node:path';
 import {
   DEFAULT_SCRIPT_SANDBOX_PATH,
@@ -996,6 +997,7 @@ const TRUSTED_CLI_VALIDATION_CODES = new Map([
   ],
   ['trusted CLI interpreter operand does not exist', 'validation_interpreter_operand_missing'],
   [SCRIPT_ISOLATION_UNAVAILABLE_ERROR, 'validation_script_isolation_unavailable'],
+  [EGRESS_PROXY_UNAVAILABLE_ERROR, 'validation_egress_proxy_unavailable'],
 ]);
 
 export function trustedCliFailureCode(phase, error) {
@@ -1298,6 +1300,10 @@ export function trustedCliLaunchSpec(request, options) {
               ? ['--secret', trustedCliSecretPath(secret.name, options, request.correlationId)]
               : [],
           ),
+          // The confined script must still read the trust store its proxy needs.
+          ...(request.egressProxyEnv === undefined
+            ? []
+            : ['--secret', request.egressProxyEnv.bundleFile]),
           '--',
           request.command,
           ...request.args,
@@ -1332,6 +1338,11 @@ export function trustedCliLaunchSpec(request, options) {
               : secret.value,
           ]),
         ),
+        // After the secrets, so a placeholder run's proxy and trust store hold even if
+        // a secret name slipped past validation.
+        ...(request.egressProxyEnv === undefined
+          ? {}
+          : trustedCliEgressProxyEnv(request.egressProxyEnv)),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,

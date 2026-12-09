@@ -4,13 +4,14 @@ import {
   MIN_SUPPORTED_PROTOCOL_VERSION,
   requestSupervisorTrustedCli,
   SupervisorTrustedCliRequestError,
+  type TrustedCliExecutionInput,
 } from './supervisor-trusted-cli-request.js';
 export {
   MIN_SUPPORTED_PROTOCOL_VERSION,
   SupervisorTrustedCliRequestError,
+  type TrustedCliExecutionInput,
 } from './supervisor-trusted-cli-request.js';
 import { createConnection } from 'node:net';
-import type { TrustedCliEntryScript } from '@verity/secret-contracts';
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -230,21 +231,6 @@ export interface SupervisorRunnerClientOptions {
     | undefined;
 }
 
-export interface TrustedCliExecutionInput {
-  turnId: string;
-  /** Gateway call id used to correlate the sanitized failure with its audit record. */
-  correlationId?: string;
-  secrets: readonly {
-    secretAlias: string;
-    env: string;
-    injection?: 'env' | 'file';
-    secret: string;
-    encoding?: 'base64';
-  }[];
-  command: readonly string[];
-  entryScript?: TrustedCliEntryScript;
-}
-
 export type TrustedCliOutputSink = (
   stream: 'stdout' | 'stderr',
   bytes: Uint8Array,
@@ -407,6 +393,7 @@ export async function runSupervisorTrustedCli(
         })),
         command: [...input.command],
         ...(input.entryScript === undefined ? {} : { entryScript: input.entryScript }),
+        ...(input.egressProxy === true ? { egressProxy: true } : {}),
       },
       {
         startAckTimeoutMs: timeouts.startAckTimeoutMs ?? TRUSTED_CLI_START_ACK_TIMEOUT_MS,

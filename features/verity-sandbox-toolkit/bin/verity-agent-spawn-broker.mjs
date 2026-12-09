@@ -198,72 +198,180 @@ import {
   runsUnderGvisor
 } from "./verity-memory-guard.mjs";
 import { stopTaggedManagedPids } from "./verity-managed-secret-servers.mjs";
-import { createHash as createHash2, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash2, randomUUID as randomUUID4 } from "node:crypto";
 import { createConnection as createConnection2 } from "node:net";
 import {
-  chmod as chmod4,
+  chmod as chmod5,
   chown as chown4,
   lstat as lstat5,
-  mkdir as mkdir4,
+  mkdir as mkdir5,
   open as open3,
   readdir as readdir2,
-  rename as rename2,
+  rename as rename3,
   realpath as realpath4,
-  rm as rm4,
-  writeFile as writeFile2
+  rm as rm5,
+  writeFile as writeFile3
 } from "node:fs/promises";
 import { constants as constants3, readFileSync as readFileSync2 } from "node:fs";
-import { isAbsolute as isAbsolute2, join as join5, resolve as resolve3 } from "node:path";
+import { isAbsolute as isAbsolute3, join as join6, resolve as resolve3 } from "node:path";
 import { URL as URL2 } from "node:url";
+
+// features/verity-sandbox-toolkit/src/spawn-broker/egress-proxy.mjs
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { chmod, mkdir as mkdir2, readFile, rename as rename2, rm, writeFile } from "node:fs/promises";
+import { isAbsolute, join as join2 } from "node:path";
+var EGRESS_PROXY_CONNECTOR_PROTOCOL_VERSION = 2;
+var EGRESS_PROXY_UNAVAILABLE_ERROR = "trusted CLI egress proxy is unavailable in this Sandbox";
+var EGRESS_PROXY_ENV_NAMES = /* @__PURE__ */ new Set([
+  "HTTPS_PROXY",
+  "https_proxy",
+  "HTTP_PROXY",
+  "http_proxy",
+  "ALL_PROXY",
+  "all_proxy",
+  "NO_PROXY",
+  "no_proxy",
+  "NODE_USE_ENV_PROXY",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_OPTIONS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE"
+]);
+var SYSTEM_CA_BUNDLES = [
+  "/etc/ssl/certs/ca-certificates.crt",
+  "/etc/pki/tls/certs/ca-bundle.crt",
+  "/etc/ssl/cert.pem"
+];
+var PEM_CERTIFICATE = /-----BEGIN (TRUSTED )?CERTIFICATE-----[\s\S]+?-----END \1CERTIFICATE-----/u;
+var PEM_CERTIFICATES = new RegExp(PEM_CERTIFICATE.source, "gu");
+function certificates(pem) {
+  return (pem.match(PEM_CERTIFICATES) ?? []).join("\n");
+}
+var MAX_BUNDLE_BYTES = 4 * 1024 * 1024;
+var TRUSTED_CLI_SECRET_DIR = "/run/verity-runner/secrets";
+async function prepareTrustedCliEgressProxy(connectorUrl, options = {}) {
+  const env = options.env ?? process.env;
+  const caFile = env.VERITY_CLAUDE_EGRESS_CA;
+  if (connectorUrl === void 0 || typeof caFile !== "string" || !isAbsolute(caFile))
+    throw new Error(EGRESS_PROXY_UNAVAILABLE_ERROR);
+  let protocolVersion;
+  try {
+    const response = await (options.fetch ?? globalThis.fetch)(`${connectorUrl}/__verity/ready`, {
+      signal: globalThis.AbortSignal.timeout(options.connectorTimeoutMs ?? 2e3),
+      redirect: "error"
+    });
+    const body = response.ok ? JSON.parse(await response.text()) : void 0;
+    if (body?.ready === true) protocolVersion = body.protocolVersion;
+  } catch {
+  }
+  if (typeof protocolVersion !== "number" || protocolVersion < EGRESS_PROXY_CONNECTOR_PROTOCOL_VERSION)
+    throw new Error(EGRESS_PROXY_UNAVAILABLE_ERROR);
+  const ca = await readFile(caFile, "utf8").catch(() => "");
+  if (!PEM_CERTIFICATE.test(ca)) throw new Error(EGRESS_PROXY_UNAVAILABLE_ERROR);
+  let bundleFile;
+  try {
+    bundleFile = await writeCaBundle(ca, options);
+  } catch {
+    throw new Error(EGRESS_PROXY_UNAVAILABLE_ERROR);
+  }
+  return { proxyUrl: connectorUrl, caFile, bundleFile };
+}
+async function writeCaBundle(ca, options) {
+  let roots;
+  for (const path of options.systemCaBundles ?? SYSTEM_CA_BUNDLES) {
+    roots = await readFile(path, "utf8").catch(() => void 0);
+    if (roots !== void 0 && PEM_CERTIFICATE.test(roots)) break;
+    roots = void 0;
+  }
+  if (roots === void 0) throw new Error("no system CA bundle");
+  const bundle = `${certificates(roots)}
+${certificates(ca)}
+`;
+  if (Buffer.byteLength(bundle) > MAX_BUNDLE_BYTES) throw new Error("CA bundle too large");
+  const root = options.secretDir ?? TRUSTED_CLI_SECRET_DIR;
+  await mkdir2(root, { recursive: true, mode: 457 });
+  await chmod(root, 457);
+  const bundleFile = join2(root, "egress-ca-bundle.pem");
+  const temporary = join2(root, `.egress-ca-bundle.${randomUUID2()}.tmp`);
+  try {
+    await writeFile(temporary, bundle, { mode: 420, flag: "wx" });
+    await chmod(temporary, 420);
+    await rename2(temporary, bundleFile);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => void 0);
+    throw error;
+  }
+  return bundleFile;
+}
+function trustedCliEgressProxyEnv(proxy) {
+  const noProxy = "localhost,127.0.0.1,::1";
+  return {
+    HTTPS_PROXY: proxy.proxyUrl,
+    https_proxy: proxy.proxyUrl,
+    NO_PROXY: noProxy,
+    no_proxy: noProxy,
+    // Without it Node's own `https` and `fetch` ignore the proxy variables.
+    NODE_USE_ENV_PROXY: "1",
+    // The bundle, not the container's CA file: the broker reads that one as root, and
+    // Node silently ignores an extra CA file the process itself cannot read.
+    NODE_EXTRA_CA_CERTS: proxy.bundleFile,
+    SSL_CERT_FILE: proxy.bundleFile,
+    // Python `requests` reads its own variable and otherwise trusts only `certifi`.
+    REQUESTS_CA_BUNDLE: proxy.bundleFile,
+    CURL_CA_BUNDLE: proxy.bundleFile
+  };
+}
 
 // features/verity-sandbox-toolkit/src/spawn-broker/launch.mjs
 import { spawn as spawn4 } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmod as chmod3,
+  chmod as chmod4,
   chown as chown3,
   lstat as lstat4,
-  mkdir as mkdir3,
+  mkdir as mkdir4,
   mkdtemp as mkdtemp2,
   readdir,
-  readFile as readFile3,
+  readFile as readFile4,
   realpath as realpath3,
-  rm as rm3,
+  rm as rm4,
   symlink as symlink2,
   truncate,
-  writeFile
+  writeFile as writeFile2
 } from "node:fs/promises";
 import { lstatSync as lstatSync2, readFileSync, realpathSync } from "node:fs";
-import { join as join4, resolve as resolve2 } from "node:path";
+import { join as join5, resolve as resolve2 } from "node:path";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/session-home.mjs
 import { spawn as spawn3 } from "node:child_process";
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import {
-  chmod as chmod2,
+  chmod as chmod3,
   chown as chown2,
   lstat as lstat3,
-  mkdir as mkdir2,
+  mkdir as mkdir3,
   mkdtemp,
   open as open2,
   opendir,
-  readFile as readFile2,
+  readFile as readFile3,
   realpath as realpath2,
-  rm as rm2,
+  rm as rm3,
   rmdir,
   symlink
 } from "node:fs/promises";
 import { constants as constants2, lstatSync } from "node:fs";
-import { isAbsolute, join as join3 } from "node:path";
+import { isAbsolute as isAbsolute2, join as join4 } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/process.mjs
 import { spawn as spawn2 } from "node:child_process";
 import { createManagedSecretServers } from "./verity-managed-secret-servers.mjs";
 import { createConnection, createServer } from "node:net";
-import { chmod, chown, lstat as lstat2, readFile, rm } from "node:fs/promises";
+import { chmod as chmod2, chown, lstat as lstat2, readFile as readFile2, rm as rm2 } from "node:fs/promises";
 import { readdirSync } from "node:fs";
-import { join as join2, resolve } from "node:path";
+import { join as join3, resolve } from "node:path";
 function collectEscapedProcessTree(root, readProc = readProcFile) {
   const rootGroup = String(root);
   const descendants = /* @__PURE__ */ new Map();
@@ -437,7 +545,7 @@ async function readConnectorUrl(path, expectedUid) {
     if (!stats.isFile() || stats.isSymbolicLink() || stats.uid !== expectedUid || (stats.mode & 63) !== 0 || stats.size > 128) {
       throw new Error("invalid Claude connector routing file");
     }
-    const value = (await readFile(path, "utf8")).trim();
+    const value = (await readFile2(path, "utf8")).trim();
     if (!isLocalConnectorUrl(value)) {
       throw new Error("invalid Claude connector routing URL");
     }
@@ -471,7 +579,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
   await validateSharedSessionRoot(options);
   const runtimeDir = resolve(options.runtimeDir ?? DEFAULT_RUNTIME_DIR);
   if (options.enforceRoot === false && options.secretDir === void 0) {
-    options = { ...options, secretDir: join2(runtimeDir, "secrets") };
+    options = { ...options, secretDir: join3(runtimeDir, "secrets") };
   }
   const controlDir = resolve(
     options.controlDir ?? (options.enforceRoot === false ? runtimeDir : DEFAULT_CONTROL_DIR)
@@ -497,15 +605,15 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
   }
   const identity2 = validateIdentity(options);
   const managedRoots = await resolveAgentWorktreeRoots(options);
-  const lock = await acquireLock(join2(controlDir, "agent-spawn-broker.lock"));
+  const lock = await acquireLock(join3(controlDir, "agent-spawn-broker.lock"));
   onLock(lock);
   await removeLegacyTrustedCliSecretFiles(options);
-  const socketPath = join2(controlDir, "agent-spawn-broker.sock");
-  await rm(socketPath, { force: true });
+  const socketPath = join3(controlDir, "agent-spawn-broker.sock");
+  await rm2(socketPath, { force: true });
   const children = /* @__PURE__ */ new Map();
   const sockets = /* @__PURE__ */ new Set();
   const maxFrameBytes = options.maxFrameBytes ?? MAX_FRAME_BYTES;
-  const connectorConfigPath = options.connectorConfigPath ?? join2(controlDir, "egress-connector.url");
+  const connectorConfigPath = options.connectorConfigPath ?? join3(controlDir, "egress-connector.url");
   const connectorConfigOwner = options.enforceRoot === false ? process.getuid?.() ?? 0 : 0;
   let closing = false;
   const spawnChild = (command, args, spawnOptions) => {
@@ -585,6 +693,8 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             cacheMaintenanceVersion: 2,
             runtimeAdmissionFenceVersion: 1,
             capacityLeaseVersion: 1,
+            // Starts `egressProxy` trusted CLI runs behind the connector, or refuses them.
+            egressProxyVersion: 1,
             planningIsolation: scriptIsolation.available,
             knowledgeIsolation: scriptIsolation.available,
             scriptIsolation: scriptIsolation.available
@@ -623,7 +733,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
           const home = sessionHomePath(options.runtimeDir, raw.sessionId);
           if (raw.kind === "delete-session-home") {
             await managedDirectory(
-              join2(options.runtimeDir, "session-homes"),
+              join3(options.runtimeDir, "session-homes"),
               process.getuid(),
               process.getgid()
             );
@@ -636,7 +746,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             if (activeSessionHomes.has(home)) throw new Error("session storage is still in use");
             const lease = await lockSessionHome(home, options);
             try {
-              const manifest = await readFile(join2(home, ".legacy-opencode.json"), "utf8").catch(
+              const manifest = await readFile2(join3(home, ".legacy-opencode.json"), "utf8").catch(
                 (error) => {
                   if (error.code === "ENOENT") return void 0;
                   throw error;
@@ -676,6 +786,19 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
         if (request.kind === "trusted-cli") trustedCliCorrelationId = request.correlationId;
         if (!scriptIsolation.available && (request.kind === "trusted-cli" && request.entryScript !== void 0 || request.kind === "agent" && (request.knowledgeIsolation || request.planning))) {
           throw new Error(SCRIPT_ISOLATION_UNAVAILABLE_ERROR);
+        }
+        if (request.kind === "trusted-cli" && request.egressProxy === true) {
+          request.egressProxyEnv = await prepareTrustedCliEgressProxy(
+            await readConnectorUrl(connectorConfigPath, connectorConfigOwner).catch(
+              () => void 0
+            ),
+            {
+              env: options.env ?? process.env,
+              secretDir: options.secretDir,
+              ...options.egressProxyFetch === void 0 ? {} : { fetch: options.egressProxyFetch },
+              ...options.systemCaBundles === void 0 ? {} : { systemCaBundles: options.systemCaBundles }
+            }
+          );
         }
         if (closing || connectionClosed) throw new Error("agent spawn request was detached");
         const connectorUrl = request.kind === "agent" ? await readConnectorUrl(connectorConfigPath, connectorConfigOwner) : void 0;
@@ -911,7 +1034,7 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
   if (socketOwnership.uid !== void 0 && socketOwnership.gid !== void 0) {
     await chown(socketPath, socketOwnership.uid, socketOwnership.gid);
   }
-  await chmod(socketPath, socketOwnership.mode);
+  await chmod2(socketPath, socketOwnership.mode);
   return {
     socketPath,
     async close() {
@@ -928,14 +1051,14 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
       clearTimeout(escalation);
       for (const socket of sockets) socket.destroy();
       await new Promise((resolveClose) => server.close(resolveClose));
-      await rm(socketPath, { force: true });
+      await rm2(socketPath, { force: true });
       await lock.close();
       await admissionLease.close();
     }
   };
 }
 async function probeAgentSpawnBroker(controlDir = DEFAULT_CONTROL_DIR, timeoutMs = 1e3) {
-  const socketPath = join2(resolve(controlDir), "agent-spawn-broker.sock");
+  const socketPath = join3(resolve(controlDir), "agent-spawn-broker.sock");
   return await new Promise((resolveProbe) => {
     const socket = createConnection(socketPath);
     let response = "";
@@ -972,19 +1095,19 @@ async function probeAgentSpawnBroker(controlDir = DEFAULT_CONTROL_DIR, timeoutMs
 // features/verity-sandbox-toolkit/src/spawn-broker/session-home.mjs
 async function packageCacheDirectory(options) {
   const { uid, gid } = validateIdentity(options);
-  const root = join3(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "package-cache");
+  const root = join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "package-cache");
   try {
-    await mkdir2(root, { mode: 493 });
+    await mkdir3(root, { mode: 493 });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
   const rootMetadata = await lstat3(root);
   if (!rootMetadata.isDirectory() || rootMetadata.isSymbolicLink() || rootMetadata.uid !== process.getuid() || (rootMetadata.mode & 18) !== 0 || await realpath2(root) !== root)
     throw new Error("invalid package cache root");
-  await chmod2(root, 493);
+  await chmod3(root, 493);
   const cache = npmCachePath(options);
   try {
-    await mkdir2(cache, { mode: 448 });
+    await mkdir3(cache, { mode: 448 });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
@@ -1001,7 +1124,7 @@ async function acquireRuntimeAdmissionLease(options, exclusive = false) {
     throw new Error("unsafe runner runtime");
   validateRunnerRuntimeStats(root, options);
   const handle = await open2(
-    join3(runtime, "admission.lock"),
+    join4(runtime, "admission.lock"),
     constants2.O_CREAT | constants2.O_RDWR | constants2.O_NOFOLLOW,
     384
   );
@@ -1068,7 +1191,7 @@ async function packageCacheMaintenanceMain(runtimeDir) {
 async function acquirePackageCacheLease(options, exclusive = false) {
   await packageCacheDirectory(options);
   const handle = await open2(
-    join3(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "package-cache", "npm.lock"),
+    join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "package-cache", "npm.lock"),
     constants2.O_CREAT | constants2.O_RDWR | constants2.O_NOFOLLOW,
     384
   );
@@ -1104,7 +1227,7 @@ async function cacheTreeBytes(path, budget, owner) {
   if (metadata2.isDirectory()) {
     const directory = await opendir(path);
     for await (const entry of directory)
-      bytes += await cacheTreeBytes(join3(path, entry.name), budget, owner);
+      bytes += await cacheTreeBytes(join4(path, entry.name), budget, owner);
   }
   return bytes;
 }
@@ -1114,10 +1237,10 @@ async function validatedCacache(parent, options, budget) {
     if (error.code === "ENOENT") return void 0;
     throw error;
   });
-  if (!parentMetadata) return { path: join3(parent, "_cacache"), bytes: 0 };
+  if (!parentMetadata) return { path: join4(parent, "_cacache"), bytes: 0 };
   if (!parentMetadata.isDirectory() || parentMetadata.isSymbolicLink() || parentMetadata.uid !== uid || await realpath2(parent) !== parent)
     throw new Error("unsafe package cache root");
-  const path = join3(parent, "_cacache");
+  const path = join4(parent, "_cacache");
   const metadata2 = await lstat3(path).catch((error) => {
     if (error.code === "ENOENT") return void 0;
     throw error;
@@ -1205,7 +1328,7 @@ async function collectPackageCacheLeaf(parent, options, budget, maxBytes, shared
       if (entry.name !== "_cacache") otherEntries = true;
     }
   }
-  if (pruned) await rm2(cache.path, { recursive: true });
+  if (pruned) await rm3(cache.path, { recursive: true });
   return {
     remainingBytes: pruned ? 0 : cache.bytes,
     removedBytes: pruned ? cache.bytes : 0,
@@ -1221,7 +1344,7 @@ async function packageCacheLeafMain() {
     if (input.length > 4096) throw new Error("invalid package cache owner request");
   }
   const value = JSON.parse(input);
-  if (typeof value.parent !== "string" || !isAbsolute(value.parent) || !Number.isSafeInteger(value.maxBytes) || value.maxBytes < 0 || typeof value.shared !== "boolean" || !Number.isSafeInteger(value.remainingEntries) || value.remainingEntries < 0 || value.remainingEntries > 1e5 || !Number.isSafeInteger(value.durationMs) || value.durationMs < 1 || value.durationMs > 15e3)
+  if (typeof value.parent !== "string" || !isAbsolute2(value.parent) || !Number.isSafeInteger(value.maxBytes) || value.maxBytes < 0 || typeof value.shared !== "boolean" || !Number.isSafeInteger(value.remainingEntries) || value.remainingEntries < 0 || value.remainingEntries > 1e5 || !Number.isSafeInteger(value.durationMs) || value.durationMs < 1 || value.durationMs > 15e3)
     throw new Error("invalid package cache owner request");
   const result = await collectPackageCacheLeaf(
     value.parent,
@@ -1256,7 +1379,7 @@ async function reclaimPackageCaches(request, options) {
   const budget = { entries: 0, deadline: Date.now() + 15e3 };
   let safeHomes = true;
   try {
-    const directory = join3(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "session-homes");
+    const directory = join4(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "session-homes");
     const metadata2 = await lstat3(directory).catch((error) => {
       if (error.code === "ENOENT") return void 0;
       throw error;
@@ -1269,7 +1392,7 @@ async function reclaimPackageCaches(request, options) {
       for await (const entry of entries) {
         if (++budget.entries > 1e5 || Date.now() > budget.deadline)
           throw new Error("package cache inventory limit");
-        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join3(directory, entry.name))) {
+        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join4(directory, entry.name))) {
           report.legacyBytes = null;
           block("session home ownership is unknown");
         }
@@ -1294,7 +1417,7 @@ async function reclaimPackageCaches(request, options) {
         throw new Error("unsafe session home");
       lease2 = await lockSessionHome(home, options, true);
       if (activeSessionHomes.has(home)) throw new Error("session home is in use");
-      const cache = await maintainPackageCache(join3(home, "cache"), options, budget, 0);
+      const cache = await maintainPackageCache(join4(home, "cache"), options, budget, 0);
       report.removedBytes += cache.removedBytes;
       if (cache.pruned) report.legacyCachesRemoved++;
     } catch (error) {
@@ -1396,13 +1519,13 @@ async function prepareSessionHome(sessionId, options, migration) {
       throw new Error("session home has been deleted");
     const { uid, gid } = validateIdentity(options);
     await managedDirectory(
-      join3(options.runtimeDir, "session-homes"),
+      join4(options.runtimeDir, "session-homes"),
       process.getuid(),
       process.getgid()
     );
     await managedDirectory(home, process.getuid(), process.getgid());
     for (const name of ["claude", "codex", "config"])
-      await managedDirectory(join3(home, name), process.getuid(), process.getgid());
+      await managedDirectory(join4(home, name), process.getuid(), process.getgid());
     for (const relative of [
       "claude/projects",
       "codex/sessions",
@@ -1413,9 +1536,9 @@ async function prepareSessionHome(sessionId, options, migration) {
       "cache",
       "tmp"
     ]) {
-      const path = join3(home, relative);
+      const path = join4(home, relative);
       try {
-        await mkdir2(path, { mode: 448 });
+        await mkdir3(path, { mode: 448 });
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
       }
@@ -1427,8 +1550,8 @@ async function prepareSessionHome(sessionId, options, migration) {
     if (migration?.backend === "opencode-acp" && migration.sessionId !== void 0) {
       if (typeof migration.sessionId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(migration.sessionId))
         throw new Error("invalid legacy native session id");
-      const source = join3(
-        options.enforceRoot === false ? join3(options.runtimeDir, "opencode-state") : OPENCODE_STATE_DIR,
+      const source = join4(
+        options.enforceRoot === false ? join4(options.runtimeDir, "opencode-state") : OPENCODE_STATE_DIR,
         "data",
         "opencode",
         "opencode.db"
@@ -1436,7 +1559,7 @@ async function prepareSessionHome(sessionId, options, migration) {
       const result = await nativeStateRequest(
         {
           source,
-          target: join3(home, "data", "opencode", "opencode.db"),
+          target: join4(home, "data", "opencode", "opencode.db"),
           rootId: migration.sessionId
         },
         options
@@ -1447,7 +1570,7 @@ async function prepareSessionHome(sessionId, options, migration) {
         ))
           throw new Error("Invalid migrated native session identity");
         await policyWrite(
-          join3(home, ".legacy-opencode.json"),
+          join4(home, ".legacy-opencode.json"),
           JSON.stringify({ source, sessionIds: result.sessionIds })
         );
       }
@@ -1461,16 +1584,16 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
   if (!isLocalConnectorUrl(connectorUrl))
     throw new Error("Wiki isolation requires the local model gateway");
   const { uid, gid } = validateIdentity(options);
-  const parent = options.enforceRoot === false ? join3(options.runtimeDir, "wiki-homes") : "/run/verity-knowledge";
-  await mkdir2(parent, { recursive: true, mode: 493 });
+  const parent = options.enforceRoot === false ? join4(options.runtimeDir, "wiki-homes") : "/run/verity-knowledge";
+  await mkdir3(parent, { recursive: true, mode: 493 });
   if (options.enforceRoot !== false) await validateImmutablePath(parent);
-  await chmod2(parent, 457);
-  const home = await claimSessionHome(request, options) ?? await mkdtemp(join3(parent, "job-"));
+  await chmod3(parent, 457);
+  const home = await claimSessionHome(request, options) ?? await mkdtemp(join4(parent, "job-"));
   try {
-    await chmod2(home, 448);
+    await chmod3(home, 448);
     const directories = [];
     for (const relative of ["claude", "codex", "config", "data", "state", "cache", "tmp"]) {
-      const directory = join3(home, relative);
+      const directory = join4(home, relative);
       await managedDirectory(directory, process.getuid(), process.getgid());
       directories.push(directory);
     }
@@ -1481,7 +1604,7 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
     };
     const gateway = new URL(connectorUrl);
     await writeConfig(
-      join3(home, "codex", "config.toml"),
+      join4(home, "codex", "config.toml"),
       [
         'model_provider = "verity_gateway"',
         "[model_providers.verity_gateway]",
@@ -1497,12 +1620,12 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       const configPath = options.env?.OPENCODE_CONFIG;
       if (typeof configPath !== "string")
         throw new Error("Wiki isolation requires configured OpenCode models");
-      const config = JSON.parse(await readFile2(configPath, "utf8"));
+      const config = JSON.parse(await readFile3(configPath, "utf8"));
       const models = config?.provider?.verity?.models;
       if (!models || typeof models !== "object" || Array.isArray(models))
         throw new Error("Invalid OpenCode model gateway configuration");
       await writeConfig(
-        join3(home, "config", "opencode.json"),
+        join4(home, "config", "opencode.json"),
         JSON.stringify({
           autoupdate: false,
           provider: {
@@ -1527,7 +1650,7 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       await chown2(home, uid, gid);
     } else {
       for (const directory of directories.slice(3)) {
-        await chmod2(directory, 448);
+        await chmod3(directory, 448);
         await chown2(directory, uid, gid);
       }
     }
@@ -1543,15 +1666,15 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
 }
 async function removeKnowledgeIsolation(home, uid, gid, setprivPath = "/usr/bin/setpriv") {
   try {
-    await rm2(home, { recursive: true, force: true });
+    await rm3(home, { recursive: true, force: true });
     return;
   } catch {
     for (const name of ["config/opencode", "config", "codex", "claude", "."]) {
-      const path = join3(home, name);
+      const path = join4(home, name);
       try {
         const metadata2 = await lstat3(path);
         if (metadata2.isDirectory() && metadata2.uid === process.getuid()) {
-          await chmod2(path, 448);
+          await chmod3(path, 448);
           await chown2(path, uid, gid);
         }
       } catch (error) {
@@ -1597,7 +1720,7 @@ async function materializeKnowledgeIsolation(request, options, connectorUrl) {
       cleaned = true;
       if (persistent) {
         try {
-          await removeKnowledgeIsolation(join3(home, "tmp"), uid, gid, options.setprivPath);
+          await removeKnowledgeIsolation(join4(home, "tmp"), uid, gid, options.setprivPath);
         } finally {
           activeSessionHomes.delete(home);
           await sessionHomeLocks.get(home)?.close();
@@ -1611,12 +1734,12 @@ function planningRuntimeRoots(request, options) {
   if (!request.planning || request.knowledgeIsolation || request.sessionEnv?.VERITY_SESSION_ID)
     return [];
   if (request.command === "codex-acp" && options.runtimeDir)
-    return [join3(options.runtimeDir, "codex-sessions"), join3(options.runtimeDir, "codex-state")];
+    return [join4(options.runtimeDir, "codex-sessions"), join4(options.runtimeDir, "codex-state")];
   if (request.command === "claude-agent-acp" && options.env?.CLAUDE_CONFIG_DIR)
-    return [join3(options.env.CLAUDE_CONFIG_DIR, "projects")];
+    return [join4(options.env.CLAUDE_CONFIG_DIR, "projects")];
   if (request.command === "opencode-acp")
     return [
-      options.enforceRoot === false ? join3(options.runtimeDir, "opencode-state") : OPENCODE_STATE_DIR
+      options.enforceRoot === false ? join4(options.runtimeDir, "opencode-state") : OPENCODE_STATE_DIR
     ];
   return [];
 }
@@ -1678,11 +1801,11 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
   const home = isolated.home;
   try {
     await chown2(home, process.getuid(), process.getgid());
-    await chmod2(home, 493);
+    await chmod3(home, 493);
     for (const name of ["claude", "codex", "config"]) {
-      const directory = join3(home, name);
+      const directory = join4(home, name);
       await chown2(directory, process.getuid(), process.getgid());
-      await chmod2(directory, 493);
+      await chmod3(directory, 493);
     }
     let gitPolicy = "";
     try {
@@ -1702,7 +1825,7 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
       if (error.code !== "ENOENT" || options.enforceRoot !== false) throw error;
     }
     const gitValue = (value) => JSON.stringify(value);
-    const gitIgnore = join3(home, "config", "git-ignore");
+    const gitIgnore = join4(home, "config", "git-ignore");
     await policyWrite(
       gitIgnore,
       ".gh-token\n.env\n.agents/.last-code-review-sha\n.agents/.last-code-review-run\n.agents/.local-checks-skip\n",
@@ -1710,7 +1833,7 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
     );
     const gitIdentity = options.env ?? {};
     await policyWrite(
-      join3(home, ".gitconfig"),
+      join4(home, ".gitconfig"),
       [
         gitPolicy,
         "[core]",
@@ -1721,20 +1844,20 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
       ].join("\n"),
       { mode: 420 }
     );
-    const configFile = join3(home, "codex", "config.toml");
+    const configFile = join4(home, "codex", "config.toml");
     await chown2(configFile, process.getuid(), process.getgid());
-    const codexConfig = await readFile2(configFile, "utf8");
+    const codexConfig = await readFile3(configFile, "utf8");
     await policyWrite(
       configFile,
       [
-        `sqlite_home = ${JSON.stringify(join3(home, "codex-state"))}`,
-        `log_dir = ${JSON.stringify(join3(home, "state"))}`,
+        `sqlite_home = ${JSON.stringify(join4(home, "codex-state"))}`,
+        `log_dir = ${JSON.stringify(join4(home, "state"))}`,
         "skills.include_instructions = false",
         ...request.gatewayToolsOnly === true ? [
           'web_search = "disabled"',
           ...request.command === "codex-acp" ? [
             `model = ${JSON.stringify(request.gatewayToolsModel.slice("codex/".length))}`,
-            `model_catalog_json = ${JSON.stringify(join3(home, "codex", "restricted-models.json"))}`
+            `model_catalog_json = ${JSON.stringify(join4(home, "codex", "restricted-models.json"))}`
           ] : []
         ] : [],
         codexConfig,
@@ -1774,17 +1897,17 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
         // loader disables project-local config, hooks and exec policies by default.
       ].join("\n")
     );
-    await chmod2(configFile, 420);
+    await chmod3(configFile, 420);
     if (request.gatewayToolsOnly === true && request.command === "codex-acp") {
       await policyWrite(
-        join3(home, "codex", "restricted-models.json"),
+        join4(home, "codex", "restricted-models.json"),
         JSON.stringify(restrictedCodexModelCatalog(request.gatewayToolsModel)),
         { mode: 420 }
       );
     }
     const writable = async (path) => {
       try {
-        await mkdir2(path, { mode: 448 });
+        await mkdir3(path, { mode: 448 });
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
       }
@@ -1795,12 +1918,12 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
     };
     try {
       const installationId = await open2(
-        join3(home, "codex", "installation_id"),
+        join4(home, "codex", "installation_id"),
         constants2.O_WRONLY | constants2.O_CREAT | constants2.O_EXCL | constants2.O_NOFOLLOW,
         384
       );
       try {
-        await installationId.writeFile(randomUUID2());
+        await installationId.writeFile(randomUUID3());
         await installationId.chown(uid, gid);
       } finally {
         await installationId.close();
@@ -1808,9 +1931,9 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    await writable(join3(home, "codex-state"));
+    await writable(join4(home, "codex-state"));
     for (const name of ["tmp", ".tmp", "skills", "log", "shell_snapshots"])
-      await writable(join3(home, "codex", name));
+      await writable(join4(home, "codex", name));
     for (const name of [
       "todos",
       "tasks",
@@ -1820,58 +1943,58 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
       "plans",
       "telemetry"
     ])
-      await writable(join3(home, "claude", name));
+      await writable(join4(home, "claude", name));
     if (activeSessionHomes.has(home)) {
-      await writable(join3(home, "claude", "projects"));
-      await writable(join3(home, "codex", "sessions"));
-      await writable(join3(home, "codex", "thread-writer-locks"));
+      await writable(join4(home, "claude", "projects"));
+      await writable(join4(home, "codex", "sessions"));
+      await writable(join4(home, "codex", "thread-writer-locks"));
     } else {
       if (options.env?.CLAUDE_CONFIG_DIR)
         await symlink(
-          join3(options.env.CLAUDE_CONFIG_DIR, "projects"),
-          join3(home, "claude", "projects")
+          join4(options.env.CLAUDE_CONFIG_DIR, "projects"),
+          join4(home, "claude", "projects")
         );
-      else await writable(join3(home, "claude", "projects"));
+      else await writable(join4(home, "claude", "projects"));
       if (options.runtimeDir) {
         await symlink(
-          join3(options.runtimeDir, "codex-state", "thread-writer-locks"),
-          join3(home, "codex", "thread-writer-locks")
+          join4(options.runtimeDir, "codex-state", "thread-writer-locks"),
+          join4(home, "codex", "thread-writer-locks")
         );
-        await symlink(join3(options.runtimeDir, "codex-sessions"), join3(home, "codex", "sessions"));
+        await symlink(join4(options.runtimeDir, "codex-sessions"), join4(home, "codex", "sessions"));
       } else {
-        await writable(join3(home, "codex", "sessions"));
-        await writable(join3(home, "codex", "thread-writer-locks"));
+        await writable(join4(home, "codex", "sessions"));
+        await writable(join4(home, "codex", "thread-writer-locks"));
       }
     }
     await policyWrite(
-      join3(home, ".claude.json"),
+      join4(home, ".claude.json"),
       JSON.stringify({ hasCompletedOnboarding: true }),
       {
         mode: 420
       }
     );
-    const openCodeDir = join3(home, "config", "opencode");
+    const openCodeDir = join4(home, "config", "opencode");
     await managedDirectory(openCodeDir, process.getuid(), process.getgid());
-    await policyWrite(join3(openCodeDir, ".gitignore"), "*\n", { mode: 420 });
+    await policyWrite(join4(openCodeDir, ".gitignore"), "*\n", { mode: 420 });
     if (request.command === "opencode-acp") {
-      const path = join3(home, "config", "opencode.json");
+      const path = join4(home, "config", "opencode.json");
       await chown2(path, process.getuid(), process.getgid());
       if (request.gatewayToolsOnly === true) {
-        const config = JSON.parse(await readFile2(path, "utf8"));
+        const config = JSON.parse(await readFile3(path, "utf8"));
         config.policies = restrictedOpenCodePolicies();
         config.permissions = restrictedOpenCodePermissions();
         await policyWrite(path, JSON.stringify(config), { mode: 420 });
       }
-      await chmod2(path, 420);
+      await chmod3(path, 420);
     }
     for (const path of [
-      join3(home, ".gitconfig"),
+      join4(home, ".gitconfig"),
       gitIgnore,
-      join3(home, ".claude.json"),
-      join3(openCodeDir, ".gitignore")
+      join4(home, ".claude.json"),
+      join4(openCodeDir, ".gitignore")
     ])
-      await chmod2(path, 420);
-    await chmod2(openCodeDir, 493);
+      await chmod3(path, 420);
+    await chmod3(openCodeDir, 493);
     return isolated;
   } catch (error) {
     await isolated.cleanup();
@@ -1884,7 +2007,7 @@ async function agentSignalTraceSeconds(controlDir, request, now = Date.now()) {
   let handle;
   try {
     handle = await open2(
-      join3(controlDir, "signal-trace.json"),
+      join4(controlDir, "signal-trace.json"),
       constants2.O_RDONLY | constants2.O_NOFOLLOW | constants2.O_NONBLOCK
     );
     const stat = await handle.stat();
@@ -2068,7 +2191,7 @@ function agentLaunchSpec(request, options) {
         // deliberately receive no project instructions.
         ...request.command === "opencode-acp" ? {
           OPENCODE_CONFIG_CONTENT: JSON.stringify({
-            instructions: request.knowledgeIsolation || request.gatewayToolsOnly ? [] : [join4(request.cwd, "AGENTS.md")],
+            instructions: request.knowledgeIsolation || request.gatewayToolsOnly ? [] : [join5(request.cwd, "AGENTS.md")],
             websearch: { provider: "exa" },
             policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies() : [
               { action: "integration.use", resource: "plugin:*", effect: "deny" },
@@ -2083,34 +2206,34 @@ function agentLaunchSpec(request, options) {
         } : {},
         ...request.managedHome ? {
           HOME: request.managedHome,
-          ...request.command === "claude-agent-acp" ? { CLAUDE_CONFIG_DIR: join4(request.managedHome, "claude") } : {},
-          ...request.command === "codex-acp" ? { CODEX_HOME: join4(request.managedHome, "codex") } : {},
-          XDG_CONFIG_HOME: join4(request.managedHome, "config"),
-          OPENCODE_CONFIG: join4(request.managedHome, "config", "opencode.json"),
-          XDG_DATA_HOME: join4(request.managedHome, "data"),
-          XDG_STATE_HOME: join4(request.managedHome, "state"),
-          XDG_CACHE_HOME: join4(request.managedHome, "cache"),
-          npm_config_logs_dir: join4(request.managedHome, "cache", "_logs"),
-          TMPDIR: join4(request.managedHome, "tmp")
+          ...request.command === "claude-agent-acp" ? { CLAUDE_CONFIG_DIR: join5(request.managedHome, "claude") } : {},
+          ...request.command === "codex-acp" ? { CODEX_HOME: join5(request.managedHome, "codex") } : {},
+          XDG_CONFIG_HOME: join5(request.managedHome, "config"),
+          OPENCODE_CONFIG: join5(request.managedHome, "config", "opencode.json"),
+          XDG_DATA_HOME: join5(request.managedHome, "data"),
+          XDG_STATE_HOME: join5(request.managedHome, "state"),
+          XDG_CACHE_HOME: join5(request.managedHome, "cache"),
+          npm_config_logs_dir: join5(request.managedHome, "cache", "_logs"),
+          TMPDIR: join5(request.managedHome, "tmp")
         } : {},
         ...request.knowledgeIsolation || request.planning ? {
           HOME: request.knowledgeHome,
-          CLAUDE_CONFIG_DIR: join4(request.knowledgeHome, "claude"),
-          CODEX_HOME: join4(request.knowledgeHome, "codex"),
-          XDG_CONFIG_HOME: join4(request.knowledgeHome, "config"),
-          OPENCODE_CONFIG: join4(request.knowledgeHome, "config", "opencode.json"),
+          CLAUDE_CONFIG_DIR: join5(request.knowledgeHome, "claude"),
+          CODEX_HOME: join5(request.knowledgeHome, "codex"),
+          XDG_CONFIG_HOME: join5(request.knowledgeHome, "config"),
+          OPENCODE_CONFIG: join5(request.knowledgeHome, "config", "opencode.json"),
           ...request.command === "opencode-acp" && request.planning && !request.knowledgeIsolation && !request.sessionEnv?.VERITY_SESSION_ID ? Object.fromEntries(
             ["data", "state", "cache"].map((name) => [
               `XDG_${name.toUpperCase()}_HOME`,
-              join4(planningRuntimeRoots(request, options)[0], name)
+              join5(planningRuntimeRoots(request, options)[0], name)
             ])
           ) : {
-            XDG_DATA_HOME: join4(request.knowledgeHome, "data"),
-            XDG_STATE_HOME: join4(request.knowledgeHome, "state"),
-            XDG_CACHE_HOME: join4(request.knowledgeHome, "cache")
+            XDG_DATA_HOME: join5(request.knowledgeHome, "data"),
+            XDG_STATE_HOME: join5(request.knowledgeHome, "state"),
+            XDG_CACHE_HOME: join5(request.knowledgeHome, "cache")
           },
-          npm_config_logs_dir: join4(request.knowledgeHome, "cache", "_logs"),
-          TMPDIR: join4(request.knowledgeHome, "tmp")
+          npm_config_logs_dir: join5(request.knowledgeHome, "cache", "_logs"),
+          TMPDIR: join5(request.knowledgeHome, "tmp")
         } : {},
         npm_config_cache: npmCachePath(options)
       },
@@ -2202,7 +2325,7 @@ function matchesTrustedCliArgvPolicy(policy, args) {
 async function loadTrustedCliArgvPolicy(resolvedCommand, options = {}) {
   const inspect = options.lstat ?? lstat4;
   const validatePath = options.validateImmutablePath ?? validateImmutablePath;
-  const read = options.readFile ?? readFile3;
+  const read = options.readFile ?? readFile4;
   let path;
   let entry;
   for (const suffix of [TRUSTED_CLI_ARGV_POLICY_SUFFIX, LEGACY_TRUSTED_CLI_ARGV_POLICY_SUFFIX]) {
@@ -2300,7 +2423,7 @@ async function validateTrustedCliArgumentList(command, args, cwd, executablePath
     const missing = [];
     for (; ; ) {
       const real = await realpath3(current).catch(() => void 0);
-      if (real !== void 0) return missing.length === 0 ? real : join4(real, ...missing);
+      if (real !== void 0) return missing.length === 0 ? real : join5(real, ...missing);
       const slash = current.lastIndexOf("/");
       if (slash < 0) return resolve2(cwd, path);
       missing.unshift(current.slice(slash + 1));
@@ -2483,10 +2606,10 @@ async function validateTrustedCliArgumentList(command, args, cwd, executablePath
   }
   position.index = void 0;
 }
-var TRUSTED_CLI_SECRET_DIR = "/run/verity-runner/secrets";
+var TRUSTED_CLI_SECRET_DIR2 = "/run/verity-runner/secrets";
 function trustedCliSecretPath(name, options, correlationId) {
   if (!isSafeTrustedCliEnvName(name)) throw new Error("unsafe trusted CLI environment variable");
-  const root = options?.secretDir ?? TRUSTED_CLI_SECRET_DIR;
+  const root = options?.secretDir ?? TRUSTED_CLI_SECRET_DIR2;
   return correlationId === void 0 ? `${root}/${name}` : `${root}/${correlationId}/${name}`;
 }
 var TRUSTED_CLI_SECRET_LEAK_ERROR = "trusted CLI secret file could not be removed";
@@ -2582,7 +2705,8 @@ var TRUSTED_CLI_VALIDATION_CODES = /* @__PURE__ */ new Map([
     "validation_code_loading_environment_mutable"
   ],
   ["trusted CLI interpreter operand does not exist", "validation_interpreter_operand_missing"],
-  [SCRIPT_ISOLATION_UNAVAILABLE_ERROR, "validation_script_isolation_unavailable"]
+  [SCRIPT_ISOLATION_UNAVAILABLE_ERROR, "validation_script_isolation_unavailable"],
+  [EGRESS_PROXY_UNAVAILABLE_ERROR, "validation_egress_proxy_unavailable"]
 ]);
 function trustedCliFailureCode(phase, error) {
   if (phase === "validation") {
@@ -2612,7 +2736,7 @@ function leakOutranks(contained, error, stage = "spawn failed") {
   return new Error(`${TRUSTED_CLI_SECRET_LEAK_ERROR} after ${stage}: ${detail}`);
 }
 async function containTrustedCliSecretFile(path) {
-  const removed = await rm3(path, { force: true }).then(
+  const removed = await rm4(path, { force: true }).then(
     () => true,
     () => false
   );
@@ -2623,11 +2747,11 @@ async function containTrustedCliSecretFile(path) {
   );
   if (!reclaimed) return false;
   await truncate(path, 0).catch(() => void 0);
-  await rm3(path, { force: true }).catch(() => void 0);
+  await rm4(path, { force: true }).catch(() => void 0);
   return true;
 }
 async function removeLegacyTrustedCliSecretFiles(options) {
-  const root = options?.secretDir ?? TRUSTED_CLI_SECRET_DIR;
+  const root = options?.secretDir ?? TRUSTED_CLI_SECRET_DIR2;
   const entries = await readdir(root, { withFileTypes: true }).catch((error) => {
     if (error?.code === "ENOENT") return [];
     throw error;
@@ -2643,7 +2767,7 @@ async function materializeTrustedCliSecrets(request, options) {
   if (fileSecrets.length === 0) return { cleanup: async () => true };
   const { uid, gid } = validateIdentity(options);
   const written = [];
-  const invocationDir = request.correlationId === void 0 ? void 0 : `${options?.secretDir ?? TRUSTED_CLI_SECRET_DIR}/${request.correlationId}`;
+  const invocationDir = request.correlationId === void 0 ? void 0 : `${options?.secretDir ?? TRUSTED_CLI_SECRET_DIR2}/${request.correlationId}`;
   const contain = async () => {
     const contained = await Promise.all(
       written.map(async (path) => {
@@ -2655,23 +2779,23 @@ async function materializeTrustedCliSecrets(request, options) {
     );
     const fullyContained = contained.every(Boolean);
     if (fullyContained && invocationDir !== void 0) {
-      await rm3(invocationDir, { recursive: true, force: true }).catch(() => void 0);
+      await rm4(invocationDir, { recursive: true, force: true }).catch(() => void 0);
     }
     return fullyContained;
   };
   let running;
   const cleanup = () => running ??= contain();
   try {
-    const root = options?.secretDir ?? TRUSTED_CLI_SECRET_DIR;
-    await mkdir3(root, { recursive: true, mode: 457 });
-    await chmod3(root, 457);
+    const root = options?.secretDir ?? TRUSTED_CLI_SECRET_DIR2;
+    await mkdir4(root, { recursive: true, mode: 457 });
+    await chmod4(root, 457);
     for (const secret of fileSecrets) {
       const path = trustedCliSecretPath(secret.name, options, request.correlationId);
       const dir = path.slice(0, path.lastIndexOf("/"));
-      await mkdir3(dir, { recursive: true, mode: 457 });
-      await chmod3(dir, 457);
+      await mkdir4(dir, { recursive: true, mode: 457 });
+      await chmod4(dir, 457);
       const bytes = secret.encoding === "base64" ? Buffer.from(secret.value, "base64") : secret.value;
-      await writeFile(path, bytes, { mode: 384, flag: "wx" });
+      await writeFile2(path, bytes, { mode: 384, flag: "wx" });
       written.push(path);
       await chown3(path, uid, gid);
     }
@@ -2694,41 +2818,41 @@ async function materializeTrustedCliEntryScript(request, options) {
     throw new Error("trusted CLI entry script content hash changed after approval");
   }
   const base = resolve2(
-    options.trustedCliEntryScriptDir ?? join4(options.secretDir ?? TRUSTED_CLI_SECRET_DIR, "..", "entry-scripts")
+    options.trustedCliEntryScriptDir ?? join5(options.secretDir ?? TRUSTED_CLI_SECRET_DIR2, "..", "entry-scripts")
   );
-  await mkdir3(base, { recursive: true, mode: 457 });
-  await chmod3(base, 457);
-  const directory = await mkdtemp2(join4(base, `${digest.slice(0, 16)}-`));
+  await mkdir4(base, { recursive: true, mode: 457 });
+  await chmod4(base, 457);
+  const directory = await mkdtemp2(join5(base, `${digest.slice(0, 16)}-`));
   try {
-    await chmod3(directory, 457);
-    const snapshotRoot = join4(directory, "root");
+    await chmod4(directory, 457);
+    const snapshotRoot = join5(directory, "root");
     const relativeScript = request.entryScript.path.slice(
       request.entryScript.worktreeRoot.length + 1
     );
-    const snapshot = join4(snapshotRoot, relativeScript);
+    const snapshot = join5(snapshotRoot, relativeScript);
     const snapshotScriptDir = snapshot.slice(0, snapshot.lastIndexOf("/"));
     const makeSnapshotDirectory = async (path) => {
-      await mkdir3(snapshotRoot, { mode: 493 }).catch((error) => {
+      await mkdir4(snapshotRoot, { mode: 493 }).catch((error) => {
         if (error.code !== "EEXIST") throw error;
       });
-      await chmod3(snapshotRoot, 493);
+      await chmod4(snapshotRoot, 493);
       let current = snapshotRoot;
       for (const component of path.slice(snapshotRoot.length + 1).split("/").filter(Boolean)) {
-        current = join4(current, component);
-        await mkdir3(current, { mode: 493 }).catch((error) => {
+        current = join5(current, component);
+        await mkdir4(current, { mode: 493 }).catch((error) => {
           if (error.code !== "EEXIST") throw error;
         });
-        await chmod3(current, 493);
+        await chmod4(current, 493);
       }
     };
     await makeSnapshotDirectory(snapshotScriptDir);
     const relativeCwd = request.cwd.slice(request.entryScript.worktreeRoot.length + 1);
-    const snapshotCwd = join4(snapshotRoot, relativeCwd);
+    const snapshotCwd = join5(snapshotRoot, relativeCwd);
     if (request.entryScript.loading === "isolated") {
       await makeSnapshotDirectory(snapshotCwd);
     }
-    await writeFile(snapshot, bytes, { mode: 292, flag: "wx" });
-    await chmod3(snapshot, 292);
+    await writeFile2(snapshot, bytes, { mode: 292, flag: "wx" });
+    await chmod4(snapshot, 292);
     if (request.entryScript.loading === "dynamic") {
       const components = relativeScript.split("/");
       let sourceDir = request.entryScript.worktreeRoot;
@@ -2736,15 +2860,15 @@ async function materializeTrustedCliEntryScript(request, options) {
       for (const component of components) {
         for (const entry of await agentWorkspaceRead("readdir", sourceDir, options)) {
           if (entry === component) continue;
-          await symlink2(join4(sourceDir, entry), join4(targetDir, entry));
+          await symlink2(join5(sourceDir, entry), join5(targetDir, entry));
         }
-        sourceDir = join4(sourceDir, component);
-        targetDir = join4(targetDir, component);
+        sourceDir = join5(sourceDir, component);
+        targetDir = join5(targetDir, component);
       }
     }
     const cleanup = async () => {
       try {
-        await rm3(directory, { recursive: true, force: true });
+        await rm4(directory, { recursive: true, force: true });
         return true;
       } catch {
         return false;
@@ -2761,7 +2885,7 @@ async function materializeTrustedCliEntryScript(request, options) {
       cleanup
     };
   } catch (error) {
-    await rm3(directory, { recursive: true, force: true });
+    await rm4(directory, { recursive: true, force: true });
     throw error;
   }
 }
@@ -2788,6 +2912,8 @@ function trustedCliLaunchSpec(request, options) {
     ...request.secrets.flatMap(
       (secret) => secret.injection === "file" ? ["--secret", trustedCliSecretPath(secret.name, options, request.correlationId)] : []
     ),
+    // The confined script must still read the trust store its proxy needs.
+    ...request.egressProxyEnv === void 0 ? [] : ["--secret", request.egressProxyEnv.bundleFile],
     "--",
     request.command,
     ...request.args
@@ -2819,7 +2945,10 @@ function trustedCliLaunchSpec(request, options) {
             secret.name,
             secret.injection === "file" ? trustedCliSecretPath(secret.name, options, request.correlationId) : secret.value
           ])
-        )
+        ),
+        // After the secrets, so a placeholder run's proxy and trust store hold even if
+        // a secret name slipped past validation.
+        ...request.egressProxyEnv === void 0 ? {} : trustedCliEgressProxyEnv(request.egressProxyEnv)
       },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true
@@ -2855,7 +2984,7 @@ async function runnerStackHealth(options = {}) {
     try {
       const port = Number(env.VERITY_CLAUDE_CONNECTOR_PORT);
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("invalid port");
-      const record = read(join5(controlDir, "egress-connector.pid")).trim().split(/\s+/u);
+      const record = read(join6(controlDir, "egress-connector.pid")).trim().split(/\s+/u);
       const [pid, startTime, fingerprint] = record;
       if (!/^[1-9][0-9]*$/u.test(pid ?? "") || !startTime) throw new Error("missing identity");
       const stat = read(`/proc/${pid}/stat`);
@@ -2876,7 +3005,7 @@ async function runnerStackHealth(options = {}) {
         "VERITY_AGENT_GATEWAY_CLIENT_KEY_FILE"
       ]) {
         const path = env[name];
-        if (!path || !isAbsolute2(path)) throw new Error("missing configuration");
+        if (!path || !isAbsolute3(path)) throw new Error("missing configuration");
         hash.update(`${createHash2("sha256").update(read(path)).digest("hex")}  ${path}
 `);
       }
@@ -3076,7 +3205,7 @@ async function acquireLock(path) {
     await handle.close();
     throw new Error("agent spawn broker is already claimed");
   }
-  await chmod4(path, 384);
+  await chmod5(path, 384);
   return handle;
 }
 function validateIdentity(options) {
@@ -3225,7 +3354,7 @@ async function validateImmutablePath(path, endpoint = false) {
   const segments = path.split("/").filter(Boolean);
   let current = "/";
   for (const [index, segment] of segments.entries()) {
-    current = join5(current, segment);
+    current = join6(current, segment);
     const entry = await lstat5(current);
     const connectable = endpoint && index === segments.length - 1 && entry.isSocket();
     if (entry.uid !== 0 || !entry.isSymbolicLink() && !connectable && (entry.mode & 18) !== 0) {
@@ -3283,7 +3412,9 @@ async function validateSpawnRequest(raw, options) {
     if (typeof raw.command !== "string" || !raw.command.startsWith("/") || !Array.isArray(raw.args) || raw.args.length > 255 || raw.args.some((arg) => typeof arg !== "string") || typeof raw.cwd !== "string" || raw.correlationId !== void 0 && !SAFE_CORRELATION_ID.test(raw.correlationId) || !Array.isArray(raw.secrets) || raw.secrets.length === 0 || raw.secrets.length > MAX_TRUSTED_CLI_SECRETS || !raw.secrets.every(
       (secret) => isObject(secret) && typeof secret.name === "string" && isSafeTrustedCliEnvName(secret.name) && typeof secret.value === "string" && secret.value.length > 0 && !secret.value.includes("\0") && (secret.encoding === void 0 || secret.injection === "file" && secret.encoding === "base64" && Buffer.from(secret.value, "base64").toString("base64") === secret.value) && Buffer.byteLength(secret.value) <= 1024 * 1024 && // Absent means env: every caller written before file injection existed.
       (secret.injection === void 0 || secret.injection === "env" || secret.injection === "file")
-    ) || new Set(raw.secrets.map((secret) => secret.name)).size !== raw.secrets.length) {
+    ) || new Set(raw.secrets.map((secret) => secret.name)).size !== raw.secrets.length || raw.egressProxy !== void 0 && raw.egressProxy !== true || // A placeholder run's proxy and trust store are fixed by this broker; a secret
+    // must not be able to name where its placeholders are sent.
+    raw.egressProxy === true && raw.secrets.some((secret) => EGRESS_PROXY_ENV_NAMES.has(secret.name))) {
       throw new Error("invalid trusted CLI spawn request");
     }
     if (Buffer.byteLength(JSON.stringify(raw.args)) > MAX_ARGS_BYTES) {
@@ -3352,7 +3483,8 @@ async function validateSpawnRequest(raw, options) {
       cwd: cwd2,
       ...raw.correlationId === void 0 ? {} : { correlationId: raw.correlationId },
       secrets: raw.secrets,
-      ...approvedEntryScript === void 0 ? {} : { entryScript: approvedEntryScript }
+      ...approvedEntryScript === void 0 ? {} : { entryScript: approvedEntryScript },
+      ...raw.egressProxy === true ? { egressProxy: true } : {}
     };
   }
   if (!isObject(raw) || raw.protocolVersion !== AGENT_SPAWN_PROTOCOL_VERSION || raw.kind !== "spawn-agent" || !SPAWNABLE_AGENT_COMMANDS.has(raw.command) || !Array.isArray(raw.args) || raw.args.some((arg) => typeof arg !== "string") || typeof raw.cwd !== "string") {
@@ -3566,20 +3698,20 @@ async function waitForSessionHome(home) {
 function sessionHomePath(runtimeDir, sessionId) {
   if (typeof sessionId !== "string" || !sessionId || sessionId.length > 256 || hasControlCharacter(sessionId))
     throw new Error("invalid session id");
-  return join5(runtimeDir, "session-homes", createHash2("sha256").update(sessionId).digest("hex"));
+  return join6(runtimeDir, "session-homes", createHash2("sha256").update(sessionId).digest("hex"));
 }
 async function policyWrite(path, content, options = {}) {
-  const temporary = `${path}.${randomUUID3()}.tmp`;
+  const temporary = `${path}.${randomUUID4()}.tmp`;
   try {
-    await writeFile2(temporary, content, { mode: options.mode ?? 420, flag: "wx" });
-    await rename2(temporary, path);
+    await writeFile3(temporary, content, { mode: options.mode ?? 420, flag: "wx" });
+    await rename3(temporary, path);
   } finally {
-    await rm4(temporary, { force: true });
+    await rm5(temporary, { force: true });
   }
 }
 async function managedDirectory(path, owner, group) {
   try {
-    await mkdir4(path, { mode: 493 });
+    await mkdir5(path, { mode: 493 });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
@@ -3587,11 +3719,11 @@ async function managedDirectory(path, owner, group) {
   if (!metadata2.isDirectory() || metadata2.isSymbolicLink())
     throw new Error("invalid session home directory");
   await chown4(path, owner, group);
-  await chmod4(path, 493);
+  await chmod5(path, 493);
 }
 async function lockSessionHome(home, options, nonblocking = false) {
   await managedDirectory(
-    join5(options.runtimeDir, "session-homes"),
+    join6(options.runtimeDir, "session-homes"),
     process.getuid(),
     process.getgid()
   );
@@ -3622,7 +3754,7 @@ async function lockSessionHome(home, options, nonblocking = false) {
   }
 }
 function npmCachePath(options) {
-  return join5(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "package-cache", "npm");
+  return join6(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, "package-cache", "npm");
 }
 
 // features/verity-sandbox-toolkit/src/spawn-broker/main.mjs
@@ -3680,6 +3812,8 @@ export {
   DEFAULT_RUNTIME_DIR,
   DEFAULT_SCRIPT_SANDBOX_PATH,
   DEFAULT_WORKTREE_ROOT,
+  EGRESS_PROXY_ENV_NAMES,
+  EGRESS_PROXY_UNAVAILABLE_ERROR,
   LEGACY_TRUSTED_CLI_ARGV_POLICY_SUFFIX,
   PRIVILEGE_DROP_FLAGS,
   PROCESS_TREE_KILL_GRACE_MS,
@@ -3701,6 +3835,7 @@ export {
   materializeManagedAgentHome,
   materializeTrustedCliEntryScript,
   prepareSessionHome,
+  prepareTrustedCliEgressProxy,
   probeAgentSpawnBroker,
   probeScriptSandbox,
   reclaimPackageCaches,
@@ -3715,6 +3850,7 @@ export {
   runnerStackHealth,
   sessionHomePath,
   stopAgentProcessGroup,
+  trustedCliEgressProxyEnv,
   trustedCliLaunchSpec,
   validateAgentSignalTraceLease,
   validateRunnerRuntimeStats,

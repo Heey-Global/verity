@@ -932,7 +932,7 @@ async function runTrustedCliViaBroker(rawRequest, options = {}) {
   const request = normalizeTrustedCliRequest(rawRequest);
   if (!isObject(request) || !SAFE_ID.test(request.turnId ?? "") || request.correlationId !== void 0 && !SAFE_ID.test(request.correlationId) || !Array.isArray(request.secrets) || request.secrets.length === 0 || request.secrets.length > MAX_TRUSTED_CLI_SECRETS || !request.secrets.every(isValidTrustedCliSecret) || // Duplicates would collide on one environment variable, and under file
   // injection on one path in the secret directory.
-  new Set(request.secrets.map((secret) => secret.env)).size !== request.secrets.length || !Array.isArray(request.command) || request.command.length === 0 || request.command.length > 256 || request.command.some((part) => typeof part !== "string" || Buffer.byteLength(part) > 16384) || !request.command[0].startsWith("/") || request.entryScript !== void 0 && (!isObject(request.entryScript) || typeof request.entryScript.path !== "string" || !request.entryScript.path.startsWith("/") || typeof request.entryScript.projectPath !== "string" || request.entryScript.projectPath.startsWith("/") || request.entryScript.projectPath.split("/").some((component) => component === "" || component === "." || component === "..") || typeof request.entryScript.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(request.entryScript.sha256) || request.entryScript.loading !== "isolated" && request.entryScript.loading !== "dynamic")) {
+  new Set(request.secrets.map((secret) => secret.env)).size !== request.secrets.length || !Array.isArray(request.command) || request.command.length === 0 || request.command.length > 256 || request.command.some((part) => typeof part !== "string" || Buffer.byteLength(part) > 16384) || !request.command[0].startsWith("/") || request.egressProxy !== void 0 && request.egressProxy !== true || request.entryScript !== void 0 && (!isObject(request.entryScript) || typeof request.entryScript.path !== "string" || !request.entryScript.path.startsWith("/") || typeof request.entryScript.projectPath !== "string" || request.entryScript.projectPath.startsWith("/") || request.entryScript.projectPath.split("/").some((component) => component === "" || component === "." || component === "..") || typeof request.entryScript.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(request.entryScript.sha256) || request.entryScript.loading !== "isolated" && request.entryScript.loading !== "dynamic")) {
     throw new Error("invalid trusted CLI request");
   }
   const runtimeDir = options.runtimeDir ?? DEFAULT_RUNTIME_DIR;
@@ -1068,6 +1068,7 @@ async function runTrustedCliViaBroker(rawRequest, options = {}) {
           // is reported to the agent as command[n].
           args: request.command.slice(1),
           ...request.entryScript === void 0 ? {} : { entryScript: request.entryScript },
+          ...request.egressProxy === true ? { egressProxy: true } : {},
           cwd: startRequest.cwd,
           secrets: request.secrets.map((entry) => ({
             name: entry.env,
@@ -1448,6 +1449,14 @@ async function reclaimPackageCachesPage(runtimeDir, request) {
     throw error;
   }
 }
+async function brokerRunsEgressProxy() {
+  try {
+    const status = await brokerStorageRequest({ protocolVersion: 1, kind: "status" });
+    return status.egressProxyVersion === 1;
+  } catch {
+    return false;
+  }
+}
 async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, turnStarter, onTrustedCliStarted, onStartAccepted, capabilities = { scriptIsolation: true }, outputOptions = {}) {
   if (!isObject(request) || !supportedRequestVersion(request.protocolVersion)) {
     throw new Error("unsupported supervisor protocol");
@@ -1483,7 +1492,11 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
         turnOwnershipVersion: 1,
         planningIsolation: capabilities.scriptIsolation,
         knowledgeIsolation: capabilities.scriptIsolation,
-        scriptIsolation: capabilities.scriptIsolation
+        scriptIsolation: capabilities.scriptIsolation,
+        // Placeholder runs (ADR 0036): this supervisor forwards `egressProxy`, and its
+        // broker starts such a run only behind a connector that tunnels to the Safe.
+        // The Server offers placeholders only to a Sandbox that reports this.
+        secretPlaceholderVersion: 1
       };
     case "prepare-session-home":
       return await sessionHomeRequest("prepare-session-home", request.sessionId, request);
@@ -1580,6 +1593,15 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
       }
       if (request.entryScript !== void 0 && !capabilities.scriptIsolation) {
         throw new Error(SCRIPT_ISOLATION_UNAVAILABLE_ERROR);
+      }
+      if (request?.egressProxy === true && !await brokerRunsEgressProxy()) {
+        throw Object.assign(new Error("trusted CLI broker rejected execution"), {
+          trustedCliFailure: {
+            phase: "validation",
+            cause: "validation failed",
+            code: "validation_egress_proxy_unavailable"
+          }
+        });
       }
       return {
         ok: true,
