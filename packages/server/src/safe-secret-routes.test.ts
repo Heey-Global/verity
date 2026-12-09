@@ -10,6 +10,7 @@ import {
   startSecretHttpServer,
   type SecretHttpServer,
 } from '@verity/vault';
+import { createSafeKeyring } from '@verity/vault/testing';
 import {
   verifySecretAuditChain,
   type SafeImportBinding,
@@ -88,6 +89,10 @@ function fakeSafe(options: { refuse?: boolean } = {}) {
   let keys = 0;
   const safe: SafeStorageClient = {
     importKey: async () => ({ keyId: 'imp_1', publicKey: 'C'.repeat(43) + '=' }),
+    hybridImportKey: async () => ({
+      key: { keyId: 'imp_2', publicKey: 'F'.repeat(1624) },
+      proof: 'G'.repeat(43) + '=',
+    }),
     importValue: async ({ binding, ownerKey }) => {
       if (options.refuse === true) throw new SafeKeyringError();
       imports.push({ binding, ownerKeyId: ownerKey?.keyId });
@@ -159,6 +164,9 @@ const call = (
     headers: { 'x-test-user': user },
     ...(payload === undefined ? {} : { payload }),
   });
+
+/** A valid X25519 public key: the base point. */
+const CHALLENGE = Buffer.concat([Buffer.from([9]), Buffer.alloc(31)]).toString('base64');
 
 const add = (app: FastifyInstance, name: string, id = `s-${name.toLowerCase()}`) =>
   call(app, 'manager', 'POST', '/projects/p1/safe-secrets', {
@@ -599,9 +607,47 @@ describe('the Safe behind the routes', () => {
     const key = await call(app, 'manager', 'GET', '/projects/p1/safe-secrets/import-key');
     expect(key.statusCode).toBe(503);
     expect(key.json()).toMatchObject({ code: 'safe_unavailable' });
+    // The app reads 404 as "no hybrid key" and asks for the X25519 key, which says why.
+    const hybrid = await call(
+      app,
+      'manager',
+      'POST',
+      '/projects/p1/safe-secrets/import-key/hybrid',
+      {
+        challenge: CHALLENGE,
+      },
+    );
+    expect(hybrid.statusCode).toBe(404);
+    expect(hybrid.json()).toMatchObject({ code: 'safe_hybrid_key_unavailable' });
     const created = await add(app, 'TOKEN');
     expect(created.statusCode).toBe(503);
     expect(await store.safeSecrets.list('p1')).toEqual([]);
+  });
+
+  it('forwards the hybrid key and the proof only the Safe can give (ADR 0037)', async () => {
+    root = await mkdtemp(join(process.env.TMPDIR ?? '/tmp', 'vss-'));
+    const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+    const keyring = createSafeKeyring(new Uint8Array(32).fill(3));
+    safeServer = await startSecretHttpServer({
+      socketPath,
+      resolveSecret: async () => Buffer.from('unused'),
+      keyring,
+    });
+    const app = await server({ safe: createSafeStorageClient(socketPath) });
+    const url = '/projects/p1/safe-secrets/import-key/hybrid';
+    const answer = await call(app, 'manager', 'POST', url, { challenge: CHALLENGE });
+    expect(answer.statusCode).toBe(200);
+    expect(answer.json()).toEqual({
+      key: keyring.hybridImportKey,
+      proof: keyring.proveHybridImportKey(CHALLENGE),
+    });
+    expect((await call(app, 'coder', 'POST', url, { challenge: CHALLENGE })).statusCode).toBe(403);
+    // A low-order challenge would make the proof computable by anyone.
+    const zero = await call(app, 'manager', 'POST', url, {
+      challenge: Buffer.alloc(32).toString('base64'),
+    });
+    expect(zero.statusCode).toBe(400);
+    expect((await call(app, 'manager', 'POST', url, { challenge: 'AAAA' })).statusCode).toBe(400);
   });
 
   it('reports a Server without an agent gateway as unavailable', async () => {

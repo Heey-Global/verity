@@ -1,9 +1,19 @@
+import { readlink } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { identityHelperRequestSchema, openCaIdentityReceipt } from './identity-receipt.js';
 import { readBounded, writeDurable } from './repository.js';
 import { withRepositoryLock } from './repository-lock.js';
 import type { BackupDestination } from './destination.js';
+
+/** Old helpers have no capability marker, so setup keeps using X25519. */
+export async function backupHelperSupportsHybrid(requestRoot: string): Promise<boolean> {
+  try {
+    return (await readlink(join(requestRoot, 'hybrid-age-v1'))) === 'supported';
+  } catch {
+    return false;
+  }
+}
 
 /** Publish only a public recipient. The installer-owned watcher supplies a CA-authenticated reply. */
 export async function requestBackupIdentity(options: {

@@ -7,13 +7,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { DopplerSecretResolutionError } from './doppler-secret-download.js';
 import { RestrictedHttpJsonRejectedError } from './restricted-http-json-connector.js';
-import { sealForSafe } from './safe-import-test-seal.js';
+import { sealForSafe, sealForSafeHybrid } from './safe-import-test-seal.js';
 import { SafeKeyringError, createSafeKeyring, type SafeKeyring } from './safe-keyring.js';
 import { readSafeReleaseLog } from './safe-release-log.js';
 import {
   SecretSafeOutdatedError,
   assertSecretSafeOperation,
   importSafeSecret,
+  readSafeHybridImportKey,
   readSafeImportKey,
   releaseSecretValue,
   resealSafeSecret,
@@ -101,7 +102,7 @@ describe('Safe built-in storage', () => {
   // key must not claim them, or the Server would send work that can only fail.
   it('offers built-in operations only with a usable master key', async () => {
     const without = await start(undefined);
-    for (const operation of ['builtin', 'public-key', 'import', 'reseal'] as const) {
+    for (const operation of ['builtin', 'public-key', 'hybrid-key', 'import', 'reseal'] as const) {
       await expect(assertSecretSafeOperation(without, operation)).rejects.toBeInstanceOf(
         SecretSafeOutdatedError,
       );
@@ -116,6 +117,7 @@ describe('Safe built-in storage', () => {
       'release',
       'builtin',
       'public-key',
+      'hybrid-key',
       'import',
       'reseal',
     ] as const) {
@@ -126,6 +128,42 @@ describe('Safe built-in storage', () => {
   it('hands out only the public half of the import key', async () => {
     const socketPath = await start(keyring);
     expect(await readSafeImportKey({ socketPath })).toEqual(keyring.importKey);
+  });
+
+  it('stores a value the app sealed for the hybrid key (ADR 0037)', async () => {
+    const socketPath = await start(keyring);
+    const challenge = Buffer.concat([Buffer.from([9]), Buffer.alloc(31)]).toString('base64');
+    const answer = await readSafeHybridImportKey({ socketPath, challenge });
+    expect(answer).toEqual({
+      key: keyring.hybridImportKey,
+      proof: keyring.proveHybridImportKey(challenge),
+    });
+    const hybridBinding = { ...binding, importKeyId: answer.key.keyId };
+    const { ownerKey, sealed } = await importSafeSecret({
+      socketPath,
+      binding: hybridBinding,
+      envelope: sealForSafeHybrid(answer.key.publicKey, hybridBinding, Buffer.from('pq-key')),
+    });
+    const released = await releaseSecretValue({
+      socketPath,
+      projectId: 'shop',
+      source: {
+        storage: 'builtin',
+        secret: {
+          id: 'sec_1',
+          projectId: 'shop',
+          name: binding.name,
+          owner: binding.owner,
+          version: 1,
+          ...sealed,
+        },
+        ownerKey,
+      },
+    });
+    expect(Buffer.from(released).toString()).toBe('pq-key');
+    await expect(
+      readSafeHybridImportKey({ socketPath, challenge: Buffer.alloc(32).toString('base64') }),
+    ).rejects.toBeInstanceOf(SafeKeyringError);
   });
 
   it('stores an imported value that release and brokered HTTP can use', async () => {

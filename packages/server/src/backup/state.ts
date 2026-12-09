@@ -1,3 +1,4 @@
+import { isBackupRecipient } from '@verity/vault';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -21,7 +22,7 @@ const schema = z
     confirmedAt: z.number().int().nonnegative(),
     host: z
       .object({
-        recipient: z.string().regex(/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/),
+        recipient: z.string().refine(isBackupRecipient),
         signingKey: encoded,
         verificationKey: encoded,
         fingerprintKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/),

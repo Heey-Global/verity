@@ -370,3 +370,17 @@ all done.
 - [ADR 0025 — Encrypted backup and installer recovery](0025-encrypted-backup-and-installer-recovery.md)
 - [ADR 0031 — Multiple Doppler connections](0031-multiple-doppler-connections.md)
 - [ADR 0034 — Secret Safe service](0034-secret-safe-service.md)
+
+## Hybrid recipients for master-key escrow
+
+The Safe accepts native hybrid age recipients for backup master-key escrow
+alongside the original X25519 recipients. The escrow pin still binds the
+full recipient and its generation. See
+[ADR 0037](0037-hybrid-post-quantum-key-establishment.md).
+
+## Hybrid import key
+
+The Safe also offers a hybrid X-Wing import key (envelope version 2). Apps
+move their pin from the X25519 key to it only with the Safe's proof of
+possession of the pinned key. Version 1 stays available for older apps. See
+[ADR 0037](0037-hybrid-post-quantum-key-establishment.md).

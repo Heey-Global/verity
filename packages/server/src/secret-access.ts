@@ -3,12 +3,14 @@ import {
   brokeredHttpRequestAliases,
   type SafeImportBinding,
   type SafeImportEnvelope,
+  type SafeHybridImportKeyAnswer,
   type SafeImportKey,
   type SafeKeyOwner,
 } from '@verity/secret-contracts';
 import {
   assertSecretSafeOperation,
   importSafeSecret,
+  readSafeHybridImportKey,
   readSafeImportKey,
   releaseSecretValue,
   resealSafeSecret,
@@ -299,6 +301,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   release: 'release secrets for the trusted CLI and managed dev servers',
   builtin: 'use secrets stored in Verity',
   'public-key': 'accept new secrets stored in Verity',
+  'hybrid-key': 'accept new secrets stored in Verity with post-quantum encryption',
   import: 'accept new secrets stored in Verity',
   reseal: 'change the usage rule for secrets stored in Verity',
   escrow: 'back up the key of secrets stored in Verity',
@@ -309,6 +312,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
 const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   'builtin',
   'public-key',
+  'hybrid-key',
   'import',
   'reseal',
   'escrow',
@@ -335,6 +339,8 @@ function reportSafeFailure(error: unknown, socketPath: string, operation: Secret
 export interface SafeStorageClient {
   /** The Safe's public import key, which the app encrypts new values for. */
   importKey(): Promise<SafeImportKey>;
+  /** The hybrid import key (ADR 0037) with the Safe's proof for the app's challenge. */
+  hybridImportKey(challenge: string): Promise<SafeHybridImportKeyAnswer>;
   /** Seals a value the app encrypted; `ownerKey` is the owner's stored data key, if any. */
   importValue(input: {
     binding: SafeImportBinding;
@@ -362,6 +368,15 @@ export function createSafeStorageClient(socketPath: string | undefined): SafeSto
         return await readSafeImportKey({ socketPath: path });
       } catch (error) {
         reportSafeFailure(error, path, 'public-key');
+        throw error;
+      }
+    },
+    hybridImportKey: async (challenge) => {
+      const path = await requireSafe(socketPath, 'hybrid-key');
+      try {
+        return await readSafeHybridImportKey({ socketPath: path, challenge });
+      } catch (error) {
+        reportSafeFailure(error, path, 'hybrid-key');
         throw error;
       }
     },

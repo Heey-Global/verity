@@ -49,3 +49,4 @@ export {
   type SafeReleaseLog,
   type SafeReleaseLogEntry,
 } from './safe-release-log.js';
+export { BACKUP_RECIPIENT_REQUEST_MAX_BYTES, isBackupRecipient } from './backup-recipient.js';
