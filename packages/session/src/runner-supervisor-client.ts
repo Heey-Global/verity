@@ -36,6 +36,15 @@ import type {
 import type { RunnerRecovery, RunnerRecoveryOutcome } from './runner-contract.js';
 import type { RunnerTranscriptSink } from './runner-transcript-sink.js';
 import { missingSecurityBoundaryMessage } from './runner-security-boundaries.js';
+import {
+  describeTrustedCliBrokerFailure,
+  parseTrustedCliBrokerFailure,
+  type TrustedCliBrokerFailure,
+} from './trusted-cli-broker-failure.js';
+export type {
+  TrustedCliBrokerFailureCode,
+  TrustedCliBrokerFailurePhase,
+} from './trusted-cli-broker-failure.js';
 
 const PROTOCOL_VERSION = 1;
 
@@ -332,45 +341,6 @@ export const START_TURN_MISSING_STATE_MIN_MS = 500;
 
 export type TrustedCliDispatchStage =
   'runner supervisor connection' | 'runner supervisor response' | 'spawn broker dispatch';
-export type TrustedCliBrokerFailurePhase =
-  'validation' | 'materialization' | 'launch-spec' | 'spawn';
-export type TrustedCliBrokerFailureCode =
-  | 'validation_path_missing'
-  | 'validation_path_permissions'
-  | 'validation_path_symlink_loop'
-  | 'validation_failed'
-  | 'validation_invalid_request'
-  | 'validation_argv_too_large'
-  | 'validation_path_not_immutable'
-  | 'validation_command_not_executable'
-  | 'validation_operand_not_regular_file'
-  | 'validation_path_directory_not_immutable'
-  | 'validation_isolated_interpreter_location'
-  | 'validation_cwd_outside_worktree'
-  | 'validation_invalid_entry_attestation'
-  | 'validation_entry_outside_worktree'
-  | 'validation_entry_not_regular_file'
-  | 'validation_entry_hash_changed'
-  | 'validation_entry_missing_worktree'
-  | 'validation_entry_worktree_mismatch'
-  | 'validation_entry_project_path_mismatch'
-  | 'validation_invalid_argv_policy'
-  | 'validation_argv_policy_denied'
-  | 'validation_interpreter_module_mutable'
-  | 'validation_interpreter_option_mutable'
-  | 'validation_env_option_mutable'
-  | 'validation_code_loading_environment_mutable'
-  | 'validation_interpreter_operand_missing'
-  | 'validation_file_operand_missing'
-  | 'validation_script_isolation_unavailable'
-  | 'materialization_secret_file_exists'
-  | 'materialization_path_permissions'
-  | 'materialization_path_missing'
-  | 'materialization_storage_full'
-  | 'materialization_read_only'
-  | 'materialization_failed'
-  | 'launch_spec_failed'
-  | 'spawn_failed';
 export type TrustedCliSupervisorRefusal =
   | 'trusted CLI is unavailable for this turn'
   | 'trusted CLI turn capability is no longer active'
@@ -383,14 +353,7 @@ export class TrustedCliDispatchError extends Error {
   constructor(
     readonly stage: TrustedCliDispatchStage,
     readonly executionStarted: false | 'unknown',
-    readonly brokerFailure?: {
-      phase: TrustedCliBrokerFailurePhase;
-      cause: string;
-      code?: TrustedCliBrokerFailureCode;
-      correlationId?: string;
-      /** Index into the request's `command` array of the refused element. */
-      commandIndex?: number;
-    },
+    readonly brokerFailure?: TrustedCliBrokerFailure,
     readonly supervisorRefusal?: TrustedCliSupervisorRefusal,
   ) {
     super(`trusted CLI dispatch failed during ${stage}`);
@@ -404,19 +367,7 @@ export function trustedCliDispatchMessage(error: TrustedCliDispatchError): strin
       ? 'The command was not started.'
       : 'Whether the command started is unknown; do not retry a mutating command automatically.';
   const detail = error.brokerFailure
-    ? ` Broker phase: ${error.brokerFailure.phase}; cause: ${error.brokerFailure.cause}.${
-        error.brokerFailure.code === undefined
-          ? ''
-          : ` Error code: ${error.brokerFailure.code}.${
-              error.brokerFailure.correlationId === undefined
-                ? ''
-                : ` Correlation ID: ${error.brokerFailure.correlationId}.`
-            }`
-      }${
-        error.brokerFailure.commandIndex === undefined
-          ? ''
-          : ` Refused element: command[${String(error.brokerFailure.commandIndex)}].`
-      }`
+    ? describeTrustedCliBrokerFailure(error.brokerFailure)
     : error.supervisorRefusal
       ? ` Supervisor refusal: ${error.supervisorRefusal}.`
       : '';
@@ -475,74 +426,7 @@ export async function runSupervisorTrustedCli(
     if (!startAcknowledged && message.includes('trusted CLI broker rejected execution')) {
       const candidate = (transportError as Error & { trustedCliFailure?: unknown })
         .trustedCliFailure;
-      const phases: TrustedCliBrokerFailurePhase[] = [
-        'validation',
-        'materialization',
-        'launch-spec',
-        'spawn',
-      ];
-      const codes: TrustedCliBrokerFailureCode[] = [
-        'validation_path_missing',
-        'validation_path_permissions',
-        'validation_path_symlink_loop',
-        'validation_failed',
-        'validation_invalid_request',
-        'validation_argv_too_large',
-        'validation_path_not_immutable',
-        'validation_command_not_executable',
-        'validation_operand_not_regular_file',
-        'validation_path_directory_not_immutable',
-        'validation_isolated_interpreter_location',
-        'validation_cwd_outside_worktree',
-        'validation_invalid_entry_attestation',
-        'validation_entry_outside_worktree',
-        'validation_entry_not_regular_file',
-        'validation_entry_hash_changed',
-        'validation_entry_missing_worktree',
-        'validation_entry_worktree_mismatch',
-        'validation_entry_project_path_mismatch',
-        'validation_invalid_argv_policy',
-        'validation_argv_policy_denied',
-        'validation_interpreter_module_mutable',
-        'validation_interpreter_option_mutable',
-        'validation_env_option_mutable',
-        'validation_code_loading_environment_mutable',
-        'validation_interpreter_operand_missing',
-        'validation_file_operand_missing',
-        'validation_script_isolation_unavailable',
-        'materialization_secret_file_exists',
-        'materialization_path_permissions',
-        'materialization_path_missing',
-        'materialization_storage_full',
-        'materialization_read_only',
-        'materialization_failed',
-        'launch_spec_failed',
-        'spawn_failed',
-      ];
-      const brokerFailure =
-        isObject(candidate) &&
-        phases.includes(candidate.phase as TrustedCliBrokerFailurePhase) &&
-        candidate.cause === `${String(candidate.phase)} failed`
-          ? {
-              phase: candidate.phase as TrustedCliBrokerFailurePhase,
-              cause: candidate.cause,
-              ...(codes.includes(candidate.code as TrustedCliBrokerFailureCode)
-                ? { code: candidate.code as TrustedCliBrokerFailureCode }
-                : {}),
-              ...(typeof candidate.correlationId === 'string' &&
-              /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(candidate.correlationId)
-                ? { correlationId: candidate.correlationId }
-                : {}),
-              // The broker counts arguments after the executable; the agent
-              // wrote them as one `command` array that starts with it.
-              ...(candidate.phase === 'validation' &&
-              Number.isSafeInteger(candidate.argumentIndex) &&
-              Number(candidate.argumentIndex) >= 0 &&
-              Number(candidate.argumentIndex) < input.command.length - 1
-                ? { commandIndex: Number(candidate.argumentIndex) + 1 }
-                : {}),
-            }
-          : undefined;
+      const brokerFailure = parseTrustedCliBrokerFailure(candidate, input.command);
       throw new TrustedCliDispatchError('spawn broker dispatch', false, brokerFailure);
     }
     if (!startAcknowledged && message.startsWith('runner supervisor rejected request')) {
