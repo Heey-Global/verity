@@ -6,6 +6,27 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.126.0](https://github.com/Heey-Global/verity/compare/v4.125.0...v4.126.0) (2026-12-09)
+
+
+### Features
+
+* **secrets:** destinations for project secrets, enforced for brokered HTTP (ADR 0036) ([#3357](https://github.com/Heey-Global/verity/issues/3357)) ([5fec15c](https://github.com/Heey-Global/verity/commit/5fec15ce958b11ca483964d1fba1c274e1920c83))
+* **server:** explain why the image sweep keeps unused images ([#3356](https://github.com/Heey-Global/verity/issues/3356)) ([2afa4ea](https://github.com/Heey-Global/verity/commit/2afa4eac96705d3061404e29b441e3cb61dc7b94))
+* **server:** hand the egress CA to the placeholder gateway ([#3375](https://github.com/Heey-Global/verity/issues/3375)) ([4a5e0b5](https://github.com/Heey-Global/verity/commit/4a5e0b59cb0468c6e7ff68bd57a27f1413fe50c3))
+* **vault:** placeholder gateway for destination-bound secrets (ADR 0036) ([#3364](https://github.com/Heey-Global/verity/issues/3364)) ([8629a40](https://github.com/Heey-Global/verity/commit/8629a40fb662d46a1ad833f90bd8e0e4cb0f9e4b))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3361](https://github.com/Heey-Global/verity/issues/3361)) ([ba9a9c1](https://github.com/Heey-Global/verity/commit/ba9a9c1d5c87d50943bd177bd353934a615d8c6e))
+* **deps:** update dependency @devcontainers/cli to v0.92.0 ([#3362](https://github.com/Heey-Global/verity/issues/3362)) ([22b2659](https://github.com/Heey-Global/verity/commit/22b26592b8f37617a5276d4ef399f45b8a6cdd6d))
+* **deps:** update dependency corepack to v0.37.0 ([#3374](https://github.com/Heey-Global/verity/issues/3374)) ([356c1f1](https://github.com/Heey-Global/verity/commit/356c1f14644b0e48f0258abd280ebd6c40fbfe4b))
+* **mcp:** drop OAuth tokens the MCP server rejects ([#3365](https://github.com/Heey-Global/verity/issues/3365)) ([46e64db](https://github.com/Heey-Global/verity/commit/46e64dbb835178aa3b2842ba2cbfacc029c069ee))
+* **sandbox:** give the script sandbox's own root an account file ([#3368](https://github.com/Heey-Global/verity/issues/3368)) ([a44fde1](https://github.com/Heey-Global/verity/commit/a44fde1ab9e5a81d843601c544780aed3ea68855))
+* **secrets:** accept Python isolation options in verity_secret_run ([#3367](https://github.com/Heey-Global/verity/issues/3367)) ([81426d7](https://github.com/Heey-Global/verity/commit/81426d71d79432725904fef0fd4c704bed29b4d7))
+* **vault:** derive placeholder key identifiers from SHA-256 ([#3366](https://github.com/Heey-Global/verity/issues/3366)) ([760f05e](https://github.com/Heey-Global/verity/commit/760f05e6c1036ad7be37b8ecdb6a5f88b99076db))
+
 ## [4.125.0](https://github.com/Heey-Global/verity/compare/v4.124.0...v4.125.0) (2026-12-07)
 
 
