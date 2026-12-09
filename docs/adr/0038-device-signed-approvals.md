@@ -102,7 +102,7 @@ The kinds and their own fields:
 | `dev-server`    | secrets with delivery, request digest      | 12 hours         |
 | `value`         | secret, new version, import binding digest | 5 minutes        |
 | `protection`    | secret, new protection state               | 5 minutes        |
-| `resume`        | project and start of the stop it ends      | 5 minutes        |
+| `resume`        | project, number and cause of the stop      | 5 minutes        |
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |
 | `device-add`    | the new device's key, label and person     | 5 minutes        |
 | `device-remove` | the removed key ID                         | 5 minutes        |
@@ -163,19 +163,21 @@ away. The Safe then:
   shared into, and every import of a value for them;
 - keeps the state on its volume across restarts.
 
-A project has one stop with one start time and one cause. A canary that
-fires, or a manual stop that arrives, while the project is already stopped
-replaces both, so the stop starts anew.
+The Safe numbers a project's stops and never reuses a number. A canary that
+fires while the project is already stopped starts a new stop with the next
+number and its own cause. A manual stop while stopped changes nothing, so it
+cannot replace a canary cause the person has not seen yet.
 
 Doppler values are refused only on the Safe's paths. A compromised Server
 still holds the Doppler token.
 
 Only a signed `resume` statement ends the stop. The app shows the cause, for
 example a triggered canary, before the person resumes. The statement names
-the start time of the stop the person saw, and the Safe refuses it for any
-other stop. A resume signed for a manual stop therefore cannot end a canary
-stop that begins while the statement is still valid, even if the project
-was still stopped when the canary fired.
+the number and cause of the stop the person saw, and the Safe refuses it for
+any other stop. A resume signed for a manual stop therefore cannot end a
+canary stop that begins while the statement is still valid, and a Server that
+shows a canary stop as a manual one collects a signature that does not
+match.
 
 ### Capability
 

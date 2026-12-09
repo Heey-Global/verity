@@ -112,6 +112,16 @@ export const registeredApprovalDeviceSchema = approvalDeviceSchema
   .strict();
 export type RegisteredApprovalDevice = z.infer<typeof registeredApprovalDeviceSchema>;
 
+/** Why a project's secrets are stopped. */
+export const emergencyStopCauseSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('manual'), personId: secretContractIdSchema }).strict(),
+  z.object({ kind: z.literal('canary'), secretId: secretContractIdSchema }).strict(),
+]);
+export type EmergencyStopCause = z.infer<typeof emergencyStopCauseSchema>;
+
+/** The Safe numbers a project's stops, starting at 1, and never reuses a number. */
+const stopSequenceSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+
 /** A secret at one version: a replaced value is a new version and needs a new approval. */
 const approvedSecretSchema = z
   .object({ secretId: secretContractIdSchema, version: positiveVersionSchema })
@@ -198,9 +208,11 @@ const statementVariants = [
       ...common,
       kind: z.literal('resume'),
       projectId: secretContractIdSchema,
-      /** The `since` of the stop the person saw. A later stop, such as one a canary
-       *  starts while this statement is still valid, is not ended by it. */
-      stoppedSince: isoUtcTimestampSchema,
+      /** The number and cause of the stop the person saw. Any later stop has another
+       *  number, so this statement cannot end it, and a cause the Server misreported
+       *  does not match the Safe's. */
+      stopSequence: stopSequenceSchema,
+      cause: emergencyStopCauseSchema,
     })
     .strict(),
   z
@@ -290,17 +302,11 @@ export function deviceApprovalRequestPreimage(kind: 'http' | 'cli', request: unk
   return `${DEVICE_APPROVAL_REQUEST_DOMAIN}\n${kind}\n${canonicalJson(parsed)}`;
 }
 
-/** Why a project's secrets are stopped. */
-export const emergencyStopCauseSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('manual'), personId: secretContractIdSchema }).strict(),
-  z.object({ kind: z.literal('canary'), secretId: secretContractIdSchema }).strict(),
-]);
-export type EmergencyStopCause = z.infer<typeof emergencyStopCauseSchema>;
-
 /**
  * A project's emergency stop as the Safe keeps it. Only a signed `resume` naming this
- * `since` ends it. A new cause while stopped, such as a canary that fires, replaces both
- * `since` and `cause`, so a resume signed for the earlier cause no longer matches.
+ * `sequence` and `cause` ends it. A canary that fires while stopped starts a new stop with
+ * the next number and its own cause, so a resume signed for the earlier stop no longer
+ * matches. A manual stop while stopped changes nothing, so it cannot hide a canary.
  */
 export const emergencyStopStateSchema = z.discriminatedUnion('stopped', [
   z.object({ projectId: secretContractIdSchema, stopped: z.literal(false) }).strict(),
@@ -308,6 +314,7 @@ export const emergencyStopStateSchema = z.discriminatedUnion('stopped', [
     .object({
       projectId: secretContractIdSchema,
       stopped: z.literal(true),
+      sequence: stopSequenceSchema,
       since: isoUtcTimestampSchema,
       cause: emergencyStopCauseSchema,
     })

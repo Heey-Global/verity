@@ -165,6 +165,8 @@ describe('device approval statements (ADR 0038)', () => {
       ['value', {}],
       ['protection', {}],
       ['device-remove', {}],
+      ['device-enroll', {}],
+      ['device-add', {}],
     ] as const) {
       const max = DEVICE_APPROVAL_MAX_SECONDS[kind];
       const statement = (seconds: number) =>
@@ -185,18 +187,31 @@ describe('device approval statements (ADR 0038)', () => {
                 secretId: 'sec_1',
                 protection: 'device',
               }
-            : kind === 'device-remove'
-              ? { ...fiveMinute(seconds), kind, removedKeyId: 'f'.repeat(64) }
-              : kind === 'resume'
-                ? {
-                    ...commonFields(),
-                    issuedAt: iso(at(0)),
-                    kind,
-                    projectId: 'shop',
-                    stoppedSince: iso(at(-60)),
-                    expiresAt: iso(at(seconds)),
-                  }
-                : { ...base, ...extra, kind, expiresAt: iso(at(seconds)) };
+            : kind === 'device-enroll' || kind === 'device-add'
+              ? {
+                  ...fiveMinute(seconds),
+                  kind,
+                  deviceKeyId: kind === 'device-enroll' ? VECTOR.keyId : 'f'.repeat(64),
+                  device: {
+                    keyId: VECTOR.keyId,
+                    publicKey: VECTOR.publicKey,
+                    label: 'iPad',
+                    personId: 'anna',
+                  },
+                }
+              : kind === 'device-remove'
+                ? { ...fiveMinute(seconds), kind, removedKeyId: 'f'.repeat(64) }
+                : kind === 'resume'
+                  ? {
+                      ...commonFields(),
+                      issuedAt: iso(at(0)),
+                      kind,
+                      projectId: 'shop',
+                      stopSequence: 1,
+                      cause: { kind: 'manual', personId: 'anna' },
+                      expiresAt: iso(at(seconds)),
+                    }
+                  : { ...base, ...extra, kind, expiresAt: iso(at(seconds)) };
       expect(deviceApprovalStatementSchema.safeParse(statement(max)).success, kind).toBe(true);
       expect(deviceApprovalStatementSchema.safeParse(statement(max + 1)).success, kind).toBe(false);
       expect(deviceApprovalStatementSchema.safeParse(statement(0)).success, kind).toBe(false);
@@ -215,7 +230,13 @@ describe('device approval statements (ADR 0038)', () => {
         bindingSha256: 'c'.repeat(64),
       },
       { ...base, kind: 'protection', projectId: 'shop', secretId: 'sec_1', protection: 'canary' },
-      { ...base, kind: 'resume', projectId: 'shop', stoppedSince: '2026-12-09T14:00:00Z' },
+      {
+        ...base,
+        kind: 'resume',
+        projectId: 'shop',
+        stopSequence: 2,
+        cause: { kind: 'canary', secretId: 'sec_9' },
+      },
       { ...base, kind: 'device-remove', removedKeyId: 'f'.repeat(64) },
     ]) {
       expect(deviceApprovalStatementSchema.safeParse(statement).success, statement.kind).toBe(true);
@@ -228,16 +249,26 @@ describe('device approval statements (ADR 0038)', () => {
     }
   });
 
-  it('binds a resume to the stop the person saw', () => {
-    // Without it, a resume signed for a manual stop could end a canary stop that began
-    // while the statement was still valid.
-    expect(
-      deviceApprovalStatementSchema.safeParse({
-        ...commonFields(),
-        kind: 'resume',
-        projectId: 'shop',
-      }).success,
-    ).toBe(false);
+  it('binds a resume to the number and cause of the stop the person saw', () => {
+    // Without the number, a resume signed for a manual stop could end a canary stop that
+    // began while it was valid; without the cause, the Server could show a canary stop as
+    // a manual one and still collect a matching signature.
+    const resume = {
+      ...commonFields(),
+      kind: 'resume',
+      projectId: 'shop',
+      stopSequence: 2,
+      cause: { kind: 'canary', secretId: 'sec_9' },
+    };
+    expect(deviceApprovalStatementSchema.safeParse(resume).success).toBe(true);
+    for (const field of ['stopSequence', 'cause'] as const) {
+      const { [field]: _omitted, ...rest } = resume;
+      void _omitted;
+      expect(deviceApprovalStatementSchema.safeParse(rest).success, field).toBe(false);
+    }
+    expect(deviceApprovalStatementSchema.safeParse({ ...resume, stopSequence: 0 }).success).toBe(
+      false,
+    );
   });
 
   it('refuses statements that would widen what a signature covers', () => {
@@ -380,6 +411,7 @@ describe('emergency stop (ADR 0038)', () => {
       emergencyStopStateSchema.safeParse({
         projectId: 'shop',
         stopped: true,
+        sequence: 2,
         since: '2026-12-09T14:32:00Z',
         cause: { kind: 'canary', secretId: 'sec_9' },
       }).success,
@@ -388,7 +420,17 @@ describe('emergency stop (ADR 0038)', () => {
       emergencyStopStateSchema.safeParse({
         projectId: 'shop',
         stopped: true,
+        sequence: 2,
         since: '2026-12-09T14:32:00Z',
+      }).success,
+    ).toBe(false);
+    // A stop without its number could not be told apart from the next one.
+    expect(
+      emergencyStopStateSchema.safeParse({
+        projectId: 'shop',
+        stopped: true,
+        since: '2026-12-09T14:32:00Z',
+        cause: { kind: 'canary', secretId: 'sec_9' },
       }).success,
     ).toBe(false);
   });
