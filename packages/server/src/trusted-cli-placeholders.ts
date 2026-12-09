@@ -88,8 +88,17 @@ export function createTrustedCliPlaceholders(deps: {
       const unique = [...new Set(input.references)];
       const destinations = await deps.destinations.destinationsOf(sources, unique);
       const bound = unique.flatMap((reference) => {
-        const parsed = secretDestinationsSchema.safeParse(destinations.get(reference) ?? []);
-        return parsed.success ? [{ reference, destinations: parsed.data }] : [];
+        const list = destinations.get(reference) ?? [];
+        if (list.length === 0) return [];
+        const parsed = secretDestinationsSchema.safeParse(list);
+        // A stored list that no longer parses still means "never in plaintext".
+        if (!parsed.success)
+          throw new SecretPlaceholderUnavailableError(
+            [reference],
+            'its stored destinations are not valid; someone who manages the project can ' +
+              'review them in the secret’s settings',
+          );
+        return [{ reference, destinations: parsed.data }];
       });
       if (bound.length === 0) return NONE;
       const references = bound.map(({ reference }) => reference);

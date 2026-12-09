@@ -247,6 +247,15 @@ describe('trusted CLI placeholder delivery (ADR 0036)', () => {
     expect(recordUse).not.toHaveBeenCalled();
   });
 
+  it('refuses rather than release a secret whose stored destinations no longer parse', async () => {
+    const { run, released, safe } = setup({ destinations: { STRIPE_KEY: ['*.com'] } });
+    await expect(run([{ secretAlias: 'STRIPE_KEY', env: 'STRIPE_KEY' }])).rejects.toThrow(
+      /stored destinations are not valid/u,
+    );
+    expect(released).toEqual([]);
+    expect(safe.issue).not.toHaveBeenCalled();
+  });
+
   it('revokes the placeholders already issued when a later one fails', async () => {
     const { run, safe } = setup({
       destinations: { SECOND: ['api.example.com'] },
