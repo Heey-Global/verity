@@ -1,5 +1,9 @@
 import { SECRET_PLACEHOLDER_MAX_TTL_SECONDS } from '@verity/secret-contracts';
-import { SecretPlaceholderRefusedError } from '@verity/vault';
+import {
+  SecretPlaceholderRefusedError,
+  SecretSafeOutdatedError,
+  SecretSafeUnavailableError,
+} from '@verity/vault';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { RecordSecretUse, SecretPlaceholderSafe } from './secret-access.js';
@@ -32,7 +36,7 @@ function setup(
   options: {
     destinations?: Record<string, string[]>;
     sandbox?: boolean | Error;
-    safeAvailable?: boolean;
+    safeFailure?: Error;
     fingerprint?: string | undefined;
     issue?: SecretPlaceholderSafe['issue'];
   } = {},
@@ -54,7 +58,7 @@ function setup(
     renew: vi.fn<SecretPlaceholderSafe['renew']>(),
     revoke: vi.fn<SecretPlaceholderSafe['revoke']>(async () => undefined),
     assertAvailable: vi.fn(async () => {
-      if (options.safeAvailable === false) throw new Error('outdated Safe');
+      if (options.safeFailure !== undefined) throw options.safeFailure;
     }),
   };
   const policy = {
@@ -199,7 +203,16 @@ describe('trusted CLI placeholder delivery (ADR 0036)', () => {
   // Each refusal must stop the run before any value is released: a fallback to plaintext
   // here is the silent failure ADR 0036 rules out.
   it.each([
-    ['an outdated Safe', { safeAvailable: false }, /Secret Safe service cannot issue/u],
+    [
+      'an outdated Safe',
+      { safeFailure: new SecretSafeOutdatedError('placeholder') },
+      /Secret Safe service cannot issue placeholders; update/u,
+    ],
+    [
+      'an unreachable Safe',
+      { safeFailure: new SecretSafeUnavailableError() },
+      /Secret Safe service is unreachable/u,
+    ],
     ['an outdated Sandbox', { sandbox: false }, /Sandbox cannot run commands with placeholders/u],
     [
       'an unreachable supervisor',

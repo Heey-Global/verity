@@ -2,7 +2,11 @@ import {
   SECRET_PLACEHOLDER_MAX_TTL_SECONDS,
   secretDestinationsSchema,
 } from '@verity/secret-contracts';
-import { SecretPlaceholderRefusedError } from '@verity/vault';
+import {
+  SecretPlaceholderRefusedError,
+  SecretSafeOutdatedError,
+  SecretSafeUnavailableError,
+} from '@verity/vault';
 
 import type { DopplerPerson } from './doppler-credential.js';
 import type { ProjectSecretSource } from './doppler-secret-reference.js';
@@ -92,12 +96,20 @@ export function createTrustedCliPlaceholders(deps: {
 
       try {
         await deps.safe.assertAvailable();
-      } catch {
-        throw new SecretPlaceholderUnavailableError(
-          references,
-          'the Secret Safe service cannot issue placeholders; update the agent gateway ' +
-            'container to the same release as the Server',
-        );
+      } catch (error) {
+        // An outage is not a version mismatch: each gets its own remedy.
+        if (error instanceof SecretSafeOutdatedError)
+          throw new SecretPlaceholderUnavailableError(
+            references,
+            'the Secret Safe service cannot issue placeholders; update the agent gateway ' +
+              'container to the same release as the Server',
+          );
+        if (error instanceof SecretSafeUnavailableError)
+          throw new SecretPlaceholderUnavailableError(
+            references,
+            'the Secret Safe service is unreachable',
+          );
+        throw error;
       }
       let supported = false;
       try {
