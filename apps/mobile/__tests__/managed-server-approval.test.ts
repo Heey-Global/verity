@@ -185,3 +185,25 @@ it('acknowledges plaintext only after the dialog warned about it', async () => {
   expect(older.message).toContain('Secrets: ATTENDEE_API_KEY → API_KEY');
   expect(older.options).toEqual({});
 });
+
+it('refuses to approve a server whose delivery it cannot read', async () => {
+  // The report leaves the server's ATTENDEE_API_KEY out.
+  const current = { ...server(), secretDelivery: [{ ...plaintextEntry, reference: 'OTHER' }] };
+  const approve = jest.fn();
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    await expect(
+      confirmAndApproveManagedServer(
+        { approveManagedDevServer: approve },
+        'session',
+        current,
+        managedServerApproval(current),
+        networkApproval(current.name),
+      ),
+    ).rejects.toThrow('Update the app');
+    expect(alert).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+  } finally {
+    alert.mockRestore();
+  }
+});

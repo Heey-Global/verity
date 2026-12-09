@@ -337,6 +337,11 @@ it('names why the agent gets plaintext for a secret with destinations', async ()
     <SecretApprovalCard
       request={run([
         { reference: 'STRIPE_SECRET_KEY', delivery: 'plaintext', reason: 'requested' },
+        {
+          reference: 'DATABASE_PASSWORD',
+          delivery: 'placeholder',
+          destinations: ['db.example.com'],
+        },
       ])}
       actions={{ allow: jest.fn(), deny: jest.fn(), deciding: false, disabled: false }}
     />,
@@ -347,4 +352,21 @@ it('names why the agent gets plaintext for a secret with destinations', async ()
   ).toBeTruthy();
   // A caller that cannot send the acknowledgement cannot allow plaintext at all.
   expect(screen.getByRole('button', { name: 'Allow plaintext once' })).toBeDisabled();
+});
+
+// Read as absent, a report this app cannot parse would drop the plaintext warning it may
+// carry and offer the reusable choices for a value that goes out in plaintext.
+it('cannot allow a command whose delivery it cannot read', async () => {
+  const allow = jest.fn();
+  await render(
+    <SecretApprovalCard
+      request={run([stripePlaceholder])}
+      actions={{ allow, allowPlaintext: allow, deny: jest.fn(), deciding: false, disabled: false }}
+    />,
+  );
+
+  expect(screen.getByText('Update the app')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
+  expect(screen.queryByText(/gets the secret itself/)).toBeNull();
 });

@@ -32,7 +32,13 @@ export function managedServerApproval(server: ManagedDevServer) {
 
 /** How each secret reaches the server, as the Server reports it; null on an older one. */
 export function managedServerDelivery(server: ManagedDevServer) {
-  return server.secretBindings.length > 0 ? secretDeliveryOf(server.secretDelivery) : null;
+  if (server.secretBindings.length === 0) return null;
+  const references = server.secretBindings.map((binding) => binding.secretAlias);
+  const delivery = secretDeliveryOf(server.secretDelivery, references);
+  // Read as absent, it could hide plaintext the dialog then would not warn about.
+  if (delivery === 'unreadable')
+    throw new Error('Update the app to see how this server receives its secrets.');
+  return delivery;
 }
 
 /** The dialog for opening a managed server on the local network. */

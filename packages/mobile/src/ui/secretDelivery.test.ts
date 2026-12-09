@@ -8,29 +8,34 @@ import {
 
 const placeholder = {
   reference: 'STRIPE_SECRET_KEY',
-  delivery: 'placeholder',
+  delivery: 'placeholder' as const,
   destinations: ['api.stripe.com'],
 };
 const plaintext = {
   reference: 'DATABASE_PASSWORD',
-  delivery: 'plaintext',
+  delivery: 'plaintext' as const,
   reason: 'no_destinations',
 };
+const both = ['STRIPE_SECRET_KEY', 'DATABASE_PASSWORD'];
 
 describe('secretDeliveryOf', () => {
   it('reads both kinds of entries', () => {
-    expect(secretDeliveryOf([placeholder, plaintext])).toEqual([placeholder, plaintext]);
+    expect(secretDeliveryOf([placeholder, plaintext], both)).toEqual([placeholder, plaintext]);
   });
 
   it('reports nothing for a Server that sends no delivery', () => {
-    expect(secretDeliveryOf(undefined)).toBeNull();
-    expect(secretDeliveryOf([])).toBeNull();
+    expect(secretDeliveryOf(undefined, both)).toBeNull();
   });
 
-  // A placeholder without destinations would read as harmless while saying nothing
-  // about where the value goes; the card then shows no delivery at all.
-  it('refuses a placeholder without destinations', () => {
-    expect(secretDeliveryOf([{ ...placeholder, destinations: [] }])).toBeNull();
+  // Read as absent, a report the app cannot parse would drop the plaintext warning of
+  // every other entry in it and bring back the reusable choices.
+  it.each([
+    ['an empty report', []],
+    ['a placeholder without destinations', [{ ...placeholder, destinations: [] }, plaintext]],
+    ['a delivery kind this app does not know', [placeholder, { ...plaintext, delivery: 'raw' }]],
+    ['a report that leaves a secret out', [placeholder]],
+  ])('calls %s unreadable', (_, value) => {
+    expect(secretDeliveryOf(value, both)).toBe('unreadable');
   });
 });
 
@@ -43,7 +48,7 @@ describe('secretPlaintextEntries', () => {
   // A newer Server's reason must still raise the warning instead of dropping the entry.
   it('keeps plaintext with a reason this app does not know', () => {
     const future = { ...plaintext, reason: 'tool_without_proxy' };
-    expect(secretPlaintextEntries([future])).toEqual([future]);
+    expect(secretDeliveryOf([future], [future.reference])).toEqual([future]);
     expect(plaintextReasonSentence(future.reason)).toBe(
       'Verity delivers this secret in plaintext.',
     );

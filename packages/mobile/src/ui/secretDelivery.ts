@@ -27,17 +27,28 @@ export type SecretDeliveryEntry = z.infer<typeof entrySchema>;
 export type SecretPlaintextEntry = Extract<SecretDeliveryEntry, { delivery: 'plaintext' }>;
 export type SecretPlaceholderEntry = Extract<SecretDeliveryEntry, { delivery: 'placeholder' }>;
 
-/** The delivery the Server reported, or null for an older Server that reports none. */
-export function secretDeliveryOf(value: unknown): readonly SecretDeliveryEntry[] | null {
+/**
+ * The delivery the Server reported for exactly these secrets; null for an older Server that
+ * reports none. A report this app cannot read, or one that leaves a secret out, is
+ * `unreadable`: read as absent it would drop the plaintext warning it may carry.
+ */
+export function secretDeliveryOf(
+  value: unknown,
+  references: readonly string[],
+): readonly SecretDeliveryEntry[] | 'unreadable' | null {
+  if (value === undefined || value === null) return null;
   const parsed = deliverySchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success) return 'unreadable';
+  const reported = new Set(parsed.data.map((entry) => entry.reference));
+  return references.every((reference) => reported.has(reference)) ? parsed.data : 'unreadable';
 }
 
-/** The plaintext entries of a card's input; empty when the Server reports no plaintext. */
-export function secretPlaintextEntries(value: unknown): readonly SecretPlaintextEntry[] {
-  return (secretDeliveryOf(value) ?? []).filter(
-    (entry): entry is SecretPlaintextEntry => entry.delivery === 'plaintext',
-  );
+/** The plaintext entries of a readable delivery. */
+export function secretPlaintextEntries(
+  delivery: readonly SecretDeliveryEntry[] | 'unreadable' | null,
+): readonly SecretPlaintextEntry[] {
+  if (delivery === null || delivery === 'unreadable') return [];
+  return delivery.filter((entry): entry is SecretPlaintextEntry => entry.delivery === 'plaintext');
 }
 
 /** Why a secret goes out in plaintext, as one sentence. */
