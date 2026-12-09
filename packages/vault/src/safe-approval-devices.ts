@@ -581,5 +581,8 @@ export async function answerApprovalDeviceFrame(
       typeof approvalDeviceRemovedFrameSchema
     >;
   }
-  throw new SafeApprovalRefusedError('wrong-kind');
+  // A known frame with a payload the contract refuses reads as malformed, as it does when
+  // the same input reaches the registry directly; only an unknown type is the wrong kind.
+  const known = ['approval-devices', 'approval-device-enroll', 'approval-device-remove'];
+  throw new SafeApprovalRefusedError(known.includes(type) ? 'malformed' : 'wrong-kind');
 }

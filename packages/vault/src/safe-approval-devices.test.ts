@@ -531,6 +531,22 @@ describe('approval devices on the Safe socket (ADR 0038)', () => {
     ).toBe(second.keyId);
   });
 
+  it('names a malformed enrollment as such on the socket too', async () => {
+    const socketPath = await start(true);
+    const first = device();
+    const statement = {
+      ...common(first, { seconds: 301 }),
+      kind: 'device-enroll',
+      device: deviceFields(first),
+    };
+    await expect(
+      enrollSafeApprovalDevice({
+        socketPath,
+        enrollment: { enrollment: rawSigned(first, statement) },
+      }),
+    ).rejects.toEqual(new SafeApprovalRefusedError('malformed'));
+  });
+
   it('tells the Server when the registry needs the host reset', async () => {
     const socketPath = await start(true);
     await writeFile(path, '{"format":1', { mode: 0o600 });
