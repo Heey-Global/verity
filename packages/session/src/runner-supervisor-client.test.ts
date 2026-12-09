@@ -2510,8 +2510,8 @@ describe('runSupervisorTrustedCli result validation', () => {
 
   it.each([
     [{ phase: 'validation', argumentIndex: 2 }, ' Refused element: command[3].'],
-    [{ phase: 'validation', argumentIndex: 255 }, ' Refused element: command[256].'],
-    [{ phase: 'validation', argumentIndex: 256 }, ''],
+    [{ phase: 'validation', argumentIndex: 254 }, ' Refused element: command[255].'],
+    [{ phase: 'validation', argumentIndex: 255 }, ''],
     [{ phase: 'validation', argumentIndex: -1 }, ''],
     [{ phase: 'validation', argumentIndex: '2' }, ''],
     [{ phase: 'materialization', argumentIndex: 2 }, ''],

@@ -869,6 +869,8 @@ async function validateTrustedCliArgumentList(
       interpreter = false;
     }
   }
+  // Nothing after the loop belongs to one argument.
+  position.index = undefined;
 }
 
 const TRUSTED_CLI_SECRET_DIR = '/run/verity-runner/secrets';

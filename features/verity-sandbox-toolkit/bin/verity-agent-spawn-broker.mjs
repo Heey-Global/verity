@@ -2481,6 +2481,7 @@ async function validateTrustedCliArgumentList(command, args, cwd, executablePath
       interpreter = false;
     }
   }
+  position.index = void 0;
 }
 var TRUSTED_CLI_SECRET_DIR = "/run/verity-runner/secrets";
 function trustedCliSecretPath(name, options, correlationId) {

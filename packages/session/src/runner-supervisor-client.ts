@@ -541,7 +541,7 @@ export async function runSupervisorTrustedCli(
               ...(candidate.phase === 'validation' &&
               Number.isSafeInteger(candidate.argumentIndex) &&
               Number(candidate.argumentIndex) >= 0 &&
-              Number(candidate.argumentIndex) < TRUSTED_CLI_MAX_COMMAND_ELEMENTS
+              Number(candidate.argumentIndex) < TRUSTED_CLI_MAX_COMMAND_ELEMENTS - 1
                 ? { commandIndex: Number(candidate.argumentIndex) + 1 }
                 : {}),
             }
