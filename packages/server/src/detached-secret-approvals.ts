@@ -12,11 +12,13 @@ import type {
 import type { McpGatewayDeps } from './mcp-gateway.js';
 import { brokeredSecretReferences, referencedSnapshot } from './brokered-http-tool.js';
 import { listProjectSecretSources } from './project-secret-sources.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
+import { plaintextReferencesOf, secretRunDelivery } from './secret-run-delivery.js';
+import { trustedCliRequestSchema } from '@verity/secret-contracts';
 import { mayApproveBuiltinSnapshot } from './permission-decision-authority.js';
 import {
   brokeredSecretSource,
   snapshotHasPlaintext,
-  snapshotPlaintext,
   tryParseBrokeredDopplerBinding,
 } from './brokered-doppler-binding.js';
 
@@ -38,7 +40,10 @@ function currentSnapshotMatcher(gateway: Pick<McpGatewayDeps, 'authorizationSnap
   };
 }
 
-type BindingStore = Pick<EventStore, 'projectDopplerBindings' | 'safeSecrets'>;
+type BindingStore = Pick<
+  EventStore,
+  'projectDopplerBindings' | 'safeSecrets' | 'secretDestinations'
+>;
 
 /** Compares a receipt with the project's stored bindings without contacting a
  * provider. Only a failed binding read is unknown; a request that no longer
@@ -46,19 +51,38 @@ type BindingStore = Pick<EventStore, 'projectDopplerBindings' | 'safeSecrets'>;
 async function storedSnapshotState(
   record: BrokeredToolApprovalRecord,
   bindings: () => ReturnType<typeof listProjectSecretSources>,
+  store: Pick<EventStore, 'secretDestinations'>,
 ): Promise<'current' | 'stale' | 'unknown'> {
-  const recorded = tryParseBrokeredDopplerBinding(record.authorizationSnapshot);
-  if (!recorded) return 'stale';
+  if (!tryParseBrokeredDopplerBinding(record.authorizationSnapshot)) return 'stale';
   let current;
   try {
     current = await bindings();
   } catch {
     return 'unknown';
   }
+  let input: unknown;
+  let references: readonly string[];
   try {
-    const references = brokeredSecretReferences(record.toolName, JSON.parse(record.canonicalInput));
-    // Destinations are not read here, so the plaintext set is taken as recorded.
-    const snapshot = referencedSnapshot(current, references, snapshotPlaintext(recorded));
+    input = JSON.parse(record.canonicalInput);
+    references = brokeredSecretReferences(record.toolName, input);
+  } catch {
+    return 'stale';
+  }
+  // A receipt that names other plaintext than the stored destinations now call for,
+  // including one from before plaintext approvals, can never run (ADR 0036).
+  let plaintext: string[] = [];
+  if (record.toolName === 'verity_secret_run') {
+    const request = trustedCliRequestSchema.safeParse(input);
+    if (!request.success) return 'stale';
+    try {
+      const policy = createSecretDestinationPolicy(store);
+      plaintext = plaintextReferencesOf(await secretRunDelivery(policy, current, request.data));
+    } catch {
+      return 'unknown';
+    }
+  }
+  try {
+    const snapshot = referencedSnapshot(current, references, plaintext);
     return JSON.stringify(snapshot) === record.authorizationSnapshot ? 'current' : 'stale';
   } catch {
     return 'stale';
@@ -68,12 +92,16 @@ async function storedSnapshotState(
 function historySnapshotMatcher(store: BindingStore) {
   const byProject = new Map<string, ReturnType<typeof listProjectSecretSources>>();
   return async (record: BrokeredToolApprovalRecord): Promise<boolean> =>
-    (await storedSnapshotState(record, () => {
-      const bindings =
-        byProject.get(record.projectId) ?? listProjectSecretSources(store, record.projectId);
-      byProject.set(record.projectId, bindings);
-      return bindings;
-    })) === 'current';
+    (await storedSnapshotState(
+      record,
+      () => {
+        const bindings =
+          byProject.get(record.projectId) ?? listProjectSecretSources(store, record.projectId);
+        byProject.set(record.projectId, bindings);
+        return bindings;
+      },
+      store,
+    )) === 'current';
 }
 
 /** Restoring a card never restores a caller or executes a tool. Approval is a receipt
@@ -199,7 +227,7 @@ export function configureDetachedSecretApprovals(input: {
         // Retire it so the next identical request gets a fresh card; keep it while
         // the bindings cannot be read.
         const bindings = () => listProjectSecretSources(store, record.projectId);
-        if ((await storedSnapshotState(record, bindings)) === 'stale')
+        if ((await storedSnapshotState(record, bindings, store)) === 'stale')
           await approvals.retirePending(record.id, sessionId);
       }
       return requests;

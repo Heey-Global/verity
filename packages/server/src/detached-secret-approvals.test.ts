@@ -51,7 +51,10 @@ const secretRun = (id: string, bindings: ProjectDopplerBinding[]) => ({
     secrets: [{ secretAlias: 'SERVICE_REGION', env: 'SERVICE_REGION' }],
     command: ['/usr/bin/env'],
   }),
-  authorizationSnapshot: JSON.stringify(referencedSnapshot(bindings, ['SERVICE_REGION'])),
+  // The secret has no destinations, so the gateway binds it as plaintext (ADR 0036).
+  authorizationSnapshot: JSON.stringify(
+    referencedSnapshot(bindings, ['SERVICE_REGION'], ['SERVICE_REGION']),
+  ),
 });
 
 function harness({
@@ -90,6 +93,7 @@ function harness({
       getSession,
       projectDopplerBindings: { list: bindings },
       safeSecrets: { listAvailable: async () => [], getAvailable: getSecret },
+      secretDestinations: { ofBuiltin: async () => new Map(), ofDoppler: async () => new Map() },
       hasProjectPermission,
     } as unknown as Parameters<typeof configureDetachedSecretApprovals>[0]['store'],
     approvals: {
@@ -271,6 +275,24 @@ it('retires pending receipts whose bindings changed, but keeps those it cannot j
     ['obsolete', 'session'],
     ['malformed', 'session'],
   ]);
+});
+
+// Bound before plaintext approvals, it names no plaintext, yet its secret has no
+// destinations: it can never run, so it must not linger without a card (ADR 0036).
+it('retires a receipt from before plaintext approvals for a secret without destinations', async () => {
+  const earlier = {
+    ...secretRun('earlier', [staging]),
+    authorizationSnapshot: JSON.stringify(referencedSnapshot([staging], ['SERVICE_REGION'])),
+  };
+  const kept = secretRun('kept', [staging]);
+  const { provider, snapshot, retirePending } = harness({
+    pending: [earlier, kept],
+    bindings: async () => [staging],
+  });
+  snapshot.mockRejectedValue(new Error('temporarily unavailable'));
+
+  await provider.list('session');
+  expect(retirePending.mock.calls).toEqual([['earlier', 'session']]);
 });
 
 it.each([
