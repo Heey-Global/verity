@@ -1184,6 +1184,7 @@ export async function issueSecretPlaceholder(options: {
 export async function renewSecretPlaceholder(options: {
   socketPath: string;
   request: SecretPlaceholderRenew;
+  signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<SecretPlaceholderIssued> {
   const answer = await exchange(
@@ -1191,6 +1192,7 @@ export async function renewSecretPlaceholder(options: {
     { type: 'placeholder-renew', version: 1, request: options.request },
     {
       timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      signal: options.signal,
       failure: () => new SecretSafeUnavailableError(),
     },
   );
@@ -1203,6 +1205,7 @@ export async function renewSecretPlaceholder(options: {
 export async function revokeSecretPlaceholder(options: {
   socketPath: string;
   request: SecretPlaceholderRevoke;
+  signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<void> {
   const answer = await exchange(
@@ -1210,6 +1213,7 @@ export async function revokeSecretPlaceholder(options: {
     { type: 'placeholder-revoke', version: 1, request: options.request },
     {
       timeoutMs: options.timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
+      signal: options.signal,
       failure: () => new SecretSafeUnavailableError(),
     },
   );

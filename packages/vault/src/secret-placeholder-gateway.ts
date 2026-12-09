@@ -181,6 +181,50 @@ function refuse(response: ServerResponse, status: number, reason: string): void 
   response.end(body);
 }
 
+const HOST_WINDOW_MS = 60_000;
+
+/**
+ * The distinct hosts each peer opened tunnels to in its current minute. Windows that have
+ * run out are dropped at most once a minute, so a gateway that serves many short-lived
+ * sandboxes keeps only the peers of the last two minutes.
+ */
+export class HostAdmission {
+  private readonly windows = new Map<string, { since: number; hosts: Set<string> }>();
+  private sweptAt: number;
+
+  constructor(
+    private readonly maxPerMinute: number,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.sweptAt = now();
+  }
+
+  /** Whether `peer` may open a tunnel to `host` now, counting it if so. */
+  admit(peer: string, host: string): boolean {
+    const now = this.now();
+    if (now - this.sweptAt >= HOST_WINDOW_MS) {
+      for (const [key, window] of this.windows) {
+        if (now - window.since >= HOST_WINDOW_MS) this.windows.delete(key);
+      }
+      this.sweptAt = now;
+    }
+    let window = this.windows.get(peer);
+    if (window === undefined || now - window.since >= HOST_WINDOW_MS) {
+      window = { since: now, hosts: new Set() };
+      this.windows.set(peer, window);
+    }
+    if (window.hosts.has(host)) return true;
+    if (window.hosts.size >= this.maxPerMinute) return false;
+    window.hosts.add(host);
+    return true;
+  }
+
+  /** How many peers the admission still remembers. */
+  get peers(): number {
+    return this.windows.size;
+  }
+}
+
 export async function startPlaceholderGateway(
   options: PlaceholderGatewayOptions,
 ): Promise<PlaceholderGateway> {
@@ -196,21 +240,7 @@ export async function startPlaceholderGateway(
   let closed = false;
   // Tunnels each peer holds, so one sandbox cannot take every connection of the gateway.
   const perPeer = new Map<string, number>();
-  const recentHosts = new Map<string, { since: number; hosts: Set<string> }>();
-  const maxHostsPerMinute = options.maxHostsPerMinute ?? MAX_HOSTS_PER_MINUTE;
-  /** Whether `peer` may open a tunnel to `host` now, counting it if so. */
-  const admitHost = (peer: string, host: string): boolean => {
-    const now = Date.now();
-    let window = recentHosts.get(peer);
-    if (window === undefined || now - window.since >= 60_000) {
-      window = { since: now, hosts: new Set() };
-      recentHosts.set(peer, window);
-    }
-    if (window.hosts.has(host)) return true;
-    if (window.hosts.size >= maxHostsPerMinute) return false;
-    window.hosts.add(host);
-    return true;
-  };
+  const hostAdmission = new HostAdmission(options.maxHostsPerMinute ?? MAX_HOSTS_PER_MINUTE);
   // The inner server never listens, so Node enforces no header timeout, and its keep-alive
   // timer is cleared as soon as a request begins: a head sent a byte at a time would hold
   // a tunnel forever. This deadline does not move until a request head is complete.
@@ -285,7 +315,7 @@ export async function startPlaceholderGateway(
         else perPeer.set(peer, left);
       };
       socket.once('close', release);
-      if (!admitHost(peer, host)) return refuseTunnel(socket, '429 Too Many Requests');
+      if (!hostAdmission.admit(peer, host)) return refuseTunnel(socket, '429 Too Many Requests');
       let leaf;
       try {
         leaf = await issueLeaf(host);

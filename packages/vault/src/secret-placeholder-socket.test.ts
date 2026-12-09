@@ -11,6 +11,7 @@ import {
   renewSecretPlaceholder,
   revokeSecretPlaceholder,
   SecretSafeOutdatedError,
+  SecretSafeUnavailableError,
   secretHttpSocketPath,
   startSecretHttpServer,
   type SecretHttpServer,
@@ -113,6 +114,25 @@ describe('placeholder dialogues on the Safe socket', () => {
         request: { placeholder, destinations: ['files.example.com'], ttlSeconds: 60 },
       }),
     ).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
+  });
+
+  // The Server cancels these with its request; a cancelled one must not reach the Safe.
+  it('sends no renew or revoke once its signal is aborted', async () => {
+    const placeholders = new SecretPlaceholderRegistry();
+    const socketPath = await start({ placeholders });
+    const { placeholder } = await issueSecretPlaceholder({ socketPath, request, source });
+    const signal = AbortSignal.abort();
+    await expect(
+      renewSecretPlaceholder({
+        socketPath,
+        request: { placeholder, destinations: ['api.example.com'], ttlSeconds: 60 },
+        signal,
+      }),
+    ).rejects.toBeInstanceOf(SecretSafeUnavailableError);
+    await expect(
+      revokeSecretPlaceholder({ socketPath, request: { placeholder }, signal }),
+    ).rejects.toBeInstanceOf(SecretSafeUnavailableError);
+    expect(placeholders.exchange(PEER, 'api.example.com', placeholder)).toBeDefined();
   });
 
   it('refuses to issue without a registry, before resolving the value', async () => {
