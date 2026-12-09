@@ -758,11 +758,19 @@ class ManagedTests(unittest.TestCase):
             with self.assertRaises(managed.base.PreflightError):
                 managed.verify_runtime(self.root, self.execute)
         self.assertEqual(self.runtime_status()['reason'], 'docker_host_unsupported')
-        # The later stop keeps the specific reason; package drift has no public code.
+        # The later stop keeps the specific reason.
         managed.record_controller_stop(self.root)
         self.assertEqual(self.runtime_status()['reason'], 'docker_host_unsupported')
+        # Package drift has its own code: the Updater re-assesses exactly this one.
         changed = managed.base.PreflightError('native_packages_changed', 'runtime_preflight')
         with patch.object(managed.base, 'runtime_preflight', side_effect=changed):
+            with self.assertRaises(managed.base.PreflightError):
+                managed.verify_runtime(self.root, self.execute)
+        self.assertEqual(self.runtime_status(), {'version': 1, 'state': 'unavailable',
+                                                 'reason': 'native_packages_changed'})
+        # A changed host identity has no public code and is never re-assessed automatically.
+        identity = managed.base.PreflightError('native_identity_changed', 'runtime_preflight')
+        with patch.object(managed.base, 'runtime_preflight', side_effect=identity):
             with self.assertRaises(managed.base.PreflightError):
                 managed.verify_runtime(self.root, self.execute)
         self.assertEqual(self.runtime_status()['reason'], 'controller_failed')

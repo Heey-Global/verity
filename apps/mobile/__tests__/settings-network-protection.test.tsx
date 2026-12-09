@@ -99,6 +99,10 @@ it.each([
     'native_package_unavailable',
     'A required host package is unavailable from the configured package repositories.',
   ],
+  [
+    'native_packages_changed',
+    'Host packages changed since the last assessment. Verity re-assesses the host automatically.',
+  ],
   ['relay_runtime_missing', 'The required project or relay runtime is missing.'],
   ['provisioning_in_progress', 'Automatic host service provisioning is in progress.'],
   [

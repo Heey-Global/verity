@@ -146,7 +146,7 @@ export async function provisionProjectEgressHost(
 
 type ProvisionRequest = ProjectEgressProvisionRequest;
 
-interface ProvisionOptions {
+export interface ProvisionOptions {
   docker: ProvisionDocker;
   request: ProvisionRequest;
   spec: ServerDeploymentSpec;
@@ -191,7 +191,8 @@ async function assessmentGrant(options: ProvisionOptions, operation: string) {
   return { volume: root.name, channelPath: join(root.source, 'update-channel.json') };
 }
 
-async function runProjectEgressProvision(options: ProvisionOptions): Promise<boolean> {
+/** Runs the signed provisioning payload for an already admitted request. */
+export async function runProjectEgressProvision(options: ProvisionOptions): Promise<boolean> {
   const { docker, request, spec } = options;
   const statePath = installerStatePath(spec);
   const key = createHash('sha256')
@@ -315,6 +316,26 @@ async function runProjectEgressProvision(options: ProvisionOptions): Promise<boo
   return true;
 }
 
+/** The last staging assessment the Updater started, or `undefined` before the first. */
+export async function readStagingAssessmentMarker(
+  managedRoot: string,
+): Promise<{ image: unknown; completed: boolean; completionVersion: unknown } | undefined> {
+  let marker: unknown;
+  try {
+    marker = JSON.parse(await readFile(join(managedRoot, MANAGED_STAGING_ASSESSMENT_FILE), 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  if (typeof marker !== 'object' || marker === null) return undefined;
+  const record = marker as Record<string, unknown>;
+  return {
+    image: record.image,
+    completed: record.completed === true,
+    completionVersion: record.completionVersion,
+  };
+}
+
 /** The successor completes pending host provisioning from its own installed
  * authority, not by fabricating an update journal for the predecessor's hook. */
 export async function reconcileInstalledProjectEgressHost(options: {
@@ -348,24 +369,9 @@ export async function reconcileInstalledProjectEgressHost(options: {
       )
     )
       return 'mounts-pending';
-    try {
-      const marker: unknown = JSON.parse(
-        await readFile(join(options.managedRoot, MANAGED_STAGING_ASSESSMENT_FILE), 'utf8'),
-      );
-      if (
-        typeof marker === 'object' &&
-        marker !== null &&
-        'image' in marker &&
-        marker.image === installed &&
-        'completed' in marker &&
-        marker.completed === true &&
-        'completionVersion' in marker &&
-        marker.completionVersion === 2
-      )
-        return 'already-attempted';
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
+    const marker = await readStagingAssessmentMarker(options.managedRoot);
+    if (marker?.image === installed && marker.completed && marker.completionVersion === 2)
+      return 'already-attempted';
     const operationId = createHash('sha256')
       .update(`${state.spec.deploymentId}\0installed-staging-assessment-v2\0${installed}`)
       .digest('hex')
