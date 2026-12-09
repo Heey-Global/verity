@@ -16,6 +16,7 @@ import { databaseStorageBytes } from './embedded-build-storage.js';
 import { readNativeReclamation } from './storage-reclamation.js';
 import { sessionStorageDiagnostics } from './session-storage.js';
 import { dockerGcDiagnostics, type DockerGcReport } from './docker-gc.js';
+import type { ProjectEgressHealth } from './project-egress-health.js';
 
 export function createEmbeddedRuntimeDiagnostics(ctx: {
   config: Pick<
@@ -33,6 +34,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
   volumeUsage: Pick<DataVolumeUsage, 'diagnostics'> | undefined;
   provisioner: Pick<ProvisionerImpl, 'lastBuildFailure'> | undefined;
   getLastDockerGcReport: () => DockerGcReport | undefined;
+  projectEgressHealth: () => Promise<ProjectEgressHealth>;
 }) {
   const {
     config,
@@ -44,6 +46,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
     volumeUsage,
     provisioner,
     getLastDockerGcReport,
+    projectEgressHealth,
   } = ctx;
   return createRuntimeDiagnostics({
     dockerBaseUrl: config.dockerBaseUrl,
@@ -77,6 +80,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
       };
     },
     projectBuildFailure: (projectId) => provisioner?.lastBuildFailure(projectId),
+    projectEgress: () => projectEgressHealth(),
   });
 }
 

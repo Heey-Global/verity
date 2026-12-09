@@ -708,6 +708,86 @@ class ManagedTests(unittest.TestCase):
             self.provision(self.unsupported)
         self.assertEqual(self.relay.read_text(), '{"packetEnforcement":true}')
 
+    def test_update_resets_a_start_limited_controller_before_starting_it(self):
+        # Without the reset a controller that exhausted its start limit stays down
+        # through every later update, and the app only reports a missing socket.
+        self.assertTrue(self.provision()['available'])
+        link = self.calls.index(('/usr/bin/systemctl', 'daemon-reload'))
+        reset = self.calls.index(('/usr/bin/systemctl', 'reset-failed', 'verity-egress-bootstrap.service', managed.SERVICE), link)
+        self.assertLess(reset, self.calls.index(('/usr/bin/systemctl', 'start', managed.SERVICE), reset))
+
+    def runtime_status(self):
+        return json.loads((self.root / 'run/verity-egress/status.json').read_text())
+
+    def test_stopped_controller_replaces_a_stale_ready_status(self):
+        self.assertTrue(self.provision()['available'])
+        self.assertEqual(self.runtime_status()['state'], 'ready')
+        directory = (self.root / 'run/verity-egress').stat().st_ino
+        managed.record_controller_stop(self.root)
+        self.assertEqual(self.runtime_status(), {'version': 1, 'state': 'unavailable', 'reason': 'controller_failed'})
+        # The Server bind-mounts this directory; it must keep its inode.
+        self.assertEqual((self.root / 'run/verity-egress').stat().st_ino, directory)
+        boot = json.loads((self.root / 'etc/verity-egress-server/status.json').read_text())
+        self.assertEqual(boot['reason'], 'controller_failed')
+
+    def test_controller_outcomes_never_replace_provisioning_outcomes(self):
+        self.provision()
+        for reason in ('provisioning_in_progress', 'runtime_unsupported', 'provisioning_failed'):
+            managed.write_status(self.root, CONTROL_GID, reason)
+            managed.record_controller_stop(self.root)
+            self.assertEqual(self.runtime_status()['reason'], reason)
+        with self.assertRaises(ValueError):
+            managed.record_controller_status(self.root, 'private detail')
+
+    def test_controller_leaves_the_status_to_a_running_provisioner(self):
+        # An unlocked stop hook could read `ready`, lose the race to a provisioner
+        # writing its own outcome, and then overwrite that outcome.
+        self.assertTrue(self.provision()['available'])
+        lock = self.root / 'var/lib/verity-egress/install.lock'
+        with open(lock, 'a') as held:
+            managed.fcntl.flock(held, managed.fcntl.LOCK_EX)
+            self.assertFalse(managed.record_controller_status(self.root, 'controller_failed', stopping=True))
+            self.assertEqual(self.runtime_status()['reason'], 'ready')
+        self.assertTrue(managed.record_controller_status(self.root, 'controller_failed', stopping=True))
+        self.assertEqual(self.runtime_status()['reason'], 'controller_failed')
+
+    def test_failed_start_preflight_names_its_reason_for_the_server(self):
+        self.assertTrue(self.provision()['available'])
+        drift = managed.base.PreflightError('docker_host_unsupported')
+        with patch.object(managed.base, 'runtime_preflight', side_effect=drift):
+            with self.assertRaises(managed.base.PreflightError):
+                managed.verify_runtime(self.root, self.execute)
+        self.assertEqual(self.runtime_status()['reason'], 'docker_host_unsupported')
+        # The later stop keeps the specific reason; package drift has no public code.
+        managed.record_controller_stop(self.root)
+        self.assertEqual(self.runtime_status()['reason'], 'docker_host_unsupported')
+        changed = managed.base.PreflightError('native_packages_changed', 'runtime_preflight')
+        with patch.object(managed.base, 'runtime_preflight', side_effect=changed):
+            with self.assertRaises(managed.base.PreflightError):
+                managed.verify_runtime(self.root, self.execute)
+        self.assertEqual(self.runtime_status()['reason'], 'controller_failed')
+        # A later passing preflight clears the outcome, so a crash after it is reported.
+        with patch.object(managed.base, 'runtime_preflight'):
+            managed.verify_runtime(self.root, self.execute)
+        self.assertEqual(self.runtime_status(), {'version': 1, 'state': 'ready', 'reason': 'ready'})
+        managed.record_controller_stop(self.root)
+        self.assertEqual(self.runtime_status()['reason'], 'controller_failed')
+
+    def test_controller_stop_is_recorded_after_the_denial_fence(self):
+        self.provision()
+        host = (self.root / managed.base.UNITS['verity-egress-host.service']).read_text().splitlines()
+        stops = [line for line in host if line.startswith('ExecStopPost=')]
+        self.assertEqual(len(stops), 2)
+        self.assertTrue(stops[0].endswith('project-egress-host-main.mjs deny'))
+        self.assertEqual(stops[1], 'ExecStopPost=-/usr/bin/python3 /usr/local/libexec/verity/'
+                                   'project-egress-managed.py record-controller-stop')
+        # The hooks run inside this unit and fail quietly: without root and these
+        # writable paths they would silently leave the stale `ready` in place.
+        self.assertIn('User=root', host)
+        writable = ' '.join(line.partition('=')[2] for line in host if line.startswith('ReadWritePaths='))
+        self.assertIn('/var/lib/verity-egress', writable.split())
+        self.assertIn('/run/verity-egress', writable.split())
+
     def test_accepted_install_never_stops_or_restarts_docker(self):
         self.assertTrue(self.provision()['available'])
         docker_mutations = [args for args in self.calls if any(
@@ -850,7 +930,9 @@ class ManagedTests(unittest.TestCase):
                           side_effect=lambda root, run, previous: order.append(('restore', previous))):
             previous, _ = self.failed_upgrade_with_serving_controller()
         self.assertEqual(order, [('restore', str(previous))])
-        reset = self.calls.index(('/usr/bin/systemctl', 'reset-failed', 'verity-egress-bootstrap.service', managed.SERVICE))
+        # Activation resets the limit too; only a reset after the rollback fence counts here.
+        deny = max(i for i, cmd in enumerate(self.calls) if cmd[-1] == 'deny')
+        reset = self.calls.index(('/usr/bin/systemctl', 'reset-failed', 'verity-egress-bootstrap.service', managed.SERVICE), deny)
         self.assertLess(reset, self.calls.index(('/usr/bin/systemctl', 'start', managed.SERVICE), reset))
 
     def test_unrestorable_runtime_reports_recovery_failure_without_starting(self):

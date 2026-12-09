@@ -1,9 +1,13 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   projectEgressAvailability,
   projectEgressFailure,
   projectEgressHealthReasons,
   projectEgressInstallationFailure,
+  projectEgressStatusReader,
   type ProjectEgressHealth,
 } from './project-egress-health.js';
 
@@ -124,4 +128,42 @@ it('keeps authenticated live inventory status authoritative over the persistent 
   });
   health.mockResolvedValue({ available: false, reason: 'service_unreachable' });
   expect(await status(true)).toEqual({ available: false, reason: 'controller_failed' });
+});
+it('reads the host status beside the control socket, in the shared bind mount', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'egress-status-'));
+  try {
+    await writeFile(
+      join(directory, 'status.json'),
+      '{"version":1,"state":"unavailable","reason":"controller_failed"}\n',
+    );
+    expect(projectEgressStatusReader(join(directory, 'control.sock'))()).toEqual({
+      version: 1,
+      state: 'unavailable',
+      reason: 'controller_failed',
+    });
+    expect(projectEgressStatusReader(undefined)()).toBeUndefined();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+it('explains every outcome the host controller records instead of a missing socket', async () => {
+  // Read from the host script: a reason it writes but the Server drops would
+  // silently fall back to `socket_missing`, which is what hid a failed controller.
+  const source = await readFile(
+    new URL('../../../scripts/project-egress-managed.py', import.meta.url),
+    'utf8',
+  );
+  const declared = /^CONTROLLER_PREFLIGHT_REASONS = frozenset\(\(([^)]*)\)\)/mu.exec(source)?.[1];
+  const reasons = [...(declared ?? '').matchAll(/'([a-z_]+)'/gu)].map((match) => match[1]!);
+  expect(reasons.length).toBeGreaterThan(0);
+  for (const reason of [...reasons, 'controller_failed']) {
+    const health = vi
+      .fn<() => Promise<ProjectEgressHealth>>()
+      .mockResolvedValue({ available: false, reason: 'socket_missing' });
+    const status = projectEgressAvailability(
+      () => ({ health }),
+      () => ({ version: 1, state: 'unavailable', reason }),
+    );
+    expect(await status(), reason).toEqual({ available: false, reason });
+  }
 });
