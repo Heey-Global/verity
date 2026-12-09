@@ -1369,14 +1369,16 @@ def verify_runtime(root=Path('/'), run=base.command):
     except Exception as error:
         # Runs as the controller's start preflight: name the failure for the Server
         # before systemd gives up, and keep the original error for the journal.
-        record_quietly(root, controller_failure_reason(error))
+        record_quietly(root, lambda: controller_failure_reason(error))
         raise
-    record_quietly(root, 'ready')
+    record_quietly(root, lambda: 'ready')
 
 
-def record_quietly(root, reason, stopping=False):
+def record_quietly(root, reason):
+    # Mapping happens inside: a failing status write must never replace the
+    # preflight error that systemd logs for the operator.
     try:
-        record_controller_status(root, reason, stopping)
+        record_controller_status(root, reason())
     except Exception:
         pass  # Status explains an outage; it must never decide one.
 
