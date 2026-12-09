@@ -168,7 +168,7 @@ import type { Kysely } from 'kysely';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { hostname, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { createEmbeddedModels, installEmbeddedModels } from './embedded-models.js';
 
 import { buildControlPlane } from './app.js';
@@ -222,7 +222,7 @@ import {
 import { installEmbeddedProjectRelayRuntime } from './embedded-project-relay-runtime.js';
 import type { ProjectRelayLifecycle } from './project-relay-lifecycle.js';
 import { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
-import { projectEgressAvailability } from './project-egress-health.js';
+import { projectEgressAvailability, projectEgressStatusReader } from './project-egress-health.js';
 import { createProjectEgressHostClient } from './project-egress-host-client.js';
 import { DockerProjectRuntime } from './project-runtime.js';
 import { createEmbeddedMatrix, installEmbeddedMatrix } from './embedded-matrix.js';
@@ -546,12 +546,7 @@ export async function buildEmbeddedServer(
   let projectEgress: ProjectEgressLifecycle | undefined = config.projectEgress;
   const projectEgressHealth = projectEgressAvailability(
     () => projectEgress,
-    () => {
-      if (!config.projectEgressSocketPath) return undefined;
-      return JSON.parse(
-        readFileSync(join(dirname(config.projectEgressSocketPath), 'status.json'), 'utf8'),
-      ) as unknown;
-    },
+    projectEgressStatusReader(config.projectEgressSocketPath),
     () => config.projectEgressProvisioningPending === true,
   );
   let provisioner: ProvisionerImpl | undefined;
@@ -1200,6 +1195,7 @@ export async function buildEmbeddedServer(
       volumeUsage,
       provisioner,
       getLastDockerGcReport: () => lastDockerGcReport,
+      projectEgressHealth: () => projectEgressHealth(),
     }),
     dockerTool: createEmbeddedDockerTool(config),
     ...(secretJobRuntimeReadiness !== undefined ? { secretJobRuntimeReadiness } : {}),

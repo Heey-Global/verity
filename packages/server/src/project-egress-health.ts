@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
 /** Public diagnostics are a fixed vocabulary; never expose host errors or configuration. */
 export const projectEgressHealthReasons = [
   'ready',
@@ -100,6 +103,15 @@ export function projectEgressInstallationFailure(input: unknown): ProjectEgressH
   )
     return undefined;
   return { available: false, reason: status.reason };
+}
+
+/** Reads the host's provisioning status beside the control socket. It shares the
+ * socket's bind mount, so it can explain why the socket is missing. */
+export function projectEgressStatusReader(socketPath: string | undefined): () => unknown {
+  return () =>
+    socketPath
+      ? (JSON.parse(readFileSync(join(dirname(socketPath), 'status.json'), 'utf8')) as unknown)
+      : undefined;
 }
 
 /** Host egress availability for Settings, cached for ten seconds so a hung host service

@@ -193,6 +193,48 @@ def write_status(root, gid, reason, available=False):
     return {'available': available, 'reason': reason, 'controlGid': gid}
 
 
+# Preflight reasons the Server's readiness vocabulary already names; every other
+# controller failure is reported as controller_failed. Never a raw error.
+CONTROLLER_PREFLIGHT_REASONS = frozenset(('docker_host_unsupported', 'relay_runtime_missing',
+                                          'native_package_unavailable'))
+CONTROLLER_REASONS = CONTROLLER_PREFLIGHT_REASONS | {'ready', 'controller_failed'}
+
+
+def record_controller_status(root, reason, stopping=False):
+    """Keep the runtime status in step with the controller's own lifecycle.
+
+    The controller removes its socket when it stops, but the runtime status kept
+    the last provisioning outcome: a controller that later failed its start
+    preflight looked like a missing socket instead of a failed host service.
+    A start preflight records its outcome (`ready` or a failure reason); a stop
+    only replaces `ready`, so it never hides the preflight reason that caused it.
+    Provisioning outcomes (in progress, unsupported, failed) are never replaced.
+    The boot copy under /etc already records an unavailable reboot fallback.
+    """
+    if reason not in CONTROLLER_REASONS:
+        raise ValueError('Unsupported controller status reason')
+    path = root / 'run/verity-egress/status.json'
+    base.trusted_parent(path, root)
+    # Never create the bind-mounted directory: the Server mounted the existing inode.
+    gid = path.parent.lstat().st_gid
+    try:
+        current = json.loads(path.read_bytes())
+    except (FileNotFoundError, ValueError):
+        current = None  # Missing or corrupt status cannot establish a provisioning outcome.
+    if isinstance(current, dict):
+        replaceable = {'ready'} if stopping else CONTROLLER_REASONS
+        if current.get('reason') not in replaceable:
+            return False
+    value = {'version': 1, 'state': 'ready' if reason == 'ready' else 'unavailable', 'reason': reason}
+    shared_file(path, (json.dumps(value, sort_keys=True) + '\n').encode(), gid)
+    return True
+
+
+def controller_failure_reason(error):
+    diagnostic = base.failure_diagnostic(error, 'runtime_preflight_failed', 'runtime_preflight')
+    return diagnostic['reason'] if diagnostic['reason'] in CONTROLLER_PREFLIGHT_REASONS else 'controller_failed'
+
+
 def unit_files(files, gid, root=Path('/'), data_volume=None):
     units = {}
     for name, relative in base.UNITS.items():
@@ -215,6 +257,12 @@ def unit_files(files, gid, root=Path('/'), data_volume=None):
             # controller's ProtectSystem=strict filesystem namespace.
             content = content.replace('ReadWritePaths=',
                                       'ReadWritePaths=/etc/verity-egress /var/lib/verity/protected-build ', 1)
+            # After the denial fence: replace a stale `ready` so the Server reports a
+            # stopped or failed controller instead of only a missing socket.
+            content = re.sub(r'^(ExecStopPost=.*)$', lambda match: match[1] +
+                             '\nExecStopPost=-/usr/bin/python3 /usr/local/libexec/verity/'
+                             'project-egress-managed.py record-controller-stop',
+                             content, count=1, flags=re.M)
             content = content.replace('ExecStartPre=',
                                       'ExecStartPre=/usr/bin/python3 /usr/local/libexec/verity/'
                                       'project-egress-managed.py verify-runtime\n'
@@ -1131,6 +1179,9 @@ def activate(root, run, release, files, configs, gid):
             base.atomic_file(root / relative, data, 0o600 if relative in configs else
                              0o755 if relative.endswith('/protected-build-attempt') else 0o644)
         run('/usr/bin/systemctl', 'daemon-reload')
+        # A controller that exhausted its start limit (for example after host
+        # package drift) would refuse this start; every update gets a fresh one.
+        run('/usr/bin/systemctl', 'reset-failed', 'verity-egress-bootstrap.service', SERVICE)
         # Starting the bootstrap does not restart an already-running Docker daemon.
         run('/usr/bin/systemctl', 'start', 'verity-egress-bootstrap.service')
         run('/usr/bin/systemctl', 'start', SERVICE)
@@ -1313,6 +1364,29 @@ def provision(source, relay=None, authority=None, gid=65531, root=Path('/'), run
 
 
 def verify_runtime(root=Path('/'), run=base.command):
+    try:
+        verify_runtime_profile(root, run)
+    except Exception as error:
+        # Runs as the controller's start preflight: name the failure for the Server
+        # before systemd gives up, and keep the original error for the journal.
+        record_quietly(root, controller_failure_reason(error))
+        raise
+    record_quietly(root, 'ready')
+
+
+def record_quietly(root, reason, stopping=False):
+    try:
+        record_controller_status(root, reason, stopping)
+    except Exception:
+        pass  # Status explains an outage; it must never decide one.
+
+
+def record_controller_stop(root=Path('/')):
+    """ExecStopPost: a stopped controller is unavailable until a live probe proves otherwise."""
+    record_controller_status(root, 'controller_failed', stopping=True)
+
+
+def verify_runtime_profile(root, run):
     # Production evidence always wins; a candidate never upgrades that evidence.
     try:
         base.runtime_preflight(root, run, str(root / 'opt/verity-egress/node'))
@@ -1342,6 +1416,7 @@ def main():
     maintain = actions.add_parser('maintain')
     maintain.add_argument('--installer-lock', type=Path, required=True)
     actions.add_parser('verify-runtime')
+    actions.add_parser('record-controller-stop')
     args = parser.parse_args()
     try:
         if args.action == 'maintain':
@@ -1349,6 +1424,9 @@ def main():
             return
         if args.action == 'verify-runtime':
             verify_runtime()
+            return
+        if args.action == 'record-controller-stop':
+            record_controller_stop()
             return
         if args.action == 'recover':
             recover_boot()

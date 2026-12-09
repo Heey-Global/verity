@@ -8,6 +8,7 @@ import { availableParallelism, freemem, loadavg, totalmem } from 'node:os';
 import { getHeapStatistics } from 'node:v8';
 import { z } from 'zod';
 import type { DependencyCapacity } from './dependency-capacity.js';
+import { projectEgressHealthReasons, type ProjectEgressHealth } from './project-egress-health.js';
 import { parseUnixBaseUrl } from './docker.js';
 
 const number = z.number().finite().nonnegative();
@@ -333,6 +334,11 @@ export const runtimeDiagnosticSnapshotSchema = z.object({
     .optional(),
   buildStorageEvidence: buildStorageEvidenceSchema.optional(),
   builderMigration: builderMigrationSchema.optional(),
+  /** Network protection host service readiness: a fixed reason code, never host detail. */
+  projectEgress: z
+    .object({ available: z.boolean(), reason: z.enum(projectEgressHealthReasons) })
+    .strict()
+    .optional(),
   observedAt: timestamp,
   window: z.object({ since: timestamp, until: timestamp }),
   resources: z.object({
@@ -719,6 +725,8 @@ export function createRuntimeDiagnostics(deps: {
   projectBuildFailure?:
     ((projectId: string) => { recordedAt: string; tail: string } | undefined) | undefined;
   readHostSnapshot?: (() => Promise<string>) | undefined;
+  /** The same cached readiness the network protection setting shows. */
+  projectEgress?: (() => Promise<ProjectEgressHealth>) | undefined;
   now?: () => number;
 }) {
   return async (request: {
@@ -1162,6 +1170,15 @@ export function createRuntimeDiagnostics(deps: {
     } catch {
       /* Missing evidence is not zero usage. */
     }
+    let projectEgress: ProjectEgressHealth | undefined;
+    try {
+      const health = await deps.projectEgress?.();
+      // Copy only the public fields; a lifecycle may carry more.
+      if (health !== undefined)
+        projectEgress = { available: health.available, reason: health.reason };
+    } catch {
+      /* An unanswered readiness probe is reported by its absence, not as unavailable. */
+    }
     return runtimeDiagnosticSnapshotSchema.parse({
       ...(dependencyCapacity ? { dependencyCapacity } : {}),
       ...(storageReclamation ? { storageReclamation } : {}),
@@ -1201,6 +1218,7 @@ export function createRuntimeDiagnostics(deps: {
           }),
       ...(buildStorageEvidence === undefined ? {} : { buildStorageEvidence }),
       ...(builderMigration === undefined ? {} : { builderMigration }),
+      ...(projectEgress === undefined ? {} : { projectEgress }),
       observedAt: new Date(now).toISOString(),
       window,
       resources,

@@ -169,6 +169,29 @@ describe('runtime diagnostics', () => {
     expect(unknown.dependencyCapacity).not.toHaveProperty('reservedInodes');
   });
 
+  it('reports network protection readiness as a fixed reason code only', async () => {
+    // A stopped host controller was invisible to diagnostics: the app showed
+    // `socket_missing` while every diagnostic section looked healthy.
+    const projectEgress = vi.fn(async () => ({
+      available: false,
+      reason: 'controller_failed' as const,
+      detail: '/run/verity-egress/control.sock',
+    }));
+    const result = await createRuntimeDiagnostics({ ...fixture(), projectEgress })({});
+    expect(result.projectEgress).toEqual({ available: false, reason: 'controller_failed' });
+    expect(
+      runtimeDiagnosticSnapshotSchema.safeParse({
+        ...result,
+        projectEgress: { available: false, reason: 'ENOENT /run/verity-egress' },
+      }).success,
+    ).toBe(false);
+    const unanswered = await createRuntimeDiagnostics({
+      ...fixture(),
+      projectEgress: () => Promise.reject(new Error('probe failed')),
+    })({});
+    expect(unanswered).not.toHaveProperty('projectEgress');
+  });
+
   it('correlates scoped lifecycle, memory and technical errors without exposing raw source data', async () => {
     const deps = fixture();
     const result = await createRuntimeDiagnostics(deps)({
