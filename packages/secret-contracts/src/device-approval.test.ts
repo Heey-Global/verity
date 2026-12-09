@@ -1,0 +1,248 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEVICE_APPROVAL_MAX_SECONDS,
+  approvalDeviceEnrollmentSchema,
+  deviceApprovalIdSchema,
+  deviceApprovalRequestPreimage,
+  deviceApprovalSigningText,
+  deviceApprovalStatementSchema,
+  deviceLabelSchema,
+  devicePublicKeySchema,
+  deviceSignatureSchema,
+  emergencyStopStateSchema,
+  type DeviceApprovalStatement,
+} from './index.js';
+
+/**
+ * The fixed vector of `test-vectors/device-approval-v1.json`, restated here because this
+ * package has no file access. `packages/vault` checks the signature over the same text:
+ * if the encoding changes, approvals an app of an earlier release signs are refused.
+ */
+const VECTOR = {
+  publicKey:
+    'BBOQU9eCNJ_TUk2mWvmDEvD66D0gRLh0XjWR-tesHC5zZfU3ULFvjNzzyz0FCXWBxbGw1CtYnO3S0I1Yrh_aIcg',
+  keyId: '3fb24101f3d1dc7a7e6512f607336975880084cc33a827025d79057c5ebf82d6',
+  signature:
+    'jo0dQ1cyPCS2HRfZwkqVkR-XMj_KdeSYvmFswMNohEP4vrTiAjbkvrDm4Y-SutG57FgPmCXkwPP__ibmH1hAxw',
+  text:
+    'verity-device-approval-v1\n' +
+    '{"approvalId":"AAECAwQFBgcICQoLDA0ODw",' +
+    '"deviceKeyId":"3fb24101f3d1dc7a7e6512f607336975880084cc33a827025d79057c5ebf82d6",' +
+    '"expiresAt":"2026-12-09T14:35:00Z","host":"events.example.com",' +
+    '"issuedAt":"2026-12-09T14:30:00Z","kind":"http","projectId":"shop",' +
+    `"requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
+    '"secrets":[{"secretId":"sec_1","version":2}],"v":1}',
+};
+
+const commonFields = () => ({
+  v: 1 as const,
+  safe: 'a'.repeat(64),
+  approvalId: 'AAECAwQFBgcICQoLDA0ODw',
+  deviceKeyId: VECTOR.keyId,
+  issuedAt: '2026-12-09T14:30:00Z',
+  expiresAt: '2026-12-09T14:35:00Z',
+});
+
+/** Field order differs from the canonical order on purpose. */
+const httpStatement = (): Extract<DeviceApprovalStatement, { kind: 'http' }> => ({
+  ...commonFields(),
+  kind: 'http',
+  projectId: 'shop',
+  secrets: [{ secretId: 'sec_1', version: 2 }],
+  requestSha256: 'b'.repeat(64),
+  host: 'events.example.com',
+});
+
+describe('device approval encoding (ADR 0038)', () => {
+  it('produces the recorded bytes: canonical key order, no whitespace, after the domain', () => {
+    expect(deviceApprovalSigningText(httpStatement())).toBe(VECTOR.text);
+  });
+
+  it('refuses to encode a statement the schema refuses', () => {
+    // Signing unchecked input would let a non-ASCII or unknown field reach the signed bytes,
+    // and the Safe would encode it differently from the app.
+    expect(() =>
+      deviceApprovalSigningText({
+        ...httpStatement(),
+        extra: 1,
+      } as unknown as DeviceApprovalStatement),
+    ).toThrow();
+    expect(() => deviceApprovalSigningText({ ...httpStatement(), projectId: 'shöp' })).toThrow();
+  });
+
+  it('separates request digests by kind and from statements', () => {
+    const request = { url: 'https://events.example.com/v1', secretAlias: 'ATTENDEE_API_KEY' };
+    const preimage = deviceApprovalRequestPreimage('http', request);
+    expect(preimage).toBe(
+      'verity-device-approval-request-v1\nhttp\n' +
+        '{"secretAlias":"ATTENDEE_API_KEY","url":"https://events.example.com/v1"}',
+    );
+    expect(deviceApprovalRequestPreimage('cli', request)).not.toBe(preimage);
+  });
+});
+
+describe('device approval statements (ADR 0038)', () => {
+  it('bounds each kind by its longest validity', () => {
+    // A longer window would keep a stolen approval usable beyond what the card promised.
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 9, 14) + seconds * 1000);
+    const iso = (date: Date) => date.toISOString().replace('.000', '');
+    const { host: _host, ...withoutHost } = { ...httpStatement(), kind: 'http' as const };
+    void _host;
+    const base = { ...withoutHost, issuedAt: iso(at(0)) };
+    for (const [kind, extra] of [
+      ['http', { host: 'events.example.com' }],
+      ['cli', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'placeholder' }] }],
+      ['dev-server', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] }],
+    ] as const) {
+      const max = DEVICE_APPROVAL_MAX_SECONDS[kind];
+      const statement = (seconds: number) => ({
+        ...base,
+        ...extra,
+        kind,
+        expiresAt: iso(at(seconds)),
+      });
+      expect(deviceApprovalStatementSchema.safeParse(statement(max)).success, kind).toBe(true);
+      expect(deviceApprovalStatementSchema.safeParse(statement(max + 1)).success, kind).toBe(false);
+      expect(deviceApprovalStatementSchema.safeParse(statement(0)).success, kind).toBe(false);
+    }
+  });
+
+  it('refuses statements that would widen what a signature covers', () => {
+    const refused: Record<string, unknown>[] = [
+      { host: '*.example.com' },
+      { host: 'events.example.com:443' },
+      {
+        secrets: [
+          { secretId: 'sec_1', version: 2 },
+          { secretId: 'sec_1', version: 3 },
+        ],
+      },
+      { secrets: [] },
+      { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] },
+      { v: 2 },
+      { approvalId: 'AAECAwQFBgcICQoLDA0ODx' },
+    ];
+    for (const change of refused) {
+      expect(
+        deviceApprovalStatementSchema.safeParse({ ...httpStatement(), ...change }).success,
+        JSON.stringify(change),
+      ).toBe(false);
+    }
+  });
+
+  it('accepts only exact binary encodings for keys, signatures and IDs', () => {
+    // A neighbouring encoding with stray bits decodes to the same bytes and would make two
+    // strings for one key, so a registry lookup by string could miss a duplicate.
+    expect(devicePublicKeySchema.safeParse(VECTOR.publicKey).success).toBe(true);
+    expect(devicePublicKeySchema.safeParse(`${VECTOR.publicKey.slice(0, -1)}h`).success).toBe(
+      false,
+    );
+    expect(devicePublicKeySchema.safeParse(`C${VECTOR.publicKey.slice(1)}`).success).toBe(false);
+    expect(deviceSignatureSchema.safeParse(VECTOR.signature).success).toBe(true);
+    expect(deviceSignatureSchema.safeParse(`${VECTOR.signature.slice(0, -1)}x`).success).toBe(
+      false,
+    );
+    expect(deviceApprovalIdSchema.safeParse('AAECAwQFBgcICQoLDA0ODw').success).toBe(true);
+    expect(deviceApprovalIdSchema.safeParse('AAECAwQFBgcICQoLDA0ODw=').success).toBe(false);
+  });
+
+  it('keeps labels in printable ASCII', () => {
+    expect(deviceLabelSchema.safeParse('Anna iPhone 16').success).toBe(true);
+    for (const label of ['Anna’s iPhone', ' iPhone', 'iPhone\n', '']) {
+      expect(deviceLabelSchema.safeParse(label).success, label).toBe(false);
+    }
+  });
+});
+
+describe('device enrollment (ADR 0038)', () => {
+  const device = (keyId: string, publicKey: string) => ({
+    keyId,
+    publicKey,
+    label: 'iPad',
+    personId: 'anna',
+  });
+  const fresh = { keyId: 'f'.repeat(64), publicKey: `B${'A'.repeat(85)}A` };
+  const enrollment = {
+    statement: {
+      ...commonFields(),
+      kind: 'device-enroll' as const,
+      deviceKeyId: fresh.keyId,
+      device: device(fresh.keyId, fresh.publicKey),
+    },
+    signature: VECTOR.signature,
+  };
+  const addition = {
+    statement: {
+      ...enrollment.statement,
+      kind: 'device-add' as const,
+      deviceKeyId: VECTOR.keyId,
+      approvalId: 'AAECAwQFBgcICQoLDA0OEA',
+    },
+    signature: VECTOR.signature,
+  };
+
+  it('accepts a first device alone and a further one with a device-add', () => {
+    expect(approvalDeviceEnrollmentSchema.safeParse({ enrollment }).success).toBe(true);
+    expect(
+      approvalDeviceEnrollmentSchema.safeParse({ enrollment, approval: addition }).success,
+    ).toBe(true);
+  });
+
+  it('refuses an enrollment that would register a key nobody proved to hold', () => {
+    // Signed by another key: no proof of possession.
+    expect(
+      approvalDeviceEnrollmentSchema.safeParse({
+        enrollment: {
+          ...enrollment,
+          statement: { ...enrollment.statement, deviceKeyId: VECTOR.keyId },
+        },
+      }).success,
+    ).toBe(false);
+    // A device-add for a different device or Safe than the one enrolling, or one the new
+    // device signed itself, which would let any key admit itself past trust on first use.
+    for (const change of [
+      { deviceKeyId: fresh.keyId },
+      { device: device(VECTOR.keyId, VECTOR.publicKey), deviceKeyId: fresh.keyId },
+      { device: { ...addition.statement.device, personId: 'mallory' } },
+      { safe: 'e'.repeat(64) },
+    ]) {
+      expect(
+        approvalDeviceEnrollmentSchema.safeParse({
+          enrollment,
+          approval: { ...addition, statement: { ...addition.statement, ...change } },
+        }).success,
+        JSON.stringify(change),
+      ).toBe(false);
+    }
+    // Any other statement in place of the device-add.
+    expect(
+      approvalDeviceEnrollmentSchema.safeParse({
+        enrollment,
+        approval: { statement: httpStatement(), signature: VECTOR.signature },
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('emergency stop (ADR 0038)', () => {
+  it('names a cause for every stop', () => {
+    expect(emergencyStopStateSchema.safeParse({ projectId: 'shop', stopped: false }).success).toBe(
+      true,
+    );
+    expect(
+      emergencyStopStateSchema.safeParse({
+        projectId: 'shop',
+        stopped: true,
+        since: '2026-12-09T14:32:00Z',
+        cause: { kind: 'canary', secretId: 'sec_9' },
+      }).success,
+    ).toBe(true);
+    expect(
+      emergencyStopStateSchema.safeParse({
+        projectId: 'shop',
+        stopped: true,
+        since: '2026-12-09T14:32:00Z',
+      }).success,
+    ).toBe(false);
+  });
+});

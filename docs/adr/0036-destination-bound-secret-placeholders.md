@@ -186,7 +186,7 @@ among its placeholders was delivered in plaintext.
   destination, and so use a value without the person's approval. Placeholders
   protect against a compromised agent or tool, not against a compromised
   Server; that needs device-signed approvals checked by the Safe (ADR 0034
-  step 5).
+  step 5, [ADR 0038](0038-device-signed-approvals.md)).
 - The project CA can impersonate any host to processes in that project's
   sandbox. Its private key stays with the Server and the Safe, as for the
   model-account egress of ADR 0006 D10.

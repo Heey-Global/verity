@@ -1,0 +1,210 @@
+# ADR 0038 — Device-signed approvals, canaries and emergency stop
+
+- Status: accepted
+- Date: 2026-12-09
+- Builds on: [ADR 0034](0034-secret-safe-service.md) step 5,
+  [ADR 0035](0035-built-in-safe-storage.md),
+  [ADR 0036](0036-destination-bound-secret-placeholders.md)
+
+## Context
+
+The Server decides every use of a secret. The Safe executes what the Server
+asks for: it injects a value into a brokered HTTP request, issues a
+placeholder or releases a value. It cannot tell an approved request from a
+forged one. ADR 0035 and ADR 0036 therefore name the same gap: anyone who
+controls the Server, or who can act through its API with a stolen session,
+can use any secret, add a destination for it or store a value of their own
+choosing.
+
+For most secrets this is acceptable. For a few, such as a live payment key or
+a production database password, a person wants a guarantee that no use
+happens without their explicit consent, even if the Server, an agent or a
+login is compromised.
+
+Two further tools help against a compromise that has already happened: a
+decoy secret whose use reveals the intruder, and a way to stop all secret use
+of a project at once.
+
+## Decision
+
+### Protected secrets
+
+A built-in secret can be marked **protected**. Every use of a protected secret
+requires an approval signed on a registered device and checked by the Safe.
+Secrets without the mark keep today's behaviour. Doppler secrets cannot be
+protected: the Server holds the token that reads them, so a Safe check would
+not stop a compromised Server.
+
+The protection state lives in the Safe, on its state volume, per secret:
+`none`, `device` or `canary`. Changing it in either direction requires a
+device-signed statement. Otherwise a compromised Server could remove the mark
+before using the secret.
+
+For a protected secret:
+
+- Each approval covers one use. "Allow for this session" and "Allow for
+  30 days" are not offered, and the Server refuses such a decision.
+- Approving is possible only in the app on a registered device, after Face ID,
+  Touch ID or the device's own biometric check. The browser cannot approve.
+- A brokered HTTP request must start within 5 minutes of the signature.
+- A trusted CLI command is covered for at most 1 hour, a managed dev server for
+  at most 12 hours. The approval is consumed when the run starts. Placeholder
+  renewals continue until the signed end, and a new approval is needed
+  afterwards.
+- A new value requires a signed statement naming the secret, the new version
+  and the digest of the import binding (ADR 0035). The Safe keeps the highest
+  signed version per protected secret and refuses an older ciphertext, so a
+  compromised Server can neither plant its own value nor restore an earlier
+  one.
+
+### Device keys
+
+Each device creates its own approval key: ECDSA over P-256 with SHA-256. Only
+this curve is available in the iPhone's Secure Enclave and broadly in Android's
+hardware-backed keystore, so the private key never leaves the device's secure
+hardware. The key is usable only after a biometric check. The public key is the
+65-byte uncompressed point; its key ID is the SHA-256 of those bytes.
+Signatures are the 64-byte `r || s` form.
+
+The Safe keeps the registry of approval devices on its state volume, for the
+whole instance. Each entry has the key, a label, the person it belongs to, when
+and by whom it was added. The Safe accepts at most 32 devices.
+
+- **First device:** trust on first use. When the registry is empty, the Safe
+  accepts a self-signed enrollment. It records the enrollment in its log on the
+  volume, and the Server notifies every device of the instance.
+- **Further devices:** the new device signs its own enrollment, which proves it
+  holds the key, and a registered device signs a `device-add` statement for the
+  same key. The Safe accepts only both together.
+- **Removal:** a registered device signs `device-remove`, also for itself.
+- **No device left:** an administrator runs a host command inside the Safe's
+  container that clears the registry. The next enrollment is trust on first use
+  again. The Safe logs the reset, and the Server notifies every device.
+
+### What a device signs
+
+Every signed statement contains:
+
+- `v: 1` and its `kind`;
+- `safe`: the SHA-256 of the Safe's X25519 import key that the app pinned
+  (ADR 0035), so a signature is valid for only one Safe;
+- `approvalId`: 128 random bits chosen by the app;
+- `deviceKeyId`, `issuedAt` and `expiresAt`.
+
+The kinds and their own fields:
+
+| Kind          | Covers                                        | Longest validity |
+| ------------- | --------------------------------------------- | ---------------- |
+| `http`        | secrets, request digest, destination host     | 5 minutes        |
+| `cli`         | secrets with delivery, request digest         | 1 hour           |
+| `dev-server`  | secrets with delivery, request digest         | 12 hours         |
+| `value`       | secret, new version, import binding digest    | 5 minutes        |
+| `protection`  | secret, new protection state                  | 5 minutes        |
+| `resume`      | project whose emergency stop ends             | 5 minutes        |
+| `device-enroll`| the device's own key, label and person        | 5 minutes        |
+| `device-add`  | the new device's key, label and person        | 5 minutes        |
+| `device-remove`| the removed key ID                           | 5 minutes        |
+
+Secrets are named by secret ID and version, never by name alone, so a renamed
+or replaced secret is not covered. The request digest is the SHA-256 of a
+canonical encoding of the request the card shows. The app computes it from
+that request, and the Safe from the request it executes. Both run the same
+code from `@verity/secret-contracts`.
+
+The signed bytes are the domain `verity-device-approval-v1`, a line feed and
+the canonical JSON of the statement: object keys sorted, no whitespace. The
+schemas allow only printable ASCII in a statement, so every platform produces
+the same bytes. Test vectors in the contracts fix the encoding.
+
+The Safe checks a signature against its own registry, its own clock with
+60 seconds of tolerance, and its record of consumed approval IDs. It writes a
+consumed ID to its volume before it acts, and keeps it until the statement
+expires, so a restart does not make an approval usable again.
+
+### Canaries
+
+A canary is a protected secret with a decoy value that no legitimate work
+uses. The Safe never injects, releases or issues a placeholder for it. Any
+attempt to use it, signed or not, starts the emergency stop for the
+secret's project and records the attempt in the Safe's log. The Server sends a
+security alert to every device of the project's members. The stop happens in
+the Safe, so a compromised Server cannot suppress it, only the notification.
+
+### Emergency stop
+
+A member with Manage can stop a project's secrets at any time, from the app or
+the browser. Stopping needs no signature, because it only takes capability
+away. The Safe then:
+
+- revokes every live placeholder of the project;
+- refuses every use, release and import for the project's secrets, built-in
+  and Doppler;
+- keeps the state on its volume across restarts.
+
+Doppler values are refused only on the Safe's paths. A compromised Server
+still holds the Doppler token.
+
+Only a signed `resume` statement ends the stop. The app shows the cause, for
+example a triggered canary, before the person resumes.
+
+### Capability
+
+The Safe reports `device-approval` among its `status` operations. A Server
+offers protection, canaries and the emergency stop only for a Safe that reports
+it. An older Safe gets no fallback: protected secrets remain unusable there.
+
+## Security boundary
+
+- Against a stolen login, a compromised agent or misuse of the Server API, a
+  protected secret is not used without a person approving the exact use on
+  their device. The same holds for a compromised Server process that can only
+  reach the Safe's socket.
+- **The Server still holds the Docker socket.** With it, a compromised Server
+  can start a container that reads the Safe's volume and memory, including
+  the master key and the device registry, and so bypass every check above. This
+  path closes only with the Docker Policy Gateway of
+  [ADR 0017](0017-docker-policy-gateway.md) or a separate Safe host (ADR 0034
+  step 6). Until then, device-signed approvals protect against compromises
+  short of the Server process itself.
+- The app learns what it signs from the Server. A compromised Server can show
+  a misleading description, but the signature covers the exact secrets, host
+  and request digest. The Safe executes only that request, so a mismatch fails.
+- A person who approves a harmful request authorizes it. Destinations and
+  digests limit what is approved, not whether it is wise.
+- Plaintext delivery to a command or dev server still lets the process copy
+  the value. The signature ensures that it happens once, with consent.
+- The first device is trusted on first use. An instance whose Server is
+  already compromised at that moment can enroll a key of its own. The Safe's log
+  and the notification to every device make this visible, but cannot prevent
+  it. The same applies after a host reset.
+- Device notifications and the device list in the app come through the
+  Server, which can suppress or alter them. The Safe's log on its volume is the
+  record to check after an incident.
+- The Safe does not know project membership. Any registered device can sign
+  for any project. The Server still checks membership before it shows a card;
+  against a compromised Server, a person signs only what they see.
+- ECDSA P-256 is not resistant to quantum computers. A signature only has to
+  hold until it expires, so recorded signatures give no lasting advantage. The
+  algorithm can change with the statement version once secure hardware offers
+  post-quantum signatures.
+
+## Rollout
+
+Delivered in separate pull requests:
+
+1. This ADR, the mockups and the contracts in `@verity/secret-contracts`.
+2. Safe: device registry with enrollment, addition, removal and host reset,
+   the log, and the `device-approval` operation.
+3. Safe: protection states, signature checks for brokered HTTP, release,
+   placeholders and imports, consumed approval IDs.
+4. Safe and Server: emergency stop, canaries and the security alert.
+5. Server and app: device key in secure hardware, approval card, secret
+   protection, approval devices, emergency stop and alert screens.
+6. Security review of the rollout, recorded in this ADR.
+
+## References
+
+- [ADR 0017 — Docker Policy Gateway](0017-docker-policy-gateway.md)
+- [ADR 0034 — Secret Safe service](0034-secret-safe-service.md)
+- [ADR 0035 — Built-in Safe storage](0035-built-in-safe-storage.md)
+- [ADR 0036 — Destination-bound secret placeholders](0036-destination-bound-secret-placeholders.md)

@@ -12,6 +12,7 @@ import { sessionStabilitySpec } from './session-stability';
 import { sessionCollaborationSpec } from './session-collaboration';
 import { sessionGroupsSpec } from './session-groups';
 import { factorySpec } from './factory-spec';
+import { deviceSignedApprovalsSpec } from './device-signed-approvals';
 import { dockerToolSpec } from './docker-tool';
 import { dopplerConnectionsSpec } from './doppler-connections';
 import { homeAnswersSpec } from './home-answers';
@@ -43,6 +44,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   accountSignInSpec,
   managedAiAccountsSpec,
   secretSafeSpec,
+  deviceSignedApprovalsSpec,
   dockerToolSpec,
   homeServerWidgetSpec,
   permissionOverviewSpec,
