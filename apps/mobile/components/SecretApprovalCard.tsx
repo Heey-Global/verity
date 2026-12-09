@@ -2,6 +2,8 @@ import type { AgentEvent } from '@verity/events';
 import {
   brokeredAuthSentence,
   brokeredHttpSummary,
+  plaintextReasonSentence,
+  secretDeliveryOf,
   secretDestinationOffer,
   secretGrantScopes,
   spellOutBidiControls,
@@ -9,6 +11,7 @@ import {
   trustedCliInjectionSummary,
   trustedCliSummary,
   type PendingPermission,
+  type SecretDeliveryEntry,
   type StandingSecretGrantScope,
   type TrustedCliSummary,
 } from '@verity/mobile';
@@ -20,7 +23,7 @@ import { Icon } from './Icon';
 import { PermissionRequestDetails } from './session/PermissionRequestDetails';
 import { SecretDestinationRemember, useMayRememberDestination } from './SecretDestinationRemember';
 import type { ReopenableStatus } from '../hooks/useReopenableSecretApprovals';
-import { Button, Card, IconButton, PinnedScroll, StatusTag, Text } from './ui';
+import { Button, Card, HintBox, IconButton, PinnedScroll, Row, StatusTag, Text } from './ui';
 import { tint } from './ui/tint';
 
 type Request = Pick<PendingPermission, 'tool' | 'input' | 'secretSource'>;
@@ -92,6 +95,9 @@ export function SecretApprovalCard({
     onceOnly?: boolean;
     allowLabel?: string;
     allow: (scope?: StandingSecretGrantScope) => void;
+    /** Allow a card that delivers plaintext, confirming its warning was shown (ADR 0036).
+     *  Without it such a card cannot be allowed. */
+    allowPlaintext?: () => void;
     /** Allow and store the card's host as its secrets' destination (ADR 0036). */
     allowAndRemember?: () => void;
     deny: () => void;
@@ -124,8 +130,14 @@ export function SecretApprovalCard({
   const mayRemember = useMayRememberDestination(offer);
   const [remember, setRemember] = useState(false);
   const remembering = remember && mayRemember === true;
-  // Remembering is a one-off approval of its own; otherwise the usual choices stay.
-  const scopes = remembering ? [] : secretGrantScopes(request.tool);
+  // How each secret reaches the program, as the Server reports it for a command.
+  const delivery = cli
+    ? secretDeliveryOf((request.input as { secretDelivery?: unknown }).secretDelivery)
+    : null;
+  const plaintext = delivery?.some((entry) => entry.delivery === 'plaintext') === true;
+  // Remembering is a one-off approval of its own, and plaintext is only ever allowed once;
+  // otherwise the usual choices stay.
+  const scopes = remembering || plaintext ? [] : secretGrantScopes(request.tool);
   const aliases = http
     ? [http.secretAlias]
     : (cli?.secrets.map((secret) => secret.secretAlias) ?? []);
@@ -304,7 +316,7 @@ export function SecretApprovalCard({
             ) : null}
           </View>
         ) : null}
-        {pending && cli && pendingDetails === undefined ? (
+        {pending && cli && delivery === null && pendingDetails === undefined ? (
           <View style={styles.hint}>
             <Icon name="info" size={16} color={theme.colors.textMuted} />
             <Text variant="subtitle" tone="default" style={styles.noteText}>
@@ -314,6 +326,8 @@ export function SecretApprovalCard({
         ) : null}
       </Body>
       {pending && pendingDetails !== undefined ? pendingDetails : null}
+      {/* Outside the scrolling body, so the warning stays in view next to its button. */}
+      {pending && delivery !== null ? <SecretDelivery entries={delivery} /> : null}
       {offer !== null && mayRemember !== undefined ? (
         <SecretDestinationRemember
           offer={offer}
@@ -335,15 +349,23 @@ export function SecretApprovalCard({
               onPress={actions.deny}
             />
             <Button
-              label={remembering ? 'Allow and remember' : (actions.allowLabel ?? 'Allow once')}
+              label={
+                plaintext
+                  ? 'Allow plaintext once'
+                  : remembering
+                    ? 'Allow and remember'
+                    : (actions.allowLabel ?? 'Allow once')
+              }
               size="small"
               icon="check"
-              disabled={actions.disabled}
+              disabled={actions.disabled || (plaintext && actions.allowPlaintext === undefined)}
               loading={actions.deciding}
               onPress={() =>
-                remembering && actions.allowAndRemember
-                  ? actions.allowAndRemember()
-                  : actions.allow()
+                plaintext
+                  ? actions.allowPlaintext?.()
+                  : remembering && actions.allowAndRemember
+                    ? actions.allowAndRemember()
+                    : actions.allow()
               }
             />
           </View>
@@ -387,6 +409,41 @@ export function SecretApprovalCard({
         </View>
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * One row per placeholder with the hosts it is bound to, and one warning for every secret
+ * the program receives in plaintext, with the reason for each.
+ */
+function SecretDelivery({ entries }: { entries: readonly SecretDeliveryEntry[] }) {
+  const plaintext = entries.flatMap((entry) => (entry.delivery === 'plaintext' ? [entry] : []));
+  return (
+    <>
+      {entries.map((entry) =>
+        entry.delivery === 'placeholder' ? (
+          <Row
+            key={entry.reference}
+            leading={{ icon: 'shield' }}
+            title={spellOutValue(`Placeholder → ${entry.destinations.join(', ')}`)}
+            subtitle={spellOutValue(entry.reference)}
+            wrap
+          />
+        ) : null,
+      )}
+      {plaintext.length > 0 ? (
+        <HintBox
+          title="Plaintext access"
+          message={`${plaintext
+            .map((entry) =>
+              spellOutValue(`${entry.reference} · ${plaintextReasonSentence(entry.reason)}`),
+            )
+            .join(
+              '\n',
+            )}\n\nThe program receives the actual secret value and can read, copy, and save it.`}
+        />
+      ) : null}
+    </>
   );
 }
 

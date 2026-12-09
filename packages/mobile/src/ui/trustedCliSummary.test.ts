@@ -61,6 +61,28 @@ describe('trustedCliSummary', () => {
     });
   });
 
+  // The Server adds `secretDelivery` to every command card (ADR 0036), and the agent may
+  // ask for plaintext per secret. Refusing either would drop the whole card back to raw
+  // JSON with an Allow button, just where the plaintext warning matters most.
+  it('reads a run carrying the delivery and a plaintext request', () => {
+    const summary = trustedCliSummary({
+      secrets: [{ secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_KEY', plaintext: true }],
+      command: ['stripe', 'customers', 'list'],
+      secretDelivery: [
+        { reference: 'STRIPE_SECRET_KEY', delivery: 'plaintext', reason: 'requested' },
+      ],
+    });
+    expect(summary?.secrets).toEqual([
+      { secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_KEY', injection: 'env' },
+    ]);
+    expect(
+      trustedCliSummary({
+        secrets: [{ secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_KEY', plaintext: false }],
+        command: ['stripe', 'customers', 'list'],
+      }),
+    ).toBeNull();
+  });
+
   it('summarizes nothing rather than part of an invocation it cannot read', () => {
     // The pre-`secrets` flat shape. A card that silently rendered a blank
     // summary for it would still offer an Allow button.

@@ -1,7 +1,9 @@
 import { Alert } from 'react-native';
 import type { ManagedDevServer } from '@verity/mobile';
 import {
+  confirmAndApproveManagedServer,
   confirmManagedServerApproval,
+  networkApproval,
   managedServerApproval,
   managedServerSecretDescription,
 } from '../components/project/managedServerApproval';
@@ -123,4 +125,63 @@ it('names a secret stored in Verity as such, next to a Doppler source', () => {
   expect(description).toContain('ATTENDEE_API_KEY · Stored in Verity');
   expect(description).toContain('Doppler · demo / staging · Team (conn-1)');
   expect(description).not.toContain('Doppler · Verity');
+});
+
+const placeholderEntry = {
+  reference: 'ATTENDEE_API_KEY',
+  delivery: 'placeholder',
+  destinations: ['api.attendee.dev'],
+};
+const plaintextEntry = {
+  reference: 'ATTENDEE_API_KEY',
+  delivery: 'plaintext',
+  reason: 'no_destinations',
+};
+
+/** Runs the dialog, presses its confirming button and returns the approval body. */
+async function approveThroughDialog(secretDelivery: unknown) {
+  const current = { ...server(), secretDelivery };
+  const approve = jest.fn().mockResolvedValue([]);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    const approved = confirmAndApproveManagedServer(
+      { approveManagedDevServer: approve },
+      'session',
+      current,
+      managedServerApproval(current),
+      networkApproval(current.name),
+    );
+    const [, message, buttons] = alert.mock.calls[0]!;
+    const confirm = buttons?.find((button) => button.style !== 'cancel');
+    confirm?.onPress?.();
+    await approved;
+    return { message, label: confirm?.text, options: approve.mock.calls[0]?.[3] };
+  } finally {
+    alert.mockRestore();
+  }
+}
+
+// The acknowledgement is the Server's proof that the warning was on screen; sent without
+// one, an older Server refuses the whole approval for the unknown field.
+it('acknowledges plaintext only after the dialog warned about it', async () => {
+  const warned = await approveThroughDialog([plaintextEntry]);
+  expect(warned.message).toContain('Plaintext · This secret has no destinations.');
+  expect(warned.message).toContain(
+    'The program can read, copy, and save the actual value of ATTENDEE_API_KEY.',
+  );
+  expect(warned.label).toBe('Allow plaintext');
+  expect(warned.options).toEqual({ plaintextAcknowledged: true });
+
+  const placeholder = await approveThroughDialog([placeholderEntry]);
+  expect(placeholder.message).toContain(
+    'ATTENDEE_API_KEY → API_KEY\nPlaceholder → api.attendee.dev',
+  );
+  expect(placeholder.message).not.toContain('read, copy, and save');
+  expect(placeholder.label).toBe('Allow');
+  expect(placeholder.options).toEqual({});
+
+  // An older Server reports no delivery: the dialog and the answer stay as before.
+  const older = await approveThroughDialog(undefined);
+  expect(older.message).toContain('Secrets: ATTENDEE_API_KEY → API_KEY');
+  expect(older.options).toEqual({});
 });

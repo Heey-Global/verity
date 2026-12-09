@@ -1,4 +1,4 @@
-import { managedServerApproval, confirmManagedServerApproval } from './managedServerApproval';
+import { managedServerApproval, confirmAndApproveManagedServer } from './managedServerApproval';
 import { APP_HELP_TOPICS } from '@verity/events';
 import { useFeatureHint } from '../FeatureHint';
 import { PremiumBadge } from '../premium/PremiumBadge';
@@ -310,20 +310,14 @@ export function StaticPreviewSheet({
     };
   }, [client, managedId, sessionId]);
 
-  const confirmCommand = (
-    server: ManagedDevServer,
-    seen: ReturnType<typeof managedServerApproval>,
-    action: string,
-    mode: 'local' | 'online',
-  ) =>
-    confirmManagedServerApproval(seen, {
-      title: mode === 'local' ? `Allow ${server.name} locally?` : `Share ${server.name} online?`,
-      action,
-      warning:
-        mode === 'local'
-          ? 'Anyone on your network can open it without a PIN while it runs.'
-          : 'Anyone with the public link and its PIN can open it while it runs.',
-    });
+  const confirmOptions = (server: ManagedDevServer, action: string, mode: 'local' | 'online') => ({
+    title: mode === 'local' ? `Allow ${server.name} locally?` : `Share ${server.name} online?`,
+    action,
+    warning:
+      mode === 'local'
+        ? 'Anyone on your network can open it without a PIN while it runs.'
+        : 'Anyone with the public link and its PIN can open it while it runs.',
+  });
 
   const [managedSwitch, setManagedSwitch] = useState<{ id: string; kind: 'local' | 'online' }>();
   const sheetOpen = useRef(true);
@@ -361,15 +355,16 @@ export function StaticPreviewSheet({
   ) => {
     const seen = managedServerApproval(server);
     if (server.approved) return true;
-    if (!(await confirmCommand(server, seen, action, mode))) return false;
-    await client.approveManagedDevServer(
+    const approved = await confirmAndApproveManagedServer(
+      client,
       sessionId,
-      server.id,
+      server,
       seen,
+      confirmOptions(server, action, mode),
       // Approved for a public link only: the server must not also open locally.
       mode === 'online' && server.accessSwitches && !managedLocalOn(server) ? { local: false } : {},
     );
-    return true;
+    return approved !== null;
   };
 
   /** The live public link of a managed instance, if any. */
