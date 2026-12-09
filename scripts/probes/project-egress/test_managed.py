@@ -739,6 +739,18 @@ class ManagedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             managed.record_controller_status(self.root, 'private detail')
 
+    def test_controller_leaves_the_status_to_a_running_provisioner(self):
+        # An unlocked stop hook could read `ready`, lose the race to a provisioner
+        # writing its own outcome, and then overwrite that outcome.
+        self.assertTrue(self.provision()['available'])
+        lock = self.root / 'var/lib/verity-egress/install.lock'
+        with open(lock, 'a') as held:
+            managed.fcntl.flock(held, managed.fcntl.LOCK_EX)
+            self.assertFalse(managed.record_controller_status(self.root, 'controller_failed', stopping=True))
+            self.assertEqual(self.runtime_status()['reason'], 'ready')
+        self.assertTrue(managed.record_controller_status(self.root, 'controller_failed', stopping=True))
+        self.assertEqual(self.runtime_status()['reason'], 'controller_failed')
+
     def test_failed_start_preflight_names_its_reason_for_the_server(self):
         self.assertTrue(self.provision()['available'])
         drift = managed.base.PreflightError('docker_host_unsupported')

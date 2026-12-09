@@ -213,6 +213,23 @@ def record_controller_status(root, reason, stopping=False):
     """
     if reason not in CONTROLLER_REASONS:
         raise ValueError('Unsupported controller status reason')
+    state = root / 'var/lib/verity-egress'
+    base.trusted_parent(state / 'install.lock', root)
+    lock_fd = os.open(state / 'install.lock', os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock_fd, 'a') as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError('Untrusted managed installation lock')
+        try:
+            # Never wait: activation starts and stops this controller while it
+            # holds the lock, and a provisioner owns the status until it finishes.
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return replace_controller_status(root, reason, stopping)
+
+
+def replace_controller_status(root, reason, stopping):
     path = root / 'run/verity-egress/status.json'
     base.trusted_parent(path, root)
     # Never create the bind-mounted directory: the Server mounted the existing inode.
@@ -259,10 +276,12 @@ def unit_files(files, gid, root=Path('/'), data_volume=None):
                                       'ReadWritePaths=/etc/verity-egress /var/lib/verity/protected-build ', 1)
             # After the denial fence: replace a stale `ready` so the Server reports a
             # stopped or failed controller instead of only a missing socket.
-            content = re.sub(r'^(ExecStopPost=.*)$', lambda match: match[1] +
-                             '\nExecStopPost=-/usr/bin/python3 /usr/local/libexec/verity/'
-                             'project-egress-managed.py record-controller-stop',
-                             content, count=1, flags=re.M)
+            content, recorded = re.subn(r'^(ExecStopPost=.*)$', lambda match: match[1] +
+                                        '\nExecStopPost=-/usr/bin/python3 /usr/local/libexec/verity/'
+                                        'project-egress-managed.py record-controller-stop',
+                                        content, count=1, flags=re.M)
+            if recorded != 1:
+                raise ValueError('Controller unit has no denial ExecStopPost')
             content = content.replace('ExecStartPre=',
                                       'ExecStartPre=/usr/bin/python3 /usr/local/libexec/verity/'
                                       'project-egress-managed.py verify-runtime\n'
