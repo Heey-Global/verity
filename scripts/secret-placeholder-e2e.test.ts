@@ -65,25 +65,27 @@ describe.skipIf(curlMissing)('Secret placeholder through the sandbox HTTPS proxy
   let outsiderPort: number;
   let placeholder: string;
 
-  const issue = async (client: ProjectClientCertificate, destination: string, secretName: string) =>
-    (
-      await issueSecretPlaceholder({
-        socketPath: safeSocket,
-        request: {
-          purpose: 'cli',
-          projectId: client.projectId,
-          peerFingerprint: client.fingerprint256,
-          destinations: [destination],
-          ttlSeconds: 120,
-        },
-        source: {
-          dopplerProject: 'fixture',
-          dopplerConfig: 'test',
-          secretName,
-          token: 'fixture-doppler-token',
-        },
-      })
-    ).placeholder;
+  async function issue(client: ProjectClientCertificate, destination: string, secretName: string) {
+    const issued = await issueSecretPlaceholder({
+      socketPath: safeSocket,
+      request: {
+        purpose: 'cli',
+        projectId: client.projectId,
+        peerFingerprint: client.fingerprint256,
+        destinations: [destination],
+        ttlSeconds: 120,
+      },
+      source: {
+        dopplerProject: 'fixture',
+        dopplerConfig: 'test',
+        secretName,
+        token: 'fixture-doppler-token',
+      },
+    });
+    const value: unknown = issued.placeholder;
+    if (typeof value !== 'string') throw new Error('Safe did not issue a string placeholder');
+    return value;
+  }
 
   beforeAll(async () => {
     // The project listener adds a hashed directory to its Unix socket path.
@@ -106,13 +108,12 @@ describe.skipIf(curlMissing)('Secret placeholder through the sandbox HTTPS proxy
       { cert: upstreamCert.certPem, key: upstreamCert.keyPem },
       (req, res) => {
         const authorization = req.headers.authorization;
-        received.push({
-          host: req.headers.host,
-          authorization,
-          query: new URL(req.url ?? '/', 'https://fixture.test').searchParams.get('token'),
-        });
+        const query = new URL(req.url ?? '/', 'https://fixture.test').searchParams.get('token');
+        received.push({ host: req.headers.host, authorization, query });
         const echo = authorization?.replace(/^Bearer /u, '') ?? 'no credential';
-        res.writeHead(200, { 'x-fixture-echo': echo }).end(echo);
+        res
+          .writeHead(200, { 'x-fixture-echo': echo })
+          .end(query === null ? echo : `${echo}\n${query}`);
       },
     );
     upstream.listen(0, LOOPBACK);
@@ -263,6 +264,8 @@ describe.skipIf(curlMissing)('Secret placeholder through the sandbox HTTPS proxy
     );
     expect(result.stdout).not.toContain(SECRET);
     expect(result.stderr).not.toContain(SECRET);
+    expect(result.stdout).not.toContain(SUPPORT_SECRET);
+    expect(result.stderr).not.toContain(SUPPORT_SECRET);
     return result.stdout;
   }
 
@@ -279,17 +282,18 @@ describe.skipIf(curlMissing)('Secret placeholder through the sandbox HTTPS proxy
   }
 
   it('exchanges the bearer and query values and redacts the echoed response', async () => {
+    const queryPlaceholder = await issue(owner, HOST, 'SUPPORT');
     const count = received.length;
     const output = await curl(
       ownerPort,
-      `https://${HOST}/?token=${placeholder}`,
+      `https://${HOST}/?token=${queryPlaceholder}`,
       ...bearer(placeholder),
     );
     expect(received.slice(count)).toEqual([
-      { host: HOST, authorization: `Bearer ${SECRET}`, query: SECRET },
+      { host: HOST, authorization: `Bearer ${SECRET}`, query: SUPPORT_SECRET },
     ]);
     expect(output).toMatch(/x-fixture-echo: \[REDACTED\]/iu);
-    expect(output).toMatch(/\r?\n\r?\n\[REDACTED\]$/u);
+    expect(output).toMatch(/\r?\n\r?\n\[REDACTED\]\n\[REDACTED\]$/u);
   });
 
   it('goes direct to an uncovered host with only the placeholder', async () => {
@@ -348,6 +352,12 @@ describe.skipIf(curlMissing)('Secret placeholder through the sandbox HTTPS proxy
 
   it('refuses a revoked placeholder even while its host remains covered', async () => {
     const revoked = await issue(owner, HOST, 'PRIMARY');
+    const count = received.length;
+    const output = await curl(ownerPort, `https://${HOST}/`, ...bearer(revoked));
+    expect(output).toMatch(/HTTP\/1\.1 200/u);
+    expect(received.slice(count)).toEqual([
+      { host: HOST, authorization: `Bearer ${SECRET}`, query: null },
+    ]);
     await revokeSecretPlaceholder({ socketPath: safeSocket, request: { placeholder: revoked } });
     await expectRefusal(
       ownerPort,
