@@ -12,7 +12,7 @@ const secretAlias = 'STRIPE_SECRET_KEY';
 const source = { project: '', config: '', builtin: true as const };
 const host = 'connect.stripe.com';
 
-export const stripeCommand: ApprovalRequest = {
+const stripeCommand: ApprovalRequest = {
   tool: 'verity_secret_run',
   input: {
     command: ['stripe', 'customers', 'list'],

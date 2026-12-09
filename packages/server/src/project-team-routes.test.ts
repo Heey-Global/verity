@@ -5,11 +5,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import {
   approvedManagedRunAuthority,
-  managedDevServerProviderSnapshot,
+  managedDevServerDeliverySnapshot,
   managedPreviewInstance,
   managedRunProviderCurrent,
 } from './managed-dev-server-secrets.js';
 import { createEmbeddedBrokeredHttp } from './embedded-brokered-http.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
 import { brokeredDopplerBindingId } from './brokered-doppler-binding.js';
 import { referencedSnapshot } from './brokered-http-tool.js';
@@ -271,8 +272,15 @@ describe('project team routes', () => {
         ...config,
       });
       const seen = {
-        providerAuthority: managedDevServerProviderSnapshot(sources, config.secretBindings)
-          .authority,
+        // The authority the start and the share checks compare against: these secrets have
+        // no destinations, so it names them as plaintext.
+        providerAuthority: (
+          await managedDevServerDeliverySnapshot(
+            createSecretDestinationPolicy(ctx.store),
+            sources,
+            config.secretBindings,
+          )
+        ).authority,
         command: server.command,
         workdir: server.workdir,
         secretBindings: config.secretBindings,

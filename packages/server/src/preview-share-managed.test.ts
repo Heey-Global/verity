@@ -1,12 +1,13 @@
 import type { EventStore } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
 import type { DockerClient } from './docker.js';
-import { managedDevServerProviderSnapshot } from './managed-dev-server-secrets.js';
+import { managedDevServerDeliverySnapshot } from './managed-dev-server-secrets.js';
+import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 import { fixture } from './preview-share-manager.test-helper.js';
 import { PreviewShareManager } from './preview-share-manager.js';
 
 describe('managed public links', () => {
-  function managedFixture(legacyPort = false, personal = false) {
+  async function managedFixture(legacyPort = false, personal = false) {
     const f = fixture();
     let share: Awaited<ReturnType<EventStore['getPublicPreviewShare']>> = {
       ...f.record,
@@ -48,13 +49,26 @@ describe('managed public links', () => {
       isDefault: true,
       tokenRevision: '11111111-1111-4111-8111-111111111111',
     };
-    const approved = managedDevServerProviderSnapshot([dopplerBinding], secretBindings).authority;
+    // API_KEY has no destinations, so the run check derives a plaintext authority. Deriving
+    // it from the store the manager reads keeps both on the same destinations.
+    const secretDestinations = {
+      ofBuiltin: async () => new Map<string, string[]>(),
+      ofDoppler: async () => new Map<string, string[]>(),
+    } as unknown as EventStore['secretDestinations'];
+    const approved = (
+      await managedDevServerDeliverySnapshot(
+        createSecretDestinationPolicy({ secretDestinations }),
+        [dopplerBinding],
+        secretBindings,
+      )
+    ).authority;
     const listBindings = vi.fn(async () => [dopplerBinding]);
     const store = {
       ...f.store,
       managedDevServers: { getInstance, approvedProviderAuthority: async () => approved },
       projectDopplerBindings: { list: listBindings },
       safeSecrets: { listAvailable: async () => [] },
+      secretDestinations,
       getSession: vi.fn<EventStore['getSession']>(
         async () =>
           ({ sessionId: 's1', projectId: 'p1', worktree: '/wt/s1' }) as Awaited<
@@ -164,7 +178,7 @@ describe('managed public links', () => {
   }
 
   it('rejects new public shares and revokes active shares for a stale Doppler run', async () => {
-    const f = managedFixture();
+    const f = await managedFixture();
     f.runWithDoppler();
     await f.manager.reconcile();
     expect(f.share().state).toBe('active');
@@ -184,7 +198,7 @@ describe('managed public links', () => {
   });
 
   it('keeps the link of a stopped server when its old run authority becomes stale', async () => {
-    const f = managedFixture();
+    const f = await managedFixture();
     f.runWithDoppler();
     await f.manager.reconcile();
     f.stopRun();
@@ -199,7 +213,7 @@ describe('managed public links', () => {
   });
 
   it('checks a managed listener reached through a legacy port share', async () => {
-    const f = managedFixture(true);
+    const f = await managedFixture(true);
     f.runWithDoppler();
     await f.manager.reconcile();
     expect(f.share().state).toBe('active');
@@ -219,7 +233,7 @@ describe('managed public links', () => {
   });
 
   it('probes and prepares forwarding in the managed server’s personal sandbox', async () => {
-    const f = managedFixture(false, true);
+    const f = await managedFixture(false, true);
     f.run();
     await f.manager.reconcile();
     expect(f.prepareTargetPort).toHaveBeenCalledWith(
@@ -235,7 +249,7 @@ describe('managed public links', () => {
   });
 
   it('does not start a connector if the token changes during container creation', async () => {
-    const f = managedFixture();
+    const f = await managedFixture();
     f.runWithDoppler();
     const create = f.docker.createContainer.getMockImplementation()!;
     f.docker.createContainer.mockImplementationOnce(async (spec) => {
@@ -252,7 +266,7 @@ describe('managed public links', () => {
   });
 
   it('takes public forwarding offline during an authority lookup failure and restores the same link', async () => {
-    const f = managedFixture();
+    const f = await managedFixture();
     f.runWithDoppler();
     await f.manager.reconcile();
     f.listBindings.mockRejectedValueOnce(new Error('database unavailable'));
@@ -272,7 +286,7 @@ describe('managed public links', () => {
   it.each([false, true])(
     'takes managed forwarding offline when sandbox inspection fails (running: %s)',
     async (running) => {
-      const f = managedFixture();
+      const f = await managedFixture();
       if (running) f.run();
       f.docker.inspectContainer.mockRejectedValueOnce(new Error('inspection unavailable'));
       await f.manager.reconcile();
@@ -285,7 +299,7 @@ describe('managed public links', () => {
   );
 
   it('revokes managed links on protected generations even while the managed instance is stopped', async () => {
-    const f = managedFixture();
+    const f = await managedFixture();
     const original = f.docker.inspectContainer.getMockImplementation()!;
     f.docker.inspectContainer.mockImplementation(async (id) => ({
       ...(await original(id)),
@@ -300,7 +314,7 @@ describe('managed public links', () => {
 
   // A port-based link used to be revoked here, silently changing both its URL and PIN.
   it('keeps the link offline and retargets the same link after restart and sandbox recreation', async () => {
-    const f = managedFixture();
+    const f = await managedFixture();
     const original = f.share();
     await f.manager.reconcile();
     expect(f.docker.createContainer).toHaveBeenLastCalledWith(
@@ -335,7 +349,7 @@ describe('managed public links', () => {
   });
 
   it('keeps a foreign listener offline instead of exposing it on the retained link', async () => {
-    const f = managedFixture();
+    const f = await managedFixture();
     f.run(41000, 'foreign');
     await f.manager.reconcile();
     expect(f.docker.createContainer).toHaveBeenLastCalledWith(
@@ -344,7 +358,7 @@ describe('managed public links', () => {
   });
 
   it('revokes the link when its instance has been deleted', async () => {
-    const f = managedFixture();
+    const f = await managedFixture();
     f.remove();
     await f.manager.reconcile();
     expect(f.edge.remove).toHaveBeenCalledWith('share-id');
