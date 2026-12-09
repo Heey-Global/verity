@@ -205,9 +205,6 @@ export async function startManagedUpdaterMain(): Promise<void> {
         egressDriftPending = false;
       });
   };
-  checkEgressDrift();
-  const egressDriftWatch = setInterval(checkEgressDrift, 30 * 60_000);
-  egressDriftWatch.unref?.();
   // Open the control boundary first: the repair uses the normal standby and
   // quiesce exchange. It never recreates a live Server outside that lifecycle.
   void runner
@@ -218,6 +215,10 @@ export async function startManagedUpdaterMain(): Promise<void> {
     .catch((error: unknown) => {
       console.error('Automatic backup preparation could not be scheduled', error);
     });
+  // After the control-boundary repair, so a re-assessment never runs ahead of it.
+  checkEgressDrift();
+  const egressDriftWatch = setInterval(checkEgressDrift, 30 * 60_000);
+  egressDriftWatch.unref?.();
   // A crashed database whose own restart failed stays down until someone starts
   // it; through the exclusive queue this never races a cutover's deliberate stop.
   let postgresCheckPending = false;

@@ -161,7 +161,9 @@ export async function reassessProjectEgressPackageDrift(options: {
       return 'not-assessed';
     // Only a host this image has assessed before; a first assessment belongs to
     // reconcileInstalledProjectEgressHost and the update that installs the image.
-    if ((await readStagingAssessmentMarker(options.managedRoot))?.image !== installed)
+    // An assessment that never completed is still that reconciliation's to finish.
+    const marker = await readStagingAssessmentMarker(options.managedRoot);
+    if (marker?.image !== installed || !marker.completed || marker.completionVersion !== 2)
       return 'not-assessed';
     const reason = await readHostEgressReason(options.docker, installed, state.spec.deploymentId);
     if (reason === 'busy') return 'probe-busy';

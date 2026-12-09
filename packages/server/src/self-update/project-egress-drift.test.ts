@@ -73,6 +73,7 @@ async function fixture(
   options: {
     channel?: 'stable' | 'staging';
     marker?: string | null;
+    incomplete?: boolean;
     protectedMounts?: boolean;
   } = {},
 ) {
@@ -91,7 +92,8 @@ async function fixture(
         version: 1,
         image: markerImage,
         operationId: 'a'.repeat(24),
-        completed: true,
+        // The shape markManagedStagingAssessment records for a finished assessment.
+        ...(options.incomplete === true ? {} : { completed: true, completionVersion: 2 }),
       }),
     );
   const updater = {
@@ -226,6 +228,7 @@ it.each([
   ['the stable channel', { channel: 'stable' as const }, 'not-staging'],
   ['a host this image never assessed', { marker: `${installed.slice(0, -1)}b` }, 'not-assessed'],
   ['a host without any assessment', { marker: null }, 'not-assessed'],
+  ['an assessment that never completed', { incomplete: true }, 'not-assessed'],
   ['a deployment without protected mounts', { protectedMounts: false }, 'not-assessed'],
 ])('never probes %s', async (_case, options, outcome) => {
   const { daemon } = await fixture(options);
