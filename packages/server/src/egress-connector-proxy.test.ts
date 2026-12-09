@@ -276,7 +276,12 @@ describe('Sandbox egress connector as HTTPS proxy (ADR 0036)', () => {
       key: 'key',
     });
     closers.push(() => started.close());
-    for (const target of [`127.0.0.1:${String(local)}`, `localhost:${String(local)}`]) {
+    // `127.1` is no address to the name check and reaches loopback only once resolved.
+    for (const target of [
+      `127.0.0.1:${String(local)}`,
+      `localhost:${String(local)}`,
+      `127.1:${String(local)}`,
+    ]) {
       expect((await tunnel(started.port, target)).status).toBe('HTTP/1.1 502 Bad Gateway');
     }
   });
