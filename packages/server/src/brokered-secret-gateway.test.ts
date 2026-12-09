@@ -1,4 +1,5 @@
 import { createLocalSecretAccess } from './secret-access.js';
+import { NO_SECRET_PLACEHOLDERS } from './trusted-cli-placeholders.js';
 import { InMemoryEventBus, type Conductor } from '@verity/session';
 import { EventStore, createSealableSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
@@ -81,6 +82,7 @@ async function exercise(toolName: Tool, drift: Drift, snapshotAvailable = true) 
     },
   });
   const trustedCliTool = createTrustedCliTool({
+    placeholders: NO_SECRET_PLACEHOLDERS,
     requireApprovalBinding: true,
     getProjectBindings,
     secretAccess: createLocalSecretAccess(resolveSecret),

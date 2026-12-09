@@ -308,12 +308,14 @@ export async function buildEmbeddedServer(
     brokeredGrantBindingIdFor,
     secretAccess,
     brokeredHttpTool,
+    trustedCliPlaceholders,
     serverDeps: brokeredServerDeps,
   } = createEmbeddedBrokeredHttp(db, eventStore, dopplerCredentialFor, dopplerPersonId, config);
   const { trustedCliOutput, trustedCliTool } = createEmbeddedTrustedCli(db, secretCipher, {
     getBrokeredProjectBindings,
     secretAccess,
     brokeredHttpConsumptions,
+    trustedCliPlaceholders,
   });
   // ── Loopback MCP gateway (ADR 0014) ───────────────────────────────────────
   // An ACP session has no model-specific tool relay, so the brokered tools reach it as an MCP

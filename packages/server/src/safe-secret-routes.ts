@@ -37,6 +37,7 @@ import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import type { SafeStorageClient } from './secret-access.js';
 import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audit-log.js';
 import { viewerId } from './view-state-routes.js';
+import { placeholderSecretKey, type SecretPlaceholderLeases } from './secret-placeholder-leases.js';
 
 const projectParams = z.object({ id: z.string().min(1).max(200) }).strict();
 const secretParams = z
@@ -71,6 +72,8 @@ export interface SafeSecretRouteDeps {
    */
   defaultDopplerNames(projectId: string, userId: string): Promise<readonly string[] | undefined>;
   audit: Pick<SecretAuditLog, 'append'>;
+  /** Live placeholders, renewed at once when a secret loses a destination (ADR 0036). */
+  placeholderLeases?: Pick<SecretPlaceholderLeases, 'refresh'>;
 }
 
 export interface SafeSecretRouteContext extends SafeSecretRouteDeps {
@@ -577,6 +580,11 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         return refuse(reply, 403, 'secret_manage_required', error.message);
       throw error;
     }
+    // A deleted secret has no destination left, so its live placeholders are revoked now
+    // rather than at their next renewal (ADR 0036). It never fails the deletion.
+    await ctx.placeholderLeases
+      ?.refresh(placeholderSecretKey({ kind: 'builtin', secretId: params.data.secretId }))
+      .catch(() => undefined);
     return reply.code(204).send();
   });
 }

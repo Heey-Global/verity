@@ -25,6 +25,10 @@ import { secretHttpSocketPath } from '@verity/vault';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 import { createSecretDestinationApprovals } from './secret-destination-approvals.js';
+import { createSecretPlaceholderLeases } from './secret-placeholder-leases.js';
+import { createTrustedCliPlaceholders } from './trusted-cli-placeholders.js';
+import { requestRunnerSupervisor } from '@verity/session';
+import { join } from 'node:path';
 
 export function createEmbeddedBrokeredHttp(
   db: Kysely<Database>,
@@ -36,10 +40,11 @@ export function createEmbeddedBrokeredHttp(
     | 'projectSandboxes'
     | 'projectTeam'
     | 'secretDestinations'
+    | 'getClaudeEgressClientCert'
   >,
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
-  config: Pick<EmbeddedServerConfig, 'agentGatewayControlSocket'>,
+  config: Pick<EmbeddedServerConfig, 'agentGatewayControlSocket' | 'dataVolumeRoot'>,
 ) {
   const brokeredHttpConsumptions = createBrokeredHttpConsumptionStore(db);
   const brokeredHttpGrants = createBrokeredHttpGrantStore(db, {
@@ -122,8 +127,35 @@ export function createEmbeddedBrokeredHttp(
     safeSocketPath,
     readBuiltin,
   );
+  // Live placeholders of trusted CLI runs (ADR 0036), renewed and revoked by the Server.
+  const placeholderLeases = createSecretPlaceholderLeases({ safe: secretAccess.placeholders });
+  const secretDestinationPolicy = createSecretDestinationPolicy(eventStore);
+  const runnerRoot =
+    config.dataVolumeRoot === undefined ? undefined : join(config.dataVolumeRoot, 'runners');
+  const trustedCliPlaceholders = createTrustedCliPlaceholders({
+    destinations: secretDestinationPolicy,
+    safe: secretAccess.placeholders,
+    leases: placeholderLeases,
+    // The supervisor a trusted CLI run is sent to (mcp-gateway-tools.ts).
+    sandboxSupportsPlaceholders: async (projectId) => {
+      if (runnerRoot === undefined) return false;
+      const status = await requestRunnerSupervisor(join(runnerRoot, projectId, 'supervisor.sock'), {
+        kind: 'status',
+      });
+      return status['secretPlaceholderVersion'] === 1;
+    },
+    // That supervisor runs in the project's original sandbox, which presents its own
+    // person's client certificate to the egress gateway (ADR 0023 §4).
+    peerFingerprint: async (projectId) => {
+      const sandbox = await eventStore.projectSandboxes.projectDefault(projectId);
+      if (sandbox === undefined) return undefined;
+      return (await eventStore.getClaudeEgressClientCert(projectId, sandbox.userId))
+        ?.fingerprint256;
+    },
+  });
   const safeSecrets: SafeSecretRouteDeps = {
     safe: createSafeStorageClient(safeSocketPath),
+    placeholderLeases,
     defaultDopplerNames: createDefaultDopplerNames({
       getProjectBindings: getBrokeredProjectBindings,
       credentialFor: dopplerCredentialFor,
@@ -131,7 +163,6 @@ export function createEmbeddedBrokeredHttp(
     }),
     audit: secretAudit,
   };
-  const secretDestinationPolicy = createSecretDestinationPolicy(eventStore);
   const brokeredHttpTool = createBrokeredHttpTool({
     requireApprovalBinding: true,
     getProjectBindings: getBrokeredProjectBindings,
@@ -150,6 +181,7 @@ export function createEmbeddedBrokeredHttp(
     brokeredGrantBindingIdFor,
     secretAccess,
     brokeredHttpTool,
+    trustedCliPlaceholders,
     /** What the control plane serves from these: standing grants and built-in secrets. */
     serverDeps: {
       listBrokeredGrants: async (projectId: string) =>

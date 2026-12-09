@@ -14,6 +14,7 @@ import { z } from 'zod';
 
 import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audit-log.js';
 import { viewerId } from './view-state-routes.js';
+import { placeholderSecretKey, type SecretPlaceholderLeases } from './secret-placeholder-leases.js';
 
 const secretParams = z
   .object({ id: z.string().min(1).max(200), secretId: secretContractIdSchema })
@@ -65,6 +66,8 @@ export interface SecretDestinationRouteContext {
   store: Pick<EventStore, 'safeSecrets' | 'secretDestinations'>;
   /** Tests inject a log; production records through the change's transaction. */
   audit?: Pick<SecretAuditLog, 'append'>;
+  /** Live placeholders, renewed at once when a secret loses a destination (ADR 0036). */
+  placeholderLeases?: Pick<SecretPlaceholderLeases, 'refresh'> | undefined;
 }
 
 function refuse(reply: FastifyReply, status: number, code: string, error: string) {
@@ -143,6 +146,10 @@ export function installSecretDestinations(
           return reply.code(404).send({ error: 'secret not found' });
         throw error;
       }
+      // The renewal carries the remaining destinations, so the Safe narrows each live
+      // placeholder now, or revokes it when none remain. It never fails the change.
+      if (kind === 'remove')
+        await ctx.placeholderLeases?.refresh(placeholderSecretKey(target)).catch(() => undefined);
       const destinations = await ctx.store.secretDestinations.ofBuiltin([secret.id]);
       return { destinations: destinations.get(secret.id) ?? [] };
     };

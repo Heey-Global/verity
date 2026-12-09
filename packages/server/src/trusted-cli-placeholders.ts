@@ -1,0 +1,187 @@
+import {
+  SECRET_PLACEHOLDER_MAX_TTL_SECONDS,
+  secretDestinationsSchema,
+} from '@verity/secret-contracts';
+import {
+  SecretPlaceholderRefusedError,
+  SecretSafeOutdatedError,
+  SecretSafeUnavailableError,
+} from '@verity/vault';
+
+import type { DopplerPerson } from './doppler-credential.js';
+import type { ProjectSecretSource } from './doppler-secret-reference.js';
+import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
+import type { SecretPlaceholderSafe } from './secret-access.js';
+import type { SecretDestinationPolicy } from './secret-destination-policy.js';
+import {
+  placeholderSecretKeyOf,
+  type PlaceholderHold,
+  type SecretPlaceholderLeases,
+} from './secret-placeholder-leases.js';
+
+/**
+ * A secret with destinations reaches a trusted CLI command as a placeholder, never as its
+ * value (ADR 0036). The message is for the agent: it names the references and the
+ * missing component, never a value, and says that nothing ran.
+ */
+export class SecretPlaceholderUnavailableError extends Error {
+  constructor(references: readonly string[], reason: string) {
+    super(
+      `${references.join(', ')} ${references.length === 1 ? 'has' : 'have'} destinations, so ` +
+        `${references.length === 1 ? 'it is' : 'they are'} delivered only as placeholders, ` +
+        `but ${reason}. Nothing ran and no secret value was exposed.`,
+    );
+    this.name = 'SecretPlaceholderUnavailableError';
+  }
+}
+
+/** What one run received as placeholders. */
+export interface TrustedCliPlaceholderDelivery {
+  /** The placeholder for each reference that has destinations. */
+  readonly placeholders: ReadonlyMap<string, string>;
+  /** For `secret_used`: each placeholder reference with the destinations it is bound to. */
+  readonly delivered: readonly { reference: string; destinations: readonly string[] }[];
+  /** Revokes every placeholder of the run. Never throws. */
+  release(): Promise<void>;
+}
+
+const NONE: TrustedCliPlaceholderDelivery = {
+  placeholders: new Map(),
+  delivered: [],
+  release: () => Promise.resolve(),
+};
+
+/** For a composition whose secrets have no destinations, such as the Doppler canary. */
+export const NO_SECRET_PLACEHOLDERS: Pick<TrustedCliPlaceholders, 'deliver'> = {
+  deliver: () => Promise.resolve(NONE),
+};
+
+export type TrustedCliPlaceholders = ReturnType<typeof createTrustedCliPlaceholders>;
+
+export function createTrustedCliPlaceholders(deps: {
+  destinations: Pick<SecretDestinationPolicy, 'destinationsOf'>;
+  safe: Pick<SecretPlaceholderSafe, 'issue' | 'assertAvailable'>;
+  leases: SecretPlaceholderLeases;
+  /**
+   * Whether the project's Sandbox starts placeholder runs behind its egress connector:
+   * its runner supervisor reports `secretPlaceholderVersion`. An older one would ignore
+   * the request for a proxy and send the placeholder straight to the provider.
+   */
+  sandboxSupportsPlaceholders: (projectId: string) => Promise<boolean>;
+  /** SHA-256 of the client certificate the project's Sandbox presents to the egress
+   *  gateway; undefined when it has none. */
+  peerFingerprint: (projectId: string) => Promise<string | undefined>;
+}) {
+  return {
+    /**
+     * Issues a placeholder for every reference with destinations; references without
+     * any are left to plaintext delivery. Refuses rather than fall back to plaintext
+     * when the Safe or the Sandbox cannot carry a placeholder.
+     */
+    async deliver(input: {
+      projectId: string;
+      person: DopplerPerson;
+      bindings: readonly BrokeredHttpProjectBinding[];
+      references: readonly string[];
+    }): Promise<TrustedCliPlaceholderDelivery> {
+      const sources: readonly ProjectSecretSource[] = input.bindings;
+      const unique = [...new Set(input.references)];
+      const destinations = await deps.destinations.destinationsOf(sources, unique);
+      const bound = unique.flatMap((reference) => {
+        const list = destinations.get(reference) ?? [];
+        if (list.length === 0) return [];
+        const parsed = secretDestinationsSchema.safeParse(list);
+        // A stored list that no longer parses still means "never in plaintext".
+        if (!parsed.success)
+          throw new SecretPlaceholderUnavailableError(
+            [reference],
+            'its stored destinations are not valid; someone who manages the project can ' +
+              'review them in the secret’s settings',
+          );
+        return [{ reference, destinations: parsed.data }];
+      });
+      if (bound.length === 0) return NONE;
+      const references = bound.map(({ reference }) => reference);
+
+      try {
+        await deps.safe.assertAvailable();
+      } catch (error) {
+        // An outage is not a version mismatch: each gets its own remedy.
+        if (error instanceof SecretSafeOutdatedError)
+          throw new SecretPlaceholderUnavailableError(
+            references,
+            'the Secret Safe service cannot issue placeholders; update the agent gateway ' +
+              'container to the same release as the Server',
+          );
+        if (error instanceof SecretSafeUnavailableError)
+          throw new SecretPlaceholderUnavailableError(
+            references,
+            'the Secret Safe service is unreachable',
+          );
+        throw error;
+      }
+      let supported = false;
+      try {
+        supported = await deps.sandboxSupportsPlaceholders(input.projectId);
+      } catch {
+        // An unreachable supervisor is reported like an outdated one: nothing can run.
+      }
+      if (!supported)
+        throw new SecretPlaceholderUnavailableError(
+          references,
+          "this project's Sandbox cannot run commands with placeholders yet; " +
+            'update the Sandbox to the same release as the Server',
+        );
+      const peerFingerprint = await deps.peerFingerprint(input.projectId);
+      if (peerFingerprint === undefined)
+        throw new SecretPlaceholderUnavailableError(
+          references,
+          "this project's Sandbox has no egress identity to exchange them",
+        );
+
+      const holds: PlaceholderHold[] = [];
+      const placeholders = new Map<string, string>();
+      const release = async (): Promise<void> => {
+        await Promise.all(holds.map((hold) => hold.release()));
+      };
+      try {
+        for (const { reference, destinations: list } of bound) {
+          const issued = await deps.safe
+            .issue(input.bindings, {
+              reference,
+              person: input.person,
+              request: {
+                purpose: 'cli',
+                projectId: input.projectId,
+                peerFingerprint,
+                destinations: list,
+                ttlSeconds: SECRET_PLACEHOLDER_MAX_TTL_SECONDS,
+              },
+            })
+            .catch((error: unknown) => {
+              // Doppler failures keep their own agent-facing message.
+              if (error instanceof SecretPlaceholderRefusedError)
+                throw new SecretPlaceholderUnavailableError(
+                  [reference],
+                  "the Secret Safe service refused to issue one for this project's Sandbox",
+                );
+              throw error;
+            });
+          holds.push(
+            deps.leases.hold({
+              secretKey: placeholderSecretKeyOf(sources, reference),
+              placeholder: issued.placeholder,
+              currentDestinations: async () =>
+                (await deps.destinations.destinationsOf(sources, [reference])).get(reference) ?? [],
+            }),
+          );
+          placeholders.set(reference, issued.placeholder);
+        }
+      } catch (error) {
+        await release();
+        throw error;
+      }
+      return { placeholders, delivered: bound, release };
+    },
+  };
+}
