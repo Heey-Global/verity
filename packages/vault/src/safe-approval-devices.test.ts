@@ -14,7 +14,7 @@ import {
   type DeviceApprovalStatement,
   type DeviceSignedApproval,
 } from '@verity/secret-contracts';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   SAFE_APPROVAL_LOG_LIMIT,
@@ -32,6 +32,7 @@ import {
 import { sealForSafe } from './safe-import-test-seal.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import { createSafeKeyring } from './safe-keyring.js';
+import * as releaseLog from './safe-release-log.js';
 import {
   accessSafeSecretProtection,
   assertSecretSafeOperation,
@@ -686,12 +687,12 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       secretAlias: secret.reference,
       auth: { kind: 'static', header: 'authorization', scheme: 'Bearer' },
     } as const;
-    const run = (approval?: DeviceSignedApproval, url: string = request.url) =>
+    const run = (approval?: DeviceSignedApproval, url: string = request.url, source = secret) =>
       useSecretHttp({
         socketPath,
         projectId,
         request: { ...request, url },
-        secrets: [secret],
+        secrets: [source],
         approval,
         authorize: async () => true,
       });
@@ -700,7 +701,14 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       projectId,
       host: 'api.example.com',
       requestSha256: hash(deviceApprovalRequestPreimage('http', request)),
-      secrets: [{ alias: secret.reference, secretId: secret.secret.id, version: 1 }],
+      secrets: [
+        {
+          alias: secret.reference,
+          ownerProjectId: projectId,
+          secretId: secret.secret.id,
+          version: 1,
+        },
+      ],
     } as const;
     const valid = { ...statement, secrets: [...statement.secrets] };
     const approval = approve(signer, valid);
@@ -712,13 +720,29 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       run(
         approve(signer, {
           ...valid,
-          secrets: [{ alias: secret.reference, secretId: secret.secret.id, version: 2 }],
+          secrets: [
+            {
+              alias: secret.reference,
+              ownerProjectId: projectId,
+              secretId: secret.secret.id,
+              version: 2,
+            },
+          ],
         }),
       ),
       'malformed',
     );
+    const otherOwner = await stored(socketPath, {
+      ...makeBinding(),
+      projectId: 'other',
+      owner: { kind: 'project', projectId: 'other' },
+    });
+    await refused(run(approval, request.url, otherOwner), 'malformed');
     const results = await Promise.allSettled([run(approval), run(approval)]);
     expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: new SafeApprovalRefusedError('replayed'),
+    });
     await server?.close();
     socketPath = await start();
     await refused(run(approval), 'replayed');
@@ -744,9 +768,16 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       projectId,
       requestSha256: hash(deviceApprovalRequestPreimage('cli', request)),
       secrets: [
-        { alias: plain.reference, secretId: plain.secret.id, version: 1, delivery: 'plaintext' },
+        {
+          alias: plain.reference,
+          ownerProjectId: projectId,
+          secretId: plain.secret.id,
+          version: 1,
+          delivery: 'plaintext',
+        },
         {
           alias: placeholderSource.reference,
+          ownerProjectId: projectId,
           secretId: placeholderSource.secret.id,
           version: 1,
           delivery: 'placeholder',
@@ -881,6 +912,54 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     await expect(issueSecretPlaceholder({ socketPath, request, source })).rejects.toThrow();
   });
 
+  it('rechecks legacy plaintext release after its audit write', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const original = await stored(socketPath, makeBinding());
+    const { storage, secret, ownerKey } = original;
+    let observed!: () => void;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      observed = resolve;
+    });
+    const resume = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const log = vi.spyOn(releaseLog, 'recordSafeRelease').mockImplementationOnce(async () => {
+      observed();
+      await resume;
+    });
+    const answer = releaseSecretValue({
+      socketPath,
+      projectId,
+      source: { storage, secret, ownerKey },
+    });
+    try {
+      await pending;
+      await protect(socketPath, signer, original);
+      release();
+      await refused(answer, 'approval-required');
+    } finally {
+      release();
+      log.mockRestore();
+    }
+  });
+
+  it('fails closed if the protected state directory is lost', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const original = await stored(socketPath, makeBinding());
+    await protect(socketPath, signer, original);
+    await rm(`${path}.protection`, { recursive: true });
+    await requestApprovalDeviceReset({ path });
+    await refused(accessSafeSecretProtection({ socketPath, ...identity }), 'damaged');
+    const { storage, secret, ownerKey } = original;
+    await refused(
+      releaseSecretValue({ socketPath, projectId, source: { storage, secret, ownerKey } }),
+      'damaged',
+    );
+  });
+
   it('retains the version fence on reset and fails closed on damaged protection state', async () => {
     const socketPath = await start();
     const signer = await enrollLive(socketPath);
@@ -912,7 +991,14 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       projectId,
       host: 'api.example.com',
       requestSha256: hash(deviceApprovalRequestPreimage('http', request)),
-      secrets: [{ alias: updated.reference, secretId: binding.secretId, version: 2 }],
+      secrets: [
+        {
+          alias: updated.reference,
+          ownerProjectId: projectId,
+          secretId: binding.secretId,
+          version: 2,
+        },
+      ],
     });
     const run = (secret: BuiltinSecretSource) =>
       useSecretHttp({

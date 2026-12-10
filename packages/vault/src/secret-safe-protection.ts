@@ -119,6 +119,7 @@ export async function authorizeHttp(
     const expected = secrets
       .map(({ alias, secret }) => ({
         alias,
+        ownerProjectId: secret.projectId,
         secretId: secret.id,
         version: secret.version,
       }))
@@ -221,7 +222,7 @@ export async function answerSecretProtection(
   return { type: 'secret-protection', ...result };
 }
 
-type ImportedValue = { ownerKey: WrappedOwnerKey; sealed: SealedValue };
+type ImportedValue = { ownerKey: WrappedOwnerKey; sealed: SealedValue; recovered?: true };
 
 export async function commitProtectedImport(
   context: ApprovalContext,
@@ -260,7 +261,7 @@ export async function commitProtectedImport(
       if (receipt.ownerKey.keyId !== result.ownerKey.keyId && frame.ownerKey !== undefined)
         throw new SafeApprovalRefusedError('malformed');
       return {
-        result: { ownerKey: receipt.ownerKey, sealed: receipt.sealed },
+        result: { ownerKey: receipt.ownerKey, sealed: receipt.sealed, recovered: true },
         approval,
         retry: true,
       };

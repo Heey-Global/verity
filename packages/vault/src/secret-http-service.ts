@@ -569,7 +569,10 @@ async function serveRelease(
     if (value.length === 0 || value.length > RELEASE_VALUE_BYTES) {
       throw new RestrictedHttpJsonRejectedError();
     }
-    if ('storage' in frame.source) await logRelease(context, frame.source.secret, frame.projectId);
+    if ('storage' in frame.source) {
+      await logRelease(context, frame.source.secret, frame.projectId);
+      await assertLegacyUse(context, frame.source.secret);
+    }
     // A view, not `Buffer.from(value)`: a copy could land in Node's shared pool, where
     // the wipe below would not reach it.
     const view = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
@@ -656,7 +659,7 @@ async function serveImport(
       ownerKey,
     );
     const committed = await commitProtectedImport(context, frame, { ownerKey, sealed });
-    if (frame.approval !== undefined) {
+    if (frame.approval !== undefined && committed.recovered !== true) {
       context
         .placeholders?.()
         ?.revokeSecret({ id: frame.binding.secretId, projectId: frame.binding.projectId });
@@ -768,10 +771,10 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
       const answer = await releaseCliDeliveries(cliRelease.data, {
         registry: context.placeholders?.(),
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
-        authorize: (approval, secrets) =>
+        authorize: (approval, secrets, verifyOnly) =>
           approvalTransaction(context, (state) => {
             for (const secret of secrets) protectedUse(state, secret);
-            return { result: undefined, approval };
+            return { result: undefined, approval, verifyOnly };
           }),
         resolve: (source) => resolveSource(context, source, projectId, resolution),
         logRelease: (secret) => logRelease(context, secret, projectId),

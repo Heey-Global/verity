@@ -40,6 +40,7 @@ export const SAFE_APPROVAL_LOG_LIMIT = 256;
 /** Unexpired approval IDs the Safe remembers at once. A full record refuses new approvals
  *  rather than forget one that could still be replayed. */
 const SAFE_CONSUMED_APPROVALS_MAX = 4096;
+const PROTECTION_ACTIVATED = 'verity-safe-protection-v1\n';
 const STATE_MAX_BYTES = 2 * 1024 * 1024;
 
 const logEntrySchema = z
@@ -442,7 +443,8 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
     state = await readStateOrEmptyAsIs(path, now);
   } catch (error) {
     if (!(error instanceof SafeApprovalStateDamagedError)) throw error;
-    if (await protectionMarkerExists(path)) throw error;
+    if ((await protectionMarkerExists(path)) || (await legacyProtectionActivated(path)))
+      throw error;
     // The reset is the host's deliberate start-over, also for a damaged file: keep that
     // file for inspection and begin a new log, which records the reset first.
     await rename(path, `${path}.damaged-${now.getTime()}-${randomBytes(4).toString('hex')}`);
@@ -505,6 +507,15 @@ export async function readSafeApprovalState(path: string): Promise<SafeApprovalS
 
 function protectionDirectory(path: string): string {
   return `${path}.protection`;
+}
+
+async function legacyProtectionActivated(path: string): Promise<boolean> {
+  try {
+    return (await readFile(path, 'utf8')) === PROTECTION_ACTIVATED;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 async function protectionMarkerExists(path: string): Promise<boolean> {
@@ -607,6 +618,7 @@ async function writeState(path: string, state: SafeApprovalState): Promise<void>
   const directory = protectionDirectory(path);
   if (await protectionMarkerExists(path)) {
     await writeStateFile(join(directory, 'state.json'), text);
+    if (!(await legacyProtectionActivated(path))) await writeStateFile(path, PROTECTION_ACTIVATED);
     return;
   }
   // The directory is the durable indication that protection has been enabled. Publish it
@@ -617,6 +629,7 @@ async function writeState(path: string, state: SafeApprovalState): Promise<void>
     await writeStateFile(join(staging, 'state.json'), text);
     await rename(staging, directory);
     await syncDirectory(dirname(directory));
+    await writeStateFile(path, PROTECTION_ACTIVATED);
   } finally {
     await rm(staging, { recursive: true, force: true });
   }

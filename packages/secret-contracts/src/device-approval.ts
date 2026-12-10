@@ -132,6 +132,7 @@ const approvedSecretSchema = z
   .object({
     secretId: secretContractIdSchema,
     version: positiveVersionSchema,
+    ownerProjectId: secretContractIdSchema,
     alias: z
       .string()
       .min(1)

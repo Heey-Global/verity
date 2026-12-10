@@ -102,7 +102,9 @@ The Safe opens the stored record to authenticate it and pins the fingerprint.
 On first activation it atomically publishes a protected-state directory
 beside the device-only registry, with devices, protection, version
 fingerprints and consumed IDs together. The directory's presence makes loss
-of its state file an error. A normal device reset preserves this state.
+of its state file an error. After activation, a sentinel replaces the legacy
+registry and makes loss of the directory an error too. A normal device reset
+preserves this state.
 Restore the intact state before using built-in secrets after corruption.
 
 The Safe commits each protected import with its consumed approval ID and
@@ -147,7 +149,7 @@ use, this is the project the agent works in, which for a secret shared into
 it (ADR 0035) differs from the secret's own project. For `value` and
 `protection`, it is the secret's own project.
 
-Secret uses bind each request alias to a secret ID and version, so swapping
+Secret uses bind each request alias to the secret’s owning project, ID and version, so swapping
 credentials between aliases is refused and a renamed
 or replaced secret is not covered. The Server resolves the names in a request
 to secret IDs, and the card shows them. The Safe uses exactly the signed

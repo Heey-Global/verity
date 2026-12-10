@@ -72,6 +72,7 @@ export async function releaseCliDeliveries(
     authorize: (
       approval: DeviceSignedApproval,
       secrets: readonly BuiltinSecretSource['secret'][],
+      verifyOnly: boolean,
     ) => Promise<void>;
     resolve: (source: SecretReleaseSource) => Promise<Uint8Array>;
     logRelease: (secret: BuiltinSecretSource['secret']) => Promise<void>;
@@ -115,12 +116,19 @@ export async function releaseCliDeliveries(
         delivery.delivery === 'placeholder'
           ? {
               alias: requested.secretAlias,
+              ownerProjectId,
               secretId: id,
               version,
               delivery: delivery.delivery,
               destinations: [...delivery.placeholder.destinations].sort(),
             }
-          : { alias: requested.secretAlias, secretId: id, version, delivery: delivery.delivery };
+          : {
+              alias: requested.secretAlias,
+              ownerProjectId,
+              secretId: id,
+              version,
+              delivery: delivery.delivery,
+            };
       const valueSha256 = sealedValueFingerprint(delivery.source.secret);
       const prior = expected.get(requested.secretAlias);
       if (
@@ -150,16 +158,14 @@ export async function releaseCliDeliveries(
   ) {
     throw new SafeApprovalRefusedError('malformed');
   }
-  await options.authorize(
-    approval,
-    deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : [])),
-  );
+  const secrets = deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : []));
+  await options.authorize(approval, secrets, true);
 
   const values: Uint8Array[] = [];
   const issued: string[] = [];
   try {
     for (const item of deliveries) {
-      const { reference: _reference, ...source } = item.source;
+      const source = item.source;
       const value = await options.resolve(source);
       values.push(value);
       if (item.delivery === 'plaintext') {
@@ -173,6 +179,7 @@ export async function releaseCliDeliveries(
         throw new SecretPlaceholderRefusedError();
       }
     }
+    await options.authorize(approval, secrets, false);
     const expiry = Date.parse(statement.expiresAt);
     if (registry?.protectionRevision !== protectionRevision)
       throw new SafeApprovalRefusedError('approval-required');

@@ -78,8 +78,26 @@ describe('device approval vector (ADR 0038)', () => {
     // A change that still verified would let the Server swap what the person approved.
     const changes: Record<string, unknown>[] = [
       { host: 'evil.example.com' },
-      { secrets: [{ alias: vector.request.value.secretAlias, secretId: 'sec_1', version: 1 }] },
-      { secrets: [{ alias: vector.request.value.secretAlias, secretId: 'sec_2', version: 2 }] },
+      {
+        secrets: [
+          {
+            alias: vector.request.value.secretAlias,
+            ownerProjectId: 'shop',
+            secretId: 'sec_1',
+            version: 1,
+          },
+        ],
+      },
+      {
+        secrets: [
+          {
+            alias: vector.request.value.secretAlias,
+            ownerProjectId: 'shop',
+            secretId: 'sec_2',
+            version: 2,
+          },
+        ],
+      },
       { requestSha256: 'c'.repeat(64) },
       { projectId: 'other' },
       { safe: 'd'.repeat(64) },
