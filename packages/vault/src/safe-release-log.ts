@@ -80,8 +80,18 @@ export function recordSafeRelease(
   release: Omit<SafeReleaseLogEntry, 'at'>,
   now: () => Date = () => new Date(),
 ): Promise<void> {
+  return recordSafeReleases(path, [release], now);
+}
+
+/** Appends a delivery batch as one write, so an audit failure cannot leave a partial batch. */
+export function recordSafeReleases(
+  path: string,
+  releases: readonly Omit<SafeReleaseLogEntry, 'at'>[],
+  now: () => Date = () => new Date(),
+): Promise<void> {
+  if (releases.length === 0) return Promise.resolve();
   const previous = queues.get(path) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(() => appendLocked(path, release, now));
+  const next = previous.catch(() => undefined).then(() => appendLocked(path, releases, now));
   queues.set(path, next);
   void next
     .finally(() => {
@@ -93,17 +103,17 @@ export function recordSafeRelease(
 
 async function appendLocked(
   path: string,
-  release: Omit<SafeReleaseLogEntry, 'at'>,
+  releases: readonly Omit<SafeReleaseLogEntry, 'at'>[],
   now: () => Date,
 ): Promise<void> {
   const at = now().toISOString();
-  const entry = entrySchema.parse({ at, ...release });
+  const entries = releases.map((release) => entrySchema.parse({ at, ...release }));
   const log = (await readSafeReleaseLog(path)) ?? { format: 1, since: at, total: 0, entries: [] };
   await writeLog(path, {
     format: 1,
     since: log.since,
-    total: log.total + 1,
-    entries: [...log.entries, entry].slice(-SAFE_RELEASE_LOG_LIMIT),
+    total: log.total + entries.length,
+    entries: [...log.entries, ...entries].slice(-SAFE_RELEASE_LOG_LIMIT),
   });
 }
 

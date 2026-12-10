@@ -99,7 +99,11 @@ import {
   safeApprovalFingerprint,
   listApprovalDevices,
 } from './safe-approval-devices.js';
-import { SafeReleaseLogDamagedError, recordSafeRelease } from './safe-release-log.js';
+import {
+  SafeReleaseLogDamagedError,
+  recordSafeRelease,
+  recordSafeReleases,
+} from './safe-release-log.js';
 import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import {
   SecretPlaceholderRefusedError,
@@ -572,7 +576,7 @@ async function serveRelease(
       throw new RestrictedHttpJsonRejectedError();
     }
     if ('storage' in frame.source) {
-      await logRelease(context, frame.source.secret, frame.projectId);
+      await logRelease(context, [frame.source.secret], frame.projectId);
       await assertLegacyUse(context, frame.source.secret);
     }
     // A view, not `Buffer.from(value)`: a copy could land in Node's shared pool, where
@@ -591,23 +595,27 @@ async function serveRelease(
  */
 async function logRelease(
   context: ConnectionContext,
-  secret: BuiltinSecretSource['secret'],
+  secrets: readonly BuiltinSecretSource['secret'][],
   usedInProjectId: string,
 ): Promise<void> {
+  const first = secrets[0];
+  if (first === undefined) return;
   if (context.releaseLogPath === undefined) {
     console.error(
-      `verity-agent-gateway: refused to release built-in secret ${JSON.stringify(secret.id)}; the Safe has no release log`,
+      `verity-agent-gateway: refused to release built-in secret ${JSON.stringify(first.id)}; the Safe has no release log`,
     );
     throw new RestrictedHttpJsonRejectedError();
   }
   try {
-    await recordSafeRelease(context.releaseLogPath, {
+    const releases = secrets.map((secret) => ({
       secretId: secret.id,
       projectId: secret.projectId,
       usedInProjectId,
       name: secret.name,
       version: secret.version,
-    });
+    }));
+    if (releases.length === 1) await recordSafeRelease(context.releaseLogPath, releases[0]!);
+    else await recordSafeReleases(context.releaseLogPath, releases);
   } catch (error) {
     const reason =
       error instanceof SafeReleaseLogDamagedError
@@ -616,15 +624,17 @@ async function logRelease(
           ? 'entry rejected'
           : ((error as NodeJS.ErrnoException).code ?? 'write failed');
     console.error(
-      `verity-agent-gateway: refused to release built-in secret ${JSON.stringify(secret.id)}; the release log at ${context.releaseLogPath} could not be written (${reason})`,
+      `verity-agent-gateway: refused to release built-in secret ${JSON.stringify(first.id)}; the release log at ${context.releaseLogPath} could not be written (${reason})`,
     );
     throw new RestrictedHttpJsonRejectedError();
   }
   // A second record in the container log. The Server names these fields, so they are
   // quoted: a line break in one must not forge a log line of its own.
-  console.warn(
-    `verity-agent-gateway: released built-in secret ${JSON.stringify(secret.id)} (project ${JSON.stringify(secret.projectId)}, version ${String(secret.version)}) in plaintext for project ${JSON.stringify(usedInProjectId)}`,
-  );
+  for (const secret of secrets) {
+    console.warn(
+      `verity-agent-gateway: recorded plaintext release for built-in secret ${JSON.stringify(secret.id)} (project ${JSON.stringify(secret.projectId)}, version ${String(secret.version)}) in project ${JSON.stringify(usedInProjectId)}`,
+    );
+  }
 }
 
 /**
@@ -788,7 +798,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
         ...createCliApprovalFence(context, resolution),
         resolve: (source) => resolveSource(context, source, projectId, resolution),
-        logRelease: (secret) => logRelease(context, secret, projectId),
+        logReleases: (secrets) => logRelease(context, secrets, projectId),
         signal: resolution,
         releaseValueBytes: RELEASE_VALUE_BYTES,
         frameBytes: FRAME_BYTES,
@@ -868,14 +878,18 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         return resolveSource(context, source, frame.projectId, resolution);
       },
       // Called by the transport after the address check, right before connecting.
-      consumeApproval: async (requestHash) => {
+      consumeApproval: async (requestHash, transportSignal) => {
         writeFrame(socket, { type: 'ready', requestHash });
         const decision = decisionFrameSchema.safeParse(
           await withTimeout(frames.next(), DECISION_TIMEOUT_MS),
         );
         if (!decision.success || decision.data.type !== 'proceed') return false;
         try {
-          await authorizeHttp(context, frame);
+          const dispatchSignal =
+            transportSignal === undefined
+              ? resolution
+              : AbortSignal.any([resolution, transportSignal]);
+          await authorizeHttp(context, frame, false, dispatchSignal);
           return true;
         } catch (error) {
           if (error instanceof SafeApprovalRefusedError) approvalFailure = error;

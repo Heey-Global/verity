@@ -960,6 +960,17 @@ describe('placeholder gateway', () => {
     expect(registry.coversHost(peer, otherHost)).toBe(true);
   });
 
+  it('does not send an unsubstituted request after the last covering token is revoked', async () => {
+    const placeholder = await start({
+      lookup: (hostname, options, callback) => {
+        registry.revoke(placeholder);
+        loopback(hostname, options, callback);
+      },
+    });
+    expect((await send({})).status).toBe(403);
+    expect(seen).toBeUndefined();
+  });
+
   it('checks protection only for the placeholders the request uses', async () => {
     const doppler = await start();
     const builtin = registry.issue(

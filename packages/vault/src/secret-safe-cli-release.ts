@@ -77,7 +77,7 @@ export async function releaseCliDeliveries(
     ) => Promise<void>;
     recheck: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
     resolve: (source: SecretReleaseSource) => Promise<Uint8Array>;
-    logRelease: (secret: BuiltinSecretSource['secret']) => Promise<void>;
+    logReleases: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
     signal: AbortSignal;
     releaseValueBytes: number;
     frameBytes: number;
@@ -192,10 +192,11 @@ export async function releaseCliDeliveries(
       if (placeholders.some(({ placeholder }) => !validPeer(placeholder))) {
         throw new SecretPlaceholderRefusedError();
       }
-      for (const { delivery, source } of deliveries) {
-        if (delivery === 'plaintext' && 'storage' in source)
-          await options.logRelease(source.secret);
-      }
+      await options.logReleases(
+        deliveries.flatMap(({ delivery, source }) =>
+          delivery === 'plaintext' && 'storage' in source ? [source.secret] : [],
+        ),
+      );
       options.signal.throwIfAborted();
       if (placeholders.some(({ placeholder }) => !validPeer(placeholder))) {
         throw new SecretPlaceholderRefusedError();

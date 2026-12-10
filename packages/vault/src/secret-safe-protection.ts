@@ -135,6 +135,7 @@ export async function authorizeHttp(
     approval?: DeviceSignedApproval | undefined;
   },
   verifyOnly = false,
+  signal?: AbortSignal,
 ) {
   if (context.approvalStatePath === undefined && frame.approval === undefined) return;
   const parsed = brokeredHttpRequestSchema.safeParse(frame.request);
@@ -147,6 +148,7 @@ export async function authorizeHttp(
   });
   if (secrets.length === 0 && frame.approval === undefined) return;
   await approvalTransaction(context, (state) => {
+    signal?.throwIfAborted();
     const required = secrets.map(({ secret }) => protectedUse(state, secret)).includes(true);
     const approval = frame.approval;
     if (!required && approval === undefined) return { result: undefined };
@@ -173,7 +175,12 @@ export async function authorizeHttp(
     ) {
       throw new SafeApprovalRefusedError('malformed');
     }
-    return { result: undefined, approval, verifyOnly };
+    return {
+      result: undefined,
+      approval,
+      verifyOnly,
+      beforeCommit: async () => signal?.throwIfAborted(),
+    };
   });
   if (
     !verifyOnly &&

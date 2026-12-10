@@ -119,7 +119,7 @@ export type RestrictedHttpJsonTransport = (request: {
    * connection opens. It is the last point at which the request can still be stopped
    * without having reached the network.
    */
-  authorizeRequest: () => Promise<void>;
+  authorizeRequest: (signal?: AbortSignal) => Promise<void>;
   /** Aborts the request in addition to its own timeout. */
   signal?: AbortSignal;
 }) => Promise<RestrictedHttpJsonTransportResult>;
@@ -330,7 +330,7 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
             socket.once('secureConnect', () => {
               void (async () => {
                 try {
-                  await request.authorizeRequest();
+                  await request.authorizeRequest(signal);
                   signal.throwIfAborted();
                   if (settled || socket.destroyed) return;
                   settled = true;
@@ -541,7 +541,7 @@ export function createRestrictedHttpJsonConnector(options: {
    * permission/grant flow runs upstream before invoking this connector; this hook prevents an
    * approved, attested tool call from reaching the network more than once.
    */
-  consumeApproval?: (requestHash: string) => boolean | Promise<boolean>;
+  consumeApproval?: (requestHash: string, signal?: AbortSignal) => boolean | Promise<boolean>;
   /** Legacy GET compatibility adapter only: enforces 2xx + parsed JSON object, no redaction. */
   returnTrustedResponseBody?: boolean;
   transport: RestrictedHttpJsonTransport;
@@ -688,8 +688,13 @@ export function createRestrictedHttpJsonConnector(options: {
           ...(requestBody === undefined ? {} : { body: requestBody }),
           timeoutMs: profile.timeoutMs,
           maxResponseBytes: profile.maxResponseBytes,
-          authorizeRequest: async () => {
-            if (requestAuthorized || !(await consumeApproval(canonicalHash))) throw rejected();
+          authorizeRequest: async (signal) => {
+            if (requestAuthorized) throw rejected();
+            const allowed =
+              signal === undefined
+                ? await consumeApproval(canonicalHash)
+                : await consumeApproval(canonicalHash, signal);
+            if (!allowed) throw rejected();
             requestAuthorized = true;
           },
         });
