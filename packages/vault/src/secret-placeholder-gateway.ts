@@ -13,7 +13,7 @@ import {
 import { isIP, type LookupFunction, type Socket } from 'node:net';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { TLSSocket } from 'node:tls';
+import { connect as tlsConnect, TLSSocket } from 'node:tls';
 
 import { normalizeDestinationHost } from '@verity/secret-contracts';
 
@@ -453,17 +453,43 @@ async function handleRequest(
           ? [...existing, value]
           : [String(existing), value];
   }
-  if (!registry.allLive(used)) return refuse(response, 403, 'a placeholder is no longer live');
+  const port = options.upstream?.port ?? 443;
+  // Do not give the HTTP client secret-bearing headers until DNS and TLS have completed.
+  const connection = tlsConnect({
+    host,
+    servername: host,
+    port,
+    lookup: options.upstream?.lookup ?? guardedLookup,
+    ...(options.upstream?.ca === undefined ? {} : { ca: options.upstream.ca }),
+  });
+  const abortConnection = () => connection.destroy();
+  response.once('close', abortConnection);
+  connection.setTimeout(UPSTREAM_IDLE_TIMEOUT_MS, abortConnection);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      connection.once('secureConnect', resolve);
+      connection.once('error', reject);
+      connection.once('close', () => reject(new Error('upstream connection closed')));
+    });
+    const protection = registry.validateProtection(peer, host, used);
+    if (protection !== undefined) await protection;
+  } catch {
+    connection.destroy();
+    return refuse(response, 502, 'the upstream connection or protection check failed');
+  }
+  if (response.destroyed || connection.destroyed || !registry.allLive(used)) {
+    connection.destroy();
+    return refuse(response, 403, 'a placeholder is no longer live');
+  }
+  connection.removeListener('timeout', abortConnection);
+  response.removeListener('close', abortConnection);
   const upstream = httpsRequest({
     hostname: host,
-    servername: host,
-    port: options.upstream?.port ?? 443,
+    port,
     method: request.method,
     path,
     headers: upstreamHeaders,
-    agent: false,
-    lookup: options.upstream?.lookup ?? guardedLookup,
-    ...(options.upstream?.ca === undefined ? {} : { ca: options.upstream.ca }),
+    createConnection: () => connection,
     timeout: UPSTREAM_IDLE_TIMEOUT_MS,
   });
   upstream.on('timeout', () => upstream.destroy(new Error('upstream idle')));

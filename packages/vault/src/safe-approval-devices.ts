@@ -11,6 +11,7 @@ import {
   unlink,
 } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { constants } from 'node:fs';
 import {
   DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
   canonicalJson,
@@ -170,8 +171,13 @@ export async function requireRestoredProtectionState(
   owner: { uid: number; gid: number },
 ): Promise<void> {
   const marker = pendingRestorePath(safeApprovalStatePath(masterKeyPath));
-  const handle = await open(marker, 'a', 0o600);
+  const handle = await open(
+    marker,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    0o600,
+  );
   try {
+    if (!(await handle.stat()).isFile()) throw new SafeApprovalStateDamagedError();
     await handle.chown(owner.uid, owner.gid);
     await handle.sync();
   } finally {

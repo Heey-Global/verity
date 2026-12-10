@@ -161,17 +161,19 @@ async function start(
     requestHeadTimeoutMs?: number;
     keepAliveTimeoutMs?: number;
     maxHostsPerMinute?: number;
+    lookup?: LookupFunction;
   } = {},
 ): Promise<string> {
+  const { lookup = loopback, ...gatewayOptions } = options;
   registry = new SecretPlaceholderRegistry();
   gateway = await startPlaceholderGateway({
-    ...options,
+    ...gatewayOptions,
     port: 0,
     host: '127.0.0.1',
     tls: { ca: pem('egress.crt'), cert: pem('gateway.crt'), key: pem('gateway.key') },
     registry,
     issueLeaf: createPlaceholderLeafIssuer({ cert: pem('egress.crt'), key: pem('egress.key') }),
-    upstream: { port: upstreamPort, ca: pem('upstream-ca.crt'), lookup: loopback },
+    upstream: { port: upstreamPort, ca: pem('upstream-ca.crt'), lookup },
   });
   answer = (_request, response) => {
     response.writeHead(200, { 'content-type': 'text/plain' });
@@ -918,6 +920,18 @@ describe('placeholder gateway', () => {
       Buffer.from('other-value'),
     ).placeholder;
     const reply = await send({ headers: { authorization: `Bearer ${foreign}` } });
+    expect(reply.status).toBe(403);
+    expect(seen).toBeUndefined();
+  });
+
+  it('does not send credentials revoked while the upstream connection opens', async () => {
+    const placeholder = await start({
+      lookup: (hostname, options, callback) => {
+        registry.revoke(placeholder);
+        loopback(hostname, options, callback);
+      },
+    });
+    const reply = await send({ headers: { authorization: `Bearer ${placeholder}` } });
     expect(reply.status).toBe(403);
     expect(seen).toBeUndefined();
   });
