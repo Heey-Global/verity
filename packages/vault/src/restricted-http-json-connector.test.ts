@@ -1037,7 +1037,7 @@ describe('restricted HTTP JSON connector JWT auth', () => {
 /**
  * The production HTTPS transport. Its refusals are the SSRF fence: no DNS answer,
  * no oversized body and no header-less response gets past it, and the at-most-once
- * approval is spent inside the socket's own lookup so a reused connection cannot
+ * approval is spent at socket handoff so a reused connection cannot
  * skip it.
  */
 describe('node restricted HTTP JSON transport', () => {
@@ -1214,6 +1214,32 @@ describe('node restricted HTTP JSON transport', () => {
     );
     expect(destroy).toHaveBeenCalledOnce();
     delete transportHooks.connect;
+  });
+
+  it('gives authorization a separate budget after a slow TLS handshake', async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = Object.assign(new EventEmitter(), {
+        destroy: vi.fn(),
+        destroyed: false,
+      }) as unknown as TLSSocket;
+      transportHooks.connect = () => socket;
+      const exchange = captureExchange();
+      const { result } = start(createNodeRestrictedHttpJsonTransport(), {
+        authorizeRequest: () => new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
+      });
+      const opened = await exchange;
+      const ready = vi.fn();
+      opened.options.createConnection?.(opened.options, ready);
+      await vi.advanceTimersByTimeAsync(900);
+      socket.emit('secureConnect');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(ready).toHaveBeenCalledWith(null, socket);
+      opened.respond(204).emit('end');
+      await expect(result).resolves.toEqual({ status: 204, body: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Without an injected resolver the transport uses the system one, and it must

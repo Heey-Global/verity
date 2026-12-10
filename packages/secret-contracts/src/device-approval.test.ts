@@ -20,17 +20,17 @@ import {
  */
 const VECTOR = {
   publicKey:
-    'BHiiIHw-4uYQYzQUcPikLQrEZX0nG1y7BRd4DX1IQPPB7QgBjAoaX3LKEd7GJg8_hI3e7hGoPiKhFWeDZjQoEcE',
-  keyId: '5c48c5f6a17637604dcec7787b150e786878ca1ebfb398e7333c601c0d7eecac',
+    'BDycC-Md16yhl-yFA6-ohSeeU5VSMRm6Boi8WI0yiHDVPh7ZLlTwsKgZXyID0zamZ_mv_FQKU7HSkFWo9fdt4vY',
+  keyId: '76273516a125541e9f8f48cdaa5b632f80db8b0c92cb43fa56e1efc408dc3cbd',
   signature:
-    '9OWFpYfI-kj41HCal8ua7kcA31rNZLGelB6uMdD4jGKCpD63ucXkrargPHFBjTFbstA1-ACCIg5q-UcLp1ReRQ',
+    'E8bZyK1-Hau8mOqvRroFOf-VWv-x3REQW196BqEQXFSDwMh-W0k44xYpkUb-qLPk5r2NhHA0_Lq0f2vGwIsTDQ',
   text:
     'verity-device-approval-v1\n' +
     '{"approvalId":"AAECAwQFBgcICQoLDA0ODw",' +
-    '"deviceKeyId":"5c48c5f6a17637604dcec7787b150e786878ca1ebfb398e7333c601c0d7eecac",' +
+    '"deviceKeyId":"76273516a125541e9f8f48cdaa5b632f80db8b0c92cb43fa56e1efc408dc3cbd",' +
     '"expiresAt":"2026-12-09T14:35:00Z","host":"events.example.com",' +
     '"issuedAt":"2026-12-09T14:30:00Z","kind":"http","projectId":"shop",' +
-    `"requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
+    `"requestSha256":"fda2a6ec495795c732768f11ab32b694d3efd967b47c0f5e7d7d7c895503e009","safe":"${'a'.repeat(64)}",` +
     '"secrets":[{"alias":"ATTENDEE_API_KEY","ownerProjectId":"shop","secretId":"sec_1","valueSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","version":2}],"v":1}',
 };
 
@@ -57,7 +57,7 @@ const httpStatement = (): Extract<DeviceApprovalStatement, { kind: 'http' }> => 
       version: 2,
     },
   ],
-  requestSha256: 'b'.repeat(64),
+  requestSha256: 'fda2a6ec495795c732768f11ab32b694d3efd967b47c0f5e7d7d7c895503e009',
   host: 'events.example.com',
 });
 
@@ -114,7 +114,7 @@ describe('device approval encoding (ADR 0038)', () => {
         '{"approvalId":"AAECAwQFBgcICQoLDA0ODw",' +
         `"deviceKeyId":"${VECTOR.keyId}",` +
         '"expiresAt":"2026-12-09T15:30:00Z","issuedAt":"2026-12-09T14:30:00Z","kind":"cli",' +
-        `"projectId":"shop","requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
+        `"projectId":"shop","requestSha256":"fda2a6ec495795c732768f11ab32b694d3efd967b47c0f5e7d7d7c895503e009","safe":"${'a'.repeat(64)}",` +
         '"secrets":[{"alias":"KEY_ONE","delivery":"placeholder","destinations":["api.example.com"],"env":"KEY_ONE","ownerProjectId":"shop","secretId":"sec_1","valueSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","version":2},' +
         '{"alias":"KEY_TWO","delivery":"plaintext","env":"KEY_TWO","ownerProjectId":"shop","secretId":"sec_2","valueSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","version":1}],"v":1}',
     );

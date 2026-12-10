@@ -864,7 +864,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     const frame = parsed.data;
     await authorizeHttp(context, frame, true);
     const sources = new Map(frame.secrets.map((source) => [source.reference, source]));
-    let approvalFailure: SafeApprovalRefusedError | undefined;
+    let approvalFailure: SafeApprovalRefusedError | SafeApprovalStateDamagedError | undefined;
     const connector = createRestrictedHttpJsonConnector({
       profile: {
         id: 'project-http',
@@ -877,7 +877,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         if (source === undefined) throw new RestrictedHttpJsonRejectedError();
         return resolveSource(context, source, frame.projectId, resolution);
       },
-      // Called by the transport after the address check, right before connecting.
+      // Called after TLS, before the transport sends the request.
       consumeApproval: async (requestHash, transportSignal) => {
         writeFrame(socket, { type: 'ready', requestHash });
         const decision = decisionFrameSchema.safeParse(
@@ -892,7 +892,11 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
           await authorizeHttp(context, frame, false, dispatchSignal);
           return true;
         } catch (error) {
-          if (error instanceof SafeApprovalRefusedError) approvalFailure = error;
+          if (
+            error instanceof SafeApprovalRefusedError ||
+            error instanceof SafeApprovalStateDamagedError
+          )
+            approvalFailure = error;
           throw error;
         }
       },

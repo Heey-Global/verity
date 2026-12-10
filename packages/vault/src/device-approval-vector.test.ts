@@ -118,6 +118,7 @@ describe('device approval vector (ADR 0038)', () => {
     const preimage = deviceApprovalRequestPreimage(vector.request.kind, vector.request.value);
     expect(preimage).toBe(vector.request.preimage);
     expect(sha256(preimage)).toBe(vector.request.sha256);
+    expect(vector.statement).toMatchObject({ requestSha256: vector.request.sha256 });
   });
 
   it('hashes the UTF-8 bytes of a non-ASCII command', () => {

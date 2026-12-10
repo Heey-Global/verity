@@ -115,9 +115,7 @@ export type RestrictedHttpJsonTransport = (request: {
   timeoutMs: number;
   maxResponseBytes: number;
   /**
-   * Runs after the DNS answer passed the address check and immediately before the
-   * connection opens. It is the last point at which the request can still be stopped
-   * without having reached the network.
+   * Runs after the address check and TLS handshake, before the HTTP request is sent.
    */
   authorizeRequest: (signal?: AbortSignal) => Promise<void>;
   /** Aborts the request in addition to its own timeout. */
@@ -271,12 +269,19 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
       });
     });
   return async (request) => {
+    const timeout = new AbortController();
+    const signal =
+      request.signal === undefined
+        ? timeout.signal
+        : AbortSignal.any([request.signal, timeout.signal]);
+    let deadline: ReturnType<typeof setTimeout>;
+    const resetDeadline = (ms: number) => {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => timeout.abort(), ms).unref();
+    };
+    resetDeadline(request.timeoutMs);
     return new Promise<RestrictedHttpJsonTransportResult>((resolve, reject) => {
       const fail = (): void => reject(rejected());
-      const signal =
-        request.signal === undefined
-          ? AbortSignal.timeout(request.timeoutMs)
-          : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]);
       const guardedLookup: LookupFunction = (_hostname, lookupOptions, callback) => {
         void (async () => {
           try {
@@ -333,6 +338,7 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
             socket.once('secureConnect', () => {
               void (async () => {
                 try {
+                  resetDeadline(30_000);
                   await request.authorizeRequest(dispatchSignal);
                   dispatchSignal.throwIfAborted();
                   if (settled || socket.destroyed) return;
@@ -340,6 +346,7 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
                   signal.removeEventListener('abort', onFailure);
                   socket.removeListener('error', onFailure);
                   socket.removeListener('close', onFailure);
+                  resetDeadline(request.timeoutMs);
                   ready(null, socket);
                 } catch {
                   onFailure();
@@ -412,7 +419,7 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
       outgoing.once('error', fail);
       if (request.body !== undefined) outgoing.write(request.body);
       outgoing.end();
-    });
+    }).finally(() => clearTimeout(deadline));
   };
 }
 

@@ -27,8 +27,8 @@ export {
 
 /**
  * The Safe's HTTPS transport, bound to the calling project's transport authority: a
- * retired session aborts the request, and the authority is rechecked after the DNS
- * answer passed and before the connection opens.
+ * retired session aborts the request, and the authority is rechecked after TLS
+ * and before HTTP dispatch.
  */
 export function createNodeRestrictedHttpJsonTransport(
   options?: Parameters<typeof createVaultTransport>[0],
@@ -37,9 +37,9 @@ export function createNodeRestrictedHttpJsonTransport(
   return (request) =>
     transport({
       ...request,
-      signal: projectTransportSignal(request.signal ?? AbortSignal.timeout(request.timeoutMs)),
-      authorizeRequest: async () => {
-        await request.authorizeRequest();
+      signal: projectTransportSignal(request.signal ?? new AbortController().signal),
+      authorizeRequest: async (signal) => {
+        await request.authorizeRequest(signal);
         await assertProjectTransportAuthority();
       },
     });
