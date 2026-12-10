@@ -56,10 +56,12 @@ export function describeGitHubProjectTokenMintFailure(
   target: { owner: string; repo: string },
 ): { statusCode: number; error: string } {
   const name = `${target.owner}/${target.repo}`;
+  // Other failures (key parsing, network, repository identity) may name internal
+  // details; the caller logs them, the response stays generic.
   if (!(error instanceof GitHubAppTokenMintError))
     return {
       statusCode: 502,
-      error: `Could not get a GitHub token for ${name}: ${error instanceof Error ? error.message : String(error)}`,
+      error: `Could not get a GitHub token for ${name}. Check the server log, then try again.`,
     };
   if (error.status === 422)
     return {

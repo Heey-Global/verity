@@ -485,6 +485,8 @@ describe('POST /projects/:id/link-github', () => {
     [422, 409, /no access to heey-global\/sellfast.*repository access/],
     [401, 502, /rejected the Verity GitHub App \(HTTP 401\)/],
     [500, 502, /could not issue a token for heey-global\/sellfast \(HTTP 500\)/],
+    // 0: a failure that is not a GitHub refusal; its message stays in the log.
+    [0, 502, /^Could not get a GitHub token for heey-global\/sellfast\. Check the server log/],
   ])(
     'reports GitHub refusing the target token (HTTP %i) instead of a bare 503',
     async (githubStatus, statusCode, message) => {
@@ -495,7 +497,12 @@ describe('POST /projects/:id/link-github', () => {
         bus,
         conductor,
         provisioner,
-        ghTokenMint: () => Promise.reject(new GitHubAppTokenMintError(githubStatus)),
+        ghTokenMint: () =>
+          Promise.reject(
+            githubStatus === 0
+              ? new Error('cannot read /internal/key-path')
+              : new GitHubAppTokenMintError(githubStatus),
+          ),
       });
       try {
         const res = await a.inject({
@@ -505,6 +512,7 @@ describe('POST /projects/:id/link-github', () => {
         });
         expect(res.statusCode).toBe(statusCode);
         expect(res.json<{ error: string }>().error).toMatch(message);
+        expect(res.body).not.toContain('/internal/key-path');
         expect(provisioner.linkCloneToGitHub).not.toHaveBeenCalled();
         // The target was never reserved, so a retry after fixing GitHub can claim it.
         expect(await ctx.store.getProject(`p-link-refused-${String(githubStatus)}`)).toMatchObject({
