@@ -72,8 +72,6 @@ export function createPersonalProviderCredentials(options: {
     // it is still the stored one, and only to this account.
     let source: string | undefined;
     const provider = createProvider({
-      // Never a file on this host: the person's login lives only in the store.
-      credentialsPath: '/dev/null',
       expirySkewMs: 10 * 60_000,
       credentialsJsonProvider: async () => {
         const connection = await options.store.userProviderConnections.getById(connectionId);

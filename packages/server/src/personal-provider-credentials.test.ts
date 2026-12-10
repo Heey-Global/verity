@@ -69,7 +69,7 @@ function memoryStore(active = new Set(['lena', 'mia'])) {
 /** A refresher that reads the login and writes back a refreshed one. */
 const refreshing =
   (failure?: Error) =>
-  (opts: Parameters<typeof import('./claudeUsage.js').createClaudeOAuthTokenProvider>[0] = {}) =>
+  (opts: Parameters<typeof import('./claudeUsage.js').createClaudeOAuthTokenProvider>[0]) =>
     (async () => {
       if (failure !== undefined) throw failure;
       const json = await opts.credentialsJsonProvider?.();
@@ -157,7 +157,7 @@ describe('personal provider credentials', () => {
     let built = 0;
     const credentials = createPersonalProviderCredentials({
       store,
-      createClaudeTokenProvider: (opts = {}) => {
+      createClaudeTokenProvider: (opts) => {
         built += 1;
         return refreshing()(opts);
       },

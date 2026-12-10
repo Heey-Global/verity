@@ -234,7 +234,6 @@ export function startClaudeCredentialSync(
       await materializeControlPlaneAgentEnv(secretRoot);
     });
   const tokenProvider = createClaudeOAuthTokenProvider({
-    credentialsPath: '/dev/null',
     // A child may run for several minutes after spawn and cannot receive an
     // updated environment. Refresh early enough that normal long turns do not
     // cross the access-token expiry boundary.
