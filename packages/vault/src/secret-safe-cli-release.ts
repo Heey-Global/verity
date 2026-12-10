@@ -174,7 +174,6 @@ export async function releaseCliDeliveries(
       if (item.delivery === 'plaintext') {
         if (value.length === 0 || value.length > options.releaseValueBytes)
           throw new RestrictedHttpJsonRejectedError();
-        if ('storage' in source) await options.logRelease(source.secret);
       } else if (
         value.length < PLACEHOLDER_VALUE_MIN_BYTES ||
         value.length > PLACEHOLDER_VALUE_BYTES
@@ -197,6 +196,9 @@ export async function releaseCliDeliveries(
     }
     if (placeholders.length > 0) releaseReservation = registry?.reserve(placeholders.length);
     await options.authorize(approval, secrets, false);
+    for (const { delivery, source } of deliveries) {
+      if (delivery === 'plaintext' && 'storage' in source) await options.logRelease(source.secret);
+    }
     releaseReservation?.();
     const expiry = Date.parse(statement.expiresAt);
     if (registry?.protectionRevision !== protectionRevision)

@@ -637,16 +637,22 @@ async function writeState(path: string, state: SafeApprovalState): Promise<void>
   // Prepare the protected store first. The atomic replacement of the legacy registry
   // with a link completes activation. A staged state found on restart takes precedence
   // over the legacy file, and a dangling link fails closed if the directory is lost.
-  await mkdir(directory, { mode: 0o700 });
+  const staging = join(dirname(path), `.safe-protection-state-${randomBytes(8).toString('hex')}`);
+  await mkdir(staging, { mode: 0o700 });
+  let published = false;
   try {
-    await writeStateFile(target, text);
+    await writeStateFile(join(staging, 'state.json'), text);
+    await rename(staging, directory);
+    published = true;
     await syncDirectory(dirname(directory));
     await publishProtectionLink(path);
   } catch (error) {
-    if (!(await protectedRegistryActive(path))) {
+    if (published && !(await protectedRegistryActive(path))) {
       await rm(directory, { recursive: true, force: true });
     }
     throw error;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
   }
 }
 
