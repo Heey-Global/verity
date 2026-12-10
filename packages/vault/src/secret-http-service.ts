@@ -482,7 +482,7 @@ export async function startSecretHttpServer(options: {
       keyring: options.keyring,
       escrowPinPath: options.escrowPinPath,
       releaseLogPath: options.releaseLogPath,
-      approvalStatePath: options.keyring === undefined ? undefined : options.approvalStatePath,
+      approvalStatePath: options.approvalStatePath,
       placeholders: options.placeholders,
       placeholderPeerProject: options.placeholderPeerProject,
     });
@@ -739,7 +739,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
               (operation) => operation !== 'escrow' || context.escrowPinPath !== undefined,
             )),
         ...(context.placeholders?.() === undefined ? [] : [PLACEHOLDER_SAFE_OPERATION]),
-        ...(context.approvalStatePath === undefined
+        ...(context.approvalStatePath === undefined || keyring === undefined
           ? []
           : [
               DEVICE_APPROVAL_SAFE_OPERATION,
@@ -785,7 +785,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
       return;
     }
     const approvalAnswer = await answerApprovalDeviceFrame(first, {
-      path: context.approvalStatePath,
+      path: safe === undefined ? undefined : context.approvalStatePath,
       safe,
     });
     if (approvalAnswer !== undefined) {

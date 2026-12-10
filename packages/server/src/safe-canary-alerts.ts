@@ -4,6 +4,8 @@ import type { EventStore } from '@verity/store';
 import type { PushSender } from './push-sender.js';
 import type { SafeEmergencyClient } from './safe-emergency-routes.js';
 
+const MAX_VOLATILE_DELIVERIES = 10_000;
+
 export async function deliverCanaryAlerts(options: {
   emergency: SafeEmergencyClient;
   store: Pick<EventStore, 'listDevicePushTokensForUsers'> & {
@@ -12,8 +14,16 @@ export async function deliverCanaryAlerts(options: {
   sender: Pick<PushSender, 'send'>;
   onError: (error: unknown) => void;
   signal?: AbortSignal;
+  volatileDeliveries?: Set<string>;
 }): Promise<void> {
-  const { emergency, store, sender, onError, signal } = options;
+  const {
+    emergency,
+    store,
+    sender,
+    onError,
+    signal,
+    volatileDeliveries = new Set<string>(),
+  } = options;
   const stopping = () => signal?.aborted === true;
   let after = 0;
   let through: number | undefined;
@@ -25,6 +35,8 @@ export async function deliverCanaryAlerts(options: {
       if (stopping()) return;
       try {
         const key = { projectId, sequence, cursor };
+        const deliveryKey = (device: string) =>
+          JSON.stringify([projectId, sequence, cursor, device]);
         const members = await store.projectTeam.listMembers(projectId);
         const tokens = await store.listDevicePushTokensForUsers(
           members.map(({ userId }) => userId),
@@ -46,7 +58,8 @@ export async function deliverCanaryAlerts(options: {
         let incomplete = false;
         for (const { token, device } of devices) {
           if (stopping()) return;
-          if (checkpointed.has(device)) continue;
+          const deliveryId = deliveryKey(device);
+          if (checkpointed.has(device) || volatileDeliveries.has(deliveryId)) continue;
           const result = await sender.send(
             {
               title: 'Secret Safe emergency stop',
@@ -59,14 +72,23 @@ export async function deliverCanaryAlerts(options: {
           );
           if (result.ticketsAccepted === 1 || result.pruned === 1) {
             const checkpoint = await emergency({ action: 'delivered', ...key, device });
-            if (checkpoint.checkpointed === false)
+            if (checkpoint.checkpointed === false) {
+              if (volatileDeliveries.size >= MAX_VOLATILE_DELIVERIES) {
+                const oldest = volatileDeliveries.values().next();
+                if (!oldest.done) volatileDeliveries.delete(oldest.value);
+              }
+              volatileDeliveries.add(deliveryId);
               onError(new Error('Canary alert checkpoint limit reached'));
+            }
             checkpointed.add(device);
           } else {
             incomplete = true;
           }
         }
-        if (!incomplete) await emergency({ action: 'acknowledge', ...key });
+        if (!incomplete) {
+          await emergency({ action: 'acknowledge', ...key });
+          for (const { device } of devices) volatileDeliveries.delete(deliveryKey(device));
+        }
       } catch (error) {
         onError(error);
       }
@@ -77,12 +99,13 @@ export async function deliverCanaryAlerts(options: {
 }
 
 export function startCanaryAlerts(
-  options: Omit<Parameters<typeof deliverCanaryAlerts>[0], 'signal'>,
+  options: Omit<Parameters<typeof deliverCanaryAlerts>[0], 'signal' | 'volatileDeliveries'>,
 ): () => Promise<void> {
   let running: Promise<void> | undefined;
   const shutdown = new AbortController();
+  const volatileDeliveries = new Set<string>();
   const poll = () => {
-    running ??= deliverCanaryAlerts({ ...options, signal: shutdown.signal })
+    running ??= deliverCanaryAlerts({ ...options, signal: shutdown.signal, volatileDeliveries })
       .catch(options.onError)
       .finally(() => {
         running = undefined;

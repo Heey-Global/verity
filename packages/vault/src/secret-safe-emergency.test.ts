@@ -2,11 +2,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { safeApprovalFingerprint } from './safe-approval-devices.js';
 import { publishCanaryAlerts } from './safe-canary-outbox.js';
 import { createSafeKeyring } from './safe-keyring.js';
+import { releaseSecretValue, startSecretHttpServer } from './secret-http-service.js';
 import { answerEmergencyFrame } from './secret-safe-emergency.js';
 
 it('persists a manual stop when the protection registry has used its own space', async () => {
@@ -192,6 +193,43 @@ it('bounds outbox storage without rejecting a new stop', async () => {
         context,
       ),
     ).toMatchObject({ state: { stopped: true, sequence: 1 } });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('refuses Doppler release if the configured Safe key cannot be loaded after a stop', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vse-key-'));
+  const approvalStatePath = join(root, 'safe-approvals.json');
+  const socketPath = join(root, 'secret-http.sock');
+  const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
+  try {
+    await answerEmergencyFrame(
+      {
+        type: 'emergency-stop',
+        request: { action: 'stop', projectId: 'project', personId: 'manager' },
+      },
+      { approvalStatePath, keyring },
+    );
+    const resolveSecret = vi.fn(async () => Buffer.from('doppler-fixture'));
+    const server = await startSecretHttpServer({ socketPath, approvalStatePath, resolveSecret });
+    try {
+      await expect(
+        releaseSecretValue({
+          socketPath,
+          projectId: 'project',
+          source: {
+            dopplerProject: 'doppler',
+            dopplerConfig: 'production',
+            secretName: 'TOKEN',
+            token: 'test-token',
+          },
+        }),
+      ).rejects.toMatchObject({ reason: 'unavailable' });
+      expect(resolveSecret).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

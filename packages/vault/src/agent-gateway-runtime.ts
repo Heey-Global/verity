@@ -526,7 +526,7 @@ export async function startAgentGatewayRuntime(options: {
           ? undefined
           : safeReleaseLogPath(options.safeMasterKeyPath),
       approvalStatePath:
-        keyring === undefined || options.safeMasterKeyPath === undefined
+        options.safeMasterKeyPath === undefined
           ? undefined
           : safeApprovalStatePath(options.safeMasterKeyPath),
       placeholders: () => placeholders.registry(),
