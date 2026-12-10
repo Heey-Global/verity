@@ -1,18 +1,14 @@
 {
   "schema": 1,
-  "version": "1.100.3",
+  "version": "1.100.4",
   "runtime": "1.100.0",
   "channel": "production",
-  "commit": "3ce6a56056fc4b156286b954317416137ab694c3",
-  "tag": "mobile-v1.100.3",
-  "branch": "staging-mobile-v1.100.3-3ce6a56056fc4b156286b954317416137ab694c3",
-  "baseline": "mobile-v1.100.1",
-  "group": "226c1be6-6cf4-4f6a-8624-29f3a58e55f5",
+  "commit": "832b8c39285ae6b4ff7621da65dc8d9b269c6b45",
+  "tag": "mobile-v1.100.4",
+  "branch": "staging-mobile-v1.100.4-832b8c39285ae6b4ff7621da65dc8d9b269c6b45",
+  "baseline": "mobile-v1.100.3",
+  "group": "2ce05716-d87c-443b-869b-ba4496c34f0d",
   "notes": [
-    "show how secrets reach a program and confirm plaintext explicitly (#3391)",
-    "re-assess the host automatically after native package drift (#3386)",
-    "read session Wiki files through Verity (#3383)",
-    "hybrid post-quantum key establishment for backups and Safe imports (#3378)",
-    "destinations for project secrets, enforced for brokered HTTP (ADR 0036) (#3357)"
+    "describe device-signed approvals (ADR 0038) (#3399)"
   ]
 }
