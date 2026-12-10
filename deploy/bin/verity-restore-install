@@ -141,7 +141,7 @@ verity_restore_install() {
     case "$1:$status" in
       final:restored)
         if jq -e '.protectionPending == true' "$file" >/dev/null; then
-          printf '%s\n' 'The Safe master key was restored. Restore the matching Safe protection state before using secrets stored in Verity. If the installation had no protected secrets when the backup was taken, see ADR 0038 for how to clear the restore marker.' >&2
+          printf '%s\n' 'The Safe master key was restored. Restore the matching Safe state before using secrets through the Safe. See ADR 0038 for the protection and emergency-stop history required before clearing the restore marker.' >&2
         else
           printf '%s\n' 'Secrets stored in Verity were restored.'
         fi ;;

@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { expect, it, vi } from 'vitest';
 
 import { safeApprovalFingerprint } from './safe-approval-devices.js';
-import { publishCanaryAlerts } from './safe-canary-outbox.js';
+import { listCanaryAlerts, publishCanaryAlerts } from './safe-canary-outbox.js';
 import { createSafeKeyring } from './safe-keyring.js';
 import { releaseSecretValue, startSecretHttpServer } from './secret-http-service.js';
 import { answerEmergencyFrame } from './secret-safe-emergency.js';
@@ -241,6 +241,24 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
     } finally {
       await fresh.close();
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('quarantines an unreadable alert after its audit copy expires', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vse-damaged-alert-'));
+  const approvalStatePath = join(root, 'safe-approvals.json');
+  const outbox = `${approvalStatePath}.canary-alerts`;
+  try {
+    await mkdir(outbox);
+    await writeFile(join(outbox, '1.json'), '{damaged');
+    expect(await listCanaryAlerts(approvalStatePath, 0, 2, new Set(), 2)).toEqual({
+      incidents: [],
+      nextAfter: 1,
+    });
+    await expect(readFile(join(outbox, '1.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(join(outbox, 'last-damaged-alert'), 'utf8')).toBe('{damaged');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

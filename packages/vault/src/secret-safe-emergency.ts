@@ -248,18 +248,25 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
         const emergency = state.emergency;
         const total = emergency?.total ?? 0;
         const through = Math.min(request.through ?? total, total);
+        const recentFloor = total - (emergency?.recent.length ?? 0) + 1;
         if (emergency === undefined || emergency.recent.length === 0) {
-          return { result: { through, unstaged: [] } };
+          return { result: { through, recentFloor, unstaged: [] } };
         }
         const unstaged = await restoreCanaryAlerts(path, emergency);
-        const result = { through, unstaged };
+        const result = { through, recentFloor, unstaged };
         if (unstaged.length === emergency.unstaged.length) return { result };
         return { result, emergency: { ...emergency, unstaged } };
       },
       true,
     );
-    const { through, unstaged } = snapshot;
-    const page = await listCanaryAlerts(path, request.after ?? 0, through, new Set(unstaged));
+    const { through, unstaged, recentFloor } = snapshot;
+    const page = await listCanaryAlerts(
+      path,
+      request.after ?? 0,
+      through,
+      new Set(unstaged),
+      recentFloor,
+    );
     return { type: 'emergency-stop' as const, through, ...page };
   }
   const result = await approvalTransaction<Omit<z.infer<typeof emergencyAnswerSchema>, 'type'>>(

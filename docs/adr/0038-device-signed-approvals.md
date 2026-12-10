@@ -106,14 +106,18 @@ link makes loss of its file or directory an error. A normal device reset
 preserves this state.
 Restore the intact state before using built-in secrets after corruption.
 Master-key escrow does not include that state. Restoring a key onto an empty
-Safe volume blocks built-in delivery, import, reseal and approval management while
-`safe-approvals.json.restore-pending` is present. Before removing the marker,
-a host administrator restores and verifies both the `safe-approvals.json`
-activation symlink and its `safe-approvals.json.protection/state.json` target
-from the same snapshot as the database. The administrator can also remove
-the marker after verifying that the installation had no protected secrets when the backup was taken. The standard backup carries the database and escrowed
-key. Deployments that use protection must also retain a matching Safe state
-snapshot until backup and restore support for that state is integrated.
+Safe volume blocks Safe secret use, import, reseal, and approval management
+while `safe-approvals.json.restore-pending` is present. Before removing the
+marker, a host administrator restores and verifies the Safe state from the
+same snapshot as the database, including the `safe-approvals.json`
+activation symlink, its `safe-approvals.json.protection/state.json` target,
+and any pending canary alert files. An active or resumed emergency stop
+requires the matching state even on installations without protected secrets.
+Remove the marker without restoring the state only after verifying that the
+installation had neither protected secrets nor emergency-stop history at the
+time of the backup. The standard backup carries the database and escrowed
+key. Deployments that use protection or emergency stops must also retain a
+matching Safe state snapshot until backup and restore support is integrated.
 
 The Safe commits each protected import with its consumed approval ID and
 a compact receipt before replying. If the reply is lost, the same signed

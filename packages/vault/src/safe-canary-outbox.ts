@@ -115,6 +115,7 @@ export async function listCanaryAlerts(
   after: number,
   through: number,
   unstaged: ReadonlySet<number>,
+  recentFloor: number,
 ) {
   const outbox = outboxPath(statePath);
   let directory;
@@ -158,11 +159,25 @@ export async function listCanaryAlerts(
     try {
       const incident = await readIncident(outbox, cursor);
       if (incident !== undefined) incidents.push(incident);
-    } catch {
+    } catch (error) {
       console.warn('verity-agent-gateway: could not read Secret Safe canary alert', cursor);
+      if (
+        cursor < recentFloor &&
+        (error instanceof SyntaxError || error instanceof SafeApprovalStateDamagedError)
+      ) {
+        await quarantineCanaryAlert(outbox, cursor).catch(() => {
+          console.warn('verity-agent-gateway: could not quarantine damaged canary alert', cursor);
+        });
+      }
     }
   }
   return { incidents, nextAfter: cursors.at(-1) };
+}
+
+async function quarantineCanaryAlert(outbox: string, cursor: number): Promise<void> {
+  // Retain one damaged sample for diagnosis without letting it occupy a queue slot.
+  await rename(incidentPath(outbox, cursor), join(outbox, 'last-damaged-alert'));
+  await cleanAcknowledged(outbox, cursor);
 }
 
 function acknowledgedPath(outbox: string, cursor: number): string {
