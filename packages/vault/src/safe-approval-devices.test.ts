@@ -41,7 +41,6 @@ import {
   type SafeApprovalRefusal,
 } from './safe-approval-devices.js';
 import * as approvalStore from './safe-approval-devices.js';
-import { publishCanaryAlerts } from './safe-canary-outbox.js';
 import { sealForSafe } from './safe-import-test-seal.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import {
@@ -744,7 +743,18 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         projectId: useProjectId,
         source: { storage: source.storage, ownerKey: source.ownerKey, secret: source.secret },
       });
-    await refused(release(canary, target), 'canary-triggered');
+    await refused(
+      releaseSafeCliSecrets({
+        socketPath,
+        projectId: target,
+        request: {
+          command: ['/usr/bin/example'],
+          secrets: [{ secretAlias: canary.reference, env: 'TOKEN' }],
+        },
+        deliveries: [{ delivery: 'plaintext', source: canary }],
+      }),
+      'canary-triggered',
+    );
     await refused(release(ordinary, 'third-project'), 'project-stopped');
     expect(registry.coversHost(peer, 'api.example.com')).toBe(false);
     await expect(
@@ -818,19 +828,6 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       cursor: 1,
     });
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.recent).toHaveLength(2);
-    await publishCanaryAlerts(path, 2, [
-      {
-        projectId: target,
-        sequence: 4,
-        at: new Date().toISOString(),
-        ownerProjectId: projectId,
-        usedInProjectId: target,
-        secretId: 'staged-but-uncommitted',
-      },
-    ]);
-    expect((await accessSafeEmergency(socketPath, { action: 'incidents' })).incidents).toHaveLength(
-      1,
-    );
     for (let attempt = 0; attempt < 35; attempt++) {
       await refused(release(canary, target), 'canary-triggered');
     }

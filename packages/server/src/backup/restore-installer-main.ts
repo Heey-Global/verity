@@ -130,8 +130,8 @@ export function createInstallerRestoreInitializer(
         );
         if (safeKey.status === 'unavailable')
           throw new Error('The restored Secret Safe state volume is unavailable');
-        await writeDurable(volumeReceiptPath, Buffer.from(job.id), false);
         await writeDurable(safeKeyPath, Buffer.from(JSON.stringify(safeKey)), false);
+        await writeDurable(volumeReceiptPath, Buffer.from(job.id), false);
       }
       await ownTree(join(live, 'backup-state'), signal);
       await ownTree(

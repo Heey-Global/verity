@@ -824,6 +824,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         registry: context.placeholders?.(),
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
         ...createCliApprovalFence(context, resolution, projectId),
+        checkUnsignedUse: (secrets) => assertEmergencyUse(context, projectId, secrets),
         resolve: (source) => resolveSource(context, source, projectId, resolution),
         logReleases: (secrets) => logRelease(context, secrets, projectId),
         signal: resolution,
@@ -1426,7 +1427,7 @@ export async function releaseSafeCliSecrets(options: {
   projectId: string;
   request: z.input<typeof trustedCliRequestSchema>;
   deliveries: readonly SafeCliDelivery[];
-  approval: DeviceSignedApproval;
+  approval?: DeviceSignedApproval;
   timeoutMs?: number;
 }): Promise<z.infer<typeof cliReleaseAnswerSchema>['deliveries']> {
   const { socketPath, timeoutMs, ...request } = options;

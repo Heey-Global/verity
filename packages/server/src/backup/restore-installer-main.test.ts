@@ -123,7 +123,16 @@ it('resumes initialization after the previous successful attempt stopped its dat
   f.volumeReceipt = undefined;
   await initialize(job, 'private-key');
   expect(f.safeKey).toHaveBeenCalledTimes(2);
-  expect(f.volumeReceipt?.toString()).toBe(job.id);
+  expect(f.save).toHaveBeenLastCalledWith(
+    '/restore-state/' + job.id + '/data-accepted',
+    Buffer.from(job.id),
+    false,
+  );
+  expect(f.save).toHaveBeenCalledWith(
+    '/restore-gateway-state/.verity-restore-job',
+    Buffer.from(job.id),
+    false,
+  );
   await expect(initialize({ ...job, phase: 'promoted' }, 'private-key')).rejects.toThrow(
     'Durable acceptance required',
   );

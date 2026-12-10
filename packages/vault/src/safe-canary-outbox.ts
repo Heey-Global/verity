@@ -240,7 +240,10 @@ export async function updateCanaryDelivery(
   const incident = cursor > total ? undefined : await readIncident(outbox, cursor);
   const matches = incident?.projectId === projectId && incident.sequence === sequence;
   const checkpoints = join(outbox, `${cursor}.devices`);
-  if (!matches) return request.action === 'delivery-status' ? { delivered: [] } : {};
+  if (!matches) {
+    if (request.action === 'delivery-status') return { delivered: [] };
+    return request.action === 'delivered' ? { checkpointed: false } : {};
+  }
   if (request.action === 'acknowledge') {
     await rename(incidentPath(outbox, cursor), acknowledgedPath(outbox, cursor));
     await cleanAcknowledged(outbox, cursor);

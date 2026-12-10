@@ -44,7 +44,7 @@ export const cliReleaseFrameSchema = z
     projectId: secretContractIdSchema,
     request: trustedCliRequestSchema,
     deliveries: z.array(cliDeliverySchema).min(1).max(MAX_TRUSTED_CLI_SECRETS),
-    approval: deviceSignedApprovalSchema,
+    approval: deviceSignedApprovalSchema.optional(),
   })
   .strict();
 export const cliReleaseAnswerSchema = z
@@ -75,6 +75,7 @@ export async function releaseCliDeliveries(
       verifyOnly: boolean,
       beforeCommit?: () => Promise<void>,
     ) => Promise<void>;
+    checkUnsignedUse: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
     recheck: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
     resolve: (source: SecretReleaseSource) => Promise<Uint8Array>;
     logReleases: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
@@ -85,12 +86,14 @@ export async function releaseCliDeliveries(
   },
 ): Promise<z.infer<typeof cliReleaseAnswerSchema>> {
   const { approval, deliveries, projectId, request } = frame;
-  const { statement } = approval;
-  if (statement.kind !== 'cli') throw new SafeApprovalRefusedError('wrong-kind');
+  const statement = approval?.statement;
+  if (statement !== undefined && statement.kind !== 'cli')
+    throw new SafeApprovalRefusedError('wrong-kind');
   if (
-    statement.projectId !== projectId ||
-    statement.requestSha256 !== sha256(deviceApprovalRequestPreimage('cli', request)) ||
-    deliveries.length !== request.secrets.length
+    deliveries.length !== request.secrets.length ||
+    (statement !== undefined &&
+      (statement.projectId !== projectId ||
+        statement.requestSha256 !== sha256(deviceApprovalRequestPreimage('cli', request))))
   ) {
     throw new SafeApprovalRefusedError('malformed');
   }
@@ -100,7 +103,7 @@ export async function releaseCliDeliveries(
     binding.purpose === 'cli' &&
     binding.projectId === projectId &&
     options.projectOfPeer(binding.peerFingerprint) === projectId;
-  const expected: typeof statement.secrets = [];
+  const expected: Extract<DeviceSignedApproval['statement'], { kind: 'cli' }>['secrets'] = [];
   const sourceForAlias = new Map<string, string>();
   for (const [index, delivery] of deliveries.entries()) {
     const requested = request.secrets[index]!;
@@ -138,6 +141,11 @@ export async function releaseCliDeliveries(
         : { ...binding, delivery: delivery.delivery },
     );
   }
+  const secrets = deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : []));
+  if (approval === undefined || statement === undefined) {
+    await options.checkUnsignedUse(secrets);
+    throw new SafeApprovalRefusedError('approval-required');
+  }
   const sortByEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
   if (
     canonicalJson(expected.sort(sortByEnv)) !==
@@ -153,7 +161,6 @@ export async function releaseCliDeliveries(
   ) {
     throw new SafeApprovalRefusedError('malformed');
   }
-  const secrets = deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : []));
   await options.authorize(approval, secrets, true);
 
   const values: Uint8Array[] = [];
