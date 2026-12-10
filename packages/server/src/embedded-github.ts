@@ -48,6 +48,14 @@ export function createEmbeddedGitHub(
     reconcile: async (observation) => {
       await reconcileGitHubRepository(eventStore, provisioner, observation);
     },
+    replaceDeleted: async (replacement) => {
+      const projectIds = await eventStore.githubRepositories.replaceDeletedRepository(replacement);
+      for (const projectId of projectIds)
+        console.warn(
+          `verity: GitHub repository ${replacement.owner}/${replacement.repo} was deleted and ` +
+            `recreated (ID ${replacement.previousId} -> ${replacement.id}); project ${projectId} follows the new repository`,
+        );
+    },
   };
   const baseMintOpts = {
     resolveCreds: resolveGithubAppCreds,

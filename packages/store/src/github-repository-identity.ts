@@ -51,7 +51,9 @@ const LEGACY_GITHUB_SCOPE = 'legacy-github';
  * numeric repository ID survives a rename; this store records it and moves the
  * stored name to the canonical one by that ID. A row is only ever bound to an ID
  * GitHub reported for the row's own name, or matched by an ID already recorded,
- * so a different repository that later takes over an old name is never adopted.
+ * so a different repository that later takes over an old name is never adopted —
+ * unless GitHub confirms the old ID is gone and the name now holds a new one
+ * ({@link GitHubRepositoryIdentityStore.replaceDeletedRepository}).
  */
 export class GitHubRepositoryIdentityStore {
   constructor(private readonly db: Kysely<Database>) {}
@@ -74,6 +76,58 @@ export class GitHubRepositoryIdentityStore {
     `.execute(this.db);
     if (rows.rows.length > 1) throw new AmbiguousGitHubRepositoryError(o, r);
     return rows.rows[0]?.id;
+  }
+
+  /**
+   * Rebind rows from a deleted repository to the one that replaced it under the
+   * same name. Only rows still bound to `previousId` AND stored under exactly
+   * `owner/repo` move; rows under any other name keep their ID. The caller has
+   * verified with GitHub that `previousId` is unreachable and that the name now
+   * answers with `id`. Idempotent: a second call finds nothing left to move.
+   * Returns the IDs of the projects whose default or additional repository moved.
+   */
+  async replaceDeletedRepository(replacement: {
+    owner: string;
+    repo: string;
+    previousId: string;
+    id: string;
+  }): Promise<string[]> {
+    const { previousId, id } = replacement;
+    if (!GITHUB_REPOSITORY_ID.test(previousId) || !GITHUB_REPOSITORY_ID.test(id))
+      throw new Error('invalid GitHub repository ID');
+    if (previousId === id) return [];
+    const owner = replacement.owner.toLowerCase();
+    const repo = replacement.repo.toLowerCase();
+    return this.db.transaction().execute(async (tx) => {
+      // Same lock as `reconcile`, project creation, linking and installation sync.
+      await sql`select pg_advisory_xact_lock(1447383636, 18)`.execute(tx);
+      const projects = await tx
+        .updateTable('projects')
+        .set({ github_repository_id: id })
+        .where('forge_scope', '=', LEGACY_GITHUB_SCOPE)
+        .where('kind', '=', 'github')
+        .where('github_repository_id', '=', previousId)
+        .where('owner', '=', owner)
+        .where('repo', '=', repo)
+        .returning('id')
+        .execute();
+      const repositories = await tx
+        .updateTable('project_repositories')
+        .set({ github_repository_id: id })
+        .where('kind', '=', 'github')
+        .where('forge_connection_id', 'is', null)
+        .where('removed_at', 'is', null)
+        .where('github_repository_id', '=', previousId)
+        .where(sql<boolean>`lower(owner) = ${owner} and lower(repo) = ${repo}`)
+        .returning('project_id')
+        .execute();
+      return [
+        ...new Set([
+          ...projects.map((row) => row.id),
+          ...repositories.map((row) => row.project_id),
+        ]),
+      ];
+    });
   }
 
   /**
