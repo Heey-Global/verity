@@ -107,16 +107,19 @@ preserves this state.
 Restore the intact state before using built-in secrets after corruption.
 Master-key escrow does not include that state. Restoring a key onto an empty
 Safe volume blocks built-in delivery and key operations while
-`safe-approvals.json.restore-pending` is present and the protected state is
-missing. Restore the matching Safe state directory as well. After verifying
-that a backup predates protection, a host administrator can remove the
-restore marker to resume built-in operations.
+`safe-approvals.json.restore-pending` is present. A host administrator restores and verifies the Safe state directory against
+the same database snapshot before removing the restore marker. The
+administrator can also remove the marker after verifying that the backup
+predates protection.
 
 The Safe commits each protected import with its consumed approval ID and
 a compact receipt before replying. If the reply is lost, the same signed
 envelope, owner key and nonce reproduce the exact encrypted result after the approval expires,
 while its signing device remains registered. It cannot produce another
 ciphertext, advance the stored version again or authorize secret use.
+
+Signed HTTP and CLI currently require built-in sources for every alias in
+the signed request. The existing unsigned Doppler paths continue to work.
 
 The Safe exposes one signed CLI delivery request for the entire invocation.
 It checks the parsed CLI request digest and the signed secret versions and
@@ -229,9 +232,9 @@ match.
 
 ### Capability
 
-The Safe reports `device-approval` among its `status` operations. A Server
-offers protection, canaries and the emergency stop only for a Safe that reports
-it. An older Safe gets no fallback: protected secrets remain unusable there.
+The Safe reports `device-approval` for device management and
+`secret-protection` for enforcement. The Server requires the enforcement
+capability before it offers protection. An older Safe gets no fallback: protected secrets remain unusable there.
 
 ## Security boundary
 

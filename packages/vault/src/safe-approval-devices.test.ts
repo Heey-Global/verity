@@ -508,6 +508,7 @@ describe('approval devices on the Safe socket (ADR 0038)', () => {
   it('offers device approval and relays enrollment, listing and removal', async () => {
     const socketPath = await start(true);
     await assertSecretSafeOperation(socketPath, 'device-approval');
+    await assertSecretSafeOperation(socketPath, 'secret-protection');
     const first = device();
     const second = device();
     // The live clock: these statements are made for now, not for the fixed test time.
@@ -770,6 +771,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       secrets: [
         {
           alias: plain.reference,
+          env: 'PLAIN',
           ownerProjectId: projectId,
           secretId: plain.secret.id,
           version: 1,
@@ -777,6 +779,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         },
         {
           alias: placeholderSource.reference,
+          env: 'PLACEHOLDER',
           ownerProjectId: projectId,
           secretId: placeholderSource.secret.id,
           version: 1,
@@ -890,6 +893,63 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         },
       }),
     ).rejects.toThrow();
+  });
+
+  it('allows different delivery modes for two environment bindings of the same secret', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const source = await stored(socketPath, makeBinding());
+    await protect(socketPath, signer, source);
+    const request = {
+      command: ['/usr/bin/example'],
+      secrets: [
+        { secretAlias: source.reference, env: 'PLAIN', plaintext: true as const },
+        { secretAlias: source.reference, env: 'PROXY' },
+      ],
+    };
+    const secret = {
+      alias: source.reference,
+      secretId: source.secret.id,
+      ownerProjectId: projectId,
+      version: 1,
+    };
+    const approval = approve(signer, {
+      kind: 'cli',
+      projectId,
+      requestSha256: hash(deviceApprovalRequestPreimage('cli', request)),
+      secrets: [
+        { ...secret, env: 'PLAIN', delivery: 'plaintext' },
+        { ...secret, env: 'PROXY', delivery: 'placeholder', destinations: ['api.example.com'] },
+      ],
+    });
+    const output = await releaseSafeCliSecrets({
+      socketPath,
+      projectId,
+      request,
+      approval,
+      deliveries: [
+        { delivery: 'plaintext', source },
+        {
+          delivery: 'placeholder',
+          source,
+          placeholder: {
+            purpose: 'cli',
+            projectId,
+            peerFingerprint: peer,
+            destinations: ['api.example.com'],
+            ttlSeconds: 900,
+          },
+        },
+      ],
+    });
+    expect(output.map(({ delivery }) => delivery)).toEqual(['plaintext', 'placeholder']);
+    const placeholder = output[1];
+    if (placeholder?.delivery === 'placeholder') {
+      await revokeSecretPlaceholder({
+        socketPath,
+        request: { placeholder: placeholder.placeholder },
+      });
+    }
   });
 
   it('revokes an existing placeholder when protection is enabled', async () => {

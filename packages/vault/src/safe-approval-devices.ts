@@ -180,18 +180,8 @@ export async function requireRestoredProtectionState(
   await syncDirectory(dirname(marker));
 }
 
-export async function restoredProtectionPending(
-  masterKeyPath: string,
-  safe: string,
-): Promise<boolean> {
-  const path = safeApprovalStatePath(masterKeyPath);
-  try {
-    await readSafeApprovalState(path, safe);
-    return false;
-  } catch (error) {
-    if (error instanceof SafeApprovalStateDamagedError) return true;
-    throw error;
-  }
+export function restoredProtectionPending(masterKeyPath: string): Promise<boolean> {
+  return restorePending(safeApprovalStatePath(masterKeyPath));
 }
 
 /** The state file beside the master key: device trust belongs to the volume of the values. */
@@ -546,8 +536,7 @@ export async function readSafeApprovalState(
   }
   const protectedDirectory =
     (await protectedRegistryActive(path)) || (await protectedStoreExists(path));
-  if (!protectedDirectory && (await restorePending(path)))
-    throw new SafeApprovalStateDamagedError();
+  if (await restorePending(path)) throw new SafeApprovalStateDamagedError();
   const statePath = protectedDirectory ? join(protectionDirectory(path), 'state.json') : path;
   let raw: Buffer;
   try {

@@ -304,7 +304,7 @@ export function brokeredHttpRequestAliases(request: BrokeredHttpRequest): readon
   return aliases;
 }
 
-const trustedCliEnvNameSchema = z
+export const trustedCliEnvNameSchema = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
   .max(128)

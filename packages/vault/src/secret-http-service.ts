@@ -21,6 +21,7 @@ import {
   type SafeImportKey,
   type SafeKeyOwner,
   SAFE_DEVICE_APPROVAL_OPERATION,
+  SAFE_SECRET_PROTECTION_OPERATION,
   type ApprovalDeviceEnrollment,
   type DeviceSignedApproval,
   type RegisteredApprovalDevice,
@@ -182,7 +183,8 @@ export type SecretSafeOperation =
   | (typeof SECRET_SAFE_OPERATIONS)[number]
   | (typeof BUILTIN_SAFE_OPERATIONS)[number]
   | typeof PLACEHOLDER_SAFE_OPERATION
-  | typeof DEVICE_APPROVAL_SAFE_OPERATION;
+  | typeof DEVICE_APPROVAL_SAFE_OPERATION
+  | typeof SAFE_SECRET_PROTECTION_OPERATION;
 
 /** The Safe's fixed limits; the Server cannot widen them. */
 const PROFILE = {
@@ -727,7 +729,9 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
               (operation) => operation !== 'escrow' || context.escrowPinPath !== undefined,
             )),
         ...(context.placeholders?.() === undefined ? [] : [PLACEHOLDER_SAFE_OPERATION]),
-        ...(context.approvalStatePath === undefined ? [] : [DEVICE_APPROVAL_SAFE_OPERATION]),
+        ...(context.approvalStatePath === undefined
+          ? []
+          : [DEVICE_APPROVAL_SAFE_OPERATION, SAFE_SECRET_PROTECTION_OPERATION]),
       ];
       writeFrame(socket, { type: 'status', operations }, true);
       return;

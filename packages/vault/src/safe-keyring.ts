@@ -232,11 +232,6 @@ function deriveClassicImportKey(master: Uint8Array): KeyObject {
   }
 }
 
-/** Public import identity for validating a protection-state restore. */
-export function safeImportPublicKey(master: Uint8Array): string {
-  return rawPublicKey(createPublicKey(deriveClassicImportKey(master))).toString('base64');
-}
-
 /** Exported for tests and restore: a keyring over a given 32-byte master key. */
 export function createSafeKeyring(master: Uint8Array): SafeKeyring {
   if (master.length !== KEY_BYTES) throw new SafeKeyringError();

@@ -120,12 +120,14 @@ export async function releaseCliDeliveries(
       throw new SafeApprovalRefusedError('malformed');
     }
     sourceForAlias.set(requested.secretAlias, sourceFingerprint);
-    if ('storage' in delivery.source) {
+    if (!('storage' in delivery.source)) throw new SafeApprovalRefusedError('unavailable');
+    {
       const { id, version, projectId: ownerProjectId } = delivery.source.secret;
       const item =
         delivery.delivery === 'placeholder'
           ? {
               alias: requested.secretAlias,
+              env: requested.env,
               ownerProjectId,
               secretId: id,
               version,
@@ -134,13 +136,14 @@ export async function releaseCliDeliveries(
             }
           : {
               alias: requested.secretAlias,
+              env: requested.env,
               ownerProjectId,
               secretId: id,
               version,
               delivery: delivery.delivery,
             };
       const valueSha256 = sealedValueFingerprint(delivery.source.secret);
-      const prior = expected.get(requested.secretAlias);
+      const prior = expected.get(requested.env);
       if (
         prior !== undefined &&
         (prior.projectId !== ownerProjectId ||
@@ -149,13 +152,12 @@ export async function releaseCliDeliveries(
       ) {
         throw new SafeApprovalRefusedError('malformed');
       }
-      expected.set(requested.secretAlias, { projectId: ownerProjectId, valueSha256, signed: item });
+      expected.set(requested.env, { projectId: ownerProjectId, valueSha256, signed: item });
     }
   }
-  const sortByAlias = (a: { alias: string }, b: { alias: string }) =>
-    a.alias.localeCompare(b.alias);
+  const sortByEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
   if (
-    canonicalJson([...expected.values()].map(({ signed }) => signed).sort(sortByAlias)) !==
+    canonicalJson([...expected.values()].map(({ signed }) => signed).sort(sortByEnv)) !==
     canonicalJson(
       statement.secrets
         .map((entry) =>
@@ -163,7 +165,7 @@ export async function releaseCliDeliveries(
             ? { ...entry, destinations: [...entry.destinations].sort() }
             : entry,
         )
-        .sort(sortByAlias),
+        .sort(sortByEnv),
     )
   ) {
     throw new SafeApprovalRefusedError('malformed');

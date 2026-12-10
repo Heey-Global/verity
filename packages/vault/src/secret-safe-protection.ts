@@ -104,7 +104,8 @@ export async function authorizeHttp(
   const parsed = brokeredHttpRequestSchema.safeParse(frame.request);
   if (!parsed.success) throw new SafeApprovalRefusedError('malformed');
   const sources = new Map(frame.secrets.map((source) => [source.reference, source]));
-  const secrets = brokeredHttpRequestAliases(parsed.data).flatMap((alias) => {
+  const aliases = brokeredHttpRequestAliases(parsed.data);
+  const secrets = aliases.flatMap((alias) => {
     const source = sources.get(alias);
     return source !== undefined && 'storage' in source ? [{ alias, secret: source.secret }] : [];
   });
@@ -114,6 +115,7 @@ export async function authorizeHttp(
     const approval = frame.approval;
     if (!required && approval === undefined) return { result: undefined };
     if (approval === undefined) throw new SafeApprovalRefusedError('approval-required');
+    if (secrets.length !== aliases.length) throw new SafeApprovalRefusedError('unavailable');
     const { statement } = approval;
     if (statement.kind !== 'http') throw new SafeApprovalRefusedError('wrong-kind');
     const byAlias = (a: { alias: string }, b: { alias: string }) => a.alias.localeCompare(b.alias);

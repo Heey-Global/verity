@@ -6,14 +6,8 @@ import { isBackupRecipient } from './backup-recipient.js';
 import {
   requireRestoredProtectionState,
   restoredProtectionPending,
-  safeApprovalFingerprint,
 } from './safe-approval-devices.js';
-import {
-  safeImportPublicKey,
-  SafeKeyringError,
-  safeMasterKeyId,
-  type SafeKeyring,
-} from './safe-keyring.js';
+import { SafeKeyringError, safeMasterKeyId, type SafeKeyring } from './safe-keyring.js';
 
 /**
  * Escrow of the Safe master key for the backup recovery key (ADR 0035).
@@ -309,10 +303,7 @@ export async function restoreSafeMasterKey(options: {
   }
   return {
     masterKeyId,
-    protectionPending: await restoredProtectionPending(
-      keyPath,
-      safeApprovalFingerprint(safeImportPublicKey(key)),
-    ),
+    protectionPending: await restoredProtectionPending(keyPath),
   };
 }
 

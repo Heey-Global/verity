@@ -86,6 +86,7 @@ describe('device approval encoding (ADR 0038)', () => {
           secretId: 'sec_1',
           version: 2,
           delivery: 'placeholder',
+          env: 'KEY_ONE',
           destinations: ['api.example.com'],
         },
         {
@@ -94,6 +95,7 @@ describe('device approval encoding (ADR 0038)', () => {
           secretId: 'sec_2',
           version: 1,
           delivery: 'plaintext',
+          env: 'KEY_TWO',
         },
       ],
     };
@@ -103,8 +105,8 @@ describe('device approval encoding (ADR 0038)', () => {
         `"deviceKeyId":"${VECTOR.keyId}",` +
         '"expiresAt":"2026-12-09T15:30:00Z","issuedAt":"2026-12-09T14:30:00Z","kind":"cli",' +
         `"projectId":"shop","requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
-        '"secrets":[{"alias":"KEY_ONE","delivery":"placeholder","destinations":["api.example.com"],"ownerProjectId":"shop","secretId":"sec_1","version":2},' +
-        '{"alias":"KEY_TWO","delivery":"plaintext","ownerProjectId":"shop","secretId":"sec_2","version":1}],"v":1}',
+        '"secrets":[{"alias":"KEY_ONE","delivery":"placeholder","destinations":["api.example.com"],"env":"KEY_ONE","ownerProjectId":"shop","secretId":"sec_1","version":2},' +
+        '{"alias":"KEY_TWO","delivery":"plaintext","env":"KEY_TWO","ownerProjectId":"shop","secretId":"sec_2","version":1}],"v":1}',
     );
   });
 
@@ -182,6 +184,7 @@ describe('device approval statements (ADR 0038)', () => {
               secretId: 'sec_1',
               version: 2,
               delivery: 'placeholder',
+              env: 'KEY_ONE',
               destinations: ['api.example.com'],
             },
           ],
@@ -197,6 +200,7 @@ describe('device approval statements (ADR 0038)', () => {
               secretId: 'sec_1',
               version: 2,
               delivery: 'plaintext',
+              env: 'KEY_TWO',
             },
           ],
         },
@@ -348,6 +352,7 @@ describe('device approval statements (ADR 0038)', () => {
             secretId: 'sec_1',
             version: 2,
             delivery: 'plaintext',
+            env: 'KEY_TWO',
           },
         ],
       },

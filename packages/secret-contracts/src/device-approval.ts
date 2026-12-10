@@ -11,6 +11,7 @@ import {
   MAX_TRUSTED_CLI_SECRETS,
   brokeredHttpRequestSchema,
   trustedCliRequestSchema,
+  trustedCliEnvNameSchema,
 } from './tool.js';
 
 /**
@@ -29,6 +30,8 @@ export const DEVICE_APPROVAL_DOMAIN = 'verity-device-approval-v1' as const;
 export const DEVICE_APPROVAL_REQUEST_DOMAIN = 'verity-device-approval-request-v1' as const;
 /** The Safe operation a Server checks before it offers protection, canaries or a stop. */
 export const SAFE_DEVICE_APPROVAL_OPERATION = 'device-approval' as const;
+/** Capability for Safe-side enforcement, separate from the device registry. */
+export const SAFE_SECRET_PROTECTION_OPERATION = 'secret-protection' as const;
 /** The most approval devices one Safe registers. */
 export const SAFE_APPROVAL_DEVICES_MAX = 32;
 /** How far a statement's `issuedAt` may lie in the Safe's future. It never extends
@@ -144,20 +147,23 @@ const deliveredSecretSchema = z.discriminatedUnion('delivery', [
   approvedSecretSchema
     .extend({
       delivery: z.literal('placeholder'),
+      env: trustedCliEnvNameSchema,
       destinations: secretDestinationsSchema,
     })
     .strict(),
-  approvedSecretSchema.extend({ delivery: z.literal('plaintext') }).strict(),
+  approvedSecretSchema
+    .extend({ delivery: z.literal('plaintext'), env: trustedCliEnvNameSchema })
+    .strict(),
 ]);
 
-function uniqueSecrets<T extends { alias: string }>(schema: z.ZodType<T>, max: number) {
+function uniqueSecrets<T>(schema: z.ZodType<T>, max: number, identity: (entry: T) => string) {
   return z
     .array(schema)
     .min(1)
     .max(max)
     .refine(
-      (list) => new Set(list.map((entry) => entry.alias)).size === list.length,
-      'each alias appears once',
+      (list) => new Set(list.map(identity)).size === list.length,
+      'each request binding appears once',
     );
 }
 
@@ -178,7 +184,11 @@ const statementVariants = [
       ...common,
       kind: z.literal('http'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(approvedSecretSchema, BROKERED_HTTP_SECRETS_MAX),
+      secrets: uniqueSecrets(
+        approvedSecretSchema,
+        BROKERED_HTTP_SECRETS_MAX,
+        (entry) => entry.alias,
+      ),
       /** SHA-256 hex of {@link deviceApprovalRequestPreimage} of the brokered request. */
       requestSha256: sha256HexSchema,
       /** The normalized host the request goes to. */
@@ -190,7 +200,7 @@ const statementVariants = [
       ...common,
       kind: z.literal('cli'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS),
+      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS, (entry) => entry.env),
       requestSha256: sha256HexSchema,
     })
     .strict(),
@@ -199,7 +209,7 @@ const statementVariants = [
       ...common,
       kind: z.literal('dev-server'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS),
+      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS, (entry) => entry.env),
       requestSha256: sha256HexSchema,
     })
     .strict(),
