@@ -52,8 +52,12 @@ export class GitHubAppTokenMintError extends Error {
 /** GitHub refused a mint by the repository ID Verity recorded for a name. The ID
  *  is never traded for the name, so only correcting the stale record helps. */
 export class GitHubRepositoryIdRefusedError extends GitHubAppTokenMintError {
-  constructor(readonly repositoryId: string) {
+  constructor(
+    readonly repositoryId: string,
+    cause?: unknown,
+  ) {
     super(422);
+    if (cause !== undefined) this.cause = cause;
     this.name = 'GitHubRepositoryIdRefusedError';
   }
 }
@@ -77,7 +81,7 @@ export function describeGitHubProjectTokenMintFailure(
   if (error instanceof GitHubRepositoryIdRefusedError)
     return {
       statusCode: 409,
-      error: `Verity has GitHub repository ID ${error.repositoryId} recorded for ${name}, and GitHub refuses a token for it (HTTP 422). The repository under that ID was probably deleted, recreated or transferred; Verity never swaps a recorded ID for whatever repository holds the name now. An administrator has to correct the stale project or project repository record for ${name}, then try again.`,
+      error: `GitHub refuses a token for repository ID ${error.repositoryId}, which Verity has recorded for ${name} (HTTP 422). If the Verity GitHub App installation includes ${name} and no permission request is waiting for approval, that ID is stale: the repository was probably deleted, recreated or transferred, and Verity never swaps a recorded ID for whatever repository holds the name now. An administrator then has to correct the project or project repository record for ${name}, then try again.`,
     };
   // Other failures (key parsing, network, repository identity) may name internal
   // details; the caller logs them, the response stays generic.
@@ -447,7 +451,7 @@ export function createGitHubAppProjectTokenMint(
         // Name the recorded ID: a bare 422 reads as "repository not in the
         // installation", which is wrong when the installation covers every repository.
         if (error instanceof GitHubAppTokenMintError && error.status === 422)
-          throw new GitHubRepositoryIdRefusedError(id);
+          throw new GitHubRepositoryIdRefusedError(id, error);
         throw error;
       }
       if (minted !== undefined) await record(minted.repositories, id);

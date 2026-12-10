@@ -488,7 +488,7 @@ describe('POST /projects/:id/link-github', () => {
     // 0: a failure that is not a GitHub refusal; its message stays in the log.
     [0, 502, /^Could not get a GitHub token for heey-global\/sellfast\. Check the server log/],
     // -1: a recorded repository ID GitHub refuses; -2: several IDs under the name.
-    [-1, 409, /repository ID 4242 recorded for heey-global\/sellfast/],
+    [-1, 409, /repository ID 4242, which Verity has recorded for heey-global\/sellfast/],
     [-2, 409, /more than one GitHub repository recorded under heey-global\/sellfast/],
   ])(
     'reports GitHub refusing the target token (HTTP %i) instead of a bare 503',
