@@ -227,6 +227,10 @@ function verifyRegisteredApproval(
   options: { safe: string; now: Date },
 ): RegisteredApprovalDevice {
   checkStatement(state, signed.statement, options.safe, options.now);
+  return verifyRegisteredSignature(state, signed);
+}
+
+function verifyRegisteredSignature(state: SafeApprovalState, signed: DeviceSignedApproval) {
   const device = state.devices.find((entry) => entry.keyId === signed.statement.deviceKeyId);
   if (device === undefined) throw new SafeApprovalRefusedError('unknown-device');
   if (!signatureHolds(device.publicKey, signed)) {
@@ -556,8 +560,10 @@ export function transactSafeApproval<T>(
     const now = new Date();
     if (retry === true) {
       // Only a matching stored import receipt can request this path. The device,
-      // signature and validity are still checked, but no second write or use happens.
-      verifyRegisteredApproval({ ...state, consumed: [] }, approval, { safe, now });
+      // and signature are still checked. An expired receipt only returns the original
+      // encrypted response, so the Server can recover a failed persistence attempt.
+      if (approval.statement.safe !== safe) throw new SafeApprovalRefusedError('wrong-safe');
+      verifyRegisteredSignature(state, approval);
       return result;
     }
     verifyRegisteredApproval(state, approval, { safe, now });
@@ -603,13 +609,7 @@ function safeJson(text: string): unknown {
 }
 
 async function writeState(path: string, state: SafeApprovalState): Promise<void> {
-  const now = Date.now();
-  const protections = state.protections?.map((entry) =>
-    entry.importReceipt !== undefined && Date.parse(entry.importReceipt.expiresAt) <= now
-      ? { ...entry, importReceipt: undefined }
-      : entry,
-  );
-  const text = `${JSON.stringify(stateSchema.parse({ ...state, protections }))}\n`;
+  const text = `${JSON.stringify(stateSchema.parse(state))}\n`;
   if (Buffer.byteLength(text) > STATE_MAX_BYTES) throw new SafeApprovalRefusedError('busy');
   if (state.protections === undefined) {
     await writeStateFile(path, text);

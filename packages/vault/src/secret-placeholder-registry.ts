@@ -61,6 +61,7 @@ export class SecretPlaceholderRegistry {
   private readonly entries = new Map<string, PlaceholderEntry>();
   private closed = false;
   private protectionEpoch = 0;
+  private checkProtectionState: (() => Promise<void>) | undefined;
   private readonly now: () => number;
   private readonly maxEntries: number;
 
@@ -99,6 +100,7 @@ export class SecretPlaceholderRegistry {
       secret?: PlaceholderSecretIdentity | undefined;
       approvalExpiresAtMs?: number;
       protectionRevision: number;
+      checkProtectionState?: (() => Promise<void>) | undefined;
     },
   ): SecretPlaceholderIssued {
     this.sweep();
@@ -120,6 +122,9 @@ export class SecretPlaceholderRegistry {
     if (expiresAtMs <= at) {
       copy.fill(0);
       throw new RangeError('The placeholder approval expired');
+    }
+    if (policy?.secret !== undefined && policy.checkProtectionState !== undefined) {
+      this.checkProtectionState = policy.checkProtectionState;
     }
     this.entries.set(placeholder, {
       secret:
@@ -166,6 +171,22 @@ export class SecretPlaceholderRegistry {
     if (entry === undefined) return;
     this.entries.delete(placeholder);
     entry.value.fill(0);
+  }
+
+  /** Before rewriting a covered request, check that its built-in protection still loads. */
+  async validateProtection(peerFingerprint: string, host: string): Promise<void> {
+    this.sweep();
+    const peer = canonicalPeer(peerFingerprint);
+    for (const entry of this.entries.values()) {
+      if (
+        entry.secret !== undefined &&
+        entry.peerFingerprint === peer &&
+        destinationsCover(entry.destinations, host)
+      ) {
+        await this.checkProtectionState?.();
+        return;
+      }
+    }
   }
 
   /** Whether `peerFingerprint` holds a live placeholder with a destination covering `host`.

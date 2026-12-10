@@ -97,6 +97,7 @@ import {
   approvalDeviceRemovedFrameSchema,
   approvalDevicesFrameSchema,
   safeApprovalFingerprint,
+  listApprovalDevices,
 } from './safe-approval-devices.js';
 import { SafeReleaseLogDamagedError, recordSafeRelease } from './safe-release-log.js';
 import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
@@ -732,9 +733,17 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     // Not `serveRelease`: a placeholder's value stays in the Safe, so it is no plaintext
     // release for the release log (ADR 0035/0036). Which secrets a project may use, and
     // where, is the Server's decision here as for `release` and `use-http`.
+    const approvalPath = context.approvalStatePath;
+    const checkProtectionState =
+      approvalPath === undefined
+        ? undefined
+        : async () => {
+            await listApprovalDevices({ path: approvalPath });
+          };
     let placeholderSecret: BuiltinSecretSource['secret'] | undefined;
     const placeholderAnswer = await answerPlaceholderFrame(first, {
       secretIdentity: () => placeholderSecret,
+      checkProtectionState,
       registry: context.placeholders?.(),
       projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
       resolve: async (source, projectId) => {
@@ -780,6 +789,8 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         logRelease: (secret) => logRelease(context, secret, projectId),
         signal: resolution,
         releaseValueBytes: RELEASE_VALUE_BYTES,
+        frameBytes: FRAME_BYTES,
+        checkProtectionState,
       });
       writeFrame(socket, answer, true);
       return;

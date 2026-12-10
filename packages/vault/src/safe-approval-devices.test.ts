@@ -950,7 +950,23 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const signer = await enrollLive(socketPath);
     const original = await stored(socketPath, makeBinding());
     await protect(socketPath, signer, original);
+    const second = await stored(socketPath, makeBinding({ projectId, secretId: 'secret_two' }));
+    await issueSecretPlaceholder({
+      socketPath,
+      request: {
+        purpose: 'cli',
+        projectId,
+        peerFingerprint: peer,
+        destinations: ['api.example.com'],
+        ttlSeconds: 900,
+      },
+      source: { storage: second.storage, secret: second.secret, ownerKey: second.ownerKey },
+    });
+    await expect(registry.validateProtection(peer, 'api.example.com')).resolves.toBeUndefined();
     await rm(`${path}.protection`, { recursive: true });
+    await expect(registry.validateProtection(peer, 'api.example.com')).rejects.toBeInstanceOf(
+      SafeApprovalStateDamagedError,
+    );
     await requestApprovalDeviceReset({ path });
     await refused(accessSafeSecretProtection({ socketPath, ...identity }), 'damaged');
     const { storage, secret, ownerKey } = original;
@@ -980,7 +996,13 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const updated = await stored(socketPath, binding, approval, envelope);
     await server?.close();
     const restartedSocket = await start();
-    expect(await stored(restartedSocket, binding, approval, envelope)).toEqual(updated);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(Date.parse(approval.statement.expiresAt) + 1));
+      expect(await stored(restartedSocket, binding, approval, envelope)).toEqual(updated);
+    } finally {
+      vi.useRealTimers();
+    }
     const request = {
       url: 'https://api.example.com/data',
       secretAlias: updated.reference,

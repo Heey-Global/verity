@@ -393,6 +393,11 @@ async function handleRequest(
   if (named === null || normalizeDestinationHost(named[1]!) !== host) {
     return refuse(response, 421, 'the Host header names another host than the tunnel');
   }
+  try {
+    await registry.validateProtection(peer, host);
+  } catch {
+    return refuse(response, 403, 'the Safe cannot verify placeholder protection');
+  }
   // The placeholder that admitted the tunnel may have ended since.
   if (!registry.coversHost(peer, host)) {
     return refuse(response, 403, 'no live placeholder covers this host');

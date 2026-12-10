@@ -109,8 +109,9 @@ Restore the intact state before using built-in secrets after corruption.
 
 The Safe commits each protected import with its consumed approval ID and
 the encrypted result before replying. If the reply is lost, the same signed
-request can recover that exact result while its approval is valid. It
-cannot produce another ciphertext or advance the stored version again.
+request can recover that exact encrypted result after the approval expires,
+while its signing device remains registered. It cannot produce another
+ciphertext, advance the stored version again or authorize secret use.
 
 The Safe exposes one signed CLI delivery request for the entire invocation.
 It checks the parsed CLI request digest and the signed secret versions and

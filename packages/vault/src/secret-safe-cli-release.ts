@@ -78,6 +78,8 @@ export async function releaseCliDeliveries(
     logRelease: (secret: BuiltinSecretSource['secret']) => Promise<void>;
     signal: AbortSignal;
     releaseValueBytes: number;
+    frameBytes: number;
+    checkProtectionState?: (() => Promise<void>) | undefined;
   },
 ): Promise<z.infer<typeof cliReleaseAnswerSchema>> {
   const { approval, deliveries, projectId, request } = frame;
@@ -179,6 +181,15 @@ export async function releaseCliDeliveries(
         throw new SecretPlaceholderRefusedError();
       }
     }
+    // Base64 is ASCII and never needs JSON escaping. Reserve room for structural
+    // fields and the fixed-size placeholder tokens before spending the approval.
+    const overhead = 256 * (deliveries.length + 1);
+    const encodedBytes = values.reduce(
+      (total, value, index) =>
+        total + (deliveries[index]?.delivery === 'plaintext' ? Math.ceil(value.length / 3) * 4 : 0),
+      overhead,
+    );
+    if (encodedBytes >= options.frameBytes) throw new SafeApprovalRefusedError('busy');
     await options.authorize(approval, secrets, false);
     const expiry = Date.parse(statement.expiresAt);
     if (registry?.protectionRevision !== protectionRevision)
@@ -203,6 +214,7 @@ export async function releaseCliDeliveries(
         approvalExpiresAtMs: expiry,
         secret: 'storage' in item.source ? item.source.secret : undefined,
         protectionRevision,
+        checkProtectionState: options.checkProtectionState,
       });
       issued.push(placeholder.placeholder);
       return { delivery: item.delivery, ...placeholder };

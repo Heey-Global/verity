@@ -78,6 +78,7 @@ export async function answerPlaceholderFrame(
   options: {
     registry: SecretPlaceholderRegistry | undefined;
     secretIdentity?: () => { id: string; projectId: string } | undefined;
+    checkProtectionState?: (() => Promise<void>) | undefined;
     resolve: (source: unknown, projectId: string) => Promise<Uint8Array>;
     /** The project whose sandbox presents this egress certificate, from the gateway's own
      *  peer bindings; a placeholder is bound only to a peer of its own project. */
@@ -131,6 +132,7 @@ export async function answerPlaceholderFrame(
     }
     const issued = registry.issue(issue.data.request, value, {
       secret: options.secretIdentity?.(),
+      checkProtectionState: options.checkProtectionState,
       protectionRevision,
     });
     return placeholderFrame(issued);
