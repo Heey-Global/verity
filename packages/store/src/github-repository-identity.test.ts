@@ -281,4 +281,39 @@ describe('GitHub repository identity', () => {
     expect(target.githubRepositoryId).toBe('4242');
     expect((await ctx.store.getProject('p'))?.githubRepositoryId).toBe('1');
   });
+
+  it('rebinds only rows under the recreated name from the deleted ID, once', async () => {
+    await project('p', 'sellfast');
+    await project('q', 'elsewhere');
+    await project('r', 'host');
+    const added = await ctx.store.addProjectRepository({
+      projectId: 'r',
+      name: 'sellfast',
+      kind: 'github',
+      owner: 'Heey-Global',
+      repo: 'SellFast',
+    });
+    // `q` holds the same old ID under another name: a rename elsewhere, never a
+    // recreation of `sellfast`, so it must keep its ID.
+    await ctx.db
+      .updateTable('projects')
+      .set({ github_repository_id: '4242' })
+      .where('id', 'in', ['p', 'q'])
+      .execute();
+    await ctx.db
+      .updateTable('project_repositories')
+      .set({ github_repository_id: '4242' })
+      .where('id', '=', added.id)
+      .execute();
+    const replacement = { owner: 'heey-global', repo: 'sellfast', previousId: '4242', id: '5555' };
+
+    const moved = await ctx.store.githubRepositories.replaceDeletedRepository(replacement);
+
+    expect([...moved].sort()).toEqual(['p', 'r']);
+    expect((await ctx.store.getProject('p'))?.githubRepositoryId).toBe('5555');
+    expect((await ctx.store.getProject('q'))?.githubRepositoryId).toBe('4242');
+    expect((await ctx.store.getProjectRepository('r', added.id))?.githubRepositoryId).toBe('5555');
+    expect(await ctx.store.githubRepositories.lookup('heey-global', 'sellfast')).toBe('5555');
+    expect(await ctx.store.githubRepositories.replaceDeletedRepository(replacement)).toEqual([]);
+  });
 });
