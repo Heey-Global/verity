@@ -40,6 +40,7 @@ import {
   safeApprovalFingerprint,
   type SafeApprovalRefusal,
 } from './safe-approval-devices.js';
+import * as approvalStore from './safe-approval-devices.js';
 import { publishCanaryAlerts } from './safe-canary-outbox.js';
 import { sealForSafe } from './safe-import-test-seal.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
@@ -870,6 +871,24 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       (await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 })).incidents,
     ).toMatchObject([{ cursor: 74 }]);
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([]);
+
+    const sync = vi
+      .spyOn(approvalStore, 'syncDirectory')
+      .mockRejectedValueOnce(new Error('outbox sync failed'));
+    try {
+      await refused(release(canary, 'sync-failure-project'), 'canary-triggered');
+      expect(sync).toHaveBeenCalledOnce();
+      expect(
+        (
+          await accessSafeEmergency(socketPath, {
+            action: 'status',
+            projectId: 'independent',
+          })
+        ).state,
+      ).toMatchObject({ stopped: false });
+    } finally {
+      sync.mockRestore();
+    }
   });
 
   it('blocks new and in-flight Doppler releases while another project can still use the Safe', async () => {

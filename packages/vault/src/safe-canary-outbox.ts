@@ -39,7 +39,11 @@ export async function publishCanaryAlerts(
   await syncDirectory(dirname(outbox));
   for (const [index, alert] of alerts.entries()) {
     const cursor = previous + index + 1;
-    await writeStateFile(incidentPath(outbox, cursor), JSON.stringify({ ...alert, cursor }));
+    await writeStateFile(
+      incidentPath(outbox, cursor),
+      JSON.stringify({ ...alert, cursor }),
+      syncDirectory,
+    );
   }
 }
 
@@ -74,6 +78,10 @@ export async function restoreCanaryAlerts(
       });
       if (existing === undefined || canonicalJson(existing) !== canonicalJson(expected)) {
         await publishCanaryAlerts(statePath, cursor - 1, [incident]);
+      } else {
+        // A prior publication may have renamed the file before reporting a sync failure.
+        await syncDirectory(outbox);
+        await syncDirectory(dirname(outbox));
       }
     } catch {
       remaining.push(cursor);
@@ -163,7 +171,7 @@ export async function updateCanaryDelivery(
   } else {
     await mkdir(checkpoints, { recursive: true, mode: 0o700 });
     await syncDirectory(outbox);
-    await writeStateFile(join(checkpoints, request.device), '');
+    await writeStateFile(join(checkpoints, request.device), '', syncDirectory);
   }
   return {};
 }

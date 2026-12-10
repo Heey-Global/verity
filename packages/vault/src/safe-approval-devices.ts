@@ -196,7 +196,7 @@ export async function requireRestoredProtectionState(
   } finally {
     await handle.close();
   }
-  await syncDirectory(dirname(marker));
+  await syncRegistryDirectory(dirname(marker));
 }
 
 export function restoredProtectionPending(masterKeyPath: string): Promise<boolean> {
@@ -762,7 +762,7 @@ async function writeState(path: string, state: SafeApprovalState): Promise<void>
     await writeStateFile(join(staging, 'state.json'), text);
     await rename(staging, directory);
     published = true;
-    await syncDirectory(dirname(directory));
+    await syncRegistryDirectory(dirname(directory));
     await publishProtectionLink(path);
   } catch (error) {
     if (published && !(await protectedRegistryActive(path))) {
@@ -783,10 +783,14 @@ async function publishProtectionLink(path: string): Promise<void> {
     await unlink(activation).catch(() => undefined);
     throw error;
   }
-  await syncDirectory(dirname(path));
+  await syncRegistryDirectory(dirname(path));
 }
 
-export async function writeStateFile(path: string, text: string): Promise<void> {
+export async function writeStateFile(
+  path: string,
+  text: string,
+  syncParent = syncRegistryDirectory,
+): Promise<void> {
   const temporary = join(dirname(path), `.safe-approvals-${randomBytes(8).toString('hex')}`);
   try {
     const handle = await open(temporary, 'wx', 0o600);
@@ -802,17 +806,21 @@ export async function writeStateFile(path: string, text: string): Promise<void> 
     throw error;
   }
   // The change is on disk once renamed; failing here would report it as not made.
-  await syncDirectory(dirname(path));
+  await syncParent(dirname(path));
 }
 
 export async function syncDirectory(path: string): Promise<void> {
+  const directory = await open(path, 'r');
   try {
-    const directory = await open(path, 'r');
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close().catch(() => undefined);
-    }
+    await directory.sync();
+  } finally {
+    await directory.close().catch(() => undefined);
+  }
+}
+
+async function syncRegistryDirectory(path: string): Promise<void> {
+  try {
+    await syncDirectory(path);
   } catch (error) {
     // The rename may be visible but not durable. Fail closed for this process,
     // including live placeholder lookups, until the state can be checked on restart.

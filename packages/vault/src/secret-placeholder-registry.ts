@@ -143,7 +143,7 @@ export class SecretPlaceholderRegistry {
     this.sweep();
     // A value resolved while the gateway stopped must not outlive it.
     if (this.closed) throw new SecretPlaceholderRegistryClosedError();
-    if (policy !== undefined && this.protectionRevision !== policy.protectionRevision) {
+    if (policy?.secret !== undefined && this.protectionRevision !== policy.protectionRevision) {
       throw new RangeError('Secret protection changed during placeholder issuance');
     }
     if (
