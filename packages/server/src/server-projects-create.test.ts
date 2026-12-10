@@ -1,7 +1,7 @@
-import { type ProjectRecord } from '@verity/store';
+import { AmbiguousGitHubRepositoryError, type ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
 import { createAuthTokenRegistry } from './auth.js';
-import { GitHubAppTokenMintError } from './github-app-token.js';
+import { GitHubAppTokenMintError, GitHubRepositoryIdRefusedError } from './github-app-token.js';
 import { CONTAINER_STOPPED_REASON } from './project-state.js';
 import { AmbiguousGitPushError, ProvisioningError } from './provisioner.js';
 import {
@@ -487,6 +487,9 @@ describe('POST /projects/:id/link-github', () => {
     [500, 502, /could not issue a token for heey-global\/sellfast \(HTTP 500\)/],
     // 0: a failure that is not a GitHub refusal; its message stays in the log.
     [0, 502, /^Could not get a GitHub token for heey-global\/sellfast\. Check the server log/],
+    // -1: a recorded repository ID GitHub refuses; -2: several IDs under the name.
+    [-1, 409, /repository ID 4242 recorded for heey-global\/sellfast/],
+    [-2, 409, /more than one GitHub repository recorded under heey-global\/sellfast/],
   ])(
     'reports GitHub refusing the target token (HTTP %i) instead of a bare 503',
     async (githubStatus, statusCode, message) => {
@@ -501,7 +504,11 @@ describe('POST /projects/:id/link-github', () => {
           Promise.reject(
             githubStatus === 0
               ? new Error('cannot read /internal/key-path')
-              : new GitHubAppTokenMintError(githubStatus),
+              : githubStatus === -1
+                ? new GitHubRepositoryIdRefusedError('4242')
+                : githubStatus === -2
+                  ? new AmbiguousGitHubRepositoryError('heey-global', 'sellfast')
+                  : new GitHubAppTokenMintError(githubStatus),
           ),
       });
       try {

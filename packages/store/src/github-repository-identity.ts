@@ -28,6 +28,17 @@ export interface GitHubRepositoryReconciliation {
   renamedRepositoryProjectIds: string[];
 }
 
+/** Rows under one name are bound to different GitHub repositories. */
+export class AmbiguousGitHubRepositoryError extends Error {
+  constructor(
+    readonly owner: string,
+    readonly repo: string,
+  ) {
+    super(`${owner}/${repo} is bound to more than one GitHub repository`);
+    this.name = 'AmbiguousGitHubRepositoryError';
+  }
+}
+
 /** At most 15 digits, so the ID always survives a round trip through a JS number. */
 const GITHUB_REPOSITORY_ID = /^[1-9][0-9]{0,14}$/u;
 const LEGACY_GITHUB_SCOPE = 'legacy-github';
@@ -61,8 +72,7 @@ export class GitHubRepositoryIdentityStore {
         where kind = 'github' and forge_connection_id is null and removed_at is null
           and lower(owner) = ${o} and lower(repo) = ${r} and github_repository_id is not null
     `.execute(this.db);
-    if (rows.rows.length > 1)
-      throw new Error(`${o}/${r} is bound to more than one GitHub repository`);
+    if (rows.rows.length > 1) throw new AmbiguousGitHubRepositoryError(o, r);
     return rows.rows[0]?.id;
   }
 

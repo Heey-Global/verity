@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createCachedProjectTokenMint,
   createGitHubAppProjectTokenMint,
+  GitHubRepositoryIdRefusedError,
   type GitHubRepositoryIdentity,
 } from './github-app-token.js';
 import type { HttpFetch, HttpResponse } from './github.js';
@@ -240,6 +241,19 @@ describe('rename-stable project token mint', () => {
     ).rejects.toThrow('GitHub App token mint failed: HTTP 422');
     expect(tokenRequests(gh.requests)).toEqual([{ repository_ids: [4242] }]);
     expect(known.observations).toEqual([]);
+  });
+
+  // The installation covers every repository, yet the link target is refused:
+  // a bare 422 would send the operator to the installation settings, which are
+  // fine. The error has to say that the ID recorded for the name is the problem.
+  it('names the recorded ID a bare target resolved to when GitHub refuses it', async () => {
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const known = identity({ 'heey-global/sellfast': '4242' });
+    const refused = mint(gh.fetch, known.store)({ owner: 'heey-global', repo: 'sellfast' });
+    await expect(refused).rejects.toBeInstanceOf(GitHubRepositoryIdRefusedError);
+    await expect(refused).rejects.toMatchObject({ status: 422, repositoryId: '4242' });
+    // Still fails closed: the name is never consulted once an ID is recorded.
+    expect(tokenRequests(gh.requests)).toEqual([{ repository_ids: [4242] }]);
   });
 
   it('does not recover a name GitHub does not redirect', async () => {
