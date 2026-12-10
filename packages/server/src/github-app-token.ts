@@ -38,11 +38,43 @@ interface GitHubAppTokenResponse {
 }
 
 /** A failed installation-token request. The message names only the HTTP status. */
-class GitHubAppTokenMintError extends Error {
+export class GitHubAppTokenMintError extends Error {
   constructor(readonly status: number) {
     super(`GitHub App token mint failed: HTTP ${String(status)}`);
     this.name = 'GitHubAppTokenMintError';
   }
+}
+
+/**
+ * Translate a failed repository-scoped mint into a response the operator can act
+ * on. GitHub answers 422 when the installation does not cover the repository (or
+ * has not approved the requested permissions); a picker that lists the repository
+ * from an earlier listing gives no hint of that, so the reason must reach the UI.
+ */
+export function describeGitHubProjectTokenMintFailure(
+  error: unknown,
+  target: { owner: string; repo: string },
+): { statusCode: number; error: string } {
+  const name = `${target.owner}/${target.repo}`;
+  if (!(error instanceof GitHubAppTokenMintError))
+    return {
+      statusCode: 502,
+      error: `Could not get a GitHub token for ${name}: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  if (error.status === 422)
+    return {
+      statusCode: 409,
+      error: `The Verity GitHub App has no access to ${name}. On GitHub, open the app installation for ${target.owner}, add this repository to its repository access and approve any pending permission request, then try again.`,
+    };
+  if (error.status === 401 || error.status === 403 || error.status === 404)
+    return {
+      statusCode: 502,
+      error: `GitHub rejected the Verity GitHub App (HTTP ${String(error.status)}). Check the app installation and its private key in Verity's GitHub settings, then try again.`,
+    };
+  return {
+    statusCode: 502,
+    error: `GitHub could not issue a token for ${name} (HTTP ${String(error.status)}). Try again later.`,
+  };
 }
 
 /** A repository a minted token covers, as GitHub reported it. */

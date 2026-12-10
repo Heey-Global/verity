@@ -1,6 +1,7 @@
 import { type ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
 import { createAuthTokenRegistry } from './auth.js';
+import { GitHubAppTokenMintError } from './github-app-token.js';
 import { CONTAINER_STOPPED_REASON } from './project-state.js';
 import { AmbiguousGitPushError, ProvisioningError } from './provisioner.js';
 import {
@@ -476,6 +477,44 @@ describe('POST /projects/:id/link-github', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json()).toEqual({ error: 'linking a project to GitHub is not configured' });
   });
+
+  // A picker can list a repository the installation does not cover. If the
+  // mint's refusal is swallowed, the operator sees "authentication unavailable"
+  // with nothing in the log saying the repository is outside the installation.
+  it.each([
+    [422, 409, /no access to heey-global\/sellfast.*repository access/],
+    [401, 502, /rejected the Verity GitHub App \(HTTP 401\)/],
+    [500, 502, /could not issue a token for heey-global\/sellfast \(HTTP 500\)/],
+  ])(
+    'reports GitHub refusing the target token (HTTP %i) instead of a bare 503',
+    async (githubStatus, statusCode, message) => {
+      await createLocal(`p-link-refused-${String(githubStatus)}`);
+      const provisioner = fakeProvisioner();
+      const a = buildServer({
+        eventStore: ctx.store,
+        bus,
+        conductor,
+        provisioner,
+        ghTokenMint: () => Promise.reject(new GitHubAppTokenMintError(githubStatus)),
+      });
+      try {
+        const res = await a.inject({
+          method: 'POST',
+          url: `/projects/p-link-refused-${String(githubStatus)}/link-github`,
+          payload: { repo: 'heey-global/sellfast' },
+        });
+        expect(res.statusCode).toBe(statusCode);
+        expect(res.json<{ error: string }>().error).toMatch(message);
+        expect(provisioner.linkCloneToGitHub).not.toHaveBeenCalled();
+        // The target was never reserved, so a retry after fixing GitHub can claim it.
+        expect(await ctx.store.getProject(`p-link-refused-${String(githubStatus)}`)).toMatchObject({
+          kind: 'local',
+        });
+      } finally {
+        await a.close();
+      }
+    },
+  );
 
   it('pushes the clone, rewrites the identity, and recreates the sandbox', async () => {
     await createLocal('p-link', 'active');
