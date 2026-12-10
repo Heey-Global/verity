@@ -18,7 +18,11 @@ import {
   startSecretHttpServer,
 } from './secret-http-service.js';
 import { assertResealAllowed } from './secret-safe-protection.js';
-import { answerEmergencyFrame, assertEmergencyUse } from './secret-safe-emergency.js';
+import {
+  answerEmergencyFrame,
+  assertEmergencyUse,
+  createEmergencyUseFences,
+} from './secret-safe-emergency.js';
 
 it('persists a manual stop when the protection registry has used its own space', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vse-'));
@@ -431,4 +435,13 @@ it('publishes the activation link before clearing a committed stop marker after 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it('invalidates an in-flight use across a stop while preserving unrelated uses', () => {
+  const fences = createEmergencyUseFences();
+  const before = fences.capture();
+  fences.capture().stopped(new Set(['owner']));
+  expect(() => before.assertUninterrupted(['consumer', 'owner'])).toThrow('project-stopped');
+  expect(() => before.assertUninterrupted(['unrelated'])).not.toThrow();
+  expect(() => fences.capture().assertUninterrupted(['consumer', 'owner'])).not.toThrow();
 });

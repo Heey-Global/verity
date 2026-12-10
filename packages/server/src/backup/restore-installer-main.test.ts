@@ -6,6 +6,7 @@ const f = vi.hoisted(() => ({
   stopped: true,
   marker: '',
   safeKeyOutcome: undefined as Buffer | undefined,
+  volumeReceipt: undefined as Buffer | undefined,
   start: vi.fn(),
   stop: vi.fn(),
   initialize: vi.fn(),
@@ -30,10 +31,10 @@ vi.mock('node:fs/promises', () => ({
 }));
 vi.mock('./repository.js', () => ({
   readBounded: async (path: string) => {
-    if (path.endsWith('/safe-key')) {
-      if (f.safeKeyOutcome === undefined)
-        throw Object.assign(new Error('not found'), { code: 'ENOENT' });
-      return f.safeKeyOutcome;
+    if (path.endsWith('/safe-key') || path.endsWith('/.verity-restore-job')) {
+      const checkpoint = path.endsWith('/safe-key') ? f.safeKeyOutcome : f.volumeReceipt;
+      if (checkpoint === undefined) throw Object.assign(new Error('not found'), { code: 'ENOENT' });
+      return checkpoint;
     }
     return Buffer.from(
       path.endsWith('.verity-backup-target')
@@ -75,6 +76,7 @@ it('resumes initialization after the previous successful attempt stopped its dat
   f.safeKey.mockResolvedValue({ status: 'restored', secrets: 2, protectionPending: true });
   f.save.mockImplementation(async (path: string, value: Buffer) => {
     if (path.endsWith('/safe-key')) f.safeKeyOutcome = value;
+    if (path.endsWith('/.verity-restore-job')) f.volumeReceipt = value;
   });
   const job = { id: randomUUID(), installationId: randomUUID(), phase: 'accepted' } as RestoreJob;
   f.marker = job.id;
@@ -118,6 +120,10 @@ it('resumes initialization after the previous successful attempt stopped its dat
     false,
   );
   expect(f.remove).toHaveBeenCalledWith('/restore-live/.verity-recovery-pending', { force: true });
+  f.volumeReceipt = undefined;
+  await initialize(job, 'private-key');
+  expect(f.safeKey).toHaveBeenCalledTimes(2);
+  expect(f.volumeReceipt?.toString()).toBe(job.id);
   await expect(initialize({ ...job, phase: 'promoted' }, 'private-key')).rejects.toThrow(
     'Durable acceptance required',
   );

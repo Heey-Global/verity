@@ -33,6 +33,39 @@ export interface ApprovalContext {
   approvalStatePath: string | undefined;
   keyring: SafeKeyring | undefined;
   placeholders?: (() => SecretPlaceholderRegistry | undefined) | undefined;
+  stopFence?: EmergencyUseFence;
+}
+
+interface EmergencyUseFence {
+  assertUninterrupted(projectIds: readonly string[]): void;
+  stopped(projects: ReadonlySet<string>): void;
+}
+
+/** All connections in one Safe share stop revisions; a restart ends those connections. */
+export function createEmergencyUseFences() {
+  let revision = 0;
+  const changedAt = new Map<string, number>();
+  return {
+    capture(): EmergencyUseFence {
+      const initial = revision;
+      return {
+        assertUninterrupted(projectIds) {
+          if (projectIds.some((projectId) => (changedAt.get(projectId) ?? 0) > initial)) {
+            throw new SafeApprovalRefusedError('project-stopped');
+          }
+        },
+        stopped(projects) {
+          revision += 1;
+          for (const project of projects) changedAt.set(project, revision);
+        },
+      };
+    },
+  };
+}
+
+function stopDeliveries(context: ApprovalContext, projects: ReadonlySet<string>): void {
+  context.stopFence?.stopped(projects);
+  context.placeholders?.()?.revokeProjects(projects);
 }
 
 export function approvalTransaction<T>(
@@ -122,10 +155,9 @@ export async function transactSecretUse<T>(
         }
       }
       if (canaries.size === 0) {
-        assertProjectsRunning(state, [
-          usedInProjectId,
-          ...secrets.map(({ projectId }) => projectId),
-        ]);
+        const projects = [usedInProjectId, ...secrets.map(({ projectId }) => projectId)];
+        assertProjectsRunning(state, projects);
+        context.stopFence?.assertUninterrupted(projects);
         const transaction = await prepare(state);
         return { ...transaction, result: { allowed: true as const, value: transaction.result } };
       }
@@ -170,7 +202,7 @@ export async function transactSecretUse<T>(
         emergency,
         stopCommit: true,
         afterCommit: async () => {
-          context.placeholders?.()?.revokeProjects(new Set(stops.keys()));
+          stopDeliveries(context, new Set(stops.keys()));
           try {
             await publishCanaryAlerts(path, previous, incidents);
           } catch {
@@ -314,7 +346,7 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
           result: { state: next },
           emergency: updateEmergency(state, [next]),
           stopCommit: true,
-          afterCommit: () => context.placeholders?.()?.revokeProjects(new Set([request.projectId])),
+          afterCommit: () => stopDeliveries(context, new Set([request.projectId])),
         };
       }
       const { approval } = request;

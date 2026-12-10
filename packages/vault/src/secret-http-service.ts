@@ -1,5 +1,7 @@
 import {
   answerEmergencyFrame,
+  createEmergencyUseFences,
+  type ApprovalContext,
   assertEmergencyUse,
   requiresEmergencyState,
 } from './secret-safe-emergency.js';
@@ -481,6 +483,7 @@ export async function startSecretHttpServer(options: {
     probe: { type: 'status' },
   });
   const sockets = new Set<Socket>();
+  const stopFences = createEmergencyUseFences();
   const server = createServer((socket) => {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
@@ -492,6 +495,7 @@ export async function startSecretHttpServer(options: {
       escrowPinPath: options.escrowPinPath,
       releaseLogPath: options.releaseLogPath,
       approvalStatePath: options.approvalStatePath,
+      stopFence: stopFences.capture(),
       placeholders: options.placeholders,
       placeholderPeerProject: options.placeholderPeerProject,
     });
@@ -533,7 +537,7 @@ function errorFrame(error: unknown): z.infer<typeof errorFrameSchema> {
   return { type: 'error', kind: 'rejected' };
 }
 
-interface ConnectionContext {
+interface ConnectionContext extends ApprovalContext {
   resolveSecret: SafeSecretResolver;
   transport: RestrictedHttpJsonTransport;
   resolutionBudgetMs: number;
@@ -815,12 +819,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     }
     const cliRelease = cliReleaseFrameSchema.safeParse(first);
     if (cliRelease.success) {
-      const { projectId, deliveries } = cliRelease.data;
-      await assertEmergencyUse(
-        context,
-        projectId,
-        deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : [])),
-      );
+      const { projectId } = cliRelease.data;
       const answer = await releaseCliDeliveries(cliRelease.data, {
         registry: context.placeholders?.(),
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),

@@ -106,11 +106,16 @@ export function createInstallerRestoreInitializer(
       // The durable outcome also records that the Safe gate was installed.
       // Replaying an accepted job must not recreate a gate an administrator cleared.
       const safeKeyPath = join(config.root, job.id, 'safe-key');
-      const previousSafeKey = await readBounded(safeKeyPath, 4096).catch((error: unknown) => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-        throw error;
-      });
+      const volumeReceiptPath = '/restore-gateway-state/.verity-restore-job';
+      const readCheckpoint = (path: string) =>
+        readBounded(path, 4096).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+          throw error;
+        });
+      const previousSafeKey = await readCheckpoint(safeKeyPath);
+      const volumeReceipt = await readCheckpoint(volumeReceiptPath);
       const gateInstalled =
+        volumeReceipt?.toString() === job.id &&
         previousSafeKey !== undefined &&
         (JSON.parse(previousSafeKey.toString()) as { protectionPending?: unknown })
           .protectionPending === true;
@@ -125,6 +130,7 @@ export function createInstallerRestoreInitializer(
         );
         if (safeKey.status === 'unavailable')
           throw new Error('The restored Secret Safe state volume is unavailable');
+        await writeDurable(volumeReceiptPath, Buffer.from(job.id), false);
         await writeDurable(safeKeyPath, Buffer.from(JSON.stringify(safeKey)), false);
       }
       await ownTree(join(live, 'backup-state'), signal);
