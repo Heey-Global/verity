@@ -233,6 +233,7 @@ export async function commitProtectedImport(
     approval?: DeviceSignedApproval | undefined;
   },
   result: ImportedValue,
+  reproduce: (key: WrappedOwnerKey, nonce: string) => SealedValue,
 ): Promise<ImportedValue> {
   const { binding, approval } = frame;
   if (context.approvalStatePath === undefined && approval === undefined) return result;
@@ -260,8 +261,12 @@ export async function commitProtectedImport(
     ) {
       if (receipt.ownerKey.keyId !== result.ownerKey.keyId && frame.ownerKey !== undefined)
         throw new SafeApprovalRefusedError('malformed');
+      const sealed = reproduce(receipt.ownerKey, receipt.nonce);
+      if (sealedValueFingerprint(sealed) !== entry?.valueSha256) {
+        throw new SafeApprovalRefusedError('damaged');
+      }
       return {
-        result: { ownerKey: receipt.ownerKey, sealed: receipt.sealed, recovered: true },
+        result: { ownerKey: receipt.ownerKey, sealed, recovered: true },
         approval,
         retry: true,
       };
@@ -277,10 +282,10 @@ export async function commitProtectedImport(
         version: binding.version,
         valueSha256: sealedValueFingerprint(result.sealed),
         importReceipt: {
-          ...result,
+          ownerKey: result.ownerKey,
+          nonce: result.sealed.nonce,
           statementSha256,
           approvalId: statement.approvalId,
-          expiresAt: statement.expiresAt,
         },
       },
     };

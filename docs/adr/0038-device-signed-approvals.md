@@ -99,17 +99,16 @@ device that signed its own enrollment.
 
 Enabling protection signs the current version and ciphertext fingerprint.
 The Safe opens the stored record to authenticate it and pins the fingerprint.
-On first activation it atomically publishes a protected-state directory
-beside the device-only registry, with devices, protection, version
-fingerprints and consumed IDs together. The directory's presence makes loss
-of its state file an error. After activation, a sentinel replaces the legacy
-registry and makes loss of the directory an error too. A normal device reset
+On first activation it prepares a protected-state directory with devices,
+protection, version fingerprints and consumed IDs together. It then atomically
+replaces the device-only registry with a link to the new state. A dangling
+link makes loss of its file or directory an error. A normal device reset
 preserves this state.
 Restore the intact state before using built-in secrets after corruption.
 
 The Safe commits each protected import with its consumed approval ID and
-the encrypted result before replying. If the reply is lost, the same signed
-request can recover that exact encrypted result after the approval expires,
+a compact receipt before replying. If the reply is lost, the same signed
+envelope, owner key and nonce reproduce the exact encrypted result after the approval expires,
 while its signing device remains registered. It cannot produce another
 ciphertext, advance the stored version again or authorize secret use.
 

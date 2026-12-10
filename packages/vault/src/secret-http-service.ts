@@ -648,18 +648,20 @@ async function serveImport(
     );
   }
   try {
-    const sealed = keyring.sealValue(
-      value,
-      {
-        id: frame.binding.secretId,
-        projectId: frame.binding.projectId,
-        name: frame.binding.name,
-        owner: frame.binding.owner,
-        version: frame.binding.version,
-      },
-      ownerKey,
+    const identity = {
+      id: frame.binding.secretId,
+      projectId: frame.binding.projectId,
+      name: frame.binding.name,
+      owner: frame.binding.owner,
+      version: frame.binding.version,
+    };
+    const sealed = keyring.sealValue(value, identity, ownerKey);
+    const committed = await commitProtectedImport(
+      context,
+      frame,
+      { ownerKey, sealed },
+      (key, nonce) => keyring.sealValue(value, identity, key, nonce),
     );
-    const committed = await commitProtectedImport(context, frame, { ownerKey, sealed });
     if (frame.approval !== undefined && committed.recovered !== true) {
       context
         .placeholders?.()
