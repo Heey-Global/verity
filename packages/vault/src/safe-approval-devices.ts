@@ -559,8 +559,8 @@ export async function readSafeApprovalState(
   ) {
     throw new SafeApprovalStateDamagedError();
   }
-  const protectedDirectory =
-    (await protectedRegistryActive(path)) || (await protectedStoreExists(path));
+  const activationLinked = await protectedRegistryActive(path);
+  const protectedDirectory = activationLinked || (await protectedStoreExists(path));
   if (await restorePending(path)) throw new SafeApprovalStateDamagedError();
   const statePath = protectedDirectory ? join(protectionDirectory(path), 'state.json') : path;
   const stopPending = await readStopPending(path);
@@ -598,6 +598,7 @@ export async function readSafeApprovalState(
   }
   if (stopPending !== undefined) {
     await syncRegistryDirectory(dirname(statePath));
+    if (protectedDirectory && !activationLinked) await publishProtectionLink(path);
     await clearStopPending(path);
   }
   return parsed.data;

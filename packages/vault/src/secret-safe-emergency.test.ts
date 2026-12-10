@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -346,6 +347,56 @@ it('recovers alerts for every affected project after publication fails through a
         expect.objectContaining({ projectId: 'owner', sequence: 36 }),
       ]),
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('publishes the activation link before clearing a committed stop marker after a crash', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vse-stop-crash-'));
+  const approvalStatePath = join(root, 'safe-approvals.json');
+  const staged = `${approvalStatePath}.protection`;
+  const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
+  const context = { approvalStatePath, keyring };
+  const frame = { type: 'emergency-stop', request: { action: 'status', projectId: 'project' } };
+  try {
+    await mkdir(staged);
+    const since = new Date().toISOString();
+    const text = JSON.stringify({
+      format: 1,
+      safe: safeApprovalFingerprint(keyring.importKey.publicKey),
+      protections: [],
+      emergency: {
+        stops: [
+          {
+            projectId: 'project',
+            stopped: true,
+            sequence: 1,
+            since,
+            cause: { kind: 'manual', personId: 'manager' },
+          },
+        ],
+        recent: [],
+        pending: [],
+        total: 0,
+      },
+      devices: [],
+      consumed: [],
+      log: { since, total: 0, entries: [] },
+    });
+    await writeFile(join(staged, 'state.json'), text);
+    await writeFile(
+      `${approvalStatePath}.stop-pending`,
+      createHash('sha256').update(text).digest('hex'),
+    );
+    expect(await answerEmergencyFrame(frame, context)).toMatchObject({
+      state: { stopped: true, sequence: 1 },
+    });
+    expect(await readlink(approvalStatePath)).toBe('safe-approvals.json.protection/state.json');
+    await rm(staged, { recursive: true });
+    await expect(answerEmergencyFrame(frame, context)).rejects.toMatchObject({
+      name: 'SafeApprovalStateDamagedError',
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
