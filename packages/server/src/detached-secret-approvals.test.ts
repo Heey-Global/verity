@@ -411,7 +411,9 @@ it('surfaces and reloads a scheduled command approval without the presentation a
   expect(await provider.list(session.sessionId)).toMatchObject([expectedCard]);
   expect(invokeTool).not.toHaveBeenCalled();
   canExecute.mockResolvedValue(false);
-  expect(await provider.decide('session', run.id, { behavior: 'allow' }, 'other')).toBe(false);
+  expect(await provider.decide('session', run.id, { behavior: 'allow' }, 'other', 'once')).toBe(
+    false,
+  );
   expect(decide).not.toHaveBeenCalled();
   expect(retirePending).not.toHaveBeenCalled();
 });
