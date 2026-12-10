@@ -136,6 +136,7 @@ const approvedSecretSchema = z
     secretId: secretContractIdSchema,
     version: positiveVersionSchema,
     ownerProjectId: secretContractIdSchema,
+    valueSha256: sha256HexSchema,
     alias: z
       .string()
       .min(1)

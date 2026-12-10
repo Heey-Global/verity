@@ -83,6 +83,7 @@ describe('device approval vector (ADR 0038)', () => {
           {
             alias: vector.request.value.secretAlias,
             ownerProjectId: 'shop',
+            valueSha256: 'c'.repeat(64),
             secretId: 'sec_1',
             version: 1,
           },
@@ -93,6 +94,7 @@ describe('device approval vector (ADR 0038)', () => {
           {
             alias: vector.request.value.secretAlias,
             ownerProjectId: 'shop',
+            valueSha256: 'c'.repeat(64),
             secretId: 'sec_2',
             version: 2,
           },

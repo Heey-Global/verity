@@ -99,10 +99,7 @@ export async function releaseCliDeliveries(
     binding.purpose === 'cli' &&
     binding.projectId === projectId &&
     options.projectOfPeer(binding.peerFingerprint) === projectId;
-  const expected = new Map<
-    string,
-    { projectId: string; valueSha256: string; signed: (typeof statement.secrets)[number] }
-  >();
+  const expected: typeof statement.secrets = [];
   const sourceForAlias = new Map<string, string>();
   for (const [index, delivery] of deliveries.entries()) {
     const requested = request.secrets[index]!;
@@ -121,43 +118,28 @@ export async function releaseCliDeliveries(
     }
     sourceForAlias.set(requested.secretAlias, sourceFingerprint);
     if (!('storage' in delivery.source)) throw new SafeApprovalRefusedError('unavailable');
-    {
-      const { id, version, projectId: ownerProjectId } = delivery.source.secret;
-      const item =
-        delivery.delivery === 'placeholder'
-          ? {
-              alias: requested.secretAlias,
-              env: requested.env,
-              ownerProjectId,
-              secretId: id,
-              version,
-              delivery: delivery.delivery,
-              destinations: [...delivery.placeholder.destinations].sort(),
-            }
-          : {
-              alias: requested.secretAlias,
-              env: requested.env,
-              ownerProjectId,
-              secretId: id,
-              version,
-              delivery: delivery.delivery,
-            };
-      const valueSha256 = sealedValueFingerprint(delivery.source.secret);
-      const prior = expected.get(requested.env);
-      if (
-        prior !== undefined &&
-        (prior.projectId !== ownerProjectId ||
-          prior.valueSha256 !== valueSha256 ||
-          canonicalJson(prior.signed) !== canonicalJson(item))
-      ) {
-        throw new SafeApprovalRefusedError('malformed');
-      }
-      expected.set(requested.env, { projectId: ownerProjectId, valueSha256, signed: item });
-    }
+    const { id, version, projectId: ownerProjectId } = delivery.source.secret;
+    const binding = {
+      alias: requested.secretAlias,
+      env: requested.env,
+      ownerProjectId,
+      secretId: id,
+      version,
+      valueSha256: sealedValueFingerprint(delivery.source.secret),
+    };
+    expected.push(
+      delivery.delivery === 'placeholder'
+        ? {
+            ...binding,
+            delivery: delivery.delivery,
+            destinations: [...delivery.placeholder.destinations].sort(),
+          }
+        : { ...binding, delivery: delivery.delivery },
+    );
   }
   const sortByEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
   if (
-    canonicalJson([...expected.values()].map(({ signed }) => signed).sort(sortByEnv)) !==
+    canonicalJson(expected.sort(sortByEnv)) !==
     canonicalJson(
       statement.secrets
         .map((entry) =>
@@ -207,11 +189,17 @@ export async function releaseCliDeliveries(
     if (placeholders.length > 0) releaseReservation = registry?.reserve(placeholders.length);
     options.signal.throwIfAborted();
     await options.authorize(approval, secrets, false, async () => {
+      if (placeholders.some(({ placeholder }) => !validPeer(placeholder))) {
+        throw new SecretPlaceholderRefusedError();
+      }
       for (const { delivery, source } of deliveries) {
         if (delivery === 'plaintext' && 'storage' in source)
           await options.logRelease(source.secret);
       }
       options.signal.throwIfAborted();
+      if (placeholders.some(({ placeholder }) => !validPeer(placeholder))) {
+        throw new SecretPlaceholderRefusedError();
+      }
     });
     await options.recheck(secrets);
     releaseReservation?.();

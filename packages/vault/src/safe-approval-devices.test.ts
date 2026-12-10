@@ -588,6 +588,8 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
   const registry = new SecretPlaceholderRegistry();
   const hash = (text: string) => createHash('sha256').update(text).digest('hex');
   const identity = { projectId, secretId: 'secret_one' };
+  const valueFingerprint = ({ keyId, nonce, ciphertext }: BuiltinSecretSource['secret']) =>
+    hash(canonicalJson({ keyId, nonce, ciphertext }));
   const makeBinding = (binding = identity, version = 1): SafeImportBinding => ({
     ...binding,
     version,
@@ -707,6 +709,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
           alias: secret.reference,
           ownerProjectId: projectId,
           secretId: secret.secret.id,
+          valueSha256: valueFingerprint(secret.secret),
           version: 1,
         },
       ],
@@ -726,6 +729,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
               alias: secret.reference,
               ownerProjectId: projectId,
               secretId: secret.secret.id,
+              valueSha256: valueFingerprint(secret.secret),
               version: 2,
             },
           ],
@@ -774,6 +778,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
           env: 'PLAIN',
           ownerProjectId: projectId,
           secretId: plain.secret.id,
+          valueSha256: valueFingerprint(plain.secret),
           version: 1,
           delivery: 'plaintext',
         },
@@ -782,6 +787,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
           env: 'PLACEHOLDER',
           ownerProjectId: projectId,
           secretId: placeholderSource.secret.id,
+          valueSha256: valueFingerprint(placeholderSource.secret),
           version: 1,
           delivery: 'placeholder',
           destinations: ['api.example.com'],
@@ -910,6 +916,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const secret = {
       alias: source.reference,
       secretId: source.secret.id,
+      valueSha256: valueFingerprint(source.secret),
       ownerProjectId: projectId,
       version: 1,
     };
@@ -1179,6 +1186,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
           alias: updated.reference,
           ownerProjectId: projectId,
           secretId: binding.secretId,
+          valueSha256: valueFingerprint(updated.secret),
           version: 2,
         },
       ],

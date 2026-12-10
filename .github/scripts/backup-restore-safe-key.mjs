@@ -31,6 +31,7 @@ export async function assertRestoredSafeKey({ exec, stateRoot, job, project, inp
   assert.deepEqual(JSON.parse(await readFile(join(stateRoot, job.id, 'safe-key'), 'utf8')), {
     status: 'restored',
     secrets: 0,
+    protectionPending: true,
   });
   const { stdout } = await exec('docker', [
     'run',

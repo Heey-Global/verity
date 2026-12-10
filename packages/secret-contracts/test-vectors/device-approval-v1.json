@@ -1,13 +1,13 @@
 {
   "description": "Device-signed approval version 1 (ADR 0038). Generated once with ECDSA P-256 / SHA-256 (r || s); only the public key is recorded. The app, the Safe and the contracts must all reproduce it. Digests are SHA-256 over the UTF-8 bytes of the preimage; cliRequest carries non-ASCII text to catch any other encoding.",
-  "publicKey": "BEO8UkiIsFwJCzap0jpXGvJu1SIfO3GlJZ6Yc4hQXb65uBOQivCvVdZC_HLmgS8wJ4SgAZ7w9QcyhQbM5XBFhCY",
-  "keyId": "1d00705d79c26028309295e87821de29cceace7470b0bdac0c3f9cbbe3249100",
+  "publicKey": "BHiiIHw-4uYQYzQUcPikLQrEZX0nG1y7BRd4DX1IQPPB7QgBjAoaX3LKEd7GJg8_hI3e7hGoPiKhFWeDZjQoEcE",
+  "keyId": "5c48c5f6a17637604dcec7787b150e786878ca1ebfb398e7333c601c0d7eecac",
   "statement": {
     "v": 1,
     "kind": "http",
     "safe": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "approvalId": "AAECAwQFBgcICQoLDA0ODw",
-    "deviceKeyId": "1d00705d79c26028309295e87821de29cceace7470b0bdac0c3f9cbbe3249100",
+    "deviceKeyId": "5c48c5f6a17637604dcec7787b150e786878ca1ebfb398e7333c601c0d7eecac",
     "issuedAt": "2026-12-09T14:30:00Z",
     "expiresAt": "2026-12-09T14:35:00Z",
     "projectId": "shop",
@@ -16,14 +16,15 @@
         "secretId": "sec_1",
         "version": 2,
         "alias": "ATTENDEE_API_KEY",
-        "ownerProjectId": "shop"
+        "ownerProjectId": "shop",
+        "valueSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
       }
     ],
     "requestSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "host": "events.example.com"
   },
-  "signingText": "verity-device-approval-v1\n{\"approvalId\":\"AAECAwQFBgcICQoLDA0ODw\",\"deviceKeyId\":\"1d00705d79c26028309295e87821de29cceace7470b0bdac0c3f9cbbe3249100\",\"expiresAt\":\"2026-12-09T14:35:00Z\",\"host\":\"events.example.com\",\"issuedAt\":\"2026-12-09T14:30:00Z\",\"kind\":\"http\",\"projectId\":\"shop\",\"requestSha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"safe\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"secrets\":[{\"alias\":\"ATTENDEE_API_KEY\",\"ownerProjectId\":\"shop\",\"secretId\":\"sec_1\",\"version\":2}],\"v\":1}",
-  "signature": "U3GA0y6j29WkVLV7fr1t5_YSmabeX-P7e0cK2mayz8VJukUc8LdsJEcisXI49tC39-bsQXbx-B9rLGzsI13Mjw",
+  "signingText": "verity-device-approval-v1\n{\"approvalId\":\"AAECAwQFBgcICQoLDA0ODw\",\"deviceKeyId\":\"5c48c5f6a17637604dcec7787b150e786878ca1ebfb398e7333c601c0d7eecac\",\"expiresAt\":\"2026-12-09T14:35:00Z\",\"host\":\"events.example.com\",\"issuedAt\":\"2026-12-09T14:30:00Z\",\"kind\":\"http\",\"projectId\":\"shop\",\"requestSha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"safe\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"secrets\":[{\"alias\":\"ATTENDEE_API_KEY\",\"ownerProjectId\":\"shop\",\"secretId\":\"sec_1\",\"valueSha256\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"version\":2}],\"v\":1}",
+  "signature": "9OWFpYfI-kj41HCal8ua7kcA31rNZLGelB6uMdD4jGKCpD63ucXkrargPHFBjTFbstA1-ACCIg5q-UcLp1ReRQ",
   "request": {
     "kind": "http",
     "value": {

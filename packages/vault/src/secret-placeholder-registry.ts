@@ -191,12 +191,17 @@ export class SecretPlaceholderRegistry {
   }
 
   /** Before rewriting a covered request, check that its built-in protection still loads. */
-  validateProtection(peerFingerprint: string, host: string): Promise<void> | undefined {
+  validateProtection(
+    peerFingerprint: string,
+    host: string,
+    used?: ReadonlySet<string>,
+  ): Promise<void> | undefined {
     if (this.checkProtectionState === undefined) return undefined;
     this.sweep();
     const peer = canonicalPeer(peerFingerprint);
-    for (const entry of this.entries.values()) {
+    for (const [placeholder, entry] of this.entries) {
       if (
+        (used === undefined || used.has(placeholder)) &&
         entry.secret !== undefined &&
         entry.peerFingerprint === peer &&
         destinationsCover(entry.destinations, host)

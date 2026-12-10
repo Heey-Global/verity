@@ -393,23 +393,32 @@ async function handleRequest(
   if (named === null || normalizeDestinationHost(named[1]!) !== host) {
     return refuse(response, 421, 'the Host header names another host than the tunnel');
   }
-  try {
-    const protection = registry.validateProtection(peer, host);
-    if (protection !== undefined) await protection;
-  } catch {
-    return refuse(response, 403, 'the Safe cannot verify placeholder protection');
-  }
   // The placeholder that admitted the tunnel may have ended since.
   if (!registry.coversHost(peer, host)) {
     return refuse(response, 403, 'no live placeholder covers this host');
   }
-  const exchange = (placeholder: string): Buffer | undefined =>
-    registry.exchange(peer, host, placeholder);
+  const used = new Set<string>();
+  const exchange = (placeholder: string): Buffer | undefined => {
+    const value = registry.exchange(peer, host, placeholder);
+    if (value !== undefined) used.add(placeholder);
+    return value;
+  };
   let path: string;
   let headers: [string, string][];
   try {
     path = rewriteRequestTarget(request.url ?? '', exchange);
     headers = rewriteRequestHeaders(request.rawHeaders, exchange);
+    const protection = registry.validateProtection(peer, host, used);
+    if (protection !== undefined) {
+      try {
+        await protection;
+      } catch {
+        return refuse(response, 403, 'the Safe cannot verify placeholder protection');
+      }
+      // A placeholder may have been revoked or expired while the Safe checked its state.
+      path = rewriteRequestTarget(request.url ?? '', exchange);
+      headers = rewriteRequestHeaders(request.rawHeaders, exchange);
+    }
   } catch (error) {
     if (!(error instanceof PlaceholderRequestRefusedError)) throw error;
     console.warn(

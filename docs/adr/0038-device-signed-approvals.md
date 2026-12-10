@@ -158,7 +158,7 @@ use, this is the project the agent works in, which for a secret shared into
 it (ADR 0035) differs from the secret's own project. For `value` and
 `protection`, it is the secret's own project.
 
-Built-in secret uses bind each such request alias to the secret’s owning project, ID and version, so swapping
+Built-in secret uses bind each such request alias to the secret’s owning project, ID, version and ciphertext fingerprint, so swapping
 credentials between aliases is refused and a renamed
 or replaced secret is not covered. The Server resolves the names in a request
 to secret IDs, and the card shows them. The Safe uses exactly the signed

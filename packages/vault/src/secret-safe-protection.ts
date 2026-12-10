@@ -123,6 +123,7 @@ export async function authorizeHttp(
       .map(({ alias, secret }) => ({
         alias,
         ownerProjectId: secret.projectId,
+        valueSha256: sealedValueFingerprint(secret),
         secretId: secret.id,
         version: secret.version,
       }))
