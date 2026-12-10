@@ -103,22 +103,30 @@ export function createInstallerRestoreInitializer(
           });
         },
       });
-      // Before the restored Safe first starts: hand it the escrowed master key.
-      const safeKey = await withCanonicalRestoreClient(runtime, (client) =>
-        restoreSafeKeyFromEscrow({
-          client,
-          recoveryKey,
-          recipient: state.host.recipient,
-          keyGeneration: state.keyGeneration,
-        }),
-      );
-      if (safeKey.status === 'unavailable')
-        throw new Error('The restored Secret Safe state volume is unavailable');
-      await writeDurable(
-        join(config.root, job.id, 'safe-key'),
-        Buffer.from(JSON.stringify(safeKey)),
-        false,
-      );
+      // The durable outcome also records that the Safe gate was installed.
+      // Replaying an accepted job must not recreate a gate an administrator cleared.
+      const safeKeyPath = join(config.root, job.id, 'safe-key');
+      const previousSafeKey = await readBounded(safeKeyPath, 4096).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      });
+      const gateInstalled =
+        previousSafeKey !== undefined &&
+        (JSON.parse(previousSafeKey.toString()) as { protectionPending?: unknown })
+          .protectionPending === true;
+      if (!gateInstalled) {
+        const safeKey = await withCanonicalRestoreClient(runtime, (client) =>
+          restoreSafeKeyFromEscrow({
+            client,
+            recoveryKey,
+            recipient: state.host.recipient,
+            keyGeneration: state.keyGeneration,
+          }),
+        );
+        if (safeKey.status === 'unavailable')
+          throw new Error('The restored Secret Safe state volume is unavailable');
+        await writeDurable(safeKeyPath, Buffer.from(JSON.stringify(safeKey)), false);
+      }
       await ownTree(join(live, 'backup-state'), signal);
       await ownTree(
         join(

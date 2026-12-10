@@ -6,7 +6,11 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 
 import { safeApprovalFingerprint } from './safe-approval-devices.js';
-import { listCanaryAlerts, publishCanaryAlerts } from './safe-canary-outbox.js';
+import {
+  listCanaryAlerts,
+  publishCanaryAlerts,
+  restoreCanaryAlerts,
+} from './safe-canary-outbox.js';
 import { createSafeKeyring } from './safe-keyring.js';
 import {
   assertSecretSafeOperation,
@@ -190,6 +194,33 @@ it('bounds outbox storage without rejecting a new stop', async () => {
         },
       ]),
     ).rejects.toMatchObject({ reason: 'busy' });
+    for (let cursor = 1; cursor <= 64; cursor += 1) {
+      await rm(join(outbox, `${cursor}.json`));
+      await writeFile(join(outbox, `${cursor + 1024}.json`), '{}');
+    }
+    const published = {
+      cursor: 65,
+      sequence: 65,
+      projectId: 'published',
+      at: new Date().toISOString(),
+      ownerProjectId: 'project',
+      usedInProjectId: 'published',
+      secretId: 'canary',
+    };
+    await writeFile(join(outbox, '65.json'), JSON.stringify(published));
+    const missing = Array.from({ length: 64 }, (_value, index) => ({
+      ...published,
+      cursor: index + 1,
+      sequence: index + 1,
+      projectId: `pending-${index}`,
+    }));
+    expect(
+      await restoreCanaryAlerts(approvalStatePath, {
+        total: 1088,
+        recent: [],
+        pending: [published, ...missing],
+      }),
+    ).toEqual(missing);
     expect(
       await answerEmergencyFrame(
         {

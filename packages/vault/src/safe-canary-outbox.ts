@@ -77,7 +77,16 @@ export async function restoreCanaryAlerts(
 ): Promise<QueuedIncident[]> {
   const outbox = outboxPath(statePath);
   const pending = new Map(state.pending.map((incident) => [incident.cursor, incident]));
-  const batch = [...pending.entries()].sort(([a], [b]) => a - b).slice(0, PAGE_SIZE);
+  const files = new Set(
+    await readdir(outbox).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }),
+  );
+  const sorted = [...pending.entries()].sort(([a], [b]) => a - b);
+  const published = sorted.filter(([cursor]) => files.has(`${cursor}.json`)).slice(0, PAGE_SIZE);
+  const missing = sorted.filter(([cursor]) => !files.has(`${cursor}.json`)).slice(0, PAGE_SIZE);
+  const batch = [...published, ...missing];
   const audit = new Map(
     state.recent.map((incident, index) => {
       const cursor = state.total - state.recent.length + index + 1;
