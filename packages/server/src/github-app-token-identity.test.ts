@@ -256,6 +256,17 @@ describe('rename-stable project token mint', () => {
     expect(tokenRequests(gh.requests)).toEqual([{ repository_ids: [4242] }]);
   });
 
+  // The link route mints through the cached wrapper's strict path; if it rewrapped
+  // the refusal, the route would fall back to a generic message.
+  it('keeps the refused-ID error class through the cached strict mint', async () => {
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const known = identity({ 'heey-global/sellfast': '4242' });
+    const cached = createCachedProjectTokenMint(mint(gh.fetch, known.store));
+    await expect(cached.strict({ owner: 'heey-global', repo: 'sellfast' })).rejects.toBeInstanceOf(
+      GitHubRepositoryIdRefusedError,
+    );
+  });
+
   it('does not recover a name GitHub does not redirect', async () => {
     const gh = github({ repositories: new Map([[4242, 'ocr-engine']]) });
     const known = identity();
