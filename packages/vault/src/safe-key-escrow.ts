@@ -9,7 +9,7 @@ import {
   safeApprovalFingerprint,
 } from './safe-approval-devices.js';
 import {
-  createSafeKeyring,
+  safeImportPublicKey,
   SafeKeyringError,
   safeMasterKeyId,
   type SafeKeyring,
@@ -266,8 +266,9 @@ export async function restoreSafeMasterKey(options: {
     const same = existing.length === key.length && timingSafeEqual(existing, key);
     existing.fill(0);
     if (!same) throw new SafeKeyEscrowRefusedError('The Safe already holds another master key.');
-  } else {
-    await requireRestoredProtectionState(keyPath, owner);
+  }
+  await requireRestoredProtectionState(keyPath, owner);
+  if (existing === undefined) {
     const temporary = join(directory, `.safe-master-${randomBytes(8).toString('hex')}`);
     try {
       const handle = await open(temporary, 'wx', 0o600);
@@ -310,7 +311,7 @@ export async function restoreSafeMasterKey(options: {
     masterKeyId,
     protectionPending: await restoredProtectionPending(
       keyPath,
-      safeApprovalFingerprint(createSafeKeyring(key).importKey.publicKey),
+      safeApprovalFingerprint(safeImportPublicKey(key)),
     ),
   };
 }

@@ -197,7 +197,7 @@ async function readMasterKey(path: string): Promise<Buffer | undefined> {
   return raw;
 }
 
-function derive(master: Buffer, info: string, bytes: number): Buffer {
+function derive(master: Uint8Array, info: string, bytes: number): Buffer {
   return Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), info, bytes));
 }
 
@@ -215,25 +215,34 @@ export function safeMasterKeyId(master: Uint8Array): string {
   }
 }
 
-/** Exported for tests and restore: a keyring over a given 32-byte master key. */
-export function createSafeKeyring(master: Uint8Array): SafeKeyring {
+function deriveClassicImportKey(master: Uint8Array): KeyObject {
   if (master.length !== KEY_BYTES) throw new SafeKeyringError();
-  const masterKey = Buffer.from(master);
-  const masterKeyId = safeMasterKeyId(masterKey);
   const importSecret = derive(
-    masterKey,
+    master,
     `verity-safe-import-key/v1\ngeneration=${String(IMPORT_KEY_GENERATION)}`,
     KEY_BYTES,
   );
   // The DER copy holds the private seed too; both are wiped once OpenSSL has its own.
   const importDer = Buffer.concat([PKCS8_X25519, importSecret]);
-  let importPrivate: KeyObject;
   try {
-    importPrivate = createPrivateKey({ key: importDer, format: 'der', type: 'pkcs8' });
+    return createPrivateKey({ key: importDer, format: 'der', type: 'pkcs8' });
   } finally {
     importDer.fill(0);
     importSecret.fill(0);
   }
+}
+
+/** Public import identity for validating a protection-state restore. */
+export function safeImportPublicKey(master: Uint8Array): string {
+  return rawPublicKey(createPublicKey(deriveClassicImportKey(master))).toString('base64');
+}
+
+/** Exported for tests and restore: a keyring over a given 32-byte master key. */
+export function createSafeKeyring(master: Uint8Array): SafeKeyring {
+  if (master.length !== KEY_BYTES) throw new SafeKeyringError();
+  const masterKey = Buffer.from(master);
+  const masterKeyId = safeMasterKeyId(masterKey);
+  const importPrivate = deriveClassicImportKey(masterKey);
   const importPublic = rawPublicKey(createPublicKey(importPrivate));
   const importKey: SafeImportKey = {
     keyId: `imp_${createHash('sha256').update(importPublic).digest('hex').slice(0, 16)}`,

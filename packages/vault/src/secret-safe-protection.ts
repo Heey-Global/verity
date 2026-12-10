@@ -7,6 +7,7 @@ import {
   brokeredHttpRequestSchema,
   canonicalJson,
   deviceSignedApprovalSchema,
+  deviceApprovalIdSchema,
   positiveVersionSchema,
   secretContractIdSchema,
   secretProtectionSchema,
@@ -157,6 +158,7 @@ export const protectionAnswerSchema = z
     type: z.literal('secret-protection'),
     protection: secretProtectionSchema,
     version: positiveVersionSchema.optional(),
+    revision: deviceApprovalIdSchema.optional(),
     valueSha256: z
       .string()
       .regex(/^[0-9a-f]{64}$/u)
@@ -182,6 +184,7 @@ export async function answerSecretProtection(
           protection: entry?.protection ?? 'none',
           version: entry?.version,
           valueSha256: entry?.valueSha256,
+          revision: entry?.revision,
         },
       };
     }
@@ -194,9 +197,15 @@ export async function answerSecretProtection(
     const { current } = statement;
     const pinned = entry?.version === current.version && entry.valueSha256 === current.valueSha256;
     if (statement.protection === 'none') {
-      if (!pinned || entry.protection === 'none') throw new SafeApprovalRefusedError('malformed');
+      if (!pinned || entry.protection === 'none' || statement.revision !== entry.revision)
+        throw new SafeApprovalRefusedError('malformed');
       return {
-        result: { protection: statement.protection, version: undefined, valueSha256: undefined },
+        result: {
+          protection: statement.protection,
+          version: undefined,
+          valueSha256: undefined,
+          revision: undefined,
+        },
         approval,
         protection: { projectId: frame.projectId, secretId: frame.secretId, protection: 'none' },
       };
@@ -221,7 +230,12 @@ export async function answerSecretProtection(
     }
     const { version, valueSha256 } = current;
     return {
-      result: { protection: statement.protection, version, valueSha256 },
+      result: {
+        protection: statement.protection,
+        version,
+        valueSha256,
+        revision: approval.statement.approvalId,
+      },
       approval,
       protection: {
         projectId: frame.projectId,
@@ -229,6 +243,7 @@ export async function answerSecretProtection(
         protection: statement.protection,
         version,
         valueSha256,
+        revision: approval.statement.approvalId,
         importReceipt: pinned ? entry.importReceipt : undefined,
       },
     };
@@ -304,6 +319,7 @@ export async function commitProtectedImport(
         protection: entry?.protection ?? 'none',
         version: binding.version,
         valueSha256: sealedValueFingerprint(result.sealed),
+        revision: entry.revision,
         importReceipt: {
           ownerKey: result.ownerKey,
           nonce: result.sealed.nonce,

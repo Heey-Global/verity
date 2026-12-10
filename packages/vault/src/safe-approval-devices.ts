@@ -81,13 +81,16 @@ const protectionEntrySchema = z
     protection: secretProtectionSchema,
     version: z.number().int().positive().optional(),
     valueSha256: sha256HexSchema.optional(),
+    revision: deviceApprovalIdSchema.optional(),
     importReceipt: importReceiptSchema.optional(),
   })
   .strict()
   .refine((entry) =>
     entry.protection === 'none' && entry.version === undefined
-      ? entry.valueSha256 === undefined
-      : entry.version !== undefined && entry.valueSha256 !== undefined,
+      ? entry.valueSha256 === undefined && entry.revision === undefined
+      : entry.version !== undefined &&
+        entry.valueSha256 !== undefined &&
+        entry.revision !== undefined,
   );
 
 const stateSchema = z

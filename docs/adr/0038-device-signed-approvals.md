@@ -144,7 +144,7 @@ The kinds and their own fields:
 | `cli`           | secrets with delivery and placeholder destinations, request digest      | 1 hour           |
 | `dev-server`    | secrets with delivery and placeholder destinations, request digest      | 12 hours         |
 | `value`         | secret, new version, import binding and envelope digests | 5 minutes        |
-| `protection`    | secret, new protection state, current value version and fingerprint               | 5 minutes        |
+| `protection`    | secret, new protection state, current value version and fingerprint, activation revision for removal               | 5 minutes        |
 | `resume`        | project, number and cause of the stop      | 5 minutes        |
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |
 | `device-add`    | the new device's key, label and person     | 5 minutes        |
@@ -155,7 +155,7 @@ use, this is the project the agent works in, which for a secret shared into
 it (ADR 0035) differs from the secret's own project. For `value` and
 `protection`, it is the secret's own project.
 
-Secret uses bind each request alias to the secret’s owning project, ID and version, so swapping
+Built-in secret uses bind each such request alias to the secret’s owning project, ID and version, so swapping
 credentials between aliases is refused and a renamed
 or replaced secret is not covered. The Server resolves the names in a request
 to secret IDs, and the card shows them. The Safe uses exactly the signed

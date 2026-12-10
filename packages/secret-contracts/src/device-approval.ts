@@ -225,8 +225,11 @@ const statementVariants = [
       protection: secretProtectionSchema,
       /** The exact encrypted value whose protection is changing. */
       current: z.object({ version: positiveVersionSchema, valueSha256: sha256HexSchema }).strict(),
+      /** The activation being removed. A new activation creates a new revision. */
+      revision: deviceApprovalIdSchema.optional(),
     })
-    .strict(),
+    .strict()
+    .refine((value) => (value.protection === 'none') === (value.revision !== undefined)),
   z
     .object({
       ...common,

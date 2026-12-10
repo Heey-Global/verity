@@ -254,7 +254,9 @@ describe('restoring a master key from an escrow', () => {
       keyGeneration: 1,
     });
     expect(escrow.reason).toBe('unchanged');
-    // An interrupted restore retries; the same key and recipient change nothing.
+    // A prior installer can leave the same master key on disk without a marker.
+    await rm(join(root, 'safe-approvals.json.restore-pending'));
+    // Repeating the restore with the same key reinstates the protection requirement.
     await expect(
       restoreSafeMasterKey({
         directory: root,

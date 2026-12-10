@@ -981,6 +981,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       ...identity,
       kind: 'protection',
       protection: 'none',
+      revision: protectedValue.revision!,
       current: { version: protectedValue.version!, valueSha256: protectedValue.valueSha256! },
     });
     await expect(
@@ -993,6 +994,15 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     expect(
       await releaseSecretValue({ socketPath, projectId, source: { storage, secret, ownerKey } }),
     ).toEqual(Buffer.from('the-long-secret'));
+    const stale = signed(signer, {
+      ...approval.statement,
+      approvalId: randomBytes(16).toString('base64url'),
+    });
+    await protect(socketPath, signer, original);
+    await refused(
+      accessSafeSecretProtection({ socketPath, ...identity, approval: stale }),
+      'malformed',
+    );
   });
 
   it('rejects a restored protection store associated with another Safe', async () => {
@@ -1067,6 +1077,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       ...identity,
       kind: 'protection',
       protection: 'none',
+      revision: previous.revision!,
       current: { version: previous.version!, valueSha256: previous.valueSha256! },
     });
     await refused(stored(socketPath, binding), 'approval-required');
