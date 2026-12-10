@@ -53,7 +53,9 @@ export async function deliverCanaryAlerts(options: {
             [token],
           );
           if (result.ticketsAccepted === 1 || result.pruned === 1) {
-            await emergency({ action: 'delivered', ...key, device });
+            const checkpoint = await emergency({ action: 'delivered', ...key, device });
+            if (checkpoint.checkpointed === false)
+              onError(new Error('Canary alert checkpoint limit reached'));
             checkpointed.add(device);
           } else {
             incomplete = true;

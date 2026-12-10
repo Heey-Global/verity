@@ -38,6 +38,7 @@ export interface ApprovalContext {
 export function approvalTransaction<T>(
   context: ApprovalContext,
   prepare: Parameters<typeof transactSafeApproval<T>>[2],
+  alertsOnly = false,
 ): Promise<T> {
   const { approvalStatePath, keyring } = context;
   if (approvalStatePath === undefined || keyring === undefined) {
@@ -47,6 +48,7 @@ export function approvalTransaction<T>(
     approvalStatePath,
     safeApprovalFingerprint(keyring.importKey.publicKey),
     prepare,
+    alertsOnly,
   );
 }
 
@@ -154,6 +156,7 @@ export async function transactSecretUse<T>(
       return {
         result: { allowed: false as const },
         emergency,
+        stopCommit: true,
         afterCommit: async () => {
           context.placeholders?.()?.revokeProjects(new Set(stops.keys()));
           try {
@@ -215,6 +218,7 @@ export const emergencyAnswerSchema = z
     through: canaryCursorSchema.optional(),
     nextAfter: canaryCursorSchema.optional(),
     delivered: z.array(sha256HexSchema).max(128).optional(),
+    checkpointed: z.boolean().optional(),
   })
   .strict();
 export type SafeEmergencyRequest = z.input<typeof requestSchema>;
@@ -226,18 +230,22 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
   const path = context.approvalStatePath;
   if (path === undefined) throw new SafeApprovalRefusedError('unavailable');
   if (request.action === 'incidents') {
-    const snapshot = await approvalTransaction(context, async (state) => {
-      const emergency = state.emergency;
-      const total = emergency?.total ?? 0;
-      const through = Math.min(request.through ?? total, total);
-      if (emergency === undefined || emergency.unstaged.length === 0) {
-        return { result: { through, unstaged: [] } };
-      }
-      const unstaged = await restoreCanaryAlerts(path, emergency);
-      const result = { through, unstaged };
-      if (unstaged.length === emergency.unstaged.length) return { result };
-      return { result, emergency: { ...emergency, unstaged } };
-    });
+    const snapshot = await approvalTransaction(
+      context,
+      async (state) => {
+        const emergency = state.emergency;
+        const total = emergency?.total ?? 0;
+        const through = Math.min(request.through ?? total, total);
+        if (emergency === undefined || emergency.unstaged.length === 0) {
+          return { result: { through, unstaged: [] } };
+        }
+        const unstaged = await restoreCanaryAlerts(path, emergency);
+        const result = { through, unstaged };
+        if (unstaged.length === emergency.unstaged.length) return { result };
+        return { result, emergency: { ...emergency, unstaged } };
+      },
+      true,
+    );
     const { through, unstaged } = snapshot;
     const page = await listCanaryAlerts(path, request.after ?? 0, through, new Set(unstaged));
     return { type: 'emergency-stop' as const, through, ...page };
@@ -267,6 +275,7 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
         return {
           result: { state: next },
           emergency: updateEmergency(state, [next]),
+          stopCommit: true,
           afterCommit: () => context.placeholders?.()?.revokeProjects(new Set([request.projectId])),
         };
       }
@@ -288,6 +297,9 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
       } as const;
       return { result: { state: next }, emergency: updateEmergency(state, [next]), approval };
     },
+    request.action === 'acknowledge' ||
+      request.action === 'delivered' ||
+      request.action === 'delivery-status',
   );
   return { type: 'emergency-stop' as const, ...result };
 }

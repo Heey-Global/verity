@@ -1,20 +1,25 @@
-import { mkdir, opendir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, opendir, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import {
   canonicalJson,
   safeCanaryIncidentSchema,
+  sha256HexSchema,
   type SafeCanaryIncident,
 } from '@verity/secret-contracts';
 import { z } from 'zod';
 
 import {
   SafeApprovalStateDamagedError,
+  SafeApprovalRefusedError,
   syncDirectory,
   writeStateFile,
 } from './safe-approval-devices.js';
 
 const PAGE_SIZE = 64;
+const MAX_PENDING_ALERT_FILES = 1024;
+const MAX_CHECKPOINTS_PER_ALERT = 1024;
+const checkpointSchema = z.array(sha256HexSchema).max(MAX_CHECKPOINTS_PER_ALERT);
 export const canaryCursorSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const queuedCanarySchema = safeCanaryIncidentSchema.extend({
   cursor: canaryCursorSchema.positive(),
@@ -37,13 +42,21 @@ export async function publishCanaryAlerts(
   const outbox = outboxPath(statePath);
   await mkdir(outbox, { recursive: true, mode: 0o700 });
   await syncDirectory(dirname(outbox));
+  const pending = new Set(
+    (await readdir(outbox)).filter((name) => /^\d+\.(?:json|acknowledged)$/u.test(name)),
+  );
   for (const [index, alert] of alerts.entries()) {
     const cursor = previous + index + 1;
+    const filename = `${cursor}.json`;
+    if (!pending.has(filename) && pending.size >= MAX_PENDING_ALERT_FILES) {
+      throw new SafeApprovalRefusedError('busy');
+    }
     await writeStateFile(
       incidentPath(outbox, cursor),
       JSON.stringify({ ...alert, cursor }),
       syncDirectory,
     );
+    pending.add(filename);
   }
 }
 
@@ -174,26 +187,27 @@ export async function updateCanaryDelivery(
   const incident = cursor > total ? undefined : await readIncident(outbox, cursor);
   const matches = incident?.projectId === projectId && incident.sequence === sequence;
   const checkpoints = join(outbox, `${cursor}.devices`);
-  if (request.action === 'delivery-status') {
-    const delivered: string[] = [];
-    if (!matches) return { delivered };
-    for (const device of request.devices) {
-      try {
-        if ((await stat(join(checkpoints, device))).isFile()) delivered.push(device);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
-    }
-    return { delivered };
-  }
-  if (!matches) return {};
+  if (!matches) return request.action === 'delivery-status' ? { delivered: [] } : {};
   if (request.action === 'acknowledge') {
     await rename(incidentPath(outbox, cursor), acknowledgedPath(outbox, cursor));
     await cleanAcknowledged(outbox, cursor);
-  } else {
-    await mkdir(checkpoints, { recursive: true, mode: 0o700 });
-    await syncDirectory(outbox);
-    await writeStateFile(join(checkpoints, request.device), '', syncDirectory);
+    return {};
   }
-  return {};
+  const recorded = await readCheckpoints(checkpoints);
+  if (request.action === 'delivery-status') {
+    return { delivered: request.devices.filter((device) => recorded.includes(device)) };
+  }
+  if (recorded.includes(request.device)) return { checkpointed: true };
+  if (recorded.length >= MAX_CHECKPOINTS_PER_ALERT) return { checkpointed: false };
+  await writeStateFile(checkpoints, JSON.stringify([...recorded, request.device]), syncDirectory);
+  return { checkpointed: true };
+}
+
+async function readCheckpoints(path: string): Promise<string[]> {
+  try {
+    return checkpointSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
 }

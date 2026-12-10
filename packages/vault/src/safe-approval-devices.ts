@@ -507,7 +507,8 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
     if (
       (await protectedRegistryActive(path)) ||
       (await protectedStoreExists(path)) ||
-      (await restorePending(path))
+      (await restorePending(path)) ||
+      (await readStopPending(path)) !== undefined
     )
       throw error;
     // The reset is the host's deliberate start-over, also for a damaged file: keep that
@@ -549,6 +550,7 @@ export function listApprovalDevices(options: {
 export async function readSafeApprovalState(
   path: string,
   safe?: string,
+  allowExhausted = false,
 ): Promise<SafeApprovalState | undefined> {
   if (
     failedApprovalDirectories.has(dirname(path)) ||
@@ -560,12 +562,13 @@ export async function readSafeApprovalState(
     (await protectedRegistryActive(path)) || (await protectedStoreExists(path));
   if (await restorePending(path)) throw new SafeApprovalStateDamagedError();
   const statePath = protectedDirectory ? join(protectionDirectory(path), 'state.json') : path;
+  const stopPending = await readStopPending(path);
   let raw: Buffer;
   try {
     raw = await readFile(statePath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      if (protectedDirectory || (await protectedStoreExists(path)))
+      if (stopPending !== undefined || protectedDirectory || (await protectedStoreExists(path)))
         throw new SafeApprovalStateDamagedError();
       return undefined;
     }
@@ -578,7 +581,8 @@ export async function readSafeApprovalState(
       : stateSchema.safeParse(safeJson(raw.toString('utf8')));
   if (
     parsed?.success !== true ||
-    parsed.data.emergency?.capacityExhausted === true ||
+    (!allowExhausted && parsed.data.emergency?.capacityExhausted === true) ||
+    (stopPending !== undefined && stopPending !== createHash('sha256').update(raw).digest('hex')) ||
     (raw.length > STATE_MAX_BYTES && serializeApprovalState(parsed.data) === undefined)
   ) {
     throw new SafeApprovalStateDamagedError();
@@ -591,6 +595,7 @@ export async function readSafeApprovalState(
   ) {
     throw new SafeApprovalStateDamagedError();
   }
+  if (stopPending !== undefined) await clearStopPending(path);
   return parsed.data;
 }
 
@@ -648,6 +653,7 @@ interface SafeApprovalTransaction<T> {
   protection?: ProtectionEntry;
   emergency?: NonNullable<SafeApprovalState['emergency']>;
   afterCommit?: () => void | Promise<void>;
+  stopCommit?: true;
   verifyOnly?: boolean;
   retry?: boolean;
   beforeCommit?: () => void | Promise<void>;
@@ -659,9 +665,10 @@ export function transactSafeApproval<T>(
   prepare: (
     state: SafeApprovalState,
   ) => SafeApprovalTransaction<T> | Promise<SafeApprovalTransaction<T>>,
+  allowExhausted = false,
 ): Promise<T> {
   return serialized(path, async () => {
-    const state = await readStateOrEmpty(path, new Date(), safe);
+    const state = await readStateOrEmpty(path, new Date(), safe, allowExhausted);
     const {
       result,
       approval,
@@ -671,6 +678,7 @@ export function transactSafeApproval<T>(
       retry,
       beforeCommit,
       afterCommit,
+      stopCommit,
     } = await prepare(state);
     if (approval === undefined && emergency === undefined) return result;
     const now = new Date();
@@ -698,11 +706,15 @@ export function transactSafeApproval<T>(
             ),
             ...(protection.protection === 'none' ? [] : [protection]),
           ];
-    if (emergency !== undefined && emergencyStateBytes(emergency) > EMERGENCY_STATE_MAX_BYTES) {
+    if (
+      emergency !== undefined &&
+      emergency.capacityExhausted !== true &&
+      emergencyStateBytes(emergency) > EMERGENCY_STATE_MAX_BYTES
+    ) {
       // Retained stop numbers cannot be evicted safely. Reserve a small, durable
       // fail-closed record rather than allow use when another stop cannot fit.
       const last = state.emergency ?? { stops: [], recent: [], unstaged: [], total: 0 };
-      await writeState(path, {
+      await commitStop(path, {
         ...state,
         protections,
         safe,
@@ -711,7 +723,8 @@ export function transactSafeApproval<T>(
       throw new SafeApprovalStateDamagedError();
     }
     await beforeCommit?.();
-    await writeState(path, {
+    const persist = stopCommit === true ? commitStop : writeState;
+    await persist(path, {
       ...state,
       consumed,
       emergency: emergency ?? state.emergency,
@@ -727,18 +740,20 @@ async function readStateOrEmpty(
   path: string,
   now: Date,
   safe?: string,
+  allowExhausted = false,
 ): Promise<SafeApprovalState> {
-  await applyPendingReset(path, now, safe);
-  return await readStateOrEmptyAsIs(path, now, safe);
+  if (!allowExhausted) await applyPendingReset(path, now, safe);
+  return await readStateOrEmptyAsIs(path, now, safe, allowExhausted);
 }
 
 async function readStateOrEmptyAsIs(
   path: string,
   now: Date,
   safe?: string,
+  allowExhausted = false,
 ): Promise<SafeApprovalState> {
   return (
-    (await readSafeApprovalState(path, safe)) ?? {
+    (await readSafeApprovalState(path, safe, allowExhausted)) ?? {
       format: 1,
       devices: [],
       consumed: [],
@@ -752,6 +767,40 @@ function safeJson(text: string): unknown {
     return JSON.parse(text);
   } catch {
     return undefined;
+  }
+}
+
+function stopPendingPath(path: string): string {
+  return `${path}.stop-pending`;
+}
+
+async function readStopPending(path: string): Promise<string | undefined> {
+  try {
+    return await readFile(stopPendingPath(path), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+async function clearStopPending(path: string): Promise<void> {
+  await rm(stopPendingPath(path), { force: true });
+  await syncRegistryDirectory(dirname(path));
+}
+
+async function commitStop(path: string, state: SafeApprovalState): Promise<void> {
+  try {
+    const text = serializeApprovalState(stateSchema.parse(state));
+    if (text === undefined) throw new SafeApprovalRefusedError('busy');
+    const digest = createHash('sha256').update(text).digest('hex');
+    await writeStateFile(stopPendingPath(path), digest);
+    await writeState(path, state);
+    await clearStopPending(path);
+  } catch {
+    // Includes failures before rename and cases where storage could not even
+    // persist the pending marker. No delivery in this process may trust old state.
+    failedApprovalDirectories.add(dirname(path));
+    throw new SafeApprovalStateDamagedError();
   }
 }
 

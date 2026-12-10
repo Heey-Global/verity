@@ -208,8 +208,9 @@ restarting. A restart between provider acceptance and the Safe's delivery
 checkpoint can repeat a notification. Pending alert files live alongside
 the approval registry and are part of the Safe state snapshot. The Safe
 commits the stop and its incident log before publishing the pending alerts.
-If outbox storage is unavailable, the bounded incident log preserves recent
-alerts for recovery when storage returns. The stop happens in
+The outbox stores up to 1,024 pending alerts and limits the device retry
+checkpoints per alert. If the outbox is full or unavailable, the bounded
+incident log preserves the most recent alerts until publication can resume. The stop happens in
 the Safe, so a compromised Server cannot suppress it, only the notification.
 
 ### Emergency stop
@@ -227,7 +228,9 @@ away. The Safe then:
 
 The Safe numbers a project's stops and never reuses a number; it keeps the
 last number after a resume. If its reserved stop storage is exhausted,
-the Safe fails closed until an administrator restores its state. A canary that
+the Safe fails closed until an administrator restores its state. An unresolved
+stop write likewise keeps the Safe closed. Committed alerts can still be sent
+when stop storage capacity alone is exhausted. A canary that
 fires while the project is already stopped starts a new stop with the next
 number and its own cause. A manual stop while stopped changes nothing, so it
 cannot replace a canary cause the person has not seen yet.

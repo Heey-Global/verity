@@ -1,10 +1,11 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { expect, it } from 'vitest';
 
 import { safeApprovalFingerprint } from './safe-approval-devices.js';
+import { publishCanaryAlerts } from './safe-canary-outbox.js';
 import { createSafeKeyring } from './safe-keyring.js';
 import { answerEmergencyFrame } from './secret-safe-emergency.js';
 
@@ -74,7 +75,16 @@ it('fails closed across restarts if the reserved stop storage cannot record anot
   const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
   try {
     const stopped = { projectId: 'p'.repeat(128), stopped: false, lastSequence: 1 };
-    const emergency = { stops: [], recent: [], unstaged: [], total: 0 };
+    const incident = {
+      projectId: 'original',
+      ownerProjectId: 'original',
+      usedInProjectId: 'original',
+      sequence: 1,
+      secretId: 'canary',
+      at: new Date().toISOString(),
+    };
+    await publishCanaryAlerts(approvalStatePath, 0, [incident]);
+    const emergency = { stops: [], recent: [incident], unstaged: [], total: 1 };
     const room = 2 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(emergency));
     const count = Math.floor(room / (Buffer.byteLength(JSON.stringify(stopped)) + 1));
     await writeFile(
@@ -114,6 +124,74 @@ it('fails closed across restarts if the reserved stop storage cannot record anot
         { approvalStatePath, keyring: createSafeKeyring(new Uint8Array(32).fill(1)) },
       ),
     ).rejects.toMatchObject({ name: 'SafeApprovalStateDamagedError' });
+    expect(
+      await answerEmergencyFrame(
+        {
+          type: 'emergency-stop',
+          request: { action: 'incidents' },
+        },
+        { approvalStatePath, keyring },
+      ),
+    ).toMatchObject({
+      incidents: [{ projectId: 'original', cursor: 1 }],
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('continues refusing use after restarting with an unresolved stop-write marker', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vse-pending-'));
+  const approvalStatePath = join(root, 'safe-approvals.json');
+  const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
+  try {
+    await writeFile(`${approvalStatePath}.stop-pending`, 'a'.repeat(64));
+    await expect(
+      answerEmergencyFrame(
+        {
+          type: 'emergency-stop',
+          request: { action: 'status', projectId: 'project' },
+        },
+        { approvalStatePath, keyring },
+      ),
+    ).rejects.toMatchObject({ name: 'SafeApprovalStateDamagedError' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('bounds outbox storage without rejecting a new stop', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vse-outbox-'));
+  const approvalStatePath = join(root, 'safe-approvals.json');
+  const outbox = `${approvalStatePath}.canary-alerts`;
+  const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
+  const context = { approvalStatePath, keyring };
+  try {
+    await mkdir(outbox);
+    for (let cursor = 1; cursor <= 1024; cursor += 1) {
+      await writeFile(join(outbox, `${cursor}.json`), '{}');
+    }
+    await expect(
+      publishCanaryAlerts(approvalStatePath, 1024, [
+        {
+          projectId: 'project',
+          sequence: 1,
+          at: new Date().toISOString(),
+          secretId: 'canary',
+          ownerProjectId: 'project',
+          usedInProjectId: 'project',
+        },
+      ]),
+    ).rejects.toMatchObject({ reason: 'busy' });
+    expect(
+      await answerEmergencyFrame(
+        {
+          type: 'emergency-stop',
+          request: { action: 'stop', projectId: 'project', personId: 'manager' },
+        },
+        context,
+      ),
+    ).toMatchObject({ state: { stopped: true, sequence: 1 } });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
