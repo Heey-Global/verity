@@ -215,6 +215,10 @@ async function readCheckpoints(path: string): Promise<string[]> {
     return checkpointSchema.parse(JSON.parse(await readFile(path, 'utf8')));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if (error instanceof SyntaxError || error instanceof z.ZodError) {
+      console.warn('verity-agent-gateway: rebuilding damaged canary delivery checkpoints');
+      return [];
+    }
     throw error;
   }
 }

@@ -13,6 +13,7 @@ import { z } from 'zod';
 
 import {
   SafeApprovalRefusedError,
+  readSafeApprovalState,
   safeApprovalFingerprint,
   secretProtection,
   transactSafeApproval,
@@ -173,12 +174,23 @@ export async function transactSecretUse<T>(
   return result.value;
 }
 
+export async function requiresEmergencyState(context: ApprovalContext): Promise<boolean> {
+  const { approvalStatePath, keyring } = context;
+  if (approvalStatePath === undefined) return false;
+  if (keyring !== undefined) return true;
+  // A fresh Doppler-only gateway has no registry to authenticate with the key.
+  if ((await readSafeApprovalState(approvalStatePath)) !== undefined) {
+    throw new SafeApprovalRefusedError('unavailable');
+  }
+  return false;
+}
+
 export async function assertEmergencyUse(
   context: ApprovalContext,
   usedInProjectId: string,
   secrets: readonly UseSecret[],
 ): Promise<void> {
-  if (context.approvalStatePath === undefined) return;
+  if (!(await requiresEmergencyState(context))) return;
   await transactSecretUse(context, usedInProjectId, secrets, () => ({ result: undefined }));
 }
 

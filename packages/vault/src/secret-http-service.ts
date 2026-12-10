@@ -1,4 +1,8 @@
-import { answerEmergencyFrame, assertEmergencyUse } from './secret-safe-emergency.js';
+import {
+  answerEmergencyFrame,
+  assertEmergencyUse,
+  requiresEmergencyState,
+} from './secret-safe-emergency.js';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 
@@ -757,10 +761,11 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     const safe =
       keyring === undefined ? undefined : safeApprovalFingerprint(keyring.importKey.publicKey);
     const checkProtectionState =
-      approvalPath === undefined || safe === undefined
+      approvalPath === undefined
         ? undefined
         : async () => {
-            await listApprovalDevices({ path: approvalPath, safe });
+            if (safe === undefined) await requiresEmergencyState(context);
+            else await listApprovalDevices({ path: approvalPath, safe });
           };
     let placeholderSecret: BuiltinSecretSource['secret'] | undefined;
     const placeholderAnswer = await answerPlaceholderFrame(first, {

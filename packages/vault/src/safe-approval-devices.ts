@@ -595,7 +595,10 @@ export async function readSafeApprovalState(
   ) {
     throw new SafeApprovalStateDamagedError();
   }
-  if (stopPending !== undefined) await clearStopPending(path);
+  if (stopPending !== undefined) {
+    await syncRegistryDirectory(dirname(statePath));
+    await clearStopPending(path);
+  }
   return parsed.data;
 }
 

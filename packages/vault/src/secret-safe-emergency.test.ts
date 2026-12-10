@@ -212,23 +212,34 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
       { approvalStatePath, keyring },
     );
     const resolveSecret = vi.fn(async () => Buffer.from('doppler-fixture'));
+    const release = () =>
+      releaseSecretValue({
+        socketPath,
+        projectId: 'project',
+        source: {
+          dopplerProject: 'doppler',
+          dopplerConfig: 'production',
+          secretName: 'TOKEN',
+          token: 'test-token',
+        },
+      });
     const server = await startSecretHttpServer({ socketPath, approvalStatePath, resolveSecret });
     try {
-      await expect(
-        releaseSecretValue({
-          socketPath,
-          projectId: 'project',
-          source: {
-            dopplerProject: 'doppler',
-            dopplerConfig: 'production',
-            secretName: 'TOKEN',
-            token: 'test-token',
-          },
-        }),
-      ).rejects.toMatchObject({ reason: 'unavailable' });
+      await expect(release()).rejects.toMatchObject({ reason: 'unavailable' });
       expect(resolveSecret).not.toHaveBeenCalled();
     } finally {
       await server.close();
+    }
+    const fresh = await startSecretHttpServer({
+      socketPath,
+      approvalStatePath: join(root, 'fresh', 'safe-approvals.json'),
+      resolveSecret,
+    });
+    try {
+      await expect(release()).resolves.toEqual(Buffer.from('doppler-fixture'));
+      expect(resolveSecret).toHaveBeenCalledOnce();
+    } finally {
+      await fresh.close();
     }
   } finally {
     await rm(root, { recursive: true, force: true });

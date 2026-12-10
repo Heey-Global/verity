@@ -45,6 +45,7 @@ import {
   approvalTransaction,
   transactSecretUse,
   assertProjectsRunning,
+  requiresEmergencyState,
   type ApprovalContext,
 } from './secret-safe-emergency.js';
 
@@ -134,7 +135,7 @@ export async function authorizeHttp(
   verifyOnly = false,
   signal?: AbortSignal,
 ) {
-  if (context.approvalStatePath === undefined && frame.approval === undefined) return;
+  if (!(await requiresEmergencyState(context)) && frame.approval === undefined) return;
   const parsed = brokeredHttpRequestSchema.safeParse(frame.request);
   if (!parsed.success) throw new SafeApprovalRefusedError('malformed');
   const sources = new Map(frame.secrets.map((source) => [source.reference, source]));
