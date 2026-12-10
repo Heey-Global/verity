@@ -10,8 +10,9 @@ export async function deliverCanaryAlerts(options: {
     projectTeam: Pick<EventStore['projectTeam'], 'listMembers'>;
   };
   sender: Pick<PushSender, 'send'>;
+  onError: (error: unknown) => void;
 }): Promise<void> {
-  const { emergency, store, sender } = options;
+  const { emergency, store, sender, onError } = options;
   let after = 0;
   let through: number | undefined;
   for (;;) {
@@ -19,43 +20,49 @@ export async function deliverCanaryAlerts(options: {
     through ??= page.through;
     const incidents = page.incidents ?? [];
     for (const { projectId, sequence, cursor } of incidents) {
-      const key = { projectId, sequence, cursor };
-      const members = await store.projectTeam.listMembers(projectId);
-      const tokens = await store.listDevicePushTokensForUsers(members.map(({ userId }) => userId));
-      const devices = tokens.map((token) => ({
-        token,
-        device: createHash('sha256').update(token.expoToken).digest('hex'),
-      }));
-      const checkpointed = new Set<string>();
-      for (let index = 0; index < devices.length; index += 128) {
-        const { delivered = [] } = await emergency({
-          action: 'delivery-status',
-          ...key,
-          devices: devices.slice(index, index + 128).map(({ device }) => device),
-        });
-        for (const device of delivered) checkpointed.add(device);
-      }
-      let incomplete = false;
-      for (const { token, device } of devices) {
-        if (checkpointed.has(device)) continue;
-        const result = await sender.send(
-          {
-            title: 'Secret Safe emergency stop',
-            body: 'A canary secret was accessed. Secret use in this project has been stopped.',
-            categoryId: 'verity-secret-safe-alert',
-            data: { kind: 'secret-safe-canary', projectId, sequence },
-            sound: 'default',
-          },
-          [token],
+      try {
+        const key = { projectId, sequence, cursor };
+        const members = await store.projectTeam.listMembers(projectId);
+        const tokens = await store.listDevicePushTokensForUsers(
+          members.map(({ userId }) => userId),
         );
-        if (result.ticketsAccepted === 1 || result.pruned === 1) {
-          await emergency({ action: 'delivered', ...key, device });
-          checkpointed.add(device);
-        } else {
-          incomplete = true;
+        const devices = tokens.map((token) => ({
+          token,
+          device: createHash('sha256').update(token.expoToken).digest('hex'),
+        }));
+        const checkpointed = new Set<string>();
+        for (let index = 0; index < devices.length; index += 128) {
+          const { delivered = [] } = await emergency({
+            action: 'delivery-status',
+            ...key,
+            devices: devices.slice(index, index + 128).map(({ device }) => device),
+          });
+          for (const device of delivered) checkpointed.add(device);
         }
+        let incomplete = false;
+        for (const { token, device } of devices) {
+          if (checkpointed.has(device)) continue;
+          const result = await sender.send(
+            {
+              title: 'Secret Safe emergency stop',
+              body: 'A canary secret was accessed. Secret use in this project has been stopped.',
+              categoryId: 'verity-secret-safe-alert',
+              data: { kind: 'secret-safe-canary', projectId, sequence },
+              sound: 'default',
+            },
+            [token],
+          );
+          if (result.ticketsAccepted === 1 || result.pruned === 1) {
+            await emergency({ action: 'delivered', ...key, device });
+            checkpointed.add(device);
+          } else {
+            incomplete = true;
+          }
+        }
+        if (!incomplete) await emergency({ action: 'acknowledge', ...key });
+      } catch (error) {
+        onError(error);
       }
-      if (!incomplete) await emergency({ action: 'acknowledge', ...key });
     }
     if (page.nextAfter === undefined) return;
     after = page.nextAfter;
@@ -63,9 +70,7 @@ export async function deliverCanaryAlerts(options: {
 }
 
 export function startCanaryAlerts(
-  options: Parameters<typeof deliverCanaryAlerts>[0] & {
-    onError: (error: unknown) => void;
-  },
+  options: Parameters<typeof deliverCanaryAlerts>[0],
 ): () => Promise<void> {
   let running: Promise<void> | undefined;
   const poll = () => {

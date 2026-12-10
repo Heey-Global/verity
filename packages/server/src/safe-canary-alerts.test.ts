@@ -68,9 +68,9 @@ describe('Safe canary alerts', () => {
       .mockResolvedValueOnce(sent)
       .mockResolvedValueOnce({ ...sent, ticketsAccepted: 0, receiptsQueued: 0, transportErrors: 1 })
       .mockResolvedValueOnce(sent);
-    await deliverCanaryAlerts({ emergency, store, sender: { send } });
+    await deliverCanaryAlerts({ emergency, store, sender: { send }, onError: vi.fn() });
     expect(pending).toBe(true);
-    await deliverCanaryAlerts({ emergency, store, sender: { send } });
+    await deliverCanaryAlerts({ emergency, store, sender: { send }, onError: vi.fn() });
     expect(pending).toBe(false);
     expect(store.projectTeam.listMembers).toHaveBeenCalledWith('target');
     expect(store.listDevicePushTokensForUsers).toHaveBeenCalledWith(['member']);
@@ -84,5 +84,48 @@ describe('Safe canary alerts', () => {
       projectId: 'target',
       sequence: 2,
     });
+  });
+});
+
+it('advances to other projects when one incident cannot be acknowledged', async () => {
+  const projectIds = ['blocked', 'next'];
+  const emergency = vi.fn<SafeEmergencyClient>(async (request) => {
+    if (request.action === 'acknowledge' && request.projectId === 'blocked')
+      throw new Error('checkpoint unavailable');
+    return {
+      type: 'emergency-stop',
+      ...(request.action !== 'incidents' || request.after
+        ? {}
+        : {
+            through: 2,
+            nextAfter: 2,
+            incidents: projectIds.map((projectId, index) => ({
+              projectId,
+              ownerProjectId: projectId,
+              usedInProjectId: projectId,
+              sequence: 1,
+              cursor: index + 1,
+              secretId: 'canary',
+              at: new Date().toISOString(),
+            })),
+          }),
+    };
+  });
+  const onError = vi.fn();
+  await deliverCanaryAlerts({
+    emergency,
+    onError,
+    store: {
+      projectTeam: { listMembers: vi.fn().mockResolvedValue([]) },
+      listDevicePushTokensForUsers: vi.fn().mockResolvedValue([]),
+    },
+    sender: { send: vi.fn() },
+  });
+  expect(onError).toHaveBeenCalledOnce();
+  expect(emergency).toHaveBeenCalledWith({
+    action: 'acknowledge',
+    projectId: 'next',
+    sequence: 1,
+    cursor: 2,
   });
 });

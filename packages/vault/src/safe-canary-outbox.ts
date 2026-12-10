@@ -1,4 +1,4 @@
-import { mkdir, opendir, readFile, rm, stat, unlink } from 'node:fs/promises';
+import { mkdir, opendir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import {
@@ -105,8 +105,15 @@ export async function listCanaryAlerts(
     throw error;
   }
   const cursors: number[] = [];
+  const acknowledged: number[] = [];
   for await (const entry of directory) {
-    if (!entry.isFile() || !/^\d+\.json$/u.test(entry.name)) continue;
+    if (!entry.isFile()) continue;
+    if (/^\d+\.acknowledged$/u.test(entry.name) && acknowledged.length < PAGE_SIZE) {
+      const cursor = Number(entry.name.split('.')[0]);
+      if (Number.isSafeInteger(cursor) && cursor > 0 && cursor <= through)
+        acknowledged.push(cursor);
+    }
+    if (!/^\d+\.json$/u.test(entry.name)) continue;
     const cursor = Number(entry.name.slice(0, -5));
     if (
       cursor <= after ||
@@ -121,6 +128,11 @@ export async function listCanaryAlerts(
     cursors.sort((first, second) => first - second);
     if (cursors.length > PAGE_SIZE) cursors.pop();
   }
+  for (const cursor of acknowledged) {
+    await cleanAcknowledged(outbox, cursor).catch(() => {
+      console.warn('verity-agent-gateway: could not clean up acknowledged canary alert', cursor);
+    });
+  }
   const incidents = [];
   for (const cursor of cursors) {
     try {
@@ -131,6 +143,17 @@ export async function listCanaryAlerts(
     }
   }
   return { incidents, nextAfter: cursors.at(-1) };
+}
+
+function acknowledgedPath(outbox: string, cursor: number): string {
+  return join(outbox, `${cursor}.acknowledged`);
+}
+
+async function cleanAcknowledged(outbox: string, cursor: number): Promise<void> {
+  await syncDirectory(outbox);
+  await rm(join(outbox, `${cursor}.devices`), { recursive: true, force: true });
+  await rm(acknowledgedPath(outbox, cursor), { force: true });
+  await syncDirectory(outbox);
 }
 
 type IncidentKey = Pick<z.infer<typeof queuedCanarySchema>, 'cursor' | 'projectId' | 'sequence'>;
@@ -165,10 +188,8 @@ export async function updateCanaryDelivery(
   }
   if (!matches) return {};
   if (request.action === 'acknowledge') {
-    await unlink(incidentPath(outbox, cursor));
-    await syncDirectory(outbox);
-    await rm(checkpoints, { recursive: true, force: true });
-    await syncDirectory(outbox);
+    await rename(incidentPath(outbox, cursor), acknowledgedPath(outbox, cursor));
+    await cleanAcknowledged(outbox, cursor);
   } else {
     await mkdir(checkpoints, { recursive: true, mode: 0o700 });
     await syncDirectory(outbox);

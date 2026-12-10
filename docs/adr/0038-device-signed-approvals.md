@@ -226,7 +226,8 @@ away. The Safe then:
 - keeps the state on its volume across restarts.
 
 The Safe numbers a project's stops and never reuses a number; it keeps the
-last number after a resume. A canary that
+last number after a resume. If its reserved stop storage is exhausted,
+the Safe fails closed until an administrator restores its state. A canary that
 fires while the project is already stopped starts a new stop with the next
 number and its own cause. A manual stop while stopped changes nothing, so it
 cannot replace a canary cause the person has not seen yet.

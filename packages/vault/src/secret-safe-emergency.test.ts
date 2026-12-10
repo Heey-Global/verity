@@ -67,3 +67,54 @@ it('persists a manual stop when the protection registry has used its own space',
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it('fails closed across restarts if the reserved stop storage cannot record another stop', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vse-capacity-'));
+  const approvalStatePath = join(root, 'safe-approvals.json');
+  const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
+  try {
+    const stopped = { projectId: 'p'.repeat(128), stopped: false, lastSequence: 1 };
+    const emergency = { stops: [], recent: [], unstaged: [], total: 0 };
+    const room = 2 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(emergency));
+    const count = Math.floor(room / (Buffer.byteLength(JSON.stringify(stopped)) + 1));
+    await writeFile(
+      approvalStatePath,
+      JSON.stringify({
+        format: 1,
+        safe: safeApprovalFingerprint(keyring.importKey.publicKey),
+        protections: [],
+        emergency: {
+          ...emergency,
+          stops: Array.from({ length: count }, (_value, index) => ({
+            ...stopped,
+            projectId: `${index}`.padStart(128, 'p'),
+          })),
+        },
+        devices: [],
+        consumed: [],
+        log: { since: new Date().toISOString(), total: 0, entries: [] },
+      }),
+    );
+    const projectId = 'new-project';
+    await expect(
+      answerEmergencyFrame(
+        {
+          type: 'emergency-stop',
+          request: { action: 'stop', projectId, personId: 'a'.repeat(128) },
+        },
+        { approvalStatePath, keyring },
+      ),
+    ).rejects.toMatchObject({ name: 'SafeApprovalStateDamagedError' });
+    await expect(
+      answerEmergencyFrame(
+        {
+          type: 'emergency-stop',
+          request: { action: 'status', projectId },
+        },
+        { approvalStatePath, keyring: createSafeKeyring(new Uint8Array(32).fill(1)) },
+      ),
+    ).rejects.toMatchObject({ name: 'SafeApprovalStateDamagedError' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -56,7 +56,7 @@ const SAFE_CONSUMED_APPROVALS_MAX = 4096;
 const failedApprovalDirectories = new Set<string>();
 const STATE_MAX_BYTES = 2 * 1024 * 1024;
 const EMERGENCY_STATE_MAX_BYTES = 2 * 1024 * 1024;
-const MAX_REGISTRY_FILE_BYTES = STATE_MAX_BYTES + EMERGENCY_STATE_MAX_BYTES + 32;
+const MAX_REGISTRY_FILE_BYTES = STATE_MAX_BYTES + EMERGENCY_STATE_MAX_BYTES + 64;
 
 const logEntrySchema = z
   .object({
@@ -105,6 +105,7 @@ const stateSchema = z
     protections: z.array(protectionEntrySchema).optional(),
     emergency: z
       .object({
+        capacityExhausted: z.literal(true).optional(),
         stops: z.array(emergencyStopStateSchema),
         recent: z.array(safeCanaryIncidentSchema).max(64),
         unstaged: z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).max(64),
@@ -577,6 +578,7 @@ export async function readSafeApprovalState(
       : stateSchema.safeParse(safeJson(raw.toString('utf8')));
   if (
     parsed?.success !== true ||
+    parsed.data.emergency?.capacityExhausted === true ||
     (raw.length > STATE_MAX_BYTES && serializeApprovalState(parsed.data) === undefined)
   ) {
     throw new SafeApprovalStateDamagedError();
@@ -696,6 +698,18 @@ export function transactSafeApproval<T>(
             ),
             ...(protection.protection === 'none' ? [] : [protection]),
           ];
+    if (emergency !== undefined && emergencyStateBytes(emergency) > EMERGENCY_STATE_MAX_BYTES) {
+      // Retained stop numbers cannot be evicted safely. Reserve a small, durable
+      // fail-closed record rather than allow use when another stop cannot fit.
+      const last = state.emergency ?? { stops: [], recent: [], unstaged: [], total: 0 };
+      await writeState(path, {
+        ...state,
+        protections,
+        safe,
+        emergency: { ...last, capacityExhausted: true },
+      });
+      throw new SafeApprovalStateDamagedError();
+    }
     await beforeCommit?.();
     await writeState(path, {
       ...state,
@@ -741,6 +755,10 @@ function safeJson(text: string): unknown {
   }
 }
 
+function emergencyStateBytes(emergency: NonNullable<SafeApprovalState['emergency']>): number {
+  return Buffer.byteLength(JSON.stringify(emergency));
+}
+
 function serializeApprovalState(state: SafeApprovalState): string | undefined {
   const { emergency, ...approval } = state;
   const approvalJson = JSON.stringify(approval);
@@ -748,7 +766,8 @@ function serializeApprovalState(state: SafeApprovalState): string | undefined {
   if (emergency === undefined) return `${approvalJson}\n`;
   const emergencyJson = JSON.stringify(emergency);
   // Device activity and the growing protection registry cannot spend stop-state capacity.
-  if (Buffer.byteLength(emergencyJson) > EMERGENCY_STATE_MAX_BYTES) return undefined;
+  const reserve = emergency.capacityExhausted === true ? 32 : 0;
+  if (Buffer.byteLength(emergencyJson) > EMERGENCY_STATE_MAX_BYTES + reserve) return undefined;
   return `${approvalJson.slice(0, -1)},"emergency":${emergencyJson}}\n`;
 }
 
