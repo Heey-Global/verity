@@ -215,7 +215,11 @@ const useHttpFrameSchema = z
   .strict();
 const statusRequestSchema = z.object({ type: z.literal('status') }).strict();
 const statusFrameSchema = z
-  .object({ type: z.literal('status'), operations: z.array(z.string().max(64)).max(32) })
+  .object({
+    type: z.literal('status'),
+    operations: z.array(z.string().max(64)).max(32),
+    available: z.literal(false).optional(),
+  })
   .strict();
 const releaseFrameSchema = z
   .object({
@@ -736,6 +740,10 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
   try {
     const first = await withTimeout(frames.next(), REQUEST_FRAME_TIMEOUT_MS);
     if (statusRequestSchema.safeParse(first).success) {
+      if (keyring === undefined && context.approvalStatePath !== undefined) {
+        writeFrame(socket, { type: 'status', operations: [], available: false }, true);
+        return;
+      }
       const operations = [
         ...SECRET_SAFE_OPERATIONS,
         ...(keyring === undefined
@@ -978,6 +986,7 @@ export async function assertSecretSafeOperation(
     },
   );
   const status = statusFrameSchema.safeParse(answer);
+  if (status.success && status.data.available === false) throw new SecretSafeUnavailableError();
   // A Safe that predates `status` answers it with a rejection.
   if (!status.success || !status.data.operations.includes(operation)) {
     throw new SecretSafeOutdatedError(operation);

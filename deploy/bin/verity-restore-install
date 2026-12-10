@@ -146,10 +146,10 @@ verity_restore_install() {
         if ! jq -e '.protectionPending == true' "$file" >/dev/null; then
           printf '%s\n' 'Secrets stored in Verity were restored.'
         fi ;;
-      *:missing) printf 'Warning: %s secret(s) stored in Verity have no backed-up key in this snapshot. They cannot be recovered and must be entered again.\n' "$secrets" >&2 ;;
-      *:other-key) printf 'Warning: the key for %s secret(s) stored in Verity was backed up for a different recovery key. They cannot be recovered with this one and must be entered again.\n' "$secrets" >&2 ;;
-      trial:failed) if [[ $secrets != 0 ]]; then printf 'Warning: the backed-up key for %s secret(s) stored in Verity could not be verified for this snapshot. They cannot be restored and must be entered again.\n' "$secrets" >&2; fi ;;
-      final:failed|final:unavailable) if [[ $secrets != 0 ]]; then printf 'Warning: the key for %s secret(s) stored in Verity could not be restored (%s). They must be entered again.\n' "$secrets" "$status" >&2; fi ;;
+      *:missing) printf 'Warning: %s secret(s) stored in Verity have no backed-up key in this snapshot. Restore the original key from a matching Safe volume snapshot or enter them again.\n' "$secrets" >&2 ;;
+      *:other-key) printf 'Warning: the key for %s secret(s) stored in Verity was backed up for a different recovery key. Restore the original key from a matching Safe volume snapshot or enter them again.\n' "$secrets" >&2 ;;
+      trial:failed) if [[ $secrets != 0 ]]; then printf 'Warning: the backed-up key for %s secret(s) stored in Verity could not be verified for this snapshot. Restore the original key from a matching Safe volume snapshot or enter them again.\n' "$secrets" >&2; fi ;;
+      final:failed|final:unavailable) if [[ $secrets != 0 ]]; then printf 'Warning: the key for %s secret(s) stored in Verity could not be restored (%s). Restore the original key from a matching Safe volume snapshot or enter them again.\n' "$secrets" "$status" >&2; fi ;;
     esac
   }
   if [[ $opt_restore_action = status ]]; then _verity_restore_call status; printf '%s\n' "$response"; return; fi

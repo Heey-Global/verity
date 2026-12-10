@@ -289,14 +289,23 @@ class DefaultPushSender implements PushSender {
         }
         this.failures.delete(expoToken);
         result.ticketsAccepted += 1;
-        if (
-          await this.options.store.enqueuePushReceipt({
-            receiptId: ticket.id,
-            expoToken,
-            availableAt: this.now() + this.receiptDelayMs,
-          })
-        ) {
-          result.receiptsQueued += 1;
+        try {
+          if (
+            await this.options.store.enqueuePushReceipt({
+              receiptId: ticket.id,
+              expoToken,
+              availableAt: this.now() + this.receiptDelayMs,
+            })
+          ) {
+            result.receiptsQueued += 1;
+          }
+        } catch {
+          // Expo has already accepted the notification. Report acceptance so
+          // producers do not resend merely because receipt tracking failed.
+          this.options.logger?.warn(
+            { component: 'push' },
+            'verity: could not queue an accepted Expo receipt',
+          );
         }
       }
     }

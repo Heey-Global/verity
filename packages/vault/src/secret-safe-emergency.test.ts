@@ -7,7 +7,11 @@ import { expect, it, vi } from 'vitest';
 import { safeApprovalFingerprint } from './safe-approval-devices.js';
 import { listCanaryAlerts, publishCanaryAlerts } from './safe-canary-outbox.js';
 import { createSafeKeyring } from './safe-keyring.js';
-import { releaseSecretValue, startSecretHttpServer } from './secret-http-service.js';
+import {
+  assertSecretSafeOperation,
+  releaseSecretValue,
+  startSecretHttpServer,
+} from './secret-http-service.js';
 import { assertResealAllowed } from './secret-safe-protection.js';
 import { answerEmergencyFrame, assertEmergencyUse } from './secret-safe-emergency.js';
 
@@ -226,6 +230,9 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
       });
     const server = await startSecretHttpServer({ socketPath, approvalStatePath, resolveSecret });
     try {
+      await expect(assertSecretSafeOperation(socketPath, 'release')).rejects.toMatchObject({
+        name: 'SecretSafeUnavailableError',
+      });
       await expect(release()).rejects.toMatchObject({ reason: 'unavailable' });
       expect(resolveSecret).not.toHaveBeenCalled();
     } finally {

@@ -490,8 +490,8 @@ export async function startAgentGatewayRuntime(options: {
   let health: Server | undefined;
   let secretHttp: SecretHttpServer | undefined;
   try {
-    // Built-in storage stays off when its key cannot be used; Doppler delivery and the
-    // provider gateways keep working, and `status` tells the Server what is missing.
+    // A configured Safe must have its key before it can verify delivery restrictions.
+    // The provider gateways can continue independently of the Safe.
     let keyring: SafeKeyring | undefined;
     if (options.safeMasterKeyPath !== undefined) {
       try {
@@ -509,7 +509,7 @@ export async function startAgentGatewayRuntime(options: {
         // message is left out, as it could name more of the file system than needed.
         const code = (error as NodeJS.ErrnoException).code ?? 'damaged or unusable key';
         console.error(
-          `verity-agent-gateway: built-in secrets are unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created (${code})`,
+          `verity-agent-gateway: Secret Safe delivery is unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created (${code})`,
         );
       }
     }

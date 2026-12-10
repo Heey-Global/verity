@@ -230,9 +230,9 @@ the Safe, so a compromised Server cannot suppress it, only the notification.
 
 ### Emergency stop
 
-A member with Manage can stop a project's secrets at any time, from the app or
-the browser. Stopping needs no signature, because it only takes capability
-away. The Safe then:
+A member with Manage can stop a project's secrets at any time through the
+project emergency-stop API. The app and browser controls follow in step 5.
+Stopping needs no signature, because it only takes capability away. The Safe then:
 
 - revokes every live placeholder of the project;
 - refuses every use and release in the project, including secrets shared
