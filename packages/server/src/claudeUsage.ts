@@ -1,6 +1,3 @@
-import { renameSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import type { RateLimitState } from '@verity/events';
 
 /**
@@ -10,8 +7,8 @@ import type { RateLimitState } from '@verity/events';
  * window + weekly limits, each with a used-percent + reset time). That data comes
  * from an UNDOCUMENTED OAuth endpoint — `GET https://api.anthropic.com/api/oauth/usage`
  * — NOT from the stream-json `rate_limit_event` (which carries only status +
- * resetsAt, no percentage). Verity stores Claude's refreshable
- * `~/.claude/.credentials.json`, so the server can read the endpoint and surface
+ * resetsAt, no percentage). Verity stores Claude's refreshable OAuth login in
+ * its database, so the server can read the endpoint and surface
  * a real usage gauge for Claude on the overview, at parity with Codex.
  *
  * ‼️ The endpoint rate-limits itself HARD: even 30–60s polling triggers a 429 that
@@ -182,7 +179,7 @@ export interface ClaudeUsageOptions {
   /** OAuth access token. Absent → the probe is inert and always yields `[]` (no
    *  request is ever made). Prefer `tokenProvider` for refreshable credentials. */
   token?: string | undefined;
-  /** OAuth token provider, used when the token can expire (Claude credentials file). */
+  /** OAuth token provider, used when the token can expire (the stored Claude login). */
   tokenProvider?: ClaudeOAuthTokenProvider | undefined;
   /** HTTP client. Defaults to the global `fetch`. */
   fetch?: FetchLike;
@@ -222,18 +219,6 @@ interface OAuthRefreshResponse {
   expires_at?: unknown;
 }
 
-function parseCredentialsFile(credentialsPath: string): ClaudeCredentialsFile | undefined {
-  return parseCredentialsJson(readCredentialFile(credentialsPath));
-}
-
-function readCredentialFile(credentialsPath: string): string | undefined {
-  try {
-    return readFileSync(credentialsPath, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
 function parseCredentialsJson(value: string | undefined): ClaudeCredentialsFile | undefined {
   if (value === undefined) return undefined;
   try {
@@ -248,31 +233,9 @@ function tokenExpiresAt(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function accessTokenFromFile(credentialsPath: string): string | undefined {
-  const oauth = parseCredentialsFile(credentialsPath)?.claudeAiOauth;
-  const accessToken = oauth?.accessToken;
-  return typeof accessToken === 'string' && accessToken.length > 0 ? accessToken : undefined;
-}
-
-function writeCredentialsAtomic(credentialsPath: string, credentials: ClaudeCredentialsFile): void {
-  const tmpPath = `${credentialsPath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    writeFileSync(tmpPath, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmpPath, credentialsPath);
-  } catch (error) {
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // Best-effort cleanup only; preserve the original write error.
-    }
-    throw error;
-  }
-}
-
 async function readCredentialsJson(
-  provider: ClaudeCredentialsJsonProvider | undefined,
+  provider: ClaudeCredentialsJsonProvider,
 ): Promise<string | undefined> {
-  if (provider === undefined) return undefined;
   const value = typeof provider === 'function' ? await provider() : provider;
   return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
 }
@@ -289,26 +252,17 @@ function scopesFromCredentials(value: unknown): string | undefined {
   return scopes.length === 0 ? undefined : scopes.join(' ');
 }
 
-export function resolveClaudeOAuthToken(
-  credentialsPath = join(homedir(), '.claude', '.credentials.json'),
-): string | undefined {
-  return accessTokenFromFile(credentialsPath);
-}
-
-export function createClaudeOAuthTokenProvider(
-  opts: {
-    env?: NodeJS.ProcessEnv;
-    credentialsPath?: string;
-    credentialsJsonProvider?: ClaudeCredentialsJsonProvider;
-    credentialsJsonUpdater?: ClaudeCredentialsJsonUpdater;
-    fetch?: FetchLike;
-    now?: () => number;
-    userAgent?: string;
-    /** Refresh this long before expiry; agent processes cannot change env mid-run. */
-    expirySkewMs?: number;
-  } = {},
-): ClaudeOAuthTokenProvider {
-  const credentialsPath = opts.credentialsPath ?? join(homedir(), '.claude', '.credentials.json');
+export function createClaudeOAuthTokenProvider(opts: {
+  /** The stored login: the database is its only source, never a file. */
+  credentialsJsonProvider: ClaudeCredentialsJsonProvider;
+  /** Persists a refreshed login back where it came from. */
+  credentialsJsonUpdater: ClaudeCredentialsJsonUpdater;
+  fetch?: FetchLike;
+  now?: () => number;
+  userAgent?: string;
+  /** Refresh this long before expiry; agent processes cannot change env mid-run. */
+  expirySkewMs?: number;
+}): ClaudeOAuthTokenProvider {
   const doFetch =
     opts.fetch ??
     (typeof globalThis.fetch === 'function'
@@ -324,23 +278,17 @@ export function createClaudeOAuthTokenProvider(
   let pendingCredentials:
     | {
         json: string;
-        parsed: ClaudeCredentialsFile;
         accessToken: string;
         sourceJson: string;
       }
     | undefined;
 
-  const currentCredentialsJson = async (): Promise<string | undefined> =>
-    (await readCredentialsJson(opts.credentialsJsonProvider)) ??
-    readCredentialFile(credentialsPath);
+  const currentCredentialsJson = (): Promise<string | undefined> =>
+    readCredentialsJson(opts.credentialsJsonProvider);
 
   const persistPendingCredentials = async (): Promise<void> => {
     if (pendingCredentials === undefined) return;
-    if (opts.credentialsJsonUpdater !== undefined) {
-      await opts.credentialsJsonUpdater(pendingCredentials.json);
-    } else {
-      writeCredentialsAtomic(credentialsPath, pendingCredentials.parsed);
-    }
+    await opts.credentialsJsonUpdater(pendingCredentials.json);
     statusSource = pendingCredentials.json;
     pendingCredentials = undefined;
   };
@@ -484,7 +432,6 @@ export function createClaudeOAuthTokenProvider(
       };
       pendingCredentials = {
         json: stringifyCredentials(latestCredentials),
-        parsed: latestCredentials,
         accessToken: body.access_token,
         sourceJson,
       };
