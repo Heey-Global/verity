@@ -269,7 +269,7 @@ jobs:
       # renovate: datasource=github-actions depName=actions/setup-node
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.14.0'
+          node-version: '26.15.0'
 
       # The harness needs nothing from the registry pull, the isolated daemon or the
       # previous release, so it builds while those three run instead of after them.
