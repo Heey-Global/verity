@@ -33,41 +33,78 @@ export async function holdReplacedCheckout(
     await store.githubRepositories.awaitCheckoutDecision(projectId);
     return { wait: true };
   }
-  const startEmpty = replacement.decision === 'start_empty';
-  let keptHead: string | undefined;
-  if (startEmpty) {
+  if (replacement.decision === 'start_empty') {
     const at = ['-C', clonePath];
-    let head: string | undefined;
-    try {
-      head = (await git([...at, 'rev-parse', '--verify', 'HEAD'])).stdout.trim() || undefined;
-    } catch {
-      // Already unborn: nothing to keep.
-    }
-    const kept = `refs/verity/replaced/${replacement.previousRepositoryId}/${defaultBranch}`;
-    if (head !== undefined) await git([...at, 'update-ref', kept, head]);
-    keptHead = head;
+    const kept = await keepHistory(git, clonePath, replacement.previousRepositoryId, defaultBranch);
     await git([...at, 'read-tree', '--empty']);
     await git([...at, 'update-ref', '-d', `refs/heads/${defaultBranch}`]).catch(() => undefined);
     await git([...at, 'symbolic-ref', 'HEAD', `refs/heads/${defaultBranch}`]);
+    // Before the bootstrap, so nothing of the old tree is in the working copy when
+    // it commits and pushes. Exactly the files the kept history tracks go; no
+    // `git clean`: session worktrees live inside the clone (`.verity-sessions/`),
+    // and untracked local files are not ours to delete.
+    if (kept !== undefined) {
+      const listed = await git([...at, 'ls-tree', '-r', '-z', '--name-only', kept]);
+      for (const path of listed.stdout.split('\0').filter(Boolean))
+        await rm(join(clonePath, path), { force: true }).catch(() => undefined); // e.g. a submodule
+    }
   }
   return {
     wait: false,
-    settle: async () => {
-      // Remove exactly the files the previous HEAD tracked; they stay in the ref
-      // above. No `git clean`: session worktrees live inside the clone
-      // (`.verity-sessions/`), and untracked local files are not ours to delete.
-      if (startEmpty && keptHead !== undefined) {
-        const listed = await git(['-C', clonePath, 'ls-tree', '-r', '-z', '--name-only', keptHead]);
-        for (const path of listed.stdout.split('\0').filter(Boolean))
-          await rm(join(clonePath, path), { force: true }).catch(() => undefined); // e.g. a submodule
-      }
-      await store.githubRepositories.settleCheckoutReplacement(projectId);
-    },
+    settle: () => store.githubRepositories.settleCheckoutReplacement(projectId),
   };
 }
 
-/** The clone follows a non-empty new repository (or was cloned fresh from it). */
-export async function settleReplacedCheckout(store: Store, projectId: string): Promise<void> {
+/**
+ * Keep the deleted repository's history under `refs/verity/replaced/<old ID>/`.
+ * Created once and never moved: a retry after a failed bootstrap push finds HEAD
+ * on the new initial commit and must not overwrite the only ref to the old
+ * history. Resolves the kept commit, if there is one.
+ */
+async function keepHistory(
+  git: Git,
+  clonePath: string,
+  previousId: string,
+  branch: string,
+): Promise<string | undefined> {
+  const at = ['-C', clonePath];
+  const ref = `refs/verity/replaced/${previousId}/${branch}`;
+  const resolve = async (name: string) => {
+    try {
+      return (
+        (await git([...at, 'rev-parse', '--verify', '--quiet', name])).stdout.trim() || undefined
+      );
+    } catch {
+      return undefined;
+    }
+  };
+  const existing = await resolve(ref);
+  if (existing !== undefined) return existing;
+  const head = await resolve('HEAD');
+  // The empty old value makes the update create-only.
+  if (head !== undefined) await git([...at, 'update-ref', ref, head, '']);
+  return head;
+}
+
+/**
+ * Nothing of the old history is pushed from here on: the successor already has
+ * history (`git` given: keep the old HEAD before the clone is reset onto it) or
+ * the clone is fresh (no old history at all).
+ */
+export async function settleReplacedCheckout(
+  store: Store,
+  projectId: string,
+  existing?: { git: Git; clonePath: string },
+): Promise<void> {
+  const replacement = await store.githubRepositories.checkoutReplacement(projectId);
+  if (replacement === undefined) return;
+  if (existing !== undefined) {
+    const head = await existing
+      .git(['-C', existing.clonePath, 'symbolic-ref', '--short', 'HEAD'])
+      .then((result) => result.stdout.trim() || 'main')
+      .catch(() => 'main');
+    await keepHistory(existing.git, existing.clonePath, replacement.previousRepositoryId, head);
+  }
   await store.githubRepositories.settleCheckoutReplacement(projectId);
 }
 

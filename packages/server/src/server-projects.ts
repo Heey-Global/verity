@@ -1035,6 +1035,10 @@ export function installProjects(
     },
   });
 
+  registerProjectReplacedRepositoryRoutes(app, {
+    store: deps.eventStore,
+    syncProjectCheckout: deps.provisioner?.syncProjectCheckout?.bind(deps.provisioner),
+  });
   /** The "connect later" bridge for a project created without GitHub. The target
    *  must be an EXISTING repository the App installation can reach — Verity does
    *  not create repositories. The provisioner merges an existing default branch
@@ -1042,10 +1046,6 @@ export function installProjects(
   /** The linked project, plus how its history reached GitHub — an empty target takes
    *  it directly, a target with history gets a branch and the pull request that
    *  carries it in, which the operator still has to merge. */
-  registerProjectReplacedRepositoryRoutes(app, {
-    store: deps.eventStore,
-    syncProjectCheckout: deps.provisioner?.syncProjectCheckout?.bind(deps.provisioner),
-  });
   type LinkGitHubResponse = { project: ProjectRecord } & LinkCloneToGitHubResult;
   registerProjectGitHubLinkRoute(app, {
     isAvailable: () => deps.provisioner?.linkCloneToGitHub !== undefined,

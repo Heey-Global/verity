@@ -14,7 +14,9 @@ export function useReplacedRepository(
   enabled: boolean,
   revision: unknown,
 ) {
-  const [data, setData] = useState<ReplacedRepository>();
+  // Keyed by project: a page that moves to another project never shows (or
+  // answers) the previous project's question.
+  const [data, setData] = useState<{ projectId: string; value: ReplacedRepository }>();
   const [version, setVersion] = useState(0);
   useEffect(() => {
     if (!enabled) return;
@@ -23,7 +25,7 @@ export function useReplacedRepository(
     Promise.resolve()
       .then(() => client.replacedRepository.get(projectId))
       .then((value) => {
-        if (active) setData(value);
+        if (active) setData({ projectId, value });
       })
       // An older server without the route, or a person without access: no card.
       .catch(() => undefined);
@@ -32,7 +34,8 @@ export function useReplacedRepository(
     };
   }, [client, projectId, enabled, revision, version]);
   const reload = useCallback(() => setVersion((value) => value + 1), []);
-  return { pending: enabled && data?.awaitingDecision === true ? data : undefined, reload };
+  const current = data?.projectId === projectId ? data.value : undefined;
+  return { pending: enabled && current?.awaitingDecision === true ? current : undefined, reload };
 }
 
 /** Upload the previous history into the recreated repository, or start it empty. */

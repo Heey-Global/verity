@@ -44,7 +44,7 @@ async function replacedProject() {
 
 /** A clone that still holds the deleted repository's history, before an empty
  *  (or, with `remoteHeads`, a populated) new remote. */
-function oldClone(remoteHeads = '') {
+function oldClone(remoteHeads = '', keptAlready?: string) {
   const calls: string[] = [];
   let headDeleted = false;
   const git: GitRunner = async (args) => {
@@ -53,7 +53,12 @@ function oldClone(remoteHeads = '') {
     const answer = (stdout = '') => Promise.resolve({ stdout, stderr: '' });
     if (joined.includes('ls-remote --heads')) return answer(remoteHeads);
     if (joined.includes('update-ref -d refs/heads/main')) headDeleted = true;
-    if (joined.includes('rev-parse --verify HEAD')) {
+    if (joined.includes('symbolic-ref --short HEAD')) return answer('main\n');
+    if (joined.includes('rev-parse --verify --quiet refs/verity/replaced/')) {
+      if (keptAlready === undefined) throw new Error('no such ref');
+      return answer(`${keptAlready}\n`);
+    }
+    if (/rev-parse --verify (--quiet )?HEAD/.test(joined)) {
       if (headDeleted) throw new Error('unborn HEAD');
       return answer(`${OLD_HEAD}\n`);
     }
@@ -116,13 +121,30 @@ describe('a clone that outlived its deleted GitHub repository', () => {
     await provisioner.provision(id);
 
     const clone = '-C /srv/verity-dev/example-org-example-repo';
-    expect(calls).toContain(`${clone} update-ref refs/verity/replaced/4242/main ${OLD_HEAD}`);
+    expect(calls).toContain(`${clone} update-ref refs/verity/replaced/4242/main ${OLD_HEAD} `);
     expect(calls).toContain(`${clone} read-tree --empty`);
     // The bootstrap commits an empty index instead of re-pointing main at the old HEAD.
     expect(calls).not.toContain(`${clone} update-ref refs/heads/main ${OLD_HEAD}`);
     expect(calls.some((call) => call.includes('commit --allow-empty'))).toBe(true);
     expect(pushes()).toHaveLength(1);
     expect(await ctx.store.githubRepositories.checkoutReplacement(id)).toBeUndefined();
+  });
+
+  // A failed bootstrap push leaves HEAD on the new initial commit; the retry must
+  // not move the only ref that still reaches the deleted repository's history.
+  it('never moves the kept history on a retry', async () => {
+    const id = await replacedProject();
+    await ctx.store.githubRepositories.awaitCheckoutDecision(id);
+    await ctx.store.githubRepositories.decideCheckoutReplacement(id, 'start_empty');
+    const kept = 'c'.repeat(40);
+    const { provisioner, calls } = oldClone('', kept);
+
+    await provisioner.provision(id);
+
+    expect(calls.some((call) => call.includes('update-ref refs/verity/replaced/'))).toBe(false);
+    expect(calls).toContain(
+      `-C /srv/verity-dev/example-org-example-repo ls-tree -r -z --name-only ${kept}`,
+    );
   });
 
   it('follows a successor that already has history without pushing', async () => {
@@ -132,7 +154,13 @@ describe('a clone that outlived its deleted GitHub repository', () => {
     await provisioner.provision(id);
 
     expect(calls.some((call) => call.includes('fetch origin'))).toBe(true);
-    expect(calls.some((call) => call.includes('reset --hard origin/'))).toBe(true);
+    const reset = calls.findIndex((call) => call.includes('reset --hard origin/'));
+    const kept = calls.indexOf(
+      `-C /srv/verity-dev/example-org-example-repo update-ref refs/verity/replaced/4242/main ${OLD_HEAD} `,
+    );
+    // The deleted repository's history stays reachable after the reset onto the successor.
+    expect(kept).toBeGreaterThan(-1);
+    expect(kept).toBeLessThan(reset);
     expect(pushes()).toEqual([]);
     expect(await ctx.store.githubRepositories.checkoutReplacement(id)).toBeUndefined();
   });

@@ -1,13 +1,6 @@
-import { queryNativeHosts } from './support/nativeHosts';
-// The project page of the new design (components/project/ProjectPage.tsx) and the
-// `/project/[id]` route that chooses between it and the project settings.
-//
-// What is worth guarding: the switch decides which world a project link opens,
-// and a device with the preview on must not land on the old one while its
-// choice loads; Now shows exactly what waits on the operator in this project,
-// answers it through the same performer as Home and leaves a dismissed item
-// out; All marks every session the same way; Knowledge moves off the settings
-// index only with the switch and opens from the page's Content.
+// The project page's question after a GitHub repository was deleted and recreated
+// empty: it must appear under Needs you while the server waits for it, or the
+// new repository stays empty with nobody asked. Setup as in project-page.test.tsx.
 jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
 jest.mock('expo-router', () => ({
   ...require('./support/settingsHarness').expoRouterMock(),

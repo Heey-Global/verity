@@ -5132,6 +5132,7 @@ export class ProvisionerImpl implements Provisioner {
           redactSensitive(commandFailureMessage(cause), [token, authHeader]),
         );
       }
+      await settleReplacedCheckout(this.opts.store, project.id, { git, clonePath: dirs.clonePath });
       try {
         // `--work-tree` pins the reset to the main checkout whatever the shared config
         // says (see `untrustedRepo` in branches.ts): a `core.worktree` naming a session
@@ -5150,7 +5151,6 @@ export class ProvisionerImpl implements Provisioner {
           redactSensitive(commandFailureMessage(cause), [token, authHeader]),
         );
       }
-      await settleReplacedCheckout(this.opts.store, project.id);
     } else {
       try {
         const cloneArgs = [
