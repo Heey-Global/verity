@@ -176,6 +176,11 @@ export async function requireRestoredProtectionState(
   await syncDirectory(dirname(marker));
 }
 
+export async function restoredProtectionPending(masterKeyPath: string): Promise<boolean> {
+  const path = safeApprovalStatePath(masterKeyPath);
+  return (await restorePending(path)) && !(await protectedStoreExists(path));
+}
+
 /** The state file beside the master key: device trust belongs to the volume of the values. */
 export function safeApprovalStatePath(masterKeyPath: string): string {
   return join(dirname(masterKeyPath), 'safe-approvals.json');

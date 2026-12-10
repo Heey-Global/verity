@@ -202,6 +202,7 @@ export async function releaseCliDeliveries(
       throw new SecretPlaceholderRefusedError();
     }
     if (placeholders.length > 0) releaseReservation = registry?.reserve(placeholders.length);
+    options.signal.throwIfAborted();
     await options.authorize(approval, secrets, false);
     for (const { delivery, source } of deliveries) {
       if (delivery === 'plaintext' && 'storage' in source) await options.logRelease(source.secret);

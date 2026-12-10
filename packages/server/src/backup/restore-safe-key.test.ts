@@ -70,7 +70,7 @@ describe('stored secrets on a restored host', () => {
         directory,
         owner,
       });
-      expect(restored.status).toBe('restored');
+      expect(restored).toMatchObject({ status: 'restored', protectionPending: true });
       expect(await readFile(join(directory, 'safe-master.key'))).toEqual(Buffer.from(master));
       // The new installation's generation, not the snapshot's, is what the Safe pins.
       expect(JSON.parse(await readFile(join(directory, 'safe-escrow.json'), 'utf8'))).toMatchObject(

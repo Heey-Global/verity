@@ -45,6 +45,8 @@ export interface SafeKeyRestoreOutcome {
   status: SafeKeyRestoreStatus;
   /** Secrets stored in Verity in the snapshot, whatever the status. */
   secrets: number;
+  /** The restored key is installed, but Safe protection state is still required. */
+  protectionPending?: true;
 }
 
 interface EscrowRow {
@@ -227,14 +229,14 @@ export async function restoreSafeKeyFromEscrow(options: {
   const key = await openEscrowedKey(options.client, facts.escrow, options.recoveryKey);
   if (key === undefined) return { ...plan, status: 'failed' };
   try {
-    await restoreSafeMasterKey({
+    const { protectionPending } = await restoreSafeMasterKey({
       directory,
       key,
       recipient: options.recipient,
       keyGeneration: options.keyGeneration,
       owner: options.owner ?? GATEWAY_OWNER,
     });
-    return { ...plan, status: 'restored' };
+    return { ...plan, status: 'restored', ...(protectionPending ? { protectionPending } : {}) };
   } catch (error) {
     // Another key or recovery key on the volume, or a recipient or generation the Safe
     // refuses: retrying cannot change either.

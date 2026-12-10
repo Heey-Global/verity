@@ -784,6 +784,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
         authorize: (approval, secrets, verifyOnly) =>
           approvalTransaction(context, (state) => {
+            resolution.throwIfAborted();
             for (const secret of secrets) protectedUse(state, secret);
             return { result: undefined, approval, verifyOnly };
           }),
@@ -1390,7 +1391,11 @@ export async function releaseSafeCliSecrets(options: {
   timeoutMs?: number;
 }): Promise<z.infer<typeof cliReleaseAnswerSchema>['deliveries']> {
   const { socketPath, timeoutMs, ...request } = options;
-  const answer = await approvalExchange(socketPath, { type: 'cli-release', ...request }, timeoutMs);
+  const answer = await approvalExchange(
+    socketPath,
+    { type: 'cli-release', ...request },
+    timeoutMs ?? CLIENT_TIMEOUT_MS,
+  );
   const parsed = cliReleaseAnswerSchema.safeParse(answer);
   if (
     parsed.success &&

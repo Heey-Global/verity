@@ -260,7 +260,11 @@ export async function commitProtectedImport(
       receipt?.approvalId === statement.approvalId &&
       receipt.statementSha256 === statementSha256
     ) {
-      if (receipt.ownerKey.keyId !== result.ownerKey.keyId && frame.ownerKey !== undefined)
+      if (
+        frame.ownerKey !== undefined &&
+        (receipt.ownerKey.keyId !== frame.ownerKey.keyId ||
+          receipt.ownerKey.wrapped !== frame.ownerKey.wrapped)
+      )
         throw new SafeApprovalRefusedError('malformed');
       const sealed = reproduce(receipt.ownerKey, receipt.nonce);
       if (sealedValueFingerprint(sealed) !== entry?.valueSha256) {
