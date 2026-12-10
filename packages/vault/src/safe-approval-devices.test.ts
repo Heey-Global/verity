@@ -40,7 +40,7 @@ import {
   safeApprovalFingerprint,
   type SafeApprovalRefusal,
 } from './safe-approval-devices.js';
-import { stageCanaryAlerts } from './safe-canary-outbox.js';
+import { publishCanaryAlerts } from './safe-canary-outbox.js';
 import { sealForSafe } from './safe-import-test-seal.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import {
@@ -819,7 +819,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     );
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.recent).toHaveLength(2);
 
-    await stageCanaryAlerts(path, 2, [
+    await publishCanaryAlerts(path, 2, [
       {
         projectId: target,
         sequence: 4,
@@ -856,8 +856,19 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([73, 74]);
     await rm(outbox);
     await rename(parked, outbox);
+    await writeFile(
+      join(outbox, '73.json'),
+      JSON.stringify({ ...all[0], cursor: 73, projectId: 'stale' }),
+    );
     const recovered = await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 });
-    expect(recovered.incidents?.map(({ cursor }) => cursor)).toEqual([73, 74]);
+    expect(recovered.incidents).toMatchObject([
+      { cursor: 73, projectId: 'outbox-failure-project' },
+      { cursor: 74, projectId },
+    ]);
+    await writeFile(join(outbox, '73.json'), '{damaged');
+    expect(
+      (await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 })).incidents,
+    ).toMatchObject([{ cursor: 74 }]);
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([]);
   });
 

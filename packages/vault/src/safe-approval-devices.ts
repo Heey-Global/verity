@@ -638,7 +638,7 @@ interface SafeApprovalTransaction<T> {
   approval?: DeviceSignedApproval;
   protection?: ProtectionEntry;
   emergency?: NonNullable<SafeApprovalState['emergency']>;
-  afterCommit?: () => void;
+  afterCommit?: () => void | Promise<void>;
   verifyOnly?: boolean;
   retry?: boolean;
   beforeCommit?: () => void | Promise<void>;
@@ -697,7 +697,7 @@ export function transactSafeApproval<T>(
       protections,
       safe: protections === undefined ? undefined : safe,
     });
-    afterCommit?.();
+    await afterCommit?.();
     return result;
   });
 }

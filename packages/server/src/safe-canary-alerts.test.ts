@@ -26,6 +26,7 @@ describe('Safe canary alerts', () => {
           ? {}
           : {
               incidents: pending && !request.after ? [incident] : [],
+              ...(pending && !request.after ? { nextAfter: incident.cursor } : {}),
             }),
       };
     };

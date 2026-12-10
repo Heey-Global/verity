@@ -23,7 +23,7 @@ import {
   listCanaryAlerts,
   queuedCanarySchema,
   restoreCanaryAlerts,
-  stageCanaryAlerts,
+  publishCanaryAlerts,
   updateCanaryDelivery,
 } from './safe-canary-outbox.js';
 import type { SafeKeyring } from './safe-keyring.js';
@@ -147,20 +147,22 @@ export async function transactSecretUse<T>(
       }
       const emergency = updateEmergency(state, [...stops.values()], incidents);
       const previous = emergency.total - incidents.length;
-      try {
-        await stageCanaryAlerts(path, previous, incidents);
-      } catch {
-        // Preserve the stop when the push outbox fails independently of the registry.
-        console.error('verity-agent-gateway: could not stage Secret Safe canary alerts');
-        emergency.unstaged = [
-          ...emergency.unstaged,
-          ...incidents.map((_incident, index) => previous + index + 1),
-        ].filter((cursor) => cursor > emergency.total - emergency.recent.length);
-      }
+      emergency.unstaged = [
+        ...emergency.unstaged,
+        ...incidents.map((_incident, index) => previous + index + 1),
+      ].filter((cursor) => cursor > emergency.total - emergency.recent.length);
       return {
         result: { allowed: false as const },
         emergency,
-        afterCommit: () => context.placeholders?.()?.revokeProjects(new Set(stops.keys())),
+        afterCommit: async () => {
+          context.placeholders?.()?.revokeProjects(new Set(stops.keys()));
+          try {
+            await publishCanaryAlerts(path, previous, incidents);
+          } catch {
+            // The committed incident log can restore the alerts when the outbox recovers.
+            console.error('verity-agent-gateway: could not publish Secret Safe canary alerts');
+          }
+        },
       };
     },
   );
@@ -211,6 +213,7 @@ export const emergencyAnswerSchema = z
     state: emergencyStopStateSchema.optional(),
     incidents: z.array(queuedCanarySchema).optional(),
     through: canaryCursorSchema.optional(),
+    nextAfter: canaryCursorSchema.optional(),
     delivered: z.array(sha256HexSchema).max(128).optional(),
   })
   .strict();
@@ -223,17 +226,21 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
   const path = context.approvalStatePath;
   if (path === undefined) throw new SafeApprovalRefusedError('unavailable');
   if (request.action === 'incidents') {
-    const through = await approvalTransaction(context, async (state) => {
+    const snapshot = await approvalTransaction(context, async (state) => {
       const emergency = state.emergency;
       const total = emergency?.total ?? 0;
-      const result = Math.min(request.through ?? total, total);
-      if (emergency === undefined || emergency.unstaged.length === 0) return { result };
+      const through = Math.min(request.through ?? total, total);
+      if (emergency === undefined || emergency.unstaged.length === 0) {
+        return { result: { through, unstaged: [] } };
+      }
       const unstaged = await restoreCanaryAlerts(path, emergency);
+      const result = { through, unstaged };
       if (unstaged.length === emergency.unstaged.length) return { result };
       return { result, emergency: { ...emergency, unstaged } };
     });
-    const incidents = await listCanaryAlerts(path, request.after ?? 0, through);
-    return { type: 'emergency-stop' as const, through, incidents };
+    const { through, unstaged } = snapshot;
+    const page = await listCanaryAlerts(path, request.after ?? 0, through, new Set(unstaged));
+    return { type: 'emergency-stop' as const, through, ...page };
   }
   const result = await approvalTransaction<Omit<z.infer<typeof emergencyAnswerSchema>, 'type'>>(
     context,
@@ -244,6 +251,8 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
         request.action === 'delivered' ||
         request.action === 'delivery-status'
       ) {
+        const cursorIsPending = state.emergency?.unstaged.includes(request.cursor) === true;
+        if (cursorIsPending) throw new SafeApprovalRefusedError('unavailable');
         return { result: await updateCanaryDelivery(path, total, request) };
       }
       const previous = projectStop(state, request.projectId);

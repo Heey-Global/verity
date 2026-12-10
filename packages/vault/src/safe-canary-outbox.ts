@@ -1,7 +1,11 @@
 import { mkdir, opendir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { safeCanaryIncidentSchema, type SafeCanaryIncident } from '@verity/secret-contracts';
+import {
+  canonicalJson,
+  safeCanaryIncidentSchema,
+  type SafeCanaryIncident,
+} from '@verity/secret-contracts';
 import { z } from 'zod';
 
 import {
@@ -24,12 +28,8 @@ function incidentPath(outbox: string, cursor: number): string {
   return join(outbox, `${cursor}.json`);
 }
 
-/**
- * Stage alerts before publishing the registry transaction. Only cursors at or
- * below the registry's committed total are visible. A retry replaces any
- * uncommitted slots left by a crash, and the registry lock serializes writers.
- */
-export async function stageCanaryAlerts(
+/** Publishes the incident files after the Safe has committed the stop. */
+export async function publishCanaryAlerts(
   statePath: string,
   previous: number,
   alerts: SafeCanaryIncident[],
@@ -66,8 +66,14 @@ export async function restoreCanaryAlerts(
     const incident = state.recent[cursor - (state.total - state.recent.length) - 1];
     if (incident === undefined) continue;
     try {
-      if ((await readIncident(outbox, cursor)) === undefined) {
-        await stageCanaryAlerts(statePath, cursor - 1, [incident]);
+      const expected = { ...incident, cursor };
+      const existing = await readIncident(outbox, cursor).catch((error: unknown) => {
+        if (error instanceof SafeApprovalStateDamagedError || error instanceof SyntaxError)
+          return undefined;
+        throw error;
+      });
+      if (existing === undefined || canonicalJson(existing) !== canonicalJson(expected)) {
+        await publishCanaryAlerts(statePath, cursor - 1, [incident]);
       }
     } catch {
       remaining.push(cursor);
@@ -76,20 +82,31 @@ export async function restoreCanaryAlerts(
   return remaining;
 }
 
-export async function listCanaryAlerts(statePath: string, after: number, through: number) {
+export async function listCanaryAlerts(
+  statePath: string,
+  after: number,
+  through: number,
+  unstaged: ReadonlySet<number>,
+) {
   const outbox = outboxPath(statePath);
   let directory;
   try {
     directory = await opendir(outbox);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { incidents: [] };
     throw error;
   }
   const cursors: number[] = [];
   for await (const entry of directory) {
     if (!entry.isFile() || !/^\d+\.json$/u.test(entry.name)) continue;
     const cursor = Number(entry.name.slice(0, -5));
-    if (cursor <= after || cursor > through || !Number.isSafeInteger(cursor)) continue;
+    if (
+      cursor <= after ||
+      cursor > through ||
+      !Number.isSafeInteger(cursor) ||
+      unstaged.has(cursor)
+    )
+      continue;
     const latest = cursors.at(-1);
     if (cursors.length === PAGE_SIZE && latest !== undefined && cursor > latest) continue;
     cursors.push(cursor);
@@ -98,10 +115,14 @@ export async function listCanaryAlerts(statePath: string, after: number, through
   }
   const incidents = [];
   for (const cursor of cursors) {
-    const incident = await readIncident(outbox, cursor);
-    if (incident !== undefined) incidents.push(incident);
+    try {
+      const incident = await readIncident(outbox, cursor);
+      if (incident !== undefined) incidents.push(incident);
+    } catch {
+      console.warn('verity-agent-gateway: could not read Secret Safe canary alert', cursor);
+    }
   }
-  return incidents;
+  return { incidents, nextAfter: cursors.at(-1) };
 }
 
 type IncidentKey = Pick<z.infer<typeof queuedCanarySchema>, 'cursor' | 'projectId' | 'sequence'>;

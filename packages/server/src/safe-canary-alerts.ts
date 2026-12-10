@@ -56,9 +56,9 @@ export async function deliverCanaryAlerts(options: {
         }
       }
       if (!incomplete) await emergency({ action: 'acknowledge', ...key });
-      after = cursor;
     }
-    if (incidents.length === 0) return;
+    if (page.nextAfter === undefined) return;
+    after = page.nextAfter;
   }
 }
 
