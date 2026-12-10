@@ -236,7 +236,7 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
         const emergency = state.emergency;
         const total = emergency?.total ?? 0;
         const through = Math.min(request.through ?? total, total);
-        if (emergency === undefined || emergency.unstaged.length === 0) {
+        if (emergency === undefined || emergency.recent.length === 0) {
           return { result: { through, unstaged: [] } };
         }
         const unstaged = await restoreCanaryAlerts(path, emergency);

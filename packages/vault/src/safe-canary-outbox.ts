@@ -78,17 +78,24 @@ export async function restoreCanaryAlerts(
   state: { total: number; recent: SafeCanaryIncident[]; unstaged: number[] },
 ): Promise<number[]> {
   const outbox = outboxPath(statePath);
-  const remaining = [];
-  for (const cursor of state.unstaged) {
-    const incident = state.recent[cursor - (state.total - state.recent.length) - 1];
-    if (incident === undefined) continue;
+  const pending = new Set(state.unstaged);
+  const remaining: number[] = [];
+  for (const [index, incident] of state.recent.entries()) {
+    const cursor = state.total - state.recent.length + index + 1;
+    const expected = { ...incident, cursor };
+    const wasPending = pending.has(cursor);
     try {
-      const expected = { ...incident, cursor };
-      const existing = await readIncident(outbox, cursor).catch((error: unknown) => {
-        if (error instanceof SafeApprovalStateDamagedError || error instanceof SyntaxError)
-          return undefined;
-        throw error;
-      });
+      let existing;
+      try {
+        existing = await readIncident(outbox, cursor);
+      } catch (error) {
+        if (!(error instanceof SafeApprovalStateDamagedError || error instanceof SyntaxError))
+          throw error;
+        // A file exists but is unreadable. Recover it from the committed audit copy.
+        await publishCanaryAlerts(statePath, cursor - 1, [incident]);
+        continue;
+      }
+      if (!wasPending) continue;
       if (existing === undefined || canonicalJson(existing) !== canonicalJson(expected)) {
         await publishCanaryAlerts(statePath, cursor - 1, [incident]);
       } else {
@@ -97,7 +104,7 @@ export async function restoreCanaryAlerts(
         await syncDirectory(dirname(outbox));
       }
     } catch {
-      remaining.push(cursor);
+      if (wasPending) remaining.push(cursor);
     }
   }
   return remaining;

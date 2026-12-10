@@ -867,7 +867,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     await writeFile(join(outbox, '73.json'), '{damaged');
     expect(
       (await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 })).incidents,
-    ).toMatchObject([{ cursor: 74 }]);
+    ).toMatchObject([{ cursor: 73, projectId: 'outbox-failure-project' }, { cursor: 74 }]);
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([]);
     const sync = vi
       .spyOn(approvalStore, 'syncDirectory')

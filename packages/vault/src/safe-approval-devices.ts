@@ -793,7 +793,17 @@ async function commitStop(path: string, state: SafeApprovalState): Promise<void>
     const text = serializeApprovalState(stateSchema.parse(state));
     if (text === undefined) throw new SafeApprovalRefusedError('busy');
     const digest = createHash('sha256').update(text).digest('hex');
-    await writeStateFile(stopPendingPath(path), digest);
+    try {
+      await writeStateFile(stopPendingPath(path), digest);
+    } catch (error) {
+      // The registry can live in a writable protection directory even when
+      // its parent will not accept a new marker.
+      const pending = await readStopPending(path);
+      if (pending !== undefined && pending !== digest) throw error;
+      await writeState(path, state);
+      if (pending !== undefined) await clearStopPending(path);
+      return;
+    }
     await writeState(path, state);
     await clearStopPending(path);
   } catch {
