@@ -2,6 +2,7 @@ import { generateKeyPairSync, verify } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import type { RequestOptions } from 'node:https';
+import type { ConnectionOptions, TLSSocket } from 'node:tls';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,6 +17,7 @@ import {
 } from './restricted-http-json-connector.js';
 
 interface TransportHooks {
+  connect?: (options: ConnectionOptions) => TLSSocket;
   request?: (
     options: RequestOptions,
     callback: (response: IncomingMessage) => void,
@@ -45,6 +47,15 @@ vi.mock('node:https', async (importOriginal) => {
       transportHooks.request
         ? transportHooks.request(options, callback)
         : actual.request(options, callback),
+  };
+});
+
+vi.mock('node:tls', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:tls')>();
+  return {
+    ...actual,
+    connect: (options: ConnectionOptions) =>
+      transportHooks.connect?.(options) ?? actual.connect(options),
   };
 });
 
@@ -1033,6 +1044,7 @@ describe('node restricted HTTP JSON transport', () => {
   afterEach(() => {
     delete transportHooks.request;
     delete transportHooks.lookup;
+    delete transportHooks.connect;
   });
 
   class FakeClientRequest extends EventEmitter {
@@ -1152,9 +1164,7 @@ describe('node restricted HTTP JSON transport', () => {
     expect(authorizeRequest).not.toHaveBeenCalled();
   });
 
-  // The approval is spent between the answer being judged public and the socket
-  // being handed an address — the narrowest window there is.
-  it('hands the whole public answer set to the socket after spending the approval', async () => {
+  it('hands the whole public answer set to the socket before authorization', async () => {
     const addresses = [
       { address: '2606:4700::1111', family: 6 },
       { address: '93.184.216.34', family: 4 },
@@ -1168,7 +1178,7 @@ describe('node restricted HTTP JSON transport', () => {
     const outcome = await runSocketLookup(await exchange, true);
     expect(outcome.error).toBeNull();
     expect(outcome.addresses).toEqual(addresses);
-    expect(authorizeRequest).toHaveBeenCalledOnce();
+    expect(authorizeRequest).not.toHaveBeenCalled();
   });
 
   it('selects the first answer when the socket asks for a single address', async () => {
@@ -1185,26 +1195,25 @@ describe('node restricted HTTP JSON transport', () => {
     expect(outcome).toEqual({ error: null, addresses: '93.184.216.34', family: 4 });
   });
 
-  it('refuses to resolve an address when the approval fence declines', async () => {
-    const transport = createNodeRestrictedHttpJsonTransport({
-      lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]),
-    });
+  it('waits for TLS before authorizing and withholds the socket if approval is refused', async () => {
+    const fixtures = new EventEmitter();
+    const destroy = vi.fn();
+    const socket = Object.assign(fixtures, { destroy, destroyed: false }) as unknown as TLSSocket;
+    const authorizeRequest = vi.fn(() => Promise.reject(new Error('approval no longer valid')));
+    transportHooks.connect = () => socket;
     const exchange = captureExchange();
-    const authorizeRequest = vi.fn(() => Promise.reject(new Error('approval already spent')));
-    const result = transport({
-      hostname: 'api.example.com',
-      method: 'GET',
-      path: '/v1/read',
-      headers: {},
-      timeoutMs: 1_000,
-      maxResponseBytes: 1_024,
-      authorizeRequest,
-    });
-    result.catch(() => undefined);
-
-    const outcome = await runSocketLookup(await exchange, true);
-    expect(outcome.error).toBeInstanceOf(RestrictedHttpJsonRejectedError);
-    expect(outcome.addresses).toBe('');
+    start(createNodeRestrictedHttpJsonTransport(), { authorizeRequest });
+    const opened = await exchange;
+    const ready = vi.fn();
+    expect(opened.options.createConnection?.(opened.options, ready)).toBeUndefined();
+    expect(authorizeRequest).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
+    socket.emit('secureConnect');
+    await vi.waitFor(() =>
+      expect(ready).toHaveBeenCalledWith(expect.any(RestrictedHttpJsonRejectedError), socket),
+    );
+    expect(destroy).toHaveBeenCalledOnce();
+    delete transportHooks.connect;
   });
 
   // Without an injected resolver the transport uses the system one, and it must
@@ -1327,7 +1336,7 @@ describe('node restricted HTTP JSON transport', () => {
       method: 'POST',
       path: '/v1/customers',
       servername: 'api.example.com',
-      agent: false,
+      createConnection: expect.any(Function),
     });
     expect(Buffer.concat(opened.outgoing.written).toString('utf8')).toBe(body.toString('utf8'));
     expect(opened.outgoing.ended).toBe(true);

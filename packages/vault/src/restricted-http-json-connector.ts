@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
-import { isIP } from 'node:net';
+import { isIP, type LookupFunction } from 'node:net';
+import { connect as tlsConnect } from 'node:tls';
 
 import { z } from 'zod';
 import {
@@ -272,6 +273,28 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
   return async (request) => {
     return new Promise<RestrictedHttpJsonTransportResult>((resolve, reject) => {
       const fail = (): void => reject(rejected());
+      const signal =
+        request.signal === undefined
+          ? AbortSignal.timeout(request.timeoutMs)
+          : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]);
+      const guardedLookup: LookupFunction = (_hostname, lookupOptions, callback) => {
+        void (async () => {
+          try {
+            const addresses = await lookup(request.hostname, { all: true, verbatim: true });
+            if (
+              addresses.length === 0 ||
+              addresses.some((entry) => isForbiddenAddress(entry.address))
+            ) {
+              throw rejected();
+            }
+            const selected = addresses[0]!;
+            if (lookupOptions.all === true) callback(null, addresses);
+            else callback(null, selected.address, selected.family);
+          } catch {
+            callback(rejected(), '', 4);
+          }
+        })();
+      };
       const outgoing = httpsRequest(
         {
           protocol: 'https:',
@@ -281,34 +304,46 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
           path: request.path,
           headers: request.headers,
           servername: request.hostname,
-          signal:
-            request.signal === undefined
-              ? AbortSignal.timeout(request.timeoutMs)
-              : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]),
-          // A reused keep-alive socket would skip lookup and therefore the at-most-once approval
-          // fence inside it. A fresh connection binds every approved call to one guarded lookup.
-          agent: false,
-          lookup: (_hostname, lookupOptions, callback) => {
-            void (async () => {
-              try {
-                const addresses = await lookup(request.hostname, { all: true, verbatim: true });
-                if (
-                  addresses.length === 0 ||
-                  addresses.some((entry) => isForbiddenAddress(entry.address))
-                ) {
-                  throw rejected();
+          signal,
+          lookup: guardedLookup,
+          // Hand the socket to the HTTP client only after TLS and Safe authorization.
+          // Until then Node can buffer the request but cannot put its credentials on the wire.
+          createConnection: (_options, ready) => {
+            const socket = tlsConnect({
+              host: request.hostname,
+              servername: request.hostname,
+              port: 443,
+              lookup: guardedLookup,
+            });
+            let settled = false;
+            const onFailure = () => {
+              if (settled) return;
+              settled = true;
+              signal.removeEventListener('abort', onFailure);
+              socket.destroy();
+              ready(rejected(), socket);
+            };
+            signal.addEventListener('abort', onFailure, { once: true });
+            if (signal.aborted) onFailure();
+            socket.once('error', onFailure);
+            socket.once('close', onFailure);
+            socket.once('secureConnect', () => {
+              void (async () => {
+                try {
+                  await request.authorizeRequest();
+                  signal.throwIfAborted();
+                  if (settled || socket.destroyed) return;
+                  settled = true;
+                  signal.removeEventListener('abort', onFailure);
+                  socket.removeListener('error', onFailure);
+                  socket.removeListener('close', onFailure);
+                  ready(null, socket);
+                } catch {
+                  onFailure();
                 }
-                await request.authorizeRequest();
-                const selected = addresses[0]!;
-                if (lookupOptions.all === true) {
-                  callback(null, addresses);
-                } else {
-                  callback(null, selected.address, selected.family);
-                }
-              } catch {
-                callback(rejected(), '', 4);
-              }
-            })();
+              })();
+            });
+            return undefined;
           },
         },
         (response) => {

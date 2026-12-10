@@ -938,14 +938,13 @@ describe('placeholder gateway', () => {
 
   it('does not send credentials to a destination removed during TLS setup', async () => {
     const otherHost = 'other.example.com';
-    let placeholder: string;
     await start({
       lookup: (hostname, options, callback) => {
         registry.renew({ placeholder, destinations: [otherHost], ttlSeconds: 60 });
         loopback(hostname, options, callback);
       },
     });
-    placeholder = registry.issue(
+    const placeholder = registry.issue(
       {
         purpose: 'cli',
         projectId: 'project-1',
