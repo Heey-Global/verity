@@ -819,7 +819,6 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       1,
     );
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.recent).toHaveLength(2);
-
     await publishCanaryAlerts(path, 2, [
       {
         projectId: target,
@@ -847,7 +846,6 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     expect(all.every(({ secretId }) => secretId === canary.secret.id)).toBe(true);
     expect((await stop()).state).toMatchObject({ stopped: true, sequence: 38 });
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.total).toBe(72);
-
     const outbox = `${path}.canary-alerts`;
     const parked = `${outbox}.parked`;
     await rename(outbox, parked);
@@ -871,7 +869,6 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       (await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 })).incidents,
     ).toMatchObject([{ cursor: 74 }]);
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([]);
-
     const sync = vi
       .spyOn(approvalStore, 'syncDirectory')
       .mockRejectedValueOnce(new Error('outbox sync failed'));

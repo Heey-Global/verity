@@ -166,6 +166,7 @@ export async function updateCanaryDelivery(
   if (!matches) return {};
   if (request.action === 'acknowledge') {
     await unlink(incidentPath(outbox, cursor));
+    await syncDirectory(outbox);
     await rm(checkpoints, { recursive: true, force: true });
     await syncDirectory(outbox);
   } else {

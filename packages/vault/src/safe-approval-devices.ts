@@ -55,6 +55,8 @@ export const SAFE_APPROVAL_LOG_LIMIT = 256;
 const SAFE_CONSUMED_APPROVALS_MAX = 4096;
 const failedApprovalDirectories = new Set<string>();
 const STATE_MAX_BYTES = 2 * 1024 * 1024;
+const EMERGENCY_STATE_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_REGISTRY_FILE_BYTES = STATE_MAX_BYTES + EMERGENCY_STATE_MAX_BYTES + 32;
 
 const logEntrySchema = z
   .object({
@@ -570,10 +572,15 @@ export async function readSafeApprovalState(
   }
   // A damaged file must not start over empty: that would reopen trust on first use.
   const parsed =
-    raw.length > STATE_MAX_BYTES
+    raw.length > MAX_REGISTRY_FILE_BYTES
       ? undefined
       : stateSchema.safeParse(safeJson(raw.toString('utf8')));
-  if (parsed?.success !== true) throw new SafeApprovalStateDamagedError();
+  if (
+    parsed?.success !== true ||
+    (raw.length > STATE_MAX_BYTES && serializeApprovalState(parsed.data) === undefined)
+  ) {
+    throw new SafeApprovalStateDamagedError();
+  }
   if (
     protectedDirectory &&
     (parsed.data.protections === undefined ||
@@ -734,9 +741,20 @@ function safeJson(text: string): unknown {
   }
 }
 
+function serializeApprovalState(state: SafeApprovalState): string | undefined {
+  const { emergency, ...approval } = state;
+  const approvalJson = JSON.stringify(approval);
+  if (Buffer.byteLength(approvalJson) >= STATE_MAX_BYTES) return undefined;
+  if (emergency === undefined) return `${approvalJson}\n`;
+  const emergencyJson = JSON.stringify(emergency);
+  // Device activity and the growing protection registry cannot spend stop-state capacity.
+  if (Buffer.byteLength(emergencyJson) > EMERGENCY_STATE_MAX_BYTES) return undefined;
+  return `${approvalJson.slice(0, -1)},"emergency":${emergencyJson}}\n`;
+}
+
 async function writeState(path: string, state: SafeApprovalState): Promise<void> {
-  const text = `${JSON.stringify(stateSchema.parse(state))}\n`;
-  if (Buffer.byteLength(text) > STATE_MAX_BYTES) throw new SafeApprovalRefusedError('busy');
+  const text = serializeApprovalState(stateSchema.parse(state));
+  if (text === undefined) throw new SafeApprovalRefusedError('busy');
   if (state.protections === undefined) {
     await writeStateFile(path, text);
     return;
