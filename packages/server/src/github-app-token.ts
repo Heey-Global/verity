@@ -49,8 +49,8 @@ export class GitHubAppTokenMintError extends Error {
   }
 }
 
-/** GitHub refused a mint by the repository ID Verity recorded for a name. The ID
- *  is never traded for the name, so only correcting the stale record helps. */
+/** GitHub refused a mint by the repository ID Verity recorded for a name, and the
+ *  name could not be verified as a deleted-and-recreated replacement either. */
 export class GitHubRepositoryIdRefusedError extends GitHubAppTokenMintError {
   constructor(
     readonly repositoryId: string,
@@ -81,7 +81,7 @@ export function describeGitHubProjectTokenMintFailure(
   if (error instanceof GitHubRepositoryIdRefusedError)
     return {
       statusCode: 409,
-      error: `GitHub refuses a token for repository ID ${error.repositoryId}, which Verity has recorded for ${name} (HTTP 422). If the Verity GitHub App installation includes ${name} and no permission request is waiting for approval, that ID is stale: the repository was probably deleted, recreated or transferred, and Verity never swaps a recorded ID for whatever repository holds the name now. An administrator then has to correct the project or project repository record for ${name}, then try again.`,
+      error: `GitHub refuses a token for repository ID ${error.repositoryId}, which Verity has recorded for ${name} (HTTP 422). Verity follows a repository that was deleted and recreated under the same name automatically, but could not confirm that here: the old repository may still exist, or ${name} is not reachable for the Verity GitHub App. Check that the app installation includes ${name} and that no permission request is waiting for approval; if the repository was transferred or renamed, an administrator has to correct the project or project repository record for ${name}, then try again.`,
     };
   // Other failures (key parsing, network, repository identity) may name internal
   // details; the caller logs them, the response stays generic.
