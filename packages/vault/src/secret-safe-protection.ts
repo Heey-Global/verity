@@ -179,7 +179,7 @@ export async function authorizeHttp(
       result: undefined,
       approval,
       verifyOnly,
-      beforeCommit: async () => signal?.throwIfAborted(),
+      beforeCommit: () => signal?.throwIfAborted(),
     };
   });
   if (

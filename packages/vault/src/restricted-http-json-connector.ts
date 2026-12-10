@@ -315,10 +315,13 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
               port: 443,
               lookup: guardedLookup,
             });
+            const upstreamCancelled = new AbortController();
+            const dispatchSignal = AbortSignal.any([signal, upstreamCancelled.signal]);
             let settled = false;
             const onFailure = () => {
               if (settled) return;
               settled = true;
+              upstreamCancelled.abort();
               signal.removeEventListener('abort', onFailure);
               socket.destroy();
               ready(rejected(), socket);
@@ -330,8 +333,8 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
             socket.once('secureConnect', () => {
               void (async () => {
                 try {
-                  await request.authorizeRequest(signal);
-                  signal.throwIfAborted();
+                  await request.authorizeRequest(dispatchSignal);
+                  dispatchSignal.throwIfAborted();
                   if (settled || socket.destroyed) return;
                   settled = true;
                   signal.removeEventListener('abort', onFailure);

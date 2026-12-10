@@ -629,7 +629,7 @@ export function transactSafeApproval<T>(
     protection?: ProtectionEntry;
     verifyOnly?: boolean;
     retry?: boolean;
-    beforeCommit?: () => Promise<void>;
+    beforeCommit?: () => void | Promise<void>;
   },
 ): Promise<T> {
   return serialized(path, async () => {

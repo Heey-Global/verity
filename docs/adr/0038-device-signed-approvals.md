@@ -129,7 +129,9 @@ It checks the parsed CLI request digest and the signed secret versions and
 delivery modes before returning any plaintext or placeholders. The Server
 starts the command in the sandbox. Placeholders retain the existing project,
 peer and destination checks, and renewal cannot extend them beyond the
-signature's expiry. A signed protection or value change revokes live
+signature's expiry. The plaintext audit records the Safe's intent before
+dispatch. A later cancellation or write failure can prevent delivery.
+A signed protection or value change revokes live
 placeholders for that secret.
 
 ### What a device signs
