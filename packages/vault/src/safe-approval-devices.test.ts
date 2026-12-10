@@ -964,6 +964,22 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     );
   });
 
+  it('rejects a parseable protection record missing its value fence', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const original = await stored(socketPath, makeBinding());
+    await protect(socketPath, signer, original);
+    const state = await readSafeApprovalState(path);
+    await writeFile(
+      path,
+      JSON.stringify({
+        ...state,
+        protections: [{ projectId, secretId: identity.secretId, protection: 'device' }],
+      }),
+    );
+    await refused(accessSafeSecretProtection({ socketPath, ...identity }), 'damaged');
+  });
+
   it('fails closed if the protected state directory is lost', async () => {
     const socketPath = await start();
     const signer = await enrollLive(socketPath);

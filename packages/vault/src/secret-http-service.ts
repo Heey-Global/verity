@@ -787,6 +787,11 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
             for (const secret of secrets) protectedUse(state, secret);
             return { result: undefined, approval, verifyOnly };
           }),
+        recheck: (secrets) =>
+          approvalTransaction(context, (state) => {
+            for (const secret of secrets) protectedUse(state, secret);
+            return { result: undefined };
+          }),
         resolve: (source) => resolveSource(context, source, projectId, resolution),
         logRelease: (secret) => logRelease(context, secret, projectId),
         signal: resolution,

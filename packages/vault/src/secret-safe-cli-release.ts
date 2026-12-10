@@ -74,6 +74,7 @@ export async function releaseCliDeliveries(
       secrets: readonly BuiltinSecretSource['secret'][],
       verifyOnly: boolean,
     ) => Promise<void>;
+    recheck: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
     resolve: (source: SecretReleaseSource) => Promise<Uint8Array>;
     logRelease: (secret: BuiltinSecretSource['secret']) => Promise<void>;
     signal: AbortSignal;
@@ -102,6 +103,7 @@ export async function releaseCliDeliveries(
     string,
     { projectId: string; valueSha256: string; signed: (typeof statement.secrets)[number] }
   >();
+  const sourceForAlias = new Map<string, string>();
   for (const [index, delivery] of deliveries.entries()) {
     const requested = request.secrets[index]!;
     if (
@@ -112,6 +114,12 @@ export async function releaseCliDeliveries(
     ) {
       throw new SafeApprovalRefusedError('malformed');
     }
+    const sourceFingerprint = sha256(canonicalJson(delivery.source));
+    const previousSource = sourceForAlias.get(requested.secretAlias);
+    if (previousSource !== undefined && previousSource !== sourceFingerprint) {
+      throw new SafeApprovalRefusedError('malformed');
+    }
+    sourceForAlias.set(requested.secretAlias, sourceFingerprint);
     if ('storage' in delivery.source) {
       const { id, version, projectId: ownerProjectId } = delivery.source.secret;
       const item =
@@ -199,6 +207,7 @@ export async function releaseCliDeliveries(
     for (const { delivery, source } of deliveries) {
       if (delivery === 'plaintext' && 'storage' in source) await options.logRelease(source.secret);
     }
+    await options.recheck(secrets);
     releaseReservation?.();
     const expiry = Date.parse(statement.expiresAt);
     if (registry?.protectionRevision !== protectionRevision)

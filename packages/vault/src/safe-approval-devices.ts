@@ -83,7 +83,11 @@ const protectionEntrySchema = z
     importReceipt: importReceiptSchema.optional(),
   })
   .strict()
-  .refine((entry) => (entry.version === undefined) === (entry.valueSha256 === undefined));
+  .refine((entry) =>
+    entry.protection === 'none' && entry.version === undefined
+      ? entry.valueSha256 === undefined
+      : entry.version !== undefined && entry.valueSha256 !== undefined,
+  );
 
 const stateSchema = z
   .object({

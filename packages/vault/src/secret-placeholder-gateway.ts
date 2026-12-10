@@ -394,7 +394,8 @@ async function handleRequest(
     return refuse(response, 421, 'the Host header names another host than the tunnel');
   }
   try {
-    await registry.validateProtection(peer, host);
+    const protection = registry.validateProtection(peer, host);
+    if (protection !== undefined) await protection;
   } catch {
     return refuse(response, 403, 'the Safe cannot verify placeholder protection');
   }
