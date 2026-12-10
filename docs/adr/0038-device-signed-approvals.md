@@ -234,7 +234,11 @@ match.
 
 The Safe reports `device-approval` for device management and
 `secret-protection` for enforcement. The Server requires the enforcement
-capability before it offers protection. An older Safe gets no fallback: protected secrets remain unusable there.
+capability before it offers protection. The Server rollout in step 5 must
+also require it before sending any use of an already protected secret,
+including through a legacy delivery route. This protects mixed-version
+deployments once the Server integrates the enforcement capability. A gateway
+rollback on a volume with active protection needs that Server-side guard.
 
 ## Security boundary
 
