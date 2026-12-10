@@ -50,6 +50,7 @@ export const SAFE_APPROVAL_LOG_LIMIT = 256;
 /** Unexpired approval IDs the Safe remembers at once. A full record refuses new approvals
  *  rather than forget one that could still be replayed. */
 const SAFE_CONSUMED_APPROVALS_MAX = 4096;
+const failedApprovalDirectories = new Set<string>();
 const STATE_MAX_BYTES = 2 * 1024 * 1024;
 
 const logEntrySchema = z
@@ -153,6 +154,26 @@ export class SafeApprovalStateDamagedError extends Error {
     super('The Safe approval state is damaged.');
     this.name = 'SafeApprovalStateDamagedError';
   }
+}
+
+function pendingRestorePath(path: string): string {
+  return `${path}.restore-pending`;
+}
+
+/** Written by the trusted host before installing a restored master key. */
+export async function requireRestoredProtectionState(
+  masterKeyPath: string,
+  owner: { uid: number; gid: number },
+): Promise<void> {
+  const marker = pendingRestorePath(safeApprovalStatePath(masterKeyPath));
+  const handle = await open(marker, 'a', 0o600);
+  try {
+    await handle.chown(owner.uid, owner.gid);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await syncDirectory(dirname(marker));
 }
 
 /** The state file beside the master key: device trust belongs to the volume of the values. */
@@ -453,7 +474,12 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
     state = await readStateOrEmptyAsIs(path, now);
   } catch (error) {
     if (!(error instanceof SafeApprovalStateDamagedError)) throw error;
-    if ((await protectedRegistryActive(path)) || (await protectedStoreExists(path))) throw error;
+    if (
+      (await protectedRegistryActive(path)) ||
+      (await protectedStoreExists(path)) ||
+      (await restorePending(path))
+    )
+      throw error;
     // The reset is the host's deliberate start-over, also for a damaged file: keep that
     // file for inspection and begin a new log, which records the reset first.
     await rename(path, `${path}.damaged-${now.getTime()}-${randomBytes(4).toString('hex')}`);
@@ -490,8 +516,16 @@ export function listApprovalDevices(options: {
 /** The registry and log as stored; `undefined` before the first enrollment. It does not
  *  apply a pending host reset: decide on trust only through the queued functions here. */
 export async function readSafeApprovalState(path: string): Promise<SafeApprovalState | undefined> {
+  if (
+    failedApprovalDirectories.has(dirname(path)) ||
+    failedApprovalDirectories.has(protectionDirectory(path))
+  ) {
+    throw new SafeApprovalStateDamagedError();
+  }
   const protectedDirectory =
     (await protectedRegistryActive(path)) || (await protectedStoreExists(path));
+  if (!protectedDirectory && (await restorePending(path)))
+    throw new SafeApprovalStateDamagedError();
   const statePath = protectedDirectory ? join(protectionDirectory(path), 'state.json') : path;
   let raw: Buffer;
   try {
@@ -518,6 +552,16 @@ export async function readSafeApprovalState(path: string): Promise<SafeApprovalS
 
 function protectionDirectory(path: string): string {
   return `${path}.protection`;
+}
+
+async function restorePending(path: string): Promise<boolean> {
+  try {
+    await stat(pendingRestorePath(path));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 async function protectedStoreExists(path: string): Promise<boolean> {
@@ -692,11 +736,18 @@ async function writeStateFile(path: string, text: string): Promise<void> {
 }
 
 async function syncDirectory(path: string): Promise<void> {
-  const directory = await open(path, 'r').catch(() => undefined);
   try {
-    await directory?.sync().catch(() => undefined);
-  } finally {
-    await directory?.close().catch(() => undefined);
+    const directory = await open(path, 'r');
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close().catch(() => undefined);
+    }
+  } catch (error) {
+    // The rename may be visible but not durable. Fail closed for this process,
+    // including live placeholder lookups, until the state can be checked on restart.
+    failedApprovalDirectories.add(path);
+    throw error;
   }
 }
 

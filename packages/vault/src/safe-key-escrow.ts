@@ -3,6 +3,7 @@ import { chmod, chown, link, open, readFile, rename, unlink } from 'node:fs/prom
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { isBackupRecipient } from './backup-recipient.js';
+import { requireRestoredProtectionState } from './safe-approval-devices.js';
 import { SafeKeyringError, safeMasterKeyId, type SafeKeyring } from './safe-keyring.js';
 
 /**
@@ -257,6 +258,7 @@ export async function restoreSafeMasterKey(options: {
     existing.fill(0);
     if (!same) throw new SafeKeyEscrowRefusedError('The Safe already holds another master key.');
   } else {
+    await requireRestoredProtectionState(keyPath, owner);
     const temporary = join(directory, `.safe-master-${randomBytes(8).toString('hex')}`);
     try {
       const handle = await open(temporary, 'wx', 0o600);

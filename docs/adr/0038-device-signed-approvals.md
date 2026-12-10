@@ -105,6 +105,12 @@ replaces the device-only registry with a link to the new state. A staged protect
 link makes loss of its file or directory an error. A normal device reset
 preserves this state.
 Restore the intact state before using built-in secrets after corruption.
+Master-key escrow does not include that state. Restoring a key onto an empty
+Safe volume blocks built-in delivery and key operations while
+`safe-approvals.json.restore-pending` is present and the protected state is
+missing. Restore the matching Safe state directory as well. After verifying
+that a backup predates protection, a host administrator can remove the
+restore marker to resume built-in operations.
 
 The Safe commits each protected import with its consumed approval ID and
 a compact receipt before replying. If the reply is lost, the same signed

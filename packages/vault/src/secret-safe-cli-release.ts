@@ -94,7 +94,6 @@ export async function releaseCliDeliveries(
     throw new SafeApprovalRefusedError('malformed');
   }
   const { registry } = options;
-  const protectionRevision = registry?.protectionRevision;
   const validPeer = (binding: SecretPlaceholderIssue) =>
     binding.purpose === 'cli' &&
     binding.projectId === projectId &&
@@ -210,8 +209,6 @@ export async function releaseCliDeliveries(
     await options.recheck(secrets);
     releaseReservation?.();
     const expiry = Date.parse(statement.expiresAt);
-    if (registry?.protectionRevision !== protectionRevision)
-      throw new SafeApprovalRefusedError('approval-required');
     if (Date.now() >= expiry || options.signal.aborted)
       throw new SafeApprovalRefusedError('expired');
     const result = deliveries.map((item, index) => {
@@ -222,16 +219,12 @@ export async function releaseCliDeliveries(
           value: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64'),
         };
       }
-      if (
-        registry === undefined ||
-        protectionRevision === undefined ||
-        !validPeer(item.placeholder)
-      )
+      if (registry === undefined || !validPeer(item.placeholder))
         throw new SecretPlaceholderRefusedError();
       const placeholder = registry.issue(item.placeholder, value, {
         approvalExpiresAtMs: expiry,
         secret: 'storage' in item.source ? item.source.secret : undefined,
-        protectionRevision,
+        protectionRevision: registry.protectionRevision,
         checkProtectionState: options.checkProtectionState,
       });
       issued.push(placeholder.placeholder);
