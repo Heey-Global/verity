@@ -320,6 +320,18 @@ describe('rename-stable project token mint', () => {
     expect(known.replacements).toEqual([]);
   });
 
+  it('keeps refusing when the replacement moved no record', async () => {
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const known = identity({ 'heey-global/sellfast': '4242' });
+    const store: GitHubRepositoryIdentity = {
+      ...known.store,
+      replaceDeleted: () => Promise.resolve([]),
+    };
+    await expect(
+      mint(gh.fetch, store)({ owner: 'heey-global', repo: 'sellfast' }),
+    ).rejects.toBeInstanceOf(GitHubRepositoryIdRefusedError);
+  });
+
   // Each case leaves the recorded ID in place: either the old repository still
   // exists (the installation only lost it), or the name gives no clean answer.
   it.each([
