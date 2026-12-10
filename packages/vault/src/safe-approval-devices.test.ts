@@ -7,6 +7,9 @@ import {
   DEVICE_APPROVAL_DOMAIN,
   canonicalJson,
   deviceApprovalSigningText,
+  deviceApprovalRequestPreimage,
+  safeImportBindingText,
+  type SafeImportBinding,
   type ApprovalDevice,
   type DeviceApprovalStatement,
   type DeviceSignedApproval,
@@ -26,9 +29,20 @@ import {
   safeApprovalFingerprint,
   type SafeApprovalRefusal,
 } from './safe-approval-devices.js';
+import { sealForSafe } from './safe-import-test-seal.js';
+import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import { createSafeKeyring } from './safe-keyring.js';
 import {
+  accessSafeSecretProtection,
   assertSecretSafeOperation,
+  importSafeSecret,
+  issueSecretPlaceholder,
+  revokeSecretPlaceholder,
+  releaseSafeCliSecrets,
+  releaseSecretValue,
+  renewSecretPlaceholder,
+  useSecretHttp,
+  type BuiltinSecretSource,
   enrollSafeApprovalDevice,
   listSafeApprovalDevices,
   removeSafeApprovalDevice,
@@ -563,5 +577,330 @@ describe('approval devices on the Safe socket (ADR 0038)', () => {
     await expect(
       enrollSafeApprovalDevice({ socketPath, enrollment: { enrollment: enrollmentOf(device()) } }),
     ).rejects.toBeInstanceOf(SafeApprovalRefusedError);
+  });
+});
+
+describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
+  const projectId = 'shop';
+  const peer = '1'.repeat(64);
+  const registry = new SecretPlaceholderRegistry();
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+  const identity = { projectId, secretId: 'secret_one' };
+  const makeBinding = (binding = identity, version = 1): SafeImportBinding => ({
+    ...binding,
+    version,
+    name: binding.secretId.toUpperCase(),
+    owner: { kind: 'project', projectId },
+    importKeyId: keyring.importKey.keyId,
+  });
+  const approve = (
+    signer: TestDevice,
+    fields:
+      | Omit<
+          Extract<DeviceApprovalStatement, { kind: 'protection' }>,
+          keyof ReturnType<typeof common>
+        >
+      | Omit<Extract<DeviceApprovalStatement, { kind: 'value' }>, keyof ReturnType<typeof common>>
+      | Omit<Extract<DeviceApprovalStatement, { kind: 'http' }>, keyof ReturnType<typeof common>>
+      | Omit<Extract<DeviceApprovalStatement, { kind: 'cli' }>, keyof ReturnType<typeof common>>,
+  ) => signed(signer, { ...common(signer, { issuedAt: new Date() }), ...fields });
+  async function start() {
+    const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+    server = await startSecretHttpServer({
+      socketPath,
+      keyring,
+      approvalStatePath: path,
+      placeholders: () => registry,
+      placeholderPeerProject: (fingerprint) => (fingerprint === peer ? projectId : undefined),
+      resolveSecret: () => Promise.reject(new Error('unexpected Doppler source')),
+      releaseLogPath: join(root, 'releases.json'),
+      transport: async (request) => {
+        await request.authorizeRequest();
+        return { status: 200, body: '{"ok":true}' };
+      },
+    });
+    return socketPath;
+  }
+
+  async function enrollLive(socketPath: string) {
+    const signer = device();
+    await enrollSafeApprovalDevice({
+      socketPath,
+      enrollment: {
+        enrollment: signed(signer, {
+          ...common(signer, { issuedAt: new Date() }),
+          kind: 'device-enroll',
+          device: deviceFields(signer),
+        }),
+      },
+    });
+    return signer;
+  }
+
+  async function stored(
+    socketPath: string,
+    binding: SafeImportBinding,
+    approval?: DeviceSignedApproval,
+    envelope = sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('the-long-secret')),
+  ) {
+    const result = await importSafeSecret({
+      socketPath,
+      binding,
+      envelope,
+      approval,
+    });
+    const { secretId: id, projectId, owner, name, version } = binding;
+    return {
+      storage: 'builtin',
+      reference: name,
+      ownerKey: result.ownerKey,
+      secret: { ...result.sealed, id, projectId, owner, name, version },
+    } satisfies BuiltinSecretSource;
+  }
+
+  const protect = (socketPath: string, signer: TestDevice, target = identity) =>
+    accessSafeSecretProtection({
+      socketPath,
+      ...target,
+      approval: approve(signer, { ...target, kind: 'protection', protection: 'device' }),
+    });
+
+  it('binds HTTP to the request and consumes once across parallel calls and restart', async () => {
+    let socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const secret = await stored(socketPath, makeBinding());
+    await protect(socketPath, signer);
+    const request = {
+      url: 'https://api.example.com/data',
+      secretAlias: secret.reference,
+      auth: { kind: 'static', header: 'authorization', scheme: 'Bearer' },
+    } as const;
+    const run = (approval?: DeviceSignedApproval, url: string = request.url) =>
+      useSecretHttp({
+        socketPath,
+        projectId,
+        request: { ...request, url },
+        secrets: [secret],
+        approval,
+        authorize: async () => true,
+      });
+    const statement = {
+      kind: 'http',
+      projectId,
+      host: 'api.example.com',
+      requestSha256: hash(deviceApprovalRequestPreimage('http', request)),
+      secrets: [{ secretId: secret.secret.id, version: 1 }],
+    } as const;
+    const valid = { ...statement, secrets: [...statement.secrets] };
+    const approval = approve(signer, valid);
+    await refused(run(), 'approval-required');
+    await refused(run(approval, 'https://api.example.com/elsewhere'), 'malformed');
+    await refused(run(approve(signer, { ...valid, host: 'other.example.com' })), 'malformed');
+    await refused(run(approve(signer, { ...valid, projectId: 'other' })), 'malformed');
+    await refused(
+      run(
+        approve(signer, {
+          ...valid,
+          secrets: [{ secretId: secret.secret.id, version: 2 }],
+        }),
+      ),
+      'malformed',
+    );
+    const results = await Promise.allSettled([run(approval), run(approval)]);
+    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    await server?.close();
+    socketPath = await start();
+    await refused(run(approval), 'replayed');
+  });
+
+  it('binds mixed CLI delivery and caps renewals at the signed end', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const second = { projectId, secretId: 'secret_two' };
+    const plain = await stored(socketPath, makeBinding());
+    const placeholderSource = await stored(socketPath, makeBinding(second));
+    await protect(socketPath, signer);
+    await protect(socketPath, signer, second);
+    const request = {
+      command: ['/usr/bin/example'],
+      secrets: [
+        { secretAlias: plain.reference, env: 'PLAIN', plaintext: true as const },
+        { secretAlias: placeholderSource.reference, env: 'PLACEHOLDER' },
+      ],
+    };
+    const approval = approve(signer, {
+      kind: 'cli',
+      projectId,
+      requestSha256: hash(deviceApprovalRequestPreimage('cli', request)),
+      secrets: [
+        { secretId: plain.secret.id, version: 1, delivery: 'plaintext' },
+        {
+          secretId: placeholderSource.secret.id,
+          version: 1,
+          delivery: 'placeholder',
+          destinations: ['api.example.com'],
+        },
+      ],
+    });
+    const deliveries = [
+      { delivery: 'plaintext', source: plain },
+      {
+        delivery: 'placeholder',
+        source: placeholderSource,
+        placeholder: {
+          purpose: 'cli',
+          projectId,
+          peerFingerprint: peer,
+          destinations: ['api.example.com'],
+          ttlSeconds: 900,
+        },
+      },
+    ] satisfies Parameters<typeof releaseSafeCliSecrets>[0]['deliveries'];
+    const run = () =>
+      releaseSafeCliSecrets({ socketPath, projectId, request, approval, deliveries });
+    await refused(
+      releaseSafeCliSecrets({
+        socketPath,
+        projectId,
+        request,
+        approval,
+        deliveries: [deliveries[0]!, { delivery: 'plaintext', source: placeholderSource }],
+      }),
+      'malformed',
+    );
+    const destination = deliveries[1]!;
+    if (destination.delivery !== 'placeholder') throw new Error('expected a placeholder delivery');
+    await refused(
+      releaseSafeCliSecrets({
+        socketPath,
+        projectId,
+        request,
+        approval,
+        deliveries: [
+          deliveries[0]!,
+          {
+            ...destination,
+            placeholder: {
+              ...destination.placeholder,
+              destinations: ['other.example.com'],
+            },
+          },
+        ],
+      }),
+      'malformed',
+    );
+    const [cleartext, placeholder] = await run();
+    expect(cleartext).toEqual({
+      delivery: 'plaintext',
+      value: Buffer.from('the-long-secret').toString('base64'),
+    });
+    expect(placeholder?.delivery).toBe('placeholder');
+    if (placeholder?.delivery !== 'placeholder') throw new Error('expected a placeholder');
+    expect(placeholder.expiresAt).toBe(approval.statement.expiresAt);
+    const renewed = await renewSecretPlaceholder({
+      socketPath,
+      request: {
+        placeholder: placeholder.placeholder,
+        destinations: ['api.example.com'],
+        ttlSeconds: 900,
+      },
+    });
+    expect(renewed.expiresAt).toBe(approval.statement.expiresAt);
+    await refused(run(), 'replayed');
+    await revokeSecretPlaceholder({
+      socketPath,
+      request: { placeholder: placeholder.placeholder },
+    });
+    await expect(
+      renewSecretPlaceholder({
+        socketPath,
+        request: {
+          placeholder: placeholder.placeholder,
+          destinations: ['api.example.com'],
+          ttlSeconds: 900,
+        },
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('revokes an existing placeholder when protection is enabled', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const { storage, secret, ownerKey } = await stored(socketPath, makeBinding());
+    const source = { storage, secret, ownerKey };
+    const request = {
+      purpose: 'cli' as const,
+      projectId,
+      peerFingerprint: peer,
+      destinations: ['api.example.com'],
+      ttlSeconds: 900,
+    };
+    const before = await issueSecretPlaceholder({ socketPath, request, source });
+    await protect(socketPath, signer);
+    await expect(
+      renewSecretPlaceholder({
+        socketPath,
+        request: {
+          placeholder: before.placeholder,
+          destinations: request.destinations,
+          ttlSeconds: 900,
+        },
+      }),
+    ).rejects.toThrow();
+    await expect(issueSecretPlaceholder({ socketPath, request, source })).rejects.toThrow();
+  });
+
+  it('retains the version fence on reset and fails closed on damaged protection state', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const old = await stored(socketPath, makeBinding());
+    const binding = makeBinding(identity, 2);
+    const alternate = await stored(socketPath, binding);
+    await protect(socketPath, signer);
+    await refused(stored(socketPath, binding), 'approval-required');
+    const envelope = sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('new-value'));
+    const approval = approve(signer, {
+      ...identity,
+      kind: 'value',
+      version: 2,
+      bindingSha256: hash(safeImportBindingText(binding)),
+      envelopeSha256: hash(canonicalJson(envelope)),
+    });
+    await refused(stored(socketPath, binding, approval), 'malformed');
+    const updated = await stored(socketPath, binding, approval, envelope);
+    const request = {
+      url: 'https://api.example.com/data',
+      secretAlias: updated.reference,
+      auth: { kind: 'static', header: 'authorization', scheme: 'Bearer' },
+    } as const;
+    const useApproval = approve(signer, {
+      kind: 'http',
+      projectId,
+      host: 'api.example.com',
+      requestSha256: hash(deviceApprovalRequestPreimage('http', request)),
+      secrets: [{ secretId: binding.secretId, version: 2 }],
+    });
+    const run = (secret: BuiltinSecretSource) =>
+      useSecretHttp({
+        socketPath,
+        projectId,
+        request,
+        secrets: [secret],
+        approval: useApproval,
+        authorize: async () => true,
+      });
+    await refused(run(alternate), 'approval-required');
+    await expect(run(updated)).resolves.toMatchObject({ status: 200 });
+    const source = { storage: old.storage, secret: old.secret, ownerKey: old.ownerKey };
+    await refused(releaseSecretValue({ socketPath, projectId, source }), 'approval-required');
+    await requestApprovalDeviceReset({ path });
+    expect(await accessSafeSecretProtection({ socketPath, ...identity })).toMatchObject({
+      protection: 'device',
+      version: 2,
+    });
+    await writeFile(path, 'damaged');
+    await requestApprovalDeviceReset({ path });
+    await refused(accessSafeSecretProtection({ socketPath, ...identity }), 'damaged');
+    await refused(releaseSecretValue({ socketPath, projectId, source }), 'damaged');
   });
 });

@@ -80,7 +80,12 @@ describe('device approval encoding (ADR 0038)', () => {
       kind: 'cli',
       expiresAt: '2026-12-09T15:30:00Z',
       secrets: [
-        { secretId: 'sec_1', version: 2, delivery: 'placeholder' },
+        {
+          secretId: 'sec_1',
+          version: 2,
+          delivery: 'placeholder',
+          destinations: ['api.example.com'],
+        },
         { secretId: 'sec_2', version: 1, delivery: 'plaintext' },
       ],
     };
@@ -90,7 +95,7 @@ describe('device approval encoding (ADR 0038)', () => {
         `"deviceKeyId":"${VECTOR.keyId}",` +
         '"expiresAt":"2026-12-09T15:30:00Z","issuedAt":"2026-12-09T14:30:00Z","kind":"cli",' +
         `"projectId":"shop","requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
-        '"secrets":[{"delivery":"placeholder","secretId":"sec_1","version":2},' +
+        '"secrets":[{"delivery":"placeholder","destinations":["api.example.com"],"secretId":"sec_1","version":2},' +
         '{"delivery":"plaintext","secretId":"sec_2","version":1}],"v":1}',
     );
   });
@@ -159,7 +164,19 @@ describe('device approval statements (ADR 0038)', () => {
     });
     for (const [kind, extra] of [
       ['http', { host: 'events.example.com' }],
-      ['cli', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'placeholder' }] }],
+      [
+        'cli',
+        {
+          secrets: [
+            {
+              secretId: 'sec_1',
+              version: 2,
+              delivery: 'placeholder',
+              destinations: ['api.example.com'],
+            },
+          ],
+        },
+      ],
       ['dev-server', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] }],
       ['resume', {}],
       ['value', {}],
@@ -178,6 +195,7 @@ describe('device approval statements (ADR 0038)', () => {
               secretId: 'sec_1',
               version: 3,
               bindingSha256: 'c'.repeat(64),
+              envelopeSha256: 'd'.repeat(64),
             }
           : kind === 'protection'
             ? {
@@ -228,6 +246,7 @@ describe('device approval statements (ADR 0038)', () => {
         secretId: 'sec_1',
         version: 3,
         bindingSha256: 'c'.repeat(64),
+        envelopeSha256: 'd'.repeat(64),
       },
       { ...base, kind: 'protection', projectId: 'shop', secretId: 'sec_1', protection: 'canary' },
       {

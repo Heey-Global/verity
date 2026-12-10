@@ -1,0 +1,209 @@
+import {
+  MAX_TRUSTED_CLI_SECRETS,
+  base64Schema,
+  canonicalJson,
+  deviceApprovalRequestPreimage,
+  deviceSignedApprovalSchema,
+  secretContractIdSchema,
+  secretPlaceholderIssueSchema,
+  secretPlaceholderIssuedSchema,
+  trustedCliRequestSchema,
+  type DeviceSignedApproval,
+  type SecretPlaceholderIssue,
+} from '@verity/secret-contracts';
+import { z } from 'zod';
+
+import { RestrictedHttpJsonRejectedError } from './restricted-http-json-connector.js';
+import { SafeApprovalRefusedError } from './safe-approval-devices.js';
+import { sealedValueFingerprint, sha256 } from './secret-safe-protection.js';
+import {
+  secretSourceSchema,
+  type BuiltinSecretSource,
+  type SecretReleaseSource,
+} from './secret-safe-source.js';
+import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+import {
+  PLACEHOLDER_VALUE_BYTES,
+  PLACEHOLDER_VALUE_MIN_BYTES,
+  SecretPlaceholderRefusedError,
+} from './secret-placeholder-socket.js';
+
+const cliDeliverySchema = z.discriminatedUnion('delivery', [
+  z.object({ delivery: z.literal('plaintext'), source: secretSourceSchema }).strict(),
+  z
+    .object({
+      delivery: z.literal('placeholder'),
+      source: secretSourceSchema,
+      placeholder: secretPlaceholderIssueSchema,
+    })
+    .strict(),
+]);
+export const cliReleaseFrameSchema = z
+  .object({
+    type: z.literal('cli-release'),
+    projectId: secretContractIdSchema,
+    request: trustedCliRequestSchema,
+    deliveries: z.array(cliDeliverySchema).min(1).max(MAX_TRUSTED_CLI_SECRETS),
+    approval: deviceSignedApprovalSchema,
+  })
+  .strict();
+export const cliReleaseAnswerSchema = z
+  .object({
+    type: z.literal('cli-released'),
+    deliveries: z
+      .array(
+        z.discriminatedUnion('delivery', [
+          z.object({ delivery: z.literal('plaintext'), value: base64Schema }).strict(),
+          secretPlaceholderIssuedSchema.extend({ delivery: z.literal('placeholder') }),
+        ]),
+      )
+      .max(MAX_TRUSTED_CLI_SECRETS),
+  })
+  .strict();
+
+export type SafeCliDelivery = z.input<typeof cliDeliverySchema>;
+
+/** One signed CLI start can issue both forms of delivery, with one replay record. */
+export async function releaseCliDeliveries(
+  frame: z.infer<typeof cliReleaseFrameSchema>,
+  options: {
+    registry: SecretPlaceholderRegistry | undefined;
+    projectOfPeer: (fingerprint: string) => string | undefined;
+    authorize: (
+      approval: DeviceSignedApproval,
+      secrets: readonly BuiltinSecretSource['secret'][],
+    ) => Promise<void>;
+    resolve: (source: SecretReleaseSource) => Promise<Uint8Array>;
+    logRelease: (secret: BuiltinSecretSource['secret']) => Promise<void>;
+    signal: AbortSignal;
+    releaseValueBytes: number;
+  },
+): Promise<z.infer<typeof cliReleaseAnswerSchema>> {
+  const { approval, deliveries, projectId, request } = frame;
+  const { statement } = approval;
+  if (statement.kind !== 'cli') throw new SafeApprovalRefusedError('wrong-kind');
+  if (
+    statement.projectId !== projectId ||
+    statement.requestSha256 !== sha256(deviceApprovalRequestPreimage('cli', request)) ||
+    deliveries.length !== request.secrets.length
+  ) {
+    throw new SafeApprovalRefusedError('malformed');
+  }
+  const { registry } = options;
+  const protectionRevision = registry?.protectionRevision;
+  const validPeer = (binding: SecretPlaceholderIssue) =>
+    binding.purpose === 'cli' &&
+    binding.projectId === projectId &&
+    options.projectOfPeer(binding.peerFingerprint) === projectId;
+  const expected = new Map<
+    string,
+    { projectId: string; valueSha256: string; signed: (typeof statement.secrets)[number] }
+  >();
+  for (const [index, delivery] of deliveries.entries()) {
+    const requested = request.secrets[index]!;
+    if (
+      delivery.source.reference !== requested.secretAlias ||
+      (requested.plaintext === true && delivery.delivery !== 'plaintext') ||
+      (delivery.delivery === 'placeholder' &&
+        (registry === undefined || !validPeer(delivery.placeholder)))
+    ) {
+      throw new SafeApprovalRefusedError('malformed');
+    }
+    if ('storage' in delivery.source) {
+      const { id, version, projectId: ownerProjectId } = delivery.source.secret;
+      const item =
+        delivery.delivery === 'placeholder'
+          ? {
+              secretId: id,
+              version,
+              delivery: delivery.delivery,
+              destinations: [...delivery.placeholder.destinations].sort(),
+            }
+          : { secretId: id, version, delivery: delivery.delivery };
+      const valueSha256 = sealedValueFingerprint(delivery.source.secret);
+      const prior = expected.get(id);
+      if (
+        prior !== undefined &&
+        (prior.projectId !== ownerProjectId ||
+          prior.valueSha256 !== valueSha256 ||
+          canonicalJson(prior.signed) !== canonicalJson(item))
+      ) {
+        throw new SafeApprovalRefusedError('malformed');
+      }
+      expected.set(id, { projectId: ownerProjectId, valueSha256, signed: item });
+    }
+  }
+  const sortById = (a: { secretId: string }, b: { secretId: string }) =>
+    a.secretId.localeCompare(b.secretId);
+  if (
+    canonicalJson([...expected.values()].map(({ signed }) => signed).sort(sortById)) !==
+    canonicalJson(
+      statement.secrets
+        .map((entry) =>
+          entry.delivery === 'placeholder'
+            ? { ...entry, destinations: [...entry.destinations].sort() }
+            : entry,
+        )
+        .sort(sortById),
+    )
+  ) {
+    throw new SafeApprovalRefusedError('malformed');
+  }
+  await options.authorize(
+    approval,
+    deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : [])),
+  );
+
+  const values: Uint8Array[] = [];
+  const issued: string[] = [];
+  try {
+    for (const item of deliveries) {
+      const { reference: _reference, ...source } = item.source;
+      const value = await options.resolve(source);
+      values.push(value);
+      if (item.delivery === 'plaintext') {
+        if (value.length === 0 || value.length > options.releaseValueBytes)
+          throw new RestrictedHttpJsonRejectedError();
+        if ('storage' in source) await options.logRelease(source.secret);
+      } else if (
+        value.length < PLACEHOLDER_VALUE_MIN_BYTES ||
+        value.length > PLACEHOLDER_VALUE_BYTES
+      ) {
+        throw new SecretPlaceholderRefusedError();
+      }
+    }
+    const expiry = Date.parse(statement.expiresAt);
+    if (registry?.protectionRevision !== protectionRevision)
+      throw new SafeApprovalRefusedError('approval-required');
+    if (Date.now() >= expiry || options.signal.aborted)
+      throw new SafeApprovalRefusedError('expired');
+    const result = deliveries.map((item, index) => {
+      const value = values[index]!;
+      if (item.delivery === 'plaintext') {
+        return {
+          delivery: item.delivery,
+          value: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64'),
+        };
+      }
+      if (
+        registry === undefined ||
+        protectionRevision === undefined ||
+        !validPeer(item.placeholder)
+      )
+        throw new SecretPlaceholderRefusedError();
+      const placeholder = registry.issue(item.placeholder, value, {
+        approvalExpiresAtMs: expiry,
+        secret: 'storage' in item.source ? item.source.secret : undefined,
+        protectionRevision,
+      });
+      issued.push(placeholder.placeholder);
+      return { delivery: item.delivery, ...placeholder };
+    });
+    return { type: 'cli-released', deliveries: result };
+  } catch (error) {
+    for (const placeholder of issued) registry?.revoke(placeholder);
+    throw error;
+  } finally {
+    for (const value of values) value.fill(0);
+  }
+}

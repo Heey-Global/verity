@@ -77,6 +77,7 @@ export async function answerPlaceholderFrame(
   frame: unknown,
   options: {
     registry: SecretPlaceholderRegistry | undefined;
+    secretIdentity?: () => { id: string; projectId: string } | undefined;
     resolve: (source: unknown, projectId: string) => Promise<Uint8Array>;
     /** The project whose sandbox presents this egress certificate, from the gateway's own
      *  peer bindings; a placeholder is bound only to a peer of its own project. */
@@ -117,6 +118,7 @@ export async function answerPlaceholderFrame(
   if (options.projectOfPeer(peerFingerprint) !== projectId) {
     throw new SecretPlaceholderRefusedError();
   }
+  const protectionRevision = registry.protectionRevision;
   const value = await options.resolve(issue.data.source, projectId);
   try {
     if (value.length < PLACEHOLDER_VALUE_MIN_BYTES || value.length > PLACEHOLDER_VALUE_BYTES) {
@@ -127,7 +129,10 @@ export async function answerPlaceholderFrame(
     if (options.projectOfPeer(peerFingerprint) !== projectId) {
       throw new SecretPlaceholderRefusedError();
     }
-    const issued = registry.issue(issue.data.request, value);
+    const issued = registry.issue(issue.data.request, value, {
+      secret: options.secretIdentity?.(),
+      protectionRevision,
+    });
     return placeholderFrame(issued);
   } catch (error) {
     if (error instanceof SecretPlaceholderRefusedError) throw error;

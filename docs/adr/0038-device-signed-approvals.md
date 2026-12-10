@@ -52,8 +52,9 @@ For a protected secret:
   renewals continue until the signed end, and a new approval is needed
   afterwards.
 - A new value requires a signed statement naming the secret, the new version
-  and the digest of the import binding (ADR 0035). The Safe keeps the highest
-  signed version per protected secret and refuses an older ciphertext, so a
+  and the digests of the import binding and the parsed envelope (ADR 0035). The Safe keeps the highest
+  signed version and the fingerprint of the resulting ciphertext. It refuses an
+  older or different ciphertext, so a
   compromised Server can neither plant its own value nor restore an earlier
   one.
 
@@ -96,6 +97,21 @@ approval IDs are lost with it; statements consumed before the damage could
 be used again within their validity, which after a reset only re-enrolls a
 device that signed its own enrollment.
 
+When protection is enabled, the same state file also stores each secret's
+protection and highest signed version. The Safe commits these with the consumed
+approval ID. A normal device reset preserves this state. Once there is a
+protection record, a durable marker prevents a missing or damaged file from
+being recovered as an empty device-only registry. Restore the intact state
+before using built-in secrets again.
+
+The Safe exposes one signed CLI delivery request for the entire invocation.
+It checks the parsed CLI request digest and the signed secret versions and
+delivery modes before returning any plaintext or placeholders. The Server
+starts the command in the sandbox. Placeholders retain the existing project,
+peer and destination checks, and renewal cannot extend them beyond the
+signature's expiry. A signed protection or value change revokes live
+placeholders for that secret.
+
 ### What a device signs
 
 Every signed statement contains:
@@ -111,9 +127,9 @@ The kinds and their own fields:
 | Kind            | Covers                                     | Longest validity |
 | --------------- | ------------------------------------------ | ---------------- |
 | `http`          | secrets, request digest, destination host  | 5 minutes        |
-| `cli`           | secrets with delivery, request digest      | 1 hour           |
-| `dev-server`    | secrets with delivery, request digest      | 12 hours         |
-| `value`         | secret, new version, import binding digest | 5 minutes        |
+| `cli`           | secrets with delivery and placeholder destinations, request digest      | 1 hour           |
+| `dev-server`    | secrets with delivery and placeholder destinations, request digest      | 12 hours         |
+| `value`         | secret, new version, import binding and envelope digests | 5 minutes        |
 | `protection`    | secret, new protection state               | 5 minutes        |
 | `resume`        | project, number and cause of the stop      | 5 minutes        |
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |

@@ -6,7 +6,7 @@ import {
   secretContractIdSchema,
   sha256HexSchema,
 } from './common.js';
-import { secretDestinationSchema } from './placeholder.js';
+import { secretDestinationSchema, secretDestinationsSchema } from './placeholder.js';
 import {
   MAX_TRUSTED_CLI_SECRETS,
   brokeredHttpRequestSchema,
@@ -131,9 +131,15 @@ const BROKERED_HTTP_SECRETS_MAX = 4;
 const approvedSecretSchema = z
   .object({ secretId: secretContractIdSchema, version: positiveVersionSchema })
   .strict();
-const deliveredSecretSchema = approvedSecretSchema
-  .extend({ delivery: z.enum(['placeholder', 'plaintext']) })
-  .strict();
+const deliveredSecretSchema = z.discriminatedUnion('delivery', [
+  approvedSecretSchema
+    .extend({
+      delivery: z.literal('placeholder'),
+      destinations: secretDestinationsSchema,
+    })
+    .strict(),
+  approvedSecretSchema.extend({ delivery: z.literal('plaintext') }).strict(),
+]);
 
 function uniqueSecrets<T extends { secretId: string }>(schema: z.ZodType<T>, max: number) {
   return z
@@ -197,6 +203,8 @@ const statementVariants = [
       version: positiveVersionSchema,
       /** SHA-256 hex of the import binding text (ADR 0035) of the new value. */
       bindingSha256: sha256HexSchema,
+      /** Digest of canonical JSON of the parsed import envelope, including its ciphertext. */
+      envelopeSha256: sha256HexSchema,
     })
     .strict(),
   z

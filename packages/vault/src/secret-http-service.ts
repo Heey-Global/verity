@@ -3,13 +3,15 @@ import { dirname, join } from 'node:path';
 
 import {
   base64Schema,
-  positiveVersionSchema,
+  deviceSignedApprovalSchema,
+  safeImportBindingText,
+  trustedCliRequestSchema,
+  canonicalJson,
   safeHybridImportKeyAnswerSchema,
   safeHybridImportKeyRequestSchema,
   safeImportBindingSchema,
   safeImportEnvelopeSchema,
   safeKeyOwnerSchema,
-  safeSecretNameSchema,
   secretContractIdSchema,
   type SecretPlaceholderIssue,
   type SecretPlaceholderIssued,
@@ -26,6 +28,40 @@ import {
   type RegisteredApprovalDevice,
 } from '@verity/secret-contracts';
 import { z } from 'zod';
+import {
+  cliReleaseAnswerSchema,
+  cliReleaseFrameSchema,
+  releaseCliDeliveries,
+  type SafeCliDelivery,
+} from './secret-safe-cli-release.js';
+import {
+  approvalTransaction,
+  answerSecretProtection,
+  protectionAnswerSchema,
+  protectedUse,
+  sha256,
+  sealedValueFingerprint,
+  assertLegacyUse,
+  authorizeHttp,
+} from './secret-safe-protection.js';
+import {
+  builtinSecretSchema,
+  builtinSourceSchema,
+  dopplerSourceSchema,
+  nameSchema,
+  secretSourceSchema,
+  wrappedOwnerKeySchema,
+  type BuiltinSecretSource,
+  type DopplerSecretSource,
+  type SecretHttpSource,
+  type SecretReleaseSource,
+} from './secret-safe-source.js';
+export type {
+  BuiltinSecretSource,
+  DopplerSecretSource,
+  SecretHttpSource,
+  SecretReleaseSource,
+} from './secret-safe-source.js';
 
 import { isBackupRecipient } from './backup-recipient.js';
 import { BrokeredJwtError } from './brokered-jwt.js';
@@ -64,6 +100,7 @@ import {
   approvalDeviceRemovedFrameSchema,
   approvalDevicesFrameSchema,
   safeApprovalFingerprint,
+  secretProtection,
 } from './safe-approval-devices.js';
 import { SafeReleaseLogDamagedError, recordSafeRelease } from './safe-release-log.js';
 import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
@@ -162,41 +199,6 @@ export function secretHttpSocketPath(controlSocketPath: string): string {
   return join(dirname(controlSocketPath), SECRET_HTTP_SOCKET_NAME);
 }
 
-const nameSchema = z.string().min(1).max(256);
-const dopplerSourceSchema = z
-  .object({
-    reference: nameSchema,
-    dopplerProject: nameSchema,
-    dopplerConfig: nameSchema,
-    secretName: nameSchema,
-    token: z.string().min(1).max(4096),
-  })
-  .strict();
-const wrappedOwnerKeySchema = z
-  .object({ keyId: secretContractIdSchema, wrapped: base64Schema.min(1).max(128) })
-  .strict();
-/** A stored value as the Safe needs it; the record schema checks the rest when it is saved. */
-const builtinSecretSchema = z
-  .object({
-    id: secretContractIdSchema,
-    projectId: secretContractIdSchema,
-    name: safeSecretNameSchema,
-    owner: safeKeyOwnerSchema,
-    version: positiveVersionSchema,
-    keyId: secretContractIdSchema,
-    nonce: base64Schema.length(16),
-    ciphertext: base64Schema.min(1).max(90_000),
-  })
-  .strict();
-const builtinSourceSchema = z
-  .object({
-    reference: nameSchema,
-    storage: z.literal('builtin'),
-    secret: builtinSecretSchema,
-    ownerKey: wrappedOwnerKeySchema,
-  })
-  .strict();
-const secretSourceSchema = z.union([dopplerSourceSchema, builtinSourceSchema]);
 const useHttpFrameSchema = z
   .object({
     type: z.literal('use-http'),
@@ -204,6 +206,7 @@ const useHttpFrameSchema = z
     projectId: nameSchema,
     request: z.unknown(),
     secrets: z.array(secretSourceSchema).min(1).max(8),
+    approval: deviceSignedApprovalSchema.optional(),
   })
   .strict();
 const statusRequestSchema = z.object({ type: z.literal('status') }).strict();
@@ -240,6 +243,7 @@ const importFrameSchema = z
     version: z.literal(1),
     binding: safeImportBindingSchema,
     envelope: safeImportEnvelopeSchema,
+    approval: deviceSignedApprovalSchema.optional(),
     /** Omitted for an owner without a data key yet: the Safe creates one. */
     ownerKey: wrappedOwnerKeySchema.optional(),
   })
@@ -323,15 +327,6 @@ const errorFrameSchema = z
   })
   .strict();
 
-/** A Doppler config and the person's Doppler token to read one secret with. */
-export type DopplerSecretSource = z.infer<typeof dopplerSourceSchema>;
-/** A built-in secret: its stored ciphertext and wrapped owner key (ADR 0035). */
-export type BuiltinSecretSource = z.infer<typeof builtinSourceSchema>;
-/** Where one referenced secret is read from. */
-export type SecretHttpSource = DopplerSecretSource | BuiltinSecretSource;
-/** One value to release: a {@link SecretHttpSource} without the request's reference. */
-export type SecretReleaseSource =
-  Omit<DopplerSecretSource, 'reference'> | Omit<BuiltinSecretSource, 'reference'>;
 /** `signal` fires when the connection's resolution budget runs out or the Server leaves. */
 type SafeSecretResolver = (
   source: Omit<DopplerSecretSource, 'reference'> & { projectId: string },
@@ -573,6 +568,7 @@ async function serveRelease(
 ): Promise<void> {
   let value: Uint8Array | undefined;
   try {
+    if ('storage' in frame.source) await assertLegacyUse(context, frame.source.secret);
     value = await resolveSource(context, frame.source, frame.projectId, resolution);
     if (value.length === 0 || value.length > RELEASE_VALUE_BYTES) {
       throw new RestrictedHttpJsonRejectedError();
@@ -637,11 +633,12 @@ async function logRelease(
 let classicImports = 0;
 
 /** Opens an imported value and seals it under its owner's data key, creating that key if needed. */
-function serveImport(
+async function serveImport(
   socket: Socket,
   frame: z.infer<typeof importFrameSchema>,
   keyring: SafeKeyring,
-): void {
+  context: ConnectionContext,
+): Promise<void> {
   const ownerKey = frame.ownerKey ?? keyring.createOwnerKey(frame.binding.owner);
   const value = keyring.openImport(frame.binding, frame.envelope);
   if (frame.envelope.version === 1) {
@@ -662,6 +659,44 @@ function serveImport(
       },
       ownerKey,
     );
+    if (context.approvalStatePath !== undefined || frame.approval !== undefined) {
+      await approvalTransaction(context, (state) => {
+        const { binding, approval } = frame;
+        const entry = secretProtection(state, binding);
+        if ((entry === undefined || entry.protection === 'none') && approval === undefined) {
+          return { result: undefined };
+        }
+        if (approval === undefined) throw new SafeApprovalRefusedError('approval-required');
+        const { statement } = approval;
+        if (statement.kind !== 'value') throw new SafeApprovalRefusedError('wrong-kind');
+        if (
+          statement.projectId !== binding.projectId ||
+          statement.secretId !== binding.secretId ||
+          statement.version !== binding.version ||
+          binding.version <= (entry?.version ?? 0) ||
+          statement.bindingSha256 !== sha256(safeImportBindingText(binding)) ||
+          statement.envelopeSha256 !== sha256(canonicalJson(frame.envelope))
+        ) {
+          throw new SafeApprovalRefusedError('malformed');
+        }
+        return {
+          result: undefined,
+          approval,
+          protection: {
+            projectId: binding.projectId,
+            secretId: binding.secretId,
+            protection: entry?.protection ?? 'none',
+            version: binding.version,
+            valueSha256: sealedValueFingerprint(sealed),
+          },
+        };
+      });
+    }
+    if (frame.approval !== undefined) {
+      context
+        .placeholders?.()
+        ?.revokeSecret({ id: frame.binding.secretId, projectId: frame.binding.projectId });
+    }
     writeFrame(socket, { type: 'imported', ownerKey, ...sealed }, true);
   } finally {
     value.fill(0);
@@ -726,12 +761,18 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     // Not `serveRelease`: a placeholder's value stays in the Safe, so it is no plaintext
     // release for the release log (ADR 0035/0036). Which secrets a project may use, and
     // where, is the Server's decision here as for `release` and `use-http`.
+    let placeholderSecret: BuiltinSecretSource['secret'] | undefined;
     const placeholderAnswer = await answerPlaceholderFrame(first, {
+      secretIdentity: () => placeholderSecret,
       registry: context.placeholders?.(),
       projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
-      resolve: (source, projectId) => {
+      resolve: async (source, projectId) => {
         const parsed = releaseFrameSchema.shape.source.safeParse(source);
         if (!parsed.success) return Promise.reject(new SecretPlaceholderRefusedError());
+        if ('storage' in parsed.data) {
+          placeholderSecret = parsed.data.secret;
+          await assertLegacyUse(context, parsed.data.secret);
+        }
         return resolveSource(context, parsed.data, projectId, resolution);
       },
     });
@@ -746,6 +787,30 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     });
     if (approvalAnswer !== undefined) {
       writeFrame(socket, approvalAnswer, true);
+      return;
+    }
+    const protection = await answerSecretProtection(first, context);
+    if (protection !== undefined) {
+      writeFrame(socket, protection, true);
+      return;
+    }
+    const cliRelease = cliReleaseFrameSchema.safeParse(first);
+    if (cliRelease.success) {
+      const { projectId } = cliRelease.data;
+      const answer = await releaseCliDeliveries(cliRelease.data, {
+        registry: context.placeholders?.(),
+        projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
+        authorize: (approval, secrets) =>
+          approvalTransaction(context, (state) => {
+            for (const secret of secrets) protectedUse(state, secret);
+            return { result: undefined, approval };
+          }),
+        resolve: (source) => resolveSource(context, source, projectId, resolution),
+        logRelease: (secret) => logRelease(context, secret, projectId),
+        signal: resolution,
+        releaseValueBytes: RELEASE_VALUE_BYTES,
+      });
+      writeFrame(socket, answer, true);
       return;
     }
     const release = releaseFrameSchema.safeParse(first);
@@ -766,12 +831,13 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     const imported = importFrameSchema.safeParse(first);
     if (imported.success) {
       if (keyring === undefined) throw new RestrictedHttpJsonRejectedError();
-      serveImport(socket, imported.data, keyring);
+      await serveImport(socket, imported.data, keyring, context);
       return;
     }
     const reseal = resealFrameSchema.safeParse(first);
     if (reseal.success) {
       if (keyring === undefined) throw new RestrictedHttpJsonRejectedError();
+      await assertLegacyUse(context, reseal.data.secret);
       serveReseal(socket, reseal.data, keyring);
       return;
     }
@@ -802,6 +868,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     const parsed = useHttpFrameSchema.safeParse(first);
     if (!parsed.success) throw new RestrictedHttpJsonRejectedError();
     const frame = parsed.data;
+    await authorizeHttp(context, frame, true);
     const sources = new Map(frame.secrets.map((source) => [source.reference, source]));
     const connector = createRestrictedHttpJsonConnector({
       profile: {
@@ -821,7 +888,9 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         const decision = decisionFrameSchema.safeParse(
           await withTimeout(frames.next(), DECISION_TIMEOUT_MS),
         );
-        return decision.success && decision.data.type === 'proceed';
+        if (!decision.success || decision.data.type !== 'proceed') return false;
+        await authorizeHttp(context, frame);
+        return true;
       },
       transport: (request) =>
         context.transport({
@@ -915,6 +984,7 @@ export async function releaseSecretValue(options: {
   );
   const value = valueFrameSchema.safeParse(answer);
   if (value.success) return Buffer.from(value.data.value, 'base64');
+  rethrowApprovalRefusal(answer);
   throwDopplerFailure(answer);
   throw generic();
 }
@@ -949,6 +1019,7 @@ export async function useSecretHttp(options: {
   projectId: string;
   request: unknown;
   secrets: readonly SecretHttpSource[];
+  approval?: DeviceSignedApproval | undefined;
   authorize: (requestHash: string) => Promise<boolean>;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -970,6 +1041,7 @@ export async function useSecretHttp(options: {
           projectId: options.projectId,
           request: options.request,
           secrets: options.secrets,
+          approval: options.approval,
         });
         let frame = await frames.next();
         const ready = readyFrameSchema.safeParse(frame);
@@ -999,6 +1071,7 @@ export async function useSecretHttp(options: {
             ...(note === undefined ? {} : { note }),
           };
         }
+        rethrowApprovalRefusal(frame);
         const failure = errorFrameSchema.safeParse(frame);
         if (failure.success && failure.data.kind === 'jwt' && failure.data.message !== undefined) {
           throw new BrokeredJwtError(failure.data.message);
@@ -1008,7 +1081,7 @@ export async function useSecretHttp(options: {
       options.timeoutMs ?? CLIENT_TIMEOUT_MS,
     );
   } catch (error) {
-    if (error instanceof BrokeredJwtError) throw error;
+    if (error instanceof BrokeredJwtError || error instanceof SafeApprovalRefusedError) throw error;
     throw new RestrictedHttpJsonRejectedError();
   } finally {
     options.signal?.removeEventListener('abort', abort);
@@ -1070,6 +1143,7 @@ export async function importSafeSecret(options: {
   socketPath: string;
   binding: SafeImportBinding;
   envelope: SafeImportEnvelope;
+  approval?: DeviceSignedApproval | undefined;
   ownerKey?: WrappedOwnerKey | undefined;
   timeoutMs?: number;
 }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }> {
@@ -1080,6 +1154,7 @@ export async function importSafeSecret(options: {
       version: 1,
       binding: options.binding,
       envelope: options.envelope,
+      approval: options.approval,
       ...(options.ownerKey === undefined ? {} : { ownerKey: options.ownerKey }),
     },
     {
@@ -1089,6 +1164,7 @@ export async function importSafeSecret(options: {
   );
   // A Safe without its master key cannot tell the import apart from any other frame it
   // does not offer; the Server checks `status` first and reports that case itself.
+  rethrowApprovalRefusal(answer);
   const frame = importedFrameSchema.safeParse(answer);
   // A Safe that kept a given owner key must hand back that very key.
   if (
@@ -1270,11 +1346,15 @@ export async function revokeSecretPlaceholder(options: {
 
 /** Throws the Safe's refusal of a device approval, or a plain one for anything else. */
 function throwApprovalFailure(answer: unknown): never {
+  rethrowApprovalRefusal(answer);
+  throw new RestrictedHttpJsonRejectedError();
+}
+
+function rethrowApprovalRefusal(answer: unknown): void {
   const failure = errorFrameSchema.safeParse(answer);
   if (failure.success && failure.data.kind === 'approval-refused') {
     throw new SafeApprovalRefusedError(failure.data.reason ?? 'unavailable');
   }
-  throw new RestrictedHttpJsonRejectedError();
 }
 
 async function approvalExchange(socketPath: string, frame: unknown, timeoutMs?: number) {
@@ -1282,6 +1362,48 @@ async function approvalExchange(socketPath: string, frame: unknown, timeoutMs?: 
     timeoutMs: timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
     failure: () => new SecretSafeUnavailableError(),
   });
+}
+
+/** Reads or changes the Safe's protection state for one secret (ADR 0038). */
+export async function accessSafeSecretProtection(options: {
+  socketPath: string;
+  projectId: string;
+  secretId: string;
+  approval?: DeviceSignedApproval | undefined;
+  timeoutMs?: number;
+}): Promise<z.infer<typeof protectionAnswerSchema>> {
+  const { socketPath, timeoutMs, ...request } = options;
+  const answer = await approvalExchange(
+    socketPath,
+    { type: 'secret-protection', ...request },
+    timeoutMs,
+  );
+  const parsed = protectionAnswerSchema.safeParse(answer);
+  if (parsed.success) return parsed.data;
+  return throwApprovalFailure(answer);
+}
+
+export async function releaseSafeCliSecrets(options: {
+  socketPath: string;
+  projectId: string;
+  request: z.input<typeof trustedCliRequestSchema>;
+  deliveries: readonly SafeCliDelivery[];
+  approval: DeviceSignedApproval;
+  timeoutMs?: number;
+}): Promise<z.infer<typeof cliReleaseAnswerSchema>['deliveries']> {
+  const { socketPath, timeoutMs, ...request } = options;
+  const answer = await approvalExchange(socketPath, { type: 'cli-release', ...request }, timeoutMs);
+  const parsed = cliReleaseAnswerSchema.safeParse(answer);
+  if (
+    parsed.success &&
+    parsed.data.deliveries.length === request.deliveries.length &&
+    parsed.data.deliveries.every(
+      (entry, index) => entry.delivery === request.deliveries[index]?.delivery,
+    )
+  ) {
+    return parsed.data.deliveries;
+  }
+  return throwApprovalFailure(answer);
 }
 
 /** The Safe's approval devices and the newest entries of its registry log (ADR 0038). */
