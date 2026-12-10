@@ -105,6 +105,7 @@ export async function restoreCanaryAlerts(
       ) {
         if (repairs >= MAX_RECOVERY_WRITES) continue;
         repairs += 1;
+        if (existing !== undefined) await rm(join(outbox, `${cursor}.devices`), { force: true });
         await publishCanaryAlerts(statePath, cursor - 1, [expected]);
         pending.delete(cursor);
       } else if (wasPending) {

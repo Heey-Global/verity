@@ -143,8 +143,10 @@ it('continues sending to later devices if checkpointing a provider acceptance fa
     projectTeam: { listMembers: vi.fn().mockResolvedValue([{ userId: 'member' }]) },
     listDevicePushTokensForUsers: vi.fn().mockResolvedValue(tokens),
   };
+  let checkpointAttempts = 0;
   const emergency = vi.fn<SafeEmergencyClient>(async (request) => {
-    if (request.action === 'delivered') throw new Error('checkpoint unavailable');
+    if (request.action === 'delivered' && checkpointAttempts++ < 2)
+      throw new Error('checkpoint unavailable');
     return {
       type: 'emergency-stop',
       ...(request.action !== 'incidents' || request.after

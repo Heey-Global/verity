@@ -211,7 +211,8 @@ Canary activation is available from rollout step 4, when the Safe can stop the a
 
 A canary is a protected secret with a decoy value that no legitimate work
 uses. The Safe never injects, releases or issues a placeholder for it. A signed
-change to a canary must name its active protection revision. Any
+protection change to a canary must name its active revision. Remove the
+canary protection with that signed change before replacing the decoy. Any
 attempt to use it, signed or not, starts the emergency stop for the
 project it was used in and, if the canary is shared, for its own project too.
 The Safe commits the stop and its audit entry together. An alert stays queued
@@ -255,8 +256,8 @@ Doppler values are refused only on the Safe's paths. A compromised Server
 still holds the Doppler token.
 
 Only a signed `resume` statement ends the stop. Until app enrollment and
-resume signing ship, provision an approval device through the Safe socket
-before calling the manual-stop API. The app shows the cause, for
+resume signing ship, use the Safe socket to provision an approval device
+for signing. Device enrollment remains available while a project is stopped. The app shows the cause, for
 example a triggered canary, before the person resumes. The statement names
 the number and cause of the stop the person saw, and the Safe refuses it for
 any other stop. A resume signed for a manual stop therefore cannot end a
@@ -277,8 +278,9 @@ deployments once the Server integrates the enforcement capability. A gateway
 rollback on a volume with active protection needs that Server-side guard.
 Keep a gateway with emergency-stop support in service while any project is
 stopped. A gateway from before step 4 cannot enforce the stop on every
-delivery path. A deployment with a configured Safe closes delivery when its
-key is unavailable. Doppler-only deployments run without a configured Safe.
+delivery path. The gateway requires a readable Safe key when configured with a Safe
+state path. A gateway started without a Safe state path supports Doppler
+delivery without built-in storage.
 The Server also serializes first activation with replacement and reseal,
 so the signed activation names the record currently stored in the database.
 

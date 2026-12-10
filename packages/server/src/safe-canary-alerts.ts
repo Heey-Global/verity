@@ -59,7 +59,17 @@ export async function deliverCanaryAlerts(options: {
         for (const { token, device } of devices) {
           if (stopping()) return;
           const deliveryId = deliveryKey(device);
-          if (checkpointed.has(device) || volatileDeliveries.has(deliveryId)) continue;
+          if (checkpointed.has(device)) continue;
+          if (volatileDeliveries.has(deliveryId)) {
+            try {
+              const checkpoint = await emergency({ action: 'delivered', ...key, device });
+              if (checkpoint.checkpointed !== false) volatileDeliveries.delete(deliveryId);
+            } catch (error) {
+              incomplete = true;
+              onError(error);
+            }
+            continue;
+          }
           let result;
           try {
             result = await sender.send(

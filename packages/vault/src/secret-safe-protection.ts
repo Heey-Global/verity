@@ -335,6 +335,7 @@ export async function commitProtectedImport(
   return approvalTransaction(context, (state) => {
     assertProjectsRunning(state, [binding.projectId]);
     const entry = secretProtection(state, binding);
+    if (entry?.protection === 'canary') throw new SafeApprovalRefusedError('approval-required');
     if ((entry === undefined || entry.protection === 'none') && approval === undefined)
       return { result };
     if (approval === undefined) throw new SafeApprovalRefusedError('approval-required');
