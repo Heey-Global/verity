@@ -39,6 +39,7 @@ import {
   safeApprovalFingerprint,
   type SafeApprovalRefusal,
 } from './safe-approval-devices.js';
+import { stageCanaryAlerts } from './safe-canary-outbox.js';
 import { sealForSafe } from './safe-import-test-seal.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 import {
@@ -810,20 +811,40 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       action: 'acknowledge',
       projectId: target,
       sequence: 2,
+      cursor: 1,
     });
     expect((await accessSafeEmergency(socketPath, { action: 'incidents' })).incidents).toHaveLength(
       1,
     );
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.recent).toHaveLength(2);
 
-    for (let attempt = 0; attempt < 20; attempt++) {
+    await stageCanaryAlerts(path, 2, [
+      {
+        projectId: target,
+        sequence: 4,
+        at: new Date().toISOString(),
+        ownerProjectId: projectId,
+        usedInProjectId: target,
+        secretId: 'staged-but-uncommitted',
+      },
+    ]);
+    expect((await accessSafeEmergency(socketPath, { action: 'incidents' })).incidents).toHaveLength(
+      1,
+    );
+    for (let attempt = 0; attempt < 35; attempt++) {
       await refused(release(canary, target), 'canary-triggered');
     }
-    const queued = (await accessSafeEmergency(socketPath, { action: 'incidents' })).incidents ?? [];
-    expect(queued.length).toBeLessThan(41);
-    expect(queued.reduce((total, { attempts }) => total + attempts, 0)).toBe(41);
-    expect((await stop()).state).toMatchObject({ stopped: true, sequence: 23 });
-    expect((await readSafeApprovalState(path, SAFE))?.emergency?.total).toBe(42);
+    const head = await accessSafeEmergency(socketPath, { action: 'incidents' });
+    const tail = await accessSafeEmergency(socketPath, {
+      action: 'incidents',
+      after: head.incidents?.at(-1)?.cursor,
+      through: head.through,
+    });
+    const all = [...(head.incidents ?? []), ...(tail.incidents ?? [])];
+    expect(all).toHaveLength(71);
+    expect(all.every(({ secretId }) => secretId === canary.secret.id)).toBe(true);
+    expect((await stop()).state).toMatchObject({ stopped: true, sequence: 38 });
+    expect((await readSafeApprovalState(path, SAFE))?.emergency?.total).toBe(72);
   });
 
   it('blocks new and in-flight Doppler releases while another project can still use the Safe', async () => {

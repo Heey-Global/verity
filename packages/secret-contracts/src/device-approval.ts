@@ -387,7 +387,3 @@ export const safeCanaryIncidentSchema = z
   })
   .strict();
 export type SafeCanaryIncident = z.infer<typeof safeCanaryIncidentSchema>;
-
-export const pendingSafeCanaryIncidentSchema = safeCanaryIncidentSchema.extend({
-  attempts: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-});

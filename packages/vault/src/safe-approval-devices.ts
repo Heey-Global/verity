@@ -25,7 +25,6 @@ import {
   isoUtcTimestampSchema,
   emergencyStopStateSchema,
   safeCanaryIncidentSchema,
-  pendingSafeCanaryIncidentSchema,
   registeredApprovalDeviceSchema,
   secretContractIdSchema,
   secretProtectionSchema,
@@ -105,11 +104,6 @@ const stateSchema = z
     emergency: z
       .object({
         stops: z.array(emergencyStopStateSchema),
-        pending: z.array(
-          pendingSafeCanaryIncidentSchema.extend({
-            delivered: z.array(sha256HexSchema).max(1024).optional(),
-          }),
-        ),
         recent: z.array(safeCanaryIncidentSchema).max(64),
         total: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
       })
@@ -638,19 +632,23 @@ export function secretProtection(state: SafeApprovalState, secret: SecretIdentit
 }
 
 /** Read, authorize, and commit using the same queue as device enrollment and host reset. */
+interface SafeApprovalTransaction<T> {
+  result: T;
+  approval?: DeviceSignedApproval;
+  protection?: ProtectionEntry;
+  emergency?: NonNullable<SafeApprovalState['emergency']>;
+  afterCommit?: () => void;
+  verifyOnly?: boolean;
+  retry?: boolean;
+  beforeCommit?: () => void | Promise<void>;
+}
+
 export function transactSafeApproval<T>(
   path: string,
   safe: string,
-  prepare: (state: SafeApprovalState) => {
-    result: T;
-    approval?: DeviceSignedApproval;
-    protection?: ProtectionEntry;
-    emergency?: NonNullable<SafeApprovalState['emergency']>;
-    afterCommit?: () => void;
-    verifyOnly?: boolean;
-    retry?: boolean;
-    beforeCommit?: () => void | Promise<void>;
-  },
+  prepare: (
+    state: SafeApprovalState,
+  ) => SafeApprovalTransaction<T> | Promise<SafeApprovalTransaction<T>>,
 ): Promise<T> {
   return serialized(path, async () => {
     const state = await readStateOrEmpty(path, new Date(), safe);
@@ -663,7 +661,7 @@ export function transactSafeApproval<T>(
       retry,
       beforeCommit,
       afterCommit,
-    } = prepare(state);
+    } = await prepare(state);
     if (approval === undefined && emergency === undefined) return result;
     const now = new Date();
     if (approval !== undefined && retry === true) {
@@ -787,7 +785,7 @@ async function publishProtectionLink(path: string): Promise<void> {
   await syncDirectory(dirname(path));
 }
 
-async function writeStateFile(path: string, text: string): Promise<void> {
+export async function writeStateFile(path: string, text: string): Promise<void> {
   const temporary = join(dirname(path), `.safe-approvals-${randomBytes(8).toString('hex')}`);
   try {
     const handle = await open(temporary, 'wx', 0o600);
@@ -806,7 +804,7 @@ async function writeStateFile(path: string, text: string): Promise<void> {
   await syncDirectory(dirname(path));
 }
 
-async function syncDirectory(path: string): Promise<void> {
+export async function syncDirectory(path: string): Promise<void> {
   try {
     const directory = await open(path, 'r');
     try {

@@ -12,7 +12,7 @@ describe('Safe canary alerts', () => {
       secretId: 'decoy',
       ownerProjectId: 'owner',
       usedInProjectId: 'target',
-      attempts: 1,
+      cursor: 9,
     };
     let pending = true;
     const delivered: string[] = [];
@@ -25,7 +25,7 @@ describe('Safe canary alerts', () => {
         ...(request.action !== 'incidents'
           ? {}
           : {
-              incidents: pending && !request.offset ? [incident] : [],
+              incidents: pending && !request.after ? [incident] : [],
             }),
       };
     };
@@ -82,7 +82,6 @@ describe('Safe canary alerts', () => {
       kind: 'secret-safe-canary',
       projectId: 'target',
       sequence: 2,
-      attempts: 1,
     });
   });
 });

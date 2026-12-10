@@ -3,8 +3,6 @@ import {
   deviceSignedApprovalSchema,
   emergencyStopRequestSchema,
   emergencyStopStateSchema,
-  safeCanaryIncidentSchema,
-  pendingSafeCanaryIncidentSchema,
   sha256HexSchema,
   secretContractIdSchema,
   type EmergencyStopCause,
@@ -20,6 +18,13 @@ import {
   transactSafeApproval,
   type SafeApprovalState,
 } from './safe-approval-devices.js';
+import {
+  canaryCursorSchema,
+  listCanaryAlerts,
+  queuedCanarySchema,
+  stageCanaryAlerts,
+  updateCanaryDelivery,
+} from './safe-canary-outbox.js';
 import type { SafeKeyring } from './safe-keyring.js';
 import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
 
@@ -74,30 +79,6 @@ function nextStop(
   return { projectId: previous.projectId, stopped: true, sequence, since: at, cause };
 }
 
-const MAX_PENDING_PER_PROJECT = 8;
-const MAX_DELIVERY_CHECKPOINTS_PER_INCIDENT = 1024;
-const MAX_DELIVERY_CHECKPOINTS = 4096;
-
-function queueIncidents(
-  previous: NonNullable<SafeApprovalState['emergency']>['pending'],
-  incidents: SafeCanaryIncident[],
-) {
-  const pending = [...previous];
-  for (const incident of incidents) {
-    const forProject = pending.filter(({ projectId }) => projectId === incident.projectId);
-    if (forProject.length < MAX_PENDING_PER_PROJECT) {
-      pending.push({ ...incident, attempts: 1 });
-      continue;
-    }
-    // A long push outage must not fill the Safe's stop storage with retries.
-    // Keep the new stop number and count every attempt even when one alert covers several.
-    const oldest = forProject[0]!;
-    pending.splice(pending.indexOf(oldest), 1);
-    pending.push({ ...incident, attempts: oldest.attempts + 1 });
-  }
-  return pending;
-}
-
 function updateEmergency(
   state: SafeApprovalState,
   stops: EmergencyStopState[],
@@ -109,7 +90,6 @@ function updateEmergency(
       ...(state.emergency?.stops ?? []).filter(({ projectId }) => !projects.has(projectId)),
       ...stops,
     ],
-    pending: queueIncidents(state.emergency?.pending ?? [], incidents),
     recent: [...(state.emergency?.recent ?? []), ...incidents].slice(-64),
     total: (state.emergency?.total ?? 0) + incidents.length,
   };
@@ -123,9 +103,11 @@ export async function transactSecretUse<T>(
   secrets: readonly UseSecret[],
   prepare: Parameters<typeof transactSafeApproval<T>>[2],
 ): Promise<T> {
+  const path = context.approvalStatePath;
+  if (path === undefined) throw new SafeApprovalRefusedError('unavailable');
   const result = await approvalTransaction<{ allowed: true; value: T } | { allowed: false }>(
     context,
-    (state) => {
+    async (state) => {
       const canaries = new Map<string, UseSecret>();
       for (const secret of secrets) {
         const { id, projectId } = secret;
@@ -138,7 +120,7 @@ export async function transactSecretUse<T>(
           usedInProjectId,
           ...secrets.map(({ projectId }) => projectId),
         ]);
-        const transaction = prepare(state);
+        const transaction = await prepare(state);
         return { ...transaction, result: { allowed: true as const, value: transaction.result } };
       }
       const at = new Date().toISOString();
@@ -162,6 +144,7 @@ export async function transactSecretUse<T>(
       return {
         result: { allowed: false as const },
         emergency: updateEmergency(state, [...stops.values()], incidents),
+        beforeCommit: () => stageCanaryAlerts(path, state.emergency?.total ?? 0, incidents),
         afterCommit: () => context.placeholders?.()?.revokeProjects(new Set(stops.keys())),
       };
     },
@@ -179,7 +162,7 @@ export async function assertEmergencyUse(
   await transactSecretUse(context, usedInProjectId, secrets, () => ({ result: undefined }));
 }
 
-const incidentKey = safeCanaryIncidentSchema.pick({ projectId: true, sequence: true });
+const incidentKey = queuedCanarySchema.pick({ projectId: true, sequence: true, cursor: true });
 const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status'), projectId: secretContractIdSchema }).strict(),
   emergencyStopRequestSchema.extend({ action: z.literal('stop') }),
@@ -191,7 +174,11 @@ const requestSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z
-    .object({ action: z.literal('incidents'), offset: z.number().int().nonnegative().optional() })
+    .object({
+      action: z.literal('incidents'),
+      after: canaryCursorSchema.optional(),
+      through: canaryCursorSchema.optional(),
+    })
     .strict(),
   incidentKey.extend({ action: z.literal('delivered'), device: sha256HexSchema }),
   incidentKey.extend({
@@ -207,7 +194,8 @@ export const emergencyAnswerSchema = z
   .object({
     type: z.literal('emergency-stop'),
     state: emergencyStopStateSchema.optional(),
-    incidents: z.array(pendingSafeCanaryIncidentSchema).optional(),
+    incidents: z.array(queuedCanarySchema).optional(),
+    through: canaryCursorSchema.optional(),
     delivered: z.array(sha256HexSchema).max(128).optional(),
   })
   .strict();
@@ -217,54 +205,26 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
   const parsed = frameSchema.safeParse(input);
   if (!parsed.success) return undefined;
   const { request } = parsed.data;
+  const path = context.approvalStatePath;
+  if (path === undefined) throw new SafeApprovalRefusedError('unavailable');
+  if (request.action === 'incidents') {
+    const through = await approvalTransaction(context, (state) => {
+      const total = state.emergency?.total ?? 0;
+      return { result: Math.min(request.through ?? total, total) };
+    });
+    const incidents = await listCanaryAlerts(path, request.after ?? 0, through);
+    return { type: 'emergency-stop' as const, through, incidents };
+  }
   const result = await approvalTransaction<Omit<z.infer<typeof emergencyAnswerSchema>, 'type'>>(
     context,
-    (state) => {
-      if (request.action === 'incidents') {
-        const offset = request.offset ?? 0;
-        const incidents =
-          state.emergency?.pending
-            .slice(offset, offset + 64)
-            .map((incident) => pendingSafeCanaryIncidentSchema.strip().parse(incident)) ?? [];
-        return { result: { incidents } };
-      }
+    async (state) => {
+      const total = state.emergency?.total ?? 0;
       if (
         request.action === 'acknowledge' ||
         request.action === 'delivered' ||
         request.action === 'delivery-status'
       ) {
-        const emergency = state.emergency;
-        const incident = emergency?.pending.find(
-          ({ projectId, sequence }) =>
-            projectId === request.projectId && sequence === request.sequence,
-        );
-        if (request.action === 'delivery-status') {
-          const delivered = new Set(incident?.delivered);
-          return {
-            result: { delivered: request.devices.filter((device) => delivered.has(device)) },
-          };
-        }
-        if (emergency === undefined || incident === undefined) return { result: {} };
-        if (
-          request.action === 'delivered' &&
-          (incident.delivered?.includes(request.device) === true ||
-            (incident.delivered?.length ?? 0) >= MAX_DELIVERY_CHECKPOINTS_PER_INCIDENT ||
-            emergency.pending.reduce((total, entry) => total + (entry.delivered?.length ?? 0), 0) >=
-              MAX_DELIVERY_CHECKPOINTS)
-        )
-          return { result: {} };
-        const pending =
-          request.action === 'acknowledge'
-            ? emergency.pending.filter((entry) => entry !== incident)
-            : emergency.pending.map((entry) =>
-                entry !== incident
-                  ? entry
-                  : {
-                      ...entry,
-                      delivered: [...new Set([...(entry.delivered ?? []), request.device])],
-                    },
-              );
-        return { result: {}, emergency: { ...emergency, pending } };
+        return { result: await updateCanaryDelivery(path, total, request) };
       }
       const previous = projectStop(state, request.projectId);
       if (request.action === 'status') return { result: { state: previous } };

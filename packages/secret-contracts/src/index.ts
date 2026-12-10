@@ -307,7 +307,6 @@ export {
   SAFE_SECRET_PROTECTION_OPERATION,
   SAFE_EMERGENCY_STOP_OPERATION,
   safeCanaryIncidentSchema,
-  pendingSafeCanaryIncidentSchema,
   type SafeCanaryIncident,
   approvalDeviceEnrollmentSchema,
   approvalDeviceSchema,
