@@ -111,7 +111,9 @@ Safe volume blocks built-in delivery, import, reseal and approval management whi
 a host administrator restores and verifies both the `safe-approvals.json`
 activation symlink and its `safe-approvals.json.protection/state.json` target
 from the same snapshot as the database. The administrator can also remove
-the marker after verifying that the backup predates protection.
+the marker after verifying that the backup predates protection. The standard backup carries the database and escrowed
+key. Deployments that use protection must also retain a matching Safe state
+snapshot until backup and restore support for that state is integrated.
 
 The Safe commits each protected import with its consumed approval ID and
 a compact receipt before replying. If the reply is lost, the same signed

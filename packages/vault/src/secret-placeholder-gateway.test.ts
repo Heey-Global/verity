@@ -936,6 +936,31 @@ describe('placeholder gateway', () => {
     expect(seen).toBeUndefined();
   });
 
+  it('does not send credentials to a destination removed during TLS setup', async () => {
+    const otherHost = 'other.example.com';
+    let placeholder: string;
+    await start({
+      lookup: (hostname, options, callback) => {
+        registry.renew({ placeholder, destinations: [otherHost], ttlSeconds: 60 });
+        loopback(hostname, options, callback);
+      },
+    });
+    placeholder = registry.issue(
+      {
+        purpose: 'cli',
+        projectId: 'project-1',
+        peerFingerprint: peer,
+        destinations: [HOST, otherHost],
+        ttlSeconds: 60,
+      },
+      Buffer.from(VALUE),
+    ).placeholder;
+    const reply = await send({ headers: { authorization: `Bearer ${placeholder}` } });
+    expect(reply.status).toBe(403);
+    expect(seen).toBeUndefined();
+    expect(registry.coversHost(peer, otherHost)).toBe(true);
+  });
+
   it('checks protection only for the placeholders the request uses', async () => {
     const doppler = await start();
     const builtin = registry.issue(

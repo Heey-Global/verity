@@ -477,7 +477,7 @@ async function handleRequest(
     connection.destroy();
     return refuse(response, 502, 'the upstream connection or protection check failed');
   }
-  if (response.destroyed || connection.destroyed || !registry.allLive(used)) {
+  if (response.destroyed || connection.destroyed || !registry.allLive(used, peer, host)) {
     connection.destroy();
     return refuse(response, 403, 'a placeholder is no longer live');
   }

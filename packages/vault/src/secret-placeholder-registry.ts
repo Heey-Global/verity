@@ -191,11 +191,18 @@ export class SecretPlaceholderRegistry {
   }
 
   /** All tokens substituted into the request must still be live when it leaves the Safe. */
-  allLive(used: ReadonlySet<string>): boolean {
+  allLive(used: ReadonlySet<string>, peerFingerprint: string, host: string): boolean {
     const now = this.now();
+    const peer = canonicalPeer(peerFingerprint);
     for (const placeholder of used) {
       const entry = this.entries.get(placeholder);
-      if (entry === undefined || entry.expiresAtMs <= now) return false;
+      if (
+        entry === undefined ||
+        entry.expiresAtMs <= now ||
+        entry.peerFingerprint !== peer ||
+        !destinationsCover(entry.destinations, host)
+      )
+        return false;
     }
     return true;
   }
