@@ -13,7 +13,11 @@ import type { McpGatewayDeps } from './mcp-gateway.js';
 import { brokeredSecretReferences, referencedSnapshot } from './brokered-http-tool.js';
 import { listProjectSecretSources } from './project-secret-sources.js';
 import { createSecretDestinationPolicy } from './secret-destination-policy.js';
-import { plaintextReferencesOf, secretRunDelivery } from './secret-run-delivery.js';
+import {
+  plaintextReferencesOf,
+  secretRunDelivery,
+  type SecretDeliveryEntry,
+} from './secret-run-delivery.js';
 import { trustedCliRequestSchema } from '@verity/secret-contracts';
 import { mayApproveBuiltinSnapshot } from './permission-decision-authority.js';
 import {
@@ -52,13 +56,15 @@ async function storedSnapshotState(
   record: BrokeredToolApprovalRecord,
   bindings: () => ReturnType<typeof listProjectSecretSources>,
   store: Pick<EventStore, 'secretDestinations'>,
-): Promise<'current' | 'stale' | 'unknown'> {
-  if (!tryParseBrokeredDopplerBinding(record.authorizationSnapshot)) return 'stale';
+): Promise<
+  { state: 'current'; delivery?: SecretDeliveryEntry[] } | { state: 'stale' | 'unknown' }
+> {
+  if (!tryParseBrokeredDopplerBinding(record.authorizationSnapshot)) return { state: 'stale' };
   let current;
   try {
     current = await bindings();
   } catch {
-    return 'unknown';
+    return { state: 'unknown' };
   }
   let input: unknown;
   let references: readonly string[];
@@ -66,42 +72,46 @@ async function storedSnapshotState(
     input = JSON.parse(record.canonicalInput);
     references = brokeredSecretReferences(record.toolName, input);
   } catch {
-    return 'stale';
+    return { state: 'stale' };
   }
   // A receipt that names other plaintext than the stored destinations now call for,
   // including one from before plaintext approvals, can never run (ADR 0036).
-  let plaintext: string[] = [];
+  let delivery: SecretDeliveryEntry[] | undefined;
   if (record.toolName === 'verity_secret_run') {
     const request = trustedCliRequestSchema.safeParse(input);
-    if (!request.success) return 'stale';
+    if (!request.success) return { state: 'stale' };
     try {
       const policy = createSecretDestinationPolicy(store);
-      plaintext = plaintextReferencesOf(await secretRunDelivery(policy, current, request.data));
+      delivery = await secretRunDelivery(policy, current, request.data);
     } catch {
-      return 'unknown';
+      return { state: 'unknown' };
     }
   }
   try {
-    const snapshot = referencedSnapshot(current, references, plaintext);
-    return JSON.stringify(snapshot) === record.authorizationSnapshot ? 'current' : 'stale';
+    const snapshot = referencedSnapshot(current, references, plaintextReferencesOf(delivery ?? []));
+    return JSON.stringify(snapshot) === record.authorizationSnapshot
+      ? { state: 'current', ...(delivery && { delivery }) }
+      : { state: 'stale' };
   } catch {
-    return 'stale';
+    return { state: 'stale' };
   }
 }
 
 function historySnapshotMatcher(store: BindingStore) {
   const byProject = new Map<string, ReturnType<typeof listProjectSecretSources>>();
   return async (record: BrokeredToolApprovalRecord): Promise<boolean> =>
-    (await storedSnapshotState(
-      record,
-      () => {
-        const bindings =
-          byProject.get(record.projectId) ?? listProjectSecretSources(store, record.projectId);
-        byProject.set(record.projectId, bindings);
-        return bindings;
-      },
-      store,
-    )) === 'current';
+    (
+      await storedSnapshotState(
+        record,
+        () => {
+          const bindings =
+            byProject.get(record.projectId) ?? listProjectSecretSources(store, record.projectId);
+          byProject.set(record.projectId, bindings);
+          return bindings;
+        },
+        store,
+      )
+    ).state === 'current';
 }
 
 /** Restoring a card never restores a caller or executes a tool. Approval is a receipt
@@ -213,20 +223,29 @@ export function configureDetachedSecretApprovals(input: {
       const requests = [];
       for (const record of pending) {
         const request = requestFor(record);
+        const bindings = () => listProjectSecretSources(store, record.projectId);
         if (request && (await matchesCurrentSnapshot(record))) {
           // One card that cannot be presented must not hide the others; the decision
           // route still checks its snapshot.
           const added = await input
             .presentation?.(record.projectId, record.toolName, request.input)
             .catch(() => ({}));
-          // A plaintext card without its warning would only end in "update the app";
-          // it stays saved and is shown once its delivery can be read again.
           const shown = added as { secretDelivery?: unknown } | undefined;
           if (
             snapshotHasPlaintext(record.authorizationSnapshot) &&
             shown?.secretDelivery === undefined
-          )
+          ) {
+            // Recover the warning from trusted storage when the presentation adapter
+            // is unavailable. Use it only if the entire receipt still matches.
+            const stored = await storedSnapshotState(record, bindings, store);
+            if (stored.state === 'current' && stored.delivery !== undefined)
+              requests.push({
+                ...request,
+                input: { ...request.input, secretDelivery: stored.delivery },
+              });
+            if (stored.state === 'stale') await approvals.retirePending(record.id, sessionId);
             continue;
+          }
           requests.push({ ...request, input: { ...request.input, ...added } });
           continue;
         }
@@ -234,8 +253,7 @@ export function configureDetachedSecretApprovals(input: {
         // binding snapshots) can never be approved, and stays pending without a card.
         // Retire it so the next identical request gets a fresh card; keep it while
         // the bindings cannot be read.
-        const bindings = () => listProjectSecretSources(store, record.projectId);
-        if ((await storedSnapshotState(record, bindings, store)) === 'stale')
+        if ((await storedSnapshotState(record, bindings, store)).state === 'stale')
           await approvals.retirePending(record.id, sessionId);
       }
       return requests;
