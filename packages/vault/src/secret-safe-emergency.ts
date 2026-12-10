@@ -256,22 +256,34 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
         const through = Math.min(request.through ?? total, total);
         const recentFloor = total - (emergency?.recent.length ?? 0) + 1;
         if (emergency === undefined || emergency.recent.length === 0) {
-          return { result: { through, recentFloor, unstaged: [] } };
+          return { result: { through, recentFloor, unstaged: [], recent: [] } };
         }
         const pending = await restoreCanaryAlerts(path, emergency);
-        const result = { through, recentFloor, unstaged: pending.map(({ cursor }) => cursor) };
+        const result = {
+          through,
+          recentFloor,
+          unstaged: pending.map(({ cursor }) => cursor),
+          recent: emergency.recent,
+        };
         if (pending.length === emergency.pending.length) return { result };
         return { result, emergency: { ...emergency, pending } };
       },
       true,
     );
-    const { through, unstaged, recentFloor } = snapshot;
+    const { through, unstaged, recentFloor, recent } = snapshot;
+    const expectedAlerts = new Map(
+      recent.map((incident, index) => {
+        const cursor = recentFloor + index;
+        return [cursor, { ...incident, cursor }] as const;
+      }),
+    );
     const page = await listCanaryAlerts(
       path,
       request.after ?? 0,
       through,
       new Set(unstaged),
       recentFloor,
+      expectedAlerts,
     );
     return { type: 'emergency-stop' as const, through, ...page };
   }

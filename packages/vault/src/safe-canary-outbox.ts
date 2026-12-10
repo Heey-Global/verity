@@ -133,6 +133,7 @@ export async function listCanaryAlerts(
   through: number,
   unstaged: ReadonlySet<number>,
   recentFloor: number,
+  expectedAlerts: ReadonlyMap<number, QueuedIncident>,
 ) {
   const outbox = outboxPath(statePath);
   let directory;
@@ -175,7 +176,10 @@ export async function listCanaryAlerts(
   for (const cursor of cursors) {
     try {
       const incident = await readIncident(outbox, cursor);
-      if (incident !== undefined) incidents.push(incident);
+      if (incident === undefined) continue;
+      const expected = expectedAlerts.get(cursor);
+      if (expected !== undefined && canonicalJson(incident) !== canonicalJson(expected)) continue;
+      incidents.push(incident);
     } catch (error) {
       console.warn('verity-agent-gateway: could not read Secret Safe canary alert', cursor);
       if (

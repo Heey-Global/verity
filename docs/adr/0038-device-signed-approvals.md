@@ -275,6 +275,10 @@ also require it before sending any use of an already protected secret,
 including through a legacy delivery route. This protects mixed-version
 deployments once the Server integrates the enforcement capability. A gateway
 rollback on a volume with active protection needs that Server-side guard.
+Keep a gateway with emergency-stop support in service while any project is
+stopped. A gateway from before step 4 cannot enforce the stop on every
+delivery path. A deployment with a configured Safe closes delivery when its
+key is unavailable. Doppler-only deployments run without a configured Safe.
 The Server also serializes first activation with replacement and reseal,
 so the signed activation names the record currently stored in the database.
 

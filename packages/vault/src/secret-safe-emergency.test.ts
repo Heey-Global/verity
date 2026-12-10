@@ -250,7 +250,7 @@ it('quarantines an unreadable alert after its audit copy expires', async () => {
   try {
     await mkdir(outbox);
     await writeFile(join(outbox, '1.json'), '{damaged');
-    expect(await listCanaryAlerts(approvalStatePath, 0, 2, new Set(), 2)).toEqual({
+    expect(await listCanaryAlerts(approvalStatePath, 0, 2, new Set(), 2, new Map())).toEqual({
       incidents: [],
       nextAfter: 1,
     });
