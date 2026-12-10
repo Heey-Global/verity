@@ -118,6 +118,7 @@ export type RestrictedHttpJsonTransport = (request: {
    * Runs after the address check and TLS handshake, before the HTTP request is sent.
    */
   authorizeRequest: (signal?: AbortSignal) => Promise<void>;
+  beforeConnect?: (signal: AbortSignal) => Promise<void>;
   /** Aborts the request in addition to its own timeout. */
   signal?: AbortSignal;
 }) => Promise<RestrictedHttpJsonTransportResult>;
@@ -291,6 +292,12 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
               addresses.some((entry) => isForbiddenAddress(entry.address))
             ) {
               throw rejected();
+            }
+            if (request.beforeConnect !== undefined) {
+              resetDeadline(30_000);
+              await request.beforeConnect(signal);
+              signal.throwIfAborted();
+              resetDeadline(request.timeoutMs);
             }
             const selected = addresses[0]!;
             if (lookupOptions.all === true) callback(null, addresses);
@@ -552,6 +559,7 @@ export function createRestrictedHttpJsonConnector(options: {
    * approved, attested tool call from reaching the network more than once.
    */
   consumeApproval?: (requestHash: string, signal?: AbortSignal) => boolean | Promise<boolean>;
+  authorizeConnection?: (requestHash: string) => Promise<boolean>;
   /** Legacy GET compatibility adapter only: enforces 2xx + parsed JSON object, no redaction. */
   returnTrustedResponseBody?: boolean;
   transport: RestrictedHttpJsonTransport;
@@ -680,6 +688,18 @@ export function createRestrictedHttpJsonConnector(options: {
         // Commit the durable at-most-once fence after every preflight step but immediately before
         // network I/O. Doppler failures remain safely retryable; ambiguous network failures do not.
         let requestAuthorized = false;
+        let connectionDecision: Promise<boolean> | undefined;
+        const beforeConnect = options.authorizeConnection;
+        const approveConnection = async (signal?: AbortSignal): Promise<void> => {
+          signal?.throwIfAborted();
+          if (
+            beforeConnect !== undefined &&
+            !(await (connectionDecision ??= beforeConnect(canonicalHash)))
+          ) {
+            throw rejected();
+          }
+          signal?.throwIfAborted();
+        };
         const result = await options.transport({
           hostname: url.hostname,
           method: request.method,
@@ -698,8 +718,10 @@ export function createRestrictedHttpJsonConnector(options: {
           ...(requestBody === undefined ? {} : { body: requestBody }),
           timeoutMs: profile.timeoutMs,
           maxResponseBytes: profile.maxResponseBytes,
+          ...(beforeConnect === undefined ? {} : { beforeConnect: approveConnection }),
           authorizeRequest: async (signal) => {
             if (requestAuthorized) throw rejected();
+            await approveConnection(signal);
             const allowed =
               signal === undefined
                 ? await consumeApproval(canonicalHash)

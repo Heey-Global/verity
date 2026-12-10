@@ -1195,6 +1195,22 @@ describe('node restricted HTTP JSON transport', () => {
     expect(outcome).toEqual({ error: null, addresses: '93.184.216.34', family: 4 });
   });
 
+  it('does not open a connection when the Server refuses the request', async () => {
+    const transport = createNodeRestrictedHttpJsonTransport({
+      lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]),
+    });
+    const exchange = captureExchange();
+    const beforeConnect = vi.fn(() => Promise.reject(new Error('Server refused')));
+    const { authorizeRequest } = start(transport, { beforeConnect });
+    const outcome = await runSocketLookup(await exchange, true);
+    expect(beforeConnect).toHaveBeenCalledOnce();
+    expect(outcome).toMatchObject({
+      error: expect.any(RestrictedHttpJsonRejectedError),
+      addresses: '',
+    });
+    expect(authorizeRequest).not.toHaveBeenCalled();
+  });
+
   it('waits for TLS before authorizing and withholds the socket if approval is refused', async () => {
     const fixtures = new EventEmitter();
     const destroy = vi.fn();

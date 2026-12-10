@@ -877,19 +877,16 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         if (source === undefined) throw new RestrictedHttpJsonRejectedError();
         return resolveSource(context, source, frame.projectId, resolution);
       },
-      // Called after TLS, before the transport sends the request.
-      consumeApproval: async (requestHash, transportSignal) => {
+      authorizeConnection: async (requestHash) => {
         writeFrame(socket, { type: 'ready', requestHash });
         const decision = decisionFrameSchema.safeParse(
           await withTimeout(frames.next(), DECISION_TIMEOUT_MS),
         );
-        if (!decision.success || decision.data.type !== 'proceed') return false;
+        return decision.success && decision.data.type === 'proceed';
+      },
+      consumeApproval: async (_requestHash, transportSignal) => {
         try {
-          const dispatchSignal =
-            transportSignal === undefined
-              ? resolution
-              : AbortSignal.any([resolution, transportSignal]);
-          await authorizeHttp(context, frame, false, dispatchSignal);
+          await authorizeHttp(context, frame, false, transportSignal ?? aborted.signal);
           return true;
         } catch (error) {
           if (
@@ -1404,11 +1401,8 @@ export async function releaseSafeCliSecrets(options: {
   timeoutMs?: number;
 }): Promise<z.infer<typeof cliReleaseAnswerSchema>['deliveries']> {
   const { socketPath, timeoutMs, ...request } = options;
-  const answer = await approvalExchange(
-    socketPath,
-    { type: 'cli-release', ...request },
-    timeoutMs ?? CLIENT_TIMEOUT_MS,
-  );
+  const frame = { type: 'cli-release', ...request };
+  const answer = await approvalExchange(socketPath, frame, timeoutMs ?? CLIENT_TIMEOUT_MS);
   const parsed = cliReleaseAnswerSchema.safeParse(answer);
   if (
     parsed.success &&
