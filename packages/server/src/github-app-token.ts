@@ -544,7 +544,12 @@ export function createGitHubAppProjectTokenMint(
       const minted = await requestGitHubAppInstallationToken(opts, {
         repository_ids: [Number(id)],
         ...permissions,
-      }).catch(() => undefined);
+      }).catch((error: unknown) => {
+        // Only "this repository cannot be minted" keeps the refusal; an outage
+        // or credential failure surfaces as itself.
+        if (error instanceof GitHubAppTokenMintError && error.status === 422) return undefined;
+        throw error;
+      });
       if (minted?.token === undefined) return undefined;
       // A store error propagates as itself rather than as a stale-ID refusal.
       const moved = await identity.replaceDeleted({ ...requested, previousId, id });
