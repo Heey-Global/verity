@@ -52,8 +52,9 @@ For a protected secret:
   renewals continue until the signed end, and a new approval is needed
   afterwards.
 - A new value requires a signed statement naming the secret, the new version
-  and the digest of the import binding (ADR 0035). The Safe keeps the highest
-  signed version per protected secret and refuses an older ciphertext, so a
+  and the digests of the import binding and the parsed envelope (ADR 0035). The Safe keeps the highest
+  signed version and the fingerprint of the resulting ciphertext. It refuses an
+  older or different ciphertext, so a
   compromised Server can neither plant its own value nor restore an earlier
   one.
 
@@ -96,6 +97,43 @@ approval IDs are lost with it; statements consumed before the damage could
 be used again within their validity, which after a reset only re-enrolls a
 device that signed its own enrollment.
 
+Enabling protection signs the current version and ciphertext fingerprint.
+The Safe opens the stored record to authenticate it and pins the fingerprint.
+On first activation it prepares a protected-state directory with devices,
+protection, version fingerprints and consumed IDs together. It then atomically
+replaces the device-only registry with a link to the new state. A staged protected state takes precedence over a legacy file. A dangling
+link makes loss of its file or directory an error. A normal device reset
+preserves this state.
+Restore the intact state before using built-in secrets after corruption.
+Master-key escrow does not include that state. Restoring a key onto an empty
+Safe volume blocks built-in delivery, import, reseal and approval management while
+`safe-approvals.json.restore-pending` is present. Before removing the marker,
+a host administrator restores and verifies both the `safe-approvals.json`
+activation symlink and its `safe-approvals.json.protection/state.json` target
+from the same snapshot as the database. The administrator can also remove
+the marker after verifying that the installation had no protected secrets when the backup was taken. The standard backup carries the database and escrowed
+key. Deployments that use protection must also retain a matching Safe state
+snapshot until backup and restore support for that state is integrated.
+
+The Safe commits each protected import with its consumed approval ID and
+a compact receipt before replying. If the reply is lost, the same signed
+envelope, owner key and nonce reproduce the exact encrypted result after the approval expires,
+while its signing device remains registered. It cannot produce another
+ciphertext, advance the stored version again or authorize secret use.
+
+Signed HTTP and CLI currently require built-in sources for every alias in
+the signed request. The existing unsigned Doppler paths continue to work.
+
+The Safe exposes one signed CLI delivery request for the entire invocation.
+It checks the parsed CLI request digest and the signed secret versions and
+delivery modes before returning any plaintext or placeholders. The Server
+starts the command in the sandbox. Placeholders retain the existing project,
+peer and destination checks, and renewal cannot extend them beyond the
+signature's expiry. The plaintext audit records the Safe's intent before
+dispatch. A later cancellation or write failure can prevent delivery.
+A signed protection or value change revokes live
+placeholders for that secret.
+
 ### What a device signs
 
 Every signed statement contains:
@@ -111,10 +149,10 @@ The kinds and their own fields:
 | Kind            | Covers                                     | Longest validity |
 | --------------- | ------------------------------------------ | ---------------- |
 | `http`          | secrets, request digest, destination host  | 5 minutes        |
-| `cli`           | secrets with delivery, request digest      | 1 hour           |
-| `dev-server`    | secrets with delivery, request digest      | 12 hours         |
-| `value`         | secret, new version, import binding digest | 5 minutes        |
-| `protection`    | secret, new protection state               | 5 minutes        |
+| `cli`           | secrets with delivery and placeholder destinations, request digest      | 1 hour           |
+| `dev-server`    | secrets with delivery and placeholder destinations, request digest      | 12 hours         |
+| `value`         | secret, new version, import binding and envelope digests | 5 minutes        |
+| `protection`    | secret, new protection state, current value version and fingerprint, activation revision for removal               | 5 minutes        |
 | `resume`        | project, number and cause of the stop      | 5 minutes        |
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |
 | `device-add`    | the new device's key, label and person     | 5 minutes        |
@@ -125,7 +163,8 @@ use, this is the project the agent works in, which for a secret shared into
 it (ADR 0035) differs from the secret's own project. For `value` and
 `protection`, it is the secret's own project.
 
-Secrets are named by secret ID and version, never by name alone, so a renamed
+Built-in secret uses bind each such request alias to the secret’s owning project, ID, version and ciphertext fingerprint, so swapping
+credentials between aliases is refused and a renamed
 or replaced secret is not covered. The Server resolves the names in a request
 to secret IDs, and the card shows them. The Safe uses exactly the signed
 secrets and refuses a request that needs another one. The request digest is the SHA-256 over the UTF-8 bytes
@@ -155,6 +194,8 @@ registry. It consumes the approval IDs of an enrollment and its `device-add`
 together.
 
 ### Canaries
+
+Canary activation is available from rollout step 4, when the Safe can stop the affected projects.
 
 A canary is a protected secret with a decoy value that no legitimate work
 uses. The Safe never injects, releases or issues a placeholder for it. Any
@@ -196,9 +237,15 @@ match.
 
 ### Capability
 
-The Safe reports `device-approval` among its `status` operations. A Server
-offers protection, canaries and the emergency stop only for a Safe that reports
-it. An older Safe gets no fallback: protected secrets remain unusable there.
+The Safe reports `device-approval` for device management and
+`secret-protection` for enforcement. The Server requires the enforcement
+capability before it offers protection. The Server rollout in step 5 must
+also require it before sending any use of an already protected secret,
+including through a legacy delivery route. This protects mixed-version
+deployments once the Server integrates the enforcement capability. A gateway
+rollback on a volume with active protection needs that Server-side guard.
+The Server also serializes first activation with replacement and reseal,
+so the signed activation names the record currently stored in the database.
 
 ## Security boundary
 

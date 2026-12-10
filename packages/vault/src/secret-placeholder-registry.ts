@@ -23,11 +23,18 @@ import { normalizeFingerprint } from './claude-egress-mtls.js';
 /** Most placeholders one Safe holds; issuing beyond it is refused, never evicting a live one. */
 const DEFAULT_MAX_ENTRIES = 1024;
 
+interface PlaceholderSecretIdentity {
+  id: string;
+  projectId: string;
+}
+
 interface PlaceholderEntry {
+  readonly secret: PlaceholderSecretIdentity | undefined;
   readonly projectId: string;
   readonly peerFingerprint: string;
   destinations: readonly string[];
   expiresAtMs: number;
+  readonly approvalExpiresAtMs: number;
   readonly value: Buffer;
 }
 
@@ -53,6 +60,9 @@ export interface SecretPlaceholderRegistryOptions {
 export class SecretPlaceholderRegistry {
   private readonly entries = new Map<string, PlaceholderEntry>();
   private closed = false;
+  private protectionEpoch = 0;
+  private reservedEntries = 0;
+  private checkProtectionState: (() => Promise<void>) | undefined;
   private readonly now: () => number;
   private readonly maxEntries: number;
 
@@ -66,27 +76,83 @@ export class SecretPlaceholderRegistry {
     return this.entries.size;
   }
 
+  /** Reserves room while the Safe durably commits a multi-secret approval. */
+  reserve(count: number): () => void {
+    this.sweep();
+    if (this.closed) throw new SecretPlaceholderRegistryClosedError();
+    if (this.entries.size + this.reservedEntries + count > this.maxEntries) {
+      throw new SecretPlaceholderRegistryFullError();
+    }
+    this.reservedEntries += count;
+    let reserved = count;
+    return () => {
+      this.reservedEntries -= reserved;
+      reserved = 0;
+    };
+  }
+
+  get protectionRevision(): number {
+    return this.protectionEpoch;
+  }
+
+  /** Ends live credentials for this secret when its protection or value changes. */
+  revokeSecret(secret: PlaceholderSecretIdentity): void {
+    this.protectionEpoch += 1;
+    for (const [placeholder, entry] of this.entries) {
+      if (entry.secret?.id === secret.id && entry.secret.projectId === secret.projectId) {
+        this.revoke(placeholder);
+      }
+    }
+  }
+
   /**
    * Binds a fresh placeholder to `request` and `value`. The registry copies the value
    * into memory of its own, so the caller wipes its buffer as usual.
    */
-  issue(request: SecretPlaceholderIssue, value: Uint8Array): SecretPlaceholderIssued {
+  issue(
+    request: SecretPlaceholderIssue,
+    value: Uint8Array,
+    policy?: {
+      secret?: PlaceholderSecretIdentity | undefined;
+      approvalExpiresAtMs?: number;
+      protectionRevision: number;
+      checkProtectionState?: (() => Promise<void>) | undefined;
+    },
+  ): SecretPlaceholderIssued {
     this.sweep();
     // A value resolved while the gateway stopped must not outlive it.
     if (this.closed) throw new SecretPlaceholderRegistryClosedError();
+    if (policy?.secret !== undefined && this.protectionRevision !== policy.protectionRevision) {
+      throw new RangeError('Secret protection changed during placeholder issuance');
+    }
+    const approvalExpiresAtMs = policy?.approvalExpiresAtMs ?? Infinity;
     if (value.length === 0) throw new RangeError('A placeholder needs a value');
-    if (this.entries.size >= this.maxEntries) throw new SecretPlaceholderRegistryFullError();
+    if (this.entries.size + this.reservedEntries >= this.maxEntries)
+      throw new SecretPlaceholderRegistryFullError();
     const placeholder = `${SECRET_PLACEHOLDER_PREFIX}${randomBytes(32).toString('base64url')}`;
     // `Buffer.alloc`, not `Buffer.from`: a small copy could land in Node's shared pool,
     // where the wipe would not reach it.
     const copy = Buffer.alloc(value.length);
     copy.set(value);
-    const expiresAtMs = this.now() + request.ttlSeconds * 1000;
+    const at = this.now();
+    const expiresAtMs = Math.min(at + request.ttlSeconds * 1000, approvalExpiresAtMs);
+    if (expiresAtMs <= at) {
+      copy.fill(0);
+      throw new RangeError('The placeholder approval expired');
+    }
+    if (policy?.secret !== undefined && policy.checkProtectionState !== undefined) {
+      this.checkProtectionState = policy.checkProtectionState;
+    }
     this.entries.set(placeholder, {
+      secret:
+        policy?.secret === undefined
+          ? undefined
+          : { id: policy.secret.id, projectId: policy.secret.projectId },
       projectId: request.projectId,
       peerFingerprint: normalizeFingerprint(request.peerFingerprint),
       destinations: [...request.destinations],
       expiresAtMs,
+      approvalExpiresAtMs,
       value: copy,
     });
     return { placeholder, expiresAt: new Date(expiresAtMs).toISOString() };
@@ -109,7 +175,7 @@ export class SecretPlaceholderRegistry {
       return undefined;
     }
     entry.destinations = kept;
-    entry.expiresAtMs = this.now() + request.ttlSeconds * 1000;
+    entry.expiresAtMs = Math.min(this.now() + request.ttlSeconds * 1000, entry.approvalExpiresAtMs);
     return {
       placeholder: request.placeholder,
       expiresAt: new Date(entry.expiresAtMs).toISOString(),
@@ -122,6 +188,44 @@ export class SecretPlaceholderRegistry {
     if (entry === undefined) return;
     this.entries.delete(placeholder);
     entry.value.fill(0);
+  }
+
+  /** All tokens substituted into the request must still be live when it leaves the Safe. */
+  allLive(used: ReadonlySet<string>, peerFingerprint: string, host: string): boolean {
+    const now = this.now();
+    const peer = canonicalPeer(peerFingerprint);
+    for (const placeholder of used) {
+      const entry = this.entries.get(placeholder);
+      if (
+        entry === undefined ||
+        entry.expiresAtMs <= now ||
+        entry.peerFingerprint !== peer ||
+        !destinationsCover(entry.destinations, host)
+      )
+        return false;
+    }
+    return true;
+  }
+
+  /** Before rewriting a covered request, check that its built-in protection still loads. */
+  validateProtection(
+    peerFingerprint: string,
+    host: string,
+    used?: ReadonlySet<string>,
+  ): Promise<void> | undefined {
+    if (this.checkProtectionState === undefined) return undefined;
+    this.sweep();
+    const peer = canonicalPeer(peerFingerprint);
+    for (const [placeholder, entry] of this.entries) {
+      if (
+        (used === undefined || used.has(placeholder)) &&
+        entry.secret !== undefined &&
+        entry.peerFingerprint === peer &&
+        destinationsCover(entry.destinations, host)
+      ) {
+        return this.checkProtectionState();
+      }
+    }
   }
 
   /** Whether `peerFingerprint` holds a live placeholder with a destination covering `host`.

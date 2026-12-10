@@ -6,11 +6,12 @@ import {
   secretContractIdSchema,
   sha256HexSchema,
 } from './common.js';
-import { secretDestinationSchema } from './placeholder.js';
+import { secretDestinationSchema, secretDestinationsSchema } from './placeholder.js';
 import {
   MAX_TRUSTED_CLI_SECRETS,
   brokeredHttpRequestSchema,
   trustedCliRequestSchema,
+  trustedCliEnvNameSchema,
 } from './tool.js';
 
 /**
@@ -29,6 +30,8 @@ export const DEVICE_APPROVAL_DOMAIN = 'verity-device-approval-v1' as const;
 export const DEVICE_APPROVAL_REQUEST_DOMAIN = 'verity-device-approval-request-v1' as const;
 /** The Safe operation a Server checks before it offers protection, canaries or a stop. */
 export const SAFE_DEVICE_APPROVAL_OPERATION = 'device-approval' as const;
+/** Capability for Safe-side enforcement, separate from the device registry. */
+export const SAFE_SECRET_PROTECTION_OPERATION = 'secret-protection' as const;
 /** The most approval devices one Safe registers. */
 export const SAFE_APPROVAL_DEVICES_MAX = 32;
 /** How far a statement's `issuedAt` may lie in the Safe's future. It never extends
@@ -129,20 +132,39 @@ const BROKERED_HTTP_SECRETS_MAX = 4;
 
 /** A secret at one version: a replaced value is a new version and needs a new approval. */
 const approvedSecretSchema = z
-  .object({ secretId: secretContractIdSchema, version: positiveVersionSchema })
+  .object({
+    secretId: secretContractIdSchema,
+    version: positiveVersionSchema,
+    ownerProjectId: secretContractIdSchema,
+    valueSha256: sha256HexSchema,
+    alias: z
+      .string()
+      .min(1)
+      .max(256)
+      .regex(/^[!-~]+$/u),
+  })
   .strict();
-const deliveredSecretSchema = approvedSecretSchema
-  .extend({ delivery: z.enum(['placeholder', 'plaintext']) })
-  .strict();
+const deliveredSecretSchema = z.discriminatedUnion('delivery', [
+  approvedSecretSchema
+    .extend({
+      delivery: z.literal('placeholder'),
+      env: trustedCliEnvNameSchema,
+      destinations: secretDestinationsSchema,
+    })
+    .strict(),
+  approvedSecretSchema
+    .extend({ delivery: z.literal('plaintext'), env: trustedCliEnvNameSchema })
+    .strict(),
+]);
 
-function uniqueSecrets<T extends { secretId: string }>(schema: z.ZodType<T>, max: number) {
+function uniqueSecrets<T>(schema: z.ZodType<T>, max: number, identity: (entry: T) => string) {
   return z
     .array(schema)
     .min(1)
     .max(max)
     .refine(
-      (list) => new Set(list.map((entry) => entry.secretId)).size === list.length,
-      'each secret appears once',
+      (list) => new Set(list.map(identity)).size === list.length,
+      'each request binding appears once',
     );
 }
 
@@ -163,7 +185,11 @@ const statementVariants = [
       ...common,
       kind: z.literal('http'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(approvedSecretSchema, BROKERED_HTTP_SECRETS_MAX),
+      secrets: uniqueSecrets(
+        approvedSecretSchema,
+        BROKERED_HTTP_SECRETS_MAX,
+        (entry) => entry.alias,
+      ),
       /** SHA-256 hex of {@link deviceApprovalRequestPreimage} of the brokered request. */
       requestSha256: sha256HexSchema,
       /** The normalized host the request goes to. */
@@ -175,7 +201,7 @@ const statementVariants = [
       ...common,
       kind: z.literal('cli'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS),
+      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS, (entry) => entry.env),
       requestSha256: sha256HexSchema,
     })
     .strict(),
@@ -184,7 +210,7 @@ const statementVariants = [
       ...common,
       kind: z.literal('dev-server'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS),
+      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS, (entry) => entry.env),
       requestSha256: sha256HexSchema,
     })
     .strict(),
@@ -197,6 +223,8 @@ const statementVariants = [
       version: positiveVersionSchema,
       /** SHA-256 hex of the import binding text (ADR 0035) of the new value. */
       bindingSha256: sha256HexSchema,
+      /** Digest of canonical JSON of the parsed import envelope, including its ciphertext. */
+      envelopeSha256: sha256HexSchema,
     })
     .strict(),
   z
@@ -206,8 +234,13 @@ const statementVariants = [
       projectId: secretContractIdSchema,
       secretId: secretContractIdSchema,
       protection: secretProtectionSchema,
+      /** The exact encrypted value whose protection is changing. */
+      current: z.object({ version: positiveVersionSchema, valueSha256: sha256HexSchema }).strict(),
+      /** The activation being removed. A new activation creates a new revision. */
+      revision: deviceApprovalIdSchema.optional(),
     })
-    .strict(),
+    .strict()
+    .refine((value) => (value.protection === 'none') === (value.revision !== undefined)),
   z
     .object({
       ...common,

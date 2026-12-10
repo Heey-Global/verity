@@ -8,6 +8,7 @@ import {
   SafeReleaseLogDamagedError,
   readSafeReleaseLog,
   recordSafeRelease,
+  recordSafeReleases,
   safeReleaseLogPath,
 } from './safe-release-log.js';
 
@@ -46,6 +47,16 @@ describe('Safe release log', () => {
     expect(log?.entries.map((entry) => [entry.at, entry.version])).toEqual([
       [times[0], 1],
       [times[1], 2],
+    ]);
+  });
+
+  it('keeps the previous audit log intact when any entry in a batch is invalid', async () => {
+    await recordSafeRelease(path, release(1));
+    await expect(recordSafeReleases(path, [release(2), release(0)])).rejects.toThrow();
+    expect((await readSafeReleaseLog(path))?.entries.map((entry) => entry.version)).toEqual([1]);
+    await recordSafeReleases(path, [release(2), release(3)]);
+    expect((await readSafeReleaseLog(path))?.entries.map((entry) => entry.version)).toEqual([
+      1, 2, 3,
     ]);
   });
 

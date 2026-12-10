@@ -304,6 +304,7 @@ export {
   DEVICE_APPROVAL_REQUEST_DOMAIN,
   SAFE_APPROVAL_DEVICES_MAX,
   SAFE_DEVICE_APPROVAL_OPERATION,
+  SAFE_SECRET_PROTECTION_OPERATION,
   approvalDeviceEnrollmentSchema,
   approvalDeviceSchema,
   deviceApprovalIdSchema,

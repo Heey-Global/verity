@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { normalizeFingerprint, startClaudeEgressMtlsGateway } from './claude-egress-mtls.js';
 import {
@@ -56,7 +56,7 @@ const loopback: LookupFunction = (_host, options, callback) => {
   else callback(null, '127.0.0.1', 4);
 };
 
-beforeAll(async () => {
+beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'vph-'));
   const openssl = (...args: string[]): void => {
     execFileSync('openssl', args, { cwd: dir, stdio: 'ignore' });
@@ -116,11 +116,15 @@ beforeAll(async () => {
   leaf('upstream', 'upstream-ca', `subjectAltName=DNS:${HOST}\nextendedKeyUsage=serverAuth`);
   peer = normalizeFingerprint(new X509Certificate(pem('project.crt')).fingerprint256);
   otherPeer = normalizeFingerprint(new X509Certificate(pem('other.crt')).fingerprint256);
+});
 
+beforeEach(async () => {
+  // A connection started by the preceding gateway must not be observed as a request
+  // in this test, even if its TLS handshake finishes after teardown starts.
+  const began = generation;
   upstream = createHttpsServer(
     { cert: pem('upstream.crt'), key: pem('upstream.key') },
     (request, response) => {
-      const began = generation;
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -139,14 +143,15 @@ beforeAll(async () => {
   upstreamPort = (upstream.address() as { port: number }).port;
 });
 
-afterAll(async () => {
-  await new Promise<void>((resolve) => upstream.close(() => resolve()));
+afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
 afterEach(async () => {
   await gateway?.close();
   gateway = undefined;
+  upstream.closeAllConnections();
+  await new Promise<void>((resolve) => upstream.close(() => resolve()));
   generation += 1;
   seen = undefined;
 });
@@ -156,17 +161,19 @@ async function start(
     requestHeadTimeoutMs?: number;
     keepAliveTimeoutMs?: number;
     maxHostsPerMinute?: number;
+    lookup?: LookupFunction;
   } = {},
 ): Promise<string> {
+  const { lookup = loopback, ...gatewayOptions } = options;
   registry = new SecretPlaceholderRegistry();
   gateway = await startPlaceholderGateway({
-    ...options,
+    ...gatewayOptions,
     port: 0,
     host: '127.0.0.1',
     tls: { ca: pem('egress.crt'), cert: pem('gateway.crt'), key: pem('gateway.key') },
     registry,
     issueLeaf: createPlaceholderLeafIssuer({ cert: pem('egress.crt'), key: pem('egress.key') }),
-    upstream: { port: upstreamPort, ca: pem('upstream-ca.crt'), lookup: loopback },
+    upstream: { port: upstreamPort, ca: pem('upstream-ca.crt'), lookup },
   });
   answer = (_request, response) => {
     response.writeHead(200, { 'content-type': 'text/plain' });
@@ -915,6 +922,76 @@ describe('placeholder gateway', () => {
     const reply = await send({ headers: { authorization: `Bearer ${foreign}` } });
     expect(reply.status).toBe(403);
     expect(seen).toBeUndefined();
+  });
+
+  it('does not send credentials revoked while the upstream connection opens', async () => {
+    const placeholder = await start({
+      lookup: (hostname, options, callback) => {
+        registry.revoke(placeholder);
+        loopback(hostname, options, callback);
+      },
+    });
+    const reply = await send({ headers: { authorization: `Bearer ${placeholder}` } });
+    expect(reply.status).toBe(403);
+    expect(seen).toBeUndefined();
+  });
+
+  it('does not send credentials to a destination removed during TLS setup', async () => {
+    const otherHost = 'other.example.com';
+    await start({
+      lookup: (hostname, options, callback) => {
+        registry.renew({ placeholder, destinations: [otherHost], ttlSeconds: 60 });
+        loopback(hostname, options, callback);
+      },
+    });
+    const placeholder = registry.issue(
+      {
+        purpose: 'cli',
+        projectId: 'project-1',
+        peerFingerprint: peer,
+        destinations: [HOST, otherHost],
+        ttlSeconds: 60,
+      },
+      Buffer.from(VALUE),
+    ).placeholder;
+    const reply = await send({ headers: { authorization: `Bearer ${placeholder}` } });
+    expect(reply.status).toBe(403);
+    expect(seen).toBeUndefined();
+    expect(registry.coversHost(peer, otherHost)).toBe(true);
+  });
+
+  it('does not send an unsubstituted request after the last covering token is revoked', async () => {
+    const placeholder = await start({
+      lookup: (hostname, options, callback) => {
+        registry.revoke(placeholder);
+        loopback(hostname, options, callback);
+      },
+    });
+    expect((await send({})).status).toBe(403);
+    expect(seen).toBeUndefined();
+  });
+
+  it('checks protection only for the placeholders the request uses', async () => {
+    const doppler = await start();
+    const builtin = registry.issue(
+      {
+        purpose: 'cli',
+        projectId: 'project-1',
+        peerFingerprint: peer,
+        destinations: [HOST],
+        ttlSeconds: 60,
+      },
+      Buffer.from('protected-value'),
+      {
+        secret: { id: 'secret-1', projectId: 'project-1' },
+        protectionRevision: registry.protectionRevision,
+        checkProtectionState: () => Promise.reject(new Error('damaged protection state')),
+      },
+    ).placeholder;
+    expect((await send({ headers: { authorization: `Bearer ${builtin}` } })).status).toBe(403);
+    expect(seen).toBeUndefined();
+    expect((await send({ headers: { authorization: `Bearer ${doppler}` } })).status).toBe(200);
+    expect(seen?.headers.authorization).toBe(`Bearer ${VALUE}`);
   });
 
   it('refuses a Host header that names another host than the tunnel', async () => {

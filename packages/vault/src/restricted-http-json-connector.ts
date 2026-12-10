@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
-import { isIP } from 'node:net';
+import { isIP, type LookupFunction } from 'node:net';
+import { connect as tlsConnect } from 'node:tls';
 
 import { z } from 'zod';
 import {
@@ -114,11 +115,10 @@ export type RestrictedHttpJsonTransport = (request: {
   timeoutMs: number;
   maxResponseBytes: number;
   /**
-   * Runs after the DNS answer passed the address check and immediately before the
-   * connection opens. It is the last point at which the request can still be stopped
-   * without having reached the network.
+   * Runs after the address check and TLS handshake, before the HTTP request is sent.
    */
-  authorizeRequest: () => Promise<void>;
+  authorizeRequest: (signal?: AbortSignal) => Promise<void>;
+  beforeConnect?: (signal: AbortSignal) => Promise<void>;
   /** Aborts the request in addition to its own timeout. */
   signal?: AbortSignal;
 }) => Promise<RestrictedHttpJsonTransportResult>;
@@ -270,8 +270,43 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
       });
     });
   return async (request) => {
+    const timeout = new AbortController();
+    const signal =
+      request.signal === undefined
+        ? timeout.signal
+        : AbortSignal.any([request.signal, timeout.signal]);
+    let deadline: ReturnType<typeof setTimeout>;
+    const resetDeadline = (ms: number) => {
+      clearTimeout(deadline);
+      deadline = setTimeout(() => timeout.abort(), ms).unref();
+    };
+    resetDeadline(request.timeoutMs);
     return new Promise<RestrictedHttpJsonTransportResult>((resolve, reject) => {
       const fail = (): void => reject(rejected());
+      const guardedLookup: LookupFunction = (_hostname, lookupOptions, callback) => {
+        void (async () => {
+          try {
+            const addresses = await lookup(request.hostname, { all: true, verbatim: true });
+            if (
+              addresses.length === 0 ||
+              addresses.some((entry) => isForbiddenAddress(entry.address))
+            ) {
+              throw rejected();
+            }
+            if (request.beforeConnect !== undefined) {
+              resetDeadline(30_000);
+              await request.beforeConnect(signal);
+              signal.throwIfAborted();
+              resetDeadline(request.timeoutMs);
+            }
+            const selected = addresses[0]!;
+            if (lookupOptions.all === true) callback(null, addresses);
+            else callback(null, selected.address, selected.family);
+          } catch {
+            callback(rejected(), '', 4);
+          }
+        })();
+      };
       const outgoing = httpsRequest(
         {
           protocol: 'https:',
@@ -281,34 +316,51 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
           path: request.path,
           headers: request.headers,
           servername: request.hostname,
-          signal:
-            request.signal === undefined
-              ? AbortSignal.timeout(request.timeoutMs)
-              : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]),
-          // A reused keep-alive socket would skip lookup and therefore the at-most-once approval
-          // fence inside it. A fresh connection binds every approved call to one guarded lookup.
-          agent: false,
-          lookup: (_hostname, lookupOptions, callback) => {
-            void (async () => {
-              try {
-                const addresses = await lookup(request.hostname, { all: true, verbatim: true });
-                if (
-                  addresses.length === 0 ||
-                  addresses.some((entry) => isForbiddenAddress(entry.address))
-                ) {
-                  throw rejected();
+          signal,
+          lookup: guardedLookup,
+          // Hand the socket to the HTTP client only after TLS and Safe authorization.
+          // Until then Node can buffer the request but cannot put its credentials on the wire.
+          createConnection: (_options, ready) => {
+            const socket = tlsConnect({
+              host: request.hostname,
+              servername: request.hostname,
+              port: 443,
+              lookup: guardedLookup,
+            });
+            const upstreamCancelled = new AbortController();
+            const dispatchSignal = AbortSignal.any([signal, upstreamCancelled.signal]);
+            let settled = false;
+            const onFailure = () => {
+              if (settled) return;
+              settled = true;
+              upstreamCancelled.abort();
+              signal.removeEventListener('abort', onFailure);
+              socket.destroy();
+              ready(rejected(), socket);
+            };
+            signal.addEventListener('abort', onFailure, { once: true });
+            if (signal.aborted) onFailure();
+            socket.once('error', onFailure);
+            socket.once('close', onFailure);
+            socket.once('secureConnect', () => {
+              void (async () => {
+                try {
+                  resetDeadline(30_000);
+                  await request.authorizeRequest(dispatchSignal);
+                  dispatchSignal.throwIfAborted();
+                  if (settled || socket.destroyed) return;
+                  settled = true;
+                  signal.removeEventListener('abort', onFailure);
+                  socket.removeListener('error', onFailure);
+                  socket.removeListener('close', onFailure);
+                  resetDeadline(request.timeoutMs);
+                  ready(null, socket);
+                } catch {
+                  onFailure();
                 }
-                await request.authorizeRequest();
-                const selected = addresses[0]!;
-                if (lookupOptions.all === true) {
-                  callback(null, addresses);
-                } else {
-                  callback(null, selected.address, selected.family);
-                }
-              } catch {
-                callback(rejected(), '', 4);
-              }
-            })();
+              })();
+            });
+            return undefined;
           },
         },
         (response) => {
@@ -374,7 +426,7 @@ export function createNodeRestrictedHttpJsonTransport(options?: {
       outgoing.once('error', fail);
       if (request.body !== undefined) outgoing.write(request.body);
       outgoing.end();
-    });
+    }).finally(() => clearTimeout(deadline));
   };
 }
 
@@ -506,7 +558,8 @@ export function createRestrictedHttpJsonConnector(options: {
    * permission/grant flow runs upstream before invoking this connector; this hook prevents an
    * approved, attested tool call from reaching the network more than once.
    */
-  consumeApproval?: (requestHash: string) => boolean | Promise<boolean>;
+  consumeApproval?: (requestHash: string, signal?: AbortSignal) => boolean | Promise<boolean>;
+  authorizeConnection?: (requestHash: string) => Promise<boolean>;
   /** Legacy GET compatibility adapter only: enforces 2xx + parsed JSON object, no redaction. */
   returnTrustedResponseBody?: boolean;
   transport: RestrictedHttpJsonTransport;
@@ -635,6 +688,18 @@ export function createRestrictedHttpJsonConnector(options: {
         // Commit the durable at-most-once fence after every preflight step but immediately before
         // network I/O. Doppler failures remain safely retryable; ambiguous network failures do not.
         let requestAuthorized = false;
+        let connectionDecision: Promise<boolean> | undefined;
+        const beforeConnect = options.authorizeConnection;
+        const approveConnection = async (signal?: AbortSignal): Promise<void> => {
+          signal?.throwIfAborted();
+          if (
+            beforeConnect !== undefined &&
+            !(await (connectionDecision ??= beforeConnect(canonicalHash)))
+          ) {
+            throw rejected();
+          }
+          signal?.throwIfAborted();
+        };
         const result = await options.transport({
           hostname: url.hostname,
           method: request.method,
@@ -653,8 +718,15 @@ export function createRestrictedHttpJsonConnector(options: {
           ...(requestBody === undefined ? {} : { body: requestBody }),
           timeoutMs: profile.timeoutMs,
           maxResponseBytes: profile.maxResponseBytes,
-          authorizeRequest: async () => {
-            if (requestAuthorized || !(await consumeApproval(canonicalHash))) throw rejected();
+          ...(beforeConnect === undefined ? {} : { beforeConnect: approveConnection }),
+          authorizeRequest: async (signal) => {
+            if (requestAuthorized) throw rejected();
+            await approveConnection(signal);
+            const allowed =
+              signal === undefined
+                ? await consumeApproval(canonicalHash)
+                : await consumeApproval(canonicalHash, signal);
+            if (!allowed) throw rejected();
             requestAuthorized = true;
           },
         });

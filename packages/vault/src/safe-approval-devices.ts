@@ -1,9 +1,21 @@
 import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
-import { open, readFile, rename, stat, unlink } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import {
+  mkdir,
+  open,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+} from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import { constants } from 'node:fs';
 import {
   DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
   canonicalJson,
+  base64Schema,
   SAFE_APPROVAL_DEVICES_MAX,
   approvalDeviceEnrollmentSchema,
   deviceApprovalIdSchema,
@@ -12,6 +24,9 @@ import {
   deviceSignedApprovalSchema,
   isoUtcTimestampSchema,
   registeredApprovalDeviceSchema,
+  secretContractIdSchema,
+  secretProtectionSchema,
+  sha256HexSchema,
   type ApprovalDeviceEnrollment,
   type DeviceApprovalStatement,
   type DeviceSignedApproval,
@@ -36,6 +51,7 @@ export const SAFE_APPROVAL_LOG_LIMIT = 256;
 /** Unexpired approval IDs the Safe remembers at once. A full record refuses new approvals
  *  rather than forget one that could still be replayed. */
 const SAFE_CONSUMED_APPROVALS_MAX = 4096;
+const failedApprovalDirectories = new Set<string>();
 const STATE_MAX_BYTES = 2 * 1024 * 1024;
 
 const logEntrySchema = z
@@ -48,9 +64,41 @@ const logEntrySchema = z
     by: deviceKeyIdSchema.optional(),
   })
   .strict();
+const importReceiptSchema = z
+  .object({
+    approvalId: deviceApprovalIdSchema,
+    statementSha256: sha256HexSchema,
+    ownerKey: z
+      .object({ keyId: secretContractIdSchema, wrapped: base64Schema.min(1).max(128) })
+      .strict(),
+    nonce: base64Schema.length(16),
+  })
+  .strict();
+
+const protectionEntrySchema = z
+  .object({
+    projectId: secretContractIdSchema,
+    secretId: secretContractIdSchema,
+    protection: secretProtectionSchema,
+    version: z.number().int().positive().optional(),
+    valueSha256: sha256HexSchema.optional(),
+    revision: deviceApprovalIdSchema.optional(),
+    importReceipt: importReceiptSchema.optional(),
+  })
+  .strict()
+  .refine((entry) =>
+    entry.protection === 'none' && entry.version === undefined
+      ? entry.valueSha256 === undefined && entry.revision === undefined
+      : entry.version !== undefined &&
+        entry.valueSha256 !== undefined &&
+        entry.revision !== undefined,
+  );
+
 const stateSchema = z
   .object({
     format: z.literal(1),
+    safe: sha256HexSchema.optional(),
+    protections: z.array(protectionEntrySchema).optional(),
     devices: z.array(registeredApprovalDeviceSchema).max(SAFE_APPROVAL_DEVICES_MAX),
     consumed: z
       .array(
@@ -111,6 +159,35 @@ export class SafeApprovalStateDamagedError extends Error {
     super('The Safe approval state is damaged.');
     this.name = 'SafeApprovalStateDamagedError';
   }
+}
+
+function pendingRestorePath(path: string): string {
+  return `${path}.restore-pending`;
+}
+
+/** Written by the trusted host before installing a restored master key. */
+export async function requireRestoredProtectionState(
+  masterKeyPath: string,
+  owner: { uid: number; gid: number },
+): Promise<void> {
+  const marker = pendingRestorePath(safeApprovalStatePath(masterKeyPath));
+  const handle = await open(
+    marker,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    0o600,
+  );
+  try {
+    if (!(await handle.stat()).isFile()) throw new SafeApprovalStateDamagedError();
+    await handle.chown(owner.uid, owner.gid);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await syncDirectory(dirname(marker));
+}
+
+export function restoredProtectionPending(masterKeyPath: string): Promise<boolean> {
+  return restorePending(safeApprovalStatePath(masterKeyPath));
 }
 
 /** The state file beside the master key: device trust belongs to the volume of the values. */
@@ -191,6 +268,10 @@ function verifyRegisteredApproval(
   options: { safe: string; now: Date },
 ): RegisteredApprovalDevice {
   checkStatement(state, signed.statement, options.safe, options.now);
+  return verifyRegisteredSignature(state, signed);
+}
+
+function verifyRegisteredSignature(state: SafeApprovalState, signed: DeviceSignedApproval) {
   const device = state.devices.find((entry) => entry.keyId === signed.statement.deviceKeyId);
   if (device === undefined) throw new SafeApprovalRefusedError('unknown-device');
   if (!signatureHolds(device.publicKey, signed)) {
@@ -258,7 +339,7 @@ export async function enrollApprovalDevice(options: {
   const enrollment = parsed.data;
   return await serialized(options.path, async () => {
     const now = (options.now ?? (() => new Date()))();
-    const state = await readStateOrEmpty(options.path, now);
+    const state = await readStateOrEmpty(options.path, now, options.safe);
     const { statement } = enrollment.enrollment;
     if (statement.kind !== 'device-enroll') throw new SafeApprovalRefusedError('wrong-kind');
     checkStatement(state, statement, options.safe, now);
@@ -314,7 +395,7 @@ export async function enrollApprovalDevice(options: {
       logEntry = { at, event: 'added', keyId: statement.device.keyId, by: approver.keyId };
     }
     await writeState(options.path, {
-      format: 1,
+      ...state,
       devices: [...state.devices, entry],
       consumed: consume(state, consumed, now),
       log: withLog(state, [logEntry]),
@@ -341,7 +422,7 @@ export async function removeApprovalDevice(options: {
   const approval = parsed.data;
   return await serialized(options.path, async () => {
     const now = (options.now ?? (() => new Date()))();
-    const state = await readStateOrEmpty(options.path, now);
+    const state = await readStateOrEmpty(options.path, now, options.safe);
     const { statement } = approval;
     if (statement.kind !== 'device-remove') throw new SafeApprovalRefusedError('wrong-kind');
     const approver = verifyRegisteredApproval(state, approval, { safe: options.safe, now });
@@ -351,7 +432,7 @@ export async function removeApprovalDevice(options: {
     if (state.devices.length === 1) throw new SafeApprovalRefusedError('last-device');
     const at = now.toISOString();
     await writeState(options.path, {
-      format: 1,
+      ...state,
       devices: state.devices.filter((device) => device.keyId !== statement.removedKeyId),
       consumed: consume(state, [statement], now),
       log: withLog(state, [
@@ -394,7 +475,7 @@ export async function requestApprovalDeviceReset(options: { path: string }): Pro
 
 /** Applies a pending host reset: the registry is cleared and the reset logged, keeping
  *  consumed IDs. Runs inside the queue, before any read that decides on trust. */
-async function applyPendingReset(path: string, now: Date): Promise<void> {
+async function applyPendingReset(path: string, now: Date, safe?: string): Promise<void> {
   const marker = safeApprovalResetPath(path);
   try {
     await stat(marker);
@@ -404,9 +485,15 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
   }
   let state: SafeApprovalState;
   try {
-    state = await readStateOrEmptyAsIs(path, now);
+    state = await readStateOrEmptyAsIs(path, now, safe);
   } catch (error) {
     if (!(error instanceof SafeApprovalStateDamagedError)) throw error;
+    if (
+      (await protectedRegistryActive(path)) ||
+      (await protectedStoreExists(path)) ||
+      (await restorePending(path))
+    )
+      throw error;
     // The reset is the host's deliberate start-over, also for a damaged file: keep that
     // file for inspection and begin a new log, which records the reset first.
     await rename(path, `${path}.damaged-${now.getTime()}-${randomBytes(4).toString('hex')}`);
@@ -418,7 +505,7 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
     };
   }
   await writeState(path, {
-    format: 1,
+    ...state,
     devices: [],
     consumed: state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime()),
     log: withLog(state, [{ at: now.toISOString(), event: 'reset' }]),
@@ -433,21 +520,39 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
 /** The registry and log, after any pending host reset; empty before the first enrollment. */
 export function listApprovalDevices(options: {
   path: string;
+  safe?: string;
   now?: () => Date;
 }): Promise<SafeApprovalState> {
   return serialized(options.path, () =>
-    readStateOrEmpty(options.path, (options.now ?? (() => new Date()))()),
+    readStateOrEmpty(options.path, (options.now ?? (() => new Date()))(), options.safe),
   );
 }
 
 /** The registry and log as stored; `undefined` before the first enrollment. It does not
  *  apply a pending host reset: decide on trust only through the queued functions here. */
-export async function readSafeApprovalState(path: string): Promise<SafeApprovalState | undefined> {
+export async function readSafeApprovalState(
+  path: string,
+  safe?: string,
+): Promise<SafeApprovalState | undefined> {
+  if (
+    failedApprovalDirectories.has(dirname(path)) ||
+    failedApprovalDirectories.has(protectionDirectory(path))
+  ) {
+    throw new SafeApprovalStateDamagedError();
+  }
+  const protectedDirectory =
+    (await protectedRegistryActive(path)) || (await protectedStoreExists(path));
+  if (await restorePending(path)) throw new SafeApprovalStateDamagedError();
+  const statePath = protectedDirectory ? join(protectionDirectory(path), 'state.json') : path;
   let raw: Buffer;
   try {
-    raw = await readFile(path);
+    raw = await readFile(statePath);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      if (protectedDirectory || (await protectedStoreExists(path)))
+        throw new SafeApprovalStateDamagedError();
+      return undefined;
+    }
     throw error;
   }
   // A damaged file must not start over empty: that would reopen trust on first use.
@@ -456,17 +561,130 @@ export async function readSafeApprovalState(path: string): Promise<SafeApprovalS
       ? undefined
       : stateSchema.safeParse(safeJson(raw.toString('utf8')));
   if (parsed?.success !== true) throw new SafeApprovalStateDamagedError();
+  if (
+    protectedDirectory &&
+    (parsed.data.protections === undefined ||
+      parsed.data.safe === undefined ||
+      (safe !== undefined && parsed.data.safe !== safe))
+  ) {
+    throw new SafeApprovalStateDamagedError();
+  }
   return parsed.data;
 }
 
-async function readStateOrEmpty(path: string, now: Date): Promise<SafeApprovalState> {
-  await applyPendingReset(path, now);
-  return await readStateOrEmptyAsIs(path, now);
+function protectionDirectory(path: string): string {
+  return `${path}.protection`;
 }
 
-async function readStateOrEmptyAsIs(path: string, now: Date): Promise<SafeApprovalState> {
+async function restorePending(path: string): Promise<boolean> {
+  try {
+    await stat(pendingRestorePath(path));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+async function protectedStoreExists(path: string): Promise<boolean> {
+  try {
+    await stat(protectionDirectory(path));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+async function protectedRegistryActive(path: string): Promise<boolean> {
+  try {
+    const target = await readlink(path);
+    if (target !== join(basename(protectionDirectory(path)), 'state.json')) {
+      throw new SafeApprovalStateDamagedError();
+    }
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'EINVAL' || code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+type ProtectionEntry = z.infer<typeof protectionEntrySchema>;
+type SecretIdentity = Pick<ProtectionEntry, 'projectId' | 'secretId'>;
+
+export function secretProtection(state: SafeApprovalState, secret: SecretIdentity) {
+  return state.protections?.find(
+    (entry) => entry.projectId === secret.projectId && entry.secretId === secret.secretId,
+  );
+}
+
+/** Read, authorize, and commit using the same queue as device enrollment and host reset. */
+export function transactSafeApproval<T>(
+  path: string,
+  safe: string,
+  prepare: (state: SafeApprovalState) => {
+    result: T;
+    approval?: DeviceSignedApproval;
+    protection?: ProtectionEntry;
+    verifyOnly?: boolean;
+    retry?: boolean;
+    beforeCommit?: () => void | Promise<void>;
+  },
+): Promise<T> {
+  return serialized(path, async () => {
+    const state = await readStateOrEmpty(path, new Date(), safe);
+    const { result, approval, protection, verifyOnly, retry, beforeCommit } = prepare(state);
+    if (approval === undefined) return result;
+    const now = new Date();
+    if (retry === true) {
+      // Only a matching stored import receipt can request this path. The device,
+      // and signature are still checked. An expired receipt only returns the original
+      // encrypted response, so the Server can recover a failed persistence attempt.
+      if (approval.statement.safe !== safe) throw new SafeApprovalRefusedError('wrong-safe');
+      verifyRegisteredSignature(state, approval);
+      return result;
+    }
+    verifyRegisteredApproval(state, approval, { safe, now });
+    if (verifyOnly === true) return result;
+    const consumed = consume(state, [approval.statement], now);
+    const protections =
+      protection === undefined
+        ? state.protections
+        : [
+            ...(state.protections ?? []).filter(
+              (entry) =>
+                entry.projectId !== protection.projectId || entry.secretId !== protection.secretId,
+            ),
+            ...(protection.protection === 'none' ? [] : [protection]),
+          ];
+    await beforeCommit?.();
+    await writeState(path, {
+      ...state,
+      consumed,
+      protections,
+      safe: protections === undefined ? undefined : safe,
+    });
+    return result;
+  });
+}
+
+async function readStateOrEmpty(
+  path: string,
+  now: Date,
+  safe?: string,
+): Promise<SafeApprovalState> {
+  await applyPendingReset(path, now, safe);
+  return await readStateOrEmptyAsIs(path, now, safe);
+}
+
+async function readStateOrEmptyAsIs(
+  path: string,
+  now: Date,
+  safe?: string,
+): Promise<SafeApprovalState> {
   return (
-    (await readSafeApprovalState(path)) ?? {
+    (await readSafeApprovalState(path, safe)) ?? {
       format: 1,
       devices: [],
       consumed: [],
@@ -485,8 +703,57 @@ function safeJson(text: string): unknown {
 
 async function writeState(path: string, state: SafeApprovalState): Promise<void> {
   const text = `${JSON.stringify(stateSchema.parse(state))}\n`;
-  // A state the next read would reject must not be written: it would stop every approval.
-  if (Buffer.byteLength(text) > STATE_MAX_BYTES) throw new SafeApprovalStateDamagedError();
+  if (Buffer.byteLength(text) > STATE_MAX_BYTES) throw new SafeApprovalRefusedError('busy');
+  if (state.protections === undefined) {
+    await writeStateFile(path, text);
+    return;
+  }
+  const directory = protectionDirectory(path);
+  const target = join(directory, 'state.json');
+  if (await protectedRegistryActive(path)) {
+    await writeStateFile(target, text);
+    return;
+  }
+  if (await protectedStoreExists(path)) {
+    await publishProtectionLink(path);
+    await writeStateFile(target, text);
+    return;
+  }
+  // Prepare the protected store first. The atomic replacement of the legacy registry
+  // with a link completes activation. A staged state found on restart takes precedence
+  // over the legacy file, and a dangling link fails closed if the directory is lost.
+  const staging = join(dirname(path), `.safe-protection-state-${randomBytes(8).toString('hex')}`);
+  await mkdir(staging, { mode: 0o700 });
+  let published = false;
+  try {
+    await writeStateFile(join(staging, 'state.json'), text);
+    await rename(staging, directory);
+    published = true;
+    await syncDirectory(dirname(directory));
+    await publishProtectionLink(path);
+  } catch (error) {
+    if (published && !(await protectedRegistryActive(path))) {
+      await rm(directory, { recursive: true, force: true });
+    }
+    throw error;
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+async function publishProtectionLink(path: string): Promise<void> {
+  const activation = join(dirname(path), `.safe-protection-${randomBytes(8).toString('hex')}`);
+  try {
+    await symlink(join(basename(protectionDirectory(path)), 'state.json'), activation);
+    await rename(activation, path);
+  } catch (error) {
+    await unlink(activation).catch(() => undefined);
+    throw error;
+  }
+  await syncDirectory(dirname(path));
+}
+
+async function writeStateFile(path: string, text: string): Promise<void> {
   const temporary = join(dirname(path), `.safe-approvals-${randomBytes(8).toString('hex')}`);
   try {
     const handle = await open(temporary, 'wx', 0o600);
@@ -502,11 +769,22 @@ async function writeState(path: string, state: SafeApprovalState): Promise<void>
     throw error;
   }
   // The change is on disk once renamed; failing here would report it as not made.
-  const directory = await open(dirname(path), 'r').catch(() => undefined);
+  await syncDirectory(dirname(path));
+}
+
+async function syncDirectory(path: string): Promise<void> {
   try {
-    await directory?.sync().catch(() => undefined);
-  } finally {
-    await directory?.close();
+    const directory = await open(path, 'r');
+    try {
+      await directory.sync();
+    } finally {
+      await directory.close().catch(() => undefined);
+    }
+  } catch (error) {
+    // The rename may be visible but not durable. Fail closed for this process,
+    // including live placeholder lookups, until the state can be checked on restart.
+    failedApprovalDirectories.add(path);
+    throw error;
   }
 }
 
@@ -549,6 +827,7 @@ export async function answerApprovalDeviceFrame(
   if (listFrameSchema.safeParse(frame).success) {
     const state = await listApprovalDevices({
       path,
+      safe,
       ...(options.now === undefined ? {} : { now: options.now }),
     });
     return {

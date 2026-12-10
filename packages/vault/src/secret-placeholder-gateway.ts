@@ -13,7 +13,7 @@ import {
 import { isIP, type LookupFunction, type Socket } from 'node:net';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { TLSSocket } from 'node:tls';
+import { connect as tlsConnect, TLSSocket } from 'node:tls';
 
 import { normalizeDestinationHost } from '@verity/secret-contracts';
 
@@ -397,13 +397,28 @@ async function handleRequest(
   if (!registry.coversHost(peer, host)) {
     return refuse(response, 403, 'no live placeholder covers this host');
   }
-  const exchange = (placeholder: string): Buffer | undefined =>
-    registry.exchange(peer, host, placeholder);
+  const used = new Set<string>();
+  const exchange = (placeholder: string): Buffer | undefined => {
+    const value = registry.exchange(peer, host, placeholder);
+    if (value !== undefined) used.add(placeholder);
+    return value;
+  };
   let path: string;
   let headers: [string, string][];
   try {
     path = rewriteRequestTarget(request.url ?? '', exchange);
     headers = rewriteRequestHeaders(request.rawHeaders, exchange);
+    const protection = registry.validateProtection(peer, host, used);
+    if (protection !== undefined) {
+      try {
+        await protection;
+      } catch {
+        return refuse(response, 403, 'the Safe cannot verify placeholder protection');
+      }
+      // A placeholder may have been revoked or expired while the Safe checked its state.
+      path = rewriteRequestTarget(request.url ?? '', exchange);
+      headers = rewriteRequestHeaders(request.rawHeaders, exchange);
+    }
   } catch (error) {
     if (!(error instanceof PlaceholderRequestRefusedError)) throw error;
     console.warn(
@@ -438,16 +453,48 @@ async function handleRequest(
           ? [...existing, value]
           : [String(existing), value];
   }
+  const port = options.upstream?.port ?? 443;
+  // Do not give the HTTP client secret-bearing headers until DNS and TLS have completed.
+  const connection = tlsConnect({
+    host,
+    servername: host,
+    port,
+    lookup: options.upstream?.lookup ?? guardedLookup,
+    ...(options.upstream?.ca === undefined ? {} : { ca: options.upstream.ca }),
+  });
+  const abortConnection = () => connection.destroy();
+  response.once('close', abortConnection);
+  connection.setTimeout(UPSTREAM_IDLE_TIMEOUT_MS, abortConnection);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      connection.once('secureConnect', resolve);
+      connection.once('error', reject);
+      connection.once('close', () => reject(new Error('upstream connection closed')));
+    });
+    const protection = registry.validateProtection(peer, host, used);
+    if (protection !== undefined) await protection;
+  } catch {
+    connection.destroy();
+    return refuse(response, 502, 'the upstream connection or protection check failed');
+  }
+  if (
+    response.destroyed ||
+    connection.destroyed ||
+    !registry.coversHost(peer, host) ||
+    !registry.allLive(used, peer, host)
+  ) {
+    connection.destroy();
+    return refuse(response, 403, 'a placeholder is no longer live');
+  }
+  connection.removeListener('timeout', abortConnection);
+  response.removeListener('close', abortConnection);
   const upstream = httpsRequest({
     hostname: host,
-    servername: host,
-    port: options.upstream?.port ?? 443,
+    port,
     method: request.method,
     path,
     headers: upstreamHeaders,
-    agent: false,
-    lookup: options.upstream?.lookup ?? guardedLookup,
-    ...(options.upstream?.ca === undefined ? {} : { ca: options.upstream.ca }),
+    createConnection: () => connection,
     timeout: UPSTREAM_IDLE_TIMEOUT_MS,
   });
   upstream.on('timeout', () => upstream.destroy(new Error('upstream idle')));

@@ -20,18 +20,18 @@ import {
  */
 const VECTOR = {
   publicKey:
-    'BBOQU9eCNJ_TUk2mWvmDEvD66D0gRLh0XjWR-tesHC5zZfU3ULFvjNzzyz0FCXWBxbGw1CtYnO3S0I1Yrh_aIcg',
-  keyId: '3fb24101f3d1dc7a7e6512f607336975880084cc33a827025d79057c5ebf82d6',
+    'BDycC-Md16yhl-yFA6-ohSeeU5VSMRm6Boi8WI0yiHDVPh7ZLlTwsKgZXyID0zamZ_mv_FQKU7HSkFWo9fdt4vY',
+  keyId: '76273516a125541e9f8f48cdaa5b632f80db8b0c92cb43fa56e1efc408dc3cbd',
   signature:
-    'jo0dQ1cyPCS2HRfZwkqVkR-XMj_KdeSYvmFswMNohEP4vrTiAjbkvrDm4Y-SutG57FgPmCXkwPP__ibmH1hAxw',
+    'E8bZyK1-Hau8mOqvRroFOf-VWv-x3REQW196BqEQXFSDwMh-W0k44xYpkUb-qLPk5r2NhHA0_Lq0f2vGwIsTDQ',
   text:
     'verity-device-approval-v1\n' +
     '{"approvalId":"AAECAwQFBgcICQoLDA0ODw",' +
-    '"deviceKeyId":"3fb24101f3d1dc7a7e6512f607336975880084cc33a827025d79057c5ebf82d6",' +
+    '"deviceKeyId":"76273516a125541e9f8f48cdaa5b632f80db8b0c92cb43fa56e1efc408dc3cbd",' +
     '"expiresAt":"2026-12-09T14:35:00Z","host":"events.example.com",' +
     '"issuedAt":"2026-12-09T14:30:00Z","kind":"http","projectId":"shop",' +
-    `"requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
-    '"secrets":[{"secretId":"sec_1","version":2}],"v":1}',
+    `"requestSha256":"fda2a6ec495795c732768f11ab32b694d3efd967b47c0f5e7d7d7c895503e009","safe":"${'a'.repeat(64)}",` +
+    '"secrets":[{"alias":"ATTENDEE_API_KEY","ownerProjectId":"shop","secretId":"sec_1","valueSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","version":2}],"v":1}',
 };
 
 const commonFields = () => ({
@@ -48,8 +48,16 @@ const httpStatement = (): Extract<DeviceApprovalStatement, { kind: 'http' }> => 
   ...commonFields(),
   kind: 'http',
   projectId: 'shop',
-  secrets: [{ secretId: 'sec_1', version: 2 }],
-  requestSha256: 'b'.repeat(64),
+  secrets: [
+    {
+      alias: 'ATTENDEE_API_KEY',
+      ownerProjectId: 'shop',
+      valueSha256: 'c'.repeat(64),
+      secretId: 'sec_1',
+      version: 2,
+    },
+  ],
+  requestSha256: 'fda2a6ec495795c732768f11ab32b694d3efd967b47c0f5e7d7d7c895503e009',
   host: 'events.example.com',
 });
 
@@ -80,8 +88,25 @@ describe('device approval encoding (ADR 0038)', () => {
       kind: 'cli',
       expiresAt: '2026-12-09T15:30:00Z',
       secrets: [
-        { secretId: 'sec_1', version: 2, delivery: 'placeholder' },
-        { secretId: 'sec_2', version: 1, delivery: 'plaintext' },
+        {
+          alias: 'KEY_ONE',
+          ownerProjectId: 'shop',
+          valueSha256: 'c'.repeat(64),
+          secretId: 'sec_1',
+          version: 2,
+          delivery: 'placeholder',
+          env: 'KEY_ONE',
+          destinations: ['api.example.com'],
+        },
+        {
+          alias: 'KEY_TWO',
+          ownerProjectId: 'shop',
+          valueSha256: 'c'.repeat(64),
+          secretId: 'sec_2',
+          version: 1,
+          delivery: 'plaintext',
+          env: 'KEY_TWO',
+        },
       ],
     };
     expect(deviceApprovalSigningText(statement)).toBe(
@@ -89,9 +114,9 @@ describe('device approval encoding (ADR 0038)', () => {
         '{"approvalId":"AAECAwQFBgcICQoLDA0ODw",' +
         `"deviceKeyId":"${VECTOR.keyId}",` +
         '"expiresAt":"2026-12-09T15:30:00Z","issuedAt":"2026-12-09T14:30:00Z","kind":"cli",' +
-        `"projectId":"shop","requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
-        '"secrets":[{"delivery":"placeholder","secretId":"sec_1","version":2},' +
-        '{"delivery":"plaintext","secretId":"sec_2","version":1}],"v":1}',
+        `"projectId":"shop","requestSha256":"fda2a6ec495795c732768f11ab32b694d3efd967b47c0f5e7d7d7c895503e009","safe":"${'a'.repeat(64)}",` +
+        '"secrets":[{"alias":"KEY_ONE","delivery":"placeholder","destinations":["api.example.com"],"env":"KEY_ONE","ownerProjectId":"shop","secretId":"sec_1","valueSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","version":2},' +
+        '{"alias":"KEY_TWO","delivery":"plaintext","env":"KEY_TWO","ownerProjectId":"shop","secretId":"sec_2","valueSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","version":1}],"v":1}',
     );
   });
 
@@ -159,8 +184,39 @@ describe('device approval statements (ADR 0038)', () => {
     });
     for (const [kind, extra] of [
       ['http', { host: 'events.example.com' }],
-      ['cli', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'placeholder' }] }],
-      ['dev-server', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] }],
+      [
+        'cli',
+        {
+          secrets: [
+            {
+              alias: 'KEY_ONE',
+              ownerProjectId: 'shop',
+              valueSha256: 'c'.repeat(64),
+              secretId: 'sec_1',
+              version: 2,
+              delivery: 'placeholder',
+              env: 'KEY_ONE',
+              destinations: ['api.example.com'],
+            },
+          ],
+        },
+      ],
+      [
+        'dev-server',
+        {
+          secrets: [
+            {
+              alias: 'KEY_ONE',
+              ownerProjectId: 'shop',
+              valueSha256: 'c'.repeat(64),
+              secretId: 'sec_1',
+              version: 2,
+              delivery: 'plaintext',
+              env: 'KEY_TWO',
+            },
+          ],
+        },
+      ],
       ['resume', {}],
       ['value', {}],
       ['protection', {}],
@@ -178,6 +234,7 @@ describe('device approval statements (ADR 0038)', () => {
               secretId: 'sec_1',
               version: 3,
               bindingSha256: 'c'.repeat(64),
+              envelopeSha256: 'd'.repeat(64),
             }
           : kind === 'protection'
             ? {
@@ -186,6 +243,7 @@ describe('device approval statements (ADR 0038)', () => {
                 projectId: 'shop',
                 secretId: 'sec_1',
                 protection: 'device',
+                current: { version: 2, valueSha256: 'c'.repeat(64) },
               }
             : kind === 'device-enroll' || kind === 'device-add'
               ? {
@@ -228,8 +286,16 @@ describe('device approval statements (ADR 0038)', () => {
         secretId: 'sec_1',
         version: 3,
         bindingSha256: 'c'.repeat(64),
+        envelopeSha256: 'd'.repeat(64),
       },
-      { ...base, kind: 'protection', projectId: 'shop', secretId: 'sec_1', protection: 'canary' },
+      {
+        ...base,
+        kind: 'protection',
+        projectId: 'shop',
+        secretId: 'sec_1',
+        protection: 'canary',
+        current: { version: 2, valueSha256: 'c'.repeat(64) },
+      },
       {
         ...base,
         kind: 'resume',
@@ -277,18 +343,45 @@ describe('device approval statements (ADR 0038)', () => {
       { host: 'events.example.com:443' },
       {
         secrets: [
-          { secretId: 'sec_1', version: 2 },
-          { secretId: 'sec_1', version: 3 },
+          {
+            alias: 'ATTENDEE_API_KEY',
+            ownerProjectId: 'shop',
+            valueSha256: 'c'.repeat(64),
+            secretId: 'sec_1',
+            version: 2,
+          },
+          {
+            alias: 'ATTENDEE_API_KEY',
+            ownerProjectId: 'shop',
+            valueSha256: 'c'.repeat(64),
+            secretId: 'sec_2',
+            version: 3,
+          },
         ],
       },
       { secrets: [] },
       {
         secrets: ['sec_1', 'sec_2', 'sec_3', 'sec_4', 'sec_5'].map((secretId) => ({
+          alias: secretId,
+          ownerProjectId: 'shop',
+          valueSha256: 'c'.repeat(64),
           secretId,
           version: 1,
         })),
       },
-      { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] },
+      {
+        secrets: [
+          {
+            alias: 'KEY_ONE',
+            ownerProjectId: 'shop',
+            valueSha256: 'c'.repeat(64),
+            secretId: 'sec_1',
+            version: 2,
+            delivery: 'plaintext',
+            env: 'KEY_TWO',
+          },
+        ],
+      },
       { v: 2 },
       { approvalId: 'AAECAwQFBgcICQoLDA0ODx' },
     ];

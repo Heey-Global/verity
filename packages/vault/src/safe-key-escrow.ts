@@ -3,6 +3,10 @@ import { chmod, chown, link, open, readFile, rename, unlink } from 'node:fs/prom
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { isBackupRecipient } from './backup-recipient.js';
+import {
+  requireRestoredProtectionState,
+  restoredProtectionPending,
+} from './safe-approval-devices.js';
 import { SafeKeyringError, safeMasterKeyId, type SafeKeyring } from './safe-keyring.js';
 
 /**
@@ -232,7 +236,7 @@ export async function restoreSafeMasterKey(options: {
   keyGeneration: number;
   owner: { uid: number; gid: number };
   now?: () => Date;
-}): Promise<{ masterKeyId: string }> {
+}): Promise<{ masterKeyId: string; protectionPending: boolean }> {
   const { directory, key, recipient, keyGeneration, owner } = options;
   if (!isBackupRecipient(recipient)) throw new SafeKeyringError();
   if (!Number.isSafeInteger(keyGeneration) || keyGeneration < 1 || keyGeneration > MAX_GENERATION)
@@ -256,7 +260,9 @@ export async function restoreSafeMasterKey(options: {
     const same = existing.length === key.length && timingSafeEqual(existing, key);
     existing.fill(0);
     if (!same) throw new SafeKeyEscrowRefusedError('The Safe already holds another master key.');
-  } else {
+  }
+  await requireRestoredProtectionState(keyPath, owner);
+  if (existing === undefined) {
     const temporary = join(directory, `.safe-master-${randomBytes(8).toString('hex')}`);
     try {
       const handle = await open(temporary, 'wx', 0o600);
@@ -295,7 +301,10 @@ export async function restoreSafeMasterKey(options: {
   } else {
     await syncDirectory(directory);
   }
-  return { masterKeyId };
+  return {
+    masterKeyId,
+    protectionPending: await restoredProtectionPending(keyPath),
+  };
 }
 
 async function syncDirectory(path: string): Promise<void> {

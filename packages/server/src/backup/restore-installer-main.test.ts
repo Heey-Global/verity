@@ -65,7 +65,7 @@ it('resumes initialization after the previous successful attempt stopped its dat
     await enable();
     return { repositoryNumber: 1, keyGeneration: 1, host: { recipient: 'age1restored' } };
   });
-  f.safeKey.mockResolvedValue({ status: 'restored', secrets: 2 });
+  f.safeKey.mockResolvedValue({ status: 'restored', secrets: 2, protectionPending: true });
   const job = { id: randomUUID(), installationId: randomUUID(), phase: 'accepted' } as RestoreJob;
   f.marker = job.id;
   const initialize = createInstallerRestoreInitializer(
@@ -98,7 +98,7 @@ it('resumes initialization after the previous successful attempt stopped its dat
   );
   expect(f.save).toHaveBeenCalledWith(
     '/restore-state/' + job.id + '/safe-key',
-    Buffer.from(JSON.stringify({ status: 'restored', secrets: 2 })),
+    Buffer.from(JSON.stringify({ status: 'restored', secrets: 2, protectionPending: true })),
     false,
   );
   expect(f.save).toHaveBeenLastCalledWith(
