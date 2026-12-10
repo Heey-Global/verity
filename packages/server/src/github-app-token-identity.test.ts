@@ -332,6 +332,23 @@ describe('rename-stable project token mint', () => {
     ).rejects.toBeInstanceOf(GitHubRepositoryIdRefusedError);
   });
 
+  it('accepts a replacement a concurrent mint already recorded', async () => {
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    let recorded = '4242';
+    const store: GitHubRepositoryIdentity = {
+      lookup: () => Promise.resolve(recorded),
+      reconcile: () => Promise.resolve(),
+      // The other mint won the race: this one moves nothing but finds the new ID.
+      replaceDeleted: () => {
+        recorded = '5555';
+        return Promise.resolve([]);
+      },
+    };
+    await expect(mint(gh.fetch, store)({ owner: 'heey-global', repo: 'sellfast' })).resolves.toBe(
+      'token-5555',
+    );
+  });
+
   // Each case leaves the recorded ID in place: either the old repository still
   // exists (the installation only lost it), or the name gives no clean answer.
   it.each([

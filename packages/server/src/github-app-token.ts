@@ -535,7 +535,10 @@ export function createGitHubAppProjectTokenMint(
         requested.owner,
         requested.repo,
         previousId,
-      ).catch(() => undefined);
+      ).catch((error: unknown) => {
+        opts.onIdentityError?.(error);
+        return undefined;
+      });
       if (id === undefined) return undefined;
       // Mint first: only a repository the installation can actually use is recorded.
       const minted = await requestGitHubAppInstallationToken(opts, {
@@ -545,9 +548,11 @@ export function createGitHubAppProjectTokenMint(
       if (minted?.token === undefined) return undefined;
       // A store error propagates as itself rather than as a stale-ID refusal.
       const moved = await identity.replaceDeleted({ ...requested, previousId, id });
-      // Nothing moved (a concurrent rebind, or a record outside the store's scope):
-      // no record vouches for the new ID, so the refusal stands.
+      // Nothing moved and no record holds the new ID (a record outside the store's
+      // scope): nothing vouches for the new ID, so the refusal stands.
       if (moved.length === 0) {
+        // A concurrent mint may have adopted the same replacement first.
+        if ((await identity.lookup(requested.owner, requested.repo)) === id) return minted.token;
         opts.onIdentityError?.(
           new Error(
             `${requested.owner}/${requested.repo}: no record bound to GitHub repository ID ${previousId} was moved to ${id}`,
