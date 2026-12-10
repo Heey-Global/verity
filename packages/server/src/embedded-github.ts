@@ -55,6 +55,7 @@ export function createEmbeddedGitHub(
           `verity: GitHub repository ${replacement.owner}/${replacement.repo} was deleted and ` +
             `recreated (ID ${replacement.previousId} -> ${replacement.id}); project ${projectId} follows the new repository`,
         );
+      return projectIds;
     },
   };
   const baseMintOpts = {

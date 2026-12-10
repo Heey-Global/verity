@@ -107,6 +107,7 @@ export class GitHubRepositoryIdentityStore {
         .where('forge_scope', '=', LEGACY_GITHUB_SCOPE)
         .where('kind', '=', 'github')
         .where('github_repository_id', '=', previousId)
+        // `projects_lowercase_check` keeps these columns lowercase.
         .where('owner', '=', owner)
         .where('repo', '=', repo)
         .returning('id')

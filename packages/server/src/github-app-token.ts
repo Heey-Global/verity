@@ -132,13 +132,14 @@ export interface GitHubRepositoryIdentity {
     redirected?: boolean;
   }): Promise<void>;
   /** Move rows still bound to `previousId` under `owner/repo` to `id`: the repository
-   *  behind the old ID is gone and a new one holds the same name. */
+   *  behind the old ID is gone and a new one holds the same name. Resolves the IDs
+   *  of the projects that moved. */
   replaceDeleted?(replacement: {
     owner: string;
     repo: string;
     previousId: string;
     id: string;
-  }): Promise<void>;
+  }): Promise<readonly string[]>;
 }
 
 /** Resolved GitHub App credentials for one mint call: the App id, the private
@@ -543,7 +544,14 @@ export function createGitHubAppProjectTokenMint(
       }).catch(() => undefined);
       if (minted?.token === undefined) return undefined;
       try {
-        await identity.replaceDeleted({ ...requested, previousId, id });
+        const moved = await identity.replaceDeleted({ ...requested, previousId, id });
+        // Nothing moved: every later mint would repeat the refusal and this probe.
+        if (moved.length === 0)
+          opts.onIdentityError?.(
+            new Error(
+              `${requested.owner}/${requested.repo}: no record bound to GitHub repository ID ${previousId} was moved to ${id}`,
+            ),
+          );
       } catch (error) {
         opts.onIdentityError?.(error);
         return undefined;

@@ -100,7 +100,7 @@ function replacingIdentity(known: Record<string, string>) {
     ...base.store,
     replaceDeleted: (replacement) => {
       replacements.push(replacement);
-      return Promise.resolve();
+      return Promise.resolve(['p']);
     },
   };
   return { store, replacements };
