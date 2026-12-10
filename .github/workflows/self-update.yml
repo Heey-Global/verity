@@ -784,7 +784,7 @@ jobs:
       # docker/build-push-action normally wires in. Export the short-lived Actions
       # runtime token and URLs explicitly before using the `type=gha` backend.
       # renovate: datasource=github-actions depName=crazy-max/ghaction-github-runtime
-      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
 
       # The image build and the host harness have no dependency on one another, but
       # they are kept apart: overlapping a full Server image build with `npm ci`
