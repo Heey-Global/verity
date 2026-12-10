@@ -20,18 +20,18 @@ import {
  */
 const VECTOR = {
   publicKey:
-    'BBOQU9eCNJ_TUk2mWvmDEvD66D0gRLh0XjWR-tesHC5zZfU3ULFvjNzzyz0FCXWBxbGw1CtYnO3S0I1Yrh_aIcg',
-  keyId: '3fb24101f3d1dc7a7e6512f607336975880084cc33a827025d79057c5ebf82d6',
+    'BFYgbTC4Obfl5CQLcn9_Df69yMgg9_XiBJnILevIx-ZjYb73mVAR620LyqxERQKYicgkpDP8yhcjq5RNPRiDH2o',
+  keyId: '7339a19a63e06dd4fa16aefe4cf246d5654d1a7a0f78146a50d714bf8ed44a0e',
   signature:
-    'jo0dQ1cyPCS2HRfZwkqVkR-XMj_KdeSYvmFswMNohEP4vrTiAjbkvrDm4Y-SutG57FgPmCXkwPP__ibmH1hAxw',
+    'lXc8Sak-nhhEp6W9vdNtZ7K_CUEY9ft-q7hxBRPKE8pMu3XewRdfRLjHeJ6X6G5R6wUibdcl_yufh1vZSFEHdw',
   text:
     'verity-device-approval-v1\n' +
     '{"approvalId":"AAECAwQFBgcICQoLDA0ODw",' +
-    '"deviceKeyId":"3fb24101f3d1dc7a7e6512f607336975880084cc33a827025d79057c5ebf82d6",' +
+    '"deviceKeyId":"7339a19a63e06dd4fa16aefe4cf246d5654d1a7a0f78146a50d714bf8ed44a0e",' +
     '"expiresAt":"2026-12-09T14:35:00Z","host":"events.example.com",' +
     '"issuedAt":"2026-12-09T14:30:00Z","kind":"http","projectId":"shop",' +
     `"requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
-    '"secrets":[{"secretId":"sec_1","version":2}],"v":1}',
+    '"secrets":[{"alias":"ATTENDEE_API_KEY","secretId":"sec_1","version":2}],"v":1}',
 };
 
 const commonFields = () => ({
@@ -48,7 +48,7 @@ const httpStatement = (): Extract<DeviceApprovalStatement, { kind: 'http' }> => 
   ...commonFields(),
   kind: 'http',
   projectId: 'shop',
-  secrets: [{ secretId: 'sec_1', version: 2 }],
+  secrets: [{ alias: 'ATTENDEE_API_KEY', secretId: 'sec_1', version: 2 }],
   requestSha256: 'b'.repeat(64),
   host: 'events.example.com',
 });
@@ -81,12 +81,13 @@ describe('device approval encoding (ADR 0038)', () => {
       expiresAt: '2026-12-09T15:30:00Z',
       secrets: [
         {
+          alias: 'KEY_ONE',
           secretId: 'sec_1',
           version: 2,
           delivery: 'placeholder',
           destinations: ['api.example.com'],
         },
-        { secretId: 'sec_2', version: 1, delivery: 'plaintext' },
+        { alias: 'KEY_TWO', secretId: 'sec_2', version: 1, delivery: 'plaintext' },
       ],
     };
     expect(deviceApprovalSigningText(statement)).toBe(
@@ -95,8 +96,8 @@ describe('device approval encoding (ADR 0038)', () => {
         `"deviceKeyId":"${VECTOR.keyId}",` +
         '"expiresAt":"2026-12-09T15:30:00Z","issuedAt":"2026-12-09T14:30:00Z","kind":"cli",' +
         `"projectId":"shop","requestSha256":"${'b'.repeat(64)}","safe":"${'a'.repeat(64)}",` +
-        '"secrets":[{"delivery":"placeholder","destinations":["api.example.com"],"secretId":"sec_1","version":2},' +
-        '{"delivery":"plaintext","secretId":"sec_2","version":1}],"v":1}',
+        '"secrets":[{"alias":"KEY_ONE","delivery":"placeholder","destinations":["api.example.com"],"secretId":"sec_1","version":2},' +
+        '{"alias":"KEY_TWO","delivery":"plaintext","secretId":"sec_2","version":1}],"v":1}',
     );
   });
 
@@ -169,6 +170,7 @@ describe('device approval statements (ADR 0038)', () => {
         {
           secrets: [
             {
+              alias: 'KEY_ONE',
               secretId: 'sec_1',
               version: 2,
               delivery: 'placeholder',
@@ -177,7 +179,10 @@ describe('device approval statements (ADR 0038)', () => {
           ],
         },
       ],
-      ['dev-server', { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] }],
+      [
+        'dev-server',
+        { secrets: [{ alias: 'KEY_ONE', secretId: 'sec_1', version: 2, delivery: 'plaintext' }] },
+      ],
       ['resume', {}],
       ['value', {}],
       ['protection', {}],
@@ -204,6 +209,7 @@ describe('device approval statements (ADR 0038)', () => {
                 projectId: 'shop',
                 secretId: 'sec_1',
                 protection: 'device',
+                current: { version: 2, valueSha256: 'c'.repeat(64) },
               }
             : kind === 'device-enroll' || kind === 'device-add'
               ? {
@@ -248,7 +254,14 @@ describe('device approval statements (ADR 0038)', () => {
         bindingSha256: 'c'.repeat(64),
         envelopeSha256: 'd'.repeat(64),
       },
-      { ...base, kind: 'protection', projectId: 'shop', secretId: 'sec_1', protection: 'canary' },
+      {
+        ...base,
+        kind: 'protection',
+        projectId: 'shop',
+        secretId: 'sec_1',
+        protection: 'canary',
+        current: { version: 2, valueSha256: 'c'.repeat(64) },
+      },
       {
         ...base,
         kind: 'resume',
@@ -296,7 +309,7 @@ describe('device approval statements (ADR 0038)', () => {
       { host: 'events.example.com:443' },
       {
         secrets: [
-          { secretId: 'sec_1', version: 2 },
+          { alias: 'ATTENDEE_API_KEY', secretId: 'sec_1', version: 2 },
           { secretId: 'sec_1', version: 3 },
         ],
       },
@@ -307,7 +320,7 @@ describe('device approval statements (ADR 0038)', () => {
           version: 1,
         })),
       },
-      { secrets: [{ secretId: 'sec_1', version: 2, delivery: 'plaintext' }] },
+      { secrets: [{ alias: 'KEY_ONE', secretId: 'sec_1', version: 2, delivery: 'plaintext' }] },
       { v: 2 },
       { approvalId: 'AAECAwQFBgcICQoLDA0ODx' },
     ];

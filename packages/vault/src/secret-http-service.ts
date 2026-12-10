@@ -4,9 +4,7 @@ import { dirname, join } from 'node:path';
 import {
   base64Schema,
   deviceSignedApprovalSchema,
-  safeImportBindingText,
   trustedCliRequestSchema,
-  canonicalJson,
   safeHybridImportKeyAnswerSchema,
   safeHybridImportKeyRequestSchema,
   safeImportBindingSchema,
@@ -37,10 +35,9 @@ import {
 import {
   approvalTransaction,
   answerSecretProtection,
+  commitProtectedImport,
   protectionAnswerSchema,
   protectedUse,
-  sha256,
-  sealedValueFingerprint,
   assertLegacyUse,
   authorizeHttp,
 } from './secret-safe-protection.js';
@@ -100,7 +97,6 @@ import {
   approvalDeviceRemovedFrameSchema,
   approvalDevicesFrameSchema,
   safeApprovalFingerprint,
-  secretProtection,
 } from './safe-approval-devices.js';
 import { SafeReleaseLogDamagedError, recordSafeRelease } from './safe-release-log.js';
 import type { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
@@ -659,45 +655,17 @@ async function serveImport(
       },
       ownerKey,
     );
-    if (context.approvalStatePath !== undefined || frame.approval !== undefined) {
-      await approvalTransaction(context, (state) => {
-        const { binding, approval } = frame;
-        const entry = secretProtection(state, binding);
-        if ((entry === undefined || entry.protection === 'none') && approval === undefined) {
-          return { result: undefined };
-        }
-        if (approval === undefined) throw new SafeApprovalRefusedError('approval-required');
-        const { statement } = approval;
-        if (statement.kind !== 'value') throw new SafeApprovalRefusedError('wrong-kind');
-        if (
-          statement.projectId !== binding.projectId ||
-          statement.secretId !== binding.secretId ||
-          statement.version !== binding.version ||
-          binding.version <= (entry?.version ?? 0) ||
-          statement.bindingSha256 !== sha256(safeImportBindingText(binding)) ||
-          statement.envelopeSha256 !== sha256(canonicalJson(frame.envelope))
-        ) {
-          throw new SafeApprovalRefusedError('malformed');
-        }
-        return {
-          result: undefined,
-          approval,
-          protection: {
-            projectId: binding.projectId,
-            secretId: binding.secretId,
-            protection: entry?.protection ?? 'none',
-            version: binding.version,
-            valueSha256: sealedValueFingerprint(sealed),
-          },
-        };
-      });
-    }
+    const committed = await commitProtectedImport(context, frame, { ownerKey, sealed });
     if (frame.approval !== undefined) {
       context
         .placeholders?.()
         ?.revokeSecret({ id: frame.binding.secretId, projectId: frame.binding.projectId });
     }
-    writeFrame(socket, { type: 'imported', ownerKey, ...sealed }, true);
+    writeFrame(
+      socket,
+      { type: 'imported', ownerKey: committed.ownerKey, ...committed.sealed },
+      true,
+    );
   } finally {
     value.fill(0);
   }
@@ -870,6 +838,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     const frame = parsed.data;
     await authorizeHttp(context, frame, true);
     const sources = new Map(frame.secrets.map((source) => [source.reference, source]));
+    let approvalFailure: SafeApprovalRefusedError | undefined;
     const connector = createRestrictedHttpJsonConnector({
       profile: {
         id: 'project-http',
@@ -889,8 +858,13 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
           await withTimeout(frames.next(), DECISION_TIMEOUT_MS),
         );
         if (!decision.success || decision.data.type !== 'proceed') return false;
-        await authorizeHttp(context, frame);
-        return true;
+        try {
+          await authorizeHttp(context, frame);
+          return true;
+        } catch (error) {
+          if (error instanceof SafeApprovalRefusedError) approvalFailure = error;
+          throw error;
+        }
       },
       transport: (request) =>
         context.transport({
@@ -901,7 +875,9 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
               : AbortSignal.any([request.signal, aborted.signal]),
         }),
     });
-    const result = await connector.execute(frame.request);
+    const result = await connector.execute(frame.request).catch((error: unknown) => {
+      throw approvalFailure ?? error;
+    });
     writeFrame(socket, { type: 'result', ...result }, true);
   } catch (error) {
     writeFrame(socket, errorFrame(error), true);
@@ -1370,6 +1346,7 @@ export async function accessSafeSecretProtection(options: {
   projectId: string;
   secretId: string;
   approval?: DeviceSignedApproval | undefined;
+  current?: Omit<BuiltinSecretSource, 'reference'>;
   timeoutMs?: number;
 }): Promise<z.infer<typeof protectionAnswerSchema>> {
   const { socketPath, timeoutMs, ...request } = options;

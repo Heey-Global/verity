@@ -10,6 +10,9 @@ import {
   positiveVersionSchema,
   secretContractIdSchema,
   secretProtectionSchema,
+  safeImportBindingText,
+  type SafeImportBinding,
+  type SafeImportEnvelope,
   deviceApprovalRequestPreimage,
   type DeviceSignedApproval,
 } from '@verity/secret-contracts';
@@ -21,8 +24,12 @@ import {
   transactSafeApproval,
   type SafeApprovalState,
 } from './safe-approval-devices.js';
-import type { SafeKeyring, SealedValue } from './safe-keyring.js';
-import type { BuiltinSecretSource, SecretHttpSource } from './secret-safe-source.js';
+import type { SafeKeyring, SealedValue, WrappedOwnerKey } from './safe-keyring.js';
+import {
+  builtinSourceSchema,
+  type BuiltinSecretSource,
+  type SecretHttpSource,
+} from './secret-safe-source.js';
 
 type BuiltinIdentity = Pick<BuiltinSecretSource['secret'], 'id' | 'projectId' | 'version'> &
   SealedValue;
@@ -96,34 +103,27 @@ export async function authorizeHttp(
   const parsed = brokeredHttpRequestSchema.safeParse(frame.request);
   if (!parsed.success) throw new SafeApprovalRefusedError('malformed');
   const sources = new Map(frame.secrets.map((source) => [source.reference, source]));
-  const secrets = brokeredHttpRequestAliases(parsed.data)
-    .map((alias) => sources.get(alias))
-    .flatMap((source) => (source !== undefined && 'storage' in source ? [source.secret] : []));
+  const secrets = brokeredHttpRequestAliases(parsed.data).flatMap((alias) => {
+    const source = sources.get(alias);
+    return source !== undefined && 'storage' in source ? [{ alias, secret: source.secret }] : [];
+  });
   if (secrets.length === 0 && frame.approval === undefined) return;
   await approvalTransaction(context, (state) => {
-    const required = secrets.map((secret) => protectedUse(state, secret)).includes(true);
+    const required = secrets.map(({ secret }) => protectedUse(state, secret)).includes(true);
     const approval = frame.approval;
     if (!required && approval === undefined) return { result: undefined };
     if (approval === undefined) throw new SafeApprovalRefusedError('approval-required');
     const { statement } = approval;
     if (statement.kind !== 'http') throw new SafeApprovalRefusedError('wrong-kind');
-    const byId = new Map<string, BuiltinIdentity>();
-    for (const secret of secrets) {
-      const previous = byId.get(secret.id);
-      if (
-        previous !== undefined &&
-        (previous.version !== secret.version ||
-          previous.projectId !== secret.projectId ||
-          sealedValueFingerprint(previous) !== sealedValueFingerprint(secret))
-      ) {
-        throw new SafeApprovalRefusedError('malformed');
-      }
-      byId.set(secret.id, secret);
-    }
-    const expected = [...byId.values()]
-      .map(({ id, version }) => ({ secretId: id, version }))
-      .sort((a, b) => a.secretId.localeCompare(b.secretId));
-    const signed = [...statement.secrets].sort((a, b) => a.secretId.localeCompare(b.secretId));
+    const byAlias = (a: { alias: string }, b: { alias: string }) => a.alias.localeCompare(b.alias);
+    const expected = secrets
+      .map(({ alias, secret }) => ({
+        alias,
+        secretId: secret.id,
+        version: secret.version,
+      }))
+      .sort(byAlias);
+    const signed = [...statement.secrets].sort(byAlias);
     if (
       statement.projectId !== frame.projectId ||
       statement.host !== new URL(parsed.data.url).hostname ||
@@ -148,6 +148,7 @@ const protectionFrameSchema = z
     projectId: secretContractIdSchema,
     secretId: secretContractIdSchema,
     approval: deviceSignedApprovalSchema.optional(),
+    current: builtinSourceSchema.omit({ reference: true }).optional(),
   })
   .strict();
 export const protectionAnswerSchema = z
@@ -178,15 +179,39 @@ export async function answerSecretProtection(
     if (statement.projectId !== frame.projectId || statement.secretId !== frame.secretId) {
       throw new SafeApprovalRefusedError('malformed');
     }
+    const { current } = statement;
+    if (current !== undefined) {
+      const source = frame.current;
+      if (
+        source === undefined ||
+        context.keyring === undefined ||
+        source.secret.id !== frame.secretId ||
+        source.secret.projectId !== frame.projectId ||
+        source.secret.version !== current.version ||
+        current.version < (entry?.version ?? 0) ||
+        current.valueSha256 !== sealedValueFingerprint(source.secret) ||
+        (entry !== undefined &&
+          entry.protection !== 'none' &&
+          (entry.version !== current.version || entry.valueSha256 !== current.valueSha256))
+      ) {
+        throw new SafeApprovalRefusedError('malformed');
+      }
+      context.keyring.openValue(source.secret, source.ownerKey).fill(0);
+    }
+    const version = current?.version ?? entry?.version;
     return {
-      result: { protection: statement.protection, version: entry?.version },
+      result: { protection: statement.protection, version },
       approval,
       protection: {
         projectId: frame.projectId,
         secretId: frame.secretId,
         protection: statement.protection,
-        version: entry?.version,
-        valueSha256: entry?.valueSha256,
+        version,
+        valueSha256: current?.valueSha256 ?? entry?.valueSha256,
+        importReceipt:
+          current?.valueSha256 === undefined || current.valueSha256 === entry?.valueSha256
+            ? entry?.importReceipt
+            : undefined,
       },
     };
   });
@@ -194,4 +219,69 @@ export async function answerSecretProtection(
     context.placeholders?.()?.revokeSecret({ id: frame.secretId, projectId: frame.projectId });
   }
   return { type: 'secret-protection', ...result };
+}
+
+type ImportedValue = { ownerKey: WrappedOwnerKey; sealed: SealedValue };
+
+export async function commitProtectedImport(
+  context: ApprovalContext,
+  frame: {
+    binding: SafeImportBinding;
+    envelope: SafeImportEnvelope;
+    ownerKey?: WrappedOwnerKey | undefined;
+    approval?: DeviceSignedApproval | undefined;
+  },
+  result: ImportedValue,
+): Promise<ImportedValue> {
+  const { binding, approval } = frame;
+  if (context.approvalStatePath === undefined && approval === undefined) return result;
+  return approvalTransaction(context, (state) => {
+    const entry = secretProtection(state, binding);
+    if ((entry === undefined || entry.protection === 'none') && approval === undefined)
+      return { result };
+    if (approval === undefined) throw new SafeApprovalRefusedError('approval-required');
+    const { statement } = approval;
+    if (statement.kind !== 'value') throw new SafeApprovalRefusedError('wrong-kind');
+    if (
+      statement.projectId !== binding.projectId ||
+      statement.secretId !== binding.secretId ||
+      statement.version !== binding.version ||
+      statement.bindingSha256 !== sha256(safeImportBindingText(binding)) ||
+      statement.envelopeSha256 !== sha256(canonicalJson(frame.envelope))
+    ) {
+      throw new SafeApprovalRefusedError('malformed');
+    }
+    const statementSha256 = sha256(canonicalJson(statement));
+    const receipt = entry?.importReceipt;
+    if (
+      receipt?.approvalId === statement.approvalId &&
+      receipt.statementSha256 === statementSha256
+    ) {
+      if (receipt.ownerKey.keyId !== result.ownerKey.keyId && frame.ownerKey !== undefined)
+        throw new SafeApprovalRefusedError('malformed');
+      return {
+        result: { ownerKey: receipt.ownerKey, sealed: receipt.sealed },
+        approval,
+        retry: true,
+      };
+    }
+    if (binding.version <= (entry?.version ?? 0)) throw new SafeApprovalRefusedError('malformed');
+    return {
+      result,
+      approval,
+      protection: {
+        projectId: binding.projectId,
+        secretId: binding.secretId,
+        protection: entry?.protection ?? 'none',
+        version: binding.version,
+        valueSha256: sealedValueFingerprint(result.sealed),
+        importReceipt: {
+          ...result,
+          statementSha256,
+          approvalId: statement.approvalId,
+          expiresAt: statement.expiresAt,
+        },
+      },
+    };
+  });
 }

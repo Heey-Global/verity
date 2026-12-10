@@ -114,14 +114,15 @@ export async function releaseCliDeliveries(
       const item =
         delivery.delivery === 'placeholder'
           ? {
+              alias: requested.secretAlias,
               secretId: id,
               version,
               delivery: delivery.delivery,
               destinations: [...delivery.placeholder.destinations].sort(),
             }
-          : { secretId: id, version, delivery: delivery.delivery };
+          : { alias: requested.secretAlias, secretId: id, version, delivery: delivery.delivery };
       const valueSha256 = sealedValueFingerprint(delivery.source.secret);
-      const prior = expected.get(id);
+      const prior = expected.get(requested.secretAlias);
       if (
         prior !== undefined &&
         (prior.projectId !== ownerProjectId ||
@@ -130,13 +131,13 @@ export async function releaseCliDeliveries(
       ) {
         throw new SafeApprovalRefusedError('malformed');
       }
-      expected.set(id, { projectId: ownerProjectId, valueSha256, signed: item });
+      expected.set(requested.secretAlias, { projectId: ownerProjectId, valueSha256, signed: item });
     }
   }
-  const sortById = (a: { secretId: string }, b: { secretId: string }) =>
-    a.secretId.localeCompare(b.secretId);
+  const sortByAlias = (a: { alias: string }, b: { alias: string }) =>
+    a.alias.localeCompare(b.alias);
   if (
-    canonicalJson([...expected.values()].map(({ signed }) => signed).sort(sortById)) !==
+    canonicalJson([...expected.values()].map(({ signed }) => signed).sort(sortByAlias)) !==
     canonicalJson(
       statement.secrets
         .map((entry) =>
@@ -144,7 +145,7 @@ export async function releaseCliDeliveries(
             ? { ...entry, destinations: [...entry.destinations].sort() }
             : entry,
         )
-        .sort(sortById),
+        .sort(sortByAlias),
     )
   ) {
     throw new SafeApprovalRefusedError('malformed');

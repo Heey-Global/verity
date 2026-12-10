@@ -658,18 +658,29 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     } satisfies BuiltinSecretSource;
   }
 
-  const protect = (socketPath: string, signer: TestDevice, target = identity) =>
-    accessSafeSecretProtection({
+  const protect = (socketPath: string, signer: TestDevice, source: BuiltinSecretSource) => {
+    const { storage, secret, ownerKey } = source;
+    const { id: secretId, projectId, version, keyId, nonce, ciphertext } = secret;
+    return accessSafeSecretProtection({
       socketPath,
-      ...target,
-      approval: approve(signer, { ...target, kind: 'protection', protection: 'device' }),
+      projectId,
+      secretId,
+      current: { storage, secret, ownerKey },
+      approval: approve(signer, {
+        projectId,
+        secretId,
+        kind: 'protection',
+        protection: 'device',
+        current: { version, valueSha256: hash(canonicalJson({ keyId, nonce, ciphertext })) },
+      }),
     });
+  };
 
   it('binds HTTP to the request and consumes once across parallel calls and restart', async () => {
     let socketPath = await start();
     const signer = await enrollLive(socketPath);
     const secret = await stored(socketPath, makeBinding());
-    await protect(socketPath, signer);
+    await protect(socketPath, signer, secret);
     const request = {
       url: 'https://api.example.com/data',
       secretAlias: secret.reference,
@@ -689,7 +700,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       projectId,
       host: 'api.example.com',
       requestSha256: hash(deviceApprovalRequestPreimage('http', request)),
-      secrets: [{ secretId: secret.secret.id, version: 1 }],
+      secrets: [{ alias: secret.reference, secretId: secret.secret.id, version: 1 }],
     } as const;
     const valid = { ...statement, secrets: [...statement.secrets] };
     const approval = approve(signer, valid);
@@ -701,7 +712,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       run(
         approve(signer, {
           ...valid,
-          secrets: [{ secretId: secret.secret.id, version: 2 }],
+          secrets: [{ alias: secret.reference, secretId: secret.secret.id, version: 2 }],
         }),
       ),
       'malformed',
@@ -719,8 +730,8 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const second = { projectId, secretId: 'secret_two' };
     const plain = await stored(socketPath, makeBinding());
     const placeholderSource = await stored(socketPath, makeBinding(second));
-    await protect(socketPath, signer);
-    await protect(socketPath, signer, second);
+    await protect(socketPath, signer, plain);
+    await protect(socketPath, signer, placeholderSource);
     const request = {
       command: ['/usr/bin/example'],
       secrets: [
@@ -733,8 +744,9 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       projectId,
       requestSha256: hash(deviceApprovalRequestPreimage('cli', request)),
       secrets: [
-        { secretId: plain.secret.id, version: 1, delivery: 'plaintext' },
+        { alias: plain.reference, secretId: plain.secret.id, version: 1, delivery: 'plaintext' },
         {
+          alias: placeholderSource.reference,
           secretId: placeholderSource.secret.id,
           version: 1,
           delivery: 'placeholder',
@@ -765,6 +777,24 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         request,
         approval,
         deliveries: [deliveries[0]!, { delivery: 'plaintext', source: placeholderSource }],
+      }),
+      'malformed',
+    );
+    const { statement } = approval;
+    if (statement.kind !== 'cli') throw new Error('expected a CLI statement');
+    await refused(
+      releaseSafeCliSecrets({
+        socketPath,
+        projectId,
+        request,
+        deliveries,
+        approval: signed(signer, {
+          ...statement,
+          secrets: statement.secrets.map((entry) => ({
+            ...entry,
+            alias: entry.alias === plain.reference ? placeholderSource.reference : plain.reference,
+          })),
+        }),
       }),
       'malformed',
     );
@@ -826,7 +856,8 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
   it('revokes an existing placeholder when protection is enabled', async () => {
     const socketPath = await start();
     const signer = await enrollLive(socketPath);
-    const { storage, secret, ownerKey } = await stored(socketPath, makeBinding());
+    const original = await stored(socketPath, makeBinding());
+    const { storage, secret, ownerKey } = original;
     const source = { storage, secret, ownerKey };
     const request = {
       purpose: 'cli' as const,
@@ -836,7 +867,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       ttlSeconds: 900,
     };
     const before = await issueSecretPlaceholder({ socketPath, request, source });
-    await protect(socketPath, signer);
+    await protect(socketPath, signer, original);
     await expect(
       renewSecretPlaceholder({
         socketPath,
@@ -856,7 +887,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const old = await stored(socketPath, makeBinding());
     const binding = makeBinding(identity, 2);
     const alternate = await stored(socketPath, binding);
-    await protect(socketPath, signer);
+    await protect(socketPath, signer, old);
     await refused(stored(socketPath, binding), 'approval-required');
     const envelope = sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('new-value'));
     const approval = approve(signer, {
@@ -868,6 +899,9 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     });
     await refused(stored(socketPath, binding, approval), 'malformed');
     const updated = await stored(socketPath, binding, approval, envelope);
+    await server?.close();
+    const restartedSocket = await start();
+    expect(await stored(restartedSocket, binding, approval, envelope)).toEqual(updated);
     const request = {
       url: 'https://api.example.com/data',
       secretAlias: updated.reference,
@@ -878,7 +912,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       projectId,
       host: 'api.example.com',
       requestSha256: hash(deviceApprovalRequestPreimage('http', request)),
-      secrets: [{ secretId: binding.secretId, version: 2 }],
+      secrets: [{ alias: updated.reference, secretId: binding.secretId, version: 2 }],
     });
     const run = (secret: BuiltinSecretSource) =>
       useSecretHttp({
@@ -898,7 +932,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       protection: 'device',
       version: 2,
     });
-    await writeFile(path, 'damaged');
+    await writeFile(join(`${path}.protection`, 'state.json'), 'damaged');
     await requestApprovalDeviceReset({ path });
     await refused(accessSafeSecretProtection({ socketPath, ...identity }), 'damaged');
     await refused(releaseSecretValue({ socketPath, projectId, source }), 'damaged');

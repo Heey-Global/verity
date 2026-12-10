@@ -1,9 +1,10 @@
 import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
-import { open, readFile, rename, stat, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
   canonicalJson,
+  base64Schema,
   SAFE_APPROVAL_DEVICES_MAX,
   approvalDeviceEnrollmentSchema,
   deviceApprovalIdSchema,
@@ -51,6 +52,24 @@ const logEntrySchema = z
     by: deviceKeyIdSchema.optional(),
   })
   .strict();
+const importReceiptSchema = z
+  .object({
+    approvalId: deviceApprovalIdSchema,
+    statementSha256: sha256HexSchema,
+    expiresAt: isoUtcTimestampSchema,
+    ownerKey: z
+      .object({ keyId: secretContractIdSchema, wrapped: base64Schema.min(1).max(128) })
+      .strict(),
+    sealed: z
+      .object({
+        keyId: secretContractIdSchema,
+        nonce: base64Schema.length(16),
+        ciphertext: base64Schema.min(1).max(90_000),
+      })
+      .strict(),
+  })
+  .strict();
+
 const protectionEntrySchema = z
   .object({
     projectId: secretContractIdSchema,
@@ -58,6 +77,7 @@ const protectionEntrySchema = z
     protection: secretProtectionSchema,
     version: z.number().int().positive().optional(),
     valueSha256: sha256HexSchema.optional(),
+    importReceipt: importReceiptSchema.optional(),
   })
   .strict()
   .refine((entry) => (entry.version === undefined) === (entry.valueSha256 === undefined));
@@ -459,12 +479,14 @@ export function listApprovalDevices(options: {
 /** The registry and log as stored; `undefined` before the first enrollment. It does not
  *  apply a pending host reset: decide on trust only through the queued functions here. */
 export async function readSafeApprovalState(path: string): Promise<SafeApprovalState | undefined> {
+  const protectedDirectory = await protectionMarkerExists(path);
+  const statePath = protectedDirectory ? join(protectionDirectory(path), 'state.json') : path;
   let raw: Buffer;
   try {
-    raw = await readFile(path);
+    raw = await readFile(statePath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      if (await protectionMarkerExists(path)) throw new SafeApprovalStateDamagedError();
+      if (protectedDirectory) throw new SafeApprovalStateDamagedError();
       return undefined;
     }
     throw error;
@@ -475,15 +497,19 @@ export async function readSafeApprovalState(path: string): Promise<SafeApprovalS
       ? undefined
       : stateSchema.safeParse(safeJson(raw.toString('utf8')));
   if (parsed?.success !== true) throw new SafeApprovalStateDamagedError();
-  if (parsed.data.protections === undefined && (await protectionMarkerExists(path))) {
+  if (protectedDirectory && parsed.data.protections === undefined) {
     throw new SafeApprovalStateDamagedError();
   }
   return parsed.data;
 }
 
+function protectionDirectory(path: string): string {
+  return `${path}.protection`;
+}
+
 async function protectionMarkerExists(path: string): Promise<boolean> {
   try {
-    await stat(`${path}.protection`);
+    await stat(protectionDirectory(path));
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -509,13 +535,20 @@ export function transactSafeApproval<T>(
     approval?: DeviceSignedApproval;
     protection?: ProtectionEntry;
     verifyOnly?: boolean;
+    retry?: boolean;
   },
 ): Promise<T> {
   return serialized(path, async () => {
     const state = await readStateOrEmpty(path, new Date());
-    const { result, approval, protection, verifyOnly } = prepare(state);
+    const { result, approval, protection, verifyOnly, retry } = prepare(state);
     if (approval === undefined) return result;
     const now = new Date();
+    if (retry === true) {
+      // Only a matching stored import receipt can request this path. The device,
+      // signature and validity are still checked, but no second write or use happens.
+      verifyRegisteredApproval({ ...state, consumed: [] }, approval, { safe, now });
+      return result;
+    }
     verifyRegisteredApproval(state, approval, { safe, now });
     if (verifyOnly === true) return result;
     const consumed = consume(state, [approval.statement], now);
@@ -529,13 +562,7 @@ export function transactSafeApproval<T>(
             ),
             protection,
           ];
-    await writeState(path, { ...state, consumed, protections }, async () => {
-      // The durable marker distinguishes a damaged protection store from a legacy
-      // device-only store. Stage and sync the state before creating the marker.
-      if (protection !== undefined && !(await protectionMarkerExists(path))) {
-        await writeStateFile(`${path}.protection`, '1\n');
-      }
-    });
+    await writeState(path, { ...state, consumed, protections });
     return result;
   });
 }
@@ -564,22 +591,38 @@ function safeJson(text: string): unknown {
   }
 }
 
-async function writeState(
-  path: string,
-  state: SafeApprovalState,
-  beforeRename?: () => Promise<void>,
-): Promise<void> {
-  const text = `${JSON.stringify(stateSchema.parse(state))}\n`;
-  // A state the next read would reject must not be written: it would stop every approval.
-  if (Buffer.byteLength(text) > STATE_MAX_BYTES) throw new SafeApprovalStateDamagedError();
-  await writeStateFile(path, text, beforeRename);
+async function writeState(path: string, state: SafeApprovalState): Promise<void> {
+  const now = Date.now();
+  const protections = state.protections?.map((entry) =>
+    entry.importReceipt !== undefined && Date.parse(entry.importReceipt.expiresAt) <= now
+      ? { ...entry, importReceipt: undefined }
+      : entry,
+  );
+  const text = `${JSON.stringify(stateSchema.parse({ ...state, protections }))}\n`;
+  if (Buffer.byteLength(text) > STATE_MAX_BYTES) throw new SafeApprovalRefusedError('busy');
+  if (state.protections === undefined) {
+    await writeStateFile(path, text);
+    return;
+  }
+  const directory = protectionDirectory(path);
+  if (await protectionMarkerExists(path)) {
+    await writeStateFile(join(directory, 'state.json'), text);
+    return;
+  }
+  // The directory is the durable indication that protection has been enabled. Publish it
+  // with the initial state inside, so opening the registry never sees half a migration.
+  const staging = join(dirname(path), `.safe-protection-${randomBytes(8).toString('hex')}`);
+  await mkdir(staging, { mode: 0o700 });
+  try {
+    await writeStateFile(join(staging, 'state.json'), text);
+    await rename(staging, directory);
+    await syncDirectory(dirname(directory));
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }
 
-async function writeStateFile(
-  path: string,
-  text: string,
-  beforeRename?: () => Promise<void>,
-): Promise<void> {
+async function writeStateFile(path: string, text: string): Promise<void> {
   const temporary = join(dirname(path), `.safe-approvals-${randomBytes(8).toString('hex')}`);
   try {
     const handle = await open(temporary, 'wx', 0o600);
@@ -589,14 +632,17 @@ async function writeStateFile(
     } finally {
       await handle.close();
     }
-    await beforeRename?.();
     await rename(temporary, path);
   } catch (error) {
     await unlink(temporary).catch(() => undefined);
     throw error;
   }
   // The change is on disk once renamed; failing here would report it as not made.
-  const directory = await open(dirname(path), 'r').catch(() => undefined);
+  await syncDirectory(dirname(path));
+}
+
+async function syncDirectory(path: string): Promise<void> {
+  const directory = await open(path, 'r').catch(() => undefined);
   try {
     await directory?.sync().catch(() => undefined);
   } finally {

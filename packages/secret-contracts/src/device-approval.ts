@@ -129,7 +129,15 @@ const BROKERED_HTTP_SECRETS_MAX = 4;
 
 /** A secret at one version: a replaced value is a new version and needs a new approval. */
 const approvedSecretSchema = z
-  .object({ secretId: secretContractIdSchema, version: positiveVersionSchema })
+  .object({
+    secretId: secretContractIdSchema,
+    version: positiveVersionSchema,
+    alias: z
+      .string()
+      .min(1)
+      .max(256)
+      .regex(/^[!-~]+$/u),
+  })
   .strict();
 const deliveredSecretSchema = z.discriminatedUnion('delivery', [
   approvedSecretSchema
@@ -141,14 +149,14 @@ const deliveredSecretSchema = z.discriminatedUnion('delivery', [
   approvedSecretSchema.extend({ delivery: z.literal('plaintext') }).strict(),
 ]);
 
-function uniqueSecrets<T extends { secretId: string }>(schema: z.ZodType<T>, max: number) {
+function uniqueSecrets<T extends { alias: string }>(schema: z.ZodType<T>, max: number) {
   return z
     .array(schema)
     .min(1)
     .max(max)
     .refine(
-      (list) => new Set(list.map((entry) => entry.secretId)).size === list.length,
-      'each secret appears once',
+      (list) => new Set(list.map((entry) => entry.alias)).size === list.length,
+      'each alias appears once',
     );
 }
 
@@ -214,8 +222,14 @@ const statementVariants = [
       projectId: secretContractIdSchema,
       secretId: secretContractIdSchema,
       protection: secretProtectionSchema,
+      /** The encrypted value the Safe pins when enabling protection. */
+      current: z
+        .object({ version: positiveVersionSchema, valueSha256: sha256HexSchema })
+        .strict()
+        .optional(),
     })
-    .strict(),
+    .strict()
+    .refine((value) => (value.protection === 'none') === (value.current === undefined)),
   z
     .object({
       ...common,

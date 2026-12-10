@@ -97,12 +97,18 @@ approval IDs are lost with it; statements consumed before the damage could
 be used again within their validity, which after a reset only re-enrolls a
 device that signed its own enrollment.
 
-When protection is enabled, the same state file also stores each secret's
-protection and highest signed version. The Safe commits these with the consumed
-approval ID. A normal device reset preserves this state. Once there is a
-protection record, a durable marker prevents a missing or damaged file from
-being recovered as an empty device-only registry. Restore the intact state
-before using built-in secrets again.
+Enabling protection signs the current version and ciphertext fingerprint.
+The Safe opens the stored record to authenticate it and pins the fingerprint.
+On first activation it atomically publishes a protected-state directory
+beside the device-only registry, with devices, protection, version
+fingerprints and consumed IDs together. The directory's presence makes loss
+of its state file an error. A normal device reset preserves this state.
+Restore the intact state before using built-in secrets after corruption.
+
+The Safe commits each protected import with its consumed approval ID and
+the encrypted result before replying. If the reply is lost, the same signed
+request can recover that exact result while its approval is valid. It
+cannot produce another ciphertext or advance the stored version again.
 
 The Safe exposes one signed CLI delivery request for the entire invocation.
 It checks the parsed CLI request digest and the signed secret versions and
@@ -130,7 +136,7 @@ The kinds and their own fields:
 | `cli`           | secrets with delivery and placeholder destinations, request digest      | 1 hour           |
 | `dev-server`    | secrets with delivery and placeholder destinations, request digest      | 12 hours         |
 | `value`         | secret, new version, import binding and envelope digests | 5 minutes        |
-| `protection`    | secret, new protection state               | 5 minutes        |
+| `protection`    | secret, new protection state, current value fingerprint when enabling               | 5 minutes        |
 | `resume`        | project, number and cause of the stop      | 5 minutes        |
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |
 | `device-add`    | the new device's key, label and person     | 5 minutes        |
@@ -141,7 +147,8 @@ use, this is the project the agent works in, which for a secret shared into
 it (ADR 0035) differs from the secret's own project. For `value` and
 `protection`, it is the secret's own project.
 
-Secrets are named by secret ID and version, never by name alone, so a renamed
+Secret uses bind each request alias to a secret ID and version, so swapping
+credentials between aliases is refused and a renamed
 or replaced secret is not covered. The Server resolves the names in a request
 to secret IDs, and the card shows them. The Safe uses exactly the signed
 secrets and refuses a request that needs another one. The request digest is the SHA-256 over the UTF-8 bytes
