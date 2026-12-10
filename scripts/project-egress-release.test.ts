@@ -86,6 +86,26 @@ it('assembles every host asset with verified contents and an executable pinned N
     );
     expect(policy.additionalFeatures).toEqual([feature]);
     expect(policy.nodeOptions).toEqual({ version: '26.15.0' });
+    // The host must accept the generated policy, including its exact runtime pin.
+    await run('python3', [
+      '-B',
+      '-c',
+      `import json, runpy, sys
+m = runpy.run_path(sys.argv[1])
+g = m['check'].__globals__
+g['trusted'] = lambda path, directory=False: path
+g['os'].geteuid = lambda: 0
+policy = json.load(open(sys.argv[2]))
+g['load'] = lambda path: policy
+assert m['check']() == policy
+policy['additionalFeatures'] = []
+try: m['check']()
+except ValueError: pass
+else: raise AssertionError('empty whitelist accepted')
+`,
+      resolve('deploy/buildkit/protected-build-attempt'),
+      join(root, 'release/protected-build-toolchain.json'),
+    ]);
     const manifest = JSON.parse(
       await readFile(join(root, 'release/manifest.json'), 'utf8'),
     ) as Record<string, string>;
