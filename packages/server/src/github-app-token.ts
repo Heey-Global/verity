@@ -5,7 +5,11 @@ import {
 import { createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-import { LOCAL_PROJECT_OWNER, type ProjectRecord } from '@verity/store';
+import {
+  AmbiguousGitHubRepositoryError,
+  LOCAL_PROJECT_OWNER,
+  type ProjectRecord,
+} from '@verity/store';
 import type { HttpFetch } from './github.js';
 
 /** Result of a live GitHub-App credential validation (`POST /github/app/validate`).
@@ -38,11 +42,69 @@ interface GitHubAppTokenResponse {
 }
 
 /** A failed installation-token request. The message names only the HTTP status. */
-class GitHubAppTokenMintError extends Error {
+export class GitHubAppTokenMintError extends Error {
   constructor(readonly status: number) {
     super(`GitHub App token mint failed: HTTP ${String(status)}`);
     this.name = 'GitHubAppTokenMintError';
   }
+}
+
+/** GitHub refused a mint by the repository ID Verity recorded for a name. The ID
+ *  is never traded for the name, so only correcting the stale record helps. */
+export class GitHubRepositoryIdRefusedError extends GitHubAppTokenMintError {
+  constructor(
+    readonly repositoryId: string,
+    cause?: unknown,
+  ) {
+    super(422);
+    if (cause !== undefined) this.cause = cause;
+    this.name = 'GitHubRepositoryIdRefusedError';
+  }
+}
+
+/**
+ * Translate a failed repository-scoped mint into a response the operator can act
+ * on. GitHub answers 422 when the installation does not cover the repository (or
+ * has not approved the requested permissions); a picker that lists the repository
+ * from an earlier listing gives no hint of that, so the reason must reach the UI.
+ */
+export function describeGitHubProjectTokenMintFailure(
+  error: unknown,
+  target: { owner: string; repo: string },
+): { statusCode: number; error: string } {
+  const name = `${target.owner}/${target.repo}`;
+  if (error instanceof AmbiguousGitHubRepositoryError)
+    return {
+      statusCode: 409,
+      error: `Verity has more than one GitHub repository recorded under ${name}, so it cannot tell which one is meant. An administrator has to correct the stale project or project repository record for ${name} (the server log names the conflict), then try again.`,
+    };
+  if (error instanceof GitHubRepositoryIdRefusedError)
+    return {
+      statusCode: 409,
+      error: `GitHub refuses a token for repository ID ${error.repositoryId}, which Verity has recorded for ${name} (HTTP 422). If the Verity GitHub App installation includes ${name} and no permission request is waiting for approval, that ID is stale: the repository was probably deleted, recreated or transferred, and Verity never swaps a recorded ID for whatever repository holds the name now. An administrator then has to correct the project or project repository record for ${name}, then try again.`,
+    };
+  // Other failures (key parsing, network, repository identity) may name internal
+  // details; the caller logs them, the response stays generic.
+  if (!(error instanceof GitHubAppTokenMintError))
+    return {
+      statusCode: 502,
+      error: `Could not get a GitHub token for ${name}. Check the server log, then try again.`,
+    };
+  if (error.status === 422)
+    return {
+      statusCode: 409,
+      // A refused recorded ID is reported above; this is a mint by name.
+      error: `GitHub refused a token for ${name} (HTTP 422). Either the Verity GitHub App installation for ${target.owner} does not include this repository, or a permission request is waiting for approval on GitHub. Check the installation's repository access on GitHub, then try again.`,
+    };
+  if (error.status === 401 || error.status === 403 || error.status === 404)
+    return {
+      statusCode: 502,
+      error: `GitHub rejected the Verity GitHub App (HTTP ${String(error.status)}). Check the app installation and its private key in Verity's GitHub settings, then try again.`,
+    };
+  return {
+    statusCode: 502,
+    error: `GitHub could not issue a token for ${name} (HTTP ${String(error.status)}). Try again later.`,
+  };
 }
 
 /** A repository a minted token covers, as GitHub reported it. */
@@ -379,10 +441,19 @@ export function createGitHubAppProjectTokenMint(
       // Once the ID is known the name is never consulted again: a repository the
       // installation lost stays refused even if another one takes over its name.
       if (!/^[1-9][0-9]{0,14}$/u.test(id)) throw new Error('invalid GitHub repository ID');
-      const minted = await requestGitHubAppInstallationToken(opts, {
-        repository_ids: [Number(id)],
-        ...permissions,
-      });
+      let minted;
+      try {
+        minted = await requestGitHubAppInstallationToken(opts, {
+          repository_ids: [Number(id)],
+          ...permissions,
+        });
+      } catch (error) {
+        // Name the recorded ID: a bare 422 reads as "repository not in the
+        // installation", which is wrong when the installation covers every repository.
+        if (error instanceof GitHubAppTokenMintError && error.status === 422)
+          throw new GitHubRepositoryIdRefusedError(id, error);
+        throw error;
+      }
       if (minted !== undefined) await record(minted.repositories, id);
       return minted?.token;
     };
