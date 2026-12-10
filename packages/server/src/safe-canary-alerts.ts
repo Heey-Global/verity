@@ -65,7 +65,7 @@ export async function deliverCanaryAlerts(options: {
             result = await sender.send(
               {
                 title: 'Secret Safe emergency stop',
-                body: 'A canary secret was accessed. Secret use in this project has been stopped.',
+                body: 'A canary access attempt triggered an emergency stop for this project.',
                 categoryId: 'verity-secret-safe-alert',
                 data: { kind: 'secret-safe-canary', projectId, sequence },
                 sound: 'default',

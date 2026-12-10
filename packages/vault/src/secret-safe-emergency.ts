@@ -150,13 +150,22 @@ export async function transactSecretUse<T>(
       }
       const emergency = updateEmergency(state, [...stops.values()], incidents);
       const previous = emergency.total - incidents.length;
-      // Retain one recoverable alert per affected project even if the bounded
-      // audit history rolls over while publication is unavailable.
-      const pending = new Map(emergency.pending.map((incident) => [incident.projectId, incident]));
-      for (const [index, incident] of incidents.entries()) {
-        pending.set(incident.projectId, { ...incident, cursor: previous + index + 1 });
-      }
-      emergency.pending = [...pending.values()];
+      // Preserve every recent incident through publication crashes. When
+      // unpublished entries roll out of the audit window, retain the newest
+      // outstanding event for any project without a newer one in that window.
+      const auditFloor = emergency.total - emergency.recent.length + 1;
+      const unpublished = [
+        ...emergency.pending,
+        ...incidents.map((incident, index) => ({ ...incident, cursor: previous + index + 1 })),
+      ];
+      const recent = unpublished.filter(({ cursor }) => cursor >= auditFloor);
+      const recentProjects = new Set(recent.map(({ projectId }) => projectId));
+      const older = new Map(
+        unpublished
+          .filter(({ cursor, projectId }) => cursor < auditFloor && !recentProjects.has(projectId))
+          .map((incident) => [incident.projectId, incident]),
+      );
+      emergency.pending = [...older.values(), ...recent];
       return {
         result: { allowed: false as const },
         emergency,

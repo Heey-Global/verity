@@ -221,8 +221,8 @@ the approval registry and are part of the Safe state snapshot. The Safe
 commits the stop and its incident log before publishing the pending alerts.
 The outbox stores up to 1,024 pending alerts and limits the device retry
 checkpoints per alert. If the outbox is full or unavailable, the bounded
-Safe state preserves the latest unpublished alert per affected project until
-publication can resume, independently of audit log rollover. The stop happens in
+Safe state preserves unpublished recent alerts and the newest unpublished
+alert per affected project even when its audit history rolls over. The stop happens in
 the Safe, so a compromised Server cannot suppress it, only the notification.
 
 ### Emergency stop
@@ -252,7 +252,9 @@ cannot replace a canary cause the person has not seen yet.
 Doppler values are refused only on the Safe's paths. A compromised Server
 still holds the Doppler token.
 
-Only a signed `resume` statement ends the stop. The app shows the cause, for
+Only a signed `resume` statement ends the stop. Until app enrollment and
+resume signing ship, provision an approval device through the Safe socket
+before calling the manual-stop API. The app shows the cause, for
 example a triggered canary, before the person resumes. The statement names
 the number and cause of the stop the person saw, and the Safe refuses it for
 any other stop. A resume signed for a manual stop therefore cannot end a

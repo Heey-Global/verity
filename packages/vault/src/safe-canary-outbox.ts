@@ -95,10 +95,10 @@ export async function restoreCanaryAlerts(
         await publishCanaryAlerts(statePath, cursor - 1, [expected]);
         continue;
       }
-      if (!wasPending) continue;
+      if (!wasPending && existing === undefined) continue;
       if (existing === undefined || canonicalJson(existing) !== canonicalJson(expected)) {
         await publishCanaryAlerts(statePath, cursor - 1, [expected]);
-      } else {
+      } else if (wasPending) {
         // A prior publication may have renamed the file before reporting a sync failure.
         await syncDirectory(outbox);
         await syncDirectory(dirname(outbox));

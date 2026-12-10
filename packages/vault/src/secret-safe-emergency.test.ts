@@ -302,22 +302,28 @@ it('recovers alerts for every affected project after publication fails through a
       });
     }
     await rm(outbox);
-    expect(
-      await answerEmergencyFrame(
-        {
-          type: 'emergency-stop',
-          request: { action: 'incidents' },
-        },
-        context,
-      ),
-    ).toMatchObject({
-      through: 72,
-      incidents: [
-        { projectId: 'original', sequence: 1 },
-        { projectId: 'repeating', sequence: 35 },
-        { projectId: 'owner', sequence: 36 },
-      ],
-    });
+    const head = await answerEmergencyFrame(
+      {
+        type: 'emergency-stop',
+        request: { action: 'incidents' },
+      },
+      context,
+    );
+    expect(head?.through).toBe(72);
+    const tail = await answerEmergencyFrame(
+      {
+        type: 'emergency-stop',
+        request: { action: 'incidents', after: head?.nextAfter, through: head?.through },
+      },
+      context,
+    );
+    expect([...(head?.incidents ?? []), ...(tail?.incidents ?? [])]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ projectId: 'original', sequence: 1 }),
+        expect.objectContaining({ projectId: 'repeating', sequence: 35 }),
+        expect.objectContaining({ projectId: 'owner', sequence: 36 }),
+      ]),
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
