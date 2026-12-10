@@ -106,7 +106,7 @@ link makes loss of its file or directory an error. A normal device reset
 preserves this state.
 Restore the intact state before using built-in secrets after corruption.
 Master-key escrow does not include that state. Restoring a key onto an empty
-Safe volume blocks built-in delivery and key operations while
+Safe volume blocks built-in delivery, import, reseal and approval management while
 `safe-approvals.json.restore-pending` is present. A host administrator restores and verifies the Safe state directory against
 the same database snapshot before removing the restore marker. The
 administrator can also remove the marker after verifying that the backup

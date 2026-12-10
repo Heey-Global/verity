@@ -122,7 +122,7 @@ export class SecretPlaceholderRegistry {
     this.sweep();
     // A value resolved while the gateway stopped must not outlive it.
     if (this.closed) throw new SecretPlaceholderRegistryClosedError();
-    if (policy !== undefined && this.protectionRevision !== policy.protectionRevision) {
+    if (policy?.secret !== undefined && this.protectionRevision !== policy.protectionRevision) {
       throw new RangeError('Secret protection changed during placeholder issuance');
     }
     const approvalExpiresAtMs = policy?.approvalExpiresAtMs ?? Infinity;
@@ -188,6 +188,16 @@ export class SecretPlaceholderRegistry {
     if (entry === undefined) return;
     this.entries.delete(placeholder);
     entry.value.fill(0);
+  }
+
+  /** All tokens substituted into the request must still be live when it leaves the Safe. */
+  allLive(used: ReadonlySet<string>): boolean {
+    const now = this.now();
+    for (const placeholder of used) {
+      const entry = this.entries.get(placeholder);
+      if (entry === undefined || entry.expiresAtMs <= now) return false;
+    }
+    return true;
   }
 
   /** Before rewriting a covered request, check that its built-in protection still loads. */

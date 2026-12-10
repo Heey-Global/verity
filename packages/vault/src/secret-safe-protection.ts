@@ -48,7 +48,7 @@ interface ApprovalContext {
   keyring: SafeKeyring | undefined;
 }
 
-export function approvalTransaction<T>(
+function approvalTransaction<T>(
   context: ApprovalContext,
   prepare: Parameters<typeof transactSafeApproval<T>>[2],
 ): Promise<T> {
@@ -67,7 +67,7 @@ function protectionFor(state: SafeApprovalState, secret: BuiltinIdentity) {
   return secretProtection(state, { projectId: secret.projectId, secretId: secret.id });
 }
 
-export function protectedUse(state: SafeApprovalState, secret: BuiltinIdentity): boolean {
+function protectedUse(state: SafeApprovalState, secret: BuiltinIdentity): boolean {
   const entry = protectionFor(state, secret);
   if (
     entry?.protection === 'canary' ||
@@ -79,6 +79,42 @@ export function protectedUse(state: SafeApprovalState, secret: BuiltinIdentity):
   }
   return entry?.protection === 'device';
 }
+export function createCliApprovalFence(context: ApprovalContext, signal: AbortSignal) {
+  let committedRevisions: readonly (string | undefined)[] = [];
+  const revisionsFor = (state: SafeApprovalState, secrets: readonly BuiltinIdentity[]) =>
+    secrets.map((secret) => {
+      protectedUse(state, secret);
+      return protectionFor(state, secret)?.revision;
+    });
+  return {
+    authorize: (
+      approval: DeviceSignedApproval,
+      secrets: readonly BuiltinIdentity[],
+      verifyOnly: boolean,
+      beforeCommit?: () => Promise<void>,
+    ) =>
+      approvalTransaction(context, (state) => {
+        signal.throwIfAborted();
+        const revisions = revisionsFor(state, secrets);
+        if (!verifyOnly) committedRevisions = revisions;
+        return {
+          result: undefined,
+          approval,
+          verifyOnly,
+          ...(beforeCommit === undefined ? {} : { beforeCommit }),
+        };
+      }),
+    recheck: (secrets: readonly BuiltinIdentity[]) =>
+      approvalTransaction(context, (state) => {
+        const current = revisionsFor(state, secrets);
+        if (current.some((revision, index) => revision !== committedRevisions[index])) {
+          throw new SafeApprovalRefusedError('approval-required');
+        }
+        return { result: undefined };
+      }),
+  };
+}
+
 export async function assertLegacyUse(
   context: ApprovalContext,
   secret: BuiltinIdentity,

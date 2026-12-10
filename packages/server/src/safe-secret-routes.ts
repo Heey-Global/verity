@@ -26,6 +26,7 @@ import {
 } from '@verity/store';
 import {
   SafeKeyringError,
+  SafeApprovalRefusedError,
   SecretSafeOutdatedError,
   SecretSafeUnavailableError,
 } from '@verity/vault';
@@ -169,6 +170,21 @@ function safeFailure(
       'safe_unavailable',
       'The Secret Safe is not available. Ask the administrator to check the agent gateway.',
     );
+  if (error instanceof SafeApprovalRefusedError) {
+    return error.reason === 'damaged'
+      ? refuse(
+          reply,
+          503,
+          'safe_unavailable',
+          'The Secret Safe needs its protection state restored. Ask the administrator to check the agent gateway.',
+        )
+      : refuse(
+          reply,
+          409,
+          'safe_approval_refused',
+          'The Secret Safe refused this operation. A new approval may be required.',
+        );
+  }
   if (error instanceof SafeKeyringError) {
     return operation === 'import'
       ? refuse(

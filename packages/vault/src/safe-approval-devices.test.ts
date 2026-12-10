@@ -31,6 +31,7 @@ import {
 } from './safe-approval-devices.js';
 import { sealForSafe } from './safe-import-test-seal.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+import { createCliApprovalFence } from './secret-safe-protection.js';
 import { createSafeKeyring } from './safe-keyring.js';
 import * as releaseLog from './safe-release-log.js';
 import {
@@ -899,6 +900,37 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         },
       }),
     ).rejects.toThrow();
+  });
+
+  it('invalidates an in-flight CLI delivery when the same value receives a new protection revision', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const source = await stored(socketPath, makeBinding());
+    await protect(socketPath, signer, source);
+    const approval = approve(signer, {
+      kind: 'cli',
+      projectId,
+      requestSha256: 'a'.repeat(64),
+      secrets: [
+        {
+          alias: source.reference,
+          env: 'TOKEN',
+          secretId: source.secret.id,
+          ownerProjectId: projectId,
+          version: 1,
+          valueSha256: valueFingerprint(source.secret),
+          delivery: 'placeholder',
+          destinations: ['api.example.com'],
+        },
+      ],
+    });
+    const fence = createCliApprovalFence(
+      { approvalStatePath: path, keyring },
+      new AbortController().signal,
+    );
+    await fence.authorize(approval, [source.secret], false);
+    await protect(socketPath, signer, source);
+    await refused(fence.recheck([source.secret]), 'approval-required');
   });
 
   it('allows different delivery modes for two environment bindings of the same secret', async () => {

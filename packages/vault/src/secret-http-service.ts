@@ -34,11 +34,10 @@ import {
   type SafeCliDelivery,
 } from './secret-safe-cli-release.js';
 import {
-  approvalTransaction,
   answerSecretProtection,
   commitProtectedImport,
   protectionAnswerSchema,
-  protectedUse,
+  createCliApprovalFence,
   assertLegacyUse,
   authorizeHttp,
 } from './secret-safe-protection.js';
@@ -787,22 +786,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
       const answer = await releaseCliDeliveries(cliRelease.data, {
         registry: context.placeholders?.(),
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
-        authorize: (approval, secrets, verifyOnly, beforeCommit) =>
-          approvalTransaction(context, (state) => {
-            resolution.throwIfAborted();
-            for (const secret of secrets) protectedUse(state, secret);
-            return {
-              result: undefined,
-              approval,
-              verifyOnly,
-              ...(beforeCommit === undefined ? {} : { beforeCommit }),
-            };
-          }),
-        recheck: (secrets) =>
-          approvalTransaction(context, (state) => {
-            for (const secret of secrets) protectedUse(state, secret);
-            return { result: undefined };
-          }),
+        ...createCliApprovalFence(context, resolution),
         resolve: (source) => resolveSource(context, source, projectId, resolution),
         logRelease: (secret) => logRelease(context, secret, projectId),
         signal: resolution,

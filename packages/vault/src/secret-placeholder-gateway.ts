@@ -453,6 +453,7 @@ async function handleRequest(
           ? [...existing, value]
           : [String(existing), value];
   }
+  if (!registry.allLive(used)) return refuse(response, 403, 'a placeholder is no longer live');
   const upstream = httpsRequest({
     hostname: host,
     servername: host,
