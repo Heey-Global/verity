@@ -230,11 +230,7 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
     } finally {
       await server.close();
     }
-    const fresh = await startSecretHttpServer({
-      socketPath,
-      approvalStatePath: join(root, 'fresh', 'safe-approvals.json'),
-      resolveSecret,
-    });
+    const fresh = await startSecretHttpServer({ socketPath, resolveSecret });
     try {
       await expect(release()).resolves.toEqual(Buffer.from('doppler-fixture'));
       expect(resolveSecret).toHaveBeenCalledOnce();

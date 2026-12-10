@@ -135,7 +135,7 @@ export async function authorizeHttp(
   verifyOnly = false,
   signal?: AbortSignal,
 ) {
-  if (!(await requiresEmergencyState(context)) && frame.approval === undefined) return;
+  if (!requiresEmergencyState(context) && frame.approval === undefined) return;
   const parsed = brokeredHttpRequestSchema.safeParse(frame.request);
   if (!parsed.success) throw new SafeApprovalRefusedError('malformed');
   const sources = new Map(frame.secrets.map((source) => [source.reference, source]));

@@ -37,6 +37,7 @@ export {
 export {
   SafeKeyEscrowRefusedError,
   recipientFingerprint,
+  requireRestoredSafeState,
   restoreSafeMasterKey,
   safeKeyEscrowPinPath,
   type SafeKeyEscrowReason,

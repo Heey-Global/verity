@@ -105,8 +105,8 @@ replaces the device-only registry with a link to the new state. A staged protect
 link makes loss of its file or directory an error. A normal device reset
 preserves this state.
 Restore the intact state before using built-in secrets after corruption.
-Master-key escrow does not include that state. Restoring a key onto an empty
-Safe volume blocks Safe secret use, import, reseal, and approval management
+Master-key escrow does not include that state. A restored installation blocks
+Safe secret use, import, reseal, and approval management even when escrow is absent
 while `safe-approvals.json.restore-pending` is present. Before removing the
 marker, a host administrator restores and verifies the Safe state from the
 same snapshot as the database, including the `safe-approvals.json`

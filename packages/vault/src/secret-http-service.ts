@@ -764,7 +764,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
       approvalPath === undefined
         ? undefined
         : async () => {
-            if (safe === undefined) await requiresEmergencyState(context);
+            if (safe === undefined) requiresEmergencyState(context);
             else await listApprovalDevices({ path: approvalPath, safe });
           };
     let placeholderSecret: BuiltinSecretSource['secret'] | undefined;

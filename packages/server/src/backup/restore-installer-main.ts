@@ -112,6 +112,8 @@ export function createInstallerRestoreInitializer(
           keyGeneration: state.keyGeneration,
         }),
       );
+      if (safeKey.status === 'unavailable')
+        throw new Error('The restored Secret Safe state volume is unavailable');
       await writeDurable(
         join(config.root, job.id, 'safe-key'),
         Buffer.from(JSON.stringify(safeKey)),
