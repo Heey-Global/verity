@@ -71,14 +71,21 @@ export async function deliverCanaryAlerts(options: {
             [token],
           );
           if (result.ticketsAccepted === 1 || result.pruned === 1) {
-            const checkpoint = await emergency({ action: 'delivered', ...key, device });
-            if (checkpoint.checkpointed === false) {
+            let durable = false;
+            try {
+              const checkpoint = await emergency({ action: 'delivered', ...key, device });
+              durable = checkpoint.checkpointed !== false;
+              if (!durable) onError(new Error('Canary alert checkpoint limit reached'));
+            } catch (error) {
+              incomplete = true;
+              onError(error);
+            }
+            if (!durable) {
               if (volatileDeliveries.size >= MAX_VOLATILE_DELIVERIES) {
                 const oldest = volatileDeliveries.values().next();
                 if (!oldest.done) volatileDeliveries.delete(oldest.value);
               }
               volatileDeliveries.add(deliveryId);
-              onError(new Error('Canary alert checkpoint limit reached'));
             }
             checkpointed.add(device);
           } else {

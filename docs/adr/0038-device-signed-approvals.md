@@ -111,8 +111,10 @@ while `safe-approvals.json.restore-pending` is present. Before removing the
 marker, a host administrator restores and verifies the Safe state from the
 same snapshot as the database, including the `safe-approvals.json`
 activation symlink, its `safe-approvals.json.protection/state.json` target,
-and any pending canary alert files. An active or resumed emergency stop
-requires the matching state even on installations without protected secrets.
+any pending canary alert files, and the `safe-approvals.json.stop-pending`
+marker if present. Resolve any pending stop against the restored state before
+clearing the restore gate. An active or resumed emergency stop requires the
+matching state even on installations without protected secrets.
 Remove the marker without restoring the state only after verifying that the
 installation had neither protected secrets nor emergency-stop history at the
 time of the backup. The standard backup carries the database and escrowed

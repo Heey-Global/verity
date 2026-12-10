@@ -129,3 +129,68 @@ it('advances to other projects when one incident cannot be acknowledged', async 
     cursor: 2,
   });
 });
+
+it('continues sending to later devices if checkpointing a provider acceptance fails', async () => {
+  const tokens = ['phone', 'tablet'].map((id) => ({
+    authTokenId: id,
+    userId: 'member',
+    expoToken: `test-${id}`,
+    platform: 'ios' as const,
+    createdAt: 0,
+    updatedAt: 0,
+  }));
+  const store = {
+    projectTeam: { listMembers: vi.fn().mockResolvedValue([{ userId: 'member' }]) },
+    listDevicePushTokensForUsers: vi.fn().mockResolvedValue(tokens),
+  };
+  const emergency = vi.fn<SafeEmergencyClient>(async (request) => {
+    if (request.action === 'delivered') throw new Error('checkpoint unavailable');
+    return {
+      type: 'emergency-stop',
+      ...(request.action !== 'incidents' || request.after
+        ? {}
+        : {
+            nextAfter: 1,
+            incidents: [
+              {
+                projectId: 'project',
+                ownerProjectId: 'project',
+                usedInProjectId: 'project',
+                cursor: 1,
+                sequence: 1,
+                secretId: 'canary',
+                at: new Date().toISOString(),
+              },
+            ],
+          }),
+    };
+  });
+  const send = vi.fn().mockResolvedValue({
+    targets: 1,
+    ticketsAccepted: 1,
+    ticketErrors: 0,
+    receiptsQueued: 1,
+    pruned: 0,
+    transportErrors: 0,
+  });
+  const onError = vi.fn();
+  const options = {
+    emergency,
+    store,
+    sender: { send },
+    onError,
+    volatileDeliveries: new Set<string>(),
+  };
+  await deliverCanaryAlerts(options);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(onError).toHaveBeenCalledTimes(2);
+  expect(emergency).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'acknowledge' }));
+  await deliverCanaryAlerts(options);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(emergency).toHaveBeenCalledWith({
+    action: 'acknowledge',
+    projectId: 'project',
+    sequence: 1,
+    cursor: 1,
+  });
+});
