@@ -39,6 +39,16 @@ export class AmbiguousGitHubRepositoryError extends Error {
   }
 }
 
+/** A project whose repository was deleted and recreated, until its checkout is settled. */
+export interface CheckoutReplacement {
+  /** The deleted repository's GitHub ID, whose history the clone still holds. */
+  previousRepositoryId: string;
+  /** The new repository is empty and waits for {@link decision}. */
+  awaitingDecision: boolean;
+  /** `push` uploads the previous history; `start_empty` keeps it on the server only. */
+  decision: 'push' | 'start_empty' | null;
+}
+
 /** At most 15 digits, so the ID always survives a round trip through a JS number. */
 const GITHUB_REPOSITORY_ID = /^[1-9][0-9]{0,14}$/u;
 const LEGACY_GITHUB_SCOPE = 'legacy-github';
@@ -122,6 +132,19 @@ export class GitHubRepositoryIdentityStore {
         .where(sql<boolean>`lower(owner) = ${owner} and lower(repo) = ${repo}`)
         .returning('project_id')
         .execute();
+      // The clone of each moved project still holds the deleted repository's
+      // history; hold it back until the checkout is settled (see CheckoutReplacement).
+      if (projects.length > 0)
+        await tx
+          .insertInto('project_checkout_replacements')
+          .values(
+            projects.map((row) => ({
+              project_id: row.id,
+              previous_github_repository_id: previousId,
+            })),
+          )
+          .onConflict((oc) => oc.column('project_id').doNothing())
+          .execute();
       return [
         ...new Set([
           ...projects.map((row) => row.id),
@@ -129,6 +152,53 @@ export class GitHubRepositoryIdentityStore {
         ]),
       ];
     });
+  }
+
+  /** The pending checkout replacement of a project, if its repository was recreated. */
+  async checkoutReplacement(projectId: string): Promise<CheckoutReplacement | undefined> {
+    const row = await this.db
+      .selectFrom('project_checkout_replacements')
+      .select(['previous_github_repository_id', 'awaiting_decision', 'decision'])
+      .where('project_id', '=', projectId)
+      .executeTakeFirst();
+    return row === undefined
+      ? undefined
+      : {
+          previousRepositoryId: row.previous_github_repository_id,
+          awaitingDecision: row.awaiting_decision,
+          decision: row.decision,
+        };
+  }
+
+  /** The new repository is empty: nothing is pushed until someone decides. */
+  async awaitCheckoutDecision(projectId: string): Promise<void> {
+    await this.db
+      .updateTable('project_checkout_replacements')
+      .set({ awaiting_decision: true })
+      .where('project_id', '=', projectId)
+      .execute();
+  }
+
+  /** Record what to do with the previous history. False when nothing is pending. */
+  async decideCheckoutReplacement(
+    projectId: string,
+    decision: 'push' | 'start_empty',
+  ): Promise<boolean> {
+    const result = await this.db
+      .updateTable('project_checkout_replacements')
+      .set({ decision })
+      .where('project_id', '=', projectId)
+      .where('awaiting_decision', '=', true)
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
+  }
+
+  /** The checkout follows the new repository; nothing is held back any more. */
+  async settleCheckoutReplacement(projectId: string): Promise<void> {
+    await this.db
+      .deleteFrom('project_checkout_replacements')
+      .where('project_id', '=', projectId)
+      .execute();
   }
 
   /**

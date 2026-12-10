@@ -53,9 +53,20 @@ export interface SessionIssueLinksTable {
   created_at: Generated<Date>;
 }
 
+/** A project whose recreated GitHub repository must not receive the deleted
+ *  repository's history unasked (migration 0267). */
+export interface ProjectCheckoutReplacementsTable {
+  project_id: string;
+  previous_github_repository_id: string;
+  awaiting_decision: ColumnType<boolean, boolean | undefined, boolean>;
+  decision: 'push' | 'start_empty' | null;
+  created_at: Generated<Date>;
+}
+
 /** The project's repositories and what sessions keep per repository. */
 export interface ProjectRepositoryDatabase {
   project_repositories: ProjectRepositoriesTable;
+  project_checkout_replacements: ProjectCheckoutReplacementsTable;
   session_repository_workspaces: SessionRepositoryWorkspacesTable;
   session_pr_open_observations: SessionPrOpenObservationsTable;
   session_pr_visibility: SessionPrVisibilityTable;

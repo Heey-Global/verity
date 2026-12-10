@@ -293,6 +293,7 @@ import {
   SANDBOX_REPAIR_RETRY_MIN_MS,
 } from './project-relay-migration.js';
 import { probeRelayHealth } from './project-relay-health.js';
+import { holdReplacedCheckout, settleReplacedCheckout } from './replaced-checkout.js';
 import { automaticSandboxRepairAllowed, owesMissingContainerRepair } from './project-state.js';
 
 export interface ProjectRelayControl {
@@ -5103,14 +5104,17 @@ export class ProvisionerImpl implements Provisioner {
         }
       }
       if (remoteIsEmpty) {
-        await this.bootstrapEmptyGitHubRepo(
-          dirs.clonePath,
-          defaultBranch ?? 'main',
-          token,
-          authHeader,
+        const branch = defaultBranch ?? 'main';
+        const hold = await holdReplacedCheckout(
+          this.opts.store,
+          project.id,
           git,
+          dirs.clonePath,
+          branch,
         );
-        return;
+        if (hold.wait) return; // A recreated repository's old history waits for a decision.
+        await this.bootstrapEmptyGitHubRepo(dirs.clonePath, branch, token, authHeader, git);
+        return hold.settle();
       }
       try {
         await git([
@@ -5146,6 +5150,7 @@ export class ProvisionerImpl implements Provisioner {
           redactSensitive(commandFailureMessage(cause), [token, authHeader]),
         );
       }
+      await settleReplacedCheckout(this.opts.store, project.id);
     } else {
       try {
         const cloneArgs = [
@@ -5166,15 +5171,10 @@ export class ProvisionerImpl implements Provisioner {
         );
       }
       await git(['-C', dirs.clonePath, 'remote', 'set-url', 'origin', url]);
-      if (remoteIsEmpty) {
-        await this.bootstrapEmptyGitHubRepo(
-          dirs.clonePath,
-          configuredDefaultBranch ?? 'main',
-          token,
-          authHeader,
-          git,
-        );
-      }
+      const branch = configuredDefaultBranch ?? 'main';
+      if (remoteIsEmpty)
+        await this.bootstrapEmptyGitHubRepo(dirs.clonePath, branch, token, authHeader, git);
+      await settleReplacedCheckout(this.opts.store, project.id); // a fresh clone has no old history
     }
   }
 

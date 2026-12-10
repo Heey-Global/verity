@@ -32,6 +32,7 @@ import { projectNamesSpec } from './project-names';
 import { projectQASpec } from './project-qa';
 import { projectStatusSpec } from './project-status';
 import { repositoriesSpec } from './repositories';
+import { replacedRepositorySpec } from './replaced-repository';
 import { secretSafeSpec } from './secret-safe';
 import { sourceActionsSpec } from './source-actions';
 import { teamInvitationsSpec } from './team-invitations';
@@ -41,6 +42,7 @@ import { wikiMaintenanceSpec } from './wiki-maintenance';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
+  replacedRepositorySpec,
   accountSignInSpec,
   managedAiAccountsSpec,
   secretSafeSpec,

@@ -506,6 +506,7 @@ export { isSessionLinkProject } from './project-session-links.js';
 export type { ChangeSubmission, ChangeSubmissionState } from './change-submissions.js';
 export {
   AmbiguousGitHubRepositoryError,
+  type CheckoutReplacement,
   GitHubRepositoryIdentityStore,
   type GitHubRepositoryObservation,
   type GitHubRepositoryReconciliation,

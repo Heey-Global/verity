@@ -7,6 +7,7 @@ import type { EmbeddedServerConfig } from './embedded-types.js';
 import { resolveInstallationListToken } from './embedded-support.js';
 import { createGitHubForgeProvider } from './github-forge-provider.js';
 import { reconcileGitHubRepository } from './github-repository-rename.js';
+import { followReplacedRepository } from './replaced-checkout.js';
 import { createGitHubQAAnalysis } from './github-qa-analysis.js';
 import { createGitHubQAMetricsSource } from './github-qa-metrics-source.js';
 import { createGitHubRateBudget, trackGitHubFetch } from './github-rate-budget.js';
@@ -48,14 +49,17 @@ export function createEmbeddedGitHub(
     reconcile: async (observation) => {
       await reconcileGitHubRepository(eventStore, provisioner, observation);
     },
-    // Unlike a rename, the name stays the same, so the clone needs no checkout sync.
     replaceDeleted: async (replacement) => {
       const projectIds = await eventStore.githubRepositories.replaceDeletedRepository(replacement);
-      for (const projectId of projectIds)
+      for (const projectId of projectIds) {
         console.warn(
           `verity: GitHub repository ${replacement.owner}/${replacement.repo} was deleted and ` +
             `recreated (ID ${replacement.previousId} -> ${replacement.id}); project ${projectId} follows the new repository`,
         );
+        // Settle the clone now rather than at the next start: a non-empty new
+        // repository is fetched, an empty one asks before any history is pushed.
+        void followReplacedRepository(eventStore, provisioner, projectId);
+      }
       return projectIds;
     },
   };

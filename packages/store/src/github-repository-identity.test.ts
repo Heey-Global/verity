@@ -316,4 +316,32 @@ describe('GitHub repository identity', () => {
     expect(await ctx.store.githubRepositories.lookup('heey-global', 'sellfast')).toBe('5555');
     expect(await ctx.store.githubRepositories.replaceDeletedRepository(replacement)).toEqual([]);
   });
+
+  // The marker is what keeps the deleted repository's history out of its
+  // successor across a restart; losing it would let the next clone step push.
+  it('holds a moved project back until its checkout is settled', async () => {
+    await project('p', 'sellfast');
+    await ctx.db
+      .updateTable('projects')
+      .set({ github_repository_id: '4242' })
+      .where('id', '=', 'p')
+      .execute();
+    const replacement = { owner: 'heey-global', repo: 'sellfast', previousId: '4242', id: '5555' };
+    const identity = ctx.store.githubRepositories;
+
+    await identity.replaceDeletedRepository(replacement);
+
+    expect(await identity.checkoutReplacement('p')).toEqual({
+      previousRepositoryId: '4242',
+      awaitingDecision: false,
+      decision: null,
+    });
+    // Nobody was asked yet: a decision has nothing to answer.
+    expect(await identity.decideCheckoutReplacement('p', 'push')).toBe(false);
+    await identity.awaitCheckoutDecision('p');
+    expect(await identity.decideCheckoutReplacement('p', 'start_empty')).toBe(true);
+    expect(await identity.checkoutReplacement('p')).toMatchObject({ decision: 'start_empty' });
+    await identity.settleCheckoutReplacement('p');
+    expect(await identity.checkoutReplacement('p')).toBeUndefined();
+  });
 });
