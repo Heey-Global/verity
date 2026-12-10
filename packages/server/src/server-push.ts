@@ -5,6 +5,8 @@ import { createPushFirePoints, type PushFirePoints } from './push-fire-points.js
 import { createPushRouter, type PushRouter } from './push-router.js';
 import { createServerUpdateNotifier } from './self-update/server-update-notifier.js';
 import type { ServerDeps } from './server-deps.js';
+import { SecretSafeOutdatedError } from '@verity/vault';
+import { startCanaryAlerts } from './safe-canary-alerts.js';
 import type { ServerContext } from './server-context.js';
 
 export function createServerPush(app: FastifyInstance, deps: ServerDeps) {
@@ -129,6 +131,20 @@ export function registerPushShutdown(
   const { lifecycle, pushSender } = ctx;
   const { unsubscribePushFirePoints, serverUpdateNotifier, pushFirePoints, stopVulnerabilityPush } =
     wiring;
+  const emergency = ctx.deps.safeSecrets?.emergency;
+  const stopCanaryAlerts =
+    emergency === undefined || pushSender === undefined
+      ? undefined
+      : startCanaryAlerts({
+          emergency,
+          store: ctx.deps.eventStore,
+          sender: pushSender,
+          onError: (error) => {
+            if (!(error instanceof SecretSafeOutdatedError)) {
+              ctx.app.log.warn({ err: error }, 'Secret Safe canary alert delivery failed');
+            }
+          },
+        });
   lifecycle.onClose(async () => {
     unsubscribePushFirePoints?.();
     // Awaited, and before the sender it pushes through: a check still in flight
@@ -136,6 +152,7 @@ export function registerPushShutdown(
     await serverUpdateNotifier?.close();
     await pushFirePoints?.close();
     await stopVulnerabilityPush();
+    await stopCanaryAlerts?.();
     await pushSender?.close();
   });
 }

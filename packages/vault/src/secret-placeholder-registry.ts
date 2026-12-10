@@ -30,6 +30,7 @@ interface PlaceholderSecretIdentity {
 
 interface PlaceholderEntry {
   readonly secret: PlaceholderSecretIdentity | undefined;
+  readonly checkProtectionState: (() => Promise<void>) | undefined;
   readonly projectId: string;
   readonly peerFingerprint: string;
   destinations: readonly string[];
@@ -62,7 +63,6 @@ export class SecretPlaceholderRegistry {
   private closed = false;
   private protectionEpoch = 0;
   private reservedEntries = 0;
-  private checkProtectionState: (() => Promise<void>) | undefined;
   private readonly now: () => number;
   private readonly maxEntries: number;
 
@@ -95,6 +95,19 @@ export class SecretPlaceholderRegistry {
     return this.protectionEpoch;
   }
 
+  /** Ends credentials issued to or owned by the stopped projects. */
+  revokeProjects(projects: ReadonlySet<string>): void {
+    this.protectionEpoch += 1;
+    for (const [placeholder, entry] of this.entries) {
+      if (
+        projects.has(entry.projectId) ||
+        (entry.secret !== undefined && projects.has(entry.secret.projectId))
+      ) {
+        this.revoke(placeholder);
+      }
+    }
+  }
+
   /** Ends live credentials for this secret when its protection or value changes. */
   revokeSecret(secret: PlaceholderSecretIdentity): void {
     this.protectionEpoch += 1;
@@ -122,7 +135,7 @@ export class SecretPlaceholderRegistry {
     this.sweep();
     // A value resolved while the gateway stopped must not outlive it.
     if (this.closed) throw new SecretPlaceholderRegistryClosedError();
-    if (policy?.secret !== undefined && this.protectionRevision !== policy.protectionRevision) {
+    if (policy !== undefined && this.protectionRevision !== policy.protectionRevision) {
       throw new RangeError('Secret protection changed during placeholder issuance');
     }
     const approvalExpiresAtMs = policy?.approvalExpiresAtMs ?? Infinity;
@@ -140,14 +153,12 @@ export class SecretPlaceholderRegistry {
       copy.fill(0);
       throw new RangeError('The placeholder approval expired');
     }
-    if (policy?.secret !== undefined && policy.checkProtectionState !== undefined) {
-      this.checkProtectionState = policy.checkProtectionState;
-    }
     this.entries.set(placeholder, {
       secret:
         policy?.secret === undefined
           ? undefined
           : { id: policy.secret.id, projectId: policy.secret.projectId },
+      checkProtectionState: policy?.checkProtectionState,
       projectId: request.projectId,
       peerFingerprint: normalizeFingerprint(request.peerFingerprint),
       destinations: [...request.destinations],
@@ -207,23 +218,22 @@ export class SecretPlaceholderRegistry {
     return true;
   }
 
-  /** Before rewriting a covered request, check that its built-in protection still loads. */
+  /** Before rewriting a covered request, check that its Safe protection state still loads. */
   validateProtection(
     peerFingerprint: string,
     host: string,
     used?: ReadonlySet<string>,
   ): Promise<void> | undefined {
-    if (this.checkProtectionState === undefined) return undefined;
     this.sweep();
     const peer = canonicalPeer(peerFingerprint);
     for (const [placeholder, entry] of this.entries) {
       if (
+        entry.checkProtectionState !== undefined &&
         (used === undefined || used.has(placeholder)) &&
-        entry.secret !== undefined &&
         entry.peerFingerprint === peer &&
         destinationsCover(entry.destinations, host)
       ) {
-        return this.checkProtectionState();
+        return entry.checkProtectionState();
       }
     }
   }

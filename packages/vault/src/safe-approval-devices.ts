@@ -23,6 +23,9 @@ import {
   deviceKeyIdSchema,
   deviceSignedApprovalSchema,
   isoUtcTimestampSchema,
+  emergencyStopStateSchema,
+  safeCanaryIncidentSchema,
+  pendingSafeCanaryIncidentSchema,
   registeredApprovalDeviceSchema,
   secretContractIdSchema,
   secretProtectionSchema,
@@ -99,6 +102,15 @@ const stateSchema = z
     format: z.literal(1),
     safe: sha256HexSchema.optional(),
     protections: z.array(protectionEntrySchema).optional(),
+    emergency: z
+      .object({
+        stops: z.array(emergencyStopStateSchema),
+        pending: z.array(pendingSafeCanaryIncidentSchema),
+        recent: z.array(safeCanaryIncidentSchema).max(64),
+        total: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+      })
+      .strict()
+      .optional(),
     devices: z.array(registeredApprovalDeviceSchema).max(SAFE_APPROVAL_DEVICES_MAX),
     consumed: z
       .array(
@@ -143,6 +155,8 @@ export const SAFE_APPROVAL_REFUSALS = [
   'unavailable',
   'malformed',
   'damaged',
+  'project-stopped',
+  'canary-triggered',
 ] as const;
 export type SafeApprovalRefusal = (typeof SAFE_APPROVAL_REFUSALS)[number];
 
@@ -627,6 +641,8 @@ export function transactSafeApproval<T>(
     result: T;
     approval?: DeviceSignedApproval;
     protection?: ProtectionEntry;
+    emergency?: NonNullable<SafeApprovalState['emergency']>;
+    afterCommit?: () => void;
     verifyOnly?: boolean;
     retry?: boolean;
     beforeCommit?: () => void | Promise<void>;
@@ -634,10 +650,19 @@ export function transactSafeApproval<T>(
 ): Promise<T> {
   return serialized(path, async () => {
     const state = await readStateOrEmpty(path, new Date(), safe);
-    const { result, approval, protection, verifyOnly, retry, beforeCommit } = prepare(state);
-    if (approval === undefined) return result;
+    const {
+      result,
+      approval,
+      protection,
+      emergency,
+      verifyOnly,
+      retry,
+      beforeCommit,
+      afterCommit,
+    } = prepare(state);
+    if (approval === undefined && emergency === undefined) return result;
     const now = new Date();
-    if (retry === true) {
+    if (approval !== undefined && retry === true) {
       // Only a matching stored import receipt can request this path. The device,
       // and signature are still checked. An expired receipt only returns the original
       // encrypted response, so the Server can recover a failed persistence attempt.
@@ -645,12 +670,15 @@ export function transactSafeApproval<T>(
       verifyRegisteredSignature(state, approval);
       return result;
     }
-    verifyRegisteredApproval(state, approval, { safe, now });
+    if (approval !== undefined) verifyRegisteredApproval(state, approval, { safe, now });
     if (verifyOnly === true) return result;
-    const consumed = consume(state, [approval.statement], now);
+    const consumed =
+      approval === undefined ? state.consumed : consume(state, [approval.statement], now);
     const protections =
       protection === undefined
-        ? state.protections
+        ? emergency === undefined
+          ? state.protections
+          : (state.protections ?? [])
         : [
             ...(state.protections ?? []).filter(
               (entry) =>
@@ -662,9 +690,11 @@ export function transactSafeApproval<T>(
     await writeState(path, {
       ...state,
       consumed,
+      emergency: emergency ?? state.emergency,
       protections,
       safe: protections === undefined ? undefined : safe,
     });
+    afterCommit?.();
     return result;
   });
 }

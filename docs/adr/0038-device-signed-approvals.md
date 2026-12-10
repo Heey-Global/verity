@@ -201,8 +201,11 @@ A canary is a protected secret with a decoy value that no legitimate work
 uses. The Safe never injects, releases or issues a placeholder for it. Any
 attempt to use it, signed or not, starts the emergency stop for the
 project it was used in and, if the canary is shared, for its own project too.
-The Safe records the attempt in its log. The Server sends a
-security alert to every device of the project's members. The stop happens in
+The Safe commits the stop and its audit entry together. An alert stays queued
+until the Server has submitted it to the push provider for every registered
+device of the affected project's members. The queue survives either service
+restarting. A restart between provider acceptance and the Safe's delivery
+checkpoint can repeat a notification. The stop happens in
 the Safe, so a compromised Server cannot suppress it, only the notification.
 
 ### Emergency stop
@@ -238,7 +241,9 @@ match.
 ### Capability
 
 The Safe reports `device-approval` for device management and
-`secret-protection` for enforcement. The Server requires the enforcement
+`secret-protection` for signed-use enforcement, and `emergency-stop` for
+project stops and canaries. The Server requires the emergency-stop capability
+before calling the stop, resume, or alert APIs. The Server requires the enforcement
 capability before it offers protection. The Server rollout in step 5 must
 also require it before sending any use of an already protected secret,
 including through a legacy delivery route. This protects mixed-version

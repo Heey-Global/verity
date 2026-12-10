@@ -1,3 +1,4 @@
+import { answerEmergencyFrame, assertEmergencyUse } from './secret-safe-emergency.js';
 import { createConnection, createServer, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 
@@ -22,9 +23,8 @@ import {
   type SafeKeyOwner,
   SAFE_DEVICE_APPROVAL_OPERATION,
   SAFE_SECRET_PROTECTION_OPERATION,
-  type ApprovalDeviceEnrollment,
+  SAFE_EMERGENCY_STOP_OPERATION,
   type DeviceSignedApproval,
-  type RegisteredApprovalDevice,
 } from '@verity/secret-contracts';
 import { z } from 'zod';
 import {
@@ -93,9 +93,6 @@ import {
   SafeApprovalRefusedError,
   SafeApprovalStateDamagedError,
   answerApprovalDeviceFrame,
-  approvalDeviceEnrolledFrameSchema,
-  approvalDeviceRemovedFrameSchema,
-  approvalDevicesFrameSchema,
   safeApprovalFingerprint,
   listApprovalDevices,
 } from './safe-approval-devices.js';
@@ -187,7 +184,8 @@ export type SecretSafeOperation =
   | (typeof BUILTIN_SAFE_OPERATIONS)[number]
   | typeof PLACEHOLDER_SAFE_OPERATION
   | typeof DEVICE_APPROVAL_SAFE_OPERATION
-  | typeof SAFE_SECRET_PROTECTION_OPERATION;
+  | typeof SAFE_SECRET_PROTECTION_OPERATION
+  | typeof SAFE_EMERGENCY_STOP_OPERATION;
 
 /** The Safe's fixed limits; the Server cannot widen them. */
 const PROFILE = {
@@ -570,15 +568,19 @@ async function serveRelease(
 ): Promise<void> {
   let value: Uint8Array | undefined;
   try {
-    if ('storage' in frame.source) await assertLegacyUse(context, frame.source.secret);
+    const check = () =>
+      'storage' in frame.source
+        ? assertLegacyUse(context, frame.source.secret, frame.projectId)
+        : assertEmergencyUse(context, frame.projectId, []);
+    await check();
     value = await resolveSource(context, frame.source, frame.projectId, resolution);
     if (value.length === 0 || value.length > RELEASE_VALUE_BYTES) {
       throw new RestrictedHttpJsonRejectedError();
     }
     if ('storage' in frame.source) {
       await logRelease(context, [frame.source.secret], frame.projectId);
-      await assertLegacyUse(context, frame.source.secret);
     }
+    await check();
     // A view, not `Buffer.from(value)`: a copy could land in Node's shared pool, where
     // the wipe below would not reach it.
     const view = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
@@ -740,7 +742,11 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         ...(context.placeholders?.() === undefined ? [] : [PLACEHOLDER_SAFE_OPERATION]),
         ...(context.approvalStatePath === undefined
           ? []
-          : [DEVICE_APPROVAL_SAFE_OPERATION, SAFE_SECRET_PROTECTION_OPERATION]),
+          : [
+              DEVICE_APPROVAL_SAFE_OPERATION,
+              SAFE_SECRET_PROTECTION_OPERATION,
+              SAFE_EMERGENCY_STOP_OPERATION,
+            ]),
       ];
       writeFrame(socket, { type: 'status', operations }, true);
       return;
@@ -768,7 +774,9 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         if (!parsed.success) return Promise.reject(new SecretPlaceholderRefusedError());
         if ('storage' in parsed.data) {
           placeholderSecret = parsed.data.secret;
-          await assertLegacyUse(context, parsed.data.secret);
+          await assertLegacyUse(context, parsed.data.secret, projectId);
+        } else {
+          await assertEmergencyUse(context, projectId, []);
         }
         return resolveSource(context, parsed.data, projectId, resolution);
       },
@@ -785,18 +793,25 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
       writeFrame(socket, approvalAnswer, true);
       return;
     }
-    const protection = await answerSecretProtection(first, context);
+    const protection =
+      (await answerEmergencyFrame(first, context)) ??
+      (await answerSecretProtection(first, context));
     if (protection !== undefined) {
       writeFrame(socket, protection, true);
       return;
     }
     const cliRelease = cliReleaseFrameSchema.safeParse(first);
     if (cliRelease.success) {
-      const { projectId } = cliRelease.data;
+      const { projectId, deliveries } = cliRelease.data;
+      await assertEmergencyUse(
+        context,
+        projectId,
+        deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : [])),
+      );
       const answer = await releaseCliDeliveries(cliRelease.data, {
         registry: context.placeholders?.(),
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
-        ...createCliApprovalFence(context, resolution),
+        ...createCliApprovalFence(context, resolution, projectId),
         resolve: (source) => resolveSource(context, source, projectId, resolution),
         logReleases: (secrets) => logRelease(context, secrets, projectId),
         signal: resolution,
@@ -1300,6 +1315,7 @@ export async function issueSecretPlaceholder(options: {
   const issued = placeholderFrameSchema.safeParse(answer);
   if (issued.success)
     return { placeholder: issued.data.placeholder, expiresAt: issued.data.expiresAt };
+  rethrowApprovalRefusal(answer);
   throwDopplerFailure(answer);
   throw new SecretPlaceholderRefusedError();
 }
@@ -1353,7 +1369,7 @@ export async function revokeSecretPlaceholder(options: {
 }
 
 /** Throws the Safe's refusal of a device approval, or a plain one for anything else. */
-function throwApprovalFailure(answer: unknown): never {
+export function throwApprovalFailure(answer: unknown): never {
   rethrowApprovalRefusal(answer);
   throw new RestrictedHttpJsonRejectedError();
 }
@@ -1365,7 +1381,7 @@ function rethrowApprovalRefusal(answer: unknown): void {
   }
 }
 
-async function approvalExchange(socketPath: string, frame: unknown, timeoutMs?: number) {
+export async function approvalExchange(socketPath: string, frame: unknown, timeoutMs?: number) {
   return exchange(socketPath, frame, {
     timeoutMs: timeoutMs ?? REQUEST_FRAME_TIMEOUT_MS,
     failure: () => new SecretSafeUnavailableError(),
@@ -1416,64 +1432,11 @@ export async function releaseSafeCliSecrets(options: {
   return throwApprovalFailure(answer);
 }
 
-/** The Safe's approval devices and the newest entries of its registry log (ADR 0038). */
-export async function listSafeApprovalDevices(options: {
-  socketPath: string;
-  timeoutMs?: number;
-}): Promise<z.infer<typeof approvalDevicesFrameSchema>> {
-  const answer = await approvalExchange(
-    options.socketPath,
-    { type: 'approval-devices' },
-    options.timeoutMs,
-  );
-  const frame = approvalDevicesFrameSchema.safeParse(answer);
-  if (frame.success) return frame.data;
-  return throwApprovalFailure(answer);
-}
-
-/** Relays a device's enrollment; throws {@link SafeApprovalRefusedError} with the reason. */
-export async function enrollSafeApprovalDevice(options: {
-  socketPath: string;
-  enrollment: ApprovalDeviceEnrollment;
-  timeoutMs?: number;
-}): Promise<RegisteredApprovalDevice> {
-  const answer = await approvalExchange(
-    options.socketPath,
-    { type: 'approval-device-enroll', enrollment: options.enrollment },
-    options.timeoutMs,
-  );
-  const frame = approvalDeviceEnrolledFrameSchema.safeParse(answer);
-  if (
-    frame.success &&
-    frame.data.device.keyId === options.enrollment.enrollment.statement.deviceKeyId
-  ) {
-    return frame.data.device;
-  }
-  return throwApprovalFailure(answer);
-}
-
-/** Relays a signed removal; throws {@link SafeApprovalRefusedError} with the reason. */
-export async function removeSafeApprovalDevice(options: {
-  socketPath: string;
-  approval: DeviceSignedApproval;
-  timeoutMs?: number;
-}): Promise<string> {
-  const answer = await approvalExchange(
-    options.socketPath,
-    { type: 'approval-device-remove', approval: options.approval },
-    options.timeoutMs,
-  );
-  const frame = approvalDeviceRemovedFrameSchema.safeParse(answer);
-  const { statement } = options.approval;
-  if (
-    frame.success &&
-    statement.kind === 'device-remove' &&
-    frame.data.keyId === statement.removedKeyId
-  ) {
-    return frame.data.keyId;
-  }
-  return throwApprovalFailure(answer);
-}
+export {
+  listSafeApprovalDevices,
+  enrollSafeApprovalDevice,
+  removeSafeApprovalDevice,
+} from './secret-safe-device-client.js';
 
 function connect(socketPath: string): Promise<Socket> {
   return new Promise((resolve, reject) => {

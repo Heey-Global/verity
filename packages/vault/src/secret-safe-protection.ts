@@ -20,12 +20,10 @@ import {
 
 import {
   SafeApprovalRefusedError,
-  safeApprovalFingerprint,
   secretProtection,
-  transactSafeApproval,
   type SafeApprovalState,
 } from './safe-approval-devices.js';
-import type { SafeKeyring, SealedValue, WrappedOwnerKey } from './safe-keyring.js';
+import type { SealedValue, WrappedOwnerKey } from './safe-keyring.js';
 import {
   builtinSourceSchema,
   type BuiltinSecretSource,
@@ -43,25 +41,12 @@ export function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-interface ApprovalContext {
-  approvalStatePath: string | undefined;
-  keyring: SafeKeyring | undefined;
-}
-
-function approvalTransaction<T>(
-  context: ApprovalContext,
-  prepare: Parameters<typeof transactSafeApproval<T>>[2],
-): Promise<T> {
-  const { approvalStatePath, keyring } = context;
-  if (approvalStatePath === undefined || keyring === undefined) {
-    throw new SafeApprovalRefusedError('unavailable');
-  }
-  return transactSafeApproval(
-    approvalStatePath,
-    safeApprovalFingerprint(keyring.importKey.publicKey),
-    prepare,
-  );
-}
+import {
+  approvalTransaction,
+  transactSecretUse,
+  assertProjectsRunning,
+  type ApprovalContext,
+} from './secret-safe-emergency.js';
 
 function protectionFor(state: SafeApprovalState, secret: BuiltinIdentity) {
   return secretProtection(state, { projectId: secret.projectId, secretId: secret.id });
@@ -79,13 +64,24 @@ function protectedUse(state: SafeApprovalState, secret: BuiltinIdentity): boolea
   }
   return entry?.protection === 'device';
 }
-export function createCliApprovalFence(context: ApprovalContext, signal: AbortSignal) {
+export function createCliApprovalFence(
+  context: ApprovalContext,
+  signal: AbortSignal,
+  projectId?: string,
+) {
   let committedRevisions: readonly (string | undefined)[] = [];
   const revisionsFor = (state: SafeApprovalState, secrets: readonly BuiltinIdentity[]) =>
     secrets.map((secret) => {
       protectedUse(state, secret);
       return protectionFor(state, secret)?.revision;
     });
+  const transact = (
+    secrets: readonly BuiltinIdentity[],
+    prepare: Parameters<typeof approvalTransaction<void>>[1],
+  ) =>
+    projectId === undefined
+      ? approvalTransaction(context, prepare)
+      : transactSecretUse(context, projectId, secrets, prepare);
   return {
     authorize: (
       approval: DeviceSignedApproval,
@@ -93,7 +89,7 @@ export function createCliApprovalFence(context: ApprovalContext, signal: AbortSi
       verifyOnly: boolean,
       beforeCommit?: () => Promise<void>,
     ) =>
-      approvalTransaction(context, (state) => {
+      transact(secrets, (state) => {
         signal.throwIfAborted();
         const revisions = revisionsFor(state, secrets);
         if (!verifyOnly) committedRevisions = revisions;
@@ -105,7 +101,7 @@ export function createCliApprovalFence(context: ApprovalContext, signal: AbortSi
         };
       }),
     recheck: (secrets: readonly BuiltinIdentity[]) =>
-      approvalTransaction(context, (state) => {
+      transact(secrets, (state) => {
         const current = revisionsFor(state, secrets);
         if (current.some((revision, index) => revision !== committedRevisions[index])) {
           throw new SafeApprovalRefusedError('approval-required');
@@ -118,9 +114,10 @@ export function createCliApprovalFence(context: ApprovalContext, signal: AbortSi
 export async function assertLegacyUse(
   context: ApprovalContext,
   secret: BuiltinIdentity,
+  projectId = secret.projectId,
 ): Promise<void> {
   if (context.approvalStatePath === undefined) return;
-  await approvalTransaction(context, (state) => {
+  await transactSecretUse(context, projectId, [secret], (state) => {
     if (protectedUse(state, secret)) throw new SafeApprovalRefusedError('approval-required');
     return { result: undefined };
   });
@@ -146,9 +143,10 @@ export async function authorizeHttp(
     const source = sources.get(alias);
     return source !== undefined && 'storage' in source ? [{ alias, secret: source.secret }] : [];
   });
-  if (secrets.length === 0 && frame.approval === undefined) return;
-  await approvalTransaction(context, (state) => {
+  const identities = secrets.map(({ secret }) => secret);
+  await transactSecretUse(context, frame.projectId, identities, (state) => {
     signal?.throwIfAborted();
+
     const required = secrets.map(({ secret }) => protectedUse(state, secret)).includes(true);
     const approval = frame.approval;
     if (!required && approval === undefined) return { result: undefined };
@@ -236,7 +234,7 @@ export async function answerSecretProtection(
     }
     const { statement } = approval;
     if (statement.kind !== 'protection') throw new SafeApprovalRefusedError('wrong-kind');
-    if (statement.protection === 'canary') throw new SafeApprovalRefusedError('unavailable');
+    assertProjectsRunning(state, [frame.projectId]);
     if (statement.projectId !== frame.projectId || statement.secretId !== frame.secretId) {
       throw new SafeApprovalRefusedError('malformed');
     }
@@ -316,6 +314,7 @@ export async function commitProtectedImport(
   const { binding, approval } = frame;
   if (context.approvalStatePath === undefined && approval === undefined) return result;
   return approvalTransaction(context, (state) => {
+    assertProjectsRunning(state, [binding.projectId]);
     const entry = secretProtection(state, binding);
     if ((entry === undefined || entry.protection === 'none') && approval === undefined)
       return { result };

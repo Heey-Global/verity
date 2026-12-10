@@ -32,6 +32,7 @@ export const DEVICE_APPROVAL_REQUEST_DOMAIN = 'verity-device-approval-request-v1
 export const SAFE_DEVICE_APPROVAL_OPERATION = 'device-approval' as const;
 /** Capability for Safe-side enforcement, separate from the device registry. */
 export const SAFE_SECRET_PROTECTION_OPERATION = 'secret-protection' as const;
+export const SAFE_EMERGENCY_STOP_OPERATION = 'emergency-stop' as const;
 /** The most approval devices one Safe registers. */
 export const SAFE_APPROVAL_DEVICES_MAX = 32;
 /** How far a statement's `issuedAt` may lie in the Safe's future. It never extends
@@ -373,3 +374,20 @@ export const emergencyStopRequestSchema = z
   .object({ projectId: secretContractIdSchema, personId: secretContractIdSchema })
   .strict();
 export type EmergencyStopRequest = z.infer<typeof emergencyStopRequestSchema>;
+
+/** A pending security alert for one affected project. */
+export const safeCanaryIncidentSchema = z
+  .object({
+    projectId: secretContractIdSchema,
+    sequence: stopSequenceSchema,
+    at: isoUtcTimestampSchema,
+    secretId: secretContractIdSchema,
+    ownerProjectId: secretContractIdSchema,
+    usedInProjectId: secretContractIdSchema,
+  })
+  .strict();
+export type SafeCanaryIncident = z.infer<typeof safeCanaryIncidentSchema>;
+
+export const pendingSafeCanaryIncidentSchema = safeCanaryIncidentSchema.extend({
+  delivered: z.array(sha256HexSchema).optional(),
+});
