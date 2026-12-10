@@ -66,7 +66,9 @@ export function describeGitHubProjectTokenMintFailure(
   if (error.status === 422)
     return {
       statusCode: 409,
-      error: `The Verity GitHub App has no access to ${name}. On GitHub, open the app installation for ${target.owner}, add this repository to its repository access and approve any pending permission request, then try again.`,
+      // 422 also answers a mint by a recorded repository ID that no longer matches
+      // this name (a recreated or transferred repository), so name all three causes.
+      error: `GitHub refused a token for ${name} (HTTP 422). Either the Verity GitHub App installation for ${target.owner} does not include this repository, a permission request is waiting for approval on GitHub, or Verity has recorded a different GitHub repository under this name. Check the installation's repository access on GitHub, then try again; if it already includes ${name}, check the server log.`,
     };
   if (error.status === 401 || error.status === 403 || error.status === 404)
     return {

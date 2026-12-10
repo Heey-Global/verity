@@ -482,7 +482,7 @@ describe('POST /projects/:id/link-github', () => {
   // mint's refusal is swallowed, the operator sees "authentication unavailable"
   // with nothing in the log saying the repository is outside the installation.
   it.each([
-    [422, 409, /no access to heey-global\/sellfast.*repository access/],
+    [422, 409, /refused a token for heey-global\/sellfast \(HTTP 422\).*repository access/],
     [401, 502, /rejected the Verity GitHub App \(HTTP 401\)/],
     [500, 502, /could not issue a token for heey-global\/sellfast \(HTTP 500\)/],
     // 0: a failure that is not a GitHub refusal; its message stays in the log.
