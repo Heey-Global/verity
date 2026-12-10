@@ -395,7 +395,8 @@ async function locateRenamedRepository(
  * `previousId` (404) AND the name itself answers 200 — not a redirect — with a
  * different ID and exactly the requested owner and name. A repository that still
  * exists under its old ID, or a name that redirects or is unreachable, is never
- * replaced. Uses a metadata-only installation token.
+ * replaced. Uses a metadata-only installation token, for which a repository
+ * removed from the installation also answers 404.
  */
 async function locateReplacedRepository(
   opts: GitHubAppProjectTokenMintOptions,
@@ -505,7 +506,9 @@ export function createGitHubAppProjectTokenMint(
     };
     const mintById = async (id: string): Promise<string | undefined> => {
       // Once the ID is known the name is only consulted to recognise a deleted and
-      // recreated repository; a repository the installation merely lost stays refused.
+      // recreated repository. The installation token cannot tell deleted from
+      // removed-from-installation (both 404), so a lost repository whose name a new
+      // one took over is adopted too — an accepted risk within one owner account.
       if (!/^[1-9][0-9]{0,14}$/u.test(id)) throw new Error('invalid GitHub repository ID');
       let minted;
       try {
@@ -533,17 +536,19 @@ export function createGitHubAppProjectTokenMint(
         previousId,
       ).catch(() => undefined);
       if (id === undefined) return undefined;
+      // Mint first: only a repository the installation can actually use is recorded.
+      const minted = await requestGitHubAppInstallationToken(opts, {
+        repository_ids: [Number(id)],
+        ...permissions,
+      }).catch(() => undefined);
+      if (minted?.token === undefined) return undefined;
       try {
         await identity.replaceDeleted({ ...requested, previousId, id });
       } catch (error) {
         opts.onIdentityError?.(error);
         return undefined;
       }
-      const minted = await requestGitHubAppInstallationToken(opts, {
-        repository_ids: [Number(id)],
-        ...permissions,
-      });
-      return minted?.token;
+      return minted.token;
     };
     // A record speaks for itself: `null` means that project is not bound yet and
     // learns its own ID by name. Only a caller holding bare coordinates (no field

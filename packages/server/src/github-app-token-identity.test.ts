@@ -305,6 +305,21 @@ describe('rename-stable project token mint', () => {
     ]);
   });
 
+  it('records nothing when the replacement cannot be minted either', async () => {
+    // A public recreated repository is readable with the metadata token without
+    // being installed; binding to it would trade one refused ID for another.
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const fetch: HttpFetch = (url, init) =>
+      url === TOKEN_URL && init?.body?.includes('5555')
+        ? Promise.resolve(response(422))
+        : gh.fetch(url, init);
+    const known = replacingIdentity({ 'heey-global/sellfast': '4242' });
+    await expect(
+      mint(fetch, known.store)({ owner: 'heey-global', repo: 'sellfast' }),
+    ).rejects.toBeInstanceOf(GitHubRepositoryIdRefusedError);
+    expect(known.replacements).toEqual([]);
+  });
+
   // Each case leaves the recorded ID in place: either the old repository still
   // exists (the installation only lost it), or the name gives no clean answer.
   it.each([
