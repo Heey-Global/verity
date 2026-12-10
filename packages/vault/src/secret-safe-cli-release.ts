@@ -165,6 +165,7 @@ export async function releaseCliDeliveries(
 
   const values: Uint8Array[] = [];
   const issued: string[] = [];
+  let releaseReservation: (() => void) | undefined;
   try {
     for (const item of deliveries) {
       const source = item.source;
@@ -190,7 +191,13 @@ export async function releaseCliDeliveries(
       overhead,
     );
     if (encodedBytes >= options.frameBytes) throw new SafeApprovalRefusedError('busy');
+    const placeholders = deliveries.filter((item) => item.delivery === 'placeholder');
+    if (placeholders.some(({ placeholder }) => !validPeer(placeholder))) {
+      throw new SecretPlaceholderRefusedError();
+    }
+    if (placeholders.length > 0) releaseReservation = registry?.reserve(placeholders.length);
     await options.authorize(approval, secrets, false);
+    releaseReservation?.();
     const expiry = Date.parse(statement.expiresAt);
     if (registry?.protectionRevision !== protectionRevision)
       throw new SafeApprovalRefusedError('approval-required');
@@ -224,6 +231,7 @@ export async function releaseCliDeliveries(
     for (const placeholder of issued) registry?.revoke(placeholder);
     throw error;
   } finally {
+    releaseReservation?.();
     for (const value of values) value.fill(0);
   }
 }

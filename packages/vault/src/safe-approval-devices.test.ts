@@ -945,6 +945,25 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     }
   });
 
+  it('keeps protection when a legacy registry is restored over the activation link', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const original = await stored(socketPath, makeBinding());
+    const legacy = await readFile(path);
+    await protect(socketPath, signer, original);
+    await rm(path);
+    await writeFile(path, legacy);
+    expect(await accessSafeSecretProtection({ socketPath, ...identity })).toMatchObject({
+      protection: 'device',
+      version: 1,
+    });
+    const { storage, secret, ownerKey } = original;
+    await refused(
+      releaseSecretValue({ socketPath, projectId, source: { storage, secret, ownerKey } }),
+      'approval-required',
+    );
+  });
+
   it('fails closed if the protected state directory is lost', async () => {
     const socketPath = await start();
     const signer = await enrollLive(socketPath);

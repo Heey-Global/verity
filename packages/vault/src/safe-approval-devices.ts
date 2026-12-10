@@ -1,5 +1,15 @@
 import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
-import { mkdir, open, readFile, readlink, rename, stat, symlink, unlink } from 'node:fs/promises';
+import {
+  mkdir,
+  open,
+  readFile,
+  readlink,
+  rename,
+  rm,
+  stat,
+  symlink,
+  unlink,
+} from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
@@ -476,7 +486,8 @@ export function listApprovalDevices(options: {
 /** The registry and log as stored; `undefined` before the first enrollment. It does not
  *  apply a pending host reset: decide on trust only through the queued functions here. */
 export async function readSafeApprovalState(path: string): Promise<SafeApprovalState | undefined> {
-  const protectedDirectory = await protectedRegistryActive(path);
+  const protectedDirectory =
+    (await protectedRegistryActive(path)) || (await protectedStoreExists(path));
   const statePath = protectedDirectory ? join(protectionDirectory(path), 'state.json') : path;
   let raw: Buffer;
   try {
@@ -618,15 +629,31 @@ async function writeState(path: string, state: SafeApprovalState): Promise<void>
     await writeStateFile(target, text);
     return;
   }
+  if (await protectedStoreExists(path)) {
+    await publishProtectionLink(path);
+    await writeStateFile(target, text);
+    return;
+  }
   // Prepare the protected store first. The atomic replacement of the legacy registry
-  // with a link is the activation point. An incomplete staging directory stays inactive,
-  // and a dangling activation link fails closed if the protected directory is lost.
-  await mkdir(directory, { mode: 0o700, recursive: true });
-  await writeStateFile(target, text);
-  await syncDirectory(dirname(directory));
+  // with a link completes activation. A staged state found on restart takes precedence
+  // over the legacy file, and a dangling link fails closed if the directory is lost.
+  await mkdir(directory, { mode: 0o700 });
+  try {
+    await writeStateFile(target, text);
+    await syncDirectory(dirname(directory));
+    await publishProtectionLink(path);
+  } catch (error) {
+    if (!(await protectedRegistryActive(path))) {
+      await rm(directory, { recursive: true, force: true });
+    }
+    throw error;
+  }
+}
+
+async function publishProtectionLink(path: string): Promise<void> {
   const activation = join(dirname(path), `.safe-protection-${randomBytes(8).toString('hex')}`);
   try {
-    await symlink(join(basename(directory), 'state.json'), activation);
+    await symlink(join(basename(protectionDirectory(path)), 'state.json'), activation);
     await rename(activation, path);
   } catch (error) {
     await unlink(activation).catch(() => undefined);
@@ -659,7 +686,7 @@ async function syncDirectory(path: string): Promise<void> {
   try {
     await directory?.sync().catch(() => undefined);
   } finally {
-    await directory?.close();
+    await directory?.close().catch(() => undefined);
   }
 }
 

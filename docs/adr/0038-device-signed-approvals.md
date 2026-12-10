@@ -101,7 +101,7 @@ Enabling protection signs the current version and ciphertext fingerprint.
 The Safe opens the stored record to authenticate it and pins the fingerprint.
 On first activation it prepares a protected-state directory with devices,
 protection, version fingerprints and consumed IDs together. It then atomically
-replaces the device-only registry with a link to the new state. A dangling
+replaces the device-only registry with a link to the new state. A staged protected state takes precedence over a legacy file. A dangling
 link makes loss of its file or directory an error. A normal device reset
 preserves this state.
 Restore the intact state before using built-in secrets after corruption.
@@ -180,6 +180,8 @@ registry. It consumes the approval IDs of an enrollment and its `device-add`
 together.
 
 ### Canaries
+
+Canary activation is available from rollout step 4, when the Safe can stop the affected projects.
 
 A canary is a protected secret with a decoy value that no legitimate work
 uses. The Safe never injects, releases or issues a placeholder for it. Any

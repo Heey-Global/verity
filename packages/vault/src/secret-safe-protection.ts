@@ -177,6 +177,7 @@ export async function answerSecretProtection(
     }
     const { statement } = approval;
     if (statement.kind !== 'protection') throw new SafeApprovalRefusedError('wrong-kind');
+    if (statement.protection === 'canary') throw new SafeApprovalRefusedError('unavailable');
     if (statement.projectId !== frame.projectId || statement.secretId !== frame.secretId) {
       throw new SafeApprovalRefusedError('malformed');
     }

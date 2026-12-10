@@ -61,6 +61,7 @@ export class SecretPlaceholderRegistry {
   private readonly entries = new Map<string, PlaceholderEntry>();
   private closed = false;
   private protectionEpoch = 0;
+  private reservedEntries = 0;
   private checkProtectionState: (() => Promise<void>) | undefined;
   private readonly now: () => number;
   private readonly maxEntries: number;
@@ -73,6 +74,21 @@ export class SecretPlaceholderRegistry {
   get size(): number {
     this.sweep();
     return this.entries.size;
+  }
+
+  /** Reserves room while the Safe durably commits a multi-secret approval. */
+  reserve(count: number): () => void {
+    this.sweep();
+    if (this.closed) throw new SecretPlaceholderRegistryClosedError();
+    if (this.entries.size + this.reservedEntries + count > this.maxEntries) {
+      throw new SecretPlaceholderRegistryFullError();
+    }
+    this.reservedEntries += count;
+    let reserved = count;
+    return () => {
+      this.reservedEntries -= reserved;
+      reserved = 0;
+    };
   }
 
   get protectionRevision(): number {
@@ -111,7 +127,8 @@ export class SecretPlaceholderRegistry {
     }
     const approvalExpiresAtMs = policy?.approvalExpiresAtMs ?? Infinity;
     if (value.length === 0) throw new RangeError('A placeholder needs a value');
-    if (this.entries.size >= this.maxEntries) throw new SecretPlaceholderRegistryFullError();
+    if (this.entries.size + this.reservedEntries >= this.maxEntries)
+      throw new SecretPlaceholderRegistryFullError();
     const placeholder = `${SECRET_PLACEHOLDER_PREFIX}${randomBytes(32).toString('base64url')}`;
     // `Buffer.alloc`, not `Buffer.from`: a small copy could land in Node's shared pool,
     // where the wipe would not reach it.
