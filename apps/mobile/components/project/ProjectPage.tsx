@@ -1,4 +1,5 @@
 import { ProjectInquiryCards } from './ProjectInquiryCards';
+import { ReplacedRepositoryCard, useReplacedRepository } from './ReplacedRepositoryCard';
 import {
   inboxDismissedKeys,
   inboxItems,
@@ -118,6 +119,12 @@ export function ProjectPage({
   const pullRequests = useProjectPullRequests(client, projectId);
   /** The knowledge area open in the wide layout's column, if any. */
   const [knowledgeArea, setKnowledgeArea] = useState<string>();
+  const replaced = useReplacedRepository(
+    client,
+    projectId,
+    detail?.project.kind === 'github',
+    reloadOn,
+  );
   const security = useProjectSecurity(
     client,
     projectId,
@@ -301,7 +308,23 @@ export function ProjectPage({
           layoutRevision={layoutRevision}
           selectedSessionId={selectedSessionId}
           feed={feed}
-          leadingRows={securityRows(security)}
+          leadingRows={[
+            ...(replaced.pending
+              ? [
+                  <ReplacedRepositoryCard
+                    key="replaced-repository"
+                    client={client}
+                    projectId={projectId}
+                    repository={replaced.pending.repository}
+                    onDecided={() => {
+                      replaced.reload();
+                      reload();
+                    }}
+                  />,
+                ]
+              : []),
+            ...securityRows(security),
+          ]}
           onOpenSession={onOpenSession}
           onChanged={sessionChanged}
         />

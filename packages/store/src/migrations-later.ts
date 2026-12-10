@@ -1,5 +1,6 @@
 import { capacityLeasesMigration } from './capacity-leases-migration.js';
 import { secretDestinationsMigration } from './secret-destinations-migration.js';
+import { projectCheckoutReplacementMigration } from './project-checkout-replacement-migration.js';
 import { brokeredToolApprovalMigration } from './brokered-tool-approval-migration.js';
 import { projectQAMigration } from './project-qa-migration.js';
 import { sessionMessageRecencyMigration } from './session-message-recency-migration.js';
@@ -811,3 +812,4 @@ migrations['0263_restrict_safe_secret_deletion'] = restrictSafeSecretDeletionMig
 migrations['0264_safe_secret_shares'] = safeSecretSharesMigration;
 migrations['0265_safe_key_escrow'] = safeKeyEscrowMigration;
 migrations['0266_secret_destinations'] = secretDestinationsMigration;
+migrations['0267_project_checkout_replacements'] = projectCheckoutReplacementMigration;

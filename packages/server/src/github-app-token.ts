@@ -49,8 +49,8 @@ export class GitHubAppTokenMintError extends Error {
   }
 }
 
-/** GitHub refused a mint by the repository ID Verity recorded for a name. The ID
- *  is never traded for the name, so only correcting the stale record helps. */
+/** GitHub refused a mint by the repository ID Verity recorded for a name, and the
+ *  name could not be verified as a deleted-and-recreated replacement either. */
 export class GitHubRepositoryIdRefusedError extends GitHubAppTokenMintError {
   constructor(
     readonly repositoryId: string,
@@ -81,7 +81,7 @@ export function describeGitHubProjectTokenMintFailure(
   if (error instanceof GitHubRepositoryIdRefusedError)
     return {
       statusCode: 409,
-      error: `GitHub refuses a token for repository ID ${error.repositoryId}, which Verity has recorded for ${name} (HTTP 422). If the Verity GitHub App installation includes ${name} and no permission request is waiting for approval, that ID is stale: the repository was probably deleted, recreated or transferred, and Verity never swaps a recorded ID for whatever repository holds the name now. An administrator then has to correct the project or project repository record for ${name}, then try again.`,
+      error: `GitHub refuses a token for repository ID ${error.repositoryId}, which Verity has recorded for ${name} (HTTP 422). Verity follows a repository that was deleted and recreated under the same name automatically, but could not confirm that here: the old repository may still exist, or ${name} is not reachable for the Verity GitHub App. Check that the app installation includes ${name} and that no permission request is waiting for approval; if the repository was transferred or renamed, an administrator has to correct the project or project repository record for ${name}, then try again.`,
     };
   // Other failures (key parsing, network, repository identity) may name internal
   // details; the caller logs them, the response stays generic.
@@ -131,6 +131,15 @@ export interface GitHubRepositoryIdentity {
     /** GitHub redirected the requested name to this repository (a confirmed rename). */
     redirected?: boolean;
   }): Promise<void>;
+  /** Move rows still bound to `previousId` under `owner/repo` to `id`: the repository
+   *  behind the old ID is gone and a new one holds the same name. Resolves the IDs
+   *  of the projects that moved. */
+  replaceDeleted?(replacement: {
+    owner: string;
+    repo: string;
+    previousId: string;
+    id: string;
+  }): Promise<readonly string[]>;
 }
 
 /** Resolved GitHub App credentials for one mint call: the App id, the private
@@ -382,16 +391,75 @@ async function locateRenamedRepository(
 }
 
 /**
+ * Find the repository that replaced a deleted one under the same name. Verity
+ * treats `owner/repo` as replaced only when the installation can no longer reach
+ * `previousId` (404) AND the name itself answers 200 — not a redirect — with a
+ * different ID and exactly the requested owner and name. A repository that still
+ * exists under its old ID, or a name that redirects or is unreachable, is never
+ * replaced. Uses a metadata-only installation token, for which a repository
+ * removed from the installation also answers 404.
+ */
+async function locateReplacedRepository(
+  opts: GitHubAppProjectTokenMintOptions,
+  owner: string,
+  repo: string,
+  previousId: string,
+): Promise<string | undefined> {
+  const token = await mintGitHubAppInstallationToken(opts, { permissions: { metadata: 'read' } });
+  if (token === undefined) return undefined;
+  const apiBaseUrl = (opts.apiBaseUrl ?? 'https://api.github.com').replace(/\/+$/, '');
+  const get = (path: string) =>
+    (opts.fetch ?? fetch)(`${apiBaseUrl}${path}`, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'User-Agent': 'verity',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+    });
+  const previous = await get(`/repositories/${previousId}`);
+  await previous.body?.cancel().catch(() => undefined);
+  if (previous.status !== 404) return undefined;
+  const current = await get(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
+  if (current.status !== 200) {
+    await current.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const payload = (await current.json()) as {
+    id?: unknown;
+    name?: unknown;
+    owner?: { login?: unknown } | null;
+  };
+  const id = typeof payload.id === 'number' ? String(payload.id) : undefined;
+  return id !== undefined &&
+    /^[1-9][0-9]{0,14}$/u.test(id) &&
+    id !== previousId &&
+    typeof payload.name === 'string' &&
+    payload.name.toLowerCase() === repo.toLowerCase() &&
+    typeof payload.owner?.login === 'string' &&
+    payload.owner.login.toLowerCase() === owner.toLowerCase()
+    ? id
+    : undefined;
+}
+
+/**
  * Mint short-lived GitHub App installation tokens directly inside Verity, each
  * scoped to the one target repository.
  *
  * With a {@link GitHubRepositoryIdentity}, the scope is GitHub's repository ID
  * (`repository_ids`) once it is known, so a rename on GitHub cannot break the
  * mint, and a known ID is never traded for a name: a repository the
- * installation lost stays refused even when another one takes over its name.
- * Before the ID is known the scope is the name (`repositories`), and the first
- * token records the ID GitHub reports for it. A name GitHub refuses is
- * recovered only when GitHub itself redirects it to the renamed repository.
+ * installation lost stays refused even when another one takes over its name —
+ * with one exception: when the installation can no longer reach the recorded ID
+ * at all and the same owner/name now answers with a new ID, the repository was
+ * deleted and recreated, and the new ID is adopted (see
+ * {@link locateReplacedRepository}). Before the ID is known the scope is the name
+ * (`repositories`), and the first token records the ID GitHub reports for it. A
+ * name GitHub refuses is recovered only when GitHub itself redirects it to the
+ * renamed repository.
  */
 export function createGitHubAppProjectTokenMint(
   opts: GitHubAppProjectTokenMintOptions,
@@ -438,8 +506,10 @@ export function createGitHubAppProjectTokenMint(
       }
     };
     const mintById = async (id: string): Promise<string | undefined> => {
-      // Once the ID is known the name is never consulted again: a repository the
-      // installation lost stays refused even if another one takes over its name.
+      // Once the ID is known the name is only consulted to recognise a deleted and
+      // recreated repository. The installation token cannot tell deleted from
+      // removed-from-installation (both 404), so a lost repository whose name a new
+      // one took over is adopted too — an accepted risk within one owner account.
       if (!/^[1-9][0-9]{0,14}$/u.test(id)) throw new Error('invalid GitHub repository ID');
       let minted;
       try {
@@ -448,14 +518,53 @@ export function createGitHubAppProjectTokenMint(
           ...permissions,
         });
       } catch (error) {
+        if (!(error instanceof GitHubAppTokenMintError) || error.status !== 422) throw error;
+        const replaced = await adoptReplacement(id);
+        if (replaced !== undefined) return replaced;
         // Name the recorded ID: a bare 422 reads as "repository not in the
         // installation", which is wrong when the installation covers every repository.
-        if (error instanceof GitHubAppTokenMintError && error.status === 422)
-          throw new GitHubRepositoryIdRefusedError(id, error);
-        throw error;
+        throw new GitHubRepositoryIdRefusedError(id, error);
       }
       if (minted !== undefined) await record(minted.repositories, id);
       return minted?.token;
+    };
+    const adoptReplacement = async (previousId: string): Promise<string | undefined> => {
+      if (identity?.replaceDeleted === undefined) return undefined;
+      const id = await locateReplacedRepository(
+        opts,
+        requested.owner,
+        requested.repo,
+        // Resolves undefined unless GitHub answers exactly 404 then 200; any other
+        // status keeps the refusal. A network or metadata-mint failure throws.
+        previousId,
+      );
+      if (id === undefined) return undefined;
+      // Mint first: only a repository the installation can actually use is recorded.
+      const minted = await requestGitHubAppInstallationToken(opts, {
+        repository_ids: [Number(id)],
+        ...permissions,
+      }).catch((error: unknown) => {
+        // Only "this repository cannot be minted" keeps the refusal; an outage
+        // or credential failure surfaces as itself.
+        if (error instanceof GitHubAppTokenMintError && error.status === 422) return undefined;
+        throw error;
+      });
+      if (minted?.token === undefined) return undefined;
+      // A store error propagates as itself rather than as a stale-ID refusal.
+      const moved = await identity.replaceDeleted({ ...requested, previousId, id });
+      // Nothing moved and no record holds the new ID (a record outside the store's
+      // scope): nothing vouches for the new ID, so the refusal stands.
+      if (moved.length === 0) {
+        // A concurrent mint may have adopted the same replacement first.
+        if ((await identity.lookup(requested.owner, requested.repo)) === id) return minted.token;
+        opts.onIdentityError?.(
+          new Error(
+            `${requested.owner}/${requested.repo}: no record bound to GitHub repository ID ${previousId} was moved to ${id}`,
+          ),
+        );
+        return undefined;
+      }
+      return minted.token;
     };
     // A record speaks for itself: `null` means that project is not bound yet and
     // learns its own ID by name. Only a caller holding bare coordinates (no field

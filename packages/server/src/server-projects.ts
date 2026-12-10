@@ -18,6 +18,7 @@ import { registerProjectCollectionRoutes, repositoryCatalog } from './project-co
 import { registerProjectDetailRoutes } from './project-detail-routes.js';
 import { registerProjectGitHubIssueRoutes } from './project-github-issues.js';
 import { registerProjectGitHubLinkRoute } from './project-github-link-route.js';
+import { registerProjectReplacedRepositoryRoutes } from './project-replaced-repository-routes.js';
 import { describeGitHubProjectTokenMintFailure } from './github-app-token.js';
 import {
   activityReasons,
@@ -1034,6 +1035,10 @@ export function installProjects(
     },
   });
 
+  registerProjectReplacedRepositoryRoutes(app, {
+    store: deps.eventStore,
+    syncProjectCheckout: deps.provisioner?.syncProjectCheckout?.bind(deps.provisioner),
+  });
   /** The "connect later" bridge for a project created without GitHub. The target
    *  must be an EXISTING repository the App installation can reach — Verity does
    *  not create repositories. The provisioner merges an existing default branch

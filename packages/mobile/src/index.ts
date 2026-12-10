@@ -1060,3 +1060,4 @@ export {
   type ProjectMcpBinding,
   type ProjectMcpServer,
 } from './project-mcp-api.js';
+export type { ReplacedRepository } from './replaced-repository-client.js';
