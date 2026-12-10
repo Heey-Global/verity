@@ -534,8 +534,8 @@ export function createGitHubAppProjectTokenMint(
         opts,
         requested.owner,
         requested.repo,
-        // Resolves undefined when GitHub denies a replacement; a failed probe (an
-        // outage, a credential failure) throws and surfaces as itself.
+        // Resolves undefined unless GitHub answers exactly 404 then 200; any other
+        // status keeps the refusal. A network or metadata-mint failure throws.
         previousId,
       );
       if (id === undefined) return undefined;
