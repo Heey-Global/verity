@@ -80,8 +80,21 @@ and by whom it was added. The Safe accepts at most 32 devices.
   Safe refuses to remove the last device, so a signed removal never reopens
   trust on first use; only the host command below empties the registry.
 - **No device left:** an administrator runs a host command inside the Safe's
-  container that clears the registry. The next enrollment is trust on first use
-  again. The Safe logs the reset, and the Server notifies every device.
+  container that asks the Safe to clear the registry. It leaves only a marker
+  beside the registry, which the Safe applies before its next registry
+  operation, so the Safe stays the only writer of the registry. The next
+  enrollment is trust on first use again. The Safe logs the reset; from
+  rollout step 5 the Server also notifies every device. The command is
+  `docker compose exec verity-agent-gateway node packages/vault/dist/reset-approval-devices.js`.
+
+The registry, the consumed approval IDs and the log share one file,
+`safe-approvals.json` beside the master key, written atomically with mode
+`0600`. A damaged file refuses every approval rather than start over, which
+would reopen trust on first use. Only the host reset starts over then; it
+keeps the damaged file beside the new one for inspection. The consumed
+approval IDs are lost with it; statements consumed before the damage could
+be used again within their validity, which after a reset only re-enrolls a
+device that signed its own enrollment.
 
 ### What a device signs
 

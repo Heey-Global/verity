@@ -1,5 +1,6 @@
 import { startAgentGatewayRuntime } from './agent-gateway-runtime.js';
 import { parseAgentGatewayUrl } from './agent-gateway-url.js';
+import { configuredSafeMasterKeyPath } from './safe-master-key-path.js';
 
 const controlSocketPath =
   process.env.VERITY_AGENT_GATEWAY_CONTROL_SOCKET ?? '/run/verity-agent-gateway/control.sock';
@@ -27,8 +28,7 @@ const codexSpillPath =
 const placeholderPort = parsePort(process.env.VERITY_AGENT_GATEWAY_PLACEHOLDER_PORT ?? '9445');
 const placeholderHost = process.env.VERITY_AGENT_GATEWAY_PLACEHOLDER_HOST ?? '127.0.0.1';
 
-const safeMasterKeyPath =
-  process.env.VERITY_SAFE_MASTER_KEY_PATH ?? '/var/lib/verity-agent-gateway/safe-master.key';
+const safeMasterKeyPath = configuredSafeMasterKeyPath();
 
 const runtime = await startAgentGatewayRuntime({
   controlSocketPath,
