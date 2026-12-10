@@ -124,6 +124,18 @@ export async function assertLegacyUse(
   });
 }
 
+export async function assertResealAllowed(
+  context: ApprovalContext,
+  secret: BuiltinIdentity,
+): Promise<void> {
+  if (context.approvalStatePath === undefined) return;
+  await approvalTransaction(context, (state) => {
+    assertProjectsRunning(state, [secret.projectId]);
+    if (protectedUse(state, secret)) throw new SafeApprovalRefusedError('approval-required');
+    return { result: undefined };
+  });
+}
+
 export async function authorizeHttp(
   context: ApprovalContext,
   frame: {

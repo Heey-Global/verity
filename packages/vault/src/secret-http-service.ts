@@ -43,6 +43,7 @@ import {
   protectionAnswerSchema,
   createCliApprovalFence,
   assertLegacyUse,
+  assertResealAllowed,
   authorizeHttp,
 } from './secret-safe-protection.js';
 import {
@@ -850,7 +851,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     const reseal = resealFrameSchema.safeParse(first);
     if (reseal.success) {
       if (keyring === undefined) throw new RestrictedHttpJsonRejectedError();
-      await assertLegacyUse(context, reseal.data.secret);
+      await assertResealAllowed(context, reseal.data.secret);
       serveReseal(socket, reseal.data, keyring);
       return;
     }

@@ -17,6 +17,7 @@ import {
 } from './safe-approval-devices.js';
 
 const PAGE_SIZE = 64;
+const MAX_RECOVERY_WRITES = 8;
 const MAX_PENDING_ALERT_FILES = 1024;
 const MAX_CHECKPOINTS_PER_ALERT = 1024;
 const checkpointSchema = z.array(sha256HexSchema).max(MAX_CHECKPOINTS_PER_ALERT);
@@ -76,38 +77,54 @@ export async function restoreCanaryAlerts(
 ): Promise<QueuedIncident[]> {
   const outbox = outboxPath(statePath);
   const pending = new Map(state.pending.map((incident) => [incident.cursor, incident]));
+  const batch = [...pending.entries()].sort(([a], [b]) => a - b).slice(0, PAGE_SIZE);
   const audit = new Map(
     state.recent.map((incident, index) => {
       const cursor = state.total - state.recent.length + index + 1;
       return [cursor, { ...incident, cursor }] as const;
     }),
   );
-  const remaining: QueuedIncident[] = [];
-  for (const [cursor, expected] of new Map([...pending, ...audit])) {
+  for (const [cursor, expected] of batch) audit.set(cursor, expected);
+  const selected = new Set(batch.map(([cursor]) => cursor));
+  const alreadyPublished: number[] = [];
+  let repairs = 0;
+  for (const [cursor, expected] of [...audit].sort(([first], [second]) => first - second)) {
     const wasPending = pending.has(cursor);
+    if (wasPending && !selected.has(cursor)) continue;
     try {
-      let existing;
-      try {
-        existing = await readIncident(outbox, cursor);
-      } catch (error) {
-        if (!(error instanceof SafeApprovalStateDamagedError || error instanceof SyntaxError))
-          throw error;
-        await publishCanaryAlerts(statePath, cursor - 1, [expected]);
-        continue;
-      }
+      const existing = await readIncident(outbox, cursor).catch((error: unknown) => {
+        if (error instanceof SafeApprovalStateDamagedError || error instanceof SyntaxError)
+          return null;
+        throw error;
+      });
       if (!wasPending && existing === undefined) continue;
-      if (existing === undefined || canonicalJson(existing) !== canonicalJson(expected)) {
+      if (
+        existing === undefined ||
+        existing === null ||
+        canonicalJson(existing) !== canonicalJson(expected)
+      ) {
+        if (repairs >= MAX_RECOVERY_WRITES) continue;
+        repairs += 1;
         await publishCanaryAlerts(statePath, cursor - 1, [expected]);
+        pending.delete(cursor);
       } else if (wasPending) {
-        // A prior publication may have renamed the file before reporting a sync failure.
-        await syncDirectory(outbox);
-        await syncDirectory(dirname(outbox));
+        alreadyPublished.push(cursor);
       }
     } catch {
-      if (wasPending) remaining.push(expected);
+      // The next poll can retry. Stop commits can enter the queue between batches.
     }
   }
-  return remaining;
+  if (alreadyPublished.length > 0) {
+    try {
+      // A publication can rename these files before reporting a directory sync failure.
+      await syncDirectory(outbox);
+      await syncDirectory(dirname(outbox));
+      for (const cursor of alreadyPublished) pending.delete(cursor);
+    } catch {
+      // Keep the recovery records until the directory entries are durable.
+    }
+  }
+  return [...pending.values()];
 }
 
 export async function listCanaryAlerts(

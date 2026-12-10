@@ -8,6 +8,7 @@ import { safeApprovalFingerprint } from './safe-approval-devices.js';
 import { listCanaryAlerts, publishCanaryAlerts } from './safe-canary-outbox.js';
 import { createSafeKeyring } from './safe-keyring.js';
 import { releaseSecretValue, startSecretHttpServer } from './secret-http-service.js';
+import { assertResealAllowed } from './secret-safe-protection.js';
 import { answerEmergencyFrame, assertEmergencyUse } from './secret-safe-emergency.js';
 
 it('persists a manual stop when the protection registry has used its own space', async () => {
@@ -288,6 +289,24 @@ it('recovers alerts for every affected project after publication fails through a
         log: { since: new Date().toISOString(), total: 0, entries: [] },
       }),
     );
+    await expect(
+      assertResealAllowed(context, {
+        ...secret,
+        version: 1,
+        keyId: 'owner-key',
+        nonce: '',
+        ciphertext: '',
+      }),
+    ).rejects.toMatchObject({ reason: 'approval-required' });
+    expect(
+      await answerEmergencyFrame(
+        {
+          type: 'emergency-stop',
+          request: { action: 'status', projectId: 'owner' },
+        },
+        context,
+      ),
+    ).toMatchObject({ state: { stopped: false, lastSequence: 0 } });
     await writeFile(outbox, 'blocked');
     await expect(assertEmergencyUse(context, 'original', [secret])).rejects.toMatchObject({
       reason: 'canary-triggered',
@@ -298,22 +317,22 @@ it('recovers alerts for every affected project after publication fails through a
       });
     }
     await rm(outbox);
-    const head = await answerEmergencyFrame(
-      {
-        type: 'emergency-stop',
-        request: { action: 'incidents' },
-      },
-      context,
-    );
-    expect(head?.through).toBe(72);
-    const tail = await answerEmergencyFrame(
-      {
-        type: 'emergency-stop',
-        request: { action: 'incidents', after: head?.nextAfter, through: head?.through },
-      },
-      context,
-    );
-    expect([...(head?.incidents ?? []), ...(tail?.incidents ?? [])]).toEqual(
+    const received = [];
+    let after: number | undefined;
+    for (let poll = 0; poll < 12; poll++) {
+      const page = await answerEmergencyFrame(
+        {
+          type: 'emergency-stop',
+          request: { action: 'incidents', after },
+        },
+        context,
+      );
+      expect(page?.through).toBe(72);
+      received.push(...(page?.incidents ?? []));
+      after = page?.nextAfter;
+      if (after === undefined) break;
+    }
+    expect(received).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ projectId: 'original', sequence: 1 }),
         expect.objectContaining({ projectId: 'repeating', sequence: 35 }),
