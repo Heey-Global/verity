@@ -1,7 +1,9 @@
 import { expect, it, vi } from 'vitest';
 import type { Conductor } from '@verity/session';
-import type { EventStore, SafeSecretRow } from '@verity/store';
+import type { EventStore, ProjectRecord, SafeSecretRow, SessionRecord } from '@verity/store';
 
+import { createAutomationExecutor } from './automation-executor.js';
+import { createMcpGateway } from './mcp-gateway.js';
 import { configureDetachedSecretApprovals } from './detached-secret-approvals.js';
 import { referencedSnapshot } from './brokered-http-tool.js';
 import type { ProjectDopplerBinding } from './doppler-secret-reference.js';
@@ -286,7 +288,7 @@ it('retires pending receipts whose bindings changed, but keeps those it cannot j
 
 // The app warns about plaintext from `secretDelivery` alone, so a saved plaintext card
 // is shown with it or not at all (ADR 0036).
-it('shows a saved plaintext card only with its delivery', async () => {
+it('uses verified stored delivery when plaintext card presentation fails', async () => {
   const run = secretRun('run', [staging]);
   const delivery = [
     { reference: 'SERVICE_REGION', delivery: 'plaintext', reason: 'no_destinations' },
@@ -305,7 +307,112 @@ it('shows a saved plaintext card only with its delivery', async () => {
   present = async () => {
     throw new Error('destinations unavailable');
   };
+  expect(await provider.list('session')).toMatchObject([
+    { toolUseId: 'run', input: { secretDelivery: delivery } },
+  ]);
+  expect(retirePending).not.toHaveBeenCalled();
+});
+
+it('retires a stale receipt during warning recovery and retains an unreadable one', async () => {
+  const run = secretRun('run', [staging]);
+  const bindings = vi.fn(async () => [{ ...staging, dopplerConfig: 'production' }]);
+  const { provider, snapshot, retirePending } = harness({ pending: [run], bindings });
+  snapshot.mockResolvedValue(run.authorizationSnapshot);
+
   expect(await provider.list('session')).toEqual([]);
+  expect(retirePending).toHaveBeenCalledExactlyOnceWith(run.id, 'session');
+
+  retirePending.mockClear();
+  bindings.mockRejectedValue(new Error('binding store unavailable'));
+  expect(await provider.list('session')).toEqual([]);
+  expect(retirePending).not.toHaveBeenCalled();
+});
+
+it('surfaces and reloads a scheduled command approval without the presentation adapter', async () => {
+  const run = secretRun('run', [staging]);
+  const { provider, snapshot, canExecute, decide, retirePending } = harness({
+    pending: [run],
+    bindings: async () => [staging],
+  });
+  snapshot.mockResolvedValue(run.authorizationSnapshot);
+
+  const session: SessionRecord = {
+    sessionId: 'session',
+    projectId: 'project',
+    worktree: '/work/session',
+    model: 'model',
+    name: null,
+    lastSeenEventCount: null,
+  };
+  const expectedCard = {
+    toolUseId: run.id,
+    input: {
+      secretDelivery: [
+        { reference: 'SERVICE_REGION', delivery: 'plaintext', reason: 'no_destinations' },
+      ],
+    },
+  };
+  const surfaced = vi.fn(async (sessionId: string) => provider.list(sessionId));
+  const invokeTool = vi.fn();
+  const gateway = createMcpGateway({
+    resolveCaller: async () => ({ sessionId: session.sessionId, turnId: 'scheduled' }),
+    authorizationSnapshot: snapshot,
+    detachedApprovals: {
+      createOrFindPending: async () => run,
+    } as unknown as BrokeredToolApprovalStore,
+    surfaceDetachedApproval: async (sessionId) => {
+      await surfaced(sessionId);
+    },
+    invokeTool,
+    requestApproval: vi.fn(),
+    recordCall: async () => {},
+    requestMac: async () => ({ requestMac: run.requestMac, macKeyId: run.macKeyId }),
+  });
+  const automation = createAutomationExecutor({
+    getSession: async () => session,
+    getProject: async () => ({ id: 'project', state: 'active' }) as ProjectRecord,
+    appendNotice: async () => {},
+    dispatchTurnWhenIdle: async (_sessionId, _prompt, options) => {
+      expect(options.initiatedBy).toEqual({ userId: 'sponsor' });
+      for (const id of [1, 2]) {
+        const response = await gateway.handle({
+          projectId: 'project',
+          token: 'session-token',
+          body: {
+            jsonrpc: '2.0',
+            id,
+            method: 'tools/call',
+            params: { name: run.toolName, arguments: JSON.parse(run.canonicalInput) },
+          },
+        });
+        expect(response.body).toMatchObject({
+          result: {
+            content: [{ text: expect.stringContaining(run.id) }],
+          },
+        });
+      }
+      return { accepted: true };
+    },
+  });
+  await expect(
+    automation.run({
+      id: 'scheduled-check',
+      sessionId: session.sessionId,
+      sponsorUserId: 'sponsor',
+      name: 'Scheduled check',
+      prompt: 'Check the environment.',
+      script: null,
+      model: null,
+    }),
+  ).resolves.toMatchObject({ outcome: 'acted' });
+  expect(surfaced).toHaveBeenCalledTimes(2);
+  for (const result of surfaced.mock.results)
+    expect(await result.value).toMatchObject([expectedCard]);
+  expect(await provider.list(session.sessionId)).toMatchObject([expectedCard]);
+  expect(invokeTool).not.toHaveBeenCalled();
+  canExecute.mockResolvedValue(false);
+  expect(await provider.decide('session', run.id, { behavior: 'allow' }, 'other')).toBe(false);
+  expect(decide).not.toHaveBeenCalled();
   expect(retirePending).not.toHaveBeenCalled();
 });
 
