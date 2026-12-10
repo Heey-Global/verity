@@ -1,5 +1,14 @@
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
-import { access, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  access,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,6 +34,7 @@ import {
   removeApprovalDevice,
   listApprovalDevices,
   requestApprovalDeviceReset,
+  requireRestoredProtectionState,
   safeApprovalResetPath,
   safeApprovalFingerprint,
   type SafeApprovalRefusal,
@@ -1139,6 +1149,17 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const signer = await enrollLive(socketPath);
     const original = await stored(socketPath, makeBinding());
     await protect(socketPath, signer, original);
+    await requireRestoredProtectionState(join(root, 'safe-master.key'), {
+      uid: process.getuid?.() ?? 0,
+      gid: process.getgid?.() ?? 0,
+    });
+    await refused(accessSafeSecretProtection({ socketPath, ...identity }), 'damaged');
+    expect(await readlink(path)).toBe('safe-approvals.json.protection/state.json');
+    await rm(`${path}.restore-pending`);
+    expect(await accessSafeSecretProtection({ socketPath, ...identity })).toMatchObject({
+      protection: 'device',
+      version: 1,
+    });
     const second = await stored(socketPath, makeBinding({ projectId, secretId: 'secret_two' }));
     await issueSecretPlaceholder({
       socketPath,

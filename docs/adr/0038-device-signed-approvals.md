@@ -107,10 +107,11 @@ preserves this state.
 Restore the intact state before using built-in secrets after corruption.
 Master-key escrow does not include that state. Restoring a key onto an empty
 Safe volume blocks built-in delivery, import, reseal and approval management while
-`safe-approvals.json.restore-pending` is present. A host administrator restores and verifies the Safe state directory against
-the same database snapshot before removing the restore marker. The
-administrator can also remove the marker after verifying that the backup
-predates protection.
+`safe-approvals.json.restore-pending` is present. Before removing the marker,
+a host administrator restores and verifies both the `safe-approvals.json`
+activation symlink and its `safe-approvals.json.protection/state.json` target
+from the same snapshot as the database. The administrator can also remove
+the marker after verifying that the backup predates protection.
 
 The Safe commits each protected import with its consumed approval ID and
 a compact receipt before replying. If the reply is lost, the same signed
@@ -239,6 +240,8 @@ also require it before sending any use of an already protected secret,
 including through a legacy delivery route. This protects mixed-version
 deployments once the Server integrates the enforcement capability. A gateway
 rollback on a volume with active protection needs that Server-side guard.
+The Server also serializes first activation with replacement and reseal,
+so the signed activation names the record currently stored in the database.
 
 ## Security boundary
 

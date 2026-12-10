@@ -1198,6 +1198,7 @@ export async function resealSafeSecret(options: {
       failure: () => new SecretSafeUnavailableError(),
     },
   );
+  rethrowApprovalRefusal(answer);
   const frame = resealedFrameSchema.safeParse(answer);
   if (
     !frame.success ||
