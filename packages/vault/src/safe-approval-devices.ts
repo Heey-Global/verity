@@ -105,7 +105,11 @@ const stateSchema = z
     emergency: z
       .object({
         stops: z.array(emergencyStopStateSchema),
-        pending: z.array(pendingSafeCanaryIncidentSchema),
+        pending: z.array(
+          pendingSafeCanaryIncidentSchema.extend({
+            delivered: z.array(sha256HexSchema).max(1024).optional(),
+          }),
+        ),
         recent: z.array(safeCanaryIncidentSchema).max(64),
         total: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
       })

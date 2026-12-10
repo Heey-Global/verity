@@ -752,6 +752,22 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         },
       }),
     ).rejects.toThrow();
+    const authorize = vi.fn(async () => true);
+    await refused(
+      useSecretHttp({
+        socketPath,
+        projectId: target,
+        request: {
+          url: 'https://api.example.com/data',
+          secretAlias: ordinary.reference,
+          auth: { kind: 'static', header: 'authorization', scheme: 'Bearer' },
+        },
+        secrets: [ordinary],
+        authorize,
+      }),
+      'project-stopped',
+    );
+    expect(authorize).not.toHaveBeenCalled();
     const newBinding = makeBinding({ projectId, secretId: 'new_secret' });
     await refused(stored(socketPath, newBinding), 'project-stopped');
     expect((await stop()).state).toMatchObject({
@@ -799,6 +815,15 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       1,
     );
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.recent).toHaveLength(2);
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await refused(release(canary, target), 'canary-triggered');
+    }
+    const queued = (await accessSafeEmergency(socketPath, { action: 'incidents' })).incidents ?? [];
+    expect(queued.length).toBeLessThan(41);
+    expect(queued.reduce((total, { attempts }) => total + attempts, 0)).toBe(41);
+    expect((await stop()).state).toMatchObject({ stopped: true, sequence: 23 });
+    expect((await readSafeApprovalState(path, SAFE))?.emergency?.total).toBe(42);
   });
 
   it('blocks new and in-flight Doppler releases while another project can still use the Safe', async () => {

@@ -205,7 +205,9 @@ The Safe commits the stop and its audit entry together. An alert stays queued
 until the Server has submitted it to the push provider for every registered
 device of the affected project's members. The queue survives either service
 restarting. A restart between provider acceptance and the Safe's delivery
-checkpoint can repeat a notification. The stop happens in
+checkpoint can repeat a notification. During prolonged push outages the Safe
+coalesces older pending attempts for the same project into an alert carrying
+the newer stop number and the combined attempt count. The stop happens in
 the Safe, so a compromised Server cannot suppress it, only the notification.
 
 ### Emergency stop

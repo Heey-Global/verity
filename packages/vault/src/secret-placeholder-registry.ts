@@ -62,6 +62,8 @@ export class SecretPlaceholderRegistry {
   private readonly entries = new Map<string, PlaceholderEntry>();
   private closed = false;
   private protectionEpoch = 0;
+  private stopEpoch = 0;
+  private readonly projectStopEpochs = new Map<string, number>();
   private reservedEntries = 0;
   private readonly now: () => number;
   private readonly maxEntries: number;
@@ -95,9 +97,14 @@ export class SecretPlaceholderRegistry {
     return this.protectionEpoch;
   }
 
+  get stopRevision(): number {
+    return this.stopEpoch;
+  }
+
   /** Ends credentials issued to or owned by the stopped projects. */
   revokeProjects(projects: ReadonlySet<string>): void {
-    this.protectionEpoch += 1;
+    this.stopEpoch += 1;
+    for (const project of projects) this.projectStopEpochs.set(project, this.stopEpoch);
     for (const [placeholder, entry] of this.entries) {
       if (
         projects.has(entry.projectId) ||
@@ -129,6 +136,7 @@ export class SecretPlaceholderRegistry {
       secret?: PlaceholderSecretIdentity | undefined;
       approvalExpiresAtMs?: number;
       protectionRevision: number;
+      stopRevision?: number | undefined;
       checkProtectionState?: (() => Promise<void>) | undefined;
     },
   ): SecretPlaceholderIssued {
@@ -137,6 +145,14 @@ export class SecretPlaceholderRegistry {
     if (this.closed) throw new SecretPlaceholderRegistryClosedError();
     if (policy !== undefined && this.protectionRevision !== policy.protectionRevision) {
       throw new RangeError('Secret protection changed during placeholder issuance');
+    }
+    if (
+      policy?.stopRevision !== undefined &&
+      ((this.projectStopEpochs.get(request.projectId) ?? 0) > policy.stopRevision ||
+        (policy.secret !== undefined &&
+          (this.projectStopEpochs.get(policy.secret.projectId) ?? 0) > policy.stopRevision))
+    ) {
+      throw new RangeError('A project stopped during placeholder issuance');
     }
     const approvalExpiresAtMs = policy?.approvalExpiresAtMs ?? Infinity;
     if (value.length === 0) throw new RangeError('A placeholder needs a value');

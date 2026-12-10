@@ -389,5 +389,5 @@ export const safeCanaryIncidentSchema = z
 export type SafeCanaryIncident = z.infer<typeof safeCanaryIncidentSchema>;
 
 export const pendingSafeCanaryIncidentSchema = safeCanaryIncidentSchema.extend({
-  delivered: z.array(sha256HexSchema).optional(),
+  attempts: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 });

@@ -95,6 +95,7 @@ export async function releaseCliDeliveries(
     throw new SafeApprovalRefusedError('malformed');
   }
   const { registry } = options;
+  const stopRevision = registry?.stopRevision;
   const validPeer = (binding: SecretPlaceholderIssue) =>
     binding.purpose === 'cli' &&
     binding.projectId === projectId &&
@@ -221,6 +222,7 @@ export async function releaseCliDeliveries(
         approvalExpiresAtMs: expiry,
         secret: 'storage' in item.source ? item.source.secret : undefined,
         protectionRevision: registry.protectionRevision,
+        stopRevision,
         checkProtectionState: options.checkProtectionState,
       });
       issued.push(placeholder.placeholder);

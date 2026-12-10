@@ -15,20 +15,32 @@ export async function deliverCanaryAlerts(options: {
   let offset = 0;
   for (;;) {
     const { incidents = [] } = await emergency({ action: 'incidents', offset });
-    for (const { projectId, sequence, delivered } of incidents) {
+    for (const { projectId, sequence, attempts } of incidents) {
       const members = await store.projectTeam.listMembers(projectId);
       const tokens = await store.listDevicePushTokensForUsers(members.map(({ userId }) => userId));
-      const checkpointed = new Set(delivered);
+      const devices = tokens.map((token) => ({
+        token,
+        device: createHash('sha256').update(token.expoToken).digest('hex'),
+      }));
+      const checkpointed = new Set<string>();
+      for (let index = 0; index < devices.length; index += 128) {
+        const { delivered = [] } = await emergency({
+          action: 'delivery-status',
+          projectId,
+          sequence,
+          devices: devices.slice(index, index + 128).map(({ device }) => device),
+        });
+        for (const device of delivered) checkpointed.add(device);
+      }
       let incomplete = false;
-      for (const token of tokens) {
-        const device = createHash('sha256').update(token.expoToken).digest('hex');
+      for (const { token, device } of devices) {
         if (checkpointed.has(device)) continue;
         const result = await sender.send(
           {
             title: 'Secret Safe emergency stop',
             body: 'A canary secret was accessed. Secret use in this project has been stopped.',
             categoryId: 'verity-secret-safe-alert',
-            data: { kind: 'secret-safe-canary', projectId, sequence },
+            data: { kind: 'secret-safe-canary', projectId, sequence, attempts },
             sound: 'default',
           },
           [token],

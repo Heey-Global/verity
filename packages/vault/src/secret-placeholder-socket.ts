@@ -120,6 +120,7 @@ export async function answerPlaceholderFrame(
     throw new SecretPlaceholderRefusedError();
   }
   const protectionRevision = registry.protectionRevision;
+  const stopRevision = registry.stopRevision;
   const value = await options.resolve(issue.data.source, projectId);
   try {
     if (value.length < PLACEHOLDER_VALUE_MIN_BYTES || value.length > PLACEHOLDER_VALUE_BYTES) {
@@ -134,6 +135,7 @@ export async function answerPlaceholderFrame(
       secret: options.secretIdentity?.(),
       checkProtectionState: options.checkProtectionState,
       protectionRevision,
+      stopRevision,
     });
     return placeholderFrame(issued);
   } catch (error) {

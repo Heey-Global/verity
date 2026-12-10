@@ -12,14 +12,16 @@ describe('Safe canary alerts', () => {
       secretId: 'decoy',
       ownerProjectId: 'owner',
       usedInProjectId: 'target',
-      delivered: [] as string[],
+      attempts: 1,
     };
     let pending = true;
+    const delivered: string[] = [];
     const emergency: SafeEmergencyClient = async (request) => {
-      if (request.action === 'delivered') incident.delivered.push(request.device);
+      if (request.action === 'delivered') delivered.push(request.device);
       if (request.action === 'acknowledge') pending = false;
       return {
         type: 'emergency-stop',
+        ...(request.action === 'delivery-status' ? { delivered } : {}),
         ...(request.action !== 'incidents'
           ? {}
           : {
@@ -29,6 +31,7 @@ describe('Safe canary alerts', () => {
     };
     const tokens = ['phone', 'tablet'].map((id) => ({
       authTokenId: id,
+      userId: 'member',
       expoToken: `test-${id}`,
       platform: 'ios' as const,
       createdAt: 0,
@@ -79,6 +82,7 @@ describe('Safe canary alerts', () => {
       kind: 'secret-safe-canary',
       projectId: 'target',
       sequence: 2,
+      attempts: 1,
     });
   });
 });

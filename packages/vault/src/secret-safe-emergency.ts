@@ -74,6 +74,30 @@ function nextStop(
   return { projectId: previous.projectId, stopped: true, sequence, since: at, cause };
 }
 
+const MAX_PENDING_PER_PROJECT = 8;
+const MAX_DELIVERY_CHECKPOINTS_PER_INCIDENT = 1024;
+const MAX_DELIVERY_CHECKPOINTS = 4096;
+
+function queueIncidents(
+  previous: NonNullable<SafeApprovalState['emergency']>['pending'],
+  incidents: SafeCanaryIncident[],
+) {
+  const pending = [...previous];
+  for (const incident of incidents) {
+    const forProject = pending.filter(({ projectId }) => projectId === incident.projectId);
+    if (forProject.length < MAX_PENDING_PER_PROJECT) {
+      pending.push({ ...incident, attempts: 1 });
+      continue;
+    }
+    // A long push outage must not fill the Safe's stop storage with retries.
+    // Keep the new stop number and count every attempt even when one alert covers several.
+    const oldest = forProject[0]!;
+    pending.splice(pending.indexOf(oldest), 1);
+    pending.push({ ...incident, attempts: oldest.attempts + 1 });
+  }
+  return pending;
+}
+
 function updateEmergency(
   state: SafeApprovalState,
   stops: EmergencyStopState[],
@@ -85,7 +109,7 @@ function updateEmergency(
       ...(state.emergency?.stops ?? []).filter(({ projectId }) => !projects.has(projectId)),
       ...stops,
     ],
-    pending: [...(state.emergency?.pending ?? []), ...incidents],
+    pending: queueIncidents(state.emergency?.pending ?? [], incidents),
     recent: [...(state.emergency?.recent ?? []), ...incidents].slice(-64),
     total: (state.emergency?.total ?? 0) + incidents.length,
   };
@@ -170,6 +194,10 @@ const requestSchema = z.discriminatedUnion('action', [
     .object({ action: z.literal('incidents'), offset: z.number().int().nonnegative().optional() })
     .strict(),
   incidentKey.extend({ action: z.literal('delivered'), device: sha256HexSchema }),
+  incidentKey.extend({
+    action: z.literal('delivery-status'),
+    devices: z.array(sha256HexSchema).max(128),
+  }),
   incidentKey.extend({ action: z.literal('acknowledge') }),
 ]);
 const frameSchema = z
@@ -180,6 +208,7 @@ export const emergencyAnswerSchema = z
     type: z.literal('emergency-stop'),
     state: emergencyStopStateSchema.optional(),
     incidents: z.array(pendingSafeCanaryIncidentSchema).optional(),
+    delivered: z.array(sha256HexSchema).max(128).optional(),
   })
   .strict();
 export type SafeEmergencyRequest = z.input<typeof requestSchema>;
@@ -193,15 +222,37 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
     (state) => {
       if (request.action === 'incidents') {
         const offset = request.offset ?? 0;
-        return { result: { incidents: state.emergency?.pending.slice(offset, offset + 64) ?? [] } };
+        const incidents =
+          state.emergency?.pending
+            .slice(offset, offset + 64)
+            .map((incident) => pendingSafeCanaryIncidentSchema.strip().parse(incident)) ?? [];
+        return { result: { incidents } };
       }
-      if (request.action === 'acknowledge' || request.action === 'delivered') {
+      if (
+        request.action === 'acknowledge' ||
+        request.action === 'delivered' ||
+        request.action === 'delivery-status'
+      ) {
         const emergency = state.emergency;
         const incident = emergency?.pending.find(
           ({ projectId, sequence }) =>
             projectId === request.projectId && sequence === request.sequence,
         );
+        if (request.action === 'delivery-status') {
+          const delivered = new Set(incident?.delivered);
+          return {
+            result: { delivered: request.devices.filter((device) => delivered.has(device)) },
+          };
+        }
         if (emergency === undefined || incident === undefined) return { result: {} };
+        if (
+          request.action === 'delivered' &&
+          (incident.delivered?.includes(request.device) === true ||
+            (incident.delivered?.length ?? 0) >= MAX_DELIVERY_CHECKPOINTS_PER_INCIDENT ||
+            emergency.pending.reduce((total, entry) => total + (entry.delivered?.length ?? 0), 0) >=
+              MAX_DELIVERY_CHECKPOINTS)
+        )
+          return { result: {} };
         const pending =
           request.action === 'acknowledge'
             ? emergency.pending.filter((entry) => entry !== incident)
