@@ -534,11 +534,10 @@ export function createGitHubAppProjectTokenMint(
         opts,
         requested.owner,
         requested.repo,
+        // Resolves undefined when GitHub denies a replacement; a failed probe (an
+        // outage, a credential failure) throws and surfaces as itself.
         previousId,
-      ).catch((error: unknown) => {
-        opts.onIdentityError?.(error);
-        return undefined;
-      });
+      );
       if (id === undefined) return undefined;
       // Mint first: only a repository the installation can actually use is recorded.
       const minted = await requestGitHubAppInstallationToken(opts, {

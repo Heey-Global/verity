@@ -48,6 +48,7 @@ export function createEmbeddedGitHub(
     reconcile: async (observation) => {
       await reconcileGitHubRepository(eventStore, provisioner, observation);
     },
+    // Unlike a rename, the name stays the same, so the clone needs no checkout sync.
     replaceDeleted: async (replacement) => {
       const projectIds = await eventStore.githubRepositories.replaceDeletedRepository(replacement);
       for (const projectId of projectIds)
