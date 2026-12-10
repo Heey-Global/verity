@@ -7,7 +7,12 @@ import {
   requireRestoredProtectionState,
   restoredProtectionPending,
 } from './safe-approval-devices.js';
-import { SafeKeyringError, safeMasterKeyId, type SafeKeyring } from './safe-keyring.js';
+import {
+  createSafeKeyring,
+  SafeKeyringError,
+  safeMasterKeyId,
+  type SafeKeyring,
+} from './safe-keyring.js';
 
 /**
  * Escrow of the Safe master key for the backup recovery key (ADR 0035).
@@ -300,7 +305,13 @@ export async function restoreSafeMasterKey(options: {
   } else {
     await syncDirectory(directory);
   }
-  return { masterKeyId, protectionPending: await restoredProtectionPending(keyPath) };
+  return {
+    masterKeyId,
+    protectionPending: await restoredProtectionPending(
+      keyPath,
+      safeApprovalFingerprint(createSafeKeyring(key).importKey.publicKey),
+    ),
+  };
 }
 
 async function syncDirectory(path: string): Promise<void> {

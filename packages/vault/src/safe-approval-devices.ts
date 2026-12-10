@@ -93,6 +93,7 @@ const protectionEntrySchema = z
 const stateSchema = z
   .object({
     format: z.literal(1),
+    safe: sha256HexSchema.optional(),
     protections: z.array(protectionEntrySchema).optional(),
     devices: z.array(registeredApprovalDeviceSchema).max(SAFE_APPROVAL_DEVICES_MAX),
     consumed: z
@@ -176,9 +177,18 @@ export async function requireRestoredProtectionState(
   await syncDirectory(dirname(marker));
 }
 
-export async function restoredProtectionPending(masterKeyPath: string): Promise<boolean> {
+export async function restoredProtectionPending(
+  masterKeyPath: string,
+  safe: string,
+): Promise<boolean> {
   const path = safeApprovalStatePath(masterKeyPath);
-  return (await restorePending(path)) && !(await protectedStoreExists(path));
+  try {
+    await readSafeApprovalState(path, safe);
+    return false;
+  } catch (error) {
+    if (error instanceof SafeApprovalStateDamagedError) return true;
+    throw error;
+  }
 }
 
 /** The state file beside the master key: device trust belongs to the volume of the values. */
@@ -330,7 +340,7 @@ export async function enrollApprovalDevice(options: {
   const enrollment = parsed.data;
   return await serialized(options.path, async () => {
     const now = (options.now ?? (() => new Date()))();
-    const state = await readStateOrEmpty(options.path, now);
+    const state = await readStateOrEmpty(options.path, now, options.safe);
     const { statement } = enrollment.enrollment;
     if (statement.kind !== 'device-enroll') throw new SafeApprovalRefusedError('wrong-kind');
     checkStatement(state, statement, options.safe, now);
@@ -413,7 +423,7 @@ export async function removeApprovalDevice(options: {
   const approval = parsed.data;
   return await serialized(options.path, async () => {
     const now = (options.now ?? (() => new Date()))();
-    const state = await readStateOrEmpty(options.path, now);
+    const state = await readStateOrEmpty(options.path, now, options.safe);
     const { statement } = approval;
     if (statement.kind !== 'device-remove') throw new SafeApprovalRefusedError('wrong-kind');
     const approver = verifyRegisteredApproval(state, approval, { safe: options.safe, now });
@@ -466,7 +476,7 @@ export async function requestApprovalDeviceReset(options: { path: string }): Pro
 
 /** Applies a pending host reset: the registry is cleared and the reset logged, keeping
  *  consumed IDs. Runs inside the queue, before any read that decides on trust. */
-async function applyPendingReset(path: string, now: Date): Promise<void> {
+async function applyPendingReset(path: string, now: Date, safe?: string): Promise<void> {
   const marker = safeApprovalResetPath(path);
   try {
     await stat(marker);
@@ -476,7 +486,7 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
   }
   let state: SafeApprovalState;
   try {
-    state = await readStateOrEmptyAsIs(path, now);
+    state = await readStateOrEmptyAsIs(path, now, safe);
   } catch (error) {
     if (!(error instanceof SafeApprovalStateDamagedError)) throw error;
     if (
@@ -511,16 +521,20 @@ async function applyPendingReset(path: string, now: Date): Promise<void> {
 /** The registry and log, after any pending host reset; empty before the first enrollment. */
 export function listApprovalDevices(options: {
   path: string;
+  safe?: string;
   now?: () => Date;
 }): Promise<SafeApprovalState> {
   return serialized(options.path, () =>
-    readStateOrEmpty(options.path, (options.now ?? (() => new Date()))()),
+    readStateOrEmpty(options.path, (options.now ?? (() => new Date()))(), options.safe),
   );
 }
 
 /** The registry and log as stored; `undefined` before the first enrollment. It does not
  *  apply a pending host reset: decide on trust only through the queued functions here. */
-export async function readSafeApprovalState(path: string): Promise<SafeApprovalState | undefined> {
+export async function readSafeApprovalState(
+  path: string,
+  safe?: string,
+): Promise<SafeApprovalState | undefined> {
   if (
     failedApprovalDirectories.has(dirname(path)) ||
     failedApprovalDirectories.has(protectionDirectory(path))
@@ -549,7 +563,12 @@ export async function readSafeApprovalState(path: string): Promise<SafeApprovalS
       ? undefined
       : stateSchema.safeParse(safeJson(raw.toString('utf8')));
   if (parsed?.success !== true) throw new SafeApprovalStateDamagedError();
-  if (protectedDirectory && parsed.data.protections === undefined) {
+  if (
+    protectedDirectory &&
+    (parsed.data.protections === undefined ||
+      parsed.data.safe === undefined ||
+      (safe !== undefined && parsed.data.safe !== safe))
+  ) {
     throw new SafeApprovalStateDamagedError();
   }
   return parsed.data;
@@ -612,11 +631,12 @@ export function transactSafeApproval<T>(
     protection?: ProtectionEntry;
     verifyOnly?: boolean;
     retry?: boolean;
+    beforeCommit?: () => Promise<void>;
   },
 ): Promise<T> {
   return serialized(path, async () => {
-    const state = await readStateOrEmpty(path, new Date());
-    const { result, approval, protection, verifyOnly, retry } = prepare(state);
+    const state = await readStateOrEmpty(path, new Date(), safe);
+    const { result, approval, protection, verifyOnly, retry, beforeCommit } = prepare(state);
     if (approval === undefined) return result;
     const now = new Date();
     if (retry === true) {
@@ -640,19 +660,33 @@ export function transactSafeApproval<T>(
             ),
             protection,
           ];
-    await writeState(path, { ...state, consumed, protections });
+    await beforeCommit?.();
+    await writeState(path, {
+      ...state,
+      consumed,
+      protections,
+      safe: protections === undefined ? undefined : safe,
+    });
     return result;
   });
 }
 
-async function readStateOrEmpty(path: string, now: Date): Promise<SafeApprovalState> {
-  await applyPendingReset(path, now);
-  return await readStateOrEmptyAsIs(path, now);
+async function readStateOrEmpty(
+  path: string,
+  now: Date,
+  safe?: string,
+): Promise<SafeApprovalState> {
+  await applyPendingReset(path, now, safe);
+  return await readStateOrEmptyAsIs(path, now, safe);
 }
 
-async function readStateOrEmptyAsIs(path: string, now: Date): Promise<SafeApprovalState> {
+async function readStateOrEmptyAsIs(
+  path: string,
+  now: Date,
+  safe?: string,
+): Promise<SafeApprovalState> {
   return (
-    (await readSafeApprovalState(path)) ?? {
+    (await readSafeApprovalState(path, safe)) ?? {
       format: 1,
       devices: [],
       consumed: [],
@@ -795,6 +829,7 @@ export async function answerApprovalDeviceFrame(
   if (listFrameSchema.safeParse(frame).success) {
     const state = await listApprovalDevices({
       path,
+      safe,
       ...(options.now === undefined ? {} : { now: options.now }),
     });
     return {

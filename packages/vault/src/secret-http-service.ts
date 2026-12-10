@@ -736,11 +736,13 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     // release for the release log (ADR 0035/0036). Which secrets a project may use, and
     // where, is the Server's decision here as for `release` and `use-http`.
     const approvalPath = context.approvalStatePath;
+    const safe =
+      keyring === undefined ? undefined : safeApprovalFingerprint(keyring.importKey.publicKey);
     const checkProtectionState =
-      approvalPath === undefined
+      approvalPath === undefined || safe === undefined
         ? undefined
         : async () => {
-            await listApprovalDevices({ path: approvalPath });
+            await listApprovalDevices({ path: approvalPath, safe });
           };
     let placeholderSecret: BuiltinSecretSource['secret'] | undefined;
     const placeholderAnswer = await answerPlaceholderFrame(first, {
@@ -764,8 +766,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     }
     const approvalAnswer = await answerApprovalDeviceFrame(first, {
       path: context.approvalStatePath,
-      safe:
-        keyring === undefined ? undefined : safeApprovalFingerprint(keyring.importKey.publicKey),
+      safe,
     });
     if (approvalAnswer !== undefined) {
       writeFrame(socket, approvalAnswer, true);
@@ -782,11 +783,16 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
       const answer = await releaseCliDeliveries(cliRelease.data, {
         registry: context.placeholders?.(),
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
-        authorize: (approval, secrets, verifyOnly) =>
+        authorize: (approval, secrets, verifyOnly, beforeCommit) =>
           approvalTransaction(context, (state) => {
             resolution.throwIfAborted();
             for (const secret of secrets) protectedUse(state, secret);
-            return { result: undefined, approval, verifyOnly };
+            return {
+              result: undefined,
+              approval,
+              verifyOnly,
+              ...(beforeCommit === undefined ? {} : { beforeCommit }),
+            };
           }),
         recheck: (secrets) =>
           approvalTransaction(context, (state) => {

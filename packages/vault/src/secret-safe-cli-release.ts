@@ -73,6 +73,7 @@ export async function releaseCliDeliveries(
       approval: DeviceSignedApproval,
       secrets: readonly BuiltinSecretSource['secret'][],
       verifyOnly: boolean,
+      beforeCommit?: () => Promise<void>,
     ) => Promise<void>;
     recheck: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
     resolve: (source: SecretReleaseSource) => Promise<Uint8Array>;
@@ -203,10 +204,13 @@ export async function releaseCliDeliveries(
     }
     if (placeholders.length > 0) releaseReservation = registry?.reserve(placeholders.length);
     options.signal.throwIfAborted();
-    await options.authorize(approval, secrets, false);
-    for (const { delivery, source } of deliveries) {
-      if (delivery === 'plaintext' && 'storage' in source) await options.logRelease(source.secret);
-    }
+    await options.authorize(approval, secrets, false, async () => {
+      for (const { delivery, source } of deliveries) {
+        if (delivery === 'plaintext' && 'storage' in source)
+          await options.logRelease(source.secret);
+      }
+      options.signal.throwIfAborted();
+    });
     await options.recheck(secrets);
     releaseReservation?.();
     const expiry = Date.parse(statement.expiresAt);

@@ -850,6 +850,14 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       }),
       'malformed',
     );
+    const audit = vi
+      .spyOn(releaseLog, 'recordSafeRelease')
+      .mockRejectedValueOnce(new Error('audit unavailable'));
+    try {
+      await expect(run()).rejects.toThrow();
+    } finally {
+      audit.mockRestore();
+    }
     const [cleartext, placeholder] = await run();
     expect(cleartext).toEqual({
       delivery: 'plaintext',
@@ -961,6 +969,20 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     await refused(
       releaseSecretValue({ socketPath, projectId, source: { storage, secret, ownerKey } }),
       'approval-required',
+    );
+  });
+
+  it('rejects a restored protection store associated with another Safe', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const original = await stored(socketPath, makeBinding());
+    await protect(socketPath, signer, original);
+    const state = await readSafeApprovalState(path);
+    await writeFile(path, JSON.stringify({ ...state, safe: 'f'.repeat(64) }));
+    const { storage, secret, ownerKey } = original;
+    await refused(
+      releaseSecretValue({ socketPath, projectId, source: { storage, secret, ownerKey } }),
+      'damaged',
     );
   });
 

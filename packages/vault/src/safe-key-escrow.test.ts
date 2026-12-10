@@ -263,7 +263,7 @@ describe('restoring a master key from an escrow', () => {
         keyGeneration: 1,
         owner,
       }),
-    ).resolves.toEqual({ masterKeyId });
+    ).resolves.toEqual({ masterKeyId, protectionPending: true });
   });
 
   it('leaves the volume untouched when another recovery key is pinned', async () => {
