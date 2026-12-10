@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.100.4](https://github.com/Heey-Global/verity/compare/mobile-v1.100.3...mobile-v1.100.4) (2026-12-10)
+
+
+### Features
+
+* **secret-contracts:** describe device-signed approvals (ADR 0038) ([#3399](https://github.com/Heey-Global/verity/issues/3399)) ([ddd73f4](https://github.com/Heey-Global/verity/commit/ddd73f4218abb1ce481d07968ecd12330202bb1e))
+
 ## [1.100.3](https://github.com/Heey-Global/verity/compare/mobile-v1.100.2...mobile-v1.100.3) (2026-12-09)
 
 
