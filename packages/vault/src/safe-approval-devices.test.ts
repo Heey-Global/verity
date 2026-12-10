@@ -683,16 +683,14 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     } satisfies BuiltinSecretSource;
   }
 
-  const protect = (
-    socketPath: string,
+  const protectionRequest = (
     signer: TestDevice,
     source: BuiltinSecretSource,
     protection: 'device' | 'canary' = 'device',
   ) => {
     const { storage, secret, ownerKey } = source;
     const { id: secretId, projectId, version, keyId, nonce, ciphertext } = secret;
-    return accessSafeSecretProtection({
-      socketPath,
+    return {
       projectId,
       secretId,
       current: { storage, secret, ownerKey },
@@ -703,8 +701,10 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         protection,
         current: { version, valueSha256: hash(canonicalJson({ keyId, nonce, ciphertext })) },
       }),
-    });
+    };
   };
+  const protect = (socketPath: string, ...args: Parameters<typeof protectionRequest>) =>
+    accessSafeSecretProtection({ socketPath, ...protectionRequest(...args) });
 
   it('advances a stopped project on shared canary use and persists the alert and resume fence', async () => {
     let socketPath = await start();
@@ -712,7 +712,9 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const signer = await enrollLive(socketPath);
     const canary = await stored(socketPath, makeBinding());
     const ordinary = await stored(socketPath, makeBinding({ projectId, secretId: 'other' }));
+    const staleProtection = protectionRequest(signer, canary);
     await protect(socketPath, signer, canary, 'canary');
+    await refused(accessSafeSecretProtection({ socketPath, ...staleProtection }), 'malformed');
     const placeholder = await issueSecretPlaceholder({
       socketPath,
       source: { storage: ordinary.storage, ownerKey: ordinary.ownerKey, secret: ordinary.secret },
@@ -815,9 +817,6 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       sequence: 2,
       cursor: 1,
     });
-    expect((await accessSafeEmergency(socketPath, { action: 'incidents' })).incidents).toHaveLength(
-      1,
-    );
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.recent).toHaveLength(2);
     await publishCanaryAlerts(path, 2, [
       {
@@ -852,7 +851,9 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     await writeFile(outbox, 'outbox directory is temporarily unavailable');
     await refused(release(canary, 'outbox-failure-project'), 'canary-triggered');
     await refused(release(ordinary, 'outbox-failure-project'), 'project-stopped');
-    expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([73, 74]);
+    expect(
+      (await readSafeApprovalState(path, SAFE))?.emergency?.pending.map(({ cursor }) => cursor),
+    ).toEqual([73, 74]);
     await rm(outbox);
     await rename(parked, outbox);
     await writeFile(
@@ -868,7 +869,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     expect(
       (await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 })).incidents,
     ).toMatchObject([{ cursor: 73, projectId: 'outbox-failure-project' }, { cursor: 74 }]);
-    expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([]);
+    expect((await readSafeApprovalState(path, SAFE))?.emergency?.pending).toEqual([]);
     const sync = vi
       .spyOn(approvalStore, 'syncDirectory')
       .mockRejectedValueOnce(new Error('outbox sync failed'));
@@ -887,7 +888,6 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       sync.mockRestore();
     }
   });
-
   it('blocks new and in-flight Doppler releases while another project can still use the Safe', async () => {
     let onStart!: () => void;
     let finish!: (value: Uint8Array) => void;

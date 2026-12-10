@@ -239,6 +239,12 @@ export async function answerSecretProtection(
     if (statement.projectId !== frame.projectId || statement.secretId !== frame.secretId) {
       throw new SafeApprovalRefusedError('malformed');
     }
+    if (
+      (entry?.protection === 'canary' || statement.revision !== undefined) &&
+      statement.revision !== entry?.revision
+    ) {
+      throw new SafeApprovalRefusedError('malformed');
+    }
     const { current } = statement;
     const pinned = entry?.version === current.version && entry.valueSha256 === current.valueSha256;
     if (statement.protection === 'none') {

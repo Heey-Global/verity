@@ -112,8 +112,12 @@ marker, a host administrator restores and verifies the Safe state from the
 same snapshot as the database, including the `safe-approvals.json`
 activation symlink, its `safe-approvals.json.protection/state.json` target,
 any pending canary alert files, and the `safe-approvals.json.stop-pending`
-marker if present. Resolve any pending stop against the restored state before
-clearing the restore gate. An active or resumed emergency stop requires the
+marker if present. With the gateway stopped, compare the marker contents to
+the SHA-256 digest of the restored registry file. A matching digest confirms
+the stop committed. Leave the marker in place for the Safe to clear after
+the restore gate is lifted. If the digest differs, leave the restore gate
+in place and obtain an intact snapshot of the committed state before
+enabling Safe use. An active or resumed emergency stop requires the
 matching state even on installations without protected secrets.
 Remove the marker without restoring the state only after verifying that the
 installation had neither protected secrets nor emergency-stop history at the
@@ -204,7 +208,8 @@ together.
 Canary activation is available from rollout step 4, when the Safe can stop the affected projects.
 
 A canary is a protected secret with a decoy value that no legitimate work
-uses. The Safe never injects, releases or issues a placeholder for it. Any
+uses. The Safe never injects, releases or issues a placeholder for it. A signed
+change to a canary must name its active protection revision. Any
 attempt to use it, signed or not, starts the emergency stop for the
 project it was used in and, if the canary is shared, for its own project too.
 The Safe commits the stop and its audit entry together. An alert stays queued
@@ -216,7 +221,8 @@ the approval registry and are part of the Safe state snapshot. The Safe
 commits the stop and its incident log before publishing the pending alerts.
 The outbox stores up to 1,024 pending alerts and limits the device retry
 checkpoints per alert. If the outbox is full or unavailable, the bounded
-incident log preserves the most recent alerts until publication can resume. The stop happens in
+Safe state preserves the latest unpublished alert per affected project until
+publication can resume, independently of audit log rollover. The stop happens in
 the Safe, so a compromised Server cannot suppress it, only the notification.
 
 ### Emergency stop

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 
 import {
   canonicalJson,
-  safeCanaryIncidentSchema,
+  safeQueuedCanaryIncidentSchema as queuedCanarySchema,
   sha256HexSchema,
   type SafeCanaryIncident,
 } from '@verity/secret-contracts';
@@ -20,10 +20,7 @@ const PAGE_SIZE = 64;
 const MAX_PENDING_ALERT_FILES = 1024;
 const MAX_CHECKPOINTS_PER_ALERT = 1024;
 const checkpointSchema = z.array(sha256HexSchema).max(MAX_CHECKPOINTS_PER_ALERT);
-export const canaryCursorSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-export const queuedCanarySchema = safeCanaryIncidentSchema.extend({
-  cursor: canaryCursorSchema.positive(),
-});
+type QueuedIncident = z.infer<typeof queuedCanarySchema>;
 
 function outboxPath(statePath: string): string {
   return `${statePath}.canary-alerts`;
@@ -75,14 +72,18 @@ async function readIncident(outbox: string, cursor: number) {
 
 export async function restoreCanaryAlerts(
   statePath: string,
-  state: { total: number; recent: SafeCanaryIncident[]; unstaged: number[] },
-): Promise<number[]> {
+  state: { total: number; recent: SafeCanaryIncident[]; pending: QueuedIncident[] },
+): Promise<QueuedIncident[]> {
   const outbox = outboxPath(statePath);
-  const pending = new Set(state.unstaged);
-  const remaining: number[] = [];
-  for (const [index, incident] of state.recent.entries()) {
-    const cursor = state.total - state.recent.length + index + 1;
-    const expected = { ...incident, cursor };
+  const pending = new Map(state.pending.map((incident) => [incident.cursor, incident]));
+  const audit = new Map(
+    state.recent.map((incident, index) => {
+      const cursor = state.total - state.recent.length + index + 1;
+      return [cursor, { ...incident, cursor }] as const;
+    }),
+  );
+  const remaining: QueuedIncident[] = [];
+  for (const [cursor, expected] of new Map([...pending, ...audit])) {
     const wasPending = pending.has(cursor);
     try {
       let existing;
@@ -91,20 +92,19 @@ export async function restoreCanaryAlerts(
       } catch (error) {
         if (!(error instanceof SafeApprovalStateDamagedError || error instanceof SyntaxError))
           throw error;
-        // A file exists but is unreadable. Recover it from the committed audit copy.
-        await publishCanaryAlerts(statePath, cursor - 1, [incident]);
+        await publishCanaryAlerts(statePath, cursor - 1, [expected]);
         continue;
       }
       if (!wasPending) continue;
       if (existing === undefined || canonicalJson(existing) !== canonicalJson(expected)) {
-        await publishCanaryAlerts(statePath, cursor - 1, [incident]);
+        await publishCanaryAlerts(statePath, cursor - 1, [expected]);
       } else {
         // A prior publication may have renamed the file before reporting a sync failure.
         await syncDirectory(outbox);
         await syncDirectory(dirname(outbox));
       }
     } catch {
-      if (wasPending) remaining.push(cursor);
+      if (wasPending) remaining.push(expected);
     }
   }
   return remaining;

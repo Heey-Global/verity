@@ -60,16 +60,23 @@ export async function deliverCanaryAlerts(options: {
           if (stopping()) return;
           const deliveryId = deliveryKey(device);
           if (checkpointed.has(device) || volatileDeliveries.has(deliveryId)) continue;
-          const result = await sender.send(
-            {
-              title: 'Secret Safe emergency stop',
-              body: 'A canary secret was accessed. Secret use in this project has been stopped.',
-              categoryId: 'verity-secret-safe-alert',
-              data: { kind: 'secret-safe-canary', projectId, sequence },
-              sound: 'default',
-            },
-            [token],
-          );
+          let result;
+          try {
+            result = await sender.send(
+              {
+                title: 'Secret Safe emergency stop',
+                body: 'A canary secret was accessed. Secret use in this project has been stopped.',
+                categoryId: 'verity-secret-safe-alert',
+                data: { kind: 'secret-safe-canary', projectId, sequence },
+                sound: 'default',
+              },
+              [token],
+            );
+          } catch (error) {
+            incomplete = true;
+            onError(error);
+            continue;
+          }
           if (result.ticketsAccepted === 1 || result.pruned === 1) {
             let durable = false;
             try {

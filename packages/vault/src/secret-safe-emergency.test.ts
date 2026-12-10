@@ -8,7 +8,7 @@ import { safeApprovalFingerprint } from './safe-approval-devices.js';
 import { listCanaryAlerts, publishCanaryAlerts } from './safe-canary-outbox.js';
 import { createSafeKeyring } from './safe-keyring.js';
 import { releaseSecretValue, startSecretHttpServer } from './secret-http-service.js';
-import { answerEmergencyFrame } from './secret-safe-emergency.js';
+import { answerEmergencyFrame, assertEmergencyUse } from './secret-safe-emergency.js';
 
 it('persists a manual stop when the protection registry has used its own space', async () => {
   const root = await mkdtemp(join(tmpdir(), 'vse-'));
@@ -85,7 +85,7 @@ it('fails closed across restarts if the reserved stop storage cannot record anot
       at: new Date().toISOString(),
     };
     await publishCanaryAlerts(approvalStatePath, 0, [incident]);
-    const emergency = { stops: [], recent: [incident], unstaged: [], total: 1 };
+    const emergency = { stops: [], recent: [incident], pending: [], total: 1 };
     const room = 2 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(emergency));
     const count = Math.floor(room / (Buffer.byteLength(JSON.stringify(stopped)) + 1));
     await writeFile(
@@ -259,6 +259,65 @@ it('quarantines an unreadable alert after its audit copy expires', async () => {
     });
     await expect(readFile(join(outbox, '1.json'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(join(outbox, 'last-damaged-alert'), 'utf8')).toBe('{damaged');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('recovers alerts for every affected project after publication fails through audit rollover', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'vse-rollover-'));
+  const approvalStatePath = join(root, 'safe-approvals.json');
+  const outbox = `${approvalStatePath}.canary-alerts`;
+  const keyring = createSafeKeyring(new Uint8Array(32).fill(1));
+  const context = { approvalStatePath, keyring };
+  const secret = { id: 'canary', projectId: 'owner' };
+  try {
+    await writeFile(
+      approvalStatePath,
+      JSON.stringify({
+        format: 1,
+        safe: safeApprovalFingerprint(keyring.importKey.publicKey),
+        protections: [
+          {
+            projectId: 'owner',
+            secretId: 'canary',
+            protection: 'canary',
+            version: 1,
+            valueSha256: 'a'.repeat(64),
+            revision: Buffer.alloc(16).toString('base64url'),
+          },
+        ],
+        devices: [],
+        consumed: [],
+        log: { since: new Date().toISOString(), total: 0, entries: [] },
+      }),
+    );
+    await writeFile(outbox, 'blocked');
+    await expect(assertEmergencyUse(context, 'original', [secret])).rejects.toMatchObject({
+      reason: 'canary-triggered',
+    });
+    for (let attempt = 0; attempt < 35; attempt += 1) {
+      await expect(assertEmergencyUse(context, 'repeating', [secret])).rejects.toMatchObject({
+        reason: 'canary-triggered',
+      });
+    }
+    await rm(outbox);
+    expect(
+      await answerEmergencyFrame(
+        {
+          type: 'emergency-stop',
+          request: { action: 'incidents' },
+        },
+        context,
+      ),
+    ).toMatchObject({
+      through: 72,
+      incidents: [
+        { projectId: 'original', sequence: 1 },
+        { projectId: 'repeating', sequence: 35 },
+        { projectId: 'owner', sequence: 36 },
+      ],
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

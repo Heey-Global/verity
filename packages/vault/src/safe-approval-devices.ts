@@ -25,6 +25,7 @@ import {
   isoUtcTimestampSchema,
   emergencyStopStateSchema,
   safeCanaryIncidentSchema,
+  safeQueuedCanaryIncidentSchema,
   registeredApprovalDeviceSchema,
   secretContractIdSchema,
   secretProtectionSchema,
@@ -108,7 +109,7 @@ const stateSchema = z
         capacityExhausted: z.literal(true).optional(),
         stops: z.array(emergencyStopStateSchema),
         recent: z.array(safeCanaryIncidentSchema).max(64),
-        unstaged: z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).max(64),
+        pending: z.array(safeQueuedCanaryIncidentSchema),
         total: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
       })
       .strict()
@@ -716,7 +717,7 @@ export function transactSafeApproval<T>(
     ) {
       // Retained stop numbers cannot be evicted safely. Reserve a small, durable
       // fail-closed record rather than allow use when another stop cannot fit.
-      const last = state.emergency ?? { stops: [], recent: [], unstaged: [], total: 0 };
+      const last = state.emergency ?? { stops: [], recent: [], pending: [], total: 0 };
       await commitStop(path, {
         ...state,
         protections,

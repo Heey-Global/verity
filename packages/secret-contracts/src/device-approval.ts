@@ -237,11 +237,11 @@ const statementVariants = [
       protection: secretProtectionSchema,
       /** The exact encrypted value whose protection is changing. */
       current: z.object({ version: positiveVersionSchema, valueSha256: sha256HexSchema }).strict(),
-      /** The activation being removed. A new activation creates a new revision. */
+      /** The current activation being changed. A new activation creates a new revision. */
       revision: deviceApprovalIdSchema.optional(),
     })
     .strict()
-    .refine((value) => (value.protection === 'none') === (value.revision !== undefined)),
+    .refine((value) => value.protection !== 'none' || value.revision !== undefined),
   z
     .object({
       ...common,
@@ -387,3 +387,8 @@ export const safeCanaryIncidentSchema = z
   })
   .strict();
 export type SafeCanaryIncident = z.infer<typeof safeCanaryIncidentSchema>;
+
+export const safeCanaryCursorSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const safeQueuedCanaryIncidentSchema = safeCanaryIncidentSchema.extend({
+  cursor: safeCanaryCursorSchema.positive(),
+});

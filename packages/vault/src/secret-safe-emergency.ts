@@ -4,6 +4,8 @@ import {
   emergencyStopRequestSchema,
   emergencyStopStateSchema,
   sha256HexSchema,
+  safeCanaryCursorSchema as canaryCursorSchema,
+  safeQueuedCanaryIncidentSchema as queuedCanarySchema,
   secretContractIdSchema,
   type EmergencyStopCause,
   type EmergencyStopState,
@@ -20,9 +22,7 @@ import {
   type SafeApprovalState,
 } from './safe-approval-devices.js';
 import {
-  canaryCursorSchema,
   listCanaryAlerts,
-  queuedCanarySchema,
   restoreCanaryAlerts,
   publishCanaryAlerts,
   updateCanaryDelivery,
@@ -98,7 +98,7 @@ function updateEmergency(
     ],
     recent,
     total,
-    unstaged: (state.emergency?.unstaged ?? []).filter((cursor) => cursor > total - recent.length),
+    pending: state.emergency?.pending ?? [],
   };
 }
 
@@ -150,10 +150,13 @@ export async function transactSecretUse<T>(
       }
       const emergency = updateEmergency(state, [...stops.values()], incidents);
       const previous = emergency.total - incidents.length;
-      emergency.unstaged = [
-        ...emergency.unstaged,
-        ...incidents.map((_incident, index) => previous + index + 1),
-      ].filter((cursor) => cursor > emergency.total - emergency.recent.length);
+      // Retain one recoverable alert per affected project even if the bounded
+      // audit history rolls over while publication is unavailable.
+      const pending = new Map(emergency.pending.map((incident) => [incident.projectId, incident]));
+      for (const [index, incident] of incidents.entries()) {
+        pending.set(incident.projectId, { ...incident, cursor: previous + index + 1 });
+      }
+      emergency.pending = [...pending.values()];
       return {
         result: { allowed: false as const },
         emergency,
@@ -252,10 +255,10 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
         if (emergency === undefined || emergency.recent.length === 0) {
           return { result: { through, recentFloor, unstaged: [] } };
         }
-        const unstaged = await restoreCanaryAlerts(path, emergency);
-        const result = { through, recentFloor, unstaged };
-        if (unstaged.length === emergency.unstaged.length) return { result };
-        return { result, emergency: { ...emergency, unstaged } };
+        const pending = await restoreCanaryAlerts(path, emergency);
+        const result = { through, recentFloor, unstaged: pending.map(({ cursor }) => cursor) };
+        if (pending.length === emergency.pending.length) return { result };
+        return { result, emergency: { ...emergency, pending } };
       },
       true,
     );
@@ -278,7 +281,8 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
         request.action === 'delivered' ||
         request.action === 'delivery-status'
       ) {
-        const cursorIsPending = state.emergency?.unstaged.includes(request.cursor) === true;
+        const cursorIsPending =
+          state.emergency?.pending.some(({ cursor }) => cursor === request.cursor) === true;
         if (cursorIsPending) throw new SafeApprovalRefusedError('unavailable');
         return { result: await updateCanaryDelivery(path, total, request) };
       }
