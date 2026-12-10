@@ -5,6 +5,7 @@ import {
   readdir,
   readFile,
   readlink,
+  rename,
   rm,
   stat,
   writeFile,
@@ -845,6 +846,19 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     expect(all.every(({ secretId }) => secretId === canary.secret.id)).toBe(true);
     expect((await stop()).state).toMatchObject({ stopped: true, sequence: 38 });
     expect((await readSafeApprovalState(path, SAFE))?.emergency?.total).toBe(72);
+
+    const outbox = `${path}.canary-alerts`;
+    const parked = `${outbox}.parked`;
+    await rename(outbox, parked);
+    await writeFile(outbox, 'outbox directory is temporarily unavailable');
+    await refused(release(canary, 'outbox-failure-project'), 'canary-triggered');
+    await refused(release(ordinary, 'outbox-failure-project'), 'project-stopped');
+    expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([73, 74]);
+    await rm(outbox);
+    await rename(parked, outbox);
+    const recovered = await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 });
+    expect(recovered.incidents?.map(({ cursor }) => cursor)).toEqual([73, 74]);
+    expect((await readSafeApprovalState(path, SAFE))?.emergency?.unstaged).toEqual([]);
   });
 
   it('blocks new and in-flight Doppler releases while another project can still use the Safe', async () => {

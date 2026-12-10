@@ -207,7 +207,9 @@ device of the affected project's members. The queue survives either service
 restarting. A restart between provider acceptance and the Safe's delivery
 checkpoint can repeat a notification. Pending alert files live alongside
 the approval registry and are part of the Safe state snapshot. The Safe
-publishes them with the same commit that advances the stop numbers. The stop happens in
+publishes them with the same commit that advances the stop numbers. If the
+outbox cannot be written, the Safe still commits the stop and keeps the
+affected alerts in its bounded incident log for recovery when storage returns. The stop happens in
 the Safe, so a compromised Server cannot suppress it, only the notification.
 
 ### Emergency stop

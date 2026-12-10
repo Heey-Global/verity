@@ -22,6 +22,7 @@ import {
   canaryCursorSchema,
   listCanaryAlerts,
   queuedCanarySchema,
+  restoreCanaryAlerts,
   stageCanaryAlerts,
   updateCanaryDelivery,
 } from './safe-canary-outbox.js';
@@ -85,13 +86,16 @@ function updateEmergency(
   incidents: SafeCanaryIncident[] = [],
 ): NonNullable<SafeApprovalState['emergency']> {
   const projects = new Set(stops.map(({ projectId }) => projectId));
+  const recent = [...(state.emergency?.recent ?? []), ...incidents].slice(-64);
+  const total = (state.emergency?.total ?? 0) + incidents.length;
   return {
     stops: [
       ...(state.emergency?.stops ?? []).filter(({ projectId }) => !projects.has(projectId)),
       ...stops,
     ],
-    recent: [...(state.emergency?.recent ?? []), ...incidents].slice(-64),
-    total: (state.emergency?.total ?? 0) + incidents.length,
+    recent,
+    total,
+    unstaged: (state.emergency?.unstaged ?? []).filter((cursor) => cursor > total - recent.length),
   };
 }
 
@@ -141,10 +145,21 @@ export async function transactSecretUse<T>(
           });
         }
       }
+      const emergency = updateEmergency(state, [...stops.values()], incidents);
+      const previous = emergency.total - incidents.length;
+      try {
+        await stageCanaryAlerts(path, previous, incidents);
+      } catch {
+        // Preserve the stop when the push outbox fails independently of the registry.
+        console.error('verity-agent-gateway: could not stage Secret Safe canary alerts');
+        emergency.unstaged = [
+          ...emergency.unstaged,
+          ...incidents.map((_incident, index) => previous + index + 1),
+        ].filter((cursor) => cursor > emergency.total - emergency.recent.length);
+      }
       return {
         result: { allowed: false as const },
-        emergency: updateEmergency(state, [...stops.values()], incidents),
-        beforeCommit: () => stageCanaryAlerts(path, state.emergency?.total ?? 0, incidents),
+        emergency,
         afterCommit: () => context.placeholders?.()?.revokeProjects(new Set(stops.keys())),
       };
     },
@@ -208,9 +223,14 @@ export async function answerEmergencyFrame(input: unknown, context: ApprovalCont
   const path = context.approvalStatePath;
   if (path === undefined) throw new SafeApprovalRefusedError('unavailable');
   if (request.action === 'incidents') {
-    const through = await approvalTransaction(context, (state) => {
-      const total = state.emergency?.total ?? 0;
-      return { result: Math.min(request.through ?? total, total) };
+    const through = await approvalTransaction(context, async (state) => {
+      const emergency = state.emergency;
+      const total = emergency?.total ?? 0;
+      const result = Math.min(request.through ?? total, total);
+      if (emergency === undefined || emergency.unstaged.length === 0) return { result };
+      const unstaged = await restoreCanaryAlerts(path, emergency);
+      if (unstaged.length === emergency.unstaged.length) return { result };
+      return { result, emergency: { ...emergency, unstaged } };
     });
     const incidents = await listCanaryAlerts(path, request.after ?? 0, through);
     return { type: 'emergency-stop' as const, through, incidents };

@@ -105,6 +105,7 @@ const stateSchema = z
       .object({
         stops: z.array(emergencyStopStateSchema),
         recent: z.array(safeCanaryIncidentSchema).max(64),
+        unstaged: z.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER)).max(64),
         total: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
       })
       .strict()

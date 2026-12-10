@@ -1,11 +1,7 @@
-import { mkdir, opendir, readFile, unlink } from 'node:fs/promises';
+import { mkdir, opendir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import {
-  safeCanaryIncidentSchema,
-  sha256HexSchema,
-  type SafeCanaryIncident,
-} from '@verity/secret-contracts';
+import { safeCanaryIncidentSchema, type SafeCanaryIncident } from '@verity/secret-contracts';
 import { z } from 'zod';
 
 import {
@@ -15,13 +11,9 @@ import {
 } from './safe-approval-devices.js';
 
 const PAGE_SIZE = 64;
-const MAX_CHECKPOINTS = 8192;
 export const canaryCursorSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 export const queuedCanarySchema = safeCanaryIncidentSchema.extend({
   cursor: canaryCursorSchema.positive(),
-});
-const storedIncidentSchema = queuedCanarySchema.extend({
-  delivered: z.array(sha256HexSchema).max(MAX_CHECKPOINTS),
 });
 
 function outboxPath(statePath: string): string {
@@ -47,10 +39,7 @@ export async function stageCanaryAlerts(
   await syncDirectory(dirname(outbox));
   for (const [index, alert] of alerts.entries()) {
     const cursor = previous + index + 1;
-    await writeStateFile(
-      incidentPath(outbox, cursor),
-      JSON.stringify({ ...alert, cursor, delivered: [] }),
-    );
+    await writeStateFile(incidentPath(outbox, cursor), JSON.stringify({ ...alert, cursor }));
   }
 }
 
@@ -62,9 +51,29 @@ async function readIncident(outbox: string, cursor: number) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   }
-  const parsed = storedIncidentSchema.safeParse(JSON.parse(text));
+  const parsed = queuedCanarySchema.safeParse(JSON.parse(text));
   if (!parsed.success || parsed.data.cursor !== cursor) throw new SafeApprovalStateDamagedError();
   return parsed.data;
+}
+
+export async function restoreCanaryAlerts(
+  statePath: string,
+  state: { total: number; recent: SafeCanaryIncident[]; unstaged: number[] },
+): Promise<number[]> {
+  const outbox = outboxPath(statePath);
+  const remaining = [];
+  for (const cursor of state.unstaged) {
+    const incident = state.recent[cursor - (state.total - state.recent.length) - 1];
+    if (incident === undefined) continue;
+    try {
+      if ((await readIncident(outbox, cursor)) === undefined) {
+        await stageCanaryAlerts(statePath, cursor - 1, [incident]);
+      }
+    } catch {
+      remaining.push(cursor);
+    }
+  }
+  return remaining;
 }
 
 export async function listCanaryAlerts(statePath: string, after: number, through: number) {
@@ -90,7 +99,7 @@ export async function listCanaryAlerts(statePath: string, after: number, through
   const incidents = [];
   for (const cursor of cursors) {
     const incident = await readIncident(outbox, cursor);
-    if (incident !== undefined) incidents.push(queuedCanarySchema.strip().parse(incident));
+    if (incident !== undefined) incidents.push(incident);
   }
   return incidents;
 }
@@ -112,21 +121,28 @@ export async function updateCanaryDelivery(
   const { cursor, projectId, sequence } = request;
   const incident = cursor > total ? undefined : await readIncident(outbox, cursor);
   const matches = incident?.projectId === projectId && incident.sequence === sequence;
+  const checkpoints = join(outbox, `${cursor}.devices`);
   if (request.action === 'delivery-status') {
-    const delivered = new Set(matches ? incident.delivered : []);
-    return { delivered: request.devices.filter((device) => delivered.has(device)) };
+    const delivered: string[] = [];
+    if (!matches) return { delivered };
+    for (const device of request.devices) {
+      try {
+        if ((await stat(join(checkpoints, device))).isFile()) delivered.push(device);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    return { delivered };
   }
   if (!matches) return {};
-  const path = incidentPath(outbox, cursor);
   if (request.action === 'acknowledge') {
-    await unlink(path);
+    await unlink(incidentPath(outbox, cursor));
+    await rm(checkpoints, { recursive: true, force: true });
     await syncDirectory(outbox);
-  } else if (
-    !incident.delivered.includes(request.device) &&
-    incident.delivered.length < MAX_CHECKPOINTS
-  ) {
-    incident.delivered.push(request.device);
-    await writeStateFile(path, JSON.stringify(incident));
+  } else {
+    await mkdir(checkpoints, { recursive: true, mode: 0o700 });
+    await syncDirectory(outbox);
+    await writeStateFile(join(checkpoints, request.device), '');
   }
   return {};
 }

@@ -45,7 +45,6 @@ import {
   builtinSecretSchema,
   builtinSourceSchema,
   dopplerSourceSchema,
-  nameSchema,
   secretSourceSchema,
   wrappedOwnerKeySchema,
   type BuiltinSecretSource,
@@ -203,7 +202,7 @@ const useHttpFrameSchema = z
   .object({
     type: z.literal('use-http'),
     version: z.literal(1),
-    projectId: nameSchema,
+    projectId: secretContractIdSchema,
     request: z.unknown(),
     secrets: z.array(secretSourceSchema).min(1).max(8),
     approval: deviceSignedApprovalSchema.optional(),
@@ -217,7 +216,7 @@ const releaseFrameSchema = z
   .object({
     type: z.literal('release'),
     version: z.literal(1),
-    projectId: nameSchema,
+    projectId: secretContractIdSchema,
     source: z.union([
       dopplerSourceSchema.omit({ reference: true }),
       builtinSourceSchema.omit({ reference: true }),
