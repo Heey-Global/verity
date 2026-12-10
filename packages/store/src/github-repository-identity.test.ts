@@ -341,6 +341,8 @@ describe('GitHub repository identity', () => {
     await identity.awaitCheckoutDecision('p');
     expect(await identity.decideCheckoutReplacement('p', 'start_empty')).toBe(true);
     expect(await identity.checkoutReplacement('p')).toMatchObject({ decision: 'start_empty' });
+    expect(await identity.decideCheckoutReplacement('p', 'push')).toBe(false);
+    expect(await identity.decideCheckoutReplacement('p', 'start_empty')).toBe(true);
     await identity.settleCheckoutReplacement('p');
     expect(await identity.checkoutReplacement('p')).toBeUndefined();
   });

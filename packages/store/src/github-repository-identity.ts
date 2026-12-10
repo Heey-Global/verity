@@ -189,6 +189,9 @@ export class GitHubRepositoryIdentityStore {
       .set({ decision })
       .where('project_id', '=', projectId)
       .where('awaiting_decision', '=', true)
+      // A decision is final; only the same one may be sent again (a retry after a
+      // failed update), never flipped while its checkout update may be running.
+      .where((eb) => eb.or([eb('decision', 'is', null), eb('decision', '=', decision)]))
       .executeTakeFirst();
     return result.numUpdatedRows > 0n;
   }
