@@ -229,7 +229,9 @@ away. The Safe then:
 The Safe numbers a project's stops and never reuses a number; it keeps the
 last number after a resume. If its reserved stop storage is exhausted,
 the Safe fails closed until an administrator restores its state. An unresolved
-stop write likewise keeps the Safe closed. Committed alerts can still be sent
+stop write likewise keeps the Safe closed. When the volume rejects both the
+stop record and its pending marker, that process stays closed and an administrator
+needs to resolve the failed stop before restarting it. Committed alerts can still be sent
 when stop storage capacity alone is exhausted. A canary that
 fires while the project is already stopped starts a new stop with the next
 number and its own cause. A manual stop while stopped changes nothing, so it

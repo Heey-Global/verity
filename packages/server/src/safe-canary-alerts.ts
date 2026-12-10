@@ -11,15 +11,18 @@ export async function deliverCanaryAlerts(options: {
   };
   sender: Pick<PushSender, 'send'>;
   onError: (error: unknown) => void;
+  signal?: AbortSignal;
 }): Promise<void> {
-  const { emergency, store, sender, onError } = options;
+  const { emergency, store, sender, onError, signal } = options;
+  const stopping = () => signal?.aborted === true;
   let after = 0;
   let through: number | undefined;
-  for (;;) {
+  while (!stopping()) {
     const page = await emergency({ action: 'incidents', after, through });
     through ??= page.through;
     const incidents = page.incidents ?? [];
     for (const { projectId, sequence, cursor } of incidents) {
+      if (stopping()) return;
       try {
         const key = { projectId, sequence, cursor };
         const members = await store.projectTeam.listMembers(projectId);
@@ -32,6 +35,7 @@ export async function deliverCanaryAlerts(options: {
         }));
         const checkpointed = new Set<string>();
         for (let index = 0; index < devices.length; index += 128) {
+          if (stopping()) return;
           const { delivered = [] } = await emergency({
             action: 'delivery-status',
             ...key,
@@ -41,6 +45,7 @@ export async function deliverCanaryAlerts(options: {
         }
         let incomplete = false;
         for (const { token, device } of devices) {
+          if (stopping()) return;
           if (checkpointed.has(device)) continue;
           const result = await sender.send(
             {
@@ -72,11 +77,12 @@ export async function deliverCanaryAlerts(options: {
 }
 
 export function startCanaryAlerts(
-  options: Parameters<typeof deliverCanaryAlerts>[0],
+  options: Omit<Parameters<typeof deliverCanaryAlerts>[0], 'signal'>,
 ): () => Promise<void> {
   let running: Promise<void> | undefined;
+  const shutdown = new AbortController();
   const poll = () => {
-    running ??= deliverCanaryAlerts(options)
+    running ??= deliverCanaryAlerts({ ...options, signal: shutdown.signal })
       .catch(options.onError)
       .finally(() => {
         running = undefined;
@@ -86,6 +92,7 @@ export function startCanaryAlerts(
   poll();
   return async () => {
     clearInterval(timer);
+    shutdown.abort();
     await running;
   };
 }
