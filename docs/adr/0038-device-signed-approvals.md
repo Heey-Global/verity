@@ -144,7 +144,7 @@ The kinds and their own fields:
 | `cli`           | secrets with delivery and placeholder destinations, request digest      | 1 hour           |
 | `dev-server`    | secrets with delivery and placeholder destinations, request digest      | 12 hours         |
 | `value`         | secret, new version, import binding and envelope digests | 5 minutes        |
-| `protection`    | secret, new protection state, current value fingerprint when enabling               | 5 minutes        |
+| `protection`    | secret, new protection state, current value version and fingerprint               | 5 minutes        |
 | `resume`        | project, number and cause of the stop      | 5 minutes        |
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |
 | `device-add`    | the new device's key, label and person     | 5 minutes        |

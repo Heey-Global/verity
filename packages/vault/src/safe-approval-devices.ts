@@ -658,7 +658,7 @@ export function transactSafeApproval<T>(
               (entry) =>
                 entry.projectId !== protection.projectId || entry.secretId !== protection.secretId,
             ),
-            protection,
+            ...(protection.protection === 'none' ? [] : [protection]),
           ];
     await beforeCommit?.();
     await writeState(path, {

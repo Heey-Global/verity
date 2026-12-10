@@ -972,6 +972,29 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     );
   });
 
+  it('allows unsigned delivery after a signed change for the current protected value', async () => {
+    const socketPath = await start();
+    const signer = await enrollLive(socketPath);
+    const original = await stored(socketPath, makeBinding());
+    const protectedValue = await protect(socketPath, signer, original);
+    const approval = approve(signer, {
+      ...identity,
+      kind: 'protection',
+      protection: 'none',
+      current: { version: protectedValue.version!, valueSha256: protectedValue.valueSha256! },
+    });
+    await expect(
+      accessSafeSecretProtection({ socketPath, ...identity, approval }),
+    ).resolves.toMatchObject({
+      protection: 'none',
+    });
+    expect((await readSafeApprovalState(path))?.protections).toEqual([]);
+    const { storage, secret, ownerKey } = original;
+    expect(
+      await releaseSecretValue({ socketPath, projectId, source: { storage, secret, ownerKey } }),
+    ).toEqual(Buffer.from('the-long-secret'));
+  });
+
   it('rejects a restored protection store associated with another Safe', async () => {
     const socketPath = await start();
     const signer = await enrollLive(socketPath);
@@ -1039,7 +1062,13 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const old = await stored(socketPath, makeBinding());
     const binding = makeBinding(identity, 2);
     const alternate = await stored(socketPath, binding);
-    await protect(socketPath, signer, old);
+    const previous = await protect(socketPath, signer, old);
+    const downgrade = approve(signer, {
+      ...identity,
+      kind: 'protection',
+      protection: 'none',
+      current: { version: previous.version!, valueSha256: previous.valueSha256! },
+    });
     await refused(stored(socketPath, binding), 'approval-required');
     const envelope = sealForSafe(keyring.importKey.publicKey, binding, Buffer.from('new-value'));
     const approval = approve(signer, {
@@ -1051,6 +1080,10 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     });
     await refused(stored(socketPath, binding, approval), 'malformed');
     const updated = await stored(socketPath, binding, approval, envelope);
+    await refused(
+      accessSafeSecretProtection({ socketPath, ...identity, approval: downgrade }),
+      'malformed',
+    );
     await server?.close();
     const restartedSocket = await start();
     vi.useFakeTimers({ toFake: ['Date'] });

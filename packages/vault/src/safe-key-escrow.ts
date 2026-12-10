@@ -6,6 +6,7 @@ import { isBackupRecipient } from './backup-recipient.js';
 import {
   requireRestoredProtectionState,
   restoredProtectionPending,
+  safeApprovalFingerprint,
 } from './safe-approval-devices.js';
 import {
   createSafeKeyring,

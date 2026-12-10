@@ -223,14 +223,10 @@ const statementVariants = [
       projectId: secretContractIdSchema,
       secretId: secretContractIdSchema,
       protection: secretProtectionSchema,
-      /** The encrypted value the Safe pins when enabling protection. */
-      current: z
-        .object({ version: positiveVersionSchema, valueSha256: sha256HexSchema })
-        .strict()
-        .optional(),
+      /** The exact encrypted value whose protection is changing. */
+      current: z.object({ version: positiveVersionSchema, valueSha256: sha256HexSchema }).strict(),
     })
-    .strict()
-    .refine((value) => (value.protection === 'none') === (value.current === undefined)),
+    .strict(),
   z
     .object({
       ...common,

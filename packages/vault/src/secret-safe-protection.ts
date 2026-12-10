@@ -157,6 +157,10 @@ export const protectionAnswerSchema = z
     type: z.literal('secret-protection'),
     protection: secretProtectionSchema,
     version: positiveVersionSchema.optional(),
+    valueSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u)
+      .optional(),
   })
   .strict();
 
@@ -173,7 +177,13 @@ export async function answerSecretProtection(
     const entry = secretProtection(state, frame);
     const approval = frame.approval;
     if (approval === undefined) {
-      return { result: { protection: entry?.protection ?? 'none', version: entry?.version } };
+      return {
+        result: {
+          protection: entry?.protection ?? 'none',
+          version: entry?.version,
+          valueSha256: entry?.valueSha256,
+        },
+      };
     }
     const { statement } = approval;
     if (statement.kind !== 'protection') throw new SafeApprovalRefusedError('wrong-kind');
@@ -182,7 +192,16 @@ export async function answerSecretProtection(
       throw new SafeApprovalRefusedError('malformed');
     }
     const { current } = statement;
-    if (current !== undefined) {
+    const pinned = entry?.version === current.version && entry.valueSha256 === current.valueSha256;
+    if (statement.protection === 'none') {
+      if (!pinned || entry.protection === 'none') throw new SafeApprovalRefusedError('malformed');
+      return {
+        result: { protection: statement.protection, version: undefined, valueSha256: undefined },
+        approval,
+        protection: { projectId: frame.projectId, secretId: frame.secretId, protection: 'none' },
+      };
+    }
+    {
       const source = frame.current;
       if (
         source === undefined ||
@@ -200,20 +219,17 @@ export async function answerSecretProtection(
       }
       context.keyring.openValue(source.secret, source.ownerKey).fill(0);
     }
-    const version = current?.version ?? entry?.version;
+    const { version, valueSha256 } = current;
     return {
-      result: { protection: statement.protection, version },
+      result: { protection: statement.protection, version, valueSha256 },
       approval,
       protection: {
         projectId: frame.projectId,
         secretId: frame.secretId,
         protection: statement.protection,
         version,
-        valueSha256: current?.valueSha256 ?? entry?.valueSha256,
-        importReceipt:
-          current?.valueSha256 === undefined || current.valueSha256 === entry?.valueSha256
-            ? entry?.importReceipt
-            : undefined,
+        valueSha256,
+        importReceipt: pinned ? entry.importReceipt : undefined,
       },
     };
   });
@@ -243,6 +259,8 @@ export async function commitProtectedImport(
     if ((entry === undefined || entry.protection === 'none') && approval === undefined)
       return { result };
     if (approval === undefined) throw new SafeApprovalRefusedError('approval-required');
+    if (entry === undefined || entry.protection === 'none')
+      throw new SafeApprovalRefusedError('malformed');
     const { statement } = approval;
     if (statement.kind !== 'value') throw new SafeApprovalRefusedError('wrong-kind');
     if (

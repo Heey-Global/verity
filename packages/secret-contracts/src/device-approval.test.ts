@@ -328,12 +328,14 @@ describe('device approval statements (ADR 0038)', () => {
       {
         secrets: [
           { alias: 'ATTENDEE_API_KEY', ownerProjectId: 'shop', secretId: 'sec_1', version: 2 },
-          { secretId: 'sec_1', version: 3 },
+          { alias: 'ATTENDEE_API_KEY', ownerProjectId: 'shop', secretId: 'sec_2', version: 3 },
         ],
       },
       { secrets: [] },
       {
         secrets: ['sec_1', 'sec_2', 'sec_3', 'sec_4', 'sec_5'].map((secretId) => ({
+          alias: secretId,
+          ownerProjectId: 'shop',
           secretId,
           version: 1,
         })),
