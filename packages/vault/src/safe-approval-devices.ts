@@ -63,7 +63,7 @@ const logEntrySchema = z
   .object({
     at: isoUtcTimestampSchema,
     event: z.enum(['first-use', 'added', 'removed', 'reset']),
-    /** The device the event is about; absent for a reset. */
+    /** The affected device, or the host marker fingerprint for a reset. */
     keyId: deviceKeyIdSchema.optional(),
     /** The registered device that signed the change. */
     by: deviceKeyIdSchema.optional(),
@@ -579,9 +579,16 @@ export async function requestApprovalDeviceReset(options: { path: string }): Pro
 async function applyPendingReset(path: string, now: Date, safe?: string): Promise<void> {
   const marker = safeApprovalResetPath(path);
   let resetAt: string;
+  let resetId: string;
   try {
-    const request = await stat(marker);
-    resetAt = (request.birthtimeMs > 0 ? request.birthtime : request.mtime).toISOString();
+    const request = await stat(marker, { bigint: true });
+    const created = request.birthtimeNs > 0n ? request.birthtimeNs : request.mtimeNs;
+    resetAt = new Date(Number(created / 1_000_000n)).toISOString();
+    // Keep the marker identity in the format-1 log so the reset and its receipt
+    // are committed together, including on filesystems with coarse timestamps.
+    resetId = createHash('sha256')
+      .update(`${request.dev}:${request.ino}:${created}`)
+      .digest('hex');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
@@ -609,7 +616,7 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
     };
   }
   const last = state.log.entries.at(-1);
-  if (state.devices.length === 0 && last?.event === 'reset' && last.at === resetAt) {
+  if (state.devices.length === 0 && last?.event === 'reset' && last.keyId === resetId) {
     await unlink(marker);
     return;
   }
@@ -618,7 +625,7 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
     ...state,
     devices: [],
     consumed: state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime()),
-    log: withLog(state, { at: resetAt, event: 'reset' }, archiveAvailable),
+    log: withLog(state, { at: resetAt, event: 'reset', keyId: resetId }, archiveAvailable),
   });
   await unlink(marker);
   console.warn(
@@ -1110,7 +1117,9 @@ export async function answerApprovalDeviceFrame(
     return {
       type: 'approval-devices',
       devices: state.devices,
-      log: state.log.entries,
+      log: state.log.entries.map((entry) =>
+        entry.event === 'reset' ? { at: entry.at, event: entry.event } : entry,
+      ),
       ...securityAlerts,
       total: state.log.total,
     } satisfies z.infer<typeof approvalDevicesFrameSchema>;
