@@ -87,6 +87,10 @@ export class DevicePushTokenStore {
         };
   }
 
+  async listActiveDevicePushTokens(authTokenId?: string): Promise<DevicePushTokenRecord[]> {
+    return this.listDevicePushTokensForUsers(undefined, authTokenId);
+  }
+
   /** The push tokens of the given users' devices, with the user each belongs to. */
   async listDevicePushTokensForUsers(
     userIds?: readonly string[],
