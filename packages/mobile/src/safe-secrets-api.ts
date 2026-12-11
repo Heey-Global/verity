@@ -3,7 +3,7 @@ import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { XWing } from '@noble/post-quantum/hybrid.js';
+import { ml_kem768_x25519 as XWing } from '@noble/post-quantum/hybrid.js';
 import { z } from 'zod';
 
 import type { TransportRequestInit } from './api.js';

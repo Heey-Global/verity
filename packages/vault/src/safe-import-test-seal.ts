@@ -5,7 +5,7 @@ import {
   generateKeyPairSync,
   hkdfSync,
 } from 'node:crypto';
-import { XWing } from '@noble/post-quantum/hybrid.js';
+import { ml_kem768_x25519 as XWing } from '@noble/post-quantum/hybrid.js';
 
 import {
   safeImportBindingText,
