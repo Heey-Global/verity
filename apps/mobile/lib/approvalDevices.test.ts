@@ -265,6 +265,31 @@ it('never shows digits when the relay swapped the confirming random value', asyn
   );
 });
 
+it('keeps its key when the Safe refuses a removal', async () => {
+  const server = fakeServer();
+  const iphone = await enrollFirstApprovalDevice(server.client, 'shop');
+  server.devices.push({ ...iphone, keyId: 'b'.repeat(64), label: 'Holger iPad' });
+  server.client.safeSecrets.approvalDevices.remove = async () => {
+    throw new Error('refused');
+  };
+  await expect(removeApprovalDevice(server.client, 'shop', iphone.keyId)).rejects.toThrow(
+    'refused',
+  );
+  expect(mockDeleted).toEqual([]);
+  expect((await loadApprovalDevices(server.client, 'shop')).thisDevice?.keyId).toBe(iphone.keyId);
+});
+
+it('replaces a stored key the registry no longer knows', async () => {
+  const server = fakeServer();
+  const first = await enrollFirstApprovalDevice(server.client, 'shop');
+  // Another device removed this one; the Safe registry starts over for brevity.
+  server.devices.length = 0;
+  const again = await enrollFirstApprovalDevice(server.client, 'shop', 'Renamed iPhone');
+  expect(again.keyId).not.toBe(first.keyId);
+  expect(again.label).toBe('Renamed iPhone');
+  expect(mockDeleted).toHaveLength(1);
+});
+
 it('removes another device but never the last, and forgets its own key when removed', async () => {
   const server = fakeServer();
   const iphone = await enrollFirstApprovalDevice(server.client, 'shop');

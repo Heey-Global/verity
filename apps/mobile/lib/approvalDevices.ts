@@ -95,15 +95,25 @@ export async function loadApprovalDevices(
   return { safe, personId, devices, thisDevice };
 }
 
-/** This device's key for the Safe and account, created once and kept across attempts. */
-async function ensureLocalKey(
+/**
+ * A new key for an attempt to register this device. Called only after the registry showed
+ * that the stored key, if any, is not registered: a registration whose reply was lost is
+ * found there first and keeps its key. Any other stored key is stale, for instance one
+ * another device removed, and is replaced, so each attempt offers a key with the label
+ * asked for.
+ */
+async function freshLocalKey(
   client: VerityClient,
   state: ApprovalDevicesState,
   label: string,
 ): Promise<LocalKey> {
+  if (state.thisDevice !== undefined) throw new Error('This device already approves secrets.');
   const key = await storageKey(client, state.safe, state.personId);
-  const existing = await readLocalKey(key);
-  if (existing !== undefined) return existing;
+  const stale = await readLocalKey(key);
+  if (stale !== undefined) {
+    await SecureStore.deleteItemAsync(key);
+    await deleteApprovalSigningKey(stale.handle).catch(() => undefined);
+  }
   const created = await createApprovalSigningKey();
   const local = { ...created, label };
   await SecureStore.setItemAsync(key, JSON.stringify(local));
@@ -142,7 +152,7 @@ export async function enrollFirstApprovalDevice(
   if (state.thisDevice !== undefined) return state.thisDevice;
   if (state.devices.length > 0)
     throw new Error('Another device already approves secrets. Confirm this one there.');
-  const local = await ensureLocalKey(client, state, label);
+  const local = await freshLocalKey(client, state, label);
   return client.safeSecrets.approvalDevices.enroll({
     enrollment: await signEnrollment(state, local),
   });
@@ -163,8 +173,7 @@ export async function startAddingThisDevice(
   label = approvalDeviceLabel(),
 ): Promise<NewDevicePairing> {
   const state = await loadApprovalDevices(client, projectId);
-  if (state.thisDevice !== undefined) throw new Error('This device already approves secrets.');
-  const local = await ensureLocalKey(client, state, label);
+  const local = await freshLocalKey(client, state, label);
   const { reveal, commitment } = startDevicePairing(local.publicKey, getRandomBytes);
   const pairing = await client.safeSecrets.approvalDevices.pairings.start({
     label: local.label,
@@ -202,7 +211,9 @@ export async function finishAddingThisDevice(
   newDevicePairingDigits(approved, started);
   const state = await loadApprovalDevices(client, projectId);
   if (state.thisDevice !== undefined) return state.thisDevice;
-  const local = await ensureLocalKey(client, state, started.label);
+  const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
+  if (local === undefined)
+    throw new Error('This request was for another key on this device. Start again.');
   const { statement } = approved.approval;
   // The Safe would refuse a mismatch too, but only after this device signed behind a
   // biometric prompt for nothing.
@@ -214,10 +225,13 @@ export async function finishAddingThisDevice(
     statement.device.personId !== started.personId
   )
     throw new Error('This request was for another key on this device. Start again.');
-  return client.safeSecrets.approvalDevices.enroll({
+  const device = await client.safeSecrets.approvalDevices.enroll({
     enrollment: await signEnrollment(state, local),
     approval: approved.approval,
   });
+  // Done: close the request rather than leave it open until it expires.
+  await client.safeSecrets.approvalDevices.pairings.cancel(approved.id).catch(() => undefined);
+  return device;
 }
 
 /**
