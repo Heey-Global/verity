@@ -176,6 +176,13 @@ only after the other has committed, as in Bluetooth numeric comparison:
    `@verity/secret-contracts` and fixed by
    `packages/secret-contracts/test-vectors/device-pairing-v1.json`.
 
+Each request uses a new `rN`, `rC` and commitment; "show new numbers" starts
+a new request rather than repeat one. The new device reveals once per
+commitment and accepts only the first response; the registered device sends
+one response per request and accepts only the first reveal. A reused random
+value would let the Server learn it in one request and search the digits of
+the next one offline.
+
 A Server that relays a different key has to commit to it before it learns
 `rC`, and has to send a random value to the new device before that device
 reveals `rN`. Either way the digits on the two screens match only by chance,

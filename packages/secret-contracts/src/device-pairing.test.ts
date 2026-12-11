@@ -94,6 +94,18 @@ describe('device pairing', () => {
     expect(devicePairingSchema.safeParse({ ...revealed, reveal: undefined }).success).toBe(false);
   });
 
+  // The digits are hashed on several platforms; only an ASCII label hashes the same on all
+  // of them. If the label schema ever admits more, this fails before two screens disagree.
+  it('refuses a label that is not printable ASCII', () => {
+    expect(() =>
+      devicePairingDigitsPreimage({
+        device: { ...device, label: 'Holger\u2019s iPad' },
+        reveal,
+        response,
+      }),
+    ).toThrow();
+  });
+
   it('relays a request no longer than the device-add it leads to stays valid', () => {
     expect(DEVICE_PAIRING_MAX_SECONDS).toBeLessThanOrEqual(
       DEVICE_APPROVAL_MAX_SECONDS['device-add'],
