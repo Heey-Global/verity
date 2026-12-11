@@ -339,3 +339,20 @@ export {
   type RegisteredApprovalDevice,
   type SecretProtection,
 } from './device-approval.js';
+export {
+  DEVICE_PAIRING_DOMAIN,
+  DEVICE_PAIRING_MAX_SECONDS,
+  devicePairingCommitmentPreimage,
+  devicePairingDigits,
+  devicePairingDigitsPreimage,
+  devicePairingIdSchema,
+  devicePairingNonceSchema,
+  devicePairingResponseSchema,
+  devicePairingRevealSchema,
+  devicePairingSchema,
+  devicePairingStartSchema,
+  type DevicePairing,
+  type DevicePairingResponse,
+  type DevicePairingReveal,
+  type DevicePairingStart,
+} from './device-pairing.js';

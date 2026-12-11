@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-09
+- Amended: 2026-12-11, adding a device by comparing six digits
 - Builds on: [ADR 0034](0034-secret-safe-service.md) step 5,
   [ADR 0035](0035-built-in-safe-storage.md),
   [ADR 0036](0036-destination-bound-secret-placeholders.md)
@@ -77,6 +78,8 @@ and by whom it was added. The Safe accepts at most 32 devices.
 - **Further devices:** the new device signs its own enrollment, which proves it
   holds the key, and a registered device signs a `device-add` statement for the
   same key, with its own approval ID. The Safe accepts only both together.
+  The two devices agree on that key by comparing six digits; see
+  [Adding a device](#adding-a-device).
 - **Removal:** a registered device signs `device-remove`, also for itself. The
   Safe refuses to remove the last device, so a signed removal never reopens
   trust on first use; only the host command below empties the registry.
@@ -146,6 +149,72 @@ signature's expiry. The plaintext audit records the Safe's intent before
 dispatch. A later cancellation or write failure can prevent delivery.
 A signed protection or value change revokes live
 placeholders for that secret.
+
+### Adding a device
+
+The registered device must sign the new device's key, not a key the Server
+substitutes on the way. Both devices therefore show six digits derived from
+that key, and the person confirms only when they match. Six digits alone
+would let a compromised Server search for a key of its own with the same
+digits, so the digits also depend on random values that each side reveals
+only after the other has committed, as in Bluetooth numeric comparison:
+
+1. The new device creates its key and a 32-byte random value `rN`, and sends
+   its label with a SHA-256 commitment to its public key and `rN`.
+2. A registered device that takes up the request sends its own 32-byte
+   random value `rC` and its key ID.
+3. The new device reveals its public key and `rN`. The registered device
+   checks them against the commitment.
+4. Both compute the digits from SHA-256 over the domain, the public key, `rN`,
+   `rC`, the registered device's key ID, and the new device's label and person:
+   the first four bytes as an unsigned big-endian number, modulo 1,000,000, as
+   six digits. The label and person are what the confirming screen asks
+   about, so a Server that renamed the device changes the digits instead of
+   misleading the person.
+
+   The exact texts that are hashed are defined in
+   `@verity/secret-contracts` and fixed by
+   `packages/secret-contracts/test-vectors/device-pairing-v1.json`.
+
+Each request uses a new `rN`, `rC` and commitment; "show new numbers" starts
+a new request rather than repeat one. The new device reveals once per
+commitment and accepts only the first response; the registered device sends
+one response per request and accepts only the first reveal. A reused random
+value would let the Server learn it in one request and search the digits of
+the next one offline.
+
+A Server that relays a different key has to commit to it before it learns
+`rC`, and has to send a random value to the new device before that device
+reveals `rN`. Either way the digits on the two screens match only by chance,
+one in a million per request, and each attempt is a request the person sees.
+
+After the person confirms the matching digits with a biometric check, the
+registered device signs `device-add`; the new device signs its enrollment and
+submits both through the existing registration route. The Server relays a
+request for at most 5 minutes and keeps at most one open per person. It
+sees only the commitment, random values, public keys and labels.
+
+The request goes to the registered devices of the same person. A person
+with no registered device yet, such as a second member of the instance, is
+confirmed by any registered device of the instance; the Server notifies all
+of them. The Safe does not see this rule: it accepts any registered device's
+`device-add`, so the rule decides only where the request appears, and a
+compromised Server can always claim that a person has no device yet.
+
+The comparison protects only when someone sees both screens. When the
+confirming device belongs to another person, its screen names the person and
+device and asks them to compare the digits with that device side by side,
+never over chat or a call, which the Server may relay too. A confirmer who
+approves without comparing accepts whatever key the Server sent.
+
+In the app, a device sets itself up when the person first allows a protected
+secret on it: the first device of the instance enrolls on first use, any
+other starts the comparison above and completes the waiting approval once it
+is registered. Settings › App & Server › Secret approvals lists the
+registered devices, removes one with a biometric check except the last, and
+offers to add the current device without waiting for a request. A web
+browser holds no approval key; it can deny a protected request, never allow
+it.
 
 ### What a device signs
 

@@ -17,6 +17,9 @@ module.exports = function (api) {
           autoProcessPaths: [
             'components/PromptComposerInput',
             'components/session/SessionSwitchers',
+            // Mockups compose these components and settings styles; without the
+            // transform their screens render unstyled on web and stop matching the app.
+            'mockups/',
           ],
         },
       ],
