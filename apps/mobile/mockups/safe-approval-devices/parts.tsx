@@ -19,7 +19,7 @@ import { ignore } from '../secret-safe/parts';
  * › Secret approvals only lists the devices.
  */
 
-export const digits = '482 913';
+const digits = '482 913';
 
 const request = {
   tool: 'verity_http_request',
