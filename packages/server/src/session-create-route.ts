@@ -140,8 +140,10 @@ export function registerSessionCreateRoute(
       body.projectId === undefined &&
       body.project === undefined &&
       parseOpenCodeModel(effectiveModel)?.connectionId !== undefined
-    )
-      return reply.code(400).send({ error: CONTROL_OPEN_CODE_MODEL_ERROR });
+    ) {
+      reply.code(400);
+      return { error: CONTROL_OPEN_CODE_MODEL_ERROR };
+    }
     // Models come from the accounts that serve this person's own turns.
     const viewer = request.localUserId ?? legacyAdministratorId;
     // Every session belongs to a project. The one exception, Verity Control
@@ -196,8 +198,10 @@ export function registerSessionCreateRoute(
             return { error: new NoAllowedAgentError(allowedAgents).message };
           }
         }
-        if (parseOpenCodeModel(effectiveModel)?.connectionId !== undefined)
-          return reply.code(400).send({ error: CONTROL_OPEN_CODE_MODEL_ERROR });
+        if (parseOpenCodeModel(effectiveModel)?.connectionId !== undefined) {
+          reply.code(400);
+          return { error: CONTROL_OPEN_CODE_MODEL_ERROR };
+        }
         if (!(await deps.isConfiguredProjectSessionModel(effectiveModel))) {
           reply.code(400);
           return { error: deps.PROJECT_MODEL_ERROR };
@@ -334,8 +338,10 @@ export function registerSessionCreateRoute(
         if (
           project.kind === 'control_plane' &&
           parseOpenCodeModel(effectiveModel)?.connectionId !== undefined
-        )
-          return reply.code(400).send({ error: CONTROL_OPEN_CODE_MODEL_ERROR });
+        ) {
+          reply.code(400);
+          return { error: CONTROL_OPEN_CODE_MODEL_ERROR };
+        }
         // A Sandbox in a sleep lifecycle state is provisioned, not missing: its
         // clone and deps.worktrees sit on the host, and the first turn brings the
         // container back through `ensureProjectSandboxReadyForTurn`. Only states
