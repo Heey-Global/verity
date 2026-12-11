@@ -15,6 +15,7 @@ const pendingAlertSchema = z.object({
 });
 const checkpointSchema = z.record(z.string(), z.union([z.literal('complete'), pendingAlertSchema]));
 const INTERVAL_MS = 60_000;
+const CHECKPOINT_BYTES = 2 * 1024 * 1024;
 
 type Options = {
   registry: Pick<SafeApprovalDeviceClient, 'list'>;
@@ -29,16 +30,18 @@ function digest(value: unknown): string {
 
 /** The Safe log is the source of truth. Persist accepted tickets individually before retrying. */
 export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise<void> {
-  const { log } = await options.registry.list();
+  const { log, securityAlerts } = await options.registry.list();
   const current = new Map<string, z.infer<typeof pendingAlertSchema>['event']>();
-  for (const entry of log) {
+  for (const entry of securityAlerts ?? log) {
     if (entry.event === 'first-use' || entry.event === 'reset')
       current.set(digest([entry.event, entry.at, entry.keyId]), entry.event);
   }
-  const existing = await readBounded(options.statePath, 2 * 1024 * 1024).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  });
+  const existing = await readBounded(options.statePath, CHECKPOINT_BYTES).catch(
+    (error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    },
+  );
   const state =
     existing === undefined ? {} : checkpointSchema.parse(JSON.parse(existing.toString('utf8')));
   let changed = false;
@@ -59,16 +62,22 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
   );
   if (!changed && outstanding.length === 0) return;
   await mkdir(dirname(options.statePath), { recursive: true, mode: 0o700 });
-  const save = () => writeDurable(options.statePath, Buffer.from(JSON.stringify(state)), false);
+  const save = () => {
+    const bytes = Buffer.from(JSON.stringify(state));
+    if (bytes.length > CHECKPOINT_BYTES) throw new Error('Safe approval alert checkpoint is full');
+    return writeDurable(options.statePath, bytes, false);
+  };
   if (changed) await save();
   if (outstanding.length === 0) return;
-  const tokens = await options.store.listDevicePushTokens();
+  const recipients = (await options.store.listDevicePushTokens()).map((token) => ({
+    token,
+    id: digest([token.authTokenId, token.expoToken]),
+  }));
+  const currentRecipients = new Set(recipients.map(({ id }) => id));
   for (const { id, entry } of outstanding) {
-    const accepted = new Set(entry.accepted);
+    const accepted = new Set(entry.accepted.filter((id) => currentRecipients.has(id)));
     let pending = false;
-    for (const token of tokens) {
-      // Identify the exact registration without writing Expo tokens to the checkpoint.
-      const recipient = digest([token.authTokenId, token.expoToken]);
+    for (const { token, id: recipient } of recipients) {
       if (accepted.has(recipient)) continue;
       const reset = entry.event === 'reset';
       const result = await options.sender.send(

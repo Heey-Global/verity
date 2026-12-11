@@ -69,6 +69,12 @@ const logEntrySchema = z
     by: deviceKeyIdSchema.optional(),
   })
   .strict();
+const securityAlertLogSchema = z.array(logEntrySchema).max(SAFE_APPROVAL_LOG_LIMIT);
+
+function isSecurityAlert(entry: SafeApprovalLogEntry): boolean {
+  return entry.event === 'first-use' || entry.event === 'reset';
+}
+
 const importReceiptSchema = z
   .object({
     approvalId: deviceApprovalIdSchema,
@@ -126,6 +132,7 @@ const stateSchema = z
         /** Every event since then, including entries no longer kept. */
         total: z.number().int().min(0),
         entries: z.array(logEntrySchema).max(SAFE_APPROVAL_LOG_LIMIT),
+        securityAlerts: securityAlertLogSchema.optional(),
       })
       .strict()
       // A count below the kept entries was lowered by hand, which would hide a flood.
@@ -320,6 +327,10 @@ function withLog(
     since: state.log.since,
     total: state.log.total + entries.length,
     entries: [...state.log.entries, ...entries].slice(-SAFE_APPROVAL_LOG_LIMIT),
+    securityAlerts: [
+      ...(state.log.securityAlerts ?? state.log.entries.filter(isSecurityAlert)),
+      ...entries.filter(isSecurityAlert),
+    ].slice(-SAFE_APPROVAL_LOG_LIMIT),
   };
 }
 
@@ -969,6 +980,7 @@ export const approvalDevicesFrameSchema = z
     type: z.literal('approval-devices'),
     devices: z.array(registeredApprovalDeviceSchema).max(SAFE_APPROVAL_DEVICES_MAX),
     log: z.array(logEntrySchema).max(SAFE_APPROVAL_LOG_LIMIT),
+    securityAlerts: securityAlertLogSchema.optional(),
     /** Every event since the log began, including entries no longer kept. */
     total: z.number().int().min(0),
   })
@@ -1003,6 +1015,9 @@ export async function answerApprovalDeviceFrame(
       type: 'approval-devices',
       devices: state.devices,
       log: state.log.entries,
+      ...(state.log.securityAlerts === undefined
+        ? {}
+        : { securityAlerts: state.log.securityAlerts }),
       total: state.log.total,
     } satisfies z.infer<typeof approvalDevicesFrameSchema>;
   }

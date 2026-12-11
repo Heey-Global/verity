@@ -186,6 +186,7 @@ export type SecretSafeOperation =
   | (typeof BUILTIN_SAFE_OPERATIONS)[number]
   | typeof PLACEHOLDER_SAFE_OPERATION
   | typeof DEVICE_APPROVAL_SAFE_OPERATION
+  | 'device-removal-account'
   | 'protected-delivery'
   | typeof SAFE_SECRET_PROTECTION_OPERATION
   | typeof SAFE_EMERGENCY_STOP_OPERATION;
@@ -763,6 +764,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
           : [
               DEVICE_APPROVAL_SAFE_OPERATION,
               SAFE_SECRET_PROTECTION_OPERATION,
+              'device-removal-account',
               'protected-delivery',
               SAFE_EMERGENCY_STOP_OPERATION,
             ]),

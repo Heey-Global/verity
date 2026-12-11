@@ -341,6 +341,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   reseal: 'change the usage rule for secrets stored in Verity',
   escrow: 'back up the key of secrets stored in Verity',
   placeholder: 'deliver secrets as placeholders bound to their destinations',
+  'device-removal-account': 'verify the signing account when removing approval devices',
   'device-approval': 'check approvals signed on a registered device',
   'protected-delivery': 'deliver built-in secrets with protection enforced on the connection',
   'secret-protection': 'enforce device-signed approvals for protected secrets',
@@ -357,6 +358,7 @@ const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   'escrow',
   // The approval registry lives beside the master key and needs it.
   'device-approval',
+  'device-removal-account',
   'secret-protection',
   'protected-delivery',
   'emergency-stop',

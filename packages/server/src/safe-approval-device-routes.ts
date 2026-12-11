@@ -31,7 +31,7 @@ export function createSafeApprovalDeviceClient(socketPath: string) {
       approval: Parameters<typeof removeSafeApprovalDevice>[0]['approval'],
       expectedSignerPersonId: string,
     ) => {
-      await requireRegistry();
+      await assertSecretSafeOperation(socketPath, 'device-removal-account');
       return removeSafeApprovalDevice({ socketPath, approval, expectedSignerPersonId });
     },
   };

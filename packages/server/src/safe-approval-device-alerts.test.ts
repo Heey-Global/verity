@@ -34,7 +34,8 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
   const result: Awaited<ReturnType<SafeApprovalDeviceClient['list']>> = {
     type: 'approval-devices',
     devices: [],
-    log: [{ event: 'first-use', at: '2026-12-11T09:00:00Z', keyId: 'b'.repeat(64) }],
+    log: [],
+    securityAlerts: [{ event: 'first-use', at: '2026-12-11T09:00:00Z', keyId: 'b'.repeat(64) }],
     total: 1,
   };
   const options = {
@@ -47,10 +48,10 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     await deliverSafeApprovalDeviceAlerts(options);
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b']);
     // The pending record retains the event even after the Safe log rolls over.
-    result.log.shift();
+    result.securityAlerts?.shift();
     await deliverSafeApprovalDeviceAlerts(options);
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b', 'b']);
-    result.log.push({ event: 'reset', at: '2026-12-11T09:02:00Z' });
+    result.securityAlerts?.push({ event: 'reset', at: '2026-12-11T09:02:00Z' });
     result.total += 1;
     await deliverSafeApprovalDeviceAlerts(options);
     expect(send.mock.calls.slice(3).map((call) => call[0].data.kind)).toEqual([
