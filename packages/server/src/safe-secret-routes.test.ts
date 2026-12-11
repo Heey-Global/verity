@@ -598,6 +598,84 @@ describe('secrets stored in Verity', () => {
   });
 });
 
+it('serializes protection activation with replacement and refuses a stale value fingerprint', async () => {
+  const { safe } = fakeSafe();
+  const originalImport = safe.importValue.bind(safe);
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((complete) => {
+      resolve = complete;
+    });
+    return { promise, resolve };
+  }
+  const started = deferred();
+  const finish = deferred();
+  const reachedProtection = deferred();
+  safe.importValue = async (input) => {
+    if (input.binding.version === 2) {
+      started.resolve();
+      await finish.promise;
+    }
+    return originalImport(input);
+  };
+  const protection = vi.fn<NonNullable<SafeStorageClient['protection']>>(async () => ({
+    type: 'secret-protection',
+    protection: 'none',
+  }));
+  safe.protection = protection;
+  const app = await server({ safe });
+  app.addHook('preHandler', (request, _reply, done) => {
+    if (request.method === 'PUT' && request.url.endsWith('/protection'))
+      reachedProtection.resolve();
+    done();
+  });
+  try {
+    expect((await add(app, 'TOKEN')).statusCode).toBe(201);
+    const url = '/projects/p1/safe-secrets/s-token';
+    expect((await call(app, 'coder', 'GET', `${url}/protection`)).statusCode).toBe(403);
+    const status = await call(app, 'manager', 'GET', `${url}/protection`);
+    expect(status.statusCode).toBe(200);
+    expect(status.headers['cache-control']).toBe('no-store');
+    const { current } = status.json<{ current: { version: number; valueSha256: string } }>();
+    expect(current).toMatchObject({ version: 1 });
+    protection.mockClear();
+
+    const approval = {
+      statement: {
+        v: 1,
+        kind: 'protection',
+        projectId: 'p1',
+        secretId: 's-token',
+        protection: 'device',
+        safe: 'a'.repeat(64),
+        approvalId: 'A'.repeat(22),
+        deviceKeyId: 'b'.repeat(64),
+        issuedAt: '2026-12-11T08:00:00Z',
+        expiresAt: '2026-12-11T08:02:00Z',
+        current,
+      },
+      signature: 'A'.repeat(86),
+    };
+    const replace = call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+    });
+    await started.promise;
+    const activate = call(app, 'manager', 'PUT', `${url}/protection`, { approval });
+    await reachedProtection.promise;
+    finish.resolve();
+    expect((await replace).statusCode).toBe(200);
+    const response = await activate;
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'secret_changed' });
+    expect(protection).not.toHaveBeenCalled();
+  } finally {
+    finish.resolve();
+    await app.close();
+  }
+});
+
 describe('the Safe behind the routes', () => {
   let root: string | undefined;
   let safeServer: SecretHttpServer | undefined;
