@@ -328,7 +328,7 @@ function withLog(
   if (entries.length > SAFE_APPROVAL_LOG_LIMIT) {
     const ordinary = archiveAvailable
       ? 0
-      : entries.findIndex((previous) => !isSecurityAlert(previous));
+      : state.log.entries.findIndex((previous) => !isSecurityAlert(previous));
     entries.splice(Math.max(0, ordinary), 1);
   }
   return { since: state.log.since, total: state.log.total + 1, entries };
