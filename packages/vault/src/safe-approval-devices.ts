@@ -811,19 +811,19 @@ async function commitStop(path: string, state: SafeApprovalState): Promise<void>
     const digest = createHash('sha256').update(text).digest('hex');
     let marker = stopPendingPath(path);
     try {
-      await writeStateFile(marker, digest);
+      await writeStateFile(marker, digest, syncDirectory);
     } catch (error) {
       const pending = await readStopPending(path);
       if (pending !== undefined) {
         if (pending.digest !== digest) throw error;
         marker = pending.file;
-        await syncRegistryDirectory(dirname(marker));
+        await syncDirectory(dirname(marker));
       } else {
         // A writable protected registry can still preserve the stop intent
         // when its parent is read-only. Its activation link is already durable.
         if (!(await protectedRegistryActive(path))) throw error;
         marker = protectedStopPendingPath(path);
-        await writeStateFile(marker, digest);
+        await writeStateFile(marker, digest, syncDirectory);
       }
     }
     await writeState(path, state);
