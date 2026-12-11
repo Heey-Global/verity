@@ -617,7 +617,7 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
   }
   const last = state.log.entries.at(-1);
   if (state.devices.length === 0 && last?.event === 'reset' && last.keyId === resetId) {
-    await unlink(marker);
+    await clearPendingMarker(marker);
     return;
   }
   const archiveAvailable = await archiveEvictedSecurityAlert(path, state.log);
@@ -627,7 +627,7 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
     consumed: state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime()),
     log: withLog(state, { at: resetAt, event: 'reset', keyId: resetId }, archiveAvailable),
   });
-  await unlink(marker);
+  await clearPendingMarker(marker);
   console.warn(
     `verity-agent-gateway: approval devices reset on the host; ${String(state.devices.length)} device(s) removed`,
   );
@@ -698,7 +698,7 @@ export async function readSafeApprovalState(
   if (stopPending !== undefined) {
     await syncRegistryDirectory(dirname(statePath));
     if (protectedDirectory && !activationLinked) await publishProtectionLink(path);
-    await clearStopPending(stopPending.file);
+    await clearPendingMarker(stopPending.file);
   }
   return parsed.data;
 }
@@ -897,7 +897,7 @@ async function readStopPending(
   return markers[0];
 }
 
-async function clearStopPending(file: string): Promise<void> {
+async function clearPendingMarker(file: string): Promise<void> {
   await rm(file, { force: true });
   await syncRegistryDirectory(dirname(file));
 }
@@ -925,7 +925,7 @@ async function commitStop(path: string, state: SafeApprovalState): Promise<void>
       }
     }
     await writeState(path, state);
-    await clearStopPending(marker);
+    await clearPendingMarker(marker);
   } catch {
     // Includes failures before rename and cases where storage could not even
     // persist the pending marker. No delivery in this process may trust old state.
