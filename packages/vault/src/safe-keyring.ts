@@ -13,7 +13,7 @@ import {
 } from 'node:crypto';
 import { link, open, readFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { XWing } from '@noble/post-quantum/hybrid.js';
+import { ml_kem768_x25519 as XWing } from '@noble/post-quantum/hybrid.js';
 import { Encrypter } from 'age-encryption';
 import {
   SAFE_SECRET_VALUE_MAX_BYTES,
