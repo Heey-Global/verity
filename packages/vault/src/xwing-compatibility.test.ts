@@ -16,6 +16,7 @@ describe('X-Wing dependency compatibility', () => {
     const keys = XWing.keygen(bytes(vector.seed));
     expect(keys.secretKey).toEqual(bytes(vector.sk));
     expect(keys.publicKey).toEqual(bytes(vector.pk));
+    expect(XWing.getPublicKey(bytes(vector.sk))).toEqual(bytes(vector.pk));
     const sealed = XWing.encapsulate(keys.publicKey, bytes(vector.eseed));
     expect(sealed.cipherText).toEqual(bytes(vector.ct));
     expect(sealed.sharedSecret).toEqual(bytes(vector.ss));

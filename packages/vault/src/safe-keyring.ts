@@ -239,7 +239,7 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
     `verity-safe-import-key/v2\ngeneration=${String(IMPORT_KEY_GENERATION)}`,
     KEY_BYTES,
   );
-  const hybridPublic = Buffer.from(XWing.keygen(hybridSecret).publicKey);
+  const hybridPublic = Buffer.from(XWing.getPublicKey(hybridSecret));
   const hybridImportKey: SafeHybridImportKey = {
     keyId: `imp_${createHash('sha256').update(hybridPublic).digest('hex').slice(0, 16)}`,
     publicKey: hybridPublic.toString('base64'),
