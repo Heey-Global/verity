@@ -7,10 +7,10 @@ import {
   sha256HexSchema,
 } from './common.js';
 import { secretDestinationSchema, secretDestinationsSchema } from './placeholder.js';
+import { safeSecretNameSchema } from './safe-storage.js';
 import {
   MAX_TRUSTED_CLI_SECRETS,
   brokeredHttpRequestSchema,
-  brokeredSecretReferenceSchema,
   trustedCliRequestSchema,
   trustedCliEnvNameSchema,
 } from './tool.js';
@@ -173,17 +173,7 @@ function uniqueSecrets<T>(schema: z.ZodType<T>, max: number, identity: (entry: T
 export const MAX_MANAGED_DEV_SERVER_SECRETS = 16;
 
 const managedDevServerBinding = {
-  secretAlias: brokeredSecretReferenceSchema.refine(
-    (value) => value.split('/').at(-1)!.length <= 128,
-  ),
-  doppler: z
-    .object({
-      project: z.string().min(1).max(256),
-      config: z.string().min(1).max(256),
-      name: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u),
-    })
-    .strict()
-    .optional(),
+  secretAlias: safeSecretNameSchema,
   // Match the catalog rule in normalizeManagedDevServerSecretBindings.
   env: z
     .string()
@@ -229,18 +219,7 @@ export const managedDevServerApprovalRequestSchema = z
       (binding) => binding.env,
     ),
   })
-  .strict()
-  .refine(
-    ({ secretBindings }) =>
-      secretBindings.every(({ secretAlias, doppler }) => {
-        if (doppler === undefined) return true;
-        return (
-          secretAlias === doppler.name ||
-          secretAlias === `${doppler.project}/${doppler.config}/${doppler.name}`
-        );
-      }),
-    'Doppler targets must match their aliases',
-  );
+  .strict();
 
 const common = {
   v: z.literal(1),

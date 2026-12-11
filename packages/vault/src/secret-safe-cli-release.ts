@@ -139,20 +139,6 @@ export async function releaseCliDeliveries(
     ) {
       throw new SafeApprovalRefusedError('malformed');
     }
-    if (!cli && 'doppler' in requested && 'storage' in delivery.source) {
-      if (requested.doppler !== undefined) throw new SafeApprovalRefusedError('malformed');
-    }
-    if (!cli && !('storage' in delivery.source)) {
-      const doppler = 'doppler' in requested ? requested.doppler : undefined;
-      const { dopplerProject, dopplerConfig, secretName } = delivery.source;
-      if (
-        doppler?.project !== dopplerProject ||
-        doppler.config !== dopplerConfig ||
-        doppler.name !== secretName
-      ) {
-        throw new SafeApprovalRefusedError('malformed');
-      }
-    }
     const sourceFingerprint = sha256(canonicalJson(delivery.source));
     const previousSource = sourceForAlias.get(requested.secretAlias);
     if (previousSource !== undefined && previousSource !== sourceFingerprint) {
@@ -181,8 +167,7 @@ export async function releaseCliDeliveries(
   }
   const secrets = deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : []));
   await options.checkEmergencyUse(secrets);
-  if (cli && secrets.length !== deliveries.length)
-    throw new SafeApprovalRefusedError('unavailable');
+  if (secrets.length !== deliveries.length) throw new SafeApprovalRefusedError('unavailable');
   if (approval === undefined || statement === undefined)
     throw new SafeApprovalRefusedError('approval-required');
   if (statement.kind !== kind) throw new SafeApprovalRefusedError('wrong-kind');
