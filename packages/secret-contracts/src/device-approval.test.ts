@@ -171,6 +171,16 @@ describe('device approval encoding (ADR 0038)', () => {
     ]) {
       expect(deviceApprovalRequestPreimage('dev-server', { ...start, ...change })).not.toBe(signed);
     }
+    const requestWithAlias = (secretAlias: string) => ({
+      ...start,
+      secretBindings: [{ secretAlias, env: 'TOKEN' }],
+    });
+    expect(
+      deviceApprovalRequestPreimage('dev-server', requestWithAlias('A'.repeat(128))),
+    ).toContain('A'.repeat(128));
+    expect(() =>
+      deviceApprovalRequestPreimage('dev-server', requestWithAlias('A'.repeat(129))),
+    ).toThrow();
     for (const env of ['PORT', 'VERITY_TOKEN', 'DOPPLER_TOKEN', 'BASH_ENV']) {
       expect(() =>
         deviceApprovalRequestPreimage('dev-server', {

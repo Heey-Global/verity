@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  SAFE_SECRET_VALUE_MAX_BYTES,
   deviceApprovalRequestPreimage,
   deviceApprovalSigningText,
   type DeviceApprovalStatement,
@@ -107,8 +108,15 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
         current: { version: 1, valueSha256 },
       }),
     });
+    const plainIdentity = { ...identity, id: 'plain-secret', name: 'LARGE_TOKEN' };
+    const largeValue = Buffer.alloc(SAFE_SECRET_VALUE_MAX_BYTES, 97);
+    const plainSecret = {
+      ...plainIdentity,
+      ...keyring.sealValue(largeValue, plainIdentity, ownerKey),
+    };
+    const plainFingerprint = sealedValueFingerprint(plainSecret);
     const plainBindings = Array.from({ length: 15 }, (_, index) => ({
-      secretAlias: secret.name,
+      secretAlias: plainSecret.name,
       env: `TOKEN_${index}`,
     }));
     const request = {
@@ -134,11 +142,11 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
           destinations,
         },
         ...plainBindings.map(({ env }) => ({
-          alias: secret.name,
+          alias: plainSecret.name,
           env,
           ownerProjectId: projectId,
-          secretId: secret.id,
-          valueSha256,
+          secretId: plainSecret.id,
+          valueSha256: plainFingerprint,
           version: 1,
           delivery: 'plaintext' as const,
         })),
@@ -158,7 +166,7 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
       },
       ...plainBindings.map(() => ({
         delivery: 'plaintext' as const,
-        source: { ...current, reference: secret.name },
+        source: { ...current, secret: plainSecret, reference: plainSecret.name },
       })),
     ] satisfies Parameters<typeof releaseSafeDevServerSecrets>[0]['deliveries'];
     const run = (startRequest = request) =>
@@ -178,7 +186,7 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
     expect(plaintext).toEqual(
       plainBindings.map(() => ({
         delivery: 'plaintext',
-        value: Buffer.from('test-value').toString('base64'),
+        value: largeValue.toString('base64'),
       })),
     );
     expect(issued).toMatchObject({

@@ -144,7 +144,8 @@ import {
  */
 
 export const SECRET_HTTP_SOCKET_NAME = 'secret-http.sock';
-const FRAME_BYTES = 1024 * 1024;
+// Sixteen maximum-size built-in ciphertexts and their metadata fit in one dev-server frame.
+const FRAME_BYTES = 2 * 1024 * 1024;
 const REQUEST_FRAME_TIMEOUT_MS = 5_000;
 /** Covers three Doppler attempts, the DNS answer, the approval and the 15 s upstream call. */
 const CLIENT_TIMEOUT_MS = 120_000;

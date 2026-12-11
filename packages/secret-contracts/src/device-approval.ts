@@ -193,7 +193,9 @@ export const managedDevServerApprovalRequestSchema = z
     secretBindings: uniqueSecrets(
       z
         .object({
-          secretAlias: brokeredSecretReferenceSchema,
+          secretAlias: brokeredSecretReferenceSchema.refine(
+            (value) => value.split('/').at(-1)!.length <= 128,
+          ),
           // Match the catalog rule in normalizeManagedDevServerSecretBindings.
           env: z
             .string()
