@@ -178,8 +178,8 @@ const managedDevServerBinding = {
   ),
   doppler: z
     .object({
-      project: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u),
-      config: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u),
+      project: z.string().min(1).max(256),
+      config: z.string().min(1).max(256),
       name: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u),
     })
     .strict()
