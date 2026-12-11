@@ -273,7 +273,7 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
     } finally {
       await server.close();
     }
-    const fresh = await startSecretHttpServer({ socketPath, resolveSecret });
+    const fresh = await startSecretHttpServer({ socketPath, keyring, resolveSecret });
     try {
       await expect(release(true)).rejects.toMatchObject({ reason: 'unavailable' });
       const authorize = vi.fn(async () => true);
