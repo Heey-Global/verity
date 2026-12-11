@@ -10,6 +10,7 @@ import { secretDestinationSchema, secretDestinationsSchema } from './placeholder
 import {
   MAX_TRUSTED_CLI_SECRETS,
   brokeredHttpRequestSchema,
+  brokeredSecretReferenceSchema,
   trustedCliRequestSchema,
   trustedCliEnvNameSchema,
 } from './tool.js';
@@ -169,6 +170,39 @@ function uniqueSecrets<T>(schema: z.ZodType<T>, max: number, identity: (entry: T
     );
 }
 
+export const MAX_MANAGED_DEV_SERVER_SECRETS = 16;
+
+export const managedDevServerApprovalRequestSchema = z
+  .object({
+    serverId: secretContractIdSchema,
+    command: z
+      .string()
+      .min(1)
+      .max(2000)
+      .refine((value) => value === value.trim() && !value.includes('\0')),
+    workdir: z
+      .string()
+      .min(1)
+      .refine(
+        (value) =>
+          value === '.' ||
+          value
+            .split('/')
+            .every((part) => part !== '' && part !== '.' && part !== '..' && !part.includes('\0')),
+      ),
+    secretBindings: uniqueSecrets(
+      z
+        .object({
+          secretAlias: brokeredSecretReferenceSchema,
+          env: trustedCliEnvNameSchema.regex(/^[A-Z_][A-Z0-9_]*$/u),
+        })
+        .strict(),
+      MAX_MANAGED_DEV_SERVER_SECRETS,
+      (binding) => binding.env,
+    ),
+  })
+  .strict();
+
 const common = {
   v: z.literal(1),
   /** SHA-256 of the Safe's raw X25519 import key, as the app pinned it (ADR 0035). */
@@ -211,7 +245,11 @@ const statementVariants = [
       ...common,
       kind: z.literal('dev-server'),
       projectId: secretContractIdSchema,
-      secrets: uniqueSecrets(deliveredSecretSchema, MAX_TRUSTED_CLI_SECRETS, (entry) => entry.env),
+      secrets: uniqueSecrets(
+        deliveredSecretSchema,
+        MAX_MANAGED_DEV_SERVER_SECRETS,
+        (entry) => entry.env,
+      ),
       requestSha256: sha256HexSchema,
     })
     .strict(),
@@ -318,9 +356,8 @@ export function deviceApprovalSigningText(statement: DeviceApprovalStatement): s
  * as the HTTP method filled in. The app computes it from the request its card shows and
  * the Safe from the request it executes; parsing here keeps both on the same form, and an
  * input the tool would refuse throws instead of producing a digest nobody can match.
- *
- * Dev servers have no request contract yet; their digest is defined with the Server step
- * of ADR 0038's rollout.
+ * For managed dev servers the digest covers the catalog entry, exact command, normalized
+ * workdir, and every alias-to-environment binding.
  */
 export function deviceApprovalRequestPreimage(
   kind: 'http',
@@ -330,14 +367,22 @@ export function deviceApprovalRequestPreimage(
   kind: 'cli',
   request: z.input<typeof trustedCliRequestSchema>,
 ): string;
-export function deviceApprovalRequestPreimage(kind: 'http' | 'cli', request: unknown): string {
-  // Untyped callers could pass another kind; it has no digest yet and must not borrow one.
-  if (kind !== 'http' && kind !== 'cli')
+export function deviceApprovalRequestPreimage(
+  kind: 'dev-server',
+  request: z.input<typeof managedDevServerApprovalRequestSchema>,
+): string;
+export function deviceApprovalRequestPreimage(
+  kind: 'http' | 'cli' | 'dev-server',
+  request: unknown,
+): string {
+  const requestSchemas = {
+    http: brokeredHttpRequestSchema,
+    cli: trustedCliRequestSchema,
+    'dev-server': managedDevServerApprovalRequestSchema,
+  };
+  if (!Object.hasOwn(requestSchemas, kind))
     throw new TypeError(`no request digest for ${String(kind)}`);
-  const parsed =
-    kind === 'http'
-      ? brokeredHttpRequestSchema.parse(request)
-      : trustedCliRequestSchema.parse(request);
+  const parsed = requestSchemas[kind].parse(request);
   return `${DEVICE_APPROVAL_REQUEST_DOMAIN}\n${kind}\n${canonicalJson(parsed)}`;
 }
 

@@ -11,7 +11,6 @@ import { dirname, join } from 'node:path';
 import {
   base64Schema,
   deviceSignedApprovalSchema,
-  trustedCliRequestSchema,
   safeHybridImportKeyAnswerSchema,
   safeHybridImportKeyRequestSchema,
   safeImportBindingSchema,
@@ -33,12 +32,7 @@ import {
   type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 import { z } from 'zod';
-import {
-  cliReleaseAnswerSchema,
-  cliReleaseFrameSchema,
-  releaseCliDeliveries,
-  type SafeCliDelivery,
-} from './secret-safe-cli-release.js';
+import { cliReleaseFrameSchema, releaseCliDeliveries } from './secret-safe-cli-release.js';
 import {
   answerSecretProtection,
   commitProtectedImport,
@@ -1448,29 +1442,10 @@ export async function accessSafeSecretProtection(options: {
   return throwApprovalFailure(answer);
 }
 
-export async function releaseSafeCliSecrets(options: {
-  socketPath: string;
-  projectId: string;
-  request: z.input<typeof trustedCliRequestSchema>;
-  deliveries: readonly SafeCliDelivery[];
-  approval?: DeviceSignedApproval;
-  timeoutMs?: number;
-}): Promise<z.infer<typeof cliReleaseAnswerSchema>['deliveries']> {
-  const { socketPath, timeoutMs, ...request } = options;
-  const frame = { type: 'cli-release', ...request };
-  const answer = await approvalExchange(socketPath, frame, timeoutMs ?? CLIENT_TIMEOUT_MS);
-  const parsed = cliReleaseAnswerSchema.safeParse(answer);
-  if (
-    parsed.success &&
-    parsed.data.deliveries.length === request.deliveries.length &&
-    parsed.data.deliveries.every(
-      (entry, index) => entry.delivery === request.deliveries[index]?.delivery,
-    )
-  ) {
-    return parsed.data.deliveries;
-  }
-  return throwApprovalFailure(answer);
-}
+export {
+  releaseSafeCliSecrets,
+  releaseSafeDevServerSecrets,
+} from './secret-safe-release-client.js';
 
 export {
   listSafeApprovalDevices,

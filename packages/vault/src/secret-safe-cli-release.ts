@@ -1,9 +1,11 @@
 import {
   MAX_TRUSTED_CLI_SECRETS,
+  MAX_MANAGED_DEV_SERVER_SECRETS,
   base64Schema,
   canonicalJson,
   deviceApprovalRequestPreimage,
   deviceSignedApprovalSchema,
+  managedDevServerApprovalRequestSchema,
   secretContractIdSchema,
   secretPlaceholderIssueSchema,
   secretPlaceholderIssuedSchema,
@@ -38,15 +40,28 @@ const cliDeliverySchema = z.discriminatedUnion('delivery', [
     })
     .strict(),
 ]);
-export const cliReleaseFrameSchema = z
-  .object({
-    type: z.literal('cli-release'),
-    projectId: secretContractIdSchema,
-    request: trustedCliRequestSchema,
-    deliveries: z.array(cliDeliverySchema).min(1).max(MAX_TRUSTED_CLI_SECRETS),
-    approval: deviceSignedApprovalSchema.optional(),
-  })
-  .strict();
+const signedReleaseFields = {
+  projectId: secretContractIdSchema,
+  approval: deviceSignedApprovalSchema.optional(),
+};
+export const cliReleaseFrameSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      ...signedReleaseFields,
+      type: z.literal('cli-release'),
+      request: trustedCliRequestSchema,
+      deliveries: z.array(cliDeliverySchema).min(1).max(MAX_MANAGED_DEV_SERVER_SECRETS),
+    })
+    .strict(),
+  z
+    .object({
+      ...signedReleaseFields,
+      type: z.literal('dev-server-release'),
+      request: managedDevServerApprovalRequestSchema,
+      deliveries: z.array(cliDeliverySchema).min(1).max(MAX_MANAGED_DEV_SERVER_SECRETS),
+    })
+    .strict(),
+]);
 export const cliReleaseAnswerSchema = z
   .object({
     type: z.literal('cli-released'),
@@ -85,22 +100,30 @@ export async function releaseCliDeliveries(
     checkProtectionState?: (() => Promise<void>) | undefined;
   },
 ): Promise<z.infer<typeof cliReleaseAnswerSchema>> {
-  const { approval, deliveries, projectId, request } = frame;
+  const { approval, deliveries, projectId } = frame;
+  const cli = frame.type === 'cli-release';
+  const kind = cli ? 'cli' : 'dev-server';
+  const bindings = cli ? frame.request.secrets : frame.request.secretBindings;
   const statement = approval?.statement;
-  if (deliveries.length !== request.secrets.length) throw new SafeApprovalRefusedError('malformed');
+  if (deliveries.length !== bindings.length) throw new SafeApprovalRefusedError('malformed');
   const { registry } = options;
   const stopRevision = registry?.stopRevision;
   const validPeer = (binding: SecretPlaceholderIssue) =>
-    binding.purpose === 'cli' &&
+    binding.purpose === kind &&
     binding.projectId === projectId &&
     options.projectOfPeer(binding.peerFingerprint) === projectId;
-  const expected: Extract<DeviceSignedApproval['statement'], { kind: 'cli' }>['secrets'] = [];
+  const expected: Extract<
+    DeviceSignedApproval['statement'],
+    { kind: 'cli' | 'dev-server' }
+  >['secrets'] = [];
   const sourceForAlias = new Map<string, string>();
   for (const [index, delivery] of deliveries.entries()) {
-    const requested = request.secrets[index]!;
+    const requested = bindings[index]!;
     if (
       delivery.source.reference !== requested.secretAlias ||
-      (requested.plaintext === true && delivery.delivery !== 'plaintext') ||
+      ('plaintext' in requested &&
+        requested.plaintext === true &&
+        delivery.delivery !== 'plaintext') ||
       (delivery.delivery === 'placeholder' &&
         (registry === undefined || !validPeer(delivery.placeholder)))
     ) {
@@ -137,11 +160,11 @@ export async function releaseCliDeliveries(
   if (secrets.length !== deliveries.length) throw new SafeApprovalRefusedError('unavailable');
   if (approval === undefined || statement === undefined)
     throw new SafeApprovalRefusedError('approval-required');
-  if (statement.kind !== 'cli') throw new SafeApprovalRefusedError('wrong-kind');
-  if (
-    statement.projectId !== projectId ||
-    statement.requestSha256 !== sha256(deviceApprovalRequestPreimage('cli', request))
-  ) {
+  if (statement.kind !== kind) throw new SafeApprovalRefusedError('wrong-kind');
+  const preimage = cli
+    ? deviceApprovalRequestPreimage('cli', frame.request)
+    : deviceApprovalRequestPreimage('dev-server', frame.request);
+  if (statement.projectId !== projectId || statement.requestSha256 !== sha256(preimage)) {
     throw new SafeApprovalRefusedError('malformed');
   }
   const sortByEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
