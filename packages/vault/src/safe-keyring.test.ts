@@ -287,6 +287,13 @@ describe('hybrid imports (ADR 0037)', () => {
         keyring.openImport(binding, { ...envelope, enc: changed.toString('base64') }),
       ).toThrow(SafeKeyringError);
     }
+    // Both malformed lengths and a low-order X25519 component must fail through the Safe API.
+    const lowOrder = Buffer.from(enc);
+    lowOrder.fill(0, lowOrder.length - 32);
+    for (const malformed of [enc.subarray(1), Buffer.concat([enc, Buffer.alloc(1)]), lowOrder])
+      expect(() =>
+        keyring.openImport(binding, { ...envelope, enc: malformed.toString('base64') }),
+      ).toThrow(SafeKeyringError);
   });
 
   it('proves the X25519 key per challenge and refuses a low-order one', () => {
