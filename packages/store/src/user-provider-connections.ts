@@ -283,6 +283,7 @@ export class UserProviderConnectionStore {
     id: string,
     input: ProviderConnectionInput & { label?: string | null | undefined },
     expected?: string,
+    expectedBaseUrl?: string | null,
   ): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
       if (expected !== undefined) {
@@ -290,11 +291,16 @@ export class UserProviderConnectionStore {
         // and the write.
         const row = await tx
           .selectFrom('provider_connections')
-          .select('credential')
+          .select(['credential', 'base_url'])
           .where('id', '=', id)
           .forUpdate()
           .executeTakeFirst();
-        if (row === undefined || this.cipher.decrypt(row.credential) !== expected) return false;
+        if (
+          row === undefined ||
+          this.cipher.decrypt(row.credential) !== expected ||
+          (expectedBaseUrl !== undefined && row.base_url !== expectedBaseUrl)
+        )
+          return false;
       }
       const result = await tx
         .updateTable('provider_connections')

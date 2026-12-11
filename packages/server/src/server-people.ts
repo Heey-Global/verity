@@ -213,6 +213,12 @@ export function sharedProjectPeople(
       isModelAllowedForProject(chosen, settings)
     )
       return chosen;
+    if (
+      parseOpenCodeModel(session.model)?.connectionId !== undefined &&
+      isModelAllowedForProject(session.model, settings) &&
+      (await deps.eventStore.sessionPeople.creator(session.sessionId)) === viewer
+    )
+      return chosen !== null && usable(chosen) ? chosen : session.model;
     return preselectModel(
       [
         chosen,

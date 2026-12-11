@@ -254,3 +254,57 @@ it.skipIf(!hasOpenCode)(
   },
   35_000,
 );
+
+it.each([false, true])(
+  'preserves a named OpenCode provider in a managed home (restricted: %s)',
+  async (gatewayToolsOnly) => {
+    const directory = await mkdtemp(join(tmpdir(), 'named-opencode-'));
+    const id = '00000000-0000-4000-8000-000000000001';
+    const name = `verity-${id}`;
+    const source = join(directory, 'models.json');
+    try {
+      await mkdir(join(directory, 'codex-sessions'), { recursive: true });
+      await mkdir(join(directory, 'codex-state', 'thread-writer-locks'), { recursive: true });
+      await writeFile(
+        source,
+        JSON.stringify({
+          provider: { [name]: { models: { probe: {} } }, other: { models: { probe: {} } } },
+        }),
+      );
+      const home = await materializeManagedAgentHome(
+        { command: 'opencode-acp', gatewayToolsOnly },
+        {
+          runtimeDir: directory,
+          enforceRoot: false,
+          agentUid: process.getuid!(),
+          agentGid: process.getgid!(),
+          env: { OPENCODE_CONFIG: source },
+        },
+        'http://127.0.0.1:47821',
+      );
+      try {
+        const config = JSON.parse(
+          await readFile(join(home.home, 'config', 'opencode.json'), 'utf8'),
+        );
+        expect(Object.keys(config.provider)).toEqual([name]);
+        expect(config.provider[name]).toMatchObject({
+          options: {
+            baseURL: 'http://127.0.0.1:47821/opencode',
+            apiKey: `verity-opencode-gateway-placeholder-v1.${id}`,
+          },
+          models: { probe: { name: 'probe' } },
+        });
+        if (gatewayToolsOnly)
+          expect(config.policies).toContainEqual({
+            action: 'provider.use',
+            resource: name,
+            effect: 'allow',
+          });
+      } finally {
+        await home.cleanup();
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

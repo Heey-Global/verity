@@ -242,7 +242,12 @@ export function registerProviderConnectionRoutes(
         async () => {
           if (id !== undefined) {
             if (
-              !(await connections.updateCredential(id, { ...config, label }, current?.credential))
+              !(await connections.updateCredential(
+                id,
+                { ...config, label },
+                current?.credential,
+                current?.baseUrl,
+              ))
             )
               throw new AccountNotFound();
           } else if (account === 'add') {

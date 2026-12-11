@@ -12,7 +12,7 @@ import {
 import { createPersonalProviderCredentials } from './personal-provider-credentials.js';
 import { installSharedOpenCode } from './shared-opencode-routes.js';
 import { registerProviderConnectionRoutes } from './provider-connection-routes.js';
-import { modelAccounts } from './server-people.js';
+import { modelAccounts, sharedProjectPeople } from './server-people.js';
 import { personalTurnRefusal, resolveTurnAccount } from './turn-sandbox.js';
 import { legacyAdministratorId } from './view-state-routes.js';
 
@@ -175,6 +175,37 @@ it('advertises the same model from separate OpenCode accounts without changing t
     ],
     openCodeDefault: 'verity/or/a',
   });
+});
+
+it('retains a revoked model selected when the creator started a shared session', async () => {
+  const id = await shareWith(ADMIN);
+  const model = `verity-${id}/or/a`;
+  await db.store.upsertProject({
+    id: 'p1',
+    owner: 'acme',
+    repo: 'site',
+    containerName: 'acme-site',
+    state: 'active',
+  });
+  const session = { sessionId: 's1', projectId: 'p1', model };
+  await db.store.createSession({ ...session, worktree: '/wt/one', createdByUserId: ADMIN });
+  await db.store.sharedOpenCode.setGrant(id, ADMIN, false);
+  const list = vi.spyOn(db.store, 'listProjectUserIds').mockResolvedValue(['lena', ADMIN]);
+  try {
+    const { personSessionModel } = sharedProjectPeople(
+      { deps: { eventStore: db.store } } as never,
+      {
+        availableModels: async () => ({
+          models: ['claude-sonnet-4-6'],
+          default: 'claude-sonnet-4-6',
+        }),
+      },
+    );
+    expect(await personSessionModel(session, ADMIN)).toBe(model);
+    expect(await personSessionModel(session, 'lena')).toBe('claude-sonnet-4-6');
+  } finally {
+    list.mockRestore();
+  }
 });
 
 function harness(beforeWrite?: () => Promise<void>) {
@@ -533,6 +564,20 @@ it('adds and edits named OpenCode accounts without overwriting the instance logi
       connectionId: first.id,
     });
     expect(makeDefault.statusCode).toBe(400);
+    const movedUrl = 'https://moved.example/v1';
+    listModels.mockImplementationOnce(async () => {
+      await db.store.userProviderConnections.updateCredential(first.id, {
+        credential: 'secret-key',
+        baseUrl: movedUrl,
+        models: 'replacement',
+      });
+      return ['stale'];
+    });
+    expect((await save(ADMIN, edit)).statusCode).toBe(409);
+    expect(await db.store.userProviderConnections.getById(first.id)).toMatchObject({
+      baseUrl: movedUrl,
+      models: 'replacement',
+    });
     expect(
       (await as(app, ADMIN, 'DELETE', `/me/provider-connections/accounts/${first.id}`)).statusCode,
     ).toBe(204);

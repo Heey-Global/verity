@@ -1622,27 +1622,35 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       if (typeof configPath !== "string")
         throw new Error("Wiki isolation requires configured OpenCode models");
       const config = JSON.parse(await readFile3(configPath, "utf8"));
-      const models = config?.provider?.verity?.models;
-      if (!models || typeof models !== "object" || Array.isArray(models))
-        throw new Error("Invalid OpenCode model gateway configuration");
-      await writeConfig(
-        join4(home, "config", "opencode.json"),
-        JSON.stringify({
-          autoupdate: false,
-          provider: {
-            verity: {
+      const names = openCodeProviderNames(config);
+      const placeholder = "verity-opencode-gateway-placeholder-v1";
+      const scopedAlias = new Set(
+        names.filter((name) => name !== "verity").map((name) => `${placeholder}.${name.slice("verity-".length)}`)
+      );
+      const provider = Object.fromEntries(
+        names.map((name) => {
+          const { models, options: source } = config.provider[name];
+          if (!models || typeof models !== "object" || Array.isArray(models))
+            throw new Error("Invalid OpenCode model gateway configuration");
+          const apiKey = name === "verity" ? scopedAlias.has(source?.apiKey) ? source.apiKey : placeholder : `${placeholder}.${name.slice("verity-".length)}`;
+          return [
+            name,
+            {
               npm: "@opencode/ai/providers/openai-compatible",
               name: "Verity",
-              options: {
-                baseURL: `${gateway.origin}/opencode`,
-                apiKey: "verity-opencode-gateway-placeholder-v1"
-              },
+              options: { baseURL: `${gateway.origin}/opencode`, apiKey },
               models: Object.fromEntries(
                 Object.keys(models).map((model) => [model, { name: model }])
               )
             }
-          }
+          ];
         })
+      );
+      if (Object.keys(provider).length === 0)
+        throw new Error("Invalid OpenCode model gateway configuration");
+      await writeConfig(
+        join4(home, "config", "opencode.json"),
+        JSON.stringify({ autoupdate: false, provider })
       );
     }
     if (!activeSessionHomes.has(home)) {
@@ -1784,10 +1792,15 @@ function restrictedOpenCodePermissions() {
     { action: "verity_*", resource: "*", effect: "allow" }
   ];
 }
-function restrictedOpenCodePolicies() {
+function openCodeProviderNames(config) {
+  return Object.keys(config?.provider ?? {}).filter(
+    (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
+  );
+}
+function restrictedOpenCodePolicies(providers = ["verity"]) {
   return [
     { action: "provider.use", resource: "*", effect: "deny" },
-    { action: "provider.use", resource: "verity", effect: "allow" },
+    ...providers.map((resource) => ({ action: "provider.use", resource, effect: "allow" })),
     { action: "tool.use", resource: "*", effect: "deny" },
     { action: "tool.use", resource: "verity_*:*", effect: "allow" },
     { action: "skill.use", resource: "*", effect: "deny" },
@@ -1982,7 +1995,7 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
       await chown2(path, process.getuid(), process.getgid());
       if (request.gatewayToolsOnly === true) {
         const config = JSON.parse(await readFile3(path, "utf8"));
-        config.policies = restrictedOpenCodePolicies();
+        config.policies = restrictedOpenCodePolicies(openCodeProviderNames(config));
         config.permissions = restrictedOpenCodePermissions();
         await policyWrite(path, JSON.stringify(config), { mode: 420 });
       }
@@ -2107,21 +2120,17 @@ function normalSessionRoots(options, agentPath) {
   }
   return roots;
 }
-function openCodeProviderPolicies(configPath) {
+function configuredOpenCodeProviders(configPath) {
   const allowed = ["verity"];
   if (typeof configPath === "string") {
     try {
       const config = JSON.parse(readFileSync(configPath, "utf8"));
-      allowed.push(
-        ...Object.keys(config?.provider ?? {}).filter(
-          (name) => /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
-        )
-      );
+      return openCodeProviderNames(config);
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
     }
   }
-  return allowed.map((resource) => ({ action: "provider.use", resource, effect: "allow" }));
+  return allowed;
 }
 function agentLaunchSpec(request, options) {
   if (request.gatewayToolsOnly && request.knowledgeIsolation)
@@ -2210,10 +2219,14 @@ function agentLaunchSpec(request, options) {
           OPENCODE_CONFIG_CONTENT: JSON.stringify({
             instructions: request.knowledgeIsolation || request.gatewayToolsOnly ? [] : [join5(request.cwd, "AGENTS.md")],
             websearch: { provider: "exa" },
-            policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies() : [
+            policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies(
+              configuredOpenCodeProviders(options.env?.OPENCODE_CONFIG)
+            ) : [
               { action: "integration.use", resource: "plugin:*", effect: "deny" },
               { action: "provider.use", resource: "*", effect: "deny" },
-              ...openCodeProviderPolicies(options.env?.OPENCODE_CONFIG)
+              ...configuredOpenCodeProviders(options.env?.OPENCODE_CONFIG).map(
+                (resource) => ({ action: "provider.use", resource, effect: "allow" })
+              )
             ],
             permissions: request.gatewayToolsOnly ? restrictedOpenCodePermissions() : [
               { action: "external_directory", resource: "*", effect: "ask" },

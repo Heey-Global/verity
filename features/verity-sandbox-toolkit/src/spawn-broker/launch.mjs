@@ -39,6 +39,7 @@ import {
   planningRuntimeRoots,
   restrictedOpenCodePermissions,
   restrictedOpenCodePolicies,
+  openCodeProviderNames,
 } from './session-home.mjs';
 
 function claudePolicyRoots(command) {
@@ -122,22 +123,18 @@ function normalSessionRoots(options, agentPath) {
   return roots;
 }
 
-function openCodeProviderPolicies(configPath) {
+function configuredOpenCodeProviders(configPath) {
   // Read only the broker's mounted configuration, never a request-supplied path.
   const allowed = ['verity'];
   if (typeof configPath === 'string') {
     try {
       const config = JSON.parse(readFileSync(configPath, 'utf8'));
-      allowed.push(
-        ...Object.keys(config?.provider ?? {}).filter((name) =>
-          /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name),
-        ),
-      );
+      return openCodeProviderNames(config);
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
     }
   }
-  return allowed.map((resource) => ({ action: 'provider.use', resource, effect: 'allow' }));
+  return allowed;
 }
 
 export function agentLaunchSpec(request, options) {
@@ -252,11 +249,15 @@ export function agentLaunchSpec(request, options) {
                     : [join(request.cwd, 'AGENTS.md')],
                 websearch: { provider: 'exa' },
                 policies: request.gatewayToolsOnly
-                  ? restrictedOpenCodePolicies()
+                  ? restrictedOpenCodePolicies(
+                      configuredOpenCodeProviders(options.env?.OPENCODE_CONFIG),
+                    )
                   : [
                       { action: 'integration.use', resource: 'plugin:*', effect: 'deny' },
                       { action: 'provider.use', resource: '*', effect: 'deny' },
-                      ...openCodeProviderPolicies(options.env?.OPENCODE_CONFIG),
+                      ...configuredOpenCodeProviders(options.env?.OPENCODE_CONFIG).map(
+                        (resource) => ({ action: 'provider.use', resource, effect: 'allow' }),
+                      ),
                     ],
                 permissions: request.gatewayToolsOnly
                   ? restrictedOpenCodePermissions()

@@ -252,7 +252,8 @@ export function createEmbeddedSessionBackend(
           : await runtime.provisioner!.ensurePersonalSandbox(project.id, turnSandbox.userId);
         if (
           isOpenCodeSession &&
-          parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined
+          (!turnSandbox.projectDefault ||
+            parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined)
         ) {
           const providers = await openCodeProvidersFor(store, turnSandbox.userId);
           if (turnSandbox.projectDefault) {
