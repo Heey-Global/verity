@@ -25,6 +25,7 @@ type Options = {
   sender: Pick<PushSender, 'send'>;
   statePath: string;
   signal?: AbortSignal;
+  volatileCheckpoints?: Map<string, z.infer<typeof pendingAlertSchema>>;
 };
 
 function digest(value: unknown): string {
@@ -79,6 +80,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     await writeDurable(file(id), bytes, false);
     state.set(id, entry);
   };
+  for (const [id, entry] of options.volatileCheckpoints ?? []) state.set(id, entry);
   if (completeHistory) {
     // Preserve current Safe alerts even when one recipient keeps older alerts pending.
     const evicted = [...state.entries()]
@@ -89,6 +91,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     for (const { id } of evicted.slice(MAX_PENDING_ALERTS)) {
       await rm(file(id), { force: true });
       state.delete(id);
+      options.volatileCheckpoints?.delete(id);
       failures.push(new Error('The Safe approval alert backlog exceeded retained history'));
     }
   }
@@ -150,12 +153,24 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         continue;
       }
       accepted.add(recipient);
-      await save(id, next);
+      options.volatileCheckpoints?.set(id, next);
+      try {
+        await save(id, next);
+        options.volatileCheckpoints?.delete(id);
+      } catch (error) {
+        failures.push(error);
+      }
     }
-    if (!pending) {
-      const active = await options.store.listActiveDevicePushTokens();
-      if (active.every((token) => accepted.has(digest([token.authTokenId, token.expoToken])))) {
-        await save(id, 'complete');
+    const active = pending ? [] : await options.store.listActiveDevicePushTokens();
+    const complete =
+      !pending &&
+      active.every((token) => accepted.has(digest([token.authTokenId, token.expoToken])));
+    if (complete || options.volatileCheckpoints?.has(id)) {
+      try {
+        await save(id, complete ? 'complete' : { ...entry, accepted: [...accepted] });
+        options.volatileCheckpoints?.delete(id);
+      } catch (error) {
+        failures.push(error);
       }
     }
   }
@@ -166,10 +181,15 @@ export function startSafeApprovalDeviceAlerts(
   options: Options & { onError: (error: unknown) => void },
 ) {
   const controller = new AbortController();
+  const volatileCheckpoints = new Map<string, z.infer<typeof pendingAlertSchema>>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending = Promise.resolve();
   const poll = () => {
-    pending = deliverSafeApprovalDeviceAlerts({ ...options, signal: controller.signal })
+    pending = deliverSafeApprovalDeviceAlerts({
+      ...options,
+      signal: controller.signal,
+      volatileCheckpoints,
+    })
       .catch(options.onError)
       .finally(() => {
         if (!controller.signal.aborted) {
