@@ -563,9 +563,10 @@ export async function requestApprovalDeviceReset(options: { path: string }): Pro
   const marker = safeApprovalResetPath(options.path);
   const temporary = `${marker}.${randomBytes(8).toString('hex')}`;
   try {
-    const handle = await open(temporary, 'wx', 0o600);
+    const handle = await open(temporary, 'wx', 0o644);
     try {
-      await handle.writeFile(`${new Date().toISOString()}\n`);
+      await handle.writeFile(`${randomBytes(32).toString('hex')}\n`);
+      await handle.chmod(0o644);
       await handle.sync();
     } finally {
       await handle.close();
@@ -593,7 +594,24 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
     resetAt = new Date(Number(created / 1_000_000n)).toISOString();
     // Keep the marker identity in the format-1 log so the reset and its receipt
     // are committed together, including on filesystems with coarse timestamps.
-    resetId = createHash('sha256').update(`${request.dev}:${request.ino}:${created}`).digest('hex');
+    let nonce: string | undefined;
+    if (request.isFile() && request.size === 65n) {
+      const handle = await open(
+        marker,
+        constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+      );
+      try {
+        const bytes = Buffer.alloc(65);
+        const { bytesRead } = await handle.read(bytes);
+        const content = bytes.toString('ascii', 0, bytesRead);
+        if (/^[a-f0-9]{64}\n$/u.test(content)) nonce = content.trimEnd();
+      } finally {
+        await handle.close();
+      }
+    }
+    resetId =
+      nonce ??
+      createHash('sha256').update(`${request.dev}:${request.ino}:${created}`).digest('hex');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;

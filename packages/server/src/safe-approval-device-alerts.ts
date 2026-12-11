@@ -152,6 +152,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         pending = true;
         continue;
       }
+      if (result.ticketsAccepted === 0) continue;
       accepted.add(recipient);
       options.volatileCheckpoints?.set(id, next);
       try {
@@ -164,6 +165,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     const active = pending ? [] : await options.store.listActiveDevicePushTokens();
     const complete =
       !pending &&
+      accepted.size > 0 &&
       active.every((token) => accepted.has(digest([token.authTokenId, token.expoToken])));
     if (complete || options.volatileCheckpoints?.has(id)) {
       try {
