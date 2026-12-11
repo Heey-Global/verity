@@ -15,6 +15,7 @@ import {
   deviceRegistryStatement,
   newDevicePairingDigits,
   newPairingNonce,
+  safeApprovalDevicesClient,
   startDevicePairing,
 } from './safe-approval-devices-api.js';
 
@@ -147,5 +148,72 @@ describe('registry statements', () => {
       keyId: '76273516a125541e9f8f48cdaa5b632f80db8b0c92cb43fa56e1efc408dc3cbd',
     };
     expect(approvalDeviceKeyId(vector.publicKey)).toBe(vector.keyId);
+  });
+});
+
+describe('the registry client', () => {
+  // Every call goes to the route the Server registers, with the body the route parses.
+  it('sends each call to its route and parses the answers', async () => {
+    const { pairing } = relayed();
+    const device = {
+      keyId: 'c'.repeat(64),
+      publicKey: publicKey(),
+      label: 'Holger iPhone',
+      personId: 'holger',
+      addedAt: '2026-12-11T10:00:00Z',
+      addedBy: { kind: 'first-use' },
+    };
+    const calls: { path: string; method: string | undefined; body: unknown }[] = [];
+    const request = async (path: string, init: { method?: string; body?: unknown }) => {
+      calls.push({
+        path,
+        method: init.method,
+        body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+      });
+      const body =
+        path === '/safe/approval-devices' && init.method === 'GET'
+          ? { devices: [device], personId: 'holger' }
+          : path === '/safe/approval-devices'
+            ? { device }
+            : path === '/safe/approval-device-pairings' && init.method === 'GET'
+              ? { pairings: [pairing] }
+              : { pairing };
+      return new Response(JSON.stringify(body), { status: 200 });
+    };
+    const client = safeApprovalDevicesClient(request);
+    const approval = { statement: {}, signature: 'x' } as never;
+
+    expect((await client.list()).devices).toHaveLength(1);
+    expect(await client.enroll({ enrollment: approval })).toMatchObject({ keyId: device.keyId });
+    await client.remove(approval);
+    await client.pairings.start({ label: 'Holger iPad', commitment: pairing.commitment });
+    expect(await client.pairings.list()).toHaveLength(1);
+    await client.pairings.get(pairing.id);
+    await client.pairings.respond(pairing.id, {
+      keyId: device.keyId,
+      nonce: newPairingNonce(random),
+    });
+    await client.pairings.reveal(pairing.id, {
+      publicKey: device.publicKey,
+      nonce: newPairingNonce(random),
+    });
+    await client.pairings.approve(pairing.id, approval);
+    await client.pairings.cancel(pairing.id);
+
+    const base = '/safe/approval-device-pairings';
+    expect(calls.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      'GET /safe/approval-devices',
+      'POST /safe/approval-devices',
+      'POST /safe/approval-devices/remove',
+      `POST ${base}`,
+      `GET ${base}`,
+      `GET ${base}/${pairing.id}`,
+      `POST ${base}/${pairing.id}/response`,
+      `POST ${base}/${pairing.id}/reveal`,
+      `POST ${base}/${pairing.id}/approval`,
+      `DELETE ${base}/${pairing.id}`,
+    ]);
+    expect(calls[2]!.body).toEqual({ approval });
+    expect(calls[8]!.body).toEqual({ approval });
   });
 });
