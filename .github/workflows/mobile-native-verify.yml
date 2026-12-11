@@ -145,8 +145,13 @@ jobs:
             compile=true
           fi
           android=false
-          if [ "$compile" = true ] && [ -f "$signer" ]; then
-            android=true
+          if [ -f "$signer" ]; then
+            # The compatibility fingerprint above is iOS-only. Android-only
+            # autolinking can change independently with these build inputs.
+            if [ "$compile" = true ] || ! git diff --quiet "$BASE_SHA" HEAD -- \
+              package.json package-lock.json apps/mobile/package.json apps/mobile/app.config.ts; then
+              android=true
+            fi
           fi
           required=false
           if [ "$compile" = true ] || [ "$enrollment" = true ] || \
