@@ -27,9 +27,12 @@ export function createSafeApprovalDeviceClient(socketPath: string) {
       await requireRegistry();
       return enrollSafeApprovalDevice({ socketPath, enrollment });
     },
-    remove: async (approval: Parameters<typeof removeSafeApprovalDevice>[0]['approval']) => {
+    remove: async (
+      approval: Parameters<typeof removeSafeApprovalDevice>[0]['approval'],
+      expectedSignerPersonId: string,
+    ) => {
       await requireRegistry();
-      return removeSafeApprovalDevice({ socketPath, approval });
+      return removeSafeApprovalDevice({ socketPath, approval, expectedSignerPersonId });
     },
   };
 }
@@ -106,18 +109,11 @@ export function installSafeApprovalDeviceRoutes(
     }
     const { approval } = input.data;
     try {
-      const { devices } = await safe.list();
-      if (
-        !devices.some(
-          (device) =>
-            device.keyId === approval.statement.deviceKeyId && device.personId === personId,
-        )
-      ) {
-        return reply.code(403).send({ error: 'A device on your account must sign this removal.' });
-      }
-      const removedKeyId = await safe.remove(approval);
+      const removedKeyId = await safe.remove(approval, personId);
       return { removedKeyId };
     } catch (error) {
+      if (error instanceof SafeApprovalRefusedError && error.reason === 'unknown-device')
+        return reply.code(403).send({ error: 'A device on your account must sign this removal.' });
       return safeFailure(reply, error);
     }
   });

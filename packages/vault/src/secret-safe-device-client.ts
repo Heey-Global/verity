@@ -51,11 +51,16 @@ export async function enrollSafeApprovalDevice(options: {
 export async function removeSafeApprovalDevice(options: {
   socketPath: string;
   approval: DeviceSignedApproval;
+  expectedSignerPersonId?: string;
   timeoutMs?: number;
 }): Promise<string> {
   const answer = await approvalExchange(
     options.socketPath,
-    { type: 'approval-device-remove', approval: options.approval },
+    {
+      type: 'approval-device-remove',
+      approval: options.approval,
+      expectedSignerPersonId: options.expectedSignerPersonId,
+    },
     options.timeoutMs,
   );
   const frame = approvalDeviceRemovedFrameSchema.safeParse(answer);

@@ -432,6 +432,7 @@ export async function removeApprovalDevice(options: {
   path: string;
   safe: string;
   approval: DeviceSignedApproval;
+  expectedSignerPersonId?: string | undefined;
   now?: () => Date;
 }): Promise<string> {
   const parsed = deviceSignedApprovalSchema.safeParse(options.approval);
@@ -443,6 +444,11 @@ export async function removeApprovalDevice(options: {
     const { statement } = approval;
     if (statement.kind !== 'device-remove') throw new SafeApprovalRefusedError('wrong-kind');
     const approver = verifyRegisteredApproval(state, approval, { safe: options.safe, now });
+    if (
+      options.expectedSignerPersonId !== undefined &&
+      approver.personId !== options.expectedSignerPersonId
+    )
+      throw new SafeApprovalRefusedError('unknown-device');
     if (!state.devices.some((device) => device.keyId === statement.removedKeyId)) {
       throw new SafeApprovalRefusedError('not-registered');
     }
@@ -952,7 +958,11 @@ const enrollFrameSchema = z
   .object({ type: z.literal('approval-device-enroll'), enrollment: approvalDeviceEnrollmentSchema })
   .strict();
 const removeFrameSchema = z
-  .object({ type: z.literal('approval-device-remove'), approval: deviceSignedApprovalSchema })
+  .object({
+    type: z.literal('approval-device-remove'),
+    approval: deviceSignedApprovalSchema,
+    expectedSignerPersonId: secretContractIdSchema.optional(),
+  })
   .strict();
 export const approvalDevicesFrameSchema = z
   .object({
@@ -1014,6 +1024,7 @@ export async function answerApprovalDeviceFrame(
       path,
       safe,
       approval: remove.data.approval,
+      expectedSignerPersonId: remove.data.expectedSignerPersonId,
       ...(options.now === undefined ? {} : { now: options.now }),
     });
     return { type: 'approval-device-removed', keyId } satisfies z.infer<

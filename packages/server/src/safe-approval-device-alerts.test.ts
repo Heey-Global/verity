@@ -46,6 +46,8 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
   try {
     await deliverSafeApprovalDeviceAlerts(options);
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b']);
+    // The pending record retains the event even after the Safe log rolls over.
+    result.log.shift();
     await deliverSafeApprovalDeviceAlerts(options);
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b', 'b']);
     result.log.push({ event: 'reset', at: '2026-12-11T09:02:00Z' });
