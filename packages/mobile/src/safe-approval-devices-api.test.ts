@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   approvalDeviceKeyId,
+  answerDevicePairing,
   confirmingPairingDigits,
   DevicePairingMismatchError,
   deviceRegistryStatement,
@@ -24,25 +25,30 @@ const publicKey = () => Buffer.concat([Buffer.from([4]), randomBytes(64)]).toStr
 function relayed() {
   const ipad = { label: 'Holger iPad', personId: 'holger', publicKey: publicKey() };
   const started = startDevicePairing(ipad.publicKey, random);
-  const confirmer = { keyId: 'c'.repeat(64), nonce: newPairingNonce(random) };
-  const pairing: DevicePairing = {
+  const waiting: DevicePairing = {
     id: 'AAECAwQFBgcICQoLDA0ODw',
     personId: ipad.personId,
     label: ipad.label,
     commitment: started.commitment,
     expiresAt: '2026-12-11T10:05:00Z',
+    state: 'waiting',
+  };
+  const answer = answerDevicePairing(waiting, 'c'.repeat(64), random);
+  const confirmer = answer.response;
+  const pairing: DevicePairing = {
+    ...waiting,
     state: 'revealed',
     response: confirmer,
     reveal: started.reveal,
   };
-  return { ipad, started, confirmer, pairing };
+  return { ipad, started, answer, confirmer, pairing };
 }
 
 describe('adding a device by comparing digits', () => {
   it('shows the same digits on both devices through an honest relay', () => {
-    const { ipad, started, confirmer, pairing } = relayed();
+    const { ipad, started, answer, pairing } = relayed();
     const onIpad = newDevicePairingDigits(pairing, { ...ipad, reveal: started.reveal });
-    const onIphone = confirmingPairingDigits(pairing, confirmer);
+    const onIphone = confirmingPairingDigits(pairing, answer);
     expect(onIpad).toMatch(/^\d{6}$/u);
     expect(onIphone).toBe(onIpad);
   });
@@ -58,18 +64,18 @@ describe('adding a device by comparing digits', () => {
   // Each case is a relay changing one thing between the devices. The device that notices
   // must refuse: showing digits computed from the relayed value would let them match.
   it('refuses a relay that swapped a value on its way', () => {
-    const { ipad, started, confirmer, pairing } = relayed();
+    const { ipad, started, answer, confirmer, pairing } = relayed();
     const own = { ...ipad, reveal: started.reveal };
     expect(() =>
       confirmingPairingDigits(
         { ...pairing, response: { ...confirmer, nonce: newPairingNonce(random) } },
-        confirmer,
+        answer,
       ),
     ).toThrow(DevicePairingMismatchError);
     expect(() =>
       confirmingPairingDigits(
         { ...pairing, reveal: { ...started.reveal, publicKey: publicKey() } },
-        confirmer,
+        answer,
       ),
     ).toThrow(DevicePairingMismatchError);
     expect(() => newDevicePairingDigits({ ...pairing, label: 'Other' }, own)).toThrow(
@@ -83,7 +89,16 @@ describe('adding a device by comparing digits', () => {
       { ...pairing, response: { ...confirmer, nonce: newPairingNonce(random) } },
       own,
     );
-    expect(swapped).not.toBe(confirmingPairingDigits(pairing, confirmer));
+    expect(swapped).not.toBe(confirmingPairingDigits(pairing, answer));
+    // A relay that saw the random value and then committed to a key of its own: the
+    // confirming device holds the commitment it answered, so the swap is refused.
+    const forged = startDevicePairing(publicKey(), random);
+    expect(() =>
+      confirmingPairingDigits(
+        { ...pairing, commitment: forged.commitment, reveal: forged.reveal },
+        answer,
+      ),
+    ).toThrow(DevicePairingMismatchError);
   });
 
   it('keeps the commitment the contract defines', () => {

@@ -154,28 +154,60 @@ export function newDevicePairingDigits(
 }
 
 /**
- * The digits on the confirming device, once the new device revealed its key. Uses the
- * response this device sent, never the relayed one: a relay that swapped it is refused,
- * and so is a key that does not match the commitment the request started with.
+ * What a confirming device answered: its own random value, and the request as it stood
+ * before the answer. Only those count later; a relay could otherwise post a new commitment
+ * after seeing the random value and search for one whose digits match.
  */
-export function confirmingPairingDigits(
+export interface DevicePairingAnswer {
+  pairingId: string;
+  response: DevicePairingResponse;
+  commitment: string;
+  label: string;
+  personId: string;
+}
+
+/** Takes up a waiting request: keeps what it committed to, with a fresh random value. */
+export function answerDevicePairing(
   pairing: DevicePairing,
-  own: DevicePairingResponse,
-): string {
+  keyId: string,
+  random: Random,
+): DevicePairingAnswer {
+  if (pairing.state !== 'waiting') throw new Error('Another device already answered this request.');
+  return {
+    pairingId: pairing.id,
+    response: { keyId, nonce: newPairingNonce(random) },
+    commitment: pairing.commitment,
+    label: pairing.label,
+    personId: pairing.personId,
+  };
+}
+
+/**
+ * The digits on the confirming device, once the new device revealed its key. Everything
+ * but the reveal comes from this device's own answer: a relay that changed the response,
+ * commitment, label or person afterwards is refused, and so is a key that does not match
+ * the commitment the device answered.
+ */
+export function confirmingPairingDigits(pairing: DevicePairing, own: DevicePairingAnswer): string {
   if (pairing.state !== 'revealed' && pairing.state !== 'approved')
     throw new Error('The new device has not shown its key yet.');
   if (
-    pairing.response.keyId !== own.keyId ||
-    pairing.response.nonce !== own.nonce ||
-    sha256Hex(devicePairingCommitmentPreimage(pairing.reveal)) !== pairing.commitment
+    pairing.id !== own.pairingId ||
+    pairing.response.keyId !== own.response.keyId ||
+    pairing.response.nonce !== own.response.nonce ||
+    pairing.commitment !== own.commitment ||
+    pairing.label !== own.label ||
+    pairing.personId !== own.personId ||
+    sha256Hex(devicePairingCommitmentPreimage(pairing.reveal)) !== own.commitment
   )
     throw new DevicePairingMismatchError();
-  return digitsOf(pairing, pairing.reveal, own);
+  return digitsOf(own, pairing.reveal, own.response);
 }
 
 /** The key ID of a public key: SHA-256 of its 65 decoded bytes. */
 export function approvalDeviceKeyId(publicKey: string): string {
-  const padded = publicKey.replace(/-/gu, '+').replace(/_/gu, '/');
+  const standard = publicKey.replace(/-/gu, '+').replace(/_/gu, '/');
+  const padded = standard.padEnd(Math.ceil(standard.length / 4) * 4, '=');
   const bytes = Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
   return Array.from(sha256(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }

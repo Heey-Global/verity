@@ -1,7 +1,8 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, verify } from 'node:crypto';
 
 import {
   DEVICE_PAIRING_MAX_SECONDS,
+  deviceApprovalSigningText,
   devicePairingApprovalSchema,
   devicePairingCommitmentPreimage,
   devicePairingIdSchema,
@@ -9,6 +10,7 @@ import {
   devicePairingRevealSchema,
   devicePairingStartSchema,
   type DevicePairing,
+  type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 import type { EventStore } from '@verity/store';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -53,6 +55,31 @@ const NOTIFY_INTERVAL_MS = 30_000;
 
 function sha256(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/** Whether `approval` is signed by the raw P-256 point `publicKey`, as the Safe checks it. */
+function signedBy(publicKey: string, approval: DeviceSignedApproval): boolean {
+  const raw = Buffer.from(publicKey, 'base64url');
+  if (raw.length !== 65 || raw[0] !== 4) return false;
+  try {
+    return verify(
+      'sha256',
+      Buffer.from(deviceApprovalSigningText(approval.statement)),
+      {
+        key: {
+          kty: 'EC',
+          crv: 'P-256',
+          x: raw.subarray(1, 33).toString('base64url'),
+          y: raw.subarray(33).toString('base64url'),
+        },
+        format: 'jwk',
+        dsaEncoding: 'ieee-p1363',
+      },
+      Buffer.from(approval.signature, 'base64url'),
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDevicePairingDeps) {
@@ -267,9 +294,30 @@ export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDeviceP
       statement.deviceKeyId !== current.response.keyId ||
       statement.device.publicKey !== current.reveal.publicKey ||
       statement.device.label !== current.label ||
-      statement.device.personId !== current.personId
+      statement.device.personId !== current.personId ||
+      statement.device.keyId !==
+        createHash('sha256')
+          .update(Buffer.from(current.reveal.publicKey, 'base64url'))
+          .digest('hex')
     )
       return reply.code(400).send({ error: 'The approval does not match this request.' });
+    // Only the answering device's real signature fixes the request, so nobody else who was
+    // asked can end it with a forged one the Safe would refuse.
+    let devices;
+    try {
+      ({ devices } = await deps.registry.list());
+    } catch {
+      return reply.code(503).send({ error: 'The Secret Safe device registry is unavailable.' });
+    }
+    const signer = devices.find((device) => device.keyId === statement.deviceKeyId);
+    if (
+      signer === undefined ||
+      signer.personId !== personId ||
+      !signedBy(signer.publicKey, input.data.approval)
+    )
+      return reply.code(403).send({ error: 'Approve with the device that answered this request.' });
+    if (pairings.get(current.id) !== pairing || Date.parse(current.expiresAt) <= now())
+      return notFound(reply);
 
     const approved: Pairing = {
       ...pairing,

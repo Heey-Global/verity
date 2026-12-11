@@ -3,17 +3,17 @@
 // further one by comparing six digits, and removing one. Signing asks for the biometric
 // check, so every function that signs is one the person started.
 import {
+  answerDevicePairing,
   approvalDeviceKeyId,
   confirmingPairingDigits,
   deviceApprovalSigningText,
   deviceRegistryStatement,
   newDevicePairingDigits,
-  newPairingNonce,
   startDevicePairing,
   type ApprovalDevice,
   type DeviceApprovalStatement,
   type DevicePairing,
-  type DevicePairingResponse,
+  type DevicePairingAnswer,
   type DevicePairingReveal,
   type DeviceSignedApproval,
   type RegisteredApprovalDevice,
@@ -203,9 +203,15 @@ export async function finishAddingThisDevice(
   const state = await loadApprovalDevices(client, projectId);
   if (state.thisDevice !== undefined) return state.thisDevice;
   const local = await ensureLocalKey(client, state, started.label);
+  const { statement } = approved.approval;
+  // The Safe would refuse a mismatch too, but only after this device signed behind a
+  // biometric prompt for nothing.
   if (
-    approved.approval.statement.kind !== 'device-add' ||
-    local.publicKey !== started.reveal.publicKey
+    statement.kind !== 'device-add' ||
+    local.publicKey !== started.reveal.publicKey ||
+    statement.device.publicKey !== local.publicKey ||
+    statement.device.label !== started.label ||
+    statement.device.personId !== started.personId
   )
     throw new Error('This request was for another key on this device. Start again.');
   return client.safeSecrets.approvalDevices.enroll({
@@ -214,28 +220,31 @@ export async function finishAddingThisDevice(
   });
 }
 
-/** An answer this device gave; it computes the digits from its own random value only. */
-export interface ConfirmingPairing {
-  pairingId: string;
-  response: DevicePairingResponse;
-}
-
-/** Takes up a request on a registered device by sending a fresh random value. */
+/**
+ * Takes up a request on a registered device. It reads the request first and keeps its
+ * commitment, label and person with a fresh random value; the digits later come from
+ * those, never from what the relay reports after the answer.
+ */
 export async function answerPairing(
   client: VerityClient,
   projectId: string,
   pairingId: string,
-): Promise<ConfirmingPairing> {
+): Promise<DevicePairingAnswer> {
   const state = await loadApprovalDevices(client, projectId);
   if (state.thisDevice === undefined) throw new Error('This device does not approve secrets.');
-  const response = { keyId: state.thisDevice.keyId, nonce: newPairingNonce(getRandomBytes) };
-  await client.safeSecrets.approvalDevices.pairings.respond(pairingId, response);
-  return { pairingId, response };
+  const pairings = client.safeSecrets.approvalDevices.pairings;
+  const answer = answerDevicePairing(
+    await pairings.get(pairingId),
+    state.thisDevice.keyId,
+    getRandomBytes,
+  );
+  await pairings.respond(pairingId, answer.response);
+  return answer;
 }
 
 /** The digits to compare, once the new device revealed its key. */
-export function confirmingDigits(answer: ConfirmingPairing, pairing: DevicePairing): string {
-  return confirmingPairingDigits(pairing, answer.response);
+export function confirmingDigits(answer: DevicePairingAnswer, pairing: DevicePairing): string {
+  return confirmingPairingDigits(pairing, answer);
 }
 
 /**
@@ -245,10 +254,10 @@ export function confirmingDigits(answer: ConfirmingPairing, pairing: DevicePairi
 export async function confirmPairing(
   client: VerityClient,
   projectId: string,
-  answer: ConfirmingPairing,
+  answer: DevicePairingAnswer,
   pairing: DevicePairing,
 ): Promise<DevicePairing> {
-  confirmingPairingDigits(pairing, answer.response);
+  confirmingPairingDigits(pairing, answer);
   if (pairing.state !== 'revealed') throw new Error('The new device has not shown its key yet.');
   const state = await loadApprovalDevices(client, projectId);
   const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
@@ -257,8 +266,8 @@ export async function confirmPairing(
   const device: ApprovalDevice = {
     keyId: approvalDeviceKeyId(pairing.reveal.publicKey),
     publicKey: pairing.reveal.publicKey,
-    label: pairing.label,
-    personId: pairing.personId,
+    label: answer.label,
+    personId: answer.personId,
   };
   const approval = await signed(
     local.handle,
