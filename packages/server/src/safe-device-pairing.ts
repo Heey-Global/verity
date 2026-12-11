@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 
 import {
   DEVICE_PAIRING_MAX_SECONDS,
+  devicePairingApprovalSchema,
   devicePairingCommitmentPreimage,
   devicePairingIdSchema,
   devicePairingResponseSchema,
@@ -243,6 +244,40 @@ export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDeviceP
     pairings.set(current.id, revealed);
     reply.header('cache-control', 'no-store');
     return { pairing: revealed.request };
+  });
+
+  /**
+   * The confirming device's signed device-add, after the person compared the digits. It
+   * must name exactly the revealed key, the request's label and person, and be signed by
+   * the device that answered; the new device then submits it with its own enrollment.
+   */
+  app.post('/safe/approval-device-pairings/:id/approval', async (request, reply) => {
+    const personId = person(request, reply);
+    if (personId === undefined) return reply;
+    const pairing = visible((request.params as { id: string }).id, personId);
+    if (pairing === undefined || !pairing.confirmers.has(personId)) return notFound(reply);
+    const input = devicePairingApprovalSchema.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ error: 'Invalid device approval.' });
+    const { request: current } = pairing;
+    if (current.state !== 'revealed')
+      return reply.code(409).send({ error: 'This request is not waiting for an approval.' });
+    const { statement } = input.data.approval;
+    if (
+      statement.kind !== 'device-add' ||
+      statement.deviceKeyId !== current.response.keyId ||
+      statement.device.publicKey !== current.reveal.publicKey ||
+      statement.device.label !== current.label ||
+      statement.device.personId !== current.personId
+    )
+      return reply.code(400).send({ error: 'The approval does not match this request.' });
+
+    const approved: Pairing = {
+      ...pairing,
+      request: { ...current, state: 'approved', approval: input.data.approval },
+    };
+    pairings.set(current.id, approved);
+    reply.header('cache-control', 'no-store');
+    return { pairing: approved.request };
   });
 
   /** Cancel or deny: the person who started it, or anyone asked to confirm it. */

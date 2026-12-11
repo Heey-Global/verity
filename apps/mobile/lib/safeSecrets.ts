@@ -123,6 +123,40 @@ async function pinnedClassicKey(client: VerityClient, projectId: string) {
   return key;
 }
 
+/**
+ * The Safe's identity as device statements name it: the fingerprint of its X25519 import
+ * key (ADR 0038). Taken from this device's pin, never from what the Server reports. A
+ * device that pinned only the hybrid key accepts the X25519 key once the Safe proves it
+ * holds it for that hybrid key, and pins it from then on.
+ */
+export async function pinnedSafeIdentity(client: VerityClient, projectId: string): Promise<string> {
+  const classicPinKey = await pinStorageKey(client, 'v1');
+  if ((await SecureStore.getItemAsync(classicPinKey)) !== null)
+    return safeImportKeyFingerprint((await pinnedClassicKey(client, projectId)).publicKey);
+  // Pins the hybrid key on first use, or the X25519 key on a Safe without one.
+  await pinnedImportKey(client, projectId);
+  const hybridPin = await SecureStore.getItemAsync(await pinStorageKey(client, 'v2'));
+  if (hybridPin === null)
+    return safeImportKeyFingerprint((await pinnedClassicKey(client, projectId)).publicKey);
+  const classic = await client.safeSecrets.importKey(projectId);
+  if (classic.publicKey.length !== 44) throw new SafeKeyChangedError();
+  const { challenge, secret } = createSafeImportChallenge(getRandomBytes);
+  try {
+    const answer = await client.safeSecrets.hybridImportKey(projectId, challenge);
+    if (
+      answer === undefined ||
+      safeImportKeyFingerprint(answer.key.publicKey) !== hybridPin ||
+      !verifySafeImportUpgrade(classic, secret, answer)
+    )
+      throw new SafeKeyChangedError();
+  } finally {
+    secret.fill(0);
+  }
+  const fingerprint = safeImportKeyFingerprint(classic.publicKey);
+  await SecureStore.setItemAsync(classicPinKey, fingerprint);
+  return fingerprint;
+}
+
 function ownerFor(
   usage: SafeSecretUsage,
   projectId: string,

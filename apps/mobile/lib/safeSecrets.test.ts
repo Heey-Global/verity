@@ -13,6 +13,7 @@ import { VerityApiError, type SafeSecret, type VerityClient } from '@verity/mobi
 import {
   createSafeSecret,
   replaceSafeSecretValue,
+  pinnedSafeIdentity,
   SafeKeyChangedError,
   safeKeyChanged,
   usableSecretCount,
@@ -273,6 +274,39 @@ describe('the hybrid Safe key (ADR 0037)', () => {
     await save(verity);
     safe = hybridSafe();
     expect(await safeKeyChanged(verity, 'shop')).toBe(true);
+  });
+});
+
+describe('the Safe identity for device statements (ADR 0038)', () => {
+  const pin = (key: string) =>
+    createHash('sha256').update(Buffer.from(key, 'base64')).digest('hex');
+
+  it('names the X25519 key, proven by the Safe when only the hybrid key is pinned', async () => {
+    const safe = hybridSafe();
+    const { client: verity } = client(
+      () => safe.classic.publicKey,
+      (challenge) => safe.answer(challenge),
+    );
+    expect(await pinnedSafeIdentity(verity, 'shop')).toBe(pin(safe.classic.publicKey));
+    // The X25519 pin now holds, so a later Server cannot swap that key either.
+    expect([...mockItems.values()].sort()).toEqual(
+      [pin(safe.classic.publicKey), pin(safe.hybrid.publicKey)].sort(),
+    );
+  });
+
+  // The Server hands out the X25519 key; without the Safe's proof for the pinned hybrid
+  // key it could name another Safe, and devices would sign statements for it.
+  it('refuses an X25519 key the pinned Safe did not vouch for', async () => {
+    const safe = hybridSafe();
+    let classic = safe.classic.publicKey;
+    const { client: verity } = client(
+      () => classic,
+      (challenge) => safe.answer(challenge),
+    );
+    // First use pins the hybrid key only.
+    expect(await safeKeyChanged(verity, 'shop')).toBe(false);
+    classic = safePublicKey();
+    await expect(pinnedSafeIdentity(verity, 'shop')).rejects.toBeInstanceOf(SafeKeyChangedError);
   });
 });
 

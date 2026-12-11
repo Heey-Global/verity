@@ -106,6 +106,7 @@ describe('device pairing relay', () => {
       ['GET', `${base}/:id`],
       ['POST', `${base}/:id/response`],
       ['POST', `${base}/:id/reveal`],
+      ['POST', `${base}/:id/approval`],
       ['DELETE', `${base}/:id`],
     ] as const)
       expect(pairedRoutePolicy(method, url)).toEqual({ kind: 'active_user' });
@@ -156,6 +157,39 @@ describe('device pairing relay', () => {
     });
     expect(onIphone).toMatch(/^\d{6}$/u);
     expect(onIphone).toBe(onIpad);
+
+    // Only a device-add by the answering device, for exactly this key and name, passes on.
+    const approval = (fields: { label?: string; signer?: string }) => ({
+      approval: {
+        statement: {
+          v: 1,
+          kind: 'device-add',
+          safe: 'a'.repeat(64),
+          approvalId: randomBytes(16).toString('base64url'),
+          deviceKeyId: fields.signer ?? iphone.keyId,
+          issuedAt: '2026-12-11T10:00:00Z',
+          expiresAt: '2026-12-11T10:05:00Z',
+          device: {
+            keyId: keyId('ipad'),
+            publicKey: ipad.reveal.publicKey,
+            label: fields.label ?? ipad.label,
+            personId: 'holger',
+          },
+        },
+        signature: randomBytes(64).toString('base64url'),
+      },
+    });
+    const url = `${base}/${id}/approval`;
+    expect((await relay.call('holger', 'POST', url, approval({ label: 'Renamed' }))).status).toBe(
+      400,
+    );
+    expect(
+      (await relay.call('holger', 'POST', url, approval({ signer: keyId('other') }))).status,
+    ).toBe(400);
+    const approved = await relay.call('holger', 'POST', url, approval({}));
+    expect(approved.status).toBe(200);
+    expect(approved.body.pairing.state).toBe('approved');
+    expect((await relay.call('holger', 'POST', url, approval({}))).status).toBe(409);
   });
 
   it('asks every registered device when the person has none yet', async () => {

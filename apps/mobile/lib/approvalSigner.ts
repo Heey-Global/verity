@@ -122,3 +122,8 @@ export async function signApprovalText(handle: string, signingText: string): Pro
   const der = await requireSigner().sign(handle, signingText);
   return approvalSignatureFromDer(decodeBase64(der));
 }
+
+/** Removes a key from secure hardware once its device no longer approves. */
+export async function deleteApprovalSigningKey(handle: string): Promise<void> {
+  await requireSigner().deleteKey(handle);
+}

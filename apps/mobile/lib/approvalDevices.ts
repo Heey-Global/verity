@@ -1,0 +1,297 @@
+// This device as a Secret Safe approval device (docs/adr/0038-device-signed-approvals.md):
+// its key in secure hardware, setting up the first device of an instance, adding a
+// further one by comparing six digits, and removing one. Signing asks for the biometric
+// check, so every function that signs is one the person started.
+import {
+  approvalDeviceKeyId,
+  confirmingPairingDigits,
+  deviceApprovalSigningText,
+  deviceRegistryStatement,
+  newDevicePairingDigits,
+  newPairingNonce,
+  startDevicePairing,
+  type ApprovalDevice,
+  type DeviceApprovalStatement,
+  type DevicePairing,
+  type DevicePairingResponse,
+  type DevicePairingReveal,
+  type DeviceSignedApproval,
+  type RegisteredApprovalDevice,
+  type VerityClient,
+} from '@verity/mobile';
+import { CryptoDigestAlgorithm, digestStringAsync, getRandomBytes } from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+
+import {
+  createApprovalSigningKey,
+  deleteApprovalSigningKey,
+  signApprovalText,
+} from './approvalSigner';
+import { deviceLabel } from './deviceLabel';
+import { pinnedSafeIdentity } from './safeSecrets';
+import { getServerProfile } from './serverProfile';
+
+/** The key this device keeps for one Safe and account: only the handle into secure hardware. */
+interface LocalKey {
+  handle: string;
+  keyId: string;
+  publicKey: string;
+  label: string;
+}
+
+/** What the Safe and this device know about this device. */
+export interface ApprovalDevicesState {
+  safe: string;
+  personId: string;
+  devices: RegisteredApprovalDevice[];
+  /** This device's registry entry, once the Safe accepted its key. */
+  thisDevice: RegisteredApprovalDevice | undefined;
+}
+
+/** A device label the contracts accept: printable ASCII, so it hashes alike everywhere. */
+export function approvalDeviceLabel(name = deviceLabel()): string {
+  const ascii = name
+    .replace(/[‘’]/gu, "'")
+    .replace(/[^\x20-\x7e]/gu, '')
+    .trim()
+    .slice(0, 64)
+    .trim();
+  return ascii === '' ? 'Verity device' : ascii;
+}
+
+async function storageKey(client: VerityClient, safe: string, personId: string) {
+  const instance = getServerProfile()?.serverId ?? client.liveBaseUrl();
+  const hash = await digestStringAsync(
+    CryptoDigestAlgorithm.SHA256,
+    JSON.stringify([instance, safe, personId]),
+  );
+  return `verity.approvalKey.${hash}`;
+}
+
+async function readLocalKey(key: string): Promise<LocalKey | undefined> {
+  const stored = await SecureStore.getItemAsync(key);
+  if (stored === null) return undefined;
+  try {
+    return JSON.parse(stored) as LocalKey;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The registry, with this device's entry when its stored key is in it. Read before every
+ * attempt to register: a registration whose reply was lost has already succeeded, and its
+ * key must be kept rather than replaced.
+ */
+export async function loadApprovalDevices(
+  client: VerityClient,
+  projectId: string,
+): Promise<ApprovalDevicesState> {
+  const safe = await pinnedSafeIdentity(client, projectId);
+  const { devices, personId } = await client.safeSecrets.approvalDevices.list();
+  const local = await readLocalKey(await storageKey(client, safe, personId));
+  const thisDevice =
+    local === undefined ? undefined : devices.find((device) => device.keyId === local.keyId);
+  return { safe, personId, devices, thisDevice };
+}
+
+/** This device's key for the Safe and account, created once and kept across attempts. */
+async function ensureLocalKey(
+  client: VerityClient,
+  state: ApprovalDevicesState,
+  label: string,
+): Promise<LocalKey> {
+  const key = await storageKey(client, state.safe, state.personId);
+  const existing = await readLocalKey(key);
+  if (existing !== undefined) return existing;
+  const created = await createApprovalSigningKey();
+  const local = { ...created, label };
+  await SecureStore.setItemAsync(key, JSON.stringify(local));
+  return local;
+}
+
+async function signed(handle: string, statement: DeviceApprovalStatement) {
+  const signature = await signApprovalText(handle, deviceApprovalSigningText(statement));
+  return { statement, signature } satisfies DeviceSignedApproval;
+}
+
+function deviceOf(local: LocalKey, personId: string): ApprovalDevice {
+  return { keyId: local.keyId, publicKey: local.publicKey, label: local.label, personId };
+}
+
+async function signEnrollment(state: ApprovalDevicesState, local: LocalKey) {
+  return signed(
+    local.handle,
+    deviceRegistryStatement(
+      { kind: 'device-enroll', device: deviceOf(local, state.personId) },
+      { safe: state.safe, signerKeyId: local.keyId, now: Date.now(), random: getRandomBytes },
+    ),
+  );
+}
+
+/**
+ * Sets this device up as the first approval device of the instance, after the biometric
+ * check. The Safe accepts a self-signed enrollment only while its registry is empty.
+ */
+export async function enrollFirstApprovalDevice(
+  client: VerityClient,
+  projectId: string,
+  label = approvalDeviceLabel(),
+): Promise<RegisteredApprovalDevice> {
+  const state = await loadApprovalDevices(client, projectId);
+  if (state.thisDevice !== undefined) return state.thisDevice;
+  if (state.devices.length > 0)
+    throw new Error('Another device already approves secrets. Confirm this one there.');
+  const local = await ensureLocalKey(client, state, label);
+  return client.safeSecrets.approvalDevices.enroll({
+    enrollment: await signEnrollment(state, local),
+  });
+}
+
+/** A request this device started; the random value never leaves it before the answer. */
+export interface NewDevicePairing {
+  pairing: DevicePairing;
+  reveal: DevicePairingReveal;
+  label: string;
+  personId: string;
+}
+
+/** Starts adding this device: a fresh random value and commitment for every request. */
+export async function startAddingThisDevice(
+  client: VerityClient,
+  projectId: string,
+  label = approvalDeviceLabel(),
+): Promise<NewDevicePairing> {
+  const state = await loadApprovalDevices(client, projectId);
+  if (state.thisDevice !== undefined) throw new Error('This device already approves secrets.');
+  const local = await ensureLocalKey(client, state, label);
+  const { reveal, commitment } = startDevicePairing(local.publicKey, getRandomBytes);
+  const pairing = await client.safeSecrets.approvalDevices.pairings.start({
+    label: local.label,
+    commitment,
+  });
+  return { pairing, reveal, label: local.label, personId: state.personId };
+}
+
+/**
+ * Once a registered device answered: reveals the key and returns the digits to show. The
+ * new device reveals once per request, and only to a request that still names its own
+ * commitment, label and person.
+ */
+export async function revealThisDevice(
+  client: VerityClient,
+  started: NewDevicePairing,
+  answered: DevicePairing,
+): Promise<{ pairing: DevicePairing; digits: string }> {
+  const digits = newDevicePairingDigits(answered, started);
+  const pairing = await client.safeSecrets.approvalDevices.pairings.reveal(
+    answered.id,
+    started.reveal,
+  );
+  return { pairing, digits };
+}
+
+/** After the other device approved: signs this device's enrollment and submits both. */
+export async function finishAddingThisDevice(
+  client: VerityClient,
+  projectId: string,
+  started: NewDevicePairing,
+  approved: DevicePairing,
+): Promise<RegisteredApprovalDevice> {
+  if (approved.state !== 'approved') throw new Error('The request has not been approved yet.');
+  newDevicePairingDigits(approved, started);
+  const state = await loadApprovalDevices(client, projectId);
+  if (state.thisDevice !== undefined) return state.thisDevice;
+  const local = await ensureLocalKey(client, state, started.label);
+  if (
+    approved.approval.statement.kind !== 'device-add' ||
+    local.publicKey !== started.reveal.publicKey
+  )
+    throw new Error('This request was for another key on this device. Start again.');
+  return client.safeSecrets.approvalDevices.enroll({
+    enrollment: await signEnrollment(state, local),
+    approval: approved.approval,
+  });
+}
+
+/** An answer this device gave; it computes the digits from its own random value only. */
+export interface ConfirmingPairing {
+  pairingId: string;
+  response: DevicePairingResponse;
+}
+
+/** Takes up a request on a registered device by sending a fresh random value. */
+export async function answerPairing(
+  client: VerityClient,
+  projectId: string,
+  pairingId: string,
+): Promise<ConfirmingPairing> {
+  const state = await loadApprovalDevices(client, projectId);
+  if (state.thisDevice === undefined) throw new Error('This device does not approve secrets.');
+  const response = { keyId: state.thisDevice.keyId, nonce: newPairingNonce(getRandomBytes) };
+  await client.safeSecrets.approvalDevices.pairings.respond(pairingId, response);
+  return { pairingId, response };
+}
+
+/** The digits to compare, once the new device revealed its key. */
+export function confirmingDigits(answer: ConfirmingPairing, pairing: DevicePairing): string {
+  return confirmingPairingDigits(pairing, answer.response);
+}
+
+/**
+ * The person saw matching digits and confirms with the biometric check: signs a
+ * device-add for exactly the revealed key and hands it to the new device.
+ */
+export async function confirmPairing(
+  client: VerityClient,
+  projectId: string,
+  answer: ConfirmingPairing,
+  pairing: DevicePairing,
+): Promise<DevicePairing> {
+  confirmingPairingDigits(pairing, answer.response);
+  if (pairing.state !== 'revealed') throw new Error('The new device has not shown its key yet.');
+  const state = await loadApprovalDevices(client, projectId);
+  const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
+  if (local === undefined || state.thisDevice?.keyId !== answer.response.keyId)
+    throw new Error('This device does not approve secrets.');
+  const device: ApprovalDevice = {
+    keyId: approvalDeviceKeyId(pairing.reveal.publicKey),
+    publicKey: pairing.reveal.publicKey,
+    label: pairing.label,
+    personId: pairing.personId,
+  };
+  const approval = await signed(
+    local.handle,
+    deviceRegistryStatement(
+      { kind: 'device-add', device },
+      { safe: state.safe, signerKeyId: local.keyId, now: Date.now(), random: getRandomBytes },
+    ),
+  );
+  return client.safeSecrets.approvalDevices.pairings.approve(pairing.id, approval);
+}
+
+/** Removes a device, this one included unless it is the last; the Safe has the last word. */
+export async function removeApprovalDevice(
+  client: VerityClient,
+  projectId: string,
+  removedKeyId: string,
+): Promise<void> {
+  const state = await loadApprovalDevices(client, projectId);
+  const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
+  if (local === undefined || state.thisDevice === undefined)
+    throw new Error('Remove devices from a device that approves secrets.');
+  if (state.devices.length <= 1)
+    throw new Error('The only device that approves secrets cannot be removed.');
+  const approval = await signed(
+    local.handle,
+    deviceRegistryStatement(
+      { kind: 'device-remove', removedKeyId },
+      { safe: state.safe, signerKeyId: local.keyId, now: Date.now(), random: getRandomBytes },
+    ),
+  );
+  await client.safeSecrets.approvalDevices.remove(approval);
+  if (removedKeyId === local.keyId) {
+    await SecureStore.deleteItemAsync(await storageKey(client, state.safe, state.personId));
+    await deleteApprovalSigningKey(local.handle);
+  }
+}
