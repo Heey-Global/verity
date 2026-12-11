@@ -119,19 +119,23 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
     const plainBindings = Array.from({ length: 14 }, (_, index) => ({
       secretAlias: plainSecret.name,
       env: `TOKEN_${index}`,
+      delivery: 'plaintext' as const,
     }));
-    const dopplerAlias = 'acme/prod/DOPPLER_TOKEN';
+    const dopplerProject = 'a'.repeat(64);
+    const dopplerConfig = 'p'.repeat(64);
+    const dopplerName = 'D'.repeat(128);
+    const dopplerAlias = `${dopplerProject}/${dopplerConfig}/${dopplerName}`;
+    const destinations = ['api.example.com'];
     const request = {
       serverId: 'shop-preview',
       command: 'npm run dev',
       workdir: 'apps/shop',
       secretBindings: [
-        { secretAlias: secret.name, env: 'TOKEN' },
+        { secretAlias: secret.name, env: 'TOKEN', delivery: 'placeholder' as const, destinations },
         ...plainBindings,
-        { secretAlias: dopplerAlias, env: 'EXTERNAL_TOKEN' },
+        { secretAlias: dopplerAlias, env: 'EXTERNAL_TOKEN', delivery: 'plaintext' as const },
       ],
     };
-    const destinations = ['api.example.com'];
     const approval = approve({
       kind: 'dev-server',
       projectId,
@@ -178,9 +182,9 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
         delivery: 'plaintext',
         source: {
           reference: dopplerAlias,
-          dopplerProject: 'acme',
-          dopplerConfig: 'prod',
-          secretName: 'DOPPLER_TOKEN',
+          dopplerProject,
+          dopplerConfig,
+          secretName: dopplerName,
           token: 'test-token',
         },
       },
@@ -197,6 +201,29 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
       reason: 'malformed',
     });
     await expect(run({ ...request, workdir: '.' })).rejects.toMatchObject({ reason: 'malformed' });
+    const dopplerSource = deliveries.at(-1)!.source;
+    await expect(
+      releaseSafeDevServerSecrets({
+        socketPath,
+        projectId,
+        request,
+        approval,
+        deliveries: [
+          ...deliveries.slice(0, -1),
+          {
+            delivery: 'placeholder',
+            source: dopplerSource,
+            placeholder: {
+              purpose: 'dev-server',
+              projectId,
+              peerFingerprint,
+              destinations,
+              ttlSeconds: 900,
+            },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ reason: 'malformed' });
     const [issued, ...plaintext] = await run();
     const doppler = plaintext.pop();
     expect(plaintext).toHaveLength(14);

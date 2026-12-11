@@ -7,10 +7,14 @@ import {
 } from '@verity/secret-contracts';
 import { z } from 'zod';
 
+const referenceSchema = z
+  .string()
+  .min(1)
+  .max(64 + 1 + 64 + 1 + 128);
 const nameSchema = z.string().min(1).max(256);
 export const dopplerSourceSchema = z
   .object({
-    reference: nameSchema,
+    reference: referenceSchema,
     dopplerProject: nameSchema,
     dopplerConfig: nameSchema,
     secretName: nameSchema,
@@ -35,7 +39,7 @@ export const builtinSecretSchema = z
   .strict();
 export const builtinSourceSchema = z
   .object({
-    reference: nameSchema,
+    reference: referenceSchema,
     storage: z.literal('builtin'),
     secret: builtinSecretSchema,
     ownerKey: wrappedOwnerKeySchema,

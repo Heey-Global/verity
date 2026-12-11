@@ -172,6 +172,22 @@ function uniqueSecrets<T>(schema: z.ZodType<T>, max: number, identity: (entry: T
 
 export const MAX_MANAGED_DEV_SERVER_SECRETS = 16;
 
+const managedDevServerBinding = {
+  secretAlias: brokeredSecretReferenceSchema.refine(
+    (value) => value.split('/').at(-1)!.length <= 128,
+  ),
+  // Match the catalog rule in normalizeManagedDevServerSecretBindings.
+  env: z
+    .string()
+    .regex(/^[A-Z_][A-Z0-9_]{0,127}$/u)
+    .refine(
+      (value) =>
+        !/^(?:VERITY_|DOPPLER_|LD_|DYLD_|MALLOC_|LC_|NODE_|PYTHON|BASH|ENV$|PATH$|HOME$|SHELL$|LANG$|USER$|LOGNAME$|HOSTALIASES$|LOCALDOMAIN$|RES_OPTIONS$|TMPDIR$|TZDIR$|PORT$|IFS$|CDPATH$|SHELLOPTS$|BASHOPTS$|GCONV_PATH$|GETCONF_DIR$|GLIBC_TUNABLES$|LOCPATH$|NLSPATH$|PERL|RUBY|JAVA_TOOL_OPTIONS$|_JAVA_OPTIONS$|JDK_JAVA_OPTIONS$)/u.test(
+          value,
+        ),
+    ),
+};
+
 export const managedDevServerApprovalRequestSchema = z
   .object({
     serverId: secretContractIdSchema,
@@ -191,23 +207,16 @@ export const managedDevServerApprovalRequestSchema = z
             .every((part) => part !== '' && part !== '.' && part !== '..' && !part.includes('\0')),
       ),
     secretBindings: uniqueSecrets(
-      z
-        .object({
-          secretAlias: brokeredSecretReferenceSchema.refine(
-            (value) => value.split('/').at(-1)!.length <= 128,
-          ),
-          // Match the catalog rule in normalizeManagedDevServerSecretBindings.
-          env: z
-            .string()
-            .regex(/^[A-Z_][A-Z0-9_]{0,127}$/u)
-            .refine(
-              (value) =>
-                !/^(?:VERITY_|DOPPLER_|LD_|DYLD_|MALLOC_|LC_|NODE_|PYTHON|BASH|ENV$|PATH$|HOME$|SHELL$|LANG$|USER$|LOGNAME$|HOSTALIASES$|LOCALDOMAIN$|RES_OPTIONS$|TMPDIR$|TZDIR$|PORT$|IFS$|CDPATH$|SHELLOPTS$|BASHOPTS$|GCONV_PATH$|GETCONF_DIR$|GLIBC_TUNABLES$|LOCPATH$|NLSPATH$|PERL|RUBY|JAVA_TOOL_OPTIONS$|_JAVA_OPTIONS$|JDK_JAVA_OPTIONS$)/u.test(
-                  value,
-                ),
-            ),
-        })
-        .strict(),
+      z.discriminatedUnion('delivery', [
+        z.object({ ...managedDevServerBinding, delivery: z.literal('plaintext') }).strict(),
+        z
+          .object({
+            ...managedDevServerBinding,
+            delivery: z.literal('placeholder'),
+            destinations: secretDestinationsSchema,
+          })
+          .strict(),
+      ]),
       MAX_MANAGED_DEV_SERVER_SECRETS,
       (binding) => binding.env,
     ),
@@ -388,9 +397,13 @@ export function deviceApprovalRequestPreimage(
 ): string {
   if (kind === 'dev-server') {
     const parsed = managedDevServerApprovalRequestSchema.parse(request);
-    const secretBindings = [...parsed.secretBindings].sort((a, b) =>
-      a.env < b.env ? -1 : a.env > b.env ? 1 : 0,
-    );
+    const secretBindings = parsed.secretBindings
+      .map((binding) =>
+        binding.delivery === 'placeholder'
+          ? { ...binding, destinations: [...binding.destinations].sort() }
+          : binding,
+      )
+      .sort((a, b) => (a.env < b.env ? -1 : a.env > b.env ? 1 : 0));
     return `${DEVICE_APPROVAL_REQUEST_DOMAIN}\n${kind}\n${canonicalJson({ ...parsed, secretBindings })}`;
   }
   const requestSchemas = {

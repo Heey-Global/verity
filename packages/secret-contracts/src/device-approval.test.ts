@@ -155,25 +155,29 @@ describe('device approval encoding (ADR 0038)', () => {
       serverId: 'shop-preview',
       command: 'npm run dev',
       workdir: 'apps/shop',
-      secretBindings: [{ secretAlias: 'API_TOKEN', env: 'TOKEN' }],
+      secretBindings: [{ secretAlias: 'API_TOKEN', env: 'TOKEN', delivery: 'plaintext' as const }],
     };
     const signed = deviceApprovalRequestPreimage('dev-server', start);
     expect(signed).toBe(
       'verity-device-approval-request-v1\ndev-server\n' +
-        '{"command":"npm run dev","secretBindings":[{"env":"TOKEN","secretAlias":"API_TOKEN"}],' +
+        '{"command":"npm run dev","secretBindings":[{"delivery":"plaintext","env":"TOKEN","secretAlias":"API_TOKEN"}],' +
         '"serverId":"shop-preview","workdir":"apps/shop"}',
     );
     for (const change of [
       { serverId: 'other-preview' },
       { command: 'npm run preview' },
       { workdir: '.' },
-      { secretBindings: [{ secretAlias: 'API_TOKEN', env: 'OTHER_TOKEN' }] },
+      {
+        secretBindings: [
+          { secretAlias: 'API_TOKEN', env: 'OTHER_TOKEN', delivery: 'plaintext' as const },
+        ],
+      },
     ]) {
       expect(deviceApprovalRequestPreimage('dev-server', { ...start, ...change })).not.toBe(signed);
     }
     const twoBindings = [
       ...start.secretBindings,
-      { secretAlias: 'OTHER_SECRET', env: 'ANOTHER_TOKEN' },
+      { secretAlias: 'OTHER_SECRET', env: 'ANOTHER_TOKEN', delivery: 'plaintext' as const },
     ];
     expect(
       deviceApprovalRequestPreimage('dev-server', { ...start, secretBindings: twoBindings }),
@@ -185,7 +189,7 @@ describe('device approval encoding (ADR 0038)', () => {
     );
     const requestWithAlias = (secretAlias: string) => ({
       ...start,
-      secretBindings: [{ secretAlias, env: 'TOKEN' }],
+      secretBindings: [{ secretAlias, env: 'TOKEN', delivery: 'plaintext' as const }],
     });
     expect(
       deviceApprovalRequestPreimage('dev-server', requestWithAlias('A'.repeat(128))),
@@ -197,7 +201,7 @@ describe('device approval encoding (ADR 0038)', () => {
       expect(() =>
         deviceApprovalRequestPreimage('dev-server', {
           ...start,
-          secretBindings: [{ secretAlias: 'API_TOKEN', env }],
+          secretBindings: [{ secretAlias: 'API_TOKEN', env, delivery: 'plaintext' }],
         }),
       ).toThrow();
     }

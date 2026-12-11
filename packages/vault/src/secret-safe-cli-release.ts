@@ -129,6 +129,16 @@ export async function releaseCliDeliveries(
     ) {
       throw new SafeApprovalRefusedError('malformed');
     }
+    if (
+      'delivery' in requested &&
+      (requested.delivery !== delivery.delivery ||
+        (requested.delivery === 'placeholder' &&
+          delivery.delivery === 'placeholder' &&
+          canonicalJson([...requested.destinations].sort()) !==
+            canonicalJson([...delivery.placeholder.destinations].sort())))
+    ) {
+      throw new SafeApprovalRefusedError('malformed');
+    }
     const sourceFingerprint = sha256(canonicalJson(delivery.source));
     const previousSource = sourceForAlias.get(requested.secretAlias);
     if (previousSource !== undefined && previousSource !== sourceFingerprint) {
