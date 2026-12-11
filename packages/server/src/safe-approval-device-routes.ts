@@ -23,6 +23,10 @@ export function createSafeApprovalDeviceClient(socketPath: string) {
       await requireRegistry();
       return listSafeApprovalDevices({ socketPath });
     },
+    listForAlerts: async () => {
+      await assertSecretSafeOperation(socketPath, 'device-security-alerts');
+      return listSafeApprovalDevices({ socketPath, includeSecurityAlerts: true });
+    },
     enroll: async (enrollment: Parameters<typeof enrollSafeApprovalDevice>[0]['enrollment']) => {
       await requireRegistry();
       return enrollSafeApprovalDevice({ socketPath, enrollment });

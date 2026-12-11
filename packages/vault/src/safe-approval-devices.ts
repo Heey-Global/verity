@@ -336,7 +336,10 @@ async function readSecurityAlertHistory(path: string): Promise<SafeApprovalLogEn
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '[]';
     throw error;
   });
-  return securityAlertLogSchema.parse(safeJson(text));
+  const parsed = securityAlertLogSchema.safeParse(safeJson(text));
+  if (parsed.success) return parsed.data;
+  console.warn('verity-agent-gateway: Safe approval security alert archive is damaged');
+  return [];
 }
 
 function mergeSecurityAlerts(entries: readonly SafeApprovalLogEntry[]): SafeApprovalLogEntry[] {
@@ -573,7 +576,9 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
       log: { since: now.toISOString(), total: 0, entries: [] },
     };
   }
-  await archiveEvictedSecurityAlert(path, state.log);
+  await archiveEvictedSecurityAlert(path, state.log).catch(() => {
+    console.warn('verity-agent-gateway: could not archive a Safe alert before host reset');
+  });
   await writeState(path, {
     ...state,
     devices: [],
@@ -999,7 +1004,12 @@ async function syncRegistryDirectory(path: string): Promise<void> {
   }
 }
 
-const listFrameSchema = z.object({ type: z.literal('approval-devices') }).strict();
+const listFrameSchema = z
+  .object({
+    type: z.literal('approval-devices'),
+    includeSecurityAlerts: z.literal(true).optional(),
+  })
+  .strict();
 const enrollFrameSchema = z
   .object({ type: z.literal('approval-device-enroll'), enrollment: approvalDeviceEnrollmentSchema })
   .strict();
@@ -1040,7 +1050,8 @@ export async function answerApprovalDeviceFrame(
   if (typeof type !== 'string' || !type.startsWith('approval-device')) return undefined;
   const { path, safe } = options;
   if (path === undefined || safe === undefined) throw new SafeApprovalRefusedError('unavailable');
-  if (listFrameSchema.safeParse(frame).success) {
+  const list = listFrameSchema.safeParse(frame);
+  if (list.success) {
     const state = await listApprovalDevices({
       path,
       safe,
@@ -1050,10 +1061,14 @@ export async function answerApprovalDeviceFrame(
       type: 'approval-devices',
       devices: state.devices,
       log: state.log.entries,
-      securityAlerts: mergeSecurityAlerts([
-        ...(await readSecurityAlertHistory(path)),
-        ...state.log.entries,
-      ]),
+      ...(list.data.includeSecurityAlerts === true
+        ? {
+            securityAlerts: mergeSecurityAlerts([
+              ...(await readSecurityAlertHistory(path)),
+              ...state.log.entries,
+            ]),
+          }
+        : {}),
       total: state.log.total,
     } satisfies z.infer<typeof approvalDevicesFrameSchema>;
   }

@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -81,7 +81,8 @@ it('binds registry mutations to the paired account and leaves signature enforcem
     request.localUserId = typeof user === 'string' ? user : null;
     done();
   });
-  installSafeApprovalDeviceRoutes(app, createSafeApprovalDeviceClient(socketPath));
+  const registry = createSafeApprovalDeviceClient(socketPath);
+  installSafeApprovalDeviceRoutes(app, registry);
   const url = '/safe/approval-devices';
   const post = (personId: string, payload: object, path = url) =>
     app.inject({ method: 'POST', url: path, headers: { 'x-test-user': personId }, payload });
@@ -121,6 +122,19 @@ it('binds registry mutations to the paired account and leaves signature enforcem
     expect(listing.headers['cache-control']).toBe('no-store');
     expect(listing.json()).toMatchObject({ personId: 'ben', devices: [anna.device, ben.device] });
 
+    const beforeRollover = await registry.list();
+    expect(beforeRollover).not.toHaveProperty('securityAlerts');
+    const [firstUse, addition] = beforeRollover.log;
+    expect(firstUse?.event).toBe('first-use');
+    expect(addition?.event).toBe('added');
+    const registryPath = join(root, 'approvals.json');
+    const fixture = JSON.parse(await readFile(registryPath, 'utf8')) as {
+      log: { since: string; total: number; entries: typeof beforeRollover.log };
+    };
+    fixture.log.total = 256;
+    fixture.log.entries = [firstUse!, ...Array<NonNullable<typeof addition>>(255).fill(addition!)];
+    await writeFile(registryPath, JSON.stringify(fixture));
+
     const removeBen = {
       approval: anna.approve({ kind: 'device-remove', removedKeyId: ben.device.keyId }),
     };
@@ -128,6 +142,10 @@ it('binds registry mutations to the paired account and leaves signature enforcem
     expect((await post('anna', removeBen, `${url}/remove`)).json()).toEqual({
       removedKeyId: ben.device.keyId,
     });
+    const afterRollover = await registry.list();
+    expect(afterRollover.log).not.toContainEqual(firstUse);
+    expect(afterRollover).not.toHaveProperty('securityAlerts');
+    expect((await registry.listForAlerts()).securityAlerts).toContainEqual(firstUse);
     const removeLast = {
       approval: anna.approve({ kind: 'device-remove', removedKeyId: anna.device.keyId }),
     };

@@ -43,7 +43,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
       throw error;
     },
   );
-  const state =
+  const state: z.infer<typeof checkpointSchema> =
     existing === undefined ? {} : checkpointSchema.parse(JSON.parse(existing.toString('utf8')));
   let changed = false;
   for (const [id, entry] of Object.entries(state)) {

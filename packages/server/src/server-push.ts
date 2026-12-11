@@ -153,7 +153,7 @@ export function registerPushShutdown(
     registry === undefined || statePath === undefined || pushSender === undefined
       ? undefined
       : startSafeApprovalDeviceAlerts({
-          registry,
+          registry: { list: registry.listForAlerts },
           statePath: join(dirname(statePath), 'safe-approval-device-alerts.json'),
           store: ctx.deps.eventStore,
           sender: pushSender,

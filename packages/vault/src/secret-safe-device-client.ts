@@ -15,10 +15,11 @@ import { approvalExchange, throwApprovalFailure } from './secret-http-service.js
 export async function listSafeApprovalDevices(options: {
   socketPath: string;
   timeoutMs?: number;
+  includeSecurityAlerts?: true;
 }): Promise<z.infer<typeof approvalDevicesFrameSchema>> {
   const answer = await approvalExchange(
     options.socketPath,
-    { type: 'approval-devices' },
+    { type: 'approval-devices', includeSecurityAlerts: options.includeSecurityAlerts },
     options.timeoutMs,
   );
   const frame = approvalDevicesFrameSchema.safeParse(answer);
