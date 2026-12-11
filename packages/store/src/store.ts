@@ -1379,8 +1379,8 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     return this.devicePushTokens.listDevicePushTokensForUsers(userIds);
   }
 
-  async listActiveDevicePushTokens(): Promise<DevicePushTokenRecord[]> {
-    return this.devicePushTokens.listDevicePushTokensForUsers();
+  async listActiveDevicePushTokens(authTokenId?: string): Promise<DevicePushTokenRecord[]> {
+    return this.devicePushTokens.listDevicePushTokensForUsers(undefined, authTokenId);
   }
 
   async listDevicePushTokens(): Promise<DevicePushTokenRecord[]> {

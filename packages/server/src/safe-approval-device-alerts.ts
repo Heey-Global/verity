@@ -118,6 +118,14 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         pending = true;
         continue;
       }
+      const eligible = await options.store.listActiveDevicePushTokens(token.authTokenId);
+      if (
+        !eligible.some(
+          (candidate) =>
+            candidate.authTokenId === token.authTokenId && candidate.expoToken === token.expoToken,
+        )
+      )
+        continue;
       const reset = entry.event === 'reset';
       const result = await options.sender
         .send(

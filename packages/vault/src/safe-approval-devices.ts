@@ -336,11 +336,31 @@ function withLog(
 const securityAlertPath = (path: string) => `${path}.security-alerts`;
 
 async function readSecurityAlertHistory(path: string): Promise<SafeApprovalLogEntry[]> {
-  const text = await readFile(securityAlertPath(path), 'utf8').catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '[]';
+  const file = await open(
+    securityAlertPath(path),
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+  ).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
     throw error;
   });
-  return securityAlertLogSchema.parse(safeJson(text));
+  if (file === undefined) return [];
+  try {
+    const stat = await file.stat();
+    const maxBytes = 128 * 1024;
+    if (!stat.isFile() || stat.size > maxBytes)
+      throw new Error('Invalid Safe approval alert archive');
+    const buffer = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset !== stat.size) throw new Error('Safe approval alert archive changed while reading');
+    return securityAlertLogSchema.parse(safeJson(buffer.subarray(0, offset).toString('utf8')));
+  } finally {
+    await file.close();
+  }
 }
 
 function mergeSecurityAlerts(entries: readonly SafeApprovalLogEntry[]): SafeApprovalLogEntry[] {

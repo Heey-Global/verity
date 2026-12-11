@@ -90,6 +90,7 @@ export class DevicePushTokenStore {
   /** The push tokens of the given users' devices, with the user each belongs to. */
   async listDevicePushTokensForUsers(
     userIds?: readonly string[],
+    authTokenId?: string,
   ): Promise<(DevicePushTokenRecord & { userId: string })[]> {
     if (userIds?.length === 0) return [];
     const query = this.db
@@ -106,12 +107,14 @@ export class DevicePushTokenStore {
       ])
       .where('u.status', '=', 'active')
       .orderBy('t.created_at', 'asc');
-    const rows = await (
+    const eligible =
       userIds === undefined
         ? query.where((eb) =>
             eb.or([eb('a.expires_at', 'is', null), eb('a.expires_at', '>', sql<Date>`now()`)]),
           )
-        : query.where('a.user_id', 'in', [...userIds])
+        : query.where('a.user_id', 'in', [...userIds]);
+    const rows = await (
+      authTokenId === undefined ? eligible : eligible.where('a.id', '=', authTokenId)
     ).execute();
     return rows.map((row) => ({
       authTokenId: row.auth_token_id,
