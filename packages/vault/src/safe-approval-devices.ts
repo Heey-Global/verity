@@ -320,13 +320,17 @@ function consume(
 
 function withLog(
   state: SafeApprovalState,
-  entries: readonly SafeApprovalLogEntry[],
+  entry: SafeApprovalLogEntry,
+  archiveAvailable: boolean,
 ): SafeApprovalState['log'] {
-  return {
-    since: state.log.since,
-    total: state.log.total + entries.length,
-    entries: [...state.log.entries, ...entries].slice(-SAFE_APPROVAL_LOG_LIMIT),
-  };
+  const entries = [...state.log.entries, entry];
+  if (entries.length > SAFE_APPROVAL_LOG_LIMIT) {
+    const ordinary = archiveAvailable
+      ? 0
+      : entries.findIndex((previous) => !isSecurityAlert(previous));
+    entries.splice(Math.max(0, ordinary), 1);
+  }
+  return { since: state.log.since, total: state.log.total + 1, entries };
 }
 
 const securityAlertPath = (path: string) => `${path}.security-alerts`;
@@ -355,22 +359,24 @@ function mergeSecurityAlerts(entries: readonly SafeApprovalLogEntry[]): SafeAppr
 async function archiveEvictedSecurityAlert(
   path: string,
   log: SafeApprovalState['log'],
-): Promise<void> {
+): Promise<boolean> {
   const oldest = log.entries[0];
   if (
     log.entries.length !== SAFE_APPROVAL_LOG_LIMIT ||
     oldest === undefined ||
     !isSecurityAlert(oldest)
   )
-    return;
+    return true;
   try {
     const history = await readSecurityAlertHistory(path);
     const updated = mergeSecurityAlerts([...history, oldest]);
     // Archive only a committed event, before the next registry write can evict it.
     await writeStateFile(securityAlertPath(path), JSON.stringify(updated), syncDirectory);
+    return true;
   } catch {
     // The operator must still be able to remove a device or reset the registry.
     console.warn('verity-agent-gateway: could not archive a Safe approval security alert');
+    return false;
   }
 }
 
@@ -462,12 +468,12 @@ export async function enrollApprovalDevice(options: {
       consumed = [statement, enrollment.approval.statement];
       logEntry = { at, event: 'added', keyId: statement.device.keyId, by: approver.keyId };
     }
-    await archiveEvictedSecurityAlert(options.path, state.log);
+    const archiveAvailable = await archiveEvictedSecurityAlert(options.path, state.log);
     await writeState(options.path, {
       ...state,
       devices: [...state.devices, entry],
       consumed: consume(state, consumed, now),
-      log: withLog(state, [logEntry]),
+      log: withLog(state, logEntry, archiveAvailable),
     });
     console.warn(
       `verity-agent-gateway: approval device ${entry.keyId} registered (${logEntry.event})`,
@@ -506,14 +512,16 @@ export async function removeApprovalDevice(options: {
     }
     if (state.devices.length === 1) throw new SafeApprovalRefusedError('last-device');
     const at = now.toISOString();
-    await archiveEvictedSecurityAlert(options.path, state.log);
+    const archiveAvailable = await archiveEvictedSecurityAlert(options.path, state.log);
     await writeState(options.path, {
       ...state,
       devices: state.devices.filter((device) => device.keyId !== statement.removedKeyId),
       consumed: consume(state, [statement], now),
-      log: withLog(state, [
+      log: withLog(
+        state,
         { at, event: 'removed', keyId: statement.removedKeyId, by: approver.keyId },
-      ]),
+        archiveAvailable,
+      ),
     });
     console.warn(
       `verity-agent-gateway: approval device ${statement.removedKeyId} removed by ${approver.keyId}`,
@@ -581,12 +589,12 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
       log: { since: now.toISOString(), total: 0, entries: [] },
     };
   }
-  await archiveEvictedSecurityAlert(path, state.log);
+  const archiveAvailable = await archiveEvictedSecurityAlert(path, state.log);
   await writeState(path, {
     ...state,
     devices: [],
     consumed: state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime()),
-    log: withLog(state, [{ at: now.toISOString(), event: 'reset' }]),
+    log: withLog(state, { at: now.toISOString(), event: 'reset' }, archiveAvailable),
   });
   // A crash before this unlink applies the reset once more, which only logs it again.
   await unlink(marker);
