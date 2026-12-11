@@ -1067,7 +1067,10 @@ export async function answerApprovalDeviceFrame(
       ...(list.data.includeSecurityAlerts === true
         ? {
             securityAlerts: mergeSecurityAlerts([
-              ...(await readSecurityAlertHistory(path)),
+              ...(await readSecurityAlertHistory(path).catch(() => {
+                console.warn('verity-agent-gateway: could not read archived Safe approval alerts');
+                return [];
+              })),
               ...state.log.entries,
             ]),
           }

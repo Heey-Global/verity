@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import type { EventStore } from '@verity/store';
 import { z } from 'zod';
@@ -13,7 +13,7 @@ const pendingAlertSchema = z.object({
   event: z.enum(['first-use', 'reset']),
   accepted: z.array(z.string()),
 });
-const checkpointSchema = z.record(z.string(), z.union([z.literal('complete'), pendingAlertSchema]));
+const checkpointSchema = z.union([z.literal('complete'), pendingAlertSchema]);
 const INTERVAL_MS = 60_000;
 const CHECKPOINT_BYTES = 2 * 1024 * 1024;
 const MAX_PENDING_ALERTS = 256;
@@ -43,80 +43,62 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         current.set(digest([entry.event, entry.at, entry.keyId]), entry.event);
     }
   }
-  const reportRegistryFailure = () => {
-    if ('error' in registry) throw registry.error;
+  const failures: unknown[] = 'error' in registry ? [registry.error] : [];
+  const reportFailures = () => {
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, 'Some Safe approval alerts failed');
   };
-  const existing = await readBounded(options.statePath, CHECKPOINT_BYTES).catch(
-    (error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw error;
-    },
-  );
-  const state: z.infer<typeof checkpointSchema> =
-    existing === undefined ? {} : checkpointSchema.parse(JSON.parse(existing.toString('utf8')));
+  await mkdir(options.statePath, { recursive: true, mode: 0o700 });
+  const state = new Map<string, z.infer<typeof checkpointSchema>>();
+  const unreadable = new Set<string>();
+  const file = (id: string) => join(options.statePath, `${id}.json`);
+  for (const name of await readdir(options.statePath)) {
+    if (!/^[a-f0-9]{64}\.json$/u.test(name)) continue;
+    const id = name.slice(0, -5);
+    try {
+      const bytes = await readBounded(file(id), CHECKPOINT_BYTES);
+      const entry = checkpointSchema.parse(JSON.parse(bytes.toString('utf8')));
+      if (entry === 'complete' && 'result' in registry && !current.has(id)) {
+        await rm(file(id), { force: true });
+      } else {
+        state.set(id, entry);
+      }
+    } catch (error) {
+      failures.push(error);
+      unreadable.add(id);
+    }
+  }
+  const save = async (id: string, entry: z.infer<typeof checkpointSchema>) => {
+    const bytes = Buffer.from(JSON.stringify(entry));
+    if (bytes.length > CHECKPOINT_BYTES) throw new Error('Safe approval alert checkpoint is full');
+    await writeDurable(file(id), bytes, false);
+    state.set(id, entry);
+  };
+  let pendingCount = [...state.values()].filter((entry) => entry !== 'complete').length;
+  for (const [id, event] of current) {
+    if (options.signal?.aborted === true) return;
+    if (state.has(id) || unreadable.has(id)) continue;
+    if (pendingCount >= MAX_PENDING_ALERTS) break;
+    await save(id, { event, accepted: [] });
+    pendingCount += 1;
+  }
+  if (pendingCount === 0) return reportFailures();
   const recipients = (await options.store.listDevicePushTokens()).map((token) => ({
     token,
     id: digest([token.authTokenId, token.expoToken]),
   }));
   const currentRecipients = new Set(recipients.map(({ id }) => id));
-  let changed = false;
-  let pendingCount = 0;
-  for (const [id, entry] of Object.entries(state)) {
-    if (entry === 'complete') {
-      if ('result' in registry && !current.has(id)) {
-        delete state[id];
-        changed = true;
-      }
-      continue;
-    }
-    const accepted = entry.accepted.filter((recipient) => currentRecipients.has(recipient));
-    if (currentRecipients.size === accepted.length) {
-      if ('error' in registry || current.has(id)) state[id] = 'complete';
-      else delete state[id];
-      changed = true;
-      continue;
-    }
-    pendingCount += 1;
-    if (accepted.length !== entry.accepted.length) {
-      state[id] = { ...entry, accepted };
-      changed = true;
-    }
-  }
-  for (const [id, event] of current) {
-    if (state[id] !== undefined) continue;
-    if (pendingCount >= MAX_PENDING_ALERTS) break;
-    state[id] = { event, accepted: [] };
-    if (Buffer.byteLength(JSON.stringify(state)) > CHECKPOINT_BYTES) {
-      delete state[id];
-      break;
-    }
-    pendingCount += 1;
-    changed = true;
-  }
-  const outstanding = Object.entries(state).flatMap(([id, entry]) =>
-    entry === 'complete' ? [] : [{ id, entry }],
-  );
-  if (!changed && outstanding.length === 0) return reportRegistryFailure();
-  await mkdir(dirname(options.statePath), { recursive: true, mode: 0o700 });
-  const save = () => {
-    const bytes = Buffer.from(JSON.stringify(state));
-    if (bytes.length > CHECKPOINT_BYTES) throw new Error('Safe approval alert checkpoint is full');
-    return writeDurable(options.statePath, bytes, false);
-  };
-  if (changed) await save();
-  for (const { id, entry } of outstanding) {
-    const accepted = new Set(entry.accepted);
+  for (const [id, entry] of state) {
+    if (entry === 'complete') continue;
+    const accepted = new Set(
+      entry.accepted.filter((recipient) => currentRecipients.has(recipient)),
+    );
     let pending = false;
     for (const { token, id: recipient } of recipients) {
       if (options.signal?.aborted === true) return;
       if (accepted.has(recipient)) continue;
       const next = { event: entry.event, accepted: [...accepted, recipient] };
-      const previous = state[id];
-      state[id] = next;
-      const fits = Buffer.byteLength(JSON.stringify(state)) <= CHECKPOINT_BYTES;
-      if (previous === undefined) delete state[id];
-      else state[id] = previous;
-      if (!fits) {
+      if (Buffer.byteLength(JSON.stringify(next)) > CHECKPOINT_BYTES) {
         pending = true;
         continue;
       }
@@ -142,15 +124,13 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         continue;
       }
       accepted.add(recipient);
-      state[id] = next;
-      await save();
+      await save(id, next);
     }
     if (!pending) {
-      state[id] = 'complete';
-      await save();
+      await save(id, 'complete');
     }
   }
-  reportRegistryFailure();
+  reportFailures();
 }
 
 export function startSafeApprovalDeviceAlerts(

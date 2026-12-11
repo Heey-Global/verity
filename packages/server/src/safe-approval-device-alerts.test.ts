@@ -48,7 +48,7 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     },
     store: { listDevicePushTokens: async () => tokens },
     sender: { send },
-    statePath: join(root, 'checkpoint.json'),
+    statePath: join(root, 'checkpoints'),
   };
   try {
     await deliverSafeApprovalDeviceAlerts(options);
