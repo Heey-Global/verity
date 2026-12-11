@@ -19,6 +19,7 @@ on:
       - 'apps/mobile/package.json'
       - 'apps/mobile/patches/**'
       - 'apps/mobile/plugins/**'
+      - 'apps/mobile/react-native.config.*'
       - 'apps/mobile/targets/**'
       # OTA promotion only moves an already-published EAS branch. It neither
       # changes nor rebuilds the native app.
@@ -150,7 +151,7 @@ jobs:
             # autolinking can change independently with these build inputs.
             if [ "$compile" = true ] || ! git diff --quiet "$BASE_SHA" HEAD -- \
               package.json package-lock.json apps/mobile/package.json apps/mobile/app.config.ts \
-              .github/workflows/mobile-native-verify.yml; then
+              'apps/mobile/react-native.config.*' .github/workflows/mobile-native-verify.yml; then
               android=true
             fi
           fi

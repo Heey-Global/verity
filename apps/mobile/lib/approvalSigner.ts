@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 type NativeSigner = {
   availability(): Promise<string>;
   createKey(): Promise<{ handle: string; publicKey: string }>;
+  deleteKey(handle: string): Promise<void>;
   sign(handle: string, signingText: string): Promise<string>;
 };
 
@@ -93,14 +94,27 @@ export function approvalSignatureFromDer(bytes: Uint8Array): string {
 
 /** Store only the opaque handle locally alongside the server registration. */
 export async function createApprovalSigningKey() {
-  const { handle, publicKey } = await requireSigner().createKey();
-  const point = decodeBase64(publicKey);
-  if (point.length !== 65 || point[0] !== 4) {
-    throw new Error('Invalid P-256 public key returned by the approval signer.');
+  const signer = requireSigner();
+  const { handle, publicKey } = await signer.createKey();
+  try {
+    const point = decodeBase64(publicKey);
+    if (point.length !== 65 || point[0] !== 4) {
+      throw new Error('Invalid P-256 public key returned by the approval signer.');
+    }
+    const hash = new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, point));
+    const keyId = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    return { handle, keyId, publicKey: base64Url(point) };
+  } catch (error) {
+    try {
+      await signer.deleteKey(handle);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        'Could not prepare or remove the approval key.',
+      );
+    }
+    throw error;
   }
-  const hash = new Uint8Array(await digest(CryptoDigestAlgorithm.SHA256, point));
-  const keyId = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return { handle, keyId, publicKey: base64Url(point) };
 }
 
 /** Pass the UTF-8 text from the device-approval contract, including its domain prefix. */

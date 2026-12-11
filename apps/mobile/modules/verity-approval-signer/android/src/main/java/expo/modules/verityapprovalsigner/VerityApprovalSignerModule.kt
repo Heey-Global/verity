@@ -60,6 +60,11 @@ class VerityApprovalSignerModule : Module() {
       }
     }
 
+    AsyncFunction("deleteKey") { handle: String ->
+      require(UUID.fromString(handle).toString() == handle)
+      keyStore().deleteEntry(alias(handle))
+    }
+
     AsyncFunction("sign") { handle: String, text: String, promise: Promise ->
       val activity = appContext.currentActivity
       if (activity == null || biometricAvailability() != "available") {

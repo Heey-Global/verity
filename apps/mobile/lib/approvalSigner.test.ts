@@ -11,11 +11,13 @@ const mockAvailability = jest.fn();
 const mockCreateKey = jest.fn();
 const mockSign = jest.fn();
 const mockDigest = jest.fn();
+const mockDeleteKey = jest.fn();
 jest.mock('expo-modules-core', () => ({
   requireOptionalNativeModule: () => ({
     availability: mockAvailability,
     createKey: mockCreateKey,
     sign: mockSign,
+    deleteKey: mockDeleteKey,
   }),
 }));
 jest.mock('expo-crypto', () => ({
@@ -52,6 +54,13 @@ it('identifies the native public key by hashing the uncompressed point', async (
     publicKey: point.toString('base64url'),
   });
   expect(mockDigest).toHaveBeenCalledWith('SHA-256', Uint8Array.from(point));
+});
+
+it('removes a newly created key when its returned public key is invalid', async () => {
+  mockCreateKey.mockResolvedValue({ handle: 'invalid-key-handle', publicKey: 'BA==' });
+  mockDeleteKey.mockResolvedValue(undefined);
+  await expect(createApprovalSigningKey()).rejects.toThrow('Invalid P-256 public key');
+  expect(mockDeleteKey).toHaveBeenCalledWith('invalid-key-handle');
 });
 
 it('left-pads short integers and strips the DER sign byte', () => {
