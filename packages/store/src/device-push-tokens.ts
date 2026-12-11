@@ -89,10 +89,10 @@ export class DevicePushTokenStore {
 
   /** The push tokens of the given users' devices, with the user each belongs to. */
   async listDevicePushTokensForUsers(
-    userIds: readonly string[],
+    userIds?: readonly string[],
   ): Promise<(DevicePushTokenRecord & { userId: string })[]> {
-    if (userIds.length === 0) return [];
-    const rows = await this.db
+    if (userIds?.length === 0) return [];
+    const query = this.db
       .selectFrom('device_push_tokens as t')
       .innerJoin('auth_tokens as a', 'a.id', 't.auth_token_id')
       .innerJoin('users as u', 'u.id', 'a.user_id')
@@ -104,10 +104,11 @@ export class DevicePushTokenStore {
         't.updated_at',
         'a.user_id',
       ])
-      .where('a.user_id', 'in', [...userIds])
       .where('u.status', '=', 'active')
-      .orderBy('t.created_at', 'asc')
-      .execute();
+      .orderBy('t.created_at', 'asc');
+    const rows = await (
+      userIds === undefined ? query : query.where('a.user_id', 'in', [...userIds])
+    ).execute();
     return rows.map((row) => ({
       authTokenId: row.auth_token_id,
       expoToken: row.expo_token,

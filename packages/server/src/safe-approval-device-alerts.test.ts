@@ -46,7 +46,7 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
         return result;
       },
     },
-    store: { listDevicePushTokens: async () => tokens },
+    store: { listActiveDevicePushTokens: async () => tokens },
     sender: { send },
     statePath: join(root, 'checkpoints'),
   };
@@ -55,14 +55,17 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b']);
     // The pending record retains the event even after the Safe log rolls over.
     result.securityAlerts?.shift();
+    send.mockResolvedValueOnce({ ...baseResult, ticketsAccepted: 0, deferred: 1 });
     offline = true;
     await expect(deliverSafeApprovalDeviceAlerts(options)).rejects.toThrow('Safe offline');
     offline = false;
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b', 'b']);
     result.securityAlerts?.push({ event: 'reset', at: '2026-12-11T09:02:00Z' });
     result.total += 1;
+    send.mockResolvedValueOnce({ ...baseResult, ticketsAccepted: 0, deferred: 1 });
     await deliverSafeApprovalDeviceAlerts(options);
     expect(send.mock.calls.slice(3).map((call) => call[0].data.kind)).toEqual([
+      'safe-approval-device-first-use',
       'safe-approval-device-reset',
       'safe-approval-device-reset',
     ]);
@@ -73,7 +76,7 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     result.securityAlerts!.push(...archived);
     delete result.securityAlertsIncomplete;
     await deliverSafeApprovalDeviceAlerts(options);
-    expect(send).toHaveBeenCalledTimes(5);
+    expect(send).toHaveBeenCalledTimes(7);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -11,6 +11,7 @@ import type { SafeApprovalDeviceClient } from './safe-approval-device-routes.js'
 
 const pendingAlertSchema = z.object({
   event: z.enum(['first-use', 'reset']),
+  at: z.string(),
   accepted: z.array(z.string()),
 });
 const checkpointSchema = z.union([z.literal('complete'), pendingAlertSchema]);
@@ -20,7 +21,7 @@ const MAX_PENDING_ALERTS = 256;
 
 type Options = {
   registry: Pick<SafeApprovalDeviceClient, 'list'>;
-  store: Pick<EventStore, 'listDevicePushTokens'>;
+  store: Pick<EventStore, 'listActiveDevicePushTokens'>;
   sender: Pick<PushSender, 'send'>;
   statePath: string;
   signal?: AbortSignal;
@@ -36,11 +37,14 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     (result) => ({ result }) as const,
     (error: unknown) => ({ error }) as const,
   );
-  const current = new Map<string, z.infer<typeof pendingAlertSchema>['event']>();
+  const current = new Map<string, Omit<z.infer<typeof pendingAlertSchema>, 'accepted'>>();
   if ('result' in registry) {
     for (const entry of registry.result.securityAlerts ?? registry.result.log) {
       if (entry.event === 'first-use' || entry.event === 'reset')
-        current.set(digest([entry.event, entry.at, entry.keyId]), entry.event);
+        current.set(digest([entry.event, entry.at, entry.keyId]), {
+          event: entry.event,
+          at: entry.at,
+        });
     }
   }
   const completeHistory = 'result' in registry && registry.result.securityAlertsIncomplete !== true;
@@ -75,16 +79,26 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     await writeDurable(file(id), bytes, false);
     state.set(id, entry);
   };
-  let pendingCount = [...state.values()].filter((entry) => entry !== 'complete').length;
+  if (completeHistory) {
+    // Preserve current Safe alerts even when one recipient keeps older alerts pending.
+    const evicted = [...state.entries()]
+      .flatMap(([id, entry]) =>
+        entry !== 'complete' && !current.has(id) ? [{ id, at: entry.at }] : [],
+      )
+      .sort((a, b) => b.at.localeCompare(a.at));
+    for (const { id } of evicted.slice(MAX_PENDING_ALERTS)) {
+      await rm(file(id), { force: true });
+      state.delete(id);
+      failures.push(new Error('The Safe approval alert backlog exceeded retained history'));
+    }
+  }
   for (const [id, event] of current) {
     if (options.signal?.aborted === true) return;
     if (state.has(id) || unreadable.has(id)) continue;
-    if (pendingCount >= MAX_PENDING_ALERTS) break;
-    await save(id, { event, accepted: [] });
-    pendingCount += 1;
+    await save(id, { ...event, accepted: [] });
   }
-  if (pendingCount === 0) return reportFailures();
-  const recipients = (await options.store.listDevicePushTokens()).map((token) => ({
+  if ([...state.values()].every((entry) => entry === 'complete')) return reportFailures();
+  const recipients = (await options.store.listActiveDevicePushTokens()).map((token) => ({
     token,
     id: digest([token.authTokenId, token.expoToken]),
   }));
@@ -98,7 +112,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     for (const { token, id: recipient } of recipients) {
       if (options.signal?.aborted === true) return;
       if (accepted.has(recipient)) continue;
-      const next = { event: entry.event, accepted: [...accepted, recipient] };
+      const next = { ...entry, accepted: [...accepted, recipient] };
       if (Buffer.byteLength(JSON.stringify(next)) > CHECKPOINT_BYTES) {
         pending = true;
         continue;
