@@ -107,7 +107,11 @@ export class DevicePushTokenStore {
       .where('u.status', '=', 'active')
       .orderBy('t.created_at', 'asc');
     const rows = await (
-      userIds === undefined ? query : query.where('a.user_id', 'in', [...userIds])
+      userIds === undefined
+        ? query.where((eb) =>
+            eb.or([eb('a.expires_at', 'is', null), eb('a.expires_at', '>', sql<Date>`now()`)]),
+          )
+        : query.where('a.user_id', 'in', [...userIds])
     ).execute();
     return rows.map((row) => ({
       authTokenId: row.auth_token_id,
