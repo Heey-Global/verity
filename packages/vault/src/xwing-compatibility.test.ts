@@ -22,4 +22,11 @@ describe('X-Wing dependency compatibility', () => {
     expect(sealed.sharedSecret).toEqual(bytes(vector.ss));
     expect(XWing.decapsulate(bytes(vector.ct), bytes(vector.sk))).toEqual(bytes(vector.ss));
   });
+
+  // Envelope authentication also rejects a changed capsule, so test the KEM boundary directly.
+  it('refuses a low-order X25519 component before envelope authentication', () => {
+    const capsule = bytes(vector.ct);
+    capsule.fill(0, capsule.length - 32);
+    expect(() => XWing.decapsulate(capsule, bytes(vector.sk))).toThrow();
+  });
 });
