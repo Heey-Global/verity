@@ -3,6 +3,7 @@ import StopConfirmation from './stop-confirmation';
 import DeviceUnavailable from './device-unavailable';
 import DeviceSetup from './device-setup';
 import BrowserApproval from './browser-approval';
+import BrowserEmergencyStop from './browser-emergency-stop';
 import DevServerApproval from './dev-server-approval';
 import CliApproval from './cli-approval';
 import type { MockupSpec } from '../types';
@@ -26,6 +27,10 @@ export const deviceSignedApprovalsSpec: MockupSpec = {
     approval: { title: 'Device approval', Component: Approval },
     'secret-detail': { title: 'Secret protection', Component: SecretDetail },
     devices: { title: 'Approval devices', Component: Devices },
+    'browser-emergency-stop': {
+      title: 'Emergency stop in browser',
+      Component: BrowserEmergencyStop,
+    },
     'emergency-stop': { title: 'Emergency stop', Component: EmergencyStop },
     'canary-alert': { title: 'Canary alert', Component: CanaryAlert },
   },

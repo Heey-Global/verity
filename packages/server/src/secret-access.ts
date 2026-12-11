@@ -327,7 +327,7 @@ async function requireBuiltinDelivery(socketPath: string): Promise<void> {
   await requireSafe(socketPath, 'builtin');
   // Protection belongs to the Safe. A gateway without enforcement cannot
   // distinguish an unprotected secret from an already protected one.
-  await requireSafe(socketPath, 'secret-protection');
+  await requireSafe(socketPath, 'protected-delivery');
 }
 
 const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
@@ -341,6 +341,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   escrow: 'back up the key of secrets stored in Verity',
   placeholder: 'deliver secrets as placeholders bound to their destinations',
   'device-approval': 'check approvals signed on a registered device',
+  'protected-delivery': 'deliver built-in secrets with protection enforced on the connection',
   'secret-protection': 'enforce device-signed approvals for protected secrets',
   'emergency-stop': 'enforce project secret emergency stops',
 };
@@ -356,6 +357,7 @@ const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   // The approval registry lives beside the master key and needs it.
   'device-approval',
   'secret-protection',
+  'protected-delivery',
   'emergency-stop',
 ]);
 

@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const safe = vi.hoisted(() => ({
-  operations: new Set(['release', 'builtin', 'secret-protection', 'placeholder']),
+  operations: new Set([
+    'release',
+    'builtin',
+    'secret-protection',
+    'protected-delivery',
+    'placeholder',
+  ]),
   issueSecretPlaceholder: vi.fn(),
   releaseSecretValue: vi.fn(),
 }));
@@ -80,7 +86,13 @@ function setup(options: { socketPath?: string } = { socketPath: '/run/safe.sock'
 }
 
 beforeEach(() => {
-  safe.operations = new Set(['release', 'builtin', 'secret-protection', 'placeholder']);
+  safe.operations = new Set([
+    'release',
+    'builtin',
+    'secret-protection',
+    'protected-delivery',
+    'placeholder',
+  ]);
   safe.issueSecretPlaceholder.mockReset().mockResolvedValue(issued);
   safe.releaseSecretValue.mockReset();
 });
@@ -143,7 +155,7 @@ describe('placeholders through the Safe (ADR 0036)', () => {
   });
 
   it('blocks built-in placeholders on a gateway without protection and still delivers Doppler', async () => {
-    safe.operations.delete('secret-protection');
+    safe.operations.delete('protected-delivery');
     const { access, readBuiltin } = setup();
     await expect(
       access.placeholders.issue([builtin], { reference: 'API_TOKEN', person, request: issue }),

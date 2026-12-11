@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useWindowDimensions } from 'react-native';
 
 import {
   SettingsGroup,
@@ -10,8 +9,10 @@ import { Button, HintBox, Row } from '../../components/ui';
 import { ignore } from '../secret-safe/parts';
 
 export default function EmergencyStopMockup() {
-  const { width } = useWindowDimensions();
-  const browserPreview = width >= 768;
+  return <EmergencyStopPreview browser={false} />;
+}
+
+export function EmergencyStopPreview({ browser }: { browser: boolean }) {
   const [stopped, setStopped] = useState(true);
 
   return (
@@ -28,7 +29,7 @@ export default function EmergencyStopMockup() {
           title="Project secrets stopped"
           message="Stop #7 · Canary STRIPE_BACKUP_KEY triggered at 14:32 UTC. The Safe has revoked active placeholders."
         >
-          {browserPreview ? (
+          {browser ? (
             <Button label="Resume in the Verity app" onPress={ignore} size="small" />
           ) : (
             <Button label="Resume with Face ID" onPress={() => setStopped(false)} size="small" />

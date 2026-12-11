@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const safe = vi.hoisted(() => ({
-  operations: new Set(['use-http', 'release', 'builtin', 'secret-protection']),
+  operations: new Set([
+    'use-http',
+    'release',
+    'builtin',
+    'secret-protection',
+    'protected-delivery',
+  ]),
   useSecretHttp: vi.fn(),
   releaseSecretValue: vi.fn(),
 }));
@@ -85,7 +91,13 @@ const request = {
 } as const;
 
 beforeEach(() => {
-  safe.operations = new Set(['use-http', 'release', 'builtin', 'secret-protection']);
+  safe.operations = new Set([
+    'use-http',
+    'release',
+    'builtin',
+    'secret-protection',
+    'protected-delivery',
+  ]);
   safe.useSecretHttp.mockReset().mockResolvedValue({ status: 200, body: null });
   safe.releaseSecretValue.mockReset().mockResolvedValue(Buffer.from('value'));
 });
@@ -144,7 +156,7 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
 
   // A gateway without its master key cannot open the value. Asking anyway would turn a
   // configuration problem into a confusing refusal from the Safe.
-  it.each(['builtin', 'secret-protection'])(
+  it.each(['builtin', 'protected-delivery'])(
     'refuses built-in delivery when the gateway lacks %s',
     async (operation) => {
       safe.operations.delete(operation);
