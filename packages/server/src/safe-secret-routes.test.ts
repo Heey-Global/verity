@@ -611,6 +611,7 @@ it('serializes protection activation with replacement and refuses a stale value 
   const started = deferred();
   const finish = deferred();
   const reachedProtection = deferred();
+  let waitingForConcurrentActivation = false;
   safe.importValue = async (input) => {
     if (input.binding.version === 2) {
       started.resolve();
@@ -625,7 +626,11 @@ it('serializes protection activation with replacement and refuses a stale value 
   safe.protection = protection;
   const app = await server({ safe });
   app.addHook('preHandler', (request, _reply, done) => {
-    if (request.method === 'PUT' && request.url.endsWith('/protection'))
+    if (
+      waitingForConcurrentActivation &&
+      request.method === 'PUT' &&
+      request.url.endsWith('/protection')
+    )
       reachedProtection.resolve();
     done();
   });
@@ -666,14 +671,39 @@ it('serializes protection activation with replacement and refuses a stale value 
       envelope,
     });
     await started.promise;
+    waitingForConcurrentActivation = true;
     const activate = call(app, 'manager', 'PUT', `${url}/protection`, { approval });
     await reachedProtection.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
     finish.resolve();
     expect((await replace).statusCode).toBe(200);
     const response = await activate;
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ code: 'secret_changed' });
     expect(protection).not.toHaveBeenCalled();
+    const updated = await call(app, 'manager', 'GET', `${url}/protection`);
+    const fresh = updated.json<{ current: { version: number; valueSha256: string } }>().current;
+    const downgrade = {
+      ...approval,
+      statement: {
+        ...approval.statement,
+        protection: 'none',
+        current: fresh,
+        revision: 'A'.repeat(22),
+      },
+    };
+    const removed = await call(app, 'manager', 'PUT', `${url}/protection`, { approval: downgrade });
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json()).toEqual({ protection: 'none', current: fresh });
+    expect(protection).toHaveBeenLastCalledWith({
+      projectId: 'p1',
+      secretId: 's-token',
+      approval: downgrade,
+      current: expect.objectContaining({
+        storage: 'builtin',
+        secret: expect.objectContaining({ version: 2 }),
+      }),
+    });
   } finally {
     finish.resolve();
     await app.close();
