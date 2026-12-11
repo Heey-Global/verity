@@ -14,8 +14,6 @@ import {
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 
-import { viewerId } from './view-state-routes.js';
-
 export function createSafeApprovalDeviceClient(socketPath: string) {
   async function requireRegistry() {
     await assertSecretSafeOperation(socketPath, 'device-approval');
@@ -61,25 +59,44 @@ const removalBody = z.object({ approval: deviceSignedApprovalSchema }).strict();
 export function installSafeApprovalDeviceRoutes(
   app: FastifyInstance,
   safe: SafeApprovalDeviceClient,
+  onFirstUse?: () => Promise<void>,
 ) {
   app.get('/safe/approval-devices', async (request, reply) => {
+    const personId = request.localUserId;
+    if (personId == null)
+      return reply.code(401).send({ error: 'An authenticated account is required.' });
+
     reply.header('cache-control', 'no-store');
     try {
       const { devices } = await safe.list();
-      return { devices, personId: viewerId(request) };
+      return { devices, personId };
     } catch (error) {
       return safeFailure(reply, error);
     }
   });
 
   app.post('/safe/approval-devices', async (request, reply) => {
+    const personId = request.localUserId;
+    if (personId == null)
+      return reply.code(401).send({ error: 'An authenticated account is required.' });
+
     const input = approvalDeviceEnrollmentSchema.safeParse(request.body);
     if (!input.success) return reply.code(400).send({ error: 'Invalid device enrollment.' });
-    if (input.data.enrollment.statement.device.personId !== viewerId(request)) {
+    const { statement } = input.data.enrollment;
+    if (statement.kind !== 'device-enroll')
+      return reply.code(400).send({ error: 'Invalid device enrollment.' });
+    if (statement.device.personId !== personId) {
       return reply.code(403).send({ error: 'You can only enroll a device for your own account.' });
     }
     try {
       const device = await safe.enroll(input.data);
+      if (device.addedBy.kind === 'first-use' && onFirstUse !== undefined) {
+        try {
+          await onFirstUse();
+        } catch (error) {
+          request.log.warn({ err: error }, 'Safe first-use notification failed after enrollment');
+        }
+      }
       return reply.code(201).send({ device });
     } catch (error) {
       return safeFailure(reply, error);
@@ -87,12 +104,15 @@ export function installSafeApprovalDeviceRoutes(
   });
 
   app.post('/safe/approval-devices/remove', async (request, reply) => {
+    const personId = request.localUserId;
+    if (personId == null)
+      return reply.code(401).send({ error: 'An authenticated account is required.' });
+
     const input = removalBody.safeParse(request.body);
     if (!input.success || input.data.approval.statement.kind !== 'device-remove') {
       return reply.code(400).send({ error: 'Invalid signed device removal.' });
     }
     const { approval } = input.data;
-    const personId = viewerId(request);
     try {
       const { devices } = await safe.list();
       if (

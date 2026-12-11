@@ -7,7 +7,7 @@ import { deviceApprovalSigningText, type DeviceApprovalStatement } from '@verity
 import { startSecretHttpServer } from '@verity/vault';
 import { createSafeKeyring } from '@verity/vault/testing';
 import Fastify from 'fastify';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
 import { pairedRoutePolicy } from './paired-route-policy.js';
 import {
@@ -77,10 +77,12 @@ it('binds registry mutations to the paired account and leaves signature enforcem
   const app = Fastify();
   app.decorateRequest('localUserId', null);
   app.addHook('onRequest', (request, _reply, done) => {
-    request.localUserId = String(request.headers['x-test-user']);
+    const user = request.headers['x-test-user'];
+    request.localUserId = typeof user === 'string' ? user : null;
     done();
   });
-  installSafeApprovalDeviceRoutes(app, createSafeApprovalDeviceClient(socketPath));
+  const notifyFirstUse = vi.fn(async () => undefined);
+  installSafeApprovalDeviceRoutes(app, createSafeApprovalDeviceClient(socketPath), notifyFirstUse);
   const url = '/safe/approval-devices';
   const post = (personId: string, payload: object, path = url) =>
     app.inject({ method: 'POST', url: path, headers: { 'x-test-user': personId }, payload });
@@ -92,6 +94,13 @@ it('binds registry mutations to the paired account and leaves signature enforcem
 
     const anna = signer('anna', safe);
     const ben = signer('ben', safe);
+    const unauthenticated = await app.inject({
+      method: 'POST',
+      url,
+      payload: { enrollment: anna.enrollment() },
+    });
+    expect(unauthenticated.statusCode).toBe(401);
+    expect(notifyFirstUse).not.toHaveBeenCalled();
     const denied = await post('ben', { enrollment: anna.enrollment() });
     expect(denied.statusCode).toBe(403);
     const first = await post('anna', { enrollment: anna.enrollment() });
@@ -110,6 +119,7 @@ it('binds registry mutations to the paired account and leaves signature enforcem
         })
       ).statusCode,
     ).toBe(201);
+    expect(notifyFirstUse).toHaveBeenCalledOnce();
     const listing = await app.inject({ url, headers: { 'x-test-user': 'ben' } });
     expect(listing.headers['cache-control']).toBe('no-store');
     expect(listing.json()).toMatchObject({ personId: 'ben', devices: [anna.device, ben.device] });

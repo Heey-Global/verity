@@ -353,7 +353,22 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       installSafeEmergencyRoutes(app, { store: deps.eventStore, emergency: safeSecrets.emergency });
     }
     if (safeSecrets.approvalDevices !== undefined)
-      installSafeApprovalDeviceRoutes(app, safeSecrets.approvalDevices);
+      installSafeApprovalDeviceRoutes(
+        app,
+        safeSecrets.approvalDevices,
+        pushSender === undefined
+          ? undefined
+          : async () => {
+              await pushSender.send({
+                title: 'Secret Safe device registered',
+                body: 'A device has been registered as the first approval device on this server.',
+                categoryId: 'safe-approval-device',
+                data: { kind: 'safe-approval-device-first-use' },
+                priority: 'high',
+                sound: 'default',
+              });
+            },
+      );
     installSafeSecretShares(app, safeSecrets);
     installSecretDestinations(app, safeSecrets);
   }
