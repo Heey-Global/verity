@@ -30,37 +30,42 @@ const VECTOR = {
     'verity-device-pairing-v1\ndigits\n' +
     '{"confirmerKeyId":"76273516a125541e9f8f48cdaa5b632f80db8b0c92cb43fa56e1efc408dc3cbd",' +
     '"confirmerNonce":"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",' +
+    '"label":"Holger iPad",' +
     '"newNonce":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",' +
+    '"personId":"holger",' +
     '"publicKey":"BDycC-Md16yhl-yFA6-ohSeeU5VSMRm6Boi8WI0yiHDVPh7ZLlTwsKgZXyID0zamZ_mv_FQKU7HSkFWo9fdt4vY"}',
-  digitsSha256: '9413700ffffd4a2214af7169c073be9dda526f45226ef76bcec6013793d3a8ac',
-  digits: '301839',
+  digitsSha256: 'e4152d239270eb1f4c9b8783571a0caf27043fba300c389d690e52b6857584c3',
+  digits: '593059',
 };
 
+const device = { label: 'Holger iPad', personId: 'holger' };
 const reveal = { publicKey: VECTOR.publicKey, nonce: VECTOR.newNonce };
 const response = { keyId: VECTOR.confirmerKeyId, nonce: VECTOR.confirmerNonce };
 
 describe('device pairing', () => {
   it('reproduces the fixed vector', () => {
     expect(devicePairingCommitmentPreimage(reveal)).toBe(VECTOR.commitmentPreimage);
-    expect(devicePairingDigitsPreimage({ reveal, response })).toBe(VECTOR.digitsPreimage);
+    expect(devicePairingDigitsPreimage({ device, reveal, response })).toBe(VECTOR.digitsPreimage);
     expect(devicePairingDigits(VECTOR.digitsSha256)).toBe(VECTOR.digits);
   });
 
   it('pads the digits to six places and reads only the first four bytes', () => {
     expect(devicePairingDigits('000f4240' + 'f'.repeat(56))).toBe('000000');
     expect(devicePairingDigits('000003e7' + '0'.repeat(56))).toBe('000999');
-    expect(() => devicePairingDigits('9413700f')).toThrow();
+    expect(() => devicePairingDigits('e4152d23')).toThrow();
   });
 
   // Each input the Server could change on its way between the devices has to reach the
   // digits; one that did not would let it swap that value without the person noticing.
-  it('binds the digits to the key, both nonces and the confirming device', () => {
+  it('binds the digits to the key, both nonces, the confirming device and the name shown', () => {
     const otherNonce = 'QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8';
     const variants = [
-      { reveal: { ...reveal, publicKey: 'BA' + VECTOR.publicKey.slice(2) }, response },
-      { reveal: { ...reveal, nonce: otherNonce }, response },
-      { reveal, response: { ...response, nonce: otherNonce } },
-      { reveal, response: { ...response, keyId: 'b'.repeat(64) } },
+      { device, reveal: { ...reveal, publicKey: 'BA' + VECTOR.publicKey.slice(2) }, response },
+      { device, reveal: { ...reveal, nonce: otherNonce }, response },
+      { device, reveal, response: { ...response, nonce: otherNonce } },
+      { device, reveal, response: { ...response, keyId: 'b'.repeat(64) } },
+      { device: { ...device, label: 'Maya iPad' }, reveal, response },
+      { device: { ...device, personId: 'maya' }, reveal, response },
     ];
     for (const variant of variants)
       expect(devicePairingDigitsPreimage(variant)).not.toBe(VECTOR.digitsPreimage);

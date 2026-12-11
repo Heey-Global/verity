@@ -91,18 +91,25 @@ export function devicePairingCommitmentPreimage(reveal: DevicePairingReveal): st
 /**
  * The text whose SHA-256 gives the digits. It names the key the registered device will
  * sign for, both nonces, and that device's own key, so a request answered by one device
- * shows different digits than the same request answered by another.
+ * shows different digits than the same request answered by another. The label and person
+ * are in it too: the confirming screen asks about them, and the Server relays them, so a
+ * Server that renamed the device would change the digits rather than mislead the person.
  */
 export function devicePairingDigitsPreimage(input: {
+  device: { label: string; personId: string };
   reveal: DevicePairingReveal;
   response: DevicePairingResponse;
 }): string {
+  const label = deviceLabelSchema.parse(input.device.label);
+  const personId = secretContractIdSchema.parse(input.device.personId);
   const reveal = devicePairingRevealSchema.parse(input.reveal);
   const response = devicePairingResponseSchema.parse(input.response);
   return `${DEVICE_PAIRING_DOMAIN}\ndigits\n${canonicalJson({
     confirmerKeyId: response.keyId,
     confirmerNonce: response.nonce,
+    label,
     newNonce: reveal.nonce,
+    personId,
     publicKey: reveal.publicKey,
   })}`;
 }

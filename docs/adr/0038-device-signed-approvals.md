@@ -166,8 +166,11 @@ only after the other has committed, as in Bluetooth numeric comparison:
 3. The new device reveals its public key and `rN`. The registered device
    checks them against the commitment.
 4. Both compute the digits from SHA-256 over the domain, the public key, `rN`,
-   `rC` and the registered device's key ID: the first four bytes as an
-   unsigned big-endian number, modulo 1,000,000, as six digits.
+   `rC`, the registered device's key ID, and the new device's label and person:
+   the first four bytes as an unsigned big-endian number, modulo 1,000,000, as
+   six digits. The label and person are what the confirming screen asks
+   about, so a Server that renamed the device changes the digits instead of
+   misleading the person.
 
 A Server that relays a different key has to commit to it before it learns
 `rC`, and has to send a random value to the new device before that device
@@ -184,7 +187,14 @@ The request goes to the registered devices of the same person. A person
 with no registered device yet, such as a second member of the instance, is
 confirmed by any registered device of the instance; the Server notifies all
 of them. The Safe does not see this rule: it accepts any registered device's
-`device-add`, so the rule decides only where the request appears.
+`device-add`, so the rule decides only where the request appears, and a
+compromised Server can always claim that a person has no device yet.
+
+The comparison protects only when someone sees both screens. When the
+confirming device belongs to another person, its screen names the person and
+device and asks them to compare the digits with that device side by side,
+never over chat or a call, which the Server may relay too. A confirmer who
+approves without comparing accepts whatever key the Server sent.
 
 In the app, a device sets itself up when the person first allows a protected
 secret on it: the first device of the instance enrolls on first use, any
