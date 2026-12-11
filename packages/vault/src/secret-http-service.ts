@@ -11,7 +11,6 @@ import { dirname, join } from 'node:path';
 import {
   base64Schema,
   deviceSignedApprovalSchema,
-  trustedCliRequestSchema,
   safeHybridImportKeyAnswerSchema,
   safeHybridImportKeyRequestSchema,
   safeImportBindingSchema,
@@ -33,12 +32,7 @@ import {
   type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 import { z } from 'zod';
-import {
-  cliReleaseAnswerSchema,
-  cliReleaseFrameSchema,
-  releaseCliDeliveries,
-  type SafeCliDelivery,
-} from './secret-safe-cli-release.js';
+import { cliReleaseFrameSchema, releaseCliDeliveries } from './secret-safe-cli-release.js';
 import {
   answerSecretProtection,
   commitProtectedImport,
@@ -150,7 +144,8 @@ import {
  */
 
 export const SECRET_HTTP_SOCKET_NAME = 'secret-http.sock';
-const FRAME_BYTES = 1024 * 1024;
+// Sixteen maximum-size built-in ciphertexts and their metadata fit in one dev-server frame.
+const FRAME_BYTES = 2 * 1024 * 1024;
 const REQUEST_FRAME_TIMEOUT_MS = 5_000;
 /** Covers three Doppler attempts, the DNS answer, the approval and the 15 s upstream call. */
 const CLIENT_TIMEOUT_MS = 120_000;
@@ -1448,29 +1443,10 @@ export async function accessSafeSecretProtection(options: {
   return throwApprovalFailure(answer);
 }
 
-export async function releaseSafeCliSecrets(options: {
-  socketPath: string;
-  projectId: string;
-  request: z.input<typeof trustedCliRequestSchema>;
-  deliveries: readonly SafeCliDelivery[];
-  approval?: DeviceSignedApproval;
-  timeoutMs?: number;
-}): Promise<z.infer<typeof cliReleaseAnswerSchema>['deliveries']> {
-  const { socketPath, timeoutMs, ...request } = options;
-  const frame = { type: 'cli-release', ...request };
-  const answer = await approvalExchange(socketPath, frame, timeoutMs ?? CLIENT_TIMEOUT_MS);
-  const parsed = cliReleaseAnswerSchema.safeParse(answer);
-  if (
-    parsed.success &&
-    parsed.data.deliveries.length === request.deliveries.length &&
-    parsed.data.deliveries.every(
-      (entry, index) => entry.delivery === request.deliveries[index]?.delivery,
-    )
-  ) {
-    return parsed.data.deliveries;
-  }
-  return throwApprovalFailure(answer);
-}
+export {
+  releaseSafeCliSecrets,
+  releaseSafeDevServerSecrets,
+} from './secret-safe-release-client.js';
 
 export {
   listSafeApprovalDevices,

@@ -12,6 +12,7 @@ import {
   type SecretPlaceholderRevoke,
 } from '@verity/secret-contracts';
 import {
+  accessSafeSecretProtection,
   assertSecretSafeOperation,
   importSafeSecret,
   issueSecretPlaceholder,
@@ -384,6 +385,9 @@ export interface SafeStorageClient {
   importKey(): Promise<SafeImportKey>;
   /** The hybrid import key (ADR 0037) with the Safe's proof for the app's challenge. */
   hybridImportKey(challenge: string): Promise<SafeHybridImportKeyAnswer>;
+  protection?(
+    input: Omit<Parameters<typeof accessSafeSecretProtection>[0], 'socketPath'>,
+  ): ReturnType<typeof accessSafeSecretProtection>;
   /** Seals a value the app encrypted; `ownerKey` is the owner's stored data key, if any. */
   importValue(input: {
     binding: SafeImportBinding;
@@ -422,6 +426,10 @@ export function createSafeStorageClient(socketPath: string | undefined): SafeSto
         reportSafeFailure(error, path, 'hybrid-key');
         throw error;
       }
+    },
+    protection: async (input) => {
+      const path = await requireSafe(socketPath, 'secret-protection');
+      return accessSafeSecretProtection({ socketPath: path, ...input });
     },
     importValue: async (input) => {
       const path = await requireSafe(socketPath, 'import');

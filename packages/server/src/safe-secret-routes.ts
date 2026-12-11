@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
+  canonicalJson,
+  deviceSignedApprovalSchema,
   positiveVersionSchema,
   safeHybridImportKeyRequestSchema,
   safeImportEnvelopeSchema,
@@ -253,6 +255,155 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
   const recorder = (userId: string, action: SecretChangeAction) =>
     recordSafeSecretChange(ctx.audit, userId, action);
 
+  type SecretHandler = (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
+  const tails = new Map<string, Promise<void>>();
+  const withSecretLock =
+    (handler: SecretHandler): SecretHandler =>
+    async (request, reply) => {
+      const params = secretParams.safeParse(request.params);
+      if (!params.success) return reply.code(400).send({ error: 'invalid secret' });
+      const key = JSON.stringify([params.data.id, params.data.secretId]);
+      const predecessor = tails.get(key) ?? Promise.resolve();
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const tail = predecessor.then(() => pending);
+      tails.set(key, tail);
+      await predecessor;
+      try {
+        return await handler(request, reply);
+      } finally {
+        release();
+        if (tails.get(key) === tail) tails.delete(key);
+      }
+    };
+
+  const protection: SecretHandler = async (request, reply) => {
+    const params = secretParams.parse(request.params);
+    const projectId = params.id;
+    const secretId = params.secretId;
+    const userId = viewerId(request);
+    if (
+      !(await ctx.store.isActiveAdministrator(userId)) &&
+      !(await ctx.store.hasProjectPermission(userId, projectId, 'manage'))
+    ) {
+      return refuse(reply, 403, 'secret_manage_required', 'Project Manage permission is required.');
+    }
+    const current = await ctx.store.safeSecrets.get(projectId, secretId);
+    if (current === undefined) return reply.code(404).send({ error: 'secret not found' });
+    if (current.owner.kind === 'person' && current.owner.personId !== userId)
+      return refuse(
+        reply,
+        403,
+        'secret_owner_only',
+        'Only the owner can manage this secret’s protection.',
+      );
+    if (ctx.safe.protection === undefined)
+      return safeFailure(reply, new SecretSafeUnavailableError());
+
+    const { keyId, nonce, ciphertext, version } = current;
+    const valueSha256 = createHash('sha256')
+      .update(canonicalJson({ keyId, nonce, ciphertext }))
+      .digest('hex');
+    const approval =
+      request.method === 'PUT'
+        ? z.object({ approval: deviceSignedApprovalSchema }).strict().safeParse(request.body)
+        : undefined;
+    if (approval?.success === false)
+      return reply.code(400).send({ error: 'invalid protection approval' });
+    const signed = approval?.data.approval;
+    const statement = signed?.statement;
+    if (
+      statement !== undefined &&
+      (statement.kind !== 'protection' ||
+        statement.projectId !== projectId ||
+        statement.secretId !== secretId ||
+        statement.current.version !== version ||
+        statement.current.valueSha256 !== valueSha256)
+    )
+      return refuse(
+        reply,
+        409,
+        'secret_changed',
+        'Open the secret again before changing its protection.',
+      );
+
+    if (statement?.kind === 'protection' && statement.protection !== 'none') {
+      return refuse(
+        reply,
+        409,
+        'safe_protection_activation_unavailable',
+        'Secret protection activation requires signed use and value rotation support.',
+      );
+    }
+
+    const ownerKey =
+      signed === undefined ? undefined : await ctx.store.safeSecrets.ownerKeyById(keyId);
+    if (signed !== undefined && ownerKey === undefined)
+      return refuse(
+        reply,
+        409,
+        'secret_changed',
+        'Open the secret again before changing its protection.',
+      );
+    try {
+      const state = await ctx.safe.protection({
+        projectId,
+        secretId,
+        ...(signed === undefined || ownerKey === undefined
+          ? {}
+          : {
+              approval: signed,
+              current: {
+                storage: 'builtin',
+                secret: {
+                  projectId,
+                  id: secretId,
+                  name: current.name,
+                  owner: current.owner,
+                  version,
+                  keyId,
+                  nonce,
+                  ciphertext,
+                },
+                ownerKey,
+              },
+            }),
+      });
+      if (statement?.kind === 'protection' && state.protection !== statement.protection) {
+        return refuse(
+          reply,
+          409,
+          'safe_approval_refused',
+          'The Safe did not apply this protection change.',
+        );
+      }
+      if (
+        state.protection !== 'none' &&
+        (state.version !== version || state.valueSha256 !== valueSha256)
+      ) {
+        return refuse(
+          reply,
+          409,
+          'secret_changed',
+          'The Safe protection state does not match the stored value.',
+        );
+      }
+      reply.header('cache-control', 'no-store');
+      return {
+        protection: state.protection,
+        revision: state.revision,
+        current: { version, valueSha256 },
+      };
+    } catch (error) {
+      return safeFailure(reply, error);
+    }
+  };
+
+  app.get('/projects/:id/safe-secrets/:secretId/protection', withSecretLock(protection));
+  app.put('/projects/:id/safe-secrets/:secretId/protection', withSecretLock(protection));
+
   app.get('/projects/:id/safe-secrets', async (request, reply) => {
     const params = projectParams.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: 'invalid project id' });
@@ -413,7 +564,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     }
   });
 
-  app.put('/projects/:id/safe-secrets/:secretId/value', async (request, reply) => {
+  const replaceSecretValue: SecretHandler = async (request, reply) => {
     const params = secretParams.safeParse(request.params);
     const input = replaceBody.safeParse(request.body);
     if (!params.success || !input.success)
@@ -480,9 +631,10 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         return refuse(reply, 403, 'secret_manage_required', error.message);
       throw error;
     }
-  });
+  };
+  app.put('/projects/:id/safe-secrets/:secretId/value', withSecretLock(replaceSecretValue));
 
-  app.put('/projects/:id/safe-secrets/:secretId/usage', async (request, reply) => {
+  const changeSecretUsage: SecretHandler = async (request, reply) => {
     const params = secretParams.safeParse(request.params);
     const input = usageBody.safeParse(request.body);
     if (!params.success || !input.success)
@@ -566,9 +718,10 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         throw error;
       }
     }
-  });
+  };
+  app.put('/projects/:id/safe-secrets/:secretId/usage', withSecretLock(changeSecretUsage));
 
-  app.delete('/projects/:id/safe-secrets/:secretId', async (request, reply) => {
+  const deleteSecret: SecretHandler = async (request, reply) => {
     const params = secretParams.safeParse(request.params);
     const input = deleteBody.safeParse(request.body);
     if (!params.success || !input.success) return reply.code(400).send({ error: 'invalid secret' });
@@ -604,5 +757,6 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       ?.refresh(placeholderSecretKey({ kind: 'builtin', secretId: params.data.secretId }))
       .catch(() => undefined);
     return reply.code(204).send();
-  });
+  };
+  app.delete('/projects/:id/safe-secrets/:secretId', withSecretLock(deleteSecret));
 }

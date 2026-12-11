@@ -148,8 +148,75 @@ describe('device approval encoding (ADR 0038)', () => {
     expect(() =>
       deviceApprovalRequestPreimage('cli', request as unknown as typeof command),
     ).toThrow();
-    // Dev servers have no digest yet; an untyped caller must not get the CLI one under it.
-    expect(() => deviceApprovalRequestPreimage('dev-server' as 'cli', command)).toThrow();
+    expect(() => deviceApprovalRequestPreimage('toString' as 'cli', command)).toThrow();
+  });
+  it('binds a managed dev server start to its catalog entry, command, workdir, and bindings', () => {
+    const start = {
+      serverId: 'shop-preview',
+      command: 'npm run dev',
+      workdir: 'apps/shop',
+      secretBindings: [{ secretAlias: 'API_TOKEN', env: 'TOKEN', delivery: 'plaintext' as const }],
+    };
+    const signed = deviceApprovalRequestPreimage('dev-server', start);
+    expect(signed).toBe(
+      'verity-device-approval-request-v1\ndev-server\n' +
+        '{"command":"npm run dev","secretBindings":[{"delivery":"plaintext","env":"TOKEN","secretAlias":"API_TOKEN"}],' +
+        '"serverId":"shop-preview","workdir":"apps/shop"}',
+    );
+    for (const change of [
+      { serverId: 'other-preview' },
+      { command: 'npm run preview' },
+      { workdir: '.' },
+      {
+        secretBindings: [
+          { secretAlias: 'API_TOKEN', env: 'OTHER_TOKEN', delivery: 'plaintext' as const },
+        ],
+      },
+    ]) {
+      expect(deviceApprovalRequestPreimage('dev-server', { ...start, ...change })).not.toBe(signed);
+    }
+    const twoBindings = [
+      ...start.secretBindings,
+      { secretAlias: 'OTHER_SECRET', env: 'ANOTHER_TOKEN', delivery: 'plaintext' as const },
+    ];
+    expect(
+      deviceApprovalRequestPreimage('dev-server', { ...start, secretBindings: twoBindings }),
+    ).toBe(
+      deviceApprovalRequestPreimage('dev-server', {
+        ...start,
+        secretBindings: [...twoBindings].reverse(),
+      }),
+    );
+    const requestWithAlias = (secretAlias: string) => ({
+      ...start,
+      secretBindings: [{ secretAlias, env: 'TOKEN', delivery: 'plaintext' as const }],
+    });
+    expect(
+      deviceApprovalRequestPreimage('dev-server', requestWithAlias('A'.repeat(128))),
+    ).toContain('A'.repeat(128));
+    expect(() =>
+      deviceApprovalRequestPreimage('dev-server', requestWithAlias('A'.repeat(129))),
+    ).toThrow();
+    expect(() =>
+      deviceApprovalRequestPreimage('dev-server', requestWithAlias('acme/prod/API_TOKEN')),
+    ).toThrow();
+    for (const env of ['PORT', 'VERITY_TOKEN', 'DOPPLER_TOKEN', 'BASH_ENV']) {
+      expect(() =>
+        deviceApprovalRequestPreimage('dev-server', {
+          ...start,
+          secretBindings: [{ secretAlias: 'API_TOKEN', env, delivery: 'plaintext' }],
+        }),
+      ).toThrow();
+    }
+    expect(() =>
+      deviceApprovalRequestPreimage('dev-server', { ...start, workdir: '../shop' }),
+    ).toThrow();
+    expect(() =>
+      deviceApprovalRequestPreimage('dev-server', {
+        ...start,
+        secretBindings: [...start.secretBindings, ...start.secretBindings],
+      }),
+    ).toThrow();
   });
 });
 
