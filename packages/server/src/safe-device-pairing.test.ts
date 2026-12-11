@@ -127,6 +127,13 @@ describe('device pairing relay', () => {
     // The person's own registered device is asked, nobody else's.
     expect(relay.listDevicePushTokensForUsers).toHaveBeenCalledWith(['holger']);
     expect(relay.send).toHaveBeenCalledOnce();
+    // The requester chooses the label, so it never reaches a notification; and the app
+    // lists open requests itself, so a replaced request is never the one it opens.
+    const [notification] = relay.send.mock.calls[0] as unknown as [
+      { body: string; data: Record<string, unknown> },
+    ];
+    expect(notification.body).not.toContain(ipad.label);
+    expect(notification.data).toEqual({ kind: 'safe-approval-device-pairing' });
 
     expect((await relay.call('holger', 'GET', base)).body.pairings).toHaveLength(1);
     const response = { keyId: iphone.keyId, nonce: nonce() };

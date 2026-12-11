@@ -94,9 +94,11 @@ export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDeviceP
     await deps.sender.send(
       {
         title: 'Confirm a new device',
-        body: `${pairing.request.label} wants to approve secrets. Compare the numbers on both screens.`,
+        // Fixed text only: the label is the requester's to choose. The app loads the open
+        // requests itself, so a request replaced meanwhile is still the one it shows.
+        body: 'A new device wants to approve secrets. Open Verity to compare the numbers.',
         categoryId: 'safe-approval-device',
-        data: { kind: 'safe-approval-device-pairing', pairingId: pairing.request.id },
+        data: { kind: 'safe-approval-device-pairing' },
         priority: 'high',
         sound: 'default',
       },
@@ -205,7 +207,9 @@ export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDeviceP
         .send({ error: 'Answer with a device of your own that approves secrets.' });
     }
     const { request: current } = pairing;
-    if (current.state !== 'waiting' || pairings.get(current.id) !== pairing)
+    if (pairings.get(current.id) !== pairing || Date.parse(current.expiresAt) <= now())
+      return notFound(reply);
+    if (current.state !== 'waiting')
       return reply.code(409).send({ error: 'Another device already answered this request.' });
 
     const answered: Pairing = {
@@ -213,6 +217,7 @@ export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDeviceP
       request: { ...current, state: 'answered', response: input.data },
     };
     pairings.set(current.id, answered);
+    reply.header('cache-control', 'no-store');
     return { pairing: answered.request };
   });
 
@@ -236,6 +241,7 @@ export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDeviceP
       request: { ...current, state: 'revealed', reveal: input.data },
     };
     pairings.set(current.id, revealed);
+    reply.header('cache-control', 'no-store');
     return { pairing: revealed.request };
   });
 
