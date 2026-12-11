@@ -37,6 +37,7 @@ import { z } from 'zod';
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import { dopplerBindingsOf, type ProjectDopplerBinding } from './doppler-secret-reference.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import type { SafeApprovalDeviceClient } from './safe-approval-device-routes.js';
 import type { SafeEmergencyClient } from './safe-emergency-routes.js';
 import type { SafeStorageClient } from './secret-access.js';
 import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audit-log.js';
@@ -71,6 +72,7 @@ const usageBody = deleteBody.extend({ usage: safeSecretUsageSchema });
 export interface SafeSecretRouteDeps {
   safe: SafeStorageClient;
   emergency?: SafeEmergencyClient;
+  approvalDevices?: SafeApprovalDeviceClient;
   /**
    * The names in the project's default Doppler binding as this person can read them now:
    * empty without a default binding, undefined when they cannot be read.
