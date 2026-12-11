@@ -13,11 +13,11 @@ export default function IpadWaiting() {
         footer={<Button label="Cancel" variant="secondary" fullWidth onPress={ignore} />}
       >
         <Text tone="muted">
-          Open Verity on Holger’s iPhone. Confirm only if it shows the same numbers.
+          Open Verity on Holger's iPhone. Confirm only if it shows the same numbers.
         </Text>
         <Digits />
         <Text variant="footnote" tone="muted">
-          Waiting for Holger’s iPhone · valid for 5 minutes
+          Waiting for Holger's iPhone · valid for 5 minutes
         </Text>
       </Sheet>
     </ApprovalCard>

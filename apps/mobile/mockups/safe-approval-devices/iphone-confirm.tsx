@@ -15,7 +15,7 @@ export default function IphoneConfirm() {
     >
       <Sheet
         visible
-        title="Let Holger’s iPad approve secrets?"
+        title="Let Holger's iPad approve secrets?"
         onClose={ignore}
         footer={
           <View style={styles.actions}>

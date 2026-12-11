@@ -11,7 +11,7 @@ export default function Remove() {
     >
       <ConfirmSheet
         visible
-        title="Remove Holger’s iPad?"
+        title="Remove Holger's iPad?"
         message="It can no longer approve protected secrets. You confirm with Face ID."
         confirmLabel="Remove"
         destructive

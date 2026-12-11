@@ -82,7 +82,11 @@ export function ApprovalCard({
 /** The six digits both devices show, large enough to compare at a glance. */
 export function Digits() {
   return (
-    <Text variant="display" style={styles.digits} accessibilityLabel="4 8 2 9 1 3">
+    <Text
+      variant="display"
+      style={styles.digits}
+      accessibilityLabel={digits.replace(/\D/gu, '').split('').join(' ')}
+    >
       {digits}
     </Text>
   );
@@ -94,8 +98,8 @@ export interface Device {
   current?: boolean;
 }
 
-export const iphone: Device = { name: 'Holger’s iPhone', icon: 'smartphone' };
-export const ipad: Device = { name: 'Holger’s iPad', icon: 'tablet' };
+export const iphone: Device = { name: "Holger's iPhone", icon: 'smartphone' };
+export const ipad: Device = { name: "Holger's iPad", icon: 'tablet' };
 
 /** Settings › App & Server › Secret approvals. */
 export function ApprovalsScreen({

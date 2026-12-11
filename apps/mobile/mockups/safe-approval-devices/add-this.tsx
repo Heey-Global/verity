@@ -8,7 +8,7 @@ export default function AddThis() {
     <ApprovalsScreen
       devices={[iphone]}
       removable={false}
-      footnote="This iPad does not approve yet. You confirm it on Holger’s iPhone."
+      footnote="This iPad does not approve yet. You confirm it on Holger's iPhone."
       footer={<Button label="Add this iPad" fullWidth onPress={ignore} />}
     />
   );
