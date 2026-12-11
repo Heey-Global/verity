@@ -19,7 +19,12 @@ export default function SecretDetailMockup() {
       <SettingsGroup title="Value">
         <SettingsListPanel>
           <Row leading={{ icon: 'clock' }} title="Changed Dec 3, 2026" subtitle="Version 2" />
-          <SettingsNavRow icon="edit-2" title="Replace value" onPress={ignore} />
+          <SettingsNavRow
+            icon="edit-2"
+            title="Replace value"
+            subtitle="Confirm the new version with Face ID"
+            onPress={ignore}
+          />
         </SettingsListPanel>
       </SettingsGroup>
       <SettingsGroup title="Protection">
@@ -34,7 +39,7 @@ export default function SecretDetailMockup() {
           <SettingsNavRow
             icon="bell"
             title="Mark as canary"
-            subtitle="Use a decoy value. Any attempt to use it stops the project's secrets."
+            subtitle="A decoy that stops projects on use."
             onPress={ignore}
           />
         </SettingsListPanel>

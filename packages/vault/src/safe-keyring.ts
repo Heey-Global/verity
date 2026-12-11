@@ -80,7 +80,13 @@ export interface SafeKeyring {
    */
   proveHybridImportKey(challenge: string): string;
   createOwnerKey(owner: SafeKeyOwner): WrappedOwnerKey;
-  sealValue(value: Uint8Array, identity: SafeValueIdentity, ownerKey: WrappedOwnerKey): SealedValue;
+  sealValue(
+    value: Uint8Array,
+    identity: SafeValueIdentity,
+    ownerKey: WrappedOwnerKey,
+    /** Only for reproducing the ciphertext of an identical committed import. */
+    persistedNonce?: string,
+  ): SealedValue;
   /** The caller owns and wipes the returned buffer. */
   openValue(record: SafeValueIdentity & SealedValue, ownerKey: WrappedOwnerKey): Uint8Array;
   /** Decrypts a value the app sealed for the import key; the caller wipes it. */
@@ -191,7 +197,7 @@ async function readMasterKey(path: string): Promise<Buffer | undefined> {
   return raw;
 }
 
-function derive(master: Buffer, info: string, bytes: number): Buffer {
+function derive(master: Uint8Array, info: string, bytes: number): Buffer {
   return Buffer.from(hkdfSync('sha256', master, Buffer.alloc(0), info, bytes));
 }
 
@@ -209,25 +215,29 @@ export function safeMasterKeyId(master: Uint8Array): string {
   }
 }
 
-/** Exported for tests and restore: a keyring over a given 32-byte master key. */
-export function createSafeKeyring(master: Uint8Array): SafeKeyring {
+function deriveClassicImportKey(master: Uint8Array): KeyObject {
   if (master.length !== KEY_BYTES) throw new SafeKeyringError();
-  const masterKey = Buffer.from(master);
-  const masterKeyId = safeMasterKeyId(masterKey);
   const importSecret = derive(
-    masterKey,
+    master,
     `verity-safe-import-key/v1\ngeneration=${String(IMPORT_KEY_GENERATION)}`,
     KEY_BYTES,
   );
   // The DER copy holds the private seed too; both are wiped once OpenSSL has its own.
   const importDer = Buffer.concat([PKCS8_X25519, importSecret]);
-  let importPrivate: KeyObject;
   try {
-    importPrivate = createPrivateKey({ key: importDer, format: 'der', type: 'pkcs8' });
+    return createPrivateKey({ key: importDer, format: 'der', type: 'pkcs8' });
   } finally {
     importDer.fill(0);
     importSecret.fill(0);
   }
+}
+
+/** Exported for tests and restore: a keyring over a given 32-byte master key. */
+export function createSafeKeyring(master: Uint8Array): SafeKeyring {
+  if (master.length !== KEY_BYTES) throw new SafeKeyringError();
+  const masterKey = Buffer.from(master);
+  const masterKeyId = safeMasterKeyId(masterKey);
+  const importPrivate = deriveClassicImportKey(masterKey);
   const importPublic = rawPublicKey(createPublicKey(importPrivate));
   const importKey: SafeImportKey = {
     keyId: `imp_${createHash('sha256').update(importPublic).digest('hex').slice(0, 16)}`,
@@ -330,13 +340,15 @@ export function createSafeKeyring(master: Uint8Array): SafeKeyring {
         key.fill(0);
       }
     },
-    sealValue(value, identity, ownerKey) {
+    sealValue(value, identity, ownerKey, persistedNonce) {
       if (value.length === 0 || value.length > SAFE_SECRET_VALUE_MAX_BYTES) {
         throw new SafeKeyringError();
       }
       const key = unwrap(ownerKey, identity.owner);
       try {
-        const sealed = seal(key, value, valueAad(identity, ownerKey.keyId));
+        const iv = persistedNonce === undefined ? undefined : Buffer.from(persistedNonce, 'base64');
+        if (iv !== undefined && iv.length !== IV_BYTES) throw new SafeKeyringError();
+        const sealed = seal(key, value, valueAad(identity, ownerKey.keyId), iv);
         return {
           keyId: ownerKey.keyId,
           nonce: sealed.subarray(0, IV_BYTES).toString('base64'),
@@ -482,8 +494,12 @@ function rawPublicKey(key: KeyObject): Buffer {
 }
 
 /** `iv(12) || ciphertext || tag(16)`, AES-256-GCM with a random IV. */
-function seal(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Buffer {
-  const iv = randomBytes(IV_BYTES);
+function seal(
+  key: Uint8Array,
+  plaintext: Uint8Array,
+  aad: Uint8Array,
+  iv = randomBytes(IV_BYTES),
+): Buffer {
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(aad);
   return Buffer.concat([iv, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);

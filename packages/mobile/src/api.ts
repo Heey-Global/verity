@@ -19,6 +19,7 @@ import { changeSubmissionsClient, sessionChangeSubmissionSchema } from './change
 import { sessionFavoriteClient } from './sessionFavorite.js';
 import { repositorySourcesClient } from './repositorySources.js';
 import { mcpAppsClient } from './mcp-apps-client.js';
+import { replacedRepositoryClient } from './replaced-repository-client.js';
 import { attachmentsClient } from './attachments-client.js';
 import { SERVER_MAINTENANCE_MESSAGE, isAbortError, type ConnectionReporter } from './connection.js';
 import {
@@ -2699,12 +2700,11 @@ export class VerityClient {
   private readonly driveFiles = projectGoogleDriveFilesClient(this.send, driveFileSchema);
   readonly createProjectGoogleDriveFolder = this.driveFiles.createProjectGoogleDriveFolder;
   readonly updateProjectGoogleDriveFile = this.driveFiles.updateProjectGoogleDriveFile;
-
   private readonly mcpApps = mcpAppsClient(this.request.bind(this), () => this.baseUrl);
   readonly getMcpAppDocument = this.mcpApps.getMcpAppDocument;
   readonly createMcpAppDocumentUrl = this.mcpApps.createMcpAppDocumentUrl;
   readonly callMcpAppTool = this.mcpApps.callMcpAppTool;
-
+  readonly replacedRepository = replacedRepositoryClient(this.request.bind(this));
   private readonly attachments = attachmentsClient(this.request.bind(this));
   readonly getMockupPreviewDocument = this.attachments.getMockupPreviewDocument;
   readonly readTaskAttachment = this.attachments.readTaskAttachment;

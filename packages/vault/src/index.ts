@@ -37,6 +37,7 @@ export {
 export {
   SafeKeyEscrowRefusedError,
   recipientFingerprint,
+  requireRestoredSafeState,
   restoreSafeMasterKey,
   safeKeyEscrowPinPath,
   type SafeKeyEscrowReason,
@@ -49,6 +50,15 @@ export {
   type SafeReleaseLog,
   type SafeReleaseLogEntry,
 } from './safe-release-log.js';
+export {
+  SAFE_APPROVAL_REFUSALS,
+  SafeApprovalRefusedError,
+  SafeApprovalStateDamagedError,
+  safeApprovalFingerprint,
+  type SafeApprovalLogEntry,
+  type SafeApprovalRefusal,
+} from './safe-approval-devices.js';
 /** The sandbox connector opens a tunnel directly only after this mark (ADR 0036). */
 export { PLACEHOLDER_UNCOVERED_HEADER } from './secret-placeholder-gateway.js';
 export { BACKUP_RECIPIENT_REQUEST_MAX_BYTES, isBackupRecipient } from './backup-recipient.js';
+export * from './secret-safe-emergency-client.js';

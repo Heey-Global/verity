@@ -18,6 +18,8 @@ import { registerProjectCollectionRoutes, repositoryCatalog } from './project-co
 import { registerProjectDetailRoutes } from './project-detail-routes.js';
 import { registerProjectGitHubIssueRoutes } from './project-github-issues.js';
 import { registerProjectGitHubLinkRoute } from './project-github-link-route.js';
+import { registerProjectReplacedRepositoryRoutes } from './project-replaced-repository-routes.js';
+import { describeGitHubProjectTokenMintFailure } from './github-app-token.js';
 import {
   activityReasons,
   recreateRefusalMessage,
@@ -1033,6 +1035,10 @@ export function installProjects(
     },
   });
 
+  registerProjectReplacedRepositoryRoutes(app, {
+    store: deps.eventStore,
+    syncProjectCheckout: deps.provisioner?.syncProjectCheckout?.bind(deps.provisioner),
+  });
   /** The "connect later" bridge for a project created without GitHub. The target
    *  must be an EXISTING repository the App installation can reach — Verity does
    *  not create repositories. The provisioner merges an existing default branch
@@ -1092,7 +1098,20 @@ export function installProjects(
       // of it, so this project stays separate from every existing one.
       const performLink = async (): Promise<LinkGitHubResponse | { error: string }> => {
         // Scoped to the TARGET repo, not the project's current (local) identity.
-        const token = await deps.ghTokenMint?.(target);
+        let token: string | undefined;
+        try {
+          token = await deps.ghTokenMint?.(target);
+        } catch (error) {
+          // GitHub's refusal is the only evidence of WHY the repository is out of
+          // reach; swallowing it left a generic 503 and nothing in the log.
+          request.log.warn(
+            { projectId: project.id, target: `${target.owner}/${target.repo}`, err: error },
+            'verity: minting a GitHub token for the link target failed',
+          );
+          const failure = describeGitHubProjectTokenMintFailure(error, target);
+          reply.code(failure.statusCode);
+          return { error: failure.error };
+        }
         if (token === undefined || token.length === 0) {
           reply.code(503);
           return { error: 'GitHub authentication is unavailable for this repository' };

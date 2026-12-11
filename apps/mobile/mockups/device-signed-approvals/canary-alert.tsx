@@ -17,7 +17,11 @@ export default function CanaryAlertMockup() {
           <Row leading={{ icon: 'folder' }} title="Project" subtitle="Shop" />
           <Row leading={{ icon: 'key' }} title="Canary secret" subtitle="STRIPE_BACKUP_KEY" />
           <Row leading={{ icon: 'clock' }} title="Time" subtitle="9 Dec 2026, 14:32 UTC" />
-          <Row leading={{ icon: 'shield' }} title="Emergency stop" subtitle="Active for Shop" />
+          <Row
+            leading={{ icon: 'shield' }}
+            title="Emergency stop"
+            subtitle="Active for Shop · Stop #7"
+          />
         </SettingsListPanel>
       </SettingsGroup>
     </SettingsScaffold>

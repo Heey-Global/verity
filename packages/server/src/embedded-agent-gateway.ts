@@ -12,6 +12,7 @@ import {
   type AgentGatewaySynchronizer,
 } from './agent-gateway-sync.js';
 import { validateAgentGatewayRoutingConfig } from '@verity/vault';
+import { ClaudeOAuthResolutionError } from './claudeUsage.js';
 import type { CodexUsageCredentialProvider } from './codexUsage.js';
 import type { startClaudeCredentialSync } from './embedded-support.js';
 import type { createPersonalProviderCredentials } from './personal-provider-credentials.js';
@@ -204,6 +205,20 @@ export function createEmbeddedAgentGateway({
     if (configuration === undefined) return;
     agentGatewaySynchronizer?.update(configuration);
   };
+  // Every turn routes through the gateway, whichever provider it runs, so the
+  // server's own Claude login must not decide whether a turn starts. An expired
+  // or unreadable login withdraws the Claude credential (as the background
+  // projection does) instead of failing Codex, OpenCode and personal-account
+  // turns with a Claude sign-in error; a transient refresh failure keeps the
+  // last projected token for the next attempt.
+  const serverClaudeAccessToken = async (): Promise<string | null> => {
+    try {
+      return (await getClaudeCredentialSync().getAccessToken()) ?? null;
+    } catch (error) {
+      if (!(error instanceof ClaudeOAuthResolutionError)) throw error;
+      return error.state === 'relogin_required' ? null : (state.accessToken ?? null);
+    }
+  };
   const synchronizeAgentGatewayForTurn = async (): Promise<void> => {
     if (config.agentGatewayControlSocket === undefined) {
       throw new Error('Agent Gateway control socket is not configured');
@@ -213,9 +228,9 @@ export function createEmbeddedAgentGateway({
       await state.bindingProjection;
       // Identity/container work and token refreshes are asynchronous. Accept the
       // snapshot only if no issuance or revocation began while we waited.
-      const accessToken = await getClaudeCredentialSync().getAccessToken();
+      const accessToken = await serverClaudeAccessToken();
       if (bindingGeneration !== state.bindingGeneration) continue;
-      state.accessToken = accessToken ?? null;
+      state.accessToken = accessToken;
       const configuration = agentGatewayConfiguration();
       if (configuration === undefined) {
         throw new Error('Agent Gateway identity material is unavailable');

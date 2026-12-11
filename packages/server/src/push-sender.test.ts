@@ -207,6 +207,18 @@ describe('PushSender', () => {
     );
   });
 
+  it('reports provider acceptance when receipt tracking cannot be saved', async () => {
+    const store = new FakeStore('ExpoPushToken[accepted]');
+    const transport = new FakeTransport();
+    transport.tickets = [{ status: 'ok', id: 'accepted' }];
+    vi.spyOn(store, 'enqueuePushReceipt').mockRejectedValueOnce(new Error('database unavailable'));
+    const sender = createPushSender({ store, transport, now: () => 0 });
+    await expect(sender.send(notification)).resolves.toMatchObject({
+      ticketsAccepted: 1,
+      receiptsQueued: 0,
+    });
+  });
+
   it('contains transport and missing-ticket storms while allowing healthy targets', async () => {
     const store = new FakeStore('ExpoPushToken[one]');
     const transport = new FakeTransport();

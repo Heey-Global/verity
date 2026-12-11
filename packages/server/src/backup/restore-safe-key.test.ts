@@ -4,10 +4,15 @@ import { join } from 'node:path';
 
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { SafeKeyEscrowStore } from '@verity/store';
-import { recipientFingerprint, safeMasterKeyId } from '@verity/vault';
+import {
+  recipientFingerprint,
+  releaseSecretValue,
+  safeMasterKeyId,
+  startSecretHttpServer,
+} from '@verity/vault';
 import { createSafeKeyring } from '@verity/vault/testing';
 import { sql } from 'kysely';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { generateBackupKeys } from './crypto.js';
 import { inspectSafeKeyEscrow, restoreSafeKeyFromEscrow } from './restore-safe-key.js';
@@ -70,7 +75,7 @@ describe('stored secrets on a restored host', () => {
         directory,
         owner,
       });
-      expect(restored.status).toBe('restored');
+      expect(restored).toMatchObject({ status: 'restored', protectionPending: true });
       expect(await readFile(join(directory, 'safe-master.key'))).toEqual(Buffer.from(master));
       // The new installation's generation, not the snapshot's, is what the Safe pins.
       expect(JSON.parse(await readFile(join(directory, 'safe-escrow.json'), 'utf8'))).toMatchObject(
@@ -81,6 +86,45 @@ describe('stored secrets on a restored host', () => {
       );
     },
   );
+
+  it('holds Safe Doppler delivery after restoring a backup with no built-in secrets or escrow', async () => {
+    const { recoveryKey, host } = await generateBackupKeys();
+    expect(
+      await restoreSafeKeyFromEscrow({
+        client,
+        recoveryKey,
+        recipient: host.recipient,
+        keyGeneration: 1,
+        directory,
+        owner,
+      }),
+    ).toEqual({ status: 'none', secrets: 0, protectionPending: true });
+    const socketPath = join(directory, 'http.sock');
+    const resolveSecret = vi.fn(async () => Buffer.from('doppler-fixture'));
+    const server = await startSecretHttpServer({
+      socketPath,
+      keyring: createSafeKeyring(master),
+      approvalStatePath: join(directory, 'safe-approvals.json'),
+      resolveSecret,
+    });
+    try {
+      await expect(
+        releaseSecretValue({
+          socketPath,
+          projectId: 'stopped-project',
+          source: {
+            dopplerProject: 'doppler',
+            dopplerConfig: 'production',
+            secretName: 'TOKEN',
+            token: 'test-token',
+          },
+        }),
+      ).rejects.toMatchObject({ reason: 'damaged' });
+      expect(resolveSecret).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
 
   it('says beforehand when the snapshot has no escrow or one for another key', async () => {
     const { recoveryKey } = await generateBackupKeys();

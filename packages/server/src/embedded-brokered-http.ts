@@ -15,6 +15,7 @@ import {
   listProjectSecretSources,
 } from './project-secret-sources.js';
 import { isBuiltinSource } from './doppler-secret-reference.js';
+import { createSafeEmergencyClient } from './safe-emergency-routes.js';
 import { createDefaultDopplerNames, type SafeSecretRouteDeps } from './safe-secret-routes.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createBrokeredHttpConsumptionStore } from './brokered-http-consumption.js';
@@ -193,6 +194,9 @@ export function createEmbeddedBrokeredHttp(
   });
   const safeSecrets: SafeSecretRouteDeps = {
     safe: createSafeStorageClient(safeSocketPath),
+    ...(safeSocketPath === undefined
+      ? {}
+      : { emergency: createSafeEmergencyClient(safeSocketPath) }),
     placeholderLeases,
     defaultDopplerNames: createDefaultDopplerNames({
       getProjectBindings: getBrokeredProjectBindings,

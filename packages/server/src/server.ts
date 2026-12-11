@@ -66,6 +66,7 @@ import { createDockerSessionGrants } from './docker-session-grants.js';
 import { installProjects } from './server-projects.js';
 import { installPeople, peopleDirectQueries, sharedProjectPeople } from './server-people.js';
 import { installSafeSecretShares } from './safe-secret-share-routes.js';
+import { installSafeEmergencyRoutes } from './safe-emergency-routes.js';
 import { installSafeSecrets } from './safe-secret-routes.js';
 import { installSecretDestinations } from './secret-destination-routes.js';
 import { installProjectPullRequests } from './server-project-pull-requests.js';
@@ -347,6 +348,9 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.safeSecrets !== undefined) {
     const safeSecrets = { store: deps.eventStore, ...deps.safeSecrets };
     installSafeSecrets(app, safeSecrets);
+    if (safeSecrets.emergency !== undefined) {
+      installSafeEmergencyRoutes(app, { store: deps.eventStore, emergency: safeSecrets.emergency });
+    }
     installSafeSecretShares(app, safeSecrets);
     installSecretDestinations(app, safeSecrets);
   }

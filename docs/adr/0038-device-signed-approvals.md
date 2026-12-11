@@ -52,8 +52,9 @@ For a protected secret:
   renewals continue until the signed end, and a new approval is needed
   afterwards.
 - A new value requires a signed statement naming the secret, the new version
-  and the digest of the import binding (ADR 0035). The Safe keeps the highest
-  signed version per protected secret and refuses an older ciphertext, so a
+  and the digests of the import binding and the parsed envelope (ADR 0035). The Safe keeps the highest
+  signed version and the fingerprint of the resulting ciphertext. It refuses an
+  older or different ciphertext, so a
   compromised Server can neither plant its own value nor restore an earlier
   one.
 
@@ -80,8 +81,71 @@ and by whom it was added. The Safe accepts at most 32 devices.
   Safe refuses to remove the last device, so a signed removal never reopens
   trust on first use; only the host command below empties the registry.
 - **No device left:** an administrator runs a host command inside the Safe's
-  container that clears the registry. The next enrollment is trust on first use
-  again. The Safe logs the reset, and the Server notifies every device.
+  container that asks the Safe to clear the registry. It leaves only a marker
+  beside the registry, which the Safe applies before its next registry
+  operation, so the Safe stays the only writer of the registry. The next
+  enrollment is trust on first use again. The Safe logs the reset; from
+  rollout step 5 the Server also notifies every device. The command is
+  `docker compose exec verity-agent-gateway node packages/vault/dist/reset-approval-devices.js`.
+
+The registry, the consumed approval IDs and the log share one file,
+`safe-approvals.json` beside the master key, written atomically with mode
+`0600`. A damaged file refuses every approval rather than start over, which
+would reopen trust on first use. Only the host reset starts over then; it
+keeps the damaged file beside the new one for inspection. The consumed
+approval IDs are lost with it; statements consumed before the damage could
+be used again within their validity, which after a reset only re-enrolls a
+device that signed its own enrollment.
+
+Enabling protection signs the current version and ciphertext fingerprint.
+The Safe opens the stored record to authenticate it and pins the fingerprint.
+On first activation it prepares a protected-state directory with devices,
+protection, version fingerprints and consumed IDs together. It then atomically
+replaces the device-only registry with a link to the new state. A staged protected state takes precedence over a legacy file. A dangling
+link makes loss of its file or directory an error. A normal device reset
+preserves this state.
+Restore the intact state before using built-in secrets after corruption.
+Master-key escrow does not include that state. A restored installation blocks
+Safe secret use, import, reseal, and approval management even when escrow is absent
+while `safe-approvals.json.restore-pending` is present. Before removing the
+marker, a host administrator restores and verifies the Safe state from the
+same snapshot as the database, including the `safe-approvals.json`
+activation symlink, its `safe-approvals.json.protection/state.json` target,
+any pending canary alert files, and the `safe-approvals.json.stop-pending`
+marker if present, including its fallback at `safe-approvals.json.protection/stop-pending`.
+If escrow cannot supply the key, restore the original
+`safe-master.key` from the matching Safe volume snapshot. With the gateway
+stopped, compare the marker contents to
+the SHA-256 digest of the restored registry file. A matching digest confirms
+the stop committed. Leave the marker in place for the Safe to clear after
+the restore gate is lifted. If the digest differs, leave the restore gate
+in place and obtain an intact snapshot of the committed state before
+enabling Safe use. An active or resumed emergency stop requires the
+matching state even on installations without protected secrets.
+Remove the marker without restoring the state only after verifying that the
+installation had neither protected secrets nor emergency-stop history at the
+time of the backup. The standard backup carries the database and escrowed
+key. Deployments that use protection or emergency stops must also retain a
+matching Safe state snapshot until backup and restore support is integrated.
+
+The Safe commits each protected import with its consumed approval ID and
+a compact receipt before replying. If the reply is lost, the same signed
+envelope, owner key and nonce reproduce the exact encrypted result after the approval expires,
+while its signing device remains registered. It cannot produce another
+ciphertext, advance the stored version again or authorize secret use.
+
+Signed HTTP and CLI currently require built-in sources for every alias in
+the signed request. The existing unsigned Doppler paths continue to work.
+
+The Safe exposes one signed CLI delivery request for the entire invocation.
+It checks the parsed CLI request digest and the signed secret versions and
+delivery modes before returning any plaintext or placeholders. The Server
+starts the command in the sandbox. Placeholders retain the existing project,
+peer and destination checks, and renewal cannot extend them beyond the
+signature's expiry. The plaintext audit records the Safe's intent before
+dispatch. A later cancellation or write failure can prevent delivery.
+A signed protection or value change revokes live
+placeholders for that secret.
 
 ### What a device signs
 
@@ -98,10 +162,10 @@ The kinds and their own fields:
 | Kind            | Covers                                     | Longest validity |
 | --------------- | ------------------------------------------ | ---------------- |
 | `http`          | secrets, request digest, destination host  | 5 minutes        |
-| `cli`           | secrets with delivery, request digest      | 1 hour           |
-| `dev-server`    | secrets with delivery, request digest      | 12 hours         |
-| `value`         | secret, new version, import binding digest | 5 minutes        |
-| `protection`    | secret, new protection state               | 5 minutes        |
+| `cli`           | secrets with delivery and placeholder destinations, request digest      | 1 hour           |
+| `dev-server`    | secrets with delivery and placeholder destinations, request digest      | 12 hours         |
+| `value`         | secret, new version, import binding and envelope digests | 5 minutes        |
+| `protection`    | secret, new protection state, current value version and fingerprint, activation revision for removal               | 5 minutes        |
 | `resume`        | project, number and cause of the stop      | 5 minutes        |
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |
 | `device-add`    | the new device's key, label and person     | 5 minutes        |
@@ -112,7 +176,8 @@ use, this is the project the agent works in, which for a secret shared into
 it (ADR 0035) differs from the secret's own project. For `value` and
 `protection`, it is the secret's own project.
 
-Secrets are named by secret ID and version, never by name alone, so a renamed
+Built-in secret uses bind each such request alias to the secret’s owning project, ID, version and ciphertext fingerprint, so swapping
+credentials between aliases is refused and a renamed
 or replaced secret is not covered. The Server resolves the names in a request
 to secret IDs, and the card shows them. The Safe uses exactly the signed
 secrets and refuses a request that needs another one. The request digest is the SHA-256 over the UTF-8 bytes
@@ -143,19 +208,32 @@ together.
 
 ### Canaries
 
+Canary activation is available from rollout step 4, when the Safe can stop the affected projects.
+
 A canary is a protected secret with a decoy value that no legitimate work
-uses. The Safe never injects, releases or issues a placeholder for it. Any
+uses. The Safe never injects, releases or issues a placeholder for it. A signed
+protection change to a canary must name its active revision. Remove the
+canary protection with that signed change before replacing the decoy. Any
 attempt to use it, signed or not, starts the emergency stop for the
 project it was used in and, if the canary is shared, for its own project too.
-The Safe records the attempt in its log. The Server sends a
-security alert to every device of the project's members. The stop happens in
+The Safe commits the stop and its audit entry together. An alert stays queued
+until the Server has submitted it to the push provider for every registered
+device of the affected project's members. The queue survives either service
+restarting. A restart between provider acceptance and the Safe's delivery
+checkpoint can repeat a notification. Pending alert files live alongside
+the approval registry and are part of the Safe state snapshot. The Safe
+commits the stop and its incident log before publishing the pending alerts.
+The outbox stores up to 1,024 pending alerts and limits the device retry
+checkpoints per alert. If the outbox is full or unavailable, the bounded
+Safe state preserves unpublished recent alerts and the newest unpublished
+alert per affected project even when its audit history rolls over. The stop happens in
 the Safe, so a compromised Server cannot suppress it, only the notification.
 
 ### Emergency stop
 
-A member with Manage can stop a project's secrets at any time, from the app or
-the browser. Stopping needs no signature, because it only takes capability
-away. The Safe then:
+A member with Manage can stop a project's secrets at any time through the
+project emergency-stop API. The app and browser controls follow in step 5.
+Stopping needs no signature, because it only takes capability away. The Safe then:
 
 - revokes every live placeholder of the project;
 - refuses every use and release in the project, including secrets shared
@@ -165,7 +243,12 @@ away. The Safe then:
 - keeps the state on its volume across restarts.
 
 The Safe numbers a project's stops and never reuses a number; it keeps the
-last number after a resume. A canary that
+last number after a resume. If its reserved stop storage is exhausted,
+the Safe fails closed until an administrator restores its state. An unresolved
+stop write likewise keeps the Safe closed. When the volume rejects both the
+stop record and its pending marker, that process stays closed and an administrator
+needs to resolve the failed stop before restarting it. Committed alerts can still be sent
+when stop storage capacity alone is exhausted. A canary that
 fires while the project is already stopped starts a new stop with the next
 number and its own cause. A manual stop while stopped changes nothing, so it
 cannot replace a canary cause the person has not seen yet.
@@ -173,7 +256,9 @@ cannot replace a canary cause the person has not seen yet.
 Doppler values are refused only on the Safe's paths. A compromised Server
 still holds the Doppler token.
 
-Only a signed `resume` statement ends the stop. The app shows the cause, for
+Only a signed `resume` statement ends the stop. Until app enrollment and
+resume signing ship, use the Safe socket to provision an approval device
+for signing. Device enrollment remains available while a project is stopped. The app shows the cause, for
 example a triggered canary, before the person resumes. The statement names
 the number and cause of the stop the person saw, and the Safe refuses it for
 any other stop. A resume signed for a manual stop therefore cannot end a
@@ -183,9 +268,22 @@ match.
 
 ### Capability
 
-The Safe reports `device-approval` among its `status` operations. A Server
-offers protection, canaries and the emergency stop only for a Safe that reports
-it. An older Safe gets no fallback: protected secrets remain unusable there.
+The Safe reports `device-approval` for device management and
+`secret-protection` for signed-use enforcement, and `emergency-stop` for
+project stops and canaries. The Server requires the emergency-stop capability
+before calling the stop, resume, or alert APIs. The Server requires the enforcement
+capability before it offers protection. The Server rollout in step 5 must
+also require it before sending any use of an already protected secret,
+including through a legacy delivery route. This protects mixed-version
+deployments once the Server integrates the enforcement capability. A gateway
+rollback on a volume with active protection needs that Server-side guard.
+Keep a gateway with emergency-stop support in service while any project is
+stopped. A gateway from before step 4 cannot enforce the stop on every
+delivery path. The gateway requires a readable Safe key when configured with a Safe
+state path. A gateway started without a Safe state path supports Doppler
+delivery without built-in storage.
+The Server also serializes first activation with replacement and reseal,
+so the signed activation names the record currently stored in the database.
 
 ## Security boundary
 

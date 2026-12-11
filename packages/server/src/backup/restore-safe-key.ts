@@ -4,6 +4,7 @@ import {
   SafeKeyEscrowRefusedError,
   SafeKeyringError,
   recipientFingerprint,
+  requireRestoredSafeState,
   restoreSafeMasterKey,
   safeMasterKeyId,
   safeMasterKeyOpensOwnerKey,
@@ -45,6 +46,8 @@ export interface SafeKeyRestoreOutcome {
   status: SafeKeyRestoreStatus;
   /** Secrets stored in Verity in the snapshot, whatever the status. */
   secrets: number;
+  /** The restore volume is gated until its matching Safe state is restored. */
+  protectionPending?: true;
 }
 
 interface EscrowRow {
@@ -217,29 +220,32 @@ export async function restoreSafeKeyFromEscrow(options: {
   const facts = await readEscrowFacts(options.client);
   // Whether the escrow opens depends on the recovery key, as it did before acceptance.
   const plan = planned(facts, await recoveryRecipient(options.recoveryKey));
-  if (plan.status !== 'restorable' || facts.escrow === undefined) return plan;
   const directory = options.directory ?? RESTORE_GATEWAY_STATE;
   try {
     if (!(await stat(directory)).isDirectory()) return { ...plan, status: 'unavailable' };
   } catch {
     return { ...plan, status: 'unavailable' };
   }
+  const owner = options.owner ?? GATEWAY_OWNER;
+  await requireRestoredSafeState(directory, owner);
+  const gated = { ...plan, protectionPending: true as const };
+  if (plan.status !== 'restorable' || facts.escrow === undefined) return gated;
   const key = await openEscrowedKey(options.client, facts.escrow, options.recoveryKey);
-  if (key === undefined) return { ...plan, status: 'failed' };
+  if (key === undefined) return { ...gated, status: 'failed' };
   try {
     await restoreSafeMasterKey({
       directory,
       key,
       recipient: options.recipient,
       keyGeneration: options.keyGeneration,
-      owner: options.owner ?? GATEWAY_OWNER,
+      owner,
     });
-    return { ...plan, status: 'restored' };
+    return { ...gated, status: 'restored' };
   } catch (error) {
     // Another key or recovery key on the volume, or a recipient or generation the Safe
     // refuses: retrying cannot change either.
     if (error instanceof SafeKeyEscrowRefusedError || error instanceof SafeKeyringError)
-      return { ...plan, status: 'failed' };
+      return { ...gated, status: 'failed' };
     throw error;
   } finally {
     key.fill(0);

@@ -20,6 +20,7 @@ import type {
 } from './secret-placeholder-gateway.js';
 import { createPlaceholderGatewayController } from './secret-placeholder-runtime.js';
 import { safeKeyEscrowPinPath } from './safe-key-escrow.js';
+import { safeApprovalStatePath } from './safe-approval-devices.js';
 import { safeReleaseLogPath } from './safe-release-log.js';
 import { AgentGatewayPersonalCredentials } from './agent-gateway-personal.js';
 import {
@@ -489,8 +490,8 @@ export async function startAgentGatewayRuntime(options: {
   let health: Server | undefined;
   let secretHttp: SecretHttpServer | undefined;
   try {
-    // Built-in storage stays off when its key cannot be used; Doppler delivery and the
-    // provider gateways keep working, and `status` tells the Server what is missing.
+    // A configured Safe must have its key before it can verify delivery restrictions.
+    // The provider gateways can continue independently of the Safe.
     let keyring: SafeKeyring | undefined;
     if (options.safeMasterKeyPath !== undefined) {
       try {
@@ -508,7 +509,7 @@ export async function startAgentGatewayRuntime(options: {
         // message is left out, as it could name more of the file system than needed.
         const code = (error as NodeJS.ErrnoException).code ?? 'damaged or unusable key';
         console.error(
-          `verity-agent-gateway: built-in secrets are unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created (${code})`,
+          `verity-agent-gateway: Secret Safe delivery is unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created (${code})`,
         );
       }
     }
@@ -524,6 +525,10 @@ export async function startAgentGatewayRuntime(options: {
         keyring === undefined || options.safeMasterKeyPath === undefined
           ? undefined
           : safeReleaseLogPath(options.safeMasterKeyPath),
+      approvalStatePath:
+        options.safeMasterKeyPath === undefined
+          ? undefined
+          : safeApprovalStatePath(options.safeMasterKeyPath),
       placeholders: () => placeholders.registry(),
       placeholderPeerProject: projectOfPeer,
       socketPath: secretHttpSocketPath(options.controlSocketPath),

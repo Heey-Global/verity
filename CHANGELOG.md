@@ -6,6 +6,28 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.129.1](https://github.com/Heey-Global/verity/compare/v4.129.0...v4.129.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @noble/curves to v2.5.0 ([#3408](https://github.com/Heey-Global/verity/issues/3408)) ([ef5edb0](https://github.com/Heey-Global/verity/commit/ef5edb0212ba6fe9a27a392fb22975ba6bc2784b))
+* **secrets:** recover detached approval delivery warnings ([#3418](https://github.com/Heey-Global/verity/issues/3418)) ([bd9c709](https://github.com/Heey-Global/verity/commit/bd9c70987b6e30f684a7d045faa0bafa8eb17659))
+* **server:** report why GitHub refuses a link target instead of "authentication unavailable" ([#3417](https://github.com/Heey-Global/verity/issues/3417)) ([182cfcf](https://github.com/Heey-Global/verity/commit/182cfcf8f8a9c58db3775d0033d09f3370412294))
+
+## [4.129.0](https://github.com/Heey-Global/verity/compare/v4.128.0...v4.129.0) (2026-12-10)
+
+
+### Features
+
+* **secret-contracts:** describe device-signed approvals (ADR 0038) ([#3399](https://github.com/Heey-Global/verity/issues/3399)) ([ddd73f4](https://github.com/Heey-Global/verity/commit/ddd73f4218abb1ce481d07968ecd12330202bb1e))
+* **vault:** keep a registry of approval devices in the Safe (ADR 0038) ([#3403](https://github.com/Heey-Global/verity/issues/3403)) ([b0d0385](https://github.com/Heey-Global/verity/commit/b0d0385fe76dbbc77264ab17afd1db0f40c9834d))
+
+
+### Bug Fixes
+
+* **server:** do not fail every turn on an expired server Claude login ([#3411](https://github.com/Heey-Global/verity/issues/3411)) ([9833686](https://github.com/Heey-Global/verity/commit/9833686aaa6debb39e87aa7f5df15eb3493adb03))
+
 ## [4.128.0](https://github.com/Heey-Global/verity/compare/v4.127.0...v4.128.0) (2026-12-09)
 
 

@@ -1234,7 +1234,12 @@ export async function buildEmbeddedServer(
     // GitHub-token broker: resolve a sandbox capability + mint its repo-scoped token.
     ghTokenCapabilities,
     dependencyCapacity,
-    ...createEmbeddedProjectRepositoryBindings({ eventStore, githubForge, forgeRepositoryAccess }),
+    ...createEmbeddedProjectRepositoryBindings({
+      eventStore,
+      githubForge,
+      forgeRepositoryAccess,
+      projectTokenMint: cachedProjectTokenMint,
+    }),
     // Loopback MCP gateway for ACP sessions (ADR 0014 D1). The approval seam is
     // deliberately absent here and bound inside buildServer to its own conductor.
     mcpGateway,

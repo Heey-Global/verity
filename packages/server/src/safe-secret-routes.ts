@@ -26,6 +26,7 @@ import {
 } from '@verity/store';
 import {
   SafeKeyringError,
+  SafeApprovalRefusedError,
   SecretSafeOutdatedError,
   SecretSafeUnavailableError,
 } from '@verity/vault';
@@ -34,6 +35,7 @@ import { z } from 'zod';
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import { dopplerBindingsOf, type ProjectDopplerBinding } from './doppler-secret-reference.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import type { SafeEmergencyClient } from './safe-emergency-routes.js';
 import type { SafeStorageClient } from './secret-access.js';
 import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audit-log.js';
 import { viewerId } from './view-state-routes.js';
@@ -66,6 +68,7 @@ const usageBody = deleteBody.extend({ usage: safeSecretUsageSchema });
 
 export interface SafeSecretRouteDeps {
   safe: SafeStorageClient;
+  emergency?: SafeEmergencyClient;
   /**
    * The names in the project's default Doppler binding as this person can read them now:
    * empty without a default binding, undefined when they cannot be read.
@@ -169,6 +172,21 @@ function safeFailure(
       'safe_unavailable',
       'The Secret Safe is not available. Ask the administrator to check the agent gateway.',
     );
+  if (error instanceof SafeApprovalRefusedError) {
+    return error.reason === 'damaged'
+      ? refuse(
+          reply,
+          503,
+          'safe_unavailable',
+          'The Secret Safe needs its protection state restored. Ask the administrator to check the agent gateway.',
+        )
+      : refuse(
+          reply,
+          409,
+          'safe_approval_refused',
+          'The Secret Safe refused this operation. A new approval may be required.',
+        );
+  }
   if (error instanceof SafeKeyringError) {
     return operation === 'import'
       ? refuse(

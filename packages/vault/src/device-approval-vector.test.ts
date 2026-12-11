@@ -78,8 +78,28 @@ describe('device approval vector (ADR 0038)', () => {
     // A change that still verified would let the Server swap what the person approved.
     const changes: Record<string, unknown>[] = [
       { host: 'evil.example.com' },
-      { secrets: [{ secretId: 'sec_1', version: 1 }] },
-      { secrets: [{ secretId: 'sec_2', version: 2 }] },
+      {
+        secrets: [
+          {
+            alias: vector.request.value.secretAlias,
+            ownerProjectId: 'shop',
+            valueSha256: 'c'.repeat(64),
+            secretId: 'sec_1',
+            version: 1,
+          },
+        ],
+      },
+      {
+        secrets: [
+          {
+            alias: vector.request.value.secretAlias,
+            ownerProjectId: 'shop',
+            valueSha256: 'c'.repeat(64),
+            secretId: 'sec_2',
+            version: 2,
+          },
+        ],
+      },
       { requestSha256: 'c'.repeat(64) },
       { projectId: 'other' },
       { safe: 'd'.repeat(64) },
@@ -98,6 +118,7 @@ describe('device approval vector (ADR 0038)', () => {
     const preimage = deviceApprovalRequestPreimage(vector.request.kind, vector.request.value);
     expect(preimage).toBe(vector.request.preimage);
     expect(sha256(preimage)).toBe(vector.request.sha256);
+    expect(vector.statement).toMatchObject({ requestSha256: vector.request.sha256 });
   });
 
   it('hashes the UTF-8 bytes of a non-ASCII command', () => {

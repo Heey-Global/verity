@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createCachedProjectTokenMint,
   createGitHubAppProjectTokenMint,
+  GitHubRepositoryIdRefusedError,
   type GitHubRepositoryIdentity,
 } from './github-app-token.js';
 import type { HttpFetch, HttpResponse } from './github.js';
@@ -67,6 +68,13 @@ function github(state: { repositories: Map<number, string>; redirects?: Map<stri
       const current = [...state.repositories].find(([, name]) => name === old[1]);
       return Promise.resolve(current ? response(200, repository(...current)) : response(404));
     }
+    const byId = /^https:\/\/api\.github\.com\/repositories\/([0-9]+)$/.exec(url);
+    if (byId) {
+      const name = state.repositories.get(Number(byId[1]));
+      return Promise.resolve(
+        name === undefined ? response(404) : response(200, repository(Number(byId[1]), name)),
+      );
+    }
     return Promise.resolve(response(404));
   };
   return { fetch, requests };
@@ -82,6 +90,20 @@ function identity(known: Record<string, string> = {}) {
     },
   };
   return { store, observations };
+}
+
+/** An identity store that can also follow a deleted and recreated repository. */
+function replacingIdentity(known: Record<string, string>) {
+  const base = identity(known);
+  const replacements: Parameters<NonNullable<GitHubRepositoryIdentity['replaceDeleted']>>[0][] = [];
+  const store: GitHubRepositoryIdentity = {
+    ...base.store,
+    replaceDeleted: (replacement) => {
+      replacements.push(replacement);
+      return Promise.resolve(['p']);
+    },
+  };
+  return { store, replacements };
 }
 
 function mint(fetch: HttpFetch, repositoryIdentity?: GitHubRepositoryIdentity) {
@@ -240,6 +262,126 @@ describe('rename-stable project token mint', () => {
     ).rejects.toThrow('GitHub App token mint failed: HTTP 422');
     expect(tokenRequests(gh.requests)).toEqual([{ repository_ids: [4242] }]);
     expect(known.observations).toEqual([]);
+  });
+
+  // The installation covers every repository, yet the link target is refused:
+  // a bare 422 would send the operator to the installation settings, which are
+  // fine. The error has to say that the ID recorded for the name is the problem.
+  it('names the recorded ID a bare target resolved to when GitHub refuses it', async () => {
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const known = identity({ 'heey-global/sellfast': '4242' });
+    const refused = mint(gh.fetch, known.store)({ owner: 'heey-global', repo: 'sellfast' });
+    await expect(refused).rejects.toBeInstanceOf(GitHubRepositoryIdRefusedError);
+    await expect(refused).rejects.toMatchObject({ status: 422, repositoryId: '4242' });
+    // Still fails closed: the name is never consulted once an ID is recorded.
+    expect(tokenRequests(gh.requests)).toEqual([{ repository_ids: [4242] }]);
+  });
+
+  // The link route mints through the cached wrapper's strict path; if it rewrapped
+  // the refusal, the route would fall back to a generic message.
+  it('keeps the refused-ID error class through the cached strict mint', async () => {
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const known = identity({ 'heey-global/sellfast': '4242' });
+    const cached = createCachedProjectTokenMint(mint(gh.fetch, known.store));
+    await expect(cached.strict({ owner: 'heey-global', repo: 'sellfast' })).rejects.toBeInstanceOf(
+      GitHubRepositoryIdRefusedError,
+    );
+  });
+
+  it('adopts the repository that replaced a deleted one under the same name', async () => {
+    // Deleted and recreated on GitHub: 4242 is gone, the name now answers with 5555.
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const known = replacingIdentity({ 'heey-global/sellfast': '4242' });
+    await expect(
+      mint(gh.fetch, known.store)({ owner: 'heey-global', repo: 'sellfast' }),
+    ).resolves.toBe('token-5555');
+    expect(known.replacements).toEqual([
+      { owner: 'heey-global', repo: 'sellfast', previousId: '4242', id: '5555' },
+    ]);
+    expect(tokenRequests(gh.requests)).toEqual([
+      { repository_ids: [4242] },
+      { permissions: { metadata: 'read' } },
+      { repository_ids: [5555] },
+    ]);
+  });
+
+  it('records nothing when the replacement cannot be minted either', async () => {
+    // A public recreated repository is readable with the metadata token without
+    // being installed; binding to it would trade one refused ID for another.
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const fetch: HttpFetch = (url, init) =>
+      url === TOKEN_URL && init?.body?.includes('5555')
+        ? Promise.resolve(response(422))
+        : gh.fetch(url, init);
+    const known = replacingIdentity({ 'heey-global/sellfast': '4242' });
+    await expect(
+      mint(fetch, known.store)({ owner: 'heey-global', repo: 'sellfast' }),
+    ).rejects.toBeInstanceOf(GitHubRepositoryIdRefusedError);
+    expect(known.replacements).toEqual([]);
+  });
+
+  it('keeps refusing when the replacement moved no record', async () => {
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    const known = identity({ 'heey-global/sellfast': '4242' });
+    const store: GitHubRepositoryIdentity = {
+      ...known.store,
+      replaceDeleted: () => Promise.resolve([]),
+    };
+    await expect(
+      mint(gh.fetch, store)({ owner: 'heey-global', repo: 'sellfast' }),
+    ).rejects.toBeInstanceOf(GitHubRepositoryIdRefusedError);
+  });
+
+  it('accepts a replacement a concurrent mint already recorded', async () => {
+    const gh = github({ repositories: new Map([[5555, 'sellfast']]) });
+    let recorded = '4242';
+    const store: GitHubRepositoryIdentity = {
+      lookup: () => Promise.resolve(recorded),
+      reconcile: () => Promise.resolve(),
+      // The other mint won the race: this one moves nothing but finds the new ID.
+      replaceDeleted: () => {
+        recorded = '5555';
+        return Promise.resolve([]);
+      },
+    };
+    await expect(mint(gh.fetch, store)({ owner: 'heey-global', repo: 'sellfast' })).resolves.toBe(
+      'token-5555',
+    );
+  });
+
+  // Each case leaves the recorded ID in place: either the old repository still
+  // exists (the installation only lost it), or the name gives no clean answer.
+  it.each([
+    [
+      'the old ID is still reachable',
+      (gh: ReturnType<typeof github>): HttpFetch =>
+        (url, init) =>
+          url === `${API}/repositories/4242`
+            ? Promise.resolve(response(200, repository(4242, 'sellfast')))
+            : gh.fetch(url, init),
+      new Map([[5555, 'sellfast']]),
+      undefined,
+    ],
+    ['the name redirects', undefined, new Map([[5555, 'other']]), new Map([['sellfast', 5555]])],
+    ['the name is unreachable', undefined, new Map<number, string>(), undefined],
+    [
+      'the name answers for another repository',
+      (gh: ReturnType<typeof github>): HttpFetch =>
+        (url, init) =>
+          url === `${API}/repos/heey-global/sellfast`
+            ? Promise.resolve(response(200, repository(5555, 'other')))
+            : gh.fetch(url, init),
+      new Map([[5555, 'other']]),
+      undefined,
+    ],
+  ])('keeps the recorded ID when %s', async (_case, wrap, repositories, redirects) => {
+    const gh = github({ repositories, ...(redirects ? { redirects } : {}) });
+    const known = replacingIdentity({ 'heey-global/sellfast': '4242' });
+    await expect(
+      mint(wrap ? wrap(gh) : gh.fetch, known.store)({ owner: 'heey-global', repo: 'sellfast' }),
+    ).rejects.toBeInstanceOf(GitHubRepositoryIdRefusedError);
+    expect(known.replacements).toEqual([]);
+    expect(tokenRequests(gh.requests)).not.toContainEqual({ repository_ids: [5555] });
   });
 
   it('does not recover a name GitHub does not redirect', async () => {

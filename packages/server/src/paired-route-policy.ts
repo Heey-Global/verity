@@ -504,6 +504,18 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
+    routeScopeKey('GET', '/projects/:id/safe-secrets/emergency-stop'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/safe-secrets/emergency-stop'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/safe-secrets/emergency-stop/resume'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
     routeScopeKey('GET', '/projects/:id/safe-secrets/import-key'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
@@ -728,6 +740,16 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('PUT', '/projects/:id/repairs'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  // A recreated, empty repository: anyone in the project sees the question; only
+  // a manager decides whether the previous history is uploaded.
+  [
+    routeScopeKey('GET', '/projects/:id/replaced-repository'),
+    { kind: 'project', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/replaced-repository'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [

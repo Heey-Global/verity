@@ -225,7 +225,7 @@ async function useHttpViaSafe(
   const references = [...new Set(brokeredHttpRequestAliases(input.request))];
   const person = { sessionId: input.sessionId, turnId: input.turnId };
   if (references.some((reference) => resolveSecretReference(input.bindings, reference).builtin))
-    await requireSafe(socketPath, 'builtin');
+    await requireBuiltinDelivery(socketPath);
   const tokens: Uint8Array[] = [];
   let secrets: SecretHttpSource[];
   try {
@@ -282,6 +282,7 @@ async function useHttpViaSafe(
       projectId: input.projectId,
       request: input.request,
       secrets,
+      requireProtection: secrets.some((source) => 'storage' in source),
       authorize: async (requestHash) => {
         // Commit only the fence of the request this Server sent.
         if (requestHash !== expectedHash) return false;
@@ -322,6 +323,13 @@ async function requireSafe(
   return socketPath;
 }
 
+async function requireBuiltinDelivery(socketPath: string): Promise<void> {
+  await requireSafe(socketPath, 'builtin');
+  // Protection belongs to the Safe. A gateway without enforcement cannot
+  // distinguish an unprotected secret from an already protected one.
+  await requireSafe(socketPath, 'protected-delivery');
+}
+
 const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   'use-http': 'perform brokered HTTP requests',
   release: 'release secrets for the trusted CLI and managed dev servers',
@@ -332,6 +340,10 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   reseal: 'change the usage rule for secrets stored in Verity',
   escrow: 'back up the key of secrets stored in Verity',
   placeholder: 'deliver secrets as placeholders bound to their destinations',
+  'device-approval': 'check approvals signed on a registered device',
+  'protected-delivery': 'deliver built-in secrets with protection enforced on the connection',
+  'secret-protection': 'enforce device-signed approvals for protected secrets',
+  'emergency-stop': 'enforce project secret emergency stops',
 };
 
 /** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
@@ -342,6 +354,11 @@ const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   'import',
   'reseal',
   'escrow',
+  // The approval registry lives beside the master key and needs it.
+  'device-approval',
+  'secret-protection',
+  'protected-delivery',
+  'emergency-stop',
 ]);
 
 function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {
@@ -471,7 +488,7 @@ export function createSecretAccess(
   ): Promise<SecretReleaseSource> => {
     if (readBuiltin === undefined)
       throw builtinSecretUnavailable(builtin.name, 'needs the Secret Safe service');
-    await requireSafe(socketPath, 'builtin');
+    await requireBuiltinDelivery(socketPath);
     const stored = await readBuiltin({
       projectId,
       secretId: builtin.secretId,
@@ -487,7 +504,12 @@ export function createSecretAccess(
     source: SecretReleaseSource,
   ): Promise<Uint8Array> => {
     try {
-      return await releaseSecretValue({ socketPath, projectId, source });
+      return await releaseSecretValue({
+        socketPath,
+        projectId,
+        source,
+        requireProtection: 'storage' in source,
+      });
     } catch (error) {
       reportSafeFailure(error, socketPath, 'release');
       throw error;
@@ -522,7 +544,12 @@ export function createSecretAccess(
               person,
             });
       try {
-        return await issueSecretPlaceholder({ socketPath, request, source });
+        return await issueSecretPlaceholder({
+          socketPath,
+          request,
+          source,
+          requireProtection: 'storage' in source,
+        });
       } catch (error) {
         reportSafeFailure(error, socketPath, 'placeholder');
         throw error;

@@ -9,7 +9,16 @@ import { Button, HintBox, Row } from '../../components/ui';
 import { ignore } from '../secret-safe/parts';
 
 export default function EmergencyStopMockup() {
-  const [stopped, setStopped] = useState(true);
+  return <EmergencyStopPreview browser={false} />;
+}
+
+export function EmergencyStopPreview({ browser }: { browser: boolean }) {
+  const [stop, setStop] = useState({ stopped: true, sequence: 7 });
+  const { stopped, sequence } = stop;
+  const cause =
+    sequence === 7
+      ? 'Canary STRIPE_BACKUP_KEY triggered at 14:32 UTC.'
+      : 'You stopped project secrets manually.';
 
   return (
     <SettingsScaffold
@@ -23,9 +32,17 @@ export default function EmergencyStopMockup() {
       {stopped ? (
         <HintBox
           title="Project secrets stopped"
-          message="Stopped by Anna at 14:32. The Safe has revoked active placeholders and blocks secret use and imports."
+          message={`Stop #${sequence} · ${cause} The Safe has revoked active placeholders.`}
         >
-          <Button label="Resume with Face ID" onPress={() => setStopped(false)} size="small" />
+          {browser ? (
+            <Button label="Resume in the Verity app" onPress={ignore} size="small" />
+          ) : (
+            <Button
+              label="Resume with Face ID"
+              onPress={() => setStop({ stopped: false, sequence })}
+              size="small"
+            />
+          )}
         </HintBox>
       ) : null}
       <SettingsGroup title="Stored in Verity">
@@ -43,7 +60,7 @@ export default function EmergencyStopMockup() {
           label="Stop project secrets"
           variant="destructive"
           disabled={stopped}
-          onPress={() => setStopped(true)}
+          onPress={() => setStop({ stopped: true, sequence: sequence + 1 })}
           fullWidth
         />
       </SettingsGroup>

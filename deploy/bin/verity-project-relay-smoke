@@ -8,7 +8,7 @@ fixture_container="verity-project-relay-fixture-${suffix}"
 network="verity-project-relay-smoke-${suffix}"
 socket_volume="verity-project-relay-sockets-${suffix}"
 artifacts_root="$(mktemp -d)"
-fixture_image='node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c'
+fixture_image='node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f'
 fixture_source=''
 read -r -d '' fixture_source <<'NODE' || true
 const http = require('node:http');

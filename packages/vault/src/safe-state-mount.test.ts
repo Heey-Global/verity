@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { configuredSafeMasterKeyPath } from './safe-master-key-path.js';
 import { isMountPoint } from './safe-state-mount.js';
 
 describe('Safe state mount detection', () => {
@@ -37,5 +38,15 @@ describe('Safe state mount detection', () => {
       throw Object.assign(new Error('no proc'), { code: 'ENOENT' });
     };
     expect(await isMountPoint(join(dir, 'state'), unreadable)).toBe(false);
+  });
+});
+
+describe('configured Safe master key path', () => {
+  it('reads the same variable and default for the gateway and the host reset', () => {
+    // The reset finds the registry beside this key; another default would reset nothing.
+    expect(configuredSafeMasterKeyPath({})).toBe('/var/lib/verity-agent-gateway/safe-master.key');
+    expect(configuredSafeMasterKeyPath({ VERITY_SAFE_MASTER_KEY_PATH: '/srv/key' })).toBe(
+      '/srv/key',
+    );
   });
 });

@@ -138,12 +138,18 @@ verity_restore_install() {
     [[ -f $file && ! -L $file ]] || return 0
     status=$(jq -er '.status' "$file") || return 0
     secrets=$(jq -er '.secrets' "$file") || return 0
+    if [[ $1 = final ]] && jq -e '.protectionPending == true' "$file" >/dev/null; then
+      printf '%s\n' 'Restore the matching Safe state before using secrets through the Safe. See ADR 0038 for the protection and emergency-stop history required before clearing the restore marker.' >&2
+    fi
     case "$1:$status" in
-      final:restored) printf '%s\n' 'Secrets stored in Verity were restored.' ;;
-      *:missing) printf 'Warning: %s secret(s) stored in Verity have no backed-up key in this snapshot. They cannot be recovered and must be entered again.\n' "$secrets" >&2 ;;
-      *:other-key) printf 'Warning: the key for %s secret(s) stored in Verity was backed up for a different recovery key. They cannot be recovered with this one and must be entered again.\n' "$secrets" >&2 ;;
-      trial:failed) if [[ $secrets != 0 ]]; then printf 'Warning: the backed-up key for %s secret(s) stored in Verity could not be verified for this snapshot. They cannot be restored and must be entered again.\n' "$secrets" >&2; fi ;;
-      final:failed|final:unavailable) if [[ $secrets != 0 ]]; then printf 'Warning: the key for %s secret(s) stored in Verity could not be restored (%s). They must be entered again.\n' "$secrets" "$status" >&2; fi ;;
+      final:restored)
+        if ! jq -e '.protectionPending == true' "$file" >/dev/null; then
+          printf '%s\n' 'Secrets stored in Verity were restored.'
+        fi ;;
+      *:missing) printf 'Warning: %s secret(s) stored in Verity have no backed-up key in this snapshot. Restore the original key from a matching Safe volume snapshot or enter them again.\n' "$secrets" >&2 ;;
+      *:other-key) printf 'Warning: the key for %s secret(s) stored in Verity was backed up for a different recovery key. Restore the original key from a matching Safe volume snapshot or enter them again.\n' "$secrets" >&2 ;;
+      trial:failed) if [[ $secrets != 0 ]]; then printf 'Warning: the backed-up key for %s secret(s) stored in Verity could not be verified for this snapshot. Restore the original key from a matching Safe volume snapshot or enter them again.\n' "$secrets" >&2; fi ;;
+      final:failed|final:unavailable) if [[ $secrets != 0 ]]; then printf 'Warning: the key for %s secret(s) stored in Verity could not be restored (%s). Restore the original key from a matching Safe volume snapshot or enter them again.\n' "$secrets" "$status" >&2; fi ;;
     esac
   }
   if [[ $opt_restore_action = status ]]; then _verity_restore_call status; printf '%s\n' "$response"; return; fi
