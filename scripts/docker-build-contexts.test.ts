@@ -20,7 +20,15 @@ describe('selective Docker build contexts', () => {
     const dockerfile = readFileSync('deploy/Dockerfile', 'utf8');
     const webStage = dockerfile.split('FROM builder-deps AS web-builder\n')[1]?.split('FROM ')[0];
     expect(webStage).toBeDefined();
-    for (const source of ['apps/mobile', 'packages/mobile', 'packages/events'])
+    // Metro bundles these workspace packages from source; the build has no `dist` of
+    // them, so one missing here fails only inside the image build.
+    const metro = readFileSync('apps/mobile/metro.config.js', 'utf8');
+    const bundled = metro
+      .match(/^const VERITY_PACKAGES = \[([^\]]*)\];$/mu)?.[1]
+      ?.match(/'([^']+)'/gu)
+      ?.map((name) => `packages/${name.slice(1, -1)}`);
+    expect(bundled).toContain('packages/mobile');
+    for (const source of ['apps/mobile', ...bundled!])
       expect(webStage).toContain(`COPY ${source} ${source}`);
     const manifest = JSON.parse(readFileSync('apps/mobile/package.json', 'utf8')) as {
       scripts: Record<string, string>;
