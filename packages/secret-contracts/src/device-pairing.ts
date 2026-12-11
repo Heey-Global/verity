@@ -21,7 +21,10 @@ import {
  * the person sees.
  *
  * Like the request digests, this module only builds the exact text to hash; each platform
- * hashes its UTF-8 bytes (all ASCII by construction) with its own SHA-256.
+ * hashes its UTF-8 bytes with its own SHA-256. Every value is ASCII by construction: the
+ * label passes `deviceLabelSchema`, which allows printable ASCII only, so the app replaces
+ * characters such as a typographic apostrophe before it starts a request. No escaping or
+ * Unicode normalization can then make two platforms hash different texts.
  */
 
 /** Separates pairing hashes from approval signatures and every other digest. */

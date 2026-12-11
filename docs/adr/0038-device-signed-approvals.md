@@ -184,7 +184,7 @@ one in a million per request, and each attempt is a request the person sees.
 After the person confirms the matching digits with a biometric check, the
 registered device signs `device-add`; the new device signs its enrollment and
 submits both through the existing registration route. The Server relays a
-request for at most 5 minutes and keeps at most one open per account. It
+request for at most 5 minutes and keeps at most one open per person. It
 sees only the commitment, random values, public keys and labels.
 
 The request goes to the registered devices of the same person. A person
