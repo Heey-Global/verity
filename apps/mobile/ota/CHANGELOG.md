@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.100.5](https://github.com/Heey-Global/verity/compare/mobile-v1.100.4...mobile-v1.100.5) (2026-12-11)
+
+
+### Features
+
+* **server:** expose Safe approval devices and security alerts ([#3427](https://github.com/Heey-Global/verity/issues/3427)) ([a7f33a3](https://github.com/Heey-Global/verity/commit/a7f33a355e38ebc08eeffef7fbe917340cb5caef))
+* **server:** follow a GitHub repository that was deleted and recreated under the same name ([#3419](https://github.com/Heey-Global/verity/issues/3419)) ([49ab081](https://github.com/Heey-Global/verity/commit/49ab081df092a7bf051bc7178b4314dcba09e98a))
+
+
+### Bug Fixes
+
+* **deps:** update dependency @noble/curves to v2.5.0 ([#3408](https://github.com/Heey-Global/verity/issues/3408)) ([ef5edb0](https://github.com/Heey-Global/verity/commit/ef5edb0212ba6fe9a27a392fb22975ba6bc2784b))
+* **deps:** update dependency @noble/post-quantum to v0.7.1 ([#3410](https://github.com/Heey-Global/verity/issues/3410)) ([dd65cc9](https://github.com/Heey-Global/verity/commit/dd65cc914c22eb226f73519b67fab195108b8bd5))
+* **vault:** require protection support for built-in delivery ([#3424](https://github.com/Heey-Global/verity/issues/3424)) ([b716885](https://github.com/Heey-Global/verity/commit/b716885aad52ba9cb2aacd3ddcb9d600d5f33d5e))
+
 ## [1.100.4](https://github.com/Heey-Global/verity/compare/mobile-v1.100.3...mobile-v1.100.4) (2026-12-10)
 
 
