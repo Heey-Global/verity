@@ -173,8 +173,9 @@ export function MeetingModelSheet({
   onClose: () => void;
 }) {
   const [modelProviderNames, setModelProviderNames] = useState<Record<string, string>>({});
+  const hasNamedProviders = models.some((model) => model.startsWith('verity-'));
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !hasNamedProviders) return;
     const client = createVerityClient();
     if (!client) return;
     let active = true;
@@ -196,7 +197,7 @@ export function MeetingModelSheet({
     return () => {
       active = false;
     };
-  }, [visible]);
+  }, [visible, hasNamedProviders]);
 
   const { theme } = useUnistyles();
   const colors = theme.colors;

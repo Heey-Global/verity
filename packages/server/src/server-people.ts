@@ -313,13 +313,22 @@ export function peopleDirectQueries(ctx: ServerContext, availableModels: Availab
             ? undefined
             : await openCodeAccessFor(deps.eventStore, userId, connectionId);
         const ownUrl = access?.baseUrl?.trim();
-        if (access?.source === 'own' && ownUrl) return { baseUrl: ownUrl, apiKey: access.apiKey };
         if (connectionId === undefined && instance) {
           const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
           const baseUrl = settings?.opencodeBaseUrl?.trim();
           const apiKey = settings?.opencodeApiKey?.trim();
-          if (baseUrl && apiKey) return { baseUrl, apiKey };
-          return undefined;
+          if (baseUrl && apiKey) {
+            // Older direct requests preferred the personal key. A bare ID
+            // cannot distinguish that choice from the configured instance key.
+            if (
+              access?.source === 'own' &&
+              ownUrl &&
+              (ownUrl !== baseUrl || access.apiKey !== apiKey)
+            )
+              throw new Error('Choose a specific OpenCode account for this request.');
+            return { baseUrl, apiKey };
+          }
+          if (access?.source !== 'own') return undefined;
         }
         return access !== undefined && ownUrl
           ? { baseUrl: ownUrl, apiKey: access.apiKey }

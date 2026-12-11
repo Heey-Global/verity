@@ -95,6 +95,9 @@ function harness() {
         delete: async (userId: string, provider: string) => {
           stored.delete(`${userId}/${provider}`);
         },
+        remove: async (userId: string) => {
+          stored.delete(`${userId}/opencode`);
+        },
       },
     } as never,
     agentLogin,

@@ -584,6 +584,14 @@ it('adds and edits named OpenCode accounts without overwriting the instance logi
     expect(
       (await db.store.userProviderConnections.status(ADMIN)).map((account) => account.label),
     ).toEqual(['Second']);
+    expect((await save('lena', add)).statusCode).toBe(200);
+    expect((await save('lena', { ...add, label: 'Second' })).statusCode).toBe(200);
+    expect((await as(app, 'lena', 'DELETE', '/me/provider-connections/opencode')).statusCode).toBe(
+      204,
+    );
+    expect(
+      (await db.store.userProviderConnections.status('lena')).map((account) => account.label),
+    ).toEqual(['Second']);
   } finally {
     await app.close();
   }

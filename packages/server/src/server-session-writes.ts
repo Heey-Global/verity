@@ -119,7 +119,14 @@ export function installSessionMetadata(
     closeSession: (id) => conductor.closeSession?.(id),
     isModelAllowed: isProjectSessionModel,
     projectModelError: PROJECT_MODEL_ERROR,
-    projectAgentRejection: (model, projectId) => projectAgentRejection(model, projectId),
+    projectAgentRejection: async (model, projectId) => {
+      if (
+        parseOpenCodeModel(model)?.connectionId !== undefined &&
+        (await deps.eventStore.getProject(projectId))?.kind === 'control_plane'
+      )
+        return 'Choose a model configured for the Verity Control runner.';
+      return projectAgentRejection(model, projectId);
+    },
     choosePersonModel,
     personModelRefusal: personalModelRefusal,
     sessionAccount: {

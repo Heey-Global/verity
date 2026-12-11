@@ -347,11 +347,22 @@ export function registerProviderConnectionRoutes(
   app.delete('/me/provider-connections/:provider', async (request, reply) => {
     const { provider } = anyProvider.parse(request.params);
     const userId = viewerId(request);
-    await persist(userId, provider, () =>
-      deps.administratorAccounts.owns(userId)
-        ? deps.administratorAccounts.delete(provider)
-        : deps.store.userProviderConnections.delete(userId, provider),
-    );
+    await persist(userId, provider, async () => {
+      if (deps.administratorAccounts.owns(userId)) {
+        await deps.administratorAccounts.delete(provider);
+        return;
+      }
+      const connections = deps.store.userProviderConnections;
+      if (provider === 'opencode') {
+        const personal = (await connections.status(userId)).filter(
+          (account) => account.provider === 'opencode' && account.kind === 'personal',
+        );
+        const current = personal.find((account) => account.isDefault) ?? personal[0];
+        if (current !== undefined) await connections.remove(userId, current.id, true);
+        return;
+      }
+      await connections.delete(userId, provider);
+    });
     return reply.code(204).send();
   });
 }
