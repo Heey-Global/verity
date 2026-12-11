@@ -148,7 +148,11 @@ async function freshLocalKey(
   const keys = await readLocalKeys(key);
   const created = await createApprovalSigningKey();
   const local = { ...created, label };
-  await SecureStore.setItemAsync(key, JSON.stringify([...keys, local].slice(-KEPT_KEYS)));
+  const kept = [...keys, local];
+  const evicted = kept.splice(0, Math.max(0, kept.length - KEPT_KEYS));
+  await SecureStore.setItemAsync(key, JSON.stringify(kept));
+  // Only after several attempts the registry never confirmed; free their hardware keys.
+  for (const old of evicted) await deleteApprovalSigningKey(old.handle).catch(() => undefined);
   return local;
 }
 
@@ -257,6 +261,8 @@ export async function finishAddingThisDevice(
     // biometric prompt for nothing.
     if (
       statement.kind !== 'device-add' ||
+      statement.safe !== state.safe ||
+      statement.deviceKeyId !== approved.response.keyId ||
       statement.device.publicKey !== local.publicKey ||
       statement.device.keyId !== local.keyId ||
       statement.device.label !== started.label ||
