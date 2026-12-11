@@ -54,10 +54,18 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
           rotateBeforeSend = false;
           registeredTokens = [{ ...tokens[0]!, expoToken: 'rotated-a' }, tokens[1]!];
         }
-        return registeredTokens.filter((token) => !authTokenId || token.authTokenId === authTokenId);
+        return registeredTokens.filter(
+          (token) => !authTokenId || token.authTokenId === authTokenId,
+        );
       },
     },
-    sender: { send },
+    sender: {
+      send: async (...[notification, targets, revalidate]: Parameters<PushSender['send']>) => {
+        const eligible = revalidate ? await revalidate(targets ?? []) : targets;
+        if (eligible?.length === 0) return { ...baseResult, targets: 0, ticketsAccepted: 0 };
+        return send(notification, eligible);
+      },
+    },
     statePath: join(root, 'checkpoints'),
   };
   try {
@@ -100,6 +108,19 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     expect(send.mock.calls.slice(7).map((call) => call[1]?.[0]?.expoToken)).toEqual([
       'test-b',
       'rotated-a',
+    ]);
+    result.securityAlerts!.push({ event: 'reset', at: '2026-12-11T09:04:00Z' });
+    result.total += 1;
+    send.mockImplementationOnce(async () => {
+      registeredTokens = [{ ...tokens[0]!, expoToken: 'rotated-during-send' }, tokens[1]!];
+      return baseResult;
+    });
+    await deliverSafeApprovalDeviceAlerts(options);
+    await deliverSafeApprovalDeviceAlerts(options);
+    expect(send.mock.calls.slice(9).map((call) => call[1]?.[0]?.expoToken)).toEqual([
+      'rotated-a',
+      'test-b',
+      'rotated-during-send',
     ]);
   } finally {
     await rm(root, { recursive: true, force: true });

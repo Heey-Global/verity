@@ -106,6 +106,9 @@ export interface PushSender {
   send(
     notification: PushNotification,
     tokens?: readonly DevicePushTokenRecord[],
+    revalidate?: (
+      tokens: readonly DevicePushTokenRecord[],
+    ) => Promise<readonly DevicePushTokenRecord[]>,
   ): Promise<PushSendResult>;
   processDueReceipts(): Promise<PushReceiptResult>;
   start(): void;
@@ -153,10 +156,13 @@ class DefaultPushSender implements PushSender {
   send(
     notification: PushNotification,
     targets?: readonly DevicePushTokenRecord[],
+    revalidate?: (
+      tokens: readonly DevicePushTokenRecord[],
+    ) => Promise<readonly DevicePushTokenRecord[]>,
   ): Promise<PushSendResult> {
     // Track before token lookup yields, so shutdown also drains broadcasts that
     // have not reached the serialized transport queue yet.
-    const active = this.enqueueSend(notification, targets);
+    const active = this.enqueueSend(notification, targets, revalidate);
     this.activeSends.add(active);
     void active.then(
       () => this.activeSends.delete(active),
@@ -168,6 +174,9 @@ class DefaultPushSender implements PushSender {
   private async enqueueSend(
     notification: PushNotification,
     targets?: readonly DevicePushTokenRecord[],
+    revalidate?: (
+      tokens: readonly DevicePushTokenRecord[],
+    ) => Promise<readonly DevicePushTokenRecord[]>,
   ): Promise<PushSendResult> {
     const tokens = [
       ...new Map(
@@ -181,6 +190,7 @@ class DefaultPushSender implements PushSender {
       .update(
         JSON.stringify([
           notification,
+          revalidate !== undefined,
           tokens
             .map(({ expoToken, authTokenId }) => [expoToken, authTokenId])
             .sort(([a], [b]) => (a ?? '').localeCompare(b ?? '')),
@@ -191,7 +201,9 @@ class DefaultPushSender implements PushSender {
     if (existing !== undefined) return existing;
     // Serialize the eligibility check with transport completion: another producer
     // must observe a rejected device's backoff before attempting its next finding.
-    const send = this.sendTail.then(() => this.sendOnce(notification, tokens));
+    const send = this.sendTail.then(async () =>
+      this.sendOnce(notification, revalidate ? await revalidate(tokens) : tokens),
+    );
     this.sendTail = send.catch(() => undefined);
     this.sends.set(key, send);
     try {

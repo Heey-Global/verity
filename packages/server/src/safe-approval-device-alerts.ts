@@ -118,16 +118,6 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         pending = true;
         continue;
       }
-      const eligible = await options.store.listActiveDevicePushTokens(token.authTokenId);
-      if (
-        !eligible.some(
-          (candidate) =>
-            candidate.authTokenId === token.authTokenId && candidate.expoToken === token.expoToken,
-        )
-      ) {
-        pending = true;
-        continue;
-      }
       const reset = entry.event === 'reset';
       const result = await options.sender
         .send(
@@ -146,6 +136,10 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
             sound: 'default',
           },
           [token],
+          async () => {
+            const eligible = await options.store.listActiveDevicePushTokens(token.authTokenId);
+            return eligible.filter((candidate) => candidate.expoToken === token.expoToken);
+          },
         )
         .catch((error: unknown) => {
           failures.push(error);
@@ -159,7 +153,10 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
       await save(id, next);
     }
     if (!pending) {
-      await save(id, 'complete');
+      const active = await options.store.listActiveDevicePushTokens();
+      if (active.every((token) => accepted.has(digest([token.authTokenId, token.expoToken])))) {
+        await save(id, 'complete');
+      }
     }
   }
   reportFailures();
