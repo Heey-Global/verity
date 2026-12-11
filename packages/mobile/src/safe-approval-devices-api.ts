@@ -54,7 +54,11 @@ const pairingListSchema = z.object({ pairings: z.array(devicePairingSchema) });
 const pairingPath = (id?: string) =>
   `/safe/approval-device-pairings${id === undefined ? '' : `/${encodeURIComponent(id)}`}`;
 
-/** The calls behind Settings › App & Server › Secret approvals. */
+/**
+ * The calls behind Settings › App & Server › Secret approvals. `request` throws a
+ * `VerityApiError` for every non-2xx answer, so a call that returns has succeeded; the
+ * app relies on that before it deletes a key after a removal.
+ */
 export function safeApprovalDevicesClient(request: Request) {
   const pairing = async (path: string, init: TransportRequestInit) =>
     pairingResponseSchema.parse(await (await request(path, init)).json()).pairing;

@@ -212,6 +212,8 @@ export async function startAddingThisDevice(
 ): Promise<NewDevicePairing> {
   return oneAtATime(async () => {
     const state = await loadApprovalDevices(client, projectId);
+    if (state.devices.length === 0)
+      throw new Error('No device approves secrets yet. Set up this one directly.');
     const local = await freshLocalKey(client, state, label);
     const { reveal, commitment } = startDevicePairing(local.publicKey, getRandomBytes);
     const pairing = await client.safeSecrets.approvalDevices.pairings.start({

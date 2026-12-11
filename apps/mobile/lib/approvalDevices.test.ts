@@ -308,7 +308,7 @@ it('keeps a key the registry left out, and uses it when listed again', async () 
   expect((await loadApprovalDevices(server.client, 'shop')).thisDevice?.keyId).toBe(first.keyId);
 });
 
-it('removes another device but never the last, and forgets its own key when removed', async () => {
+it('never removes the last device, and forgets its own key once removed', async () => {
   const server = fakeServer();
   const iphone = await enrollFirstApprovalDevice(server.client, 'shop');
   await expect(removeApprovalDevice(server.client, 'shop', iphone.keyId)).rejects.toThrow(
