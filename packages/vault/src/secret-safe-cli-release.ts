@@ -157,7 +157,8 @@ export async function releaseCliDeliveries(
   }
   const secrets = deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : []));
   await options.checkEmergencyUse(secrets);
-  if (secrets.length !== deliveries.length) throw new SafeApprovalRefusedError('unavailable');
+  if (cli && secrets.length !== deliveries.length)
+    throw new SafeApprovalRefusedError('unavailable');
   if (approval === undefined || statement === undefined)
     throw new SafeApprovalRefusedError('approval-required');
   if (statement.kind !== kind) throw new SafeApprovalRefusedError('wrong-kind');

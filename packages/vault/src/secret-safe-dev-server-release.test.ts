@@ -35,6 +35,7 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
     keyring,
     releaseLogPath: join(root, 'releases.json'),
     approvalStatePath: join(root, 'approvals.json'),
+    resolveSecret: async () => Buffer.from('doppler-fixture'),
     placeholders: () => registry,
     placeholderPeerProject: (peer) => (peer === peerFingerprint ? projectId : undefined),
   });
@@ -115,15 +116,20 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
       ...keyring.sealValue(largeValue, plainIdentity, ownerKey),
     };
     const plainFingerprint = sealedValueFingerprint(plainSecret);
-    const plainBindings = Array.from({ length: 15 }, (_, index) => ({
+    const plainBindings = Array.from({ length: 14 }, (_, index) => ({
       secretAlias: plainSecret.name,
       env: `TOKEN_${index}`,
     }));
+    const dopplerAlias = 'acme/prod/DOPPLER_TOKEN';
     const request = {
       serverId: 'shop-preview',
       command: 'npm run dev',
       workdir: 'apps/shop',
-      secretBindings: [{ secretAlias: secret.name, env: 'TOKEN' }, ...plainBindings],
+      secretBindings: [
+        { secretAlias: secret.name, env: 'TOKEN' },
+        ...plainBindings,
+        { secretAlias: dopplerAlias, env: 'EXTERNAL_TOKEN' },
+      ],
     };
     const destinations = ['api.example.com'];
     const approval = approve({
@@ -168,6 +174,16 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
         delivery: 'plaintext' as const,
         source: { ...current, secret: plainSecret, reference: plainSecret.name },
       })),
+      {
+        delivery: 'plaintext',
+        source: {
+          reference: dopplerAlias,
+          dopplerProject: 'acme',
+          dopplerConfig: 'prod',
+          secretName: 'DOPPLER_TOKEN',
+          token: 'test-token',
+        },
+      },
     ] satisfies Parameters<typeof releaseSafeDevServerSecrets>[0]['deliveries'];
     const run = (startRequest = request) =>
       releaseSafeDevServerSecrets({
@@ -182,7 +198,12 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
     });
     await expect(run({ ...request, workdir: '.' })).rejects.toMatchObject({ reason: 'malformed' });
     const [issued, ...plaintext] = await run();
-    expect(plaintext).toHaveLength(15);
+    const doppler = plaintext.pop();
+    expect(plaintext).toHaveLength(14);
+    expect(doppler).toEqual({
+      delivery: 'plaintext',
+      value: Buffer.from('doppler-fixture').toString('base64'),
+    });
     expect(plaintext).toEqual(
       plainBindings.map(() => ({
         delivery: 'plaintext',
