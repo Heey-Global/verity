@@ -1,4 +1,5 @@
 import { turnProviderOf } from './turn-sandbox.js';
+import { parseOpenCodeModel } from './opencode-access.js';
 import type { FastifyInstance } from 'fastify';
 import type { ServerContext } from './server-context.js';
 import type { createServerModels } from './server-models.js';
@@ -61,10 +62,13 @@ export function installControlSession(
       const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
       // Each person's own default (migration 0217 retired the project-wide one);
       // a project that restricts agents still decides which of them it allows.
-      const own = await deps.eventStore.userProviderConnections.projectDefaultModel(
+      const preferred = await deps.eventStore.userProviderConnections.projectDefaultModel(
         viewer,
         projectId,
       );
+      // The control runner has the instance configuration, not a person's project sandbox.
+      const own =
+        parseOpenCodeModel(preferred ?? undefined)?.connectionId === undefined ? preferred : null;
       const model =
         settings?.allowedAgents == null
           ? (own ?? DEFAULT_MODEL)

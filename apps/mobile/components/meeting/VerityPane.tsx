@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -10,8 +10,9 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { groupModelsByEngine, modelDisplayName } from '@verity/mobile';
+import { accountDisplayName, groupModelsByEngine, modelDisplayName } from '@verity/mobile';
 
+import { createVerityClient } from '../../lib/client';
 import { Icon } from '../Icon';
 import { Sheet } from '../ui';
 import { tint } from '../ui/tint';
@@ -171,6 +172,32 @@ export function MeetingModelSheet({
   onPick: (model: string) => void;
   onClose: () => void;
 }) {
+  const [modelProviderNames, setModelProviderNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!visible) return;
+    const client = createVerityClient();
+    if (!client) return;
+    let active = true;
+    void client
+      .listProviderConnections()
+      .then(({ connections }) => {
+        if (!active) return;
+        setModelProviderNames(
+          Object.fromEntries(
+            connections.flatMap((account) =>
+              account.provider === 'opencode' && account.id !== undefined
+                ? [[`verity-${account.id}`, accountDisplayName(account, 'OpenCode', true)]]
+                : [],
+            ),
+          ),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [visible]);
+
   const { theme } = useUnistyles();
   const colors = theme.colors;
   return (
@@ -181,16 +208,24 @@ export function MeetingModelSheet({
             <Text style={styles.sheetGroup}>{group.engine}</Text>
             {group.models.map((model) => {
               const current = model === selected;
+              const provider = model.split('/', 1)[0]!;
+              const source =
+                provider === 'verity'
+                  ? 'Default provider'
+                  : provider.startsWith('verity-')
+                    ? (modelProviderNames[provider] ?? `Provider ${provider.slice(7, 15)}`)
+                    : undefined;
+              const label = [modelDisplayName(model), source].filter(Boolean).join(' · ');
               return (
                 <Pressable
                   key={model}
                   accessibilityRole="button"
                   accessibilityState={{ selected: current }}
-                  accessibilityLabel={`Use ${modelDisplayName(model)}${current ? ', current' : ''}`}
+                  accessibilityLabel={`Use ${label}${current ? ', current' : ''}`}
                   onPress={() => onPick(model)}
                   style={({ pressed }) => [styles.sheetRow, pressed && styles.sheetRowPressed]}
                 >
-                  <Text style={styles.sheetRowText}>{modelDisplayName(model)}</Text>
+                  <Text style={styles.sheetRowText}>{label}</Text>
                   {current ? <Icon name="check" size={18} color={colors.action} /> : null}
                 </Pressable>
               );

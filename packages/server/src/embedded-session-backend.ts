@@ -138,6 +138,8 @@ export function createEmbeddedSessionBackend(
     const controlPlaneRunnerTurn = async (
       backend: RunnerSupervisorBackend,
     ): Promise<typeof sessionSelected> => {
+      if (parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined)
+        throw new Error('Choose a model configured for the Verity Control runner.');
       if (!(await prepareControlPlaneRunner())) {
         throw new Error(
           `${runnerSupervisorBackendLabel(backend)} control-plane turns require the dedicated control-plane runner.`,

@@ -294,8 +294,9 @@ export function installSessionReads(
       (await deps.eventStore.isActiveAdministrator(viewer)) ||
       deps.eventStore.hasProjectPermission(viewer, projectId, 'execute'),
     listModels: async (projectId, viewer) => {
-      const available = await availableModels({ viewer });
-      if (projectId === undefined) return available;
+      if (projectId === undefined) return availableModels({ viewer });
+      const controlPlane = (await deps.eventStore.getProject(projectId))?.kind === 'control_plane';
+      const available = await availableModels({ viewer: controlPlane ? undefined : viewer });
       const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
       // The default offered is the person's own for this project, within its agent rule.
       const own =

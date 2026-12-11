@@ -499,6 +499,21 @@ describe('AcpOpenCodeBackend', () => {
     expect(configOption(fake.writes, 'mode')).toMatchObject({ params: { value: 'build' } });
   });
 
+  it('does not send a prompt when an older toolkit cannot select a named provider', async () => {
+    const fake = acpSpawner();
+    const result = await new AcpOpenCodeBackend().run({
+      store: ctx.store,
+      storeSessionId: 'verity-opencode-5',
+      worktree: '/work/project',
+      cwd: '/work/project',
+      prompt: 'Do it',
+      model: 'verity-00000000-0000-4000-8000-000000000001/shared/model',
+      spawner: fake.spawner,
+    });
+    expect(result.exitCode).not.toBe(0);
+    expect(fake.writes.some((message) => message['method'] === 'session/prompt')).toBe(false);
+  });
+
   it('sets nothing on a build that exposes neither config option', async () => {
     const fake = acpSpawner({ withoutModelOption: true, withoutModeOption: true });
     const result = await new AcpOpenCodeBackend().run({

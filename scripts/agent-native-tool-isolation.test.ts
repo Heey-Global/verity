@@ -285,7 +285,7 @@ it.each([false, true])(
       try {
         const config = JSON.parse(
           await readFile(join(home.home, 'config', 'opencode.json'), 'utf8'),
-        );
+        ) as { provider: Record<string, unknown>; policies?: unknown[] };
         expect(Object.keys(config.provider)).toEqual([name]);
         expect(config.provider[name]).toMatchObject({
           options: {

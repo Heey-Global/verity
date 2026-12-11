@@ -308,16 +308,22 @@ export function peopleDirectQueries(ctx: ServerContext, availableModels: Availab
           (id) => id.startsWith('codex/') && id !== CODEX_DEFAULT_MODEL,
         ),
       openCode: async (connectionId) => {
+        const access =
+          userId === undefined
+            ? undefined
+            : await openCodeAccessFor(deps.eventStore, userId, connectionId);
+        const ownUrl = access?.baseUrl?.trim();
+        if (access?.source === 'own' && ownUrl) return { baseUrl: ownUrl, apiKey: access.apiKey };
         if (connectionId === undefined && instance) {
           const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
           const baseUrl = settings?.opencodeBaseUrl?.trim();
           const apiKey = settings?.opencodeApiKey?.trim();
           if (baseUrl && apiKey) return { baseUrl, apiKey };
+          return undefined;
         }
-        if (userId === undefined) return undefined;
-        const access = await openCodeAccessFor(deps.eventStore, userId, connectionId);
-        const baseUrl = access?.baseUrl?.trim();
-        return access !== undefined && baseUrl ? { baseUrl, apiKey: access.apiKey } : undefined;
+        return access !== undefined && ownUrl
+          ? { baseUrl: ownUrl, apiKey: access.apiKey }
+          : undefined;
       },
     });
   };
