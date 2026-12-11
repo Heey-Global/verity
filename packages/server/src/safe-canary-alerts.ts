@@ -70,6 +70,10 @@ export async function deliverCanaryAlerts(options: {
             }
             continue;
           }
+          if (volatileDeliveries.size >= MAX_VOLATILE_DELIVERIES) {
+            incomplete = true;
+            continue;
+          }
           let result;
           try {
             result = await sender.send(
@@ -97,13 +101,7 @@ export async function deliverCanaryAlerts(options: {
               incomplete = true;
               onError(error);
             }
-            if (!durable) {
-              if (volatileDeliveries.size >= MAX_VOLATILE_DELIVERIES) {
-                const oldest = volatileDeliveries.values().next();
-                if (!oldest.done) volatileDeliveries.delete(oldest.value);
-              }
-              volatileDeliveries.add(deliveryId);
-            }
+            if (!durable) volatileDeliveries.add(deliveryId);
             checkpointed.add(device);
           } else {
             incomplete = true;

@@ -112,7 +112,8 @@ marker, a host administrator restores and verifies the Safe state from the
 same snapshot as the database, including the `safe-approvals.json`
 activation symlink, its `safe-approvals.json.protection/state.json` target,
 any pending canary alert files, and the `safe-approvals.json.stop-pending`
-marker if present. If escrow cannot supply the key, restore the original
+marker if present, including its fallback at `safe-approvals.json.protection/stop-pending`.
+If escrow cannot supply the key, restore the original
 `safe-master.key` from the matching Safe volume snapshot. With the gateway
 stopped, compare the marker contents to
 the SHA-256 digest of the restored registry file. A matching digest confirms

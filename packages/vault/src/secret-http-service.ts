@@ -824,7 +824,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
         registry: context.placeholders?.(),
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
         ...createCliApprovalFence(context, resolution, projectId),
-        checkUnsignedUse: (secrets) => assertEmergencyUse(context, projectId, secrets),
+        checkEmergencyUse: (secrets) => assertEmergencyUse(context, projectId, secrets),
         resolve: (source) => resolveSource(context, source, projectId, resolution),
         logReleases: (secrets) => logRelease(context, secrets, projectId),
         signal: resolution,

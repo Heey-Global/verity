@@ -583,7 +583,8 @@ export async function readSafeApprovalState(
   if (
     parsed?.success !== true ||
     (!allowExhausted && parsed.data.emergency?.capacityExhausted === true) ||
-    (stopPending !== undefined && stopPending !== createHash('sha256').update(raw).digest('hex')) ||
+    (stopPending !== undefined &&
+      stopPending.digest !== createHash('sha256').update(raw).digest('hex')) ||
     (raw.length > STATE_MAX_BYTES && serializeApprovalState(parsed.data) === undefined)
   ) {
     throw new SafeApprovalStateDamagedError();
@@ -599,7 +600,7 @@ export async function readSafeApprovalState(
   if (stopPending !== undefined) {
     await syncRegistryDirectory(dirname(statePath));
     if (protectedDirectory && !activationLinked) await publishProtectionLink(path);
-    await clearStopPending(path);
+    await clearStopPending(stopPending.file);
   }
   return parsed.data;
 }
@@ -779,18 +780,28 @@ function stopPendingPath(path: string): string {
   return `${path}.stop-pending`;
 }
 
-async function readStopPending(path: string): Promise<string | undefined> {
-  try {
-    return await readFile(stopPendingPath(path), 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-    throw error;
-  }
+function protectedStopPendingPath(path: string): string {
+  return join(protectionDirectory(path), 'stop-pending');
 }
 
-async function clearStopPending(path: string): Promise<void> {
-  await rm(stopPendingPath(path), { force: true });
-  await syncRegistryDirectory(dirname(path));
+async function readStopPending(
+  path: string,
+): Promise<{ file: string; digest: string } | undefined> {
+  const markers = [];
+  for (const file of [stopPendingPath(path), protectedStopPendingPath(path)]) {
+    try {
+      markers.push({ file, digest: await readFile(file, 'utf8') });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  if (markers.length > 1) throw new SafeApprovalStateDamagedError();
+  return markers[0];
+}
+
+async function clearStopPending(file: string): Promise<void> {
+  await rm(file, { force: true });
+  await syncRegistryDirectory(dirname(file));
 }
 
 async function commitStop(path: string, state: SafeApprovalState): Promise<void> {
@@ -798,19 +809,25 @@ async function commitStop(path: string, state: SafeApprovalState): Promise<void>
     const text = serializeApprovalState(stateSchema.parse(state));
     if (text === undefined) throw new SafeApprovalRefusedError('busy');
     const digest = createHash('sha256').update(text).digest('hex');
+    let marker = stopPendingPath(path);
     try {
-      await writeStateFile(stopPendingPath(path), digest);
+      await writeStateFile(marker, digest);
     } catch (error) {
-      // The registry can live in a writable protection directory even when
-      // its parent will not accept a new marker.
       const pending = await readStopPending(path);
-      if (pending !== undefined && pending !== digest) throw error;
-      await writeState(path, state);
-      if (pending !== undefined) await clearStopPending(path);
-      return;
+      if (pending !== undefined) {
+        if (pending.digest !== digest) throw error;
+        marker = pending.file;
+        await syncRegistryDirectory(dirname(marker));
+      } else {
+        // A writable protected registry can still preserve the stop intent
+        // when its parent is read-only. Its activation link is already durable.
+        if (!(await protectedRegistryActive(path))) throw error;
+        marker = protectedStopPendingPath(path);
+        await writeStateFile(marker, digest);
+      }
     }
     await writeState(path, state);
-    await clearStopPending(path);
+    await clearStopPending(marker);
   } catch {
     // Includes failures before rename and cases where storage could not even
     // persist the pending marker. No delivery in this process may trust old state.

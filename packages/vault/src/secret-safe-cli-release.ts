@@ -75,7 +75,7 @@ export async function releaseCliDeliveries(
       verifyOnly: boolean,
       beforeCommit?: () => Promise<void>,
     ) => Promise<void>;
-    checkUnsignedUse: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
+    checkEmergencyUse: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
     recheck: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
     resolve: (source: SecretReleaseSource) => Promise<Uint8Array>;
     logReleases: (secrets: readonly BuiltinSecretSource['secret'][]) => Promise<void>;
@@ -121,7 +121,7 @@ export async function releaseCliDeliveries(
       throw new SafeApprovalRefusedError('malformed');
     }
     sourceForAlias.set(requested.secretAlias, sourceFingerprint);
-    if (!('storage' in delivery.source)) throw new SafeApprovalRefusedError('unavailable');
+    if (!('storage' in delivery.source)) continue;
     const { id, version, projectId: ownerProjectId } = delivery.source.secret;
     const binding = {
       alias: requested.secretAlias,
@@ -142,8 +142,12 @@ export async function releaseCliDeliveries(
     );
   }
   const secrets = deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : []));
+  if (secrets.length !== deliveries.length) {
+    await options.checkEmergencyUse(secrets);
+    throw new SafeApprovalRefusedError('unavailable');
+  }
   if (approval === undefined || statement === undefined) {
-    await options.checkUnsignedUse(secrets);
+    await options.checkEmergencyUse(secrets);
     throw new SafeApprovalRefusedError('approval-required');
   }
   const sortByEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
