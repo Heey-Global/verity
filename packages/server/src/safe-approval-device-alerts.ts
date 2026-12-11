@@ -118,23 +118,29 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         continue;
       }
       const reset = entry.event === 'reset';
-      const result = await options.sender.send(
-        {
-          title: reset ? 'Secret Safe approval devices reset' : 'Secret Safe device registered',
-          body: reset
-            ? 'The approval device registry was reset on this server.'
-            : 'A device has been registered as the first approval device on this server.',
-          categoryId: 'safe-approval-device',
-          data: {
-            kind: reset ? 'safe-approval-device-reset' : 'safe-approval-device-first-use',
-            eventId: id,
+      const result = await options.sender
+        .send(
+          {
+            title: reset ? 'Secret Safe approval devices reset' : 'Secret Safe device registered',
+            body: reset
+              ? `The approval device registry was reset on this server at ${entry.at}.`
+              : `The first approval device was registered on this server at ${entry.at}.`,
+            categoryId: 'safe-approval-device',
+            data: {
+              kind: reset ? 'safe-approval-device-reset' : 'safe-approval-device-first-use',
+              eventId: id,
+              occurredAt: entry.at,
+            },
+            priority: 'high',
+            sound: 'default',
           },
-          priority: 'high',
-          sound: 'default',
-        },
-        [token],
-      );
-      if (result.ticketsAccepted === 0 && result.pruned === 0) {
+          [token],
+        )
+        .catch((error: unknown) => {
+          failures.push(error);
+          return undefined;
+        });
+      if (result === undefined || (result.ticketsAccepted === 0 && result.pruned === 0)) {
         pending = true;
         continue;
       }

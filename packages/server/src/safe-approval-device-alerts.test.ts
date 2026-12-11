@@ -30,7 +30,7 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     .fn<PushSender['send']>()
     .mockResolvedValue(baseResult)
     .mockResolvedValueOnce(baseResult)
-    .mockResolvedValueOnce({ ...baseResult, ticketsAccepted: 0, deferred: 1 });
+    .mockRejectedValueOnce(new Error('push transport failed'));
   const result: Awaited<ReturnType<SafeApprovalDeviceClient['list']>> = {
     type: 'approval-devices',
     devices: [],
@@ -51,7 +51,8 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     statePath: join(root, 'checkpoints'),
   };
   try {
-    await deliverSafeApprovalDeviceAlerts(options);
+    await expect(deliverSafeApprovalDeviceAlerts(options)).rejects.toThrow('push transport failed');
+    expect(send.mock.calls[0]?.[0].data.occurredAt).toBe('2026-12-11T09:00:00Z');
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b']);
     // The pending record retains the event even after the Safe log rolls over.
     result.securityAlerts?.shift();
