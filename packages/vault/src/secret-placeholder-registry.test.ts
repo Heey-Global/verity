@@ -63,6 +63,33 @@ describe('SecretPlaceholderRegistry', () => {
     expect(registry.coversHost(PEER, 'api.example.com')).toBe(false);
   });
 
+  it('invalidates issuance in the stopped owner or consuming project only', () => {
+    const { registry } = setup();
+    const policy = {
+      protectionRevision: registry.protectionRevision,
+      stopRevision: registry.stopRevision,
+    };
+    const request = {
+      purpose: 'dev-server' as const,
+      projectId: 'target',
+      peerFingerprint: PEER,
+      destinations: ['api.example.com'],
+      ttlSeconds: 60,
+    };
+    registry.revokeProjects(new Set(['owner']));
+    expect(() => registry.issue(request, Buffer.from('doppler'), policy)).not.toThrow();
+    expect(() =>
+      registry.issue(request, Buffer.from('builtin'), {
+        ...policy,
+        secret: { projectId: 'owner', id: 'secret' },
+      }),
+    ).toThrow('A project stopped');
+    registry.revokeProjects(new Set(['target']));
+    expect(() => registry.issue(request, Buffer.from('doppler'), policy)).toThrow(
+      'A project stopped',
+    );
+  });
+
   it('expires a placeholder at its TTL and wipes its value', () => {
     const { registry, issue, advance } = setup();
     const { placeholder } = issue(undefined, 60);

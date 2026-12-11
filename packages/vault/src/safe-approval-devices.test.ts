@@ -5,6 +5,7 @@ import {
   readdir,
   readFile,
   readlink,
+  rename,
   rm,
   stat,
   writeFile,
@@ -39,8 +40,13 @@ import {
   safeApprovalFingerprint,
   type SafeApprovalRefusal,
 } from './safe-approval-devices.js';
+import * as approvalStore from './safe-approval-devices.js';
 import { sealForSafe } from './safe-import-test-seal.js';
 import { SecretPlaceholderRegistry } from './secret-placeholder-registry.js';
+import {
+  accessSafeEmergency,
+  assertSafeEmergencyCapability,
+} from './secret-safe-emergency-client.js';
 import { createCliApprovalFence } from './secret-safe-protection.js';
 import { createSafeKeyring } from './safe-keyring.js';
 import * as releaseLog from './safe-release-log.js';
@@ -617,9 +623,12 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         >
       | Omit<Extract<DeviceApprovalStatement, { kind: 'value' }>, keyof ReturnType<typeof common>>
       | Omit<Extract<DeviceApprovalStatement, { kind: 'http' }>, keyof ReturnType<typeof common>>
-      | Omit<Extract<DeviceApprovalStatement, { kind: 'cli' }>, keyof ReturnType<typeof common>>,
+      | Omit<Extract<DeviceApprovalStatement, { kind: 'cli' }>, keyof ReturnType<typeof common>>
+      | Omit<Extract<DeviceApprovalStatement, { kind: 'resume' }>, keyof ReturnType<typeof common>>,
   ) => signed(signer, { ...common(signer, { issuedAt: new Date() }), ...fields });
-  async function start() {
+  async function start(
+    resolveSecret = () => Promise.reject<Uint8Array>(new Error('unexpected Doppler source')),
+  ) {
     const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
     server = await startSecretHttpServer({
       socketPath,
@@ -627,7 +636,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
       approvalStatePath: path,
       placeholders: () => registry,
       placeholderPeerProject: (fingerprint) => (fingerprint === peer ? projectId : undefined),
-      resolveSecret: () => Promise.reject(new Error('unexpected Doppler source')),
+      resolveSecret,
       releaseLogPath: join(root, 'releases.json'),
       transport: async (request) => {
         await request.authorizeRequest();
@@ -673,11 +682,14 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     } satisfies BuiltinSecretSource;
   }
 
-  const protect = (socketPath: string, signer: TestDevice, source: BuiltinSecretSource) => {
+  const protectionRequest = (
+    signer: TestDevice,
+    source: BuiltinSecretSource,
+    protection: 'device' | 'canary' = 'device',
+  ) => {
     const { storage, secret, ownerKey } = source;
     const { id: secretId, projectId, version, keyId, nonce, ciphertext } = secret;
-    return accessSafeSecretProtection({
-      socketPath,
+    return {
       projectId,
       secretId,
       current: { storage, secret, ownerKey },
@@ -685,11 +697,225 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         projectId,
         secretId,
         kind: 'protection',
-        protection: 'device',
+        protection,
         current: { version, valueSha256: hash(canonicalJson({ keyId, nonce, ciphertext })) },
       }),
-    });
+    };
   };
+  const protect = (socketPath: string, ...args: Parameters<typeof protectionRequest>) =>
+    accessSafeSecretProtection({ socketPath, ...protectionRequest(...args) });
+
+  it('advances a stopped project on shared canary use and persists the alert and resume fence', async () => {
+    let socketPath = await start();
+    await assertSafeEmergencyCapability(socketPath);
+    const signer = await enrollLive(socketPath);
+    const canary = await stored(socketPath, makeBinding());
+    const ordinary = await stored(socketPath, makeBinding({ projectId, secretId: 'other' }));
+    const staleProtection = protectionRequest(signer, canary);
+    await protect(socketPath, signer, canary, 'canary');
+    await refused(accessSafeSecretProtection({ socketPath, ...staleProtection }), 'malformed');
+    const placeholder = await issueSecretPlaceholder({
+      socketPath,
+      source: { storage: ordinary.storage, ownerKey: ordinary.ownerKey, secret: ordinary.secret },
+      request: {
+        projectId,
+        peerFingerprint: peer,
+        purpose: 'cli',
+        destinations: ['api.example.com'],
+        ttlSeconds: 30,
+      },
+    });
+    const target = 'shared-project';
+    const cause = { kind: 'manual', personId: 'anna' } as const;
+    const stop = () =>
+      accessSafeEmergency(socketPath, {
+        action: 'stop',
+        projectId: target,
+        personId: cause.personId,
+      });
+    const first = await stop();
+    expect(first.state).toMatchObject({ stopped: true, sequence: 1, cause });
+    expect(await stop()).toEqual(first);
+    const stale = approve(signer, { kind: 'resume', projectId: target, stopSequence: 1, cause });
+    const release = (source: BuiltinSecretSource, useProjectId: string) =>
+      releaseSecretValue({
+        socketPath,
+        projectId: useProjectId,
+        source: { storage: source.storage, ownerKey: source.ownerKey, secret: source.secret },
+      });
+    await refused(
+      releaseSafeCliSecrets({
+        socketPath,
+        projectId: target,
+        request: {
+          command: ['/usr/bin/example'],
+          secrets: [{ secretAlias: canary.reference, env: 'TOKEN' }],
+        },
+        deliveries: [{ delivery: 'plaintext', source: canary }],
+      }),
+      'canary-triggered',
+    );
+    await refused(release(ordinary, 'third-project'), 'project-stopped');
+    expect(registry.coversHost(peer, 'api.example.com')).toBe(false);
+    await expect(
+      renewSecretPlaceholder({
+        socketPath,
+        request: {
+          placeholder: placeholder.placeholder,
+          destinations: ['api.example.com'],
+          ttlSeconds: 30,
+        },
+      }),
+    ).rejects.toThrow();
+    const authorize = vi.fn(async () => true);
+    await refused(
+      useSecretHttp({
+        socketPath,
+        projectId: target,
+        request: {
+          url: 'https://api.example.com/data',
+          secretAlias: ordinary.reference,
+          auth: { kind: 'static', header: 'authorization', scheme: 'Bearer' },
+        },
+        secrets: [ordinary],
+        authorize,
+      }),
+      'project-stopped',
+    );
+    expect(authorize).not.toHaveBeenCalled();
+    const newBinding = makeBinding({ projectId, secretId: 'new_secret' });
+    await refused(stored(socketPath, newBinding), 'project-stopped');
+    expect((await stop()).state).toMatchObject({
+      stopped: true,
+      sequence: 2,
+      cause: { kind: 'canary', secretId: canary.secret.id },
+    });
+    await server?.close();
+    socketPath = await start();
+    await refused(
+      accessSafeEmergency(socketPath, { action: 'resume', projectId: target, approval: stale }),
+      'malformed',
+    );
+    const pending = (await accessSafeEmergency(socketPath, { action: 'incidents' })).incidents;
+    expect(pending).toMatchObject([
+      { projectId: target, sequence: 2, usedInProjectId: target },
+      { projectId, sequence: 1, ownerProjectId: projectId },
+    ]);
+    const resume = approve(signer, {
+      kind: 'resume',
+      projectId: target,
+      stopSequence: 2,
+      cause: { kind: 'canary', secretId: canary.secret.id },
+    });
+    expect(
+      (
+        await accessSafeEmergency(socketPath, {
+          action: 'resume',
+          projectId: target,
+          approval: resume,
+        })
+      ).state,
+    ).toEqual({ projectId: target, stopped: false, lastSequence: 2 });
+    expect((await stop()).state).toMatchObject({ stopped: true, sequence: 3 });
+    await refused(
+      accessSafeEmergency(socketPath, { action: 'resume', projectId: target, approval: resume }),
+      'malformed',
+    );
+    await accessSafeEmergency(socketPath, {
+      action: 'acknowledge',
+      projectId: target,
+      sequence: 2,
+      cursor: 1,
+    });
+    expect((await readSafeApprovalState(path, SAFE))?.emergency?.recent).toHaveLength(2);
+    for (let attempt = 0; attempt < 35; attempt++) {
+      await refused(release(canary, target), 'canary-triggered');
+    }
+    const head = await accessSafeEmergency(socketPath, { action: 'incidents' });
+    const tail = await accessSafeEmergency(socketPath, {
+      action: 'incidents',
+      after: head.incidents?.at(-1)?.cursor,
+      through: head.through,
+    });
+    const all = [...(head.incidents ?? []), ...(tail.incidents ?? [])];
+    expect(all).toHaveLength(71);
+    expect(all.every(({ secretId }) => secretId === canary.secret.id)).toBe(true);
+    expect((await stop()).state).toMatchObject({ stopped: true, sequence: 38 });
+    expect((await readSafeApprovalState(path, SAFE))?.emergency?.total).toBe(72);
+    const outbox = `${path}.canary-alerts`;
+    const parked = `${outbox}.parked`;
+    await rename(outbox, parked);
+    await writeFile(outbox, 'outbox directory is temporarily unavailable');
+    await refused(release(canary, 'outbox-failure-project'), 'canary-triggered');
+    await refused(release(ordinary, 'outbox-failure-project'), 'project-stopped');
+    expect(
+      (await readSafeApprovalState(path, SAFE))?.emergency?.pending.map(({ cursor }) => cursor),
+    ).toEqual([73, 74]);
+    await rm(outbox);
+    await rename(parked, outbox);
+    await writeFile(
+      join(outbox, '73.json'),
+      JSON.stringify({ ...all[0], cursor: 73, projectId: 'stale' }),
+    );
+    const recovered = await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 });
+    expect(recovered.incidents).toMatchObject([
+      { cursor: 73, projectId: 'outbox-failure-project' },
+      { cursor: 74, projectId },
+    ]);
+    await writeFile(join(outbox, '73.json'), '{damaged');
+    expect(
+      (await accessSafeEmergency(socketPath, { action: 'incidents', after: 72 })).incidents,
+    ).toMatchObject([{ cursor: 73, projectId: 'outbox-failure-project' }, { cursor: 74 }]);
+    expect((await readSafeApprovalState(path, SAFE))?.emergency?.pending).toEqual([]);
+    const sync = vi
+      .spyOn(approvalStore, 'syncDirectory')
+      .mockRejectedValueOnce(new Error('outbox sync failed'));
+    try {
+      await refused(release(canary, 'sync-failure-project'), 'canary-triggered');
+      expect(sync).toHaveBeenCalledOnce();
+      expect(
+        (
+          await accessSafeEmergency(socketPath, {
+            action: 'status',
+            projectId: 'independent',
+          })
+        ).state,
+      ).toMatchObject({ stopped: false });
+    } finally {
+      sync.mockRestore();
+    }
+  });
+  it('blocks new and in-flight Doppler releases while another project can still use the Safe', async () => {
+    let onStart!: () => void;
+    let finish!: (value: Uint8Array) => void;
+    const started = new Promise<void>((resolve) => {
+      onStart = resolve;
+    });
+    const value = new Promise<Uint8Array>((resolve) => {
+      finish = resolve;
+    });
+    const resolver = vi.fn(() => {
+      onStart();
+      return value;
+    });
+    const socketPath = await start(resolver);
+    const source = {
+      dopplerProject: 'doppler',
+      dopplerConfig: 'production',
+      secretName: 'TOKEN',
+      token: 'test-token',
+    };
+    const release = (id: string) => releaseSecretValue({ socketPath, projectId: id, source });
+    const pending = refused(release(projectId), 'project-stopped');
+    await started;
+    await accessSafeEmergency(socketPath, { action: 'stop', projectId, personId: 'anna' });
+    finish(Buffer.from('test-value'));
+    await pending;
+    await refused(release(projectId), 'project-stopped');
+    expect(resolver).toHaveBeenCalledOnce();
+    resolver.mockResolvedValueOnce(Buffer.from('independent'));
+    expect((await release('independent')).toString()).toBe('independent');
+  });
 
   it('binds HTTP to the request and consumes once across parallel calls and restart', async () => {
     let socketPath = await start();

@@ -334,6 +334,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   placeholder: 'deliver secrets as placeholders bound to their destinations',
   'device-approval': 'check approvals signed on a registered device',
   'secret-protection': 'enforce device-signed approvals for protected secrets',
+  'emergency-stop': 'enforce project secret emergency stops',
 };
 
 /** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
@@ -347,6 +348,7 @@ const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   // The approval registry lives beside the master key and needs it.
   'device-approval',
   'secret-protection',
+  'emergency-stop',
 ]);
 
 function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {

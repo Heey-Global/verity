@@ -32,6 +32,7 @@ export const DEVICE_APPROVAL_REQUEST_DOMAIN = 'verity-device-approval-request-v1
 export const SAFE_DEVICE_APPROVAL_OPERATION = 'device-approval' as const;
 /** Capability for Safe-side enforcement, separate from the device registry. */
 export const SAFE_SECRET_PROTECTION_OPERATION = 'secret-protection' as const;
+export const SAFE_EMERGENCY_STOP_OPERATION = 'emergency-stop' as const;
 /** The most approval devices one Safe registers. */
 export const SAFE_APPROVAL_DEVICES_MAX = 32;
 /** How far a statement's `issuedAt` may lie in the Safe's future. It never extends
@@ -236,11 +237,11 @@ const statementVariants = [
       protection: secretProtectionSchema,
       /** The exact encrypted value whose protection is changing. */
       current: z.object({ version: positiveVersionSchema, valueSha256: sha256HexSchema }).strict(),
-      /** The activation being removed. A new activation creates a new revision. */
+      /** The current activation being changed. A new activation creates a new revision. */
       revision: deviceApprovalIdSchema.optional(),
     })
     .strict()
-    .refine((value) => (value.protection === 'none') === (value.revision !== undefined)),
+    .refine((value) => value.protection !== 'none' || value.revision !== undefined),
   z
     .object({
       ...common,
@@ -373,3 +374,21 @@ export const emergencyStopRequestSchema = z
   .object({ projectId: secretContractIdSchema, personId: secretContractIdSchema })
   .strict();
 export type EmergencyStopRequest = z.infer<typeof emergencyStopRequestSchema>;
+
+/** A pending security alert for one affected project. */
+export const safeCanaryIncidentSchema = z
+  .object({
+    projectId: secretContractIdSchema,
+    sequence: stopSequenceSchema,
+    at: isoUtcTimestampSchema,
+    secretId: secretContractIdSchema,
+    ownerProjectId: secretContractIdSchema,
+    usedInProjectId: secretContractIdSchema,
+  })
+  .strict();
+export type SafeCanaryIncident = z.infer<typeof safeCanaryIncidentSchema>;
+
+export const safeCanaryCursorSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+export const safeQueuedCanaryIncidentSchema = safeCanaryIncidentSchema.extend({
+  cursor: safeCanaryCursorSchema.positive(),
+});

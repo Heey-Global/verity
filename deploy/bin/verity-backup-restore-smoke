@@ -151,6 +151,15 @@ run_driver() {
     if [[ $phase =~ ^(promoted|accepting|accepted)$ ]]; then
       inner volume inspect verity-data >/dev/null
       mounts+=(--mount type=volume,src=verity-data,dst=/restore-live --mount type=volume,src=verity-data,dst=/srv/verity)
+      if [[ $action = advance ]]; then
+        local restored_project gateway_volume
+        restored_project=$(inside cat "$root/host/restore/$job/host/compose-project")
+        [[ $restored_project =~ ^[a-z0-9][a-z0-9_-]{0,127}$ ]]
+        gateway_volume="${restored_project}_verity-agent-gateway-state"
+        inner volume create --label "com.docker.compose.project=$restored_project" \
+          --label com.docker.compose.volume=verity-agent-gateway-state "$gateway_volume" >/dev/null
+        mounts+=(--mount "type=volume,src=$gateway_volume,dst=/restore-gateway-state")
+      fi
     fi
   fi
   # Keep the driver out of PID 1 so self-SIGKILL exercises a real abrupt exit.

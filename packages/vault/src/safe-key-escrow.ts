@@ -220,6 +220,15 @@ async function writePin(
 /** The file name of the master key beside the pin; `main.ts` uses the same default. */
 const MASTER_KEY_FILE = 'safe-master.key';
 
+export async function requireRestoredSafeState(
+  directory: string,
+  owner: { uid: number; gid: number },
+) {
+  await chown(directory, owner.uid, owner.gid);
+  await chmod(directory, 0o700);
+  await requireRestoredProtectionState(join(directory, MASTER_KEY_FILE), owner);
+}
+
 /**
  * Hands a master key recovered from an escrow to a Safe that has not started yet (ADR
  * 0035): the installer restore writes it, and a pin for the restored installation's

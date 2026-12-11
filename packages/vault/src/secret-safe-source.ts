@@ -7,7 +7,7 @@ import {
 } from '@verity/secret-contracts';
 import { z } from 'zod';
 
-export const nameSchema = z.string().min(1).max(256);
+const nameSchema = z.string().min(1).max(256);
 export const dopplerSourceSchema = z
   .object({
     reference: nameSchema,
