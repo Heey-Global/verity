@@ -33,11 +33,13 @@ export function openCodeSettingsConfig(
   if (settings?.opencodeBaseUrl?.trim() && settings.opencodeApiKey?.trim() && models.length > 0) {
     provider.verity = makeProvider(models);
   }
+  const defaultAccount = accounts[0];
   for (const account of accounts) {
     const models = (account.models ?? '').split('\n').filter(Boolean);
     if (!account.baseUrl?.trim() || models.length === 0) continue;
     provider[`verity-${account.id}`] = makeProvider(models, account.id);
-    if (legacyFallback) provider.verity ??= makeProvider(models, account.id);
+    if (legacyFallback && account === defaultAccount)
+      provider.verity ??= makeProvider(models, account.id);
   }
   if (Object.keys(provider).length === 0) return undefined;
   return JSON.stringify(

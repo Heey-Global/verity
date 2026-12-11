@@ -269,9 +269,19 @@ export function registerSessionCreateRoute(
         // that raises the flag from here on finds this spawn in the pending set
         // and waits for it, instead of purging the clone root while the
         // worktree below is being created.
+        controlRunner = project.kind === 'control_plane';
+        if (
+          body.model !== undefined &&
+          !(await deps.isConfiguredProjectSessionModel(
+            body.model,
+            controlRunner ? undefined : viewer,
+          ))
+        ) {
+          reply.code(400);
+          return { error: deps.PROJECT_MODEL_ERROR };
+        }
         if (project.state === 'active') await deps.provisioner?.prepareLocalDocuments?.(project.id);
         admitted.release = deps.beginProjectSpawn(project.id);
-        controlRunner = project.kind === 'control_plane';
         const projectStore = deps.projectSettingsStore();
         projectSettings = await projectStore.getProjectSettings(project.id);
         // The person's own project default, else the model they last started

@@ -44,7 +44,9 @@ export function createEmbeddedPersonalProviderCredentials({
   // A person's sandbox reads its OpenCode models from its own file; rewrite every
   // person's file when anyone's logins change, so a connected, changed or removed
   // provider reaches their running sandbox (the directory bind sees the swap).
+  let projection = 0;
   personalProviderCredentials.onChanged(() => {
+    const currentProjection = ++projection;
     void (async () => {
       const connections = await openCodeAccessByPerson(store);
       const written = new Set<string>();
@@ -55,8 +57,10 @@ export function createEmbeddedPersonalProviderCredentials({
         accounts.push(connection);
         byUser.set(connection.userId, accounts);
       }
+      const settings = await store.getVeritySettings();
+      if (currentProjection !== projection) return;
       materializeOpenCodeSettings(
-        await store.getVeritySettings(),
+        settings,
         secretRoot,
         config.claudeConnectorPort,
         undefined,

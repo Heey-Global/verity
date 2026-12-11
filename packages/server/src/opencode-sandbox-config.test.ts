@@ -36,3 +36,19 @@ it('gives accounts with the same model separate gateway placeholders', () => {
     ),
   ).toBe(false);
 });
+
+it('does not reassign the legacy alias when the default account has no models', () => {
+  const config = openCodeSettingsConfig(
+    undefined,
+    1234,
+    [
+      { id: first, baseUrl: 'https://first.example/v1', models: null },
+      { id: second, baseUrl: 'https://second.example/v1', models: model },
+    ],
+    true,
+  );
+  expect(JSON.parse(config!).provider).toMatchObject({
+    [`verity-${second}`]: { models: { [model]: { name: model } } },
+  });
+  expect(JSON.parse(config!).provider.verity).toBeUndefined();
+});
