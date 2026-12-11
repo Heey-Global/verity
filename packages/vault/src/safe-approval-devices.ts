@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
 import {
+  link,
   mkdir,
   open,
   readFile,
@@ -63,12 +64,18 @@ const logEntrySchema = z
   .object({
     at: isoUtcTimestampSchema,
     event: z.enum(['first-use', 'added', 'removed', 'reset']),
-    /** The device the event is about; absent for a reset. */
+    /** The affected device, or the host marker fingerprint for a reset. */
     keyId: deviceKeyIdSchema.optional(),
     /** The registered device that signed the change. */
     by: deviceKeyIdSchema.optional(),
   })
   .strict();
+const securityAlertLogSchema = z.array(logEntrySchema).max(SAFE_APPROVAL_LOG_LIMIT);
+
+function isSecurityAlert(entry: SafeApprovalLogEntry): boolean {
+  return entry.event === 'first-use' || entry.event === 'reset';
+}
+
 const importReceiptSchema = z
   .object({
     approvalId: deviceApprovalIdSchema,
@@ -314,13 +321,81 @@ function consume(
 
 function withLog(
   state: SafeApprovalState,
-  entries: readonly SafeApprovalLogEntry[],
+  entry: SafeApprovalLogEntry,
+  archiveAvailable: boolean,
 ): SafeApprovalState['log'] {
-  return {
-    since: state.log.since,
-    total: state.log.total + entries.length,
-    entries: [...state.log.entries, ...entries].slice(-SAFE_APPROVAL_LOG_LIMIT),
-  };
+  const entries = [...state.log.entries, entry];
+  if (entries.length > SAFE_APPROVAL_LOG_LIMIT) {
+    const ordinary = archiveAvailable
+      ? 0
+      : state.log.entries.findIndex((previous) => !isSecurityAlert(previous));
+    entries.splice(Math.max(0, ordinary), 1);
+  }
+  return { since: state.log.since, total: state.log.total + 1, entries };
+}
+
+const securityAlertPath = (path: string) => `${path}.security-alerts`;
+
+async function readSecurityAlertHistory(path: string): Promise<SafeApprovalLogEntry[]> {
+  const file = await open(
+    securityAlertPath(path),
+    constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+  ).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (file === undefined) return [];
+  try {
+    const stat = await file.stat();
+    const maxBytes = 128 * 1024;
+    if (!stat.isFile() || stat.size > maxBytes)
+      throw new Error('Invalid Safe approval alert archive');
+    const buffer = Buffer.alloc(stat.size + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset !== stat.size) throw new Error('Safe approval alert archive changed while reading');
+    return securityAlertLogSchema.parse(safeJson(buffer.subarray(0, offset).toString('utf8')));
+  } finally {
+    await file.close();
+  }
+}
+
+function mergeSecurityAlerts(entries: readonly SafeApprovalLogEntry[]): SafeApprovalLogEntry[] {
+  return [
+    ...new Map(
+      entries
+        .filter(isSecurityAlert)
+        .map((entry) => [JSON.stringify([entry.event, entry.at, entry.keyId]), entry]),
+    ).values(),
+  ];
+}
+
+async function archiveEvictedSecurityAlert(
+  path: string,
+  log: SafeApprovalState['log'],
+): Promise<boolean> {
+  const oldest = log.entries[0];
+  if (
+    log.entries.length !== SAFE_APPROVAL_LOG_LIMIT ||
+    oldest === undefined ||
+    !isSecurityAlert(oldest)
+  )
+    return true;
+  try {
+    const history = await readSecurityAlertHistory(path);
+    const updated = mergeSecurityAlerts([...history, oldest]).slice(-SAFE_APPROVAL_LOG_LIMIT);
+    // Archive only a committed event, before the next registry write can evict it.
+    await writeStateFile(securityAlertPath(path), JSON.stringify(updated), syncDirectory);
+    return true;
+  } catch {
+    // The operator must still be able to remove a device or reset the registry.
+    console.warn('verity-agent-gateway: could not archive a Safe approval security alert');
+    return false;
+  }
 }
 
 /** Changes run one at a time per file, so two enrollments cannot both be first. The
@@ -411,11 +486,12 @@ export async function enrollApprovalDevice(options: {
       consumed = [statement, enrollment.approval.statement];
       logEntry = { at, event: 'added', keyId: statement.device.keyId, by: approver.keyId };
     }
+    const archiveAvailable = await archiveEvictedSecurityAlert(options.path, state.log);
     await writeState(options.path, {
       ...state,
       devices: [...state.devices, entry],
       consumed: consume(state, consumed, now),
-      log: withLog(state, [logEntry]),
+      log: withLog(state, logEntry, archiveAvailable),
     });
     console.warn(
       `verity-agent-gateway: approval device ${entry.keyId} registered (${logEntry.event})`,
@@ -432,6 +508,7 @@ export async function removeApprovalDevice(options: {
   path: string;
   safe: string;
   approval: DeviceSignedApproval;
+  expectedSignerPersonId?: string | undefined;
   now?: () => Date;
 }): Promise<string> {
   const parsed = deviceSignedApprovalSchema.safeParse(options.approval);
@@ -443,18 +520,26 @@ export async function removeApprovalDevice(options: {
     const { statement } = approval;
     if (statement.kind !== 'device-remove') throw new SafeApprovalRefusedError('wrong-kind');
     const approver = verifyRegisteredApproval(state, approval, { safe: options.safe, now });
+    if (
+      options.expectedSignerPersonId !== undefined &&
+      approver.personId !== options.expectedSignerPersonId
+    )
+      throw new SafeApprovalRefusedError('unknown-device');
     if (!state.devices.some((device) => device.keyId === statement.removedKeyId)) {
       throw new SafeApprovalRefusedError('not-registered');
     }
     if (state.devices.length === 1) throw new SafeApprovalRefusedError('last-device');
     const at = now.toISOString();
+    const archiveAvailable = await archiveEvictedSecurityAlert(options.path, state.log);
     await writeState(options.path, {
       ...state,
       devices: state.devices.filter((device) => device.keyId !== statement.removedKeyId),
       consumed: consume(state, [statement], now),
-      log: withLog(state, [
+      log: withLog(
+        state,
         { at, event: 'removed', keyId: statement.removedKeyId, by: approver.keyId },
-      ]),
+        archiveAvailable,
+      ),
     });
     console.warn(
       `verity-agent-gateway: approval device ${statement.removedKeyId} removed by ${approver.keyId}`,
@@ -475,27 +560,58 @@ export function safeApprovalResetPath(path: string): string {
  * Returns `false` when a reset was already pending.
  */
 export async function requestApprovalDeviceReset(options: { path: string }): Promise<boolean> {
+  const marker = safeApprovalResetPath(options.path);
+  const temporary = `${marker}.${randomBytes(8).toString('hex')}`;
   try {
-    const handle = await open(safeApprovalResetPath(options.path), 'wx', 0o600);
+    const handle = await open(temporary, 'wx', 0o644);
     try {
-      await handle.writeFile(`${new Date().toISOString()}\n`);
+      await handle.writeFile(`${randomBytes(32).toString('hex')}\n`);
+      await handle.chmod(0o644);
       await handle.sync();
     } finally {
       await handle.close();
     }
-    return true;
+    await link(temporary, marker);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw error;
+  } finally {
+    await rm(temporary, { force: true });
   }
+  await syncDirectory(dirname(marker));
+  return true;
 }
 
 /** Applies a pending host reset: the registry is cleared and the reset logged, keeping
  *  consumed IDs. Runs inside the queue, before any read that decides on trust. */
 async function applyPendingReset(path: string, now: Date, safe?: string): Promise<void> {
   const marker = safeApprovalResetPath(path);
+  let resetAt: string;
+  let resetId: string;
   try {
-    await stat(marker);
+    const request = await stat(marker, { bigint: true });
+    const created = request.birthtimeNs > 0n ? request.birthtimeNs : request.mtimeNs;
+    resetAt = new Date(Number(created / 1_000_000n)).toISOString();
+    // Keep the marker identity in the format-1 log so the reset and its receipt
+    // are committed together, including on filesystems with coarse timestamps.
+    let nonce: string | undefined;
+    if (request.isFile() && request.size === 65n) {
+      const handle = await open(
+        marker,
+        constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+      );
+      try {
+        const bytes = Buffer.alloc(65);
+        const { bytesRead } = await handle.read(bytes);
+        const content = bytes.toString('ascii', 0, bytesRead);
+        if (/^[a-f0-9]{64}\n$/u.test(content)) nonce = content.trimEnd();
+      } finally {
+        await handle.close();
+      }
+    }
+    resetId =
+      nonce ??
+      createHash('sha256').update(`${request.dev}:${request.ino}:${created}`).digest('hex');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
@@ -522,14 +638,19 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
       log: { since: now.toISOString(), total: 0, entries: [] },
     };
   }
+  const last = state.log.entries.at(-1);
+  if (state.devices.length === 0 && last?.event === 'reset' && last.keyId === resetId) {
+    await clearPendingMarker(marker);
+    return;
+  }
+  const archiveAvailable = await archiveEvictedSecurityAlert(path, state.log);
   await writeState(path, {
     ...state,
     devices: [],
     consumed: state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime()),
-    log: withLog(state, [{ at: now.toISOString(), event: 'reset' }]),
+    log: withLog(state, { at: resetAt, event: 'reset', keyId: resetId }, archiveAvailable),
   });
-  // A crash before this unlink applies the reset once more, which only logs it again.
-  await unlink(marker);
+  await clearPendingMarker(marker);
   console.warn(
     `verity-agent-gateway: approval devices reset on the host; ${String(state.devices.length)} device(s) removed`,
   );
@@ -600,7 +721,7 @@ export async function readSafeApprovalState(
   if (stopPending !== undefined) {
     await syncRegistryDirectory(dirname(statePath));
     if (protectedDirectory && !activationLinked) await publishProtectionLink(path);
-    await clearStopPending(stopPending.file);
+    await clearPendingMarker(stopPending.file);
   }
   return parsed.data;
 }
@@ -799,7 +920,7 @@ async function readStopPending(
   return markers[0];
 }
 
-async function clearStopPending(file: string): Promise<void> {
+async function clearPendingMarker(file: string): Promise<void> {
   await rm(file, { force: true });
   await syncRegistryDirectory(dirname(file));
 }
@@ -827,7 +948,7 @@ async function commitStop(path: string, state: SafeApprovalState): Promise<void>
       }
     }
     await writeState(path, state);
-    await clearStopPending(marker);
+    await clearPendingMarker(marker);
   } catch {
     // Includes failures before rename and cases where storage could not even
     // persist the pending marker. No delivery in this process may trust old state.
@@ -947,18 +1068,32 @@ async function syncRegistryDirectory(path: string): Promise<void> {
   }
 }
 
-const listFrameSchema = z.object({ type: z.literal('approval-devices') }).strict();
+const listFrameSchema = z
+  .object({
+    type: z.literal('approval-devices'),
+    includeSecurityAlerts: z.literal(true).optional(),
+  })
+  .strict();
 const enrollFrameSchema = z
   .object({ type: z.literal('approval-device-enroll'), enrollment: approvalDeviceEnrollmentSchema })
   .strict();
 const removeFrameSchema = z
-  .object({ type: z.literal('approval-device-remove'), approval: deviceSignedApprovalSchema })
+  .object({
+    type: z.literal('approval-device-remove'),
+    approval: deviceSignedApprovalSchema,
+    expectedSignerPersonId: secretContractIdSchema.optional(),
+  })
   .strict();
 export const approvalDevicesFrameSchema = z
   .object({
     type: z.literal('approval-devices'),
     devices: z.array(registeredApprovalDeviceSchema).max(SAFE_APPROVAL_DEVICES_MAX),
     log: z.array(logEntrySchema).max(SAFE_APPROVAL_LOG_LIMIT),
+    securityAlerts: z
+      .array(logEntrySchema)
+      .max(2 * SAFE_APPROVAL_LOG_LIMIT)
+      .optional(),
+    securityAlertsIncomplete: z.literal(true).optional(),
     /** Every event since the log began, including entries no longer kept. */
     total: z.number().int().min(0),
   })
@@ -983,16 +1118,38 @@ export async function answerApprovalDeviceFrame(
   if (typeof type !== 'string' || !type.startsWith('approval-device')) return undefined;
   const { path, safe } = options;
   if (path === undefined || safe === undefined) throw new SafeApprovalRefusedError('unavailable');
-  if (listFrameSchema.safeParse(frame).success) {
+  const list = listFrameSchema.safeParse(frame);
+  if (list.success) {
     const state = await listApprovalDevices({
       path,
       safe,
       ...(options.now === undefined ? {} : { now: options.now }),
     });
+    const securityAlerts =
+      list.data.includeSecurityAlerts === true
+        ? await readSecurityAlertHistory(path).then(
+            (history) => ({
+              securityAlerts: mergeSecurityAlerts([...history, ...state.log.entries]),
+            }),
+            () => {
+              console.warn('verity-agent-gateway: could not read archived Safe approval alerts');
+              return {
+                securityAlerts: mergeSecurityAlerts(state.log.entries),
+                securityAlertsIncomplete: true as const,
+              };
+            },
+          )
+        : {};
     return {
       type: 'approval-devices',
-      devices: state.devices,
-      log: state.log.entries,
+      devices: list.data.includeSecurityAlerts === true ? [] : state.devices,
+      log:
+        list.data.includeSecurityAlerts === true
+          ? []
+          : state.log.entries.map((entry) =>
+              entry.event === 'reset' ? { at: entry.at, event: entry.event } : entry,
+            ),
+      ...securityAlerts,
       total: state.log.total,
     } satisfies z.infer<typeof approvalDevicesFrameSchema>;
   }
@@ -1014,6 +1171,7 @@ export async function answerApprovalDeviceFrame(
       path,
       safe,
       approval: remove.data.approval,
+      expectedSignerPersonId: remove.data.expectedSignerPersonId,
       ...(options.now === undefined ? {} : { now: options.now }),
     });
     return { type: 'approval-device-removed', keyId } satisfies z.infer<

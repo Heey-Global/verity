@@ -390,6 +390,17 @@ describe('foregroundPushBehavior', () => {
     expect(surfaced({ sessionId: 's1', kind: 'question' })).toBe(true);
   });
 
+  it.each(['safe-approval-device-first-use', 'safe-approval-device-reset'])(
+    'surfaces the %s security alert in the foreground',
+    (kind) => {
+      expect(foregroundPushBehavior({ kind })).toMatchObject({
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+      });
+    },
+  );
+
   it('keeps informational and unrecognised pushes quiet in the foreground', () => {
     expect(surfaced({ sessionId: 's1', kind: 'completed' })).toBe(false);
     expect(surfaced({ sessionId: 's1', kind: 'crashed' })).toBe(false);

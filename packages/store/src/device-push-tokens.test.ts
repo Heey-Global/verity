@@ -36,6 +36,26 @@ describe('device push tokens', () => {
     expect(await ctx.store.listDevicePushTokensForUsers([user.user_id])).toEqual([]);
   });
 
+  it('excludes expired pairings from instance security alerts', async () => {
+    await pair('active-phone');
+    await ctx.store.insertAuthToken({
+      id: 'expired-phone',
+      tokenHash: 'expired-phone-hash',
+      label: 'Expired device',
+      expiresAt: 1,
+    });
+    for (const id of ['active-phone', 'expired-phone']) {
+      await ctx.store.upsertDevicePushToken({
+        authTokenId: id,
+        expoToken: `ExpoPushToken[${id}]`,
+        platform: 'ios',
+      });
+    }
+    expect(
+      (await ctx.store.listActiveDevicePushTokens()).map((token) => token.authTokenId),
+    ).toEqual(['active-phone']);
+  });
+
   it('registers and rotates one current token per paired device', async () => {
     await pair('phone');
 

@@ -918,6 +918,10 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
 ]);
 
 const activeUserRoutes = new Set([
+  // Enrollments and removal signers are bound to the active account in the handlers.
+  routeScopeKey('GET', '/safe/approval-devices'),
+  routeScopeKey('POST', '/safe/approval-devices'),
+  routeScopeKey('POST', '/safe/approval-devices/remove'),
   // A device registers only its own push token: the handler refuses any id but
   // the authenticated device's. What it is then sent is targeted per user.
   routeScopeKey('POST', '/devices/:id/push-token'),

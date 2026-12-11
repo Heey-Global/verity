@@ -204,19 +204,30 @@ export function createPushOutboxForClient(
 /** The push kinds that block the agent on the operator. */
 const REACTION_PUSH_KINDS: ReadonlySet<string> = new Set(['permission', 'question']);
 
+const SAFE_DEVICE_ALERT_KINDS: ReadonlySet<unknown> = new Set([
+  'safe-approval-device-first-use',
+  'safe-approval-device-reset',
+]);
+
 /**
  * How a push that arrives while the app is in the foreground is presented. Without
  * a handler iOS drops every such push silently, so a permission prompt for a
  * session other than the one on screen (the server sends no push for a session
- * that is open) went unnoticed until the operator happened to look. Only the
- * pushes the agent is blocked on surface; informational ones stay quiet in the
- * foreground as before.
+ * that is open) went unnoticed until the operator happened to look. Prompts,
+ * meeting reminders and Safe device security alerts surface in the foreground.
  */
 export function foregroundPushBehavior(data: unknown): Notifications.NotificationBehavior {
   const payload = parsePushPayload(data);
   // A meeting about to start is as time-bound as a prompt: shown in the foreground too.
+  const safeDeviceAlert =
+    data !== null &&
+    typeof data === 'object' &&
+    'kind' in data &&
+    SAFE_DEVICE_ALERT_KINDS.has(data.kind);
   const surface =
-    (payload !== null && REACTION_PUSH_KINDS.has(payload.kind)) || parseMeetingPush(data) !== null;
+    safeDeviceAlert ||
+    (payload !== null && REACTION_PUSH_KINDS.has(payload.kind)) ||
+    parseMeetingPush(data) !== null;
   return {
     shouldShowBanner: surface,
     shouldShowList: surface,

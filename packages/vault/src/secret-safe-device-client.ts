@@ -15,10 +15,11 @@ import { approvalExchange, throwApprovalFailure } from './secret-http-service.js
 export async function listSafeApprovalDevices(options: {
   socketPath: string;
   timeoutMs?: number;
+  includeSecurityAlerts?: true;
 }): Promise<z.infer<typeof approvalDevicesFrameSchema>> {
   const answer = await approvalExchange(
     options.socketPath,
-    { type: 'approval-devices' },
+    { type: 'approval-devices', includeSecurityAlerts: options.includeSecurityAlerts },
     options.timeoutMs,
   );
   const frame = approvalDevicesFrameSchema.safeParse(answer);
@@ -51,11 +52,16 @@ export async function enrollSafeApprovalDevice(options: {
 export async function removeSafeApprovalDevice(options: {
   socketPath: string;
   approval: DeviceSignedApproval;
+  expectedSignerPersonId?: string;
   timeoutMs?: number;
 }): Promise<string> {
   const answer = await approvalExchange(
     options.socketPath,
-    { type: 'approval-device-remove', approval: options.approval },
+    {
+      type: 'approval-device-remove',
+      approval: options.approval,
+      expectedSignerPersonId: options.expectedSignerPersonId,
+    },
     options.timeoutMs,
   );
   const frame = approvalDeviceRemovedFrameSchema.safeParse(answer);

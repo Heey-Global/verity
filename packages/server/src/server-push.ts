@@ -6,6 +6,7 @@ import { createPushRouter, type PushRouter } from './push-router.js';
 import { createServerUpdateNotifier } from './self-update/server-update-notifier.js';
 import type { ServerDeps } from './server-deps.js';
 import { SecretSafeOutdatedError } from '@verity/vault';
+import { startSafeApprovalDeviceAlerts } from './safe-approval-device-alerts.js';
 import { startCanaryAlerts } from './safe-canary-alerts.js';
 import type { ServerContext } from './server-context.js';
 
@@ -145,6 +146,25 @@ export function registerPushShutdown(
             }
           },
         });
+  const registry = ctx.deps.safeSecrets?.approvalDevices;
+  const statePath = ctx.deps.safeSecrets?.approvalDeviceAlertsStatePath;
+  if (registry !== undefined && pushSender !== undefined && statePath === undefined)
+    ctx.app.log.warn('Secret Safe approval device alerts require a durable checkpoint path');
+
+  const stopDeviceAlerts =
+    registry === undefined || statePath === undefined || pushSender === undefined
+      ? undefined
+      : startSafeApprovalDeviceAlerts({
+          registry: { list: registry.listForAlerts },
+          statePath,
+          store: ctx.deps.eventStore,
+          sender: pushSender,
+          onError: (error) => {
+            if (!(error instanceof SecretSafeOutdatedError)) {
+              ctx.app.log.warn({ err: error }, 'Secret Safe approval device alert delivery failed');
+            }
+          },
+        });
   lifecycle.onClose(async () => {
     unsubscribePushFirePoints?.();
     // Awaited, and before the sender it pushes through: a check still in flight
@@ -153,6 +173,7 @@ export function registerPushShutdown(
     await pushFirePoints?.close();
     await stopVulnerabilityPush();
     await stopCanaryAlerts?.();
+    await stopDeviceAlerts?.();
     await pushSender?.close();
   });
 }

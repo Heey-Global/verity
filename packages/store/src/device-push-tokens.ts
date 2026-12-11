@@ -87,12 +87,17 @@ export class DevicePushTokenStore {
         };
   }
 
+  async listActiveDevicePushTokens(authTokenId?: string): Promise<DevicePushTokenRecord[]> {
+    return this.listDevicePushTokensForUsers(undefined, authTokenId);
+  }
+
   /** The push tokens of the given users' devices, with the user each belongs to. */
   async listDevicePushTokensForUsers(
-    userIds: readonly string[],
+    userIds?: readonly string[],
+    authTokenId?: string,
   ): Promise<(DevicePushTokenRecord & { userId: string })[]> {
-    if (userIds.length === 0) return [];
-    const rows = await this.db
+    if (userIds?.length === 0) return [];
+    const query = this.db
       .selectFrom('device_push_tokens as t')
       .innerJoin('auth_tokens as a', 'a.id', 't.auth_token_id')
       .innerJoin('users as u', 'u.id', 'a.user_id')
@@ -104,10 +109,17 @@ export class DevicePushTokenStore {
         't.updated_at',
         'a.user_id',
       ])
-      .where('a.user_id', 'in', [...userIds])
       .where('u.status', '=', 'active')
-      .orderBy('t.created_at', 'asc')
-      .execute();
+      .orderBy('t.created_at', 'asc');
+    const eligible =
+      userIds === undefined
+        ? query.where((eb) =>
+            eb.or([eb('a.expires_at', 'is', null), eb('a.expires_at', '>', sql<Date>`now()`)]),
+          )
+        : query.where('a.user_id', 'in', [...userIds]);
+    const rows = await (
+      authTokenId === undefined ? eligible : eligible.where('a.id', '=', authTokenId)
+    ).execute();
     return rows.map((row) => ({
       authTokenId: row.auth_token_id,
       expoToken: row.expo_token,

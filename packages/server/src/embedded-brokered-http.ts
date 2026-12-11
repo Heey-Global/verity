@@ -15,6 +15,7 @@ import {
   listProjectSecretSources,
 } from './project-secret-sources.js';
 import { isBuiltinSource } from './doppler-secret-reference.js';
+import { createSafeApprovalDeviceClient } from './safe-approval-device-routes.js';
 import { createSafeEmergencyClient } from './safe-emergency-routes.js';
 import { createDefaultDopplerNames, type SafeSecretRouteDeps } from './safe-secret-routes.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
@@ -62,7 +63,8 @@ export function createEmbeddedBrokeredHttp(
   >,
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
-  config: Pick<EmbeddedServerConfig, 'agentGatewayControlSocket' | 'dataVolumeRoot'>,
+  config: Pick<EmbeddedServerConfig, 'agentGatewayControlSocket' | 'dataVolumeRoot'> &
+    Partial<Pick<EmbeddedServerConfig, 'dataDir' | 'workspacesDir'>>,
 ) {
   const brokeredHttpConsumptions = createBrokeredHttpConsumptionStore(db);
   const brokeredHttpGrants = createBrokeredHttpGrantStore(db, {
@@ -192,11 +194,24 @@ export function createEmbeddedBrokeredHttp(
         ?.fingerprint256;
     },
   });
+  const alertRoot = config.dataVolumeRoot || config.dataDir || config.workspacesDir;
   const safeSecrets: SafeSecretRouteDeps = {
     safe: createSafeStorageClient(safeSocketPath),
     ...(safeSocketPath === undefined
       ? {}
-      : { emergency: createSafeEmergencyClient(safeSocketPath) }),
+      : {
+          emergency: createSafeEmergencyClient(safeSocketPath),
+          approvalDevices: createSafeApprovalDeviceClient(safeSocketPath),
+          ...(alertRoot
+            ? {
+                approvalDeviceAlertsStatePath: join(
+                  alertRoot,
+                  'server-state',
+                  'safe-approval-device-alerts',
+                ),
+              }
+            : {}),
+        }),
     placeholderLeases,
     defaultDopplerNames: createDefaultDopplerNames({
       getProjectBindings: getBrokeredProjectBindings,
