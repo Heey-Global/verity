@@ -77,20 +77,21 @@ describe('device pairing', () => {
   it('refuses malformed steps instead of hashing them', () => {
     expect(() => devicePairingCommitmentPreimage({ ...reveal, nonce: 'short' })).toThrow();
     expect(devicePairingNonceSchema.safeParse(VECTOR.newNonce + 'A').success).toBe(false);
-    expect(
-      devicePairingStartSchema.safeParse({ label: 'iPad', commitment: 'x', extra: 1 }).success,
-    ).toBe(false);
-    expect(
-      devicePairingSchema.safeParse({
-        id: 'AAECAwQFBgcICQoLDA0ODw',
-        personId: 'holger',
-        label: 'Holger iPad',
-        commitment: 'a'.repeat(64),
-        expiresAt: '2026-12-11T10:05:00Z',
-        state: 'revealed',
-        response,
-      }).success,
-    ).toBe(false);
+    const start = { label: 'Holger iPad', commitment: 'a'.repeat(64) };
+    expect(devicePairingStartSchema.safeParse(start).success).toBe(true);
+    expect(devicePairingStartSchema.safeParse({ ...start, extra: 1 }).success).toBe(false);
+    expect(devicePairingStartSchema.safeParse({ ...start, commitment: 'x' }).success).toBe(false);
+    const revealed = {
+      id: 'AAECAwQFBgcICQoLDA0ODw',
+      personId: 'holger',
+      ...start,
+      expiresAt: '2026-12-11T10:05:00Z',
+      state: 'revealed',
+      response,
+      reveal,
+    };
+    expect(devicePairingSchema.safeParse(revealed).success).toBe(true);
+    expect(devicePairingSchema.safeParse({ ...revealed, reveal: undefined }).success).toBe(false);
   });
 
   it('relays a request no longer than the device-add it leads to stays valid', () => {

@@ -160,7 +160,7 @@ digits, so the digits also depend on random values that each side reveals
 only after the other has committed, as in Bluetooth numeric comparison:
 
 1. The new device creates its key and a 32-byte random value `rN`, and sends
-   its label with the commitment `SHA-256(domain || publicKey || rN)`.
+   its label with a SHA-256 commitment to its public key and `rN`.
 2. A registered device that takes up the request sends its own 32-byte
    random value `rC` and its key ID.
 3. The new device reveals its public key and `rN`. The registered device
@@ -171,6 +171,10 @@ only after the other has committed, as in Bluetooth numeric comparison:
    six digits. The label and person are what the confirming screen asks
    about, so a Server that renamed the device changes the digits instead of
    misleading the person.
+
+   The exact texts that are hashed are defined in
+   `@verity/secret-contracts` and fixed by
+   `packages/secret-contracts/test-vectors/device-pairing-v1.json`.
 
 A Server that relays a different key has to commit to it before it learns
 `rC`, and has to send a random value to the new device before that device
