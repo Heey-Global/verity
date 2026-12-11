@@ -577,6 +577,92 @@ describe('broker relay', () => {
     if (response !== undefined) expect(response.status).toBe(502);
   });
 
+  it('lets a repository checkout finish past the ordinary broker deadline', async () => {
+    const socketPath = await fakeBroker(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return {
+        status: 200,
+        body: '{"workspace":{"worktree":"/work/module","branch":"verity/module"}}',
+      };
+    });
+    const port = await listenTcp(
+      createBrokerRelayServer({ socketPath, limits: { requestTimeoutMs: 40, idleTimeoutMs: 40 } }),
+    );
+
+    const response = await httpCall(port, {
+      method: 'POST',
+      path: '/internal/project/repo',
+      body: '{"action":"repository.open"}',
+    });
+    expect(response.status).toBe(200);
+    expect(response.body).toContain('verity/module');
+  });
+
+  it('returns a checkout timeout without extending the deadline for other repository actions', async () => {
+    const socketPath = await fakeBroker(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return { status: 200, body: '{}' };
+    });
+    const port = await listenTcp(
+      createBrokerRelayServer({
+        socketPath,
+        limits: { requestTimeoutMs: 40, idleTimeoutMs: 500, repositoryCheckoutTimeoutMs: 120 },
+      }),
+    );
+    const call = (action: string) =>
+      httpCall(port, {
+        method: 'POST',
+        path: '/internal/project/repo',
+        body: JSON.stringify({ action }),
+      });
+    const [open, other] = await Promise.all([call('repository.open'), call('pr.create')]);
+    expect(open.status).toBe(504);
+    expect(open.body).toContain('repository checkout timed out');
+    expect(open.body).toContain('run repository open again');
+    expect(other.status).toBe(502);
+    expect(other.body).toContain('broker unavailable');
+  });
+
+  it('keeps broker capacity for ordinary calls while a checkout is running', async () => {
+    let finishCheckout!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishCheckout = resolve;
+    });
+    let checkouts = 0;
+    const socketPath = await fakeBroker(async (incoming) => {
+      if (incoming.url === '/internal/project/repo') {
+        checkouts++;
+        await pending;
+      }
+      return { status: 200, body: '{}' };
+    });
+    const port = await listenTcp(
+      createBrokerRelayServer({
+        socketPath,
+        limits: { maxConnections: 1, maxRepositoryCheckouts: 1 },
+      }),
+    );
+    const open = () =>
+      httpCall(port, {
+        method: 'POST',
+        path: '/internal/project/repo',
+        body: '{"action":"repository.open"}',
+      });
+    const first = open();
+    try {
+      await waitFor(() => checkouts === 1);
+      const full = await open();
+      expect(full.status).toBe(503);
+      expect(full.body).toContain('repository checkout capacity reached');
+      const ordinary = await httpCall(port, { method: 'POST', path: '/internal/project/memory' });
+      expect(ordinary.status).toBe(200);
+    } finally {
+      finishCheckout();
+    }
+    expect((await first).status).toBe(200);
+    expect((await open()).status).toBe(200);
+  });
+
   // The Server parks a brokered tool call on the operator's permission card, so this one
   // route is answered at human speed. Held to the broker profile, all three reapers — the
   // socket idle timer, the upstream timeout and the absolute deadline — fired long before
@@ -888,9 +974,11 @@ describe('relay limits and lifecycle', () => {
     const relay = createBrokerRelayServer();
     servers.push(relay);
 
-    // The listener carries both budgets: parked calls hold TCP connections of their own.
+    // Decisions and checkouts need TCP slots in addition to the ordinary request budget.
     expect(relay.maxConnections).toBe(
-      RELAY_LIMITS.maxConnections + RELAY_LIMITS.maxDecisionRequests,
+      RELAY_LIMITS.maxConnections +
+        RELAY_LIMITS.maxDecisionRequests +
+        RELAY_LIMITS.maxRepositoryCheckouts,
     );
     expect(relay.requestTimeout).toBe(RELAY_LIMITS.requestTimeoutMs);
     expect(relay.headersTimeout).toBe(RELAY_LIMITS.headersTimeoutMs);
