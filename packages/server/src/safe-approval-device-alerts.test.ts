@@ -40,6 +40,7 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
   };
   let offline = false;
   let registeredTokens: DevicePushTokenRecord[] = [];
+  let rotateBeforeSend = false;
   const options = {
     registry: {
       list: async () => {
@@ -47,7 +48,15 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
         return result;
       },
     },
-    store: { listActiveDevicePushTokens: async () => registeredTokens },
+    store: {
+      listActiveDevicePushTokens: async (authTokenId?: string) => {
+        if (authTokenId === 'a' && rotateBeforeSend) {
+          rotateBeforeSend = false;
+          registeredTokens = [{ ...tokens[0]!, expoToken: 'rotated-a' }, tokens[1]!];
+        }
+        return registeredTokens.filter((token) => !authTokenId || token.authTokenId === authTokenId);
+      },
+    },
     sender: { send },
     statePath: join(root, 'checkpoints'),
   };
@@ -82,6 +91,16 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     delete result.securityAlertsIncomplete;
     await deliverSafeApprovalDeviceAlerts(options);
     expect(send).toHaveBeenCalledTimes(7);
+    result.securityAlerts!.push({ event: 'reset', at: '2026-12-11T09:03:00Z' });
+    result.total += 1;
+    rotateBeforeSend = true;
+    await deliverSafeApprovalDeviceAlerts(options);
+    await deliverSafeApprovalDeviceAlerts(options);
+    await deliverSafeApprovalDeviceAlerts(options);
+    expect(send.mock.calls.slice(7).map((call) => call[1]?.[0]?.expoToken)).toEqual([
+      'test-b',
+      'rotated-a',
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
