@@ -15,6 +15,7 @@ on:
       - 'apps/mobile/eas.json'
       - 'apps/mobile/ios/**'
       - 'apps/mobile/native/**'
+      - 'apps/mobile/modules/**'
       - 'apps/mobile/package.json'
       - 'apps/mobile/patches/**'
       - 'apps/mobile/plugins/**'
@@ -92,6 +93,7 @@ jobs:
     outputs:
       required: ${{ steps.native.outputs.required }}
       compile: ${{ steps.native.outputs.compile }}
+      android: ${{ steps.native.outputs.android }}
       enrollment: ${{ steps.native.outputs.enrollment }}
       tls: ${{ steps.native.outputs.tls }}
       tunnel: ${{ steps.native.outputs.tunnel }}
@@ -113,12 +115,16 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" != pull_request ]; then
-            for check in required compile enrollment tls tunnel; do
+            for check in required compile android enrollment tls tunnel; do
               echo "$check=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
           fi
           compile=false
+          android=false
+          if ! git diff --quiet "$BASE_SHA" HEAD -- apps/mobile/modules; then
+            android=true
+          fi
           enrollment=false
           tls=false
           tunnel=false
@@ -143,7 +149,7 @@ jobs:
             [ "$tls" = true ] || [ "$tunnel" = true ]; then
             required=true
           fi
-          for check in required compile enrollment tls tunnel; do
+          for check in required compile android enrollment tls tunnel; do
             echo "$check=${!check}" >> "$GITHUB_OUTPUT"
           done
 
@@ -401,3 +407,27 @@ jobs:
             VERITY_REMOTE_PROBE_MODE=app VERITY_REMOTE_PROBE_SOAK_SECONDS="$SOAK_SECONDS" \
               VERITY_REMOTE_PROBE_SOAK_STREAMS=6 bash scripts/remote-control-staging/run.sh
           fi
+
+  verify-android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.15.0'
+      - run: npm ci
+      - run: node scripts/patch-mobile-native-deps.mjs
+      - name: Generate the Android project
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android --no-install --clean
+      - name: Compile the approval signer and its Expo bindings
+        working-directory: apps/mobile/android
+        run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 is required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          ./gradlew :verity-approval-signer:compileDebugKotlin :expo:compileDebugKotlin
