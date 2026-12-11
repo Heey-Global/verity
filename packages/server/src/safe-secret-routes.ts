@@ -329,6 +329,15 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         'Open the secret again before changing its protection.',
       );
 
+    if (statement?.kind === 'protection' && statement.protection !== 'none') {
+      return refuse(
+        reply,
+        409,
+        'safe_protection_activation_unavailable',
+        'Secret protection activation requires signed use and value rotation support.',
+      );
+    }
+
     const ownerKey =
       signed === undefined ? undefined : await ctx.store.safeSecrets.ownerKeyById(keyId);
     if (signed !== undefined && ownerKey === undefined)

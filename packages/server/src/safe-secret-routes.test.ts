@@ -656,6 +656,10 @@ it('serializes protection activation with replacement and refuses a stale value 
       },
       signature: 'A'.repeat(86),
     };
+    const unavailable = await call(app, 'manager', 'PUT', `${url}/protection`, { approval });
+    expect(unavailable.statusCode).toBe(409);
+    expect(unavailable.json()).toMatchObject({ code: 'safe_protection_activation_unavailable' });
+    expect(protection).not.toHaveBeenCalled();
     const replace = call(app, 'manager', 'PUT', `${url}/value`, {
       version: 2,
       importKeyId: 'imp_1',
