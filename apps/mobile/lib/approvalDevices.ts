@@ -63,6 +63,8 @@ function oneAtATime<T>(step: () => Promise<T>): Promise<T> {
 /** A device label the contracts accept: printable ASCII, so it hashes alike everywhere. */
 export function approvalDeviceLabel(name = deviceLabel()): string {
   const ascii = name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
     .replace(/[‘’]/gu, "'")
     .replace(/[^\x20-\x7e]/gu, '')
     .trim()
@@ -80,20 +82,35 @@ async function storageKey(client: VerityClient, safe: string, personId: string) 
   return `verity.approvalKey.${hash}`;
 }
 
-async function readLocalKey(key: string): Promise<LocalKey | undefined> {
+/**
+ * How many keys this device keeps per Safe and account. A new attempt adds a key rather
+ * than deleting the last one: the registry comes through the Server, and a wrong answer
+ * from it must never destroy a key the Safe still has.
+ */
+const KEPT_KEYS = 4;
+
+async function readLocalKeys(key: string): Promise<LocalKey[]> {
   const stored = await SecureStore.getItemAsync(key);
-  if (stored === null) return undefined;
+  if (stored === null) return [];
   try {
-    return JSON.parse(stored) as LocalKey;
+    const parsed = JSON.parse(stored) as LocalKey | LocalKey[];
+    return Array.isArray(parsed) ? parsed : [parsed];
   } catch {
-    return undefined;
+    return [];
   }
 }
 
+/** This device's key that the registry lists, newest first. */
+function registeredKey(keys: LocalKey[], devices: RegisteredApprovalDevice[]) {
+  return [...keys]
+    .reverse()
+    .find((local) => devices.some((device) => device.keyId === local.keyId));
+}
+
 /**
- * The registry, with this device's entry when its stored key is in it. Read before every
+ * The registry, with this device's entry when one of its keys is in it. Read before every
  * attempt to register: a registration whose reply was lost has already succeeded, and its
- * key must be kept rather than replaced.
+ * key is used rather than replaced.
  */
 export async function loadApprovalDevices(
   client: VerityClient,
@@ -101,18 +118,25 @@ export async function loadApprovalDevices(
 ): Promise<ApprovalDevicesState> {
   const safe = await pinnedSafeIdentity(client, projectId);
   const { devices, personId } = await client.safeSecrets.approvalDevices.list();
-  const local = await readLocalKey(await storageKey(client, safe, personId));
+  const local = registeredKey(
+    await readLocalKeys(await storageKey(client, safe, personId)),
+    devices,
+  );
   const thisDevice =
     local === undefined ? undefined : devices.find((device) => device.keyId === local.keyId);
   return { safe, personId, devices, thisDevice };
 }
 
+/** The key behind this device's registry entry. */
+async function thisDeviceKey(client: VerityClient, state: ApprovalDevicesState) {
+  const keys = await readLocalKeys(await storageKey(client, state.safe, state.personId));
+  return keys.find((local) => local.keyId === state.thisDevice?.keyId);
+}
+
 /**
- * A new key for an attempt to register this device. Called only after the registry showed
- * that the stored key, if any, is not registered: a registration whose reply was lost is
- * found there first and keeps its key. Any other stored key is stale, for instance one
- * another device removed, and is replaced, so each attempt offers a key with the label
- * asked for.
+ * A new key for an attempt to register this device, after the registry showed none of its
+ * keys. Earlier keys stay, so a registry that wrongly left one out costs nothing: once it
+ * lists that key again, this device uses it.
  */
 async function freshLocalKey(
   client: VerityClient,
@@ -121,14 +145,10 @@ async function freshLocalKey(
 ): Promise<LocalKey> {
   if (state.thisDevice !== undefined) throw new Error('This device already approves secrets.');
   const key = await storageKey(client, state.safe, state.personId);
-  const stale = await readLocalKey(key);
-  if (stale !== undefined) {
-    await SecureStore.deleteItemAsync(key);
-    await deleteApprovalSigningKey(stale.handle).catch(() => undefined);
-  }
+  const keys = await readLocalKeys(key);
   const created = await createApprovalSigningKey();
   const local = { ...created, label };
-  await SecureStore.setItemAsync(key, JSON.stringify(local));
+  await SecureStore.setItemAsync(key, JSON.stringify([...keys, local].slice(-KEPT_KEYS)));
   return local;
 }
 
@@ -228,7 +248,8 @@ export async function finishAddingThisDevice(
     newDevicePairingDigits(approved, started);
     const state = await loadApprovalDevices(client, projectId);
     if (state.thisDevice !== undefined) return state.thisDevice;
-    const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
+    const keys = await readLocalKeys(await storageKey(client, state.safe, state.personId));
+    const local = keys.find((candidate) => candidate.publicKey === started.reveal.publicKey);
     if (local === undefined)
       throw new Error('This request was for another key on this device. Start again.');
     const { statement } = approved.approval;
@@ -236,7 +257,6 @@ export async function finishAddingThisDevice(
     // biometric prompt for nothing.
     if (
       statement.kind !== 'device-add' ||
-      local.publicKey !== started.reveal.publicKey ||
       statement.device.publicKey !== local.publicKey ||
       statement.device.keyId !== local.keyId ||
       statement.device.label !== started.label ||
@@ -294,13 +314,17 @@ export async function confirmPairing(
   // Approved already, by this answer: a retry after a lost reply has nothing left to sign.
   if (
     pairing.state === 'approved' &&
-    pairing.approval.statement.deviceKeyId === answer.response.keyId
+    pairing.approval.statement.kind === 'device-add' &&
+    pairing.approval.statement.deviceKeyId === answer.response.keyId &&
+    pairing.approval.statement.device.publicKey === pairing.reveal.publicKey &&
+    pairing.approval.statement.device.label === answer.label &&
+    pairing.approval.statement.device.personId === answer.personId
   )
     return pairing;
   if (pairing.state !== 'revealed') throw new Error('The new device has not shown its key yet.');
   const state = await loadApprovalDevices(client, projectId);
-  const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
-  if (local === undefined || state.thisDevice?.keyId !== answer.response.keyId)
+  const local = await thisDeviceKey(client, state);
+  if (local === undefined || local.keyId !== answer.response.keyId)
     throw new Error('This device does not approve secrets.');
   const device: ApprovalDevice = {
     keyId: approvalDeviceKeyId(pairing.reveal.publicKey),
@@ -326,9 +350,8 @@ export async function removeApprovalDevice(
 ): Promise<void> {
   return oneAtATime(async () => {
     const state = await loadApprovalDevices(client, projectId);
-    const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
-    if (local === undefined || state.thisDevice === undefined)
-      throw new Error('Remove devices from a device that approves secrets.');
+    const local = await thisDeviceKey(client, state);
+    if (local === undefined) throw new Error('Remove devices from a device that approves secrets.');
     if (state.devices.length <= 1)
       throw new Error('The only device that approves secrets cannot be removed.');
     const approval = await signed(
@@ -341,9 +364,12 @@ export async function removeApprovalDevice(
     await client.safeSecrets.approvalDevices.remove(approval);
     // The Safe has removed it; cleaning up after that must not report the removal as failed.
     if (removedKeyId === local.keyId) {
-      await SecureStore.deleteItemAsync(await storageKey(client, state.safe, state.personId)).catch(
-        () => undefined,
-      );
+      const key = await storageKey(client, state.safe, state.personId);
+      const keys = await readLocalKeys(key);
+      await SecureStore.setItemAsync(
+        key,
+        JSON.stringify(keys.filter((candidate) => candidate.keyId !== local.keyId)),
+      ).catch(() => undefined);
       await deleteApprovalSigningKey(local.handle).catch(() => undefined);
     }
   });

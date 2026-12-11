@@ -186,7 +186,7 @@ beforeEach(() => {
 
 it('makes device labels the contracts accept', () => {
   expect(approvalDeviceLabel('Holger’s iPad')).toBe("Holger's iPad");
-  expect(approvalDeviceLabel('Zoë’s Pixel 9')).toBe("Zo's Pixel 9");
+  expect(approvalDeviceLabel('Zoë’s Pixel 9')).toBe("Zoe's Pixel 9");
   expect(approvalDeviceLabel('✨')).toBe('Verity device');
 });
 
@@ -293,15 +293,19 @@ it('keeps its key when the Safe refuses a removal', async () => {
   expect((await loadApprovalDevices(server.client, 'shop')).thisDevice?.keyId).toBe(iphone.keyId);
 });
 
-it('replaces a stored key the registry no longer knows', async () => {
+// The registry comes through the Server. A wrong answer that leaves this device's key out
+// must not destroy it: the device adds a key, and uses the old one once it is listed again.
+it('keeps a key the registry left out, and uses it when listed again', async () => {
   const server = fakeServer();
   const first = await enrollFirstApprovalDevice(server.client, 'shop');
-  // Another device removed this one; the Safe registry starts over for brevity.
+  const listed = [...server.devices];
   server.devices.length = 0;
   const again = await enrollFirstApprovalDevice(server.client, 'shop', 'Renamed iPhone');
   expect(again.keyId).not.toBe(first.keyId);
   expect(again.label).toBe('Renamed iPhone');
-  expect(mockDeleted).toHaveLength(1);
+  expect(mockDeleted).toEqual([]);
+  server.devices.splice(0, server.devices.length, ...listed);
+  expect((await loadApprovalDevices(server.client, 'shop')).thisDevice?.keyId).toBe(first.keyId);
 });
 
 it('removes another device but never the last, and forgets its own key when removed', async () => {
@@ -329,5 +333,5 @@ it('removes another device but never the last, and forgets its own key when remo
   await removeApprovalDevice(server.client, 'shop', iphone.keyId);
   expect(server.devices.map((device) => device.keyId)).toEqual(['b'.repeat(64)]);
   expect(mockDeleted).toHaveLength(1);
-  expect(mockStores.iphone.size).toBe(0);
+  expect([...mockStores.iphone.values()]).toEqual(['[]']);
 });
