@@ -146,7 +146,7 @@ jobs:
             compile=true
           fi
           android=false
-          if [ -f "$signer" ]; then
+          if [ -f "$signer" ] || git cat-file -e "$BASE_SHA:$signer" 2>/dev/null; then
             # The compatibility fingerprint above is iOS-only. Android-only
             # autolinking can change independently with these build inputs.
             if [ "$compile" = true ] || ! git diff --quiet "$BASE_SHA" HEAD -- \
