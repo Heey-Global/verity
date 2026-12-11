@@ -362,13 +362,13 @@ describe('standalone agent gateway runtime', () => {
       {
         projectId: CONTROL_PLANE_GATEWAY_PROJECT_ID,
         userId: 'admin',
-        fingerprint256: '4'.repeat(64),
+        fingerprint256: '5'.repeat(64),
       },
     ];
     const admin = peer('1'.repeat(64));
     const lena = peer('2'.repeat(64));
     const mia = peer('3'.repeat(64));
-    const control = peer('4'.repeat(64));
+    const control = peer('5'.repeat(64));
     const namedOpenCode = {
       connectionId: '00000000-0000-0000-0000-000000000001',
       baseUrl: 'https://shared.example/v1',
