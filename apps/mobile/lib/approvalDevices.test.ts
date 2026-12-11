@@ -265,6 +265,20 @@ it('never shows digits when the relay swapped the confirming random value', asyn
   );
 });
 
+// A double tap must not replace the key the first tap is registering: the Safe would
+// hold a key whose private half is gone, and the first device could never sign again.
+it('registers one usable key when set-up is started twice at once', async () => {
+  const server = fakeServer();
+  const [a, b] = await Promise.all([
+    enrollFirstApprovalDevice(server.client, 'shop'),
+    enrollFirstApprovalDevice(server.client, 'shop'),
+  ]);
+  expect(server.devices).toHaveLength(1);
+  expect(a.keyId).toBe(b.keyId);
+  expect(mockDeleted).toEqual([]);
+  expect((await loadApprovalDevices(server.client, 'shop')).thisDevice?.keyId).toBe(a.keyId);
+});
+
 it('keeps its key when the Safe refuses a removal', async () => {
   const server = fakeServer();
   const iphone = await enrollFirstApprovalDevice(server.client, 'shop');

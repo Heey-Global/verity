@@ -48,6 +48,18 @@ export interface ApprovalDevicesState {
   thisDevice: RegisteredApprovalDevice | undefined;
 }
 
+/**
+ * Runs the steps that create, register or remove this device's key one at a time. Each
+ * reads the registry first and decides from it; two overlapping ones, such as a double
+ * tap, could otherwise replace a key while the other is registering it.
+ */
+let keyQueue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(step: () => Promise<T>): Promise<T> {
+  const run = keyQueue.then(step, step);
+  keyQueue = run.catch(() => undefined);
+  return run;
+}
+
 /** A device label the contracts accept: printable ASCII, so it hashes alike everywhere. */
 export function approvalDeviceLabel(name = deviceLabel()): string {
   const ascii = name
@@ -148,13 +160,15 @@ export async function enrollFirstApprovalDevice(
   projectId: string,
   label = approvalDeviceLabel(),
 ): Promise<RegisteredApprovalDevice> {
-  const state = await loadApprovalDevices(client, projectId);
-  if (state.thisDevice !== undefined) return state.thisDevice;
-  if (state.devices.length > 0)
-    throw new Error('Another device already approves secrets. Confirm this one there.');
-  const local = await freshLocalKey(client, state, label);
-  return client.safeSecrets.approvalDevices.enroll({
-    enrollment: await signEnrollment(state, local),
+  return oneAtATime(async () => {
+    const state = await loadApprovalDevices(client, projectId);
+    if (state.thisDevice !== undefined) return state.thisDevice;
+    if (state.devices.length > 0)
+      throw new Error('Another device already approves secrets. Confirm this one there.');
+    const local = await freshLocalKey(client, state, label);
+    return client.safeSecrets.approvalDevices.enroll({
+      enrollment: await signEnrollment(state, local),
+    });
   });
 }
 
@@ -172,14 +186,16 @@ export async function startAddingThisDevice(
   projectId: string,
   label = approvalDeviceLabel(),
 ): Promise<NewDevicePairing> {
-  const state = await loadApprovalDevices(client, projectId);
-  const local = await freshLocalKey(client, state, label);
-  const { reveal, commitment } = startDevicePairing(local.publicKey, getRandomBytes);
-  const pairing = await client.safeSecrets.approvalDevices.pairings.start({
-    label: local.label,
-    commitment,
+  return oneAtATime(async () => {
+    const state = await loadApprovalDevices(client, projectId);
+    const local = await freshLocalKey(client, state, label);
+    const { reveal, commitment } = startDevicePairing(local.publicKey, getRandomBytes);
+    const pairing = await client.safeSecrets.approvalDevices.pairings.start({
+      label: local.label,
+      commitment,
+    });
+    return { pairing, reveal, label: local.label, personId: state.personId };
   });
-  return { pairing, reveal, label: local.label, personId: state.personId };
 }
 
 /**
@@ -207,31 +223,34 @@ export async function finishAddingThisDevice(
   started: NewDevicePairing,
   approved: DevicePairing,
 ): Promise<RegisteredApprovalDevice> {
-  if (approved.state !== 'approved') throw new Error('The request has not been approved yet.');
-  newDevicePairingDigits(approved, started);
-  const state = await loadApprovalDevices(client, projectId);
-  if (state.thisDevice !== undefined) return state.thisDevice;
-  const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
-  if (local === undefined)
-    throw new Error('This request was for another key on this device. Start again.');
-  const { statement } = approved.approval;
-  // The Safe would refuse a mismatch too, but only after this device signed behind a
-  // biometric prompt for nothing.
-  if (
-    statement.kind !== 'device-add' ||
-    local.publicKey !== started.reveal.publicKey ||
-    statement.device.publicKey !== local.publicKey ||
-    statement.device.label !== started.label ||
-    statement.device.personId !== started.personId
-  )
-    throw new Error('This request was for another key on this device. Start again.');
-  const device = await client.safeSecrets.approvalDevices.enroll({
-    enrollment: await signEnrollment(state, local),
-    approval: approved.approval,
+  return oneAtATime(async () => {
+    if (approved.state !== 'approved') throw new Error('The request has not been approved yet.');
+    newDevicePairingDigits(approved, started);
+    const state = await loadApprovalDevices(client, projectId);
+    if (state.thisDevice !== undefined) return state.thisDevice;
+    const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
+    if (local === undefined)
+      throw new Error('This request was for another key on this device. Start again.');
+    const { statement } = approved.approval;
+    // The Safe would refuse a mismatch too, but only after this device signed behind a
+    // biometric prompt for nothing.
+    if (
+      statement.kind !== 'device-add' ||
+      local.publicKey !== started.reveal.publicKey ||
+      statement.device.publicKey !== local.publicKey ||
+      statement.device.keyId !== local.keyId ||
+      statement.device.label !== started.label ||
+      statement.device.personId !== started.personId
+    )
+      throw new Error('This request was for another key on this device. Start again.');
+    const device = await client.safeSecrets.approvalDevices.enroll({
+      enrollment: await signEnrollment(state, local),
+      approval: approved.approval,
+    });
+    // Done: close the request rather than leave it open until it expires.
+    await client.safeSecrets.approvalDevices.pairings.cancel(approved.id).catch(() => undefined);
+    return device;
   });
-  // Done: close the request rather than leave it open until it expires.
-  await client.safeSecrets.approvalDevices.pairings.cancel(approved.id).catch(() => undefined);
-  return device;
 }
 
 /**
@@ -305,25 +324,27 @@ export async function removeApprovalDevice(
   projectId: string,
   removedKeyId: string,
 ): Promise<void> {
-  const state = await loadApprovalDevices(client, projectId);
-  const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
-  if (local === undefined || state.thisDevice === undefined)
-    throw new Error('Remove devices from a device that approves secrets.');
-  if (state.devices.length <= 1)
-    throw new Error('The only device that approves secrets cannot be removed.');
-  const approval = await signed(
-    local.handle,
-    deviceRegistryStatement(
-      { kind: 'device-remove', removedKeyId },
-      { safe: state.safe, signerKeyId: local.keyId, now: Date.now(), random: getRandomBytes },
-    ),
-  );
-  await client.safeSecrets.approvalDevices.remove(approval);
-  // The Safe has removed it; cleaning up after that must not report the removal as failed.
-  if (removedKeyId === local.keyId) {
-    await SecureStore.deleteItemAsync(await storageKey(client, state.safe, state.personId)).catch(
-      () => undefined,
+  return oneAtATime(async () => {
+    const state = await loadApprovalDevices(client, projectId);
+    const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
+    if (local === undefined || state.thisDevice === undefined)
+      throw new Error('Remove devices from a device that approves secrets.');
+    if (state.devices.length <= 1)
+      throw new Error('The only device that approves secrets cannot be removed.');
+    const approval = await signed(
+      local.handle,
+      deviceRegistryStatement(
+        { kind: 'device-remove', removedKeyId },
+        { safe: state.safe, signerKeyId: local.keyId, now: Date.now(), random: getRandomBytes },
+      ),
     );
-    await deleteApprovalSigningKey(local.handle).catch(() => undefined);
-  }
+    await client.safeSecrets.approvalDevices.remove(approval);
+    // The Safe has removed it; cleaning up after that must not report the removal as failed.
+    if (removedKeyId === local.keyId) {
+      await SecureStore.deleteItemAsync(await storageKey(client, state.safe, state.personId)).catch(
+        () => undefined,
+      );
+      await deleteApprovalSigningKey(local.handle).catch(() => undefined);
+    }
+  });
 }
