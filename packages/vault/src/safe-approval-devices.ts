@@ -578,8 +578,10 @@ export async function requestApprovalDeviceReset(options: { path: string }): Pro
  *  consumed IDs. Runs inside the queue, before any read that decides on trust. */
 async function applyPendingReset(path: string, now: Date, safe?: string): Promise<void> {
   const marker = safeApprovalResetPath(path);
+  let resetAt: string;
   try {
-    await stat(marker);
+    const request = await stat(marker);
+    resetAt = (request.birthtimeMs > 0 ? request.birthtime : request.mtime).toISOString();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
@@ -606,14 +608,18 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
       log: { since: now.toISOString(), total: 0, entries: [] },
     };
   }
+  const last = state.log.entries.at(-1);
+  if (state.devices.length === 0 && last?.event === 'reset' && last.at === resetAt) {
+    await unlink(marker);
+    return;
+  }
   const archiveAvailable = await archiveEvictedSecurityAlert(path, state.log);
   await writeState(path, {
     ...state,
     devices: [],
     consumed: state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime()),
-    log: withLog(state, { at: now.toISOString(), event: 'reset' }, archiveAvailable),
+    log: withLog(state, { at: resetAt, event: 'reset' }, archiveAvailable),
   });
-  // A crash before this unlink applies the reset once more, which only logs it again.
   await unlink(marker);
   console.warn(
     `verity-agent-gateway: approval devices reset on the host; ${String(state.devices.length)} device(s) removed`,
