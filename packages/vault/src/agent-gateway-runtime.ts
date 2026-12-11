@@ -332,8 +332,16 @@ export async function startAgentGatewayRuntime(options: {
                 codexAuthority?.refreshAfterUnauthorized(previousAccessToken) ?? Promise.resolve()
               );
             },
-            opencodeCredential: (socket) => {
-              const choice = personal.opencode(peerUser(socket));
+            opencodeCredential: (socket, connectionId) => {
+              const userId = peerUser(socket);
+              if (
+                connectionId === undefined &&
+                typeof userId === 'string' &&
+                userId === configuration?.personal?.instanceUserId &&
+                opencodeCredential !== undefined
+              )
+                return opencodeCredential;
+              const choice = personal.opencode(userId, connectionId);
               if (choice.kind === 'own') return choice.value;
               if (choice.kind === 'none') return undefined;
               return opencodeCredential;

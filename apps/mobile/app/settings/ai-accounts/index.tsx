@@ -11,7 +11,7 @@ import {
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { AgentProviderIcon } from '../../../components/AgentProviderIcon';
 import { accountSignInTag } from '../../../components/settings/AccountSignInTag';
@@ -22,7 +22,11 @@ import { createVerityClient } from '../../../lib/client';
 const PROVIDERS: { provider: ProviderConnectionKind; title: string; connect: string }[] = [
   { provider: 'claude', title: 'Claude', connect: 'Sign in with your Claude account' },
   { provider: 'codex', title: 'Codex', connect: 'Sign in with your ChatGPT account' },
-  { provider: 'opencode', title: 'OpenCode', connect: 'Your own provider address and API key' },
+  {
+    provider: 'opencode',
+    title: 'OpenCode',
+    connect: 'Connect with a provider address and API key',
+  },
 ];
 
 export default function AiAccountsScreen() {
@@ -108,7 +112,11 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
         : disconnect(connection.provider, title);
   const connect = (provider: ProviderConnectionKind, another: boolean) =>
     provider === 'opencode'
-      ? router.push('/settings/ai-accounts/opencode')
+      ? router.push(
+          accounts?.openCodeNamedAccounts === true
+            ? { pathname: '/settings/ai-accounts/opencode', params: { account: 'add' } }
+            : '/settings/ai-accounts/opencode',
+        )
       : router.push({
           pathname: '/settings/ai-accounts/connect',
           params: another ? { provider, account: 'add' } : { provider },
@@ -120,17 +128,14 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
         ? null
         : PROVIDERS.map(({ provider, title, connect: connectText }) => {
             const own = accounts.connections.filter((c) => c.provider === provider);
-            // OpenCode is one provider address per person; the others take several
-            // accounts — on a server that names them. An older one has one each, and
-            // refuses a second even for the administrator, whose sign-in has no id.
+            const namedAccounts =
+              provider === 'opencode'
+                ? accounts.openCodeNamedAccounts === true
+                : own.some((c) => c.id !== undefined) || accounts.namesAccounts === true;
             const canAdd =
-              own.length === 0 ||
-              (provider !== 'opencode' &&
-                (own.some((c) => c.id !== undefined) || accounts.namesAccounts === true));
-            // Served by the shared access: their own provider would take its place.
-            const sharedOnly = own.length > 0 && own.every((c) => c.shared);
+              namedAccounts || own.length === 0 || own.every((connection) => connection.shared);
             return (
-              <View key={provider}>
+              <View key={provider} style={styles.section}>
                 <SectionHeader title={title} />
                 <Group>
                   {own.map((connection) => (
@@ -151,30 +156,17 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                   ))}
                   {canAdd ? (
                     <Row
-                      leading={
-                        own.length === 0
-                          ? { element: <ProviderMark provider={provider} /> }
-                          : { icon: 'plus', quiet: true }
-                      }
-                      title={own.length === 0 ? title : `Another ${title} account`}
+                      leading={{ icon: 'plus', quiet: true }}
+                      title={`Add ${title} account`}
                       subtitle={connectText}
                       trailing={
                         <Button
-                          label="Connect"
+                          label="Add"
                           size="small"
                           variant="secondary"
                           onPress={() => connect(provider, own.length > 0)}
                         />
                       }
-                    />
-                  ) : null}
-                  {sharedOnly ? (
-                    <Row
-                      leading={{ icon: 'plus', quiet: true }}
-                      title="Use your own provider"
-                      subtitle="Your own key takes precedence"
-                      navigates
-                      onPress={() => connect(provider, false)}
                     />
                   ) : null}
                 </Group>
@@ -185,3 +177,7 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
     </SettingsScaffold>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  section: { gap: theme.spacing.sm },
+}));

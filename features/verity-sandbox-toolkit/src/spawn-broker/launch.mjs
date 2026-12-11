@@ -122,6 +122,24 @@ function normalSessionRoots(options, agentPath) {
   return roots;
 }
 
+function openCodeProviderPolicies(configPath) {
+  // Read only the broker's mounted configuration, never a request-supplied path.
+  const allowed = ['verity'];
+  if (typeof configPath === 'string') {
+    try {
+      const config = JSON.parse(readFileSync(configPath, 'utf8'));
+      allowed.push(
+        ...Object.keys(config?.provider ?? {}).filter((name) =>
+          /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name),
+        ),
+      );
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
+  return allowed.map((resource) => ({ action: 'provider.use', resource, effect: 'allow' }));
+}
+
 export function agentLaunchSpec(request, options) {
   if (request.gatewayToolsOnly && request.knowledgeIsolation)
     throw new Error('Native tool isolation cannot use the separate knowledge runtime');
@@ -238,7 +256,7 @@ export function agentLaunchSpec(request, options) {
                   : [
                       { action: 'integration.use', resource: 'plugin:*', effect: 'deny' },
                       { action: 'provider.use', resource: '*', effect: 'deny' },
-                      { action: 'provider.use', resource: 'verity', effect: 'allow' },
+                      ...openCodeProviderPolicies(options.env?.OPENCODE_CONFIG),
                     ],
                 permissions: request.gatewayToolsOnly
                   ? restrictedOpenCodePermissions()

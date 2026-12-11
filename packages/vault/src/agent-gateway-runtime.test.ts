@@ -362,6 +362,11 @@ describe('standalone agent gateway runtime', () => {
     const admin = peer('1'.repeat(64));
     const lena = peer('2'.repeat(64));
     const mia = peer('3'.repeat(64));
+    const namedOpenCode = {
+      connectionId: '00000000-0000-0000-0000-000000000001',
+      baseUrl: 'https://shared.example/v1',
+      apiKey: 'shared-open-code',
+    };
     const lenaCodex = JSON.stringify({
       tokens: {
         access_token: 'lena-codex',
@@ -391,7 +396,9 @@ describe('standalone agent gateway runtime', () => {
             claude: { accessToken: 'lena-token' },
             codex: { sourceRevision: 'a'.repeat(64), authJson: lenaCodex },
             opencode: { baseUrl: 'https://lena.example/v1', apiKey: 'lena-oc' },
+            openCodeAccounts: [namedOpenCode],
           },
+          { userId: 'admin', openCodeAccounts: [namedOpenCode] },
         ],
       },
     });
@@ -417,6 +424,13 @@ describe('standalone agent gateway runtime', () => {
       baseUrl: 'https://lena.example/v1',
       apiKey: 'lena-oc',
     });
+    const namedCredential = { baseUrl: namedOpenCode.baseUrl, apiKey: namedOpenCode.apiKey };
+    expect(codex?.opencodeCredential?.(admin, namedOpenCode.connectionId)).toEqual(namedCredential);
+    expect(codex?.opencodeCredential?.(lena, namedOpenCode.connectionId)).toEqual(namedCredential);
+    expect(codex?.opencodeCredential?.(mia, namedOpenCode.connectionId)).toBeUndefined();
+    expect(
+      codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002'),
+    ).toBeUndefined();
     expect(codex?.opencodeCredential?.(mia)).toBeUndefined();
     // A peer that matches no binding is nobody, not the administrator.
     await expect(claude?.accessToken('one', peer('4'.repeat(64)))).rejects.toThrow(
@@ -428,6 +442,8 @@ describe('standalone agent gateway runtime', () => {
       revision: 'lena-signed-out',
       personal: { instanceUserId: 'admin', unsealKey: key, people: [] },
     });
+    expect(codex?.opencodeCredential?.(admin, namedOpenCode.connectionId)).toBeUndefined();
+    expect(codex?.opencodeCredential?.(lena, namedOpenCode.connectionId)).toBeUndefined();
     await expect(claude?.accessToken('one', lena)).rejects.toThrow('no login for this person');
     await expect(codex?.credential(lena)).rejects.toThrow('no login for this person');
   });

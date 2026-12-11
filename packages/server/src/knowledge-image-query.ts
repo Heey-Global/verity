@@ -1,3 +1,4 @@
+import { parseOpenCodeModel } from './opencode-access.js';
 import { z } from 'zod';
 
 import type { CodexUsageCredentialProvider } from './codexUsage.js';
@@ -65,14 +66,14 @@ export function createKnowledgeImageQuery(deps: {
   fallback: Query;
   codexCredential?: CodexUsageCredentialProvider | undefined;
   codexDefaultModel: () => Promise<string | undefined>;
-  openCode: () => Promise<{ baseUrl: string; apiKey: string } | undefined>;
+  openCode: (connectionId?: string) => Promise<{ baseUrl: string; apiKey: string } | undefined>;
   fetch?: typeof fetch;
 }): Query {
   const request = deps.fetch ?? fetch;
   return async (input) => {
     const model = input.model;
     const codex = model?.startsWith('codex/') === true;
-    const openCode = model?.startsWith('verity/') === true;
+    const openCode = parseOpenCodeModel(model);
     if (!codex && !openCode) return deps.fallback(input);
     const images = (input.attachments ?? []).filter((item) => item.kind === 'image');
     if (images.length === 0) throw new Error('Image model request has no image');
@@ -112,7 +113,7 @@ export function createKnowledgeImageQuery(deps: {
         stream: true,
       };
     } else {
-      const settings = await deps.openCode();
+      const settings = await deps.openCode(openCode?.connectionId);
       if (!settings) throw new Error('OpenCode image model configuration unavailable');
       const base = new URL(settings.baseUrl);
       if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash)
@@ -120,7 +121,7 @@ export function createKnowledgeImageQuery(deps: {
       url = `${base.href.replace(/\/$/u, '')}/chat/completions`;
       headers = { authorization: `Bearer ${settings.apiKey}` };
       body = {
-        model: model.slice('verity/'.length),
+        model: openCode?.model,
         messages: [
           {
             role: 'user',

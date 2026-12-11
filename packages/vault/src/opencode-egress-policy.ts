@@ -1,5 +1,13 @@
+import { parseConnectionPlaceholder } from './provider-connection-placeholder.js';
+
 export const OPENCODE_EGRESS_ORIGIN = 'https://opencode-gateway.invalid';
 export const OPENCODE_EGRESS_PLACEHOLDER = 'verity-opencode-gateway-placeholder-v1';
+
+export function parseOpenCodeAuthorization(value: string | undefined) {
+  return value?.startsWith('Bearer ') === true
+    ? parseConnectionPlaceholder(OPENCODE_EGRESS_PLACEHOLDER, value.slice('Bearer '.length))
+    : undefined;
+}
 
 const FORBIDDEN_CREDENTIAL_HEADERS = new Set([
   'cookie',
@@ -57,7 +65,7 @@ export function validateOpenCodeEgress(input: {
     const name = rawName.toLowerCase();
     if (/[\r\n]/u.test(value)) throw new OpenCodeEgressPolicyError('OpenCode header is invalid');
     if (name === 'authorization') {
-      if (value !== `Bearer ${OPENCODE_EGRESS_PLACEHOLDER}`) {
+      if (parseOpenCodeAuthorization(value) === undefined) {
         throw new OpenCodeEgressPolicyError('OpenCode placeholder credential is invalid');
       }
       placeholderSeen = true;

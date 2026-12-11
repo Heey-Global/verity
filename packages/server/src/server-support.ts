@@ -1,3 +1,4 @@
+import { parseOpenCodeModel } from './opencode-access.js';
 import { vulnerabilityFixRequest } from './vulnerability-fix.js';
 // Module-level helpers, schemas and prompts of the HTTP server, kept apart from
 // `buildServer` so each file stays within the lint runner's per-file budget.
@@ -52,7 +53,7 @@ export function isProjectSessionModel(model: string | undefined): boolean {
     model === undefined ||
     !model.includes('/') ||
     isCodexModel(model) ||
-    (model.startsWith('verity/') && model.length > 'verity/'.length)
+    parseOpenCodeModel(model) !== undefined
   );
 }
 

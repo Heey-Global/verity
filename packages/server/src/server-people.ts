@@ -1,4 +1,9 @@
-import { openCodeAccessFor, openCodeProviderFor } from './opencode-access.js';
+import {
+  openCodeAccessFor,
+  openCodeModelIds,
+  openCodeProvidersFor,
+  parseOpenCodeModel,
+} from './opencode-access.js';
 import { installSharedOpenCode } from './shared-opencode-routes.js';
 import {
   installManagedProviderAccounts,
@@ -144,20 +149,24 @@ export async function modelAccounts(store: EventStore, viewer: string | undefine
     settings?.opencodeBaseUrl?.trim() && settings.opencodeApiKey?.trim()
       ? selectedOpenCodeModels(settings)
       : [];
-  // Their own key, else the shared access granted to them (ADR 0023 §3b).
-  const openCode = viewer === undefined ? undefined : await openCodeProviderFor(store, viewer);
+  const providers = viewer === undefined ? [] : await openCodeProvidersFor(store, viewer);
+  const legacyModels = usesInstance
+    ? instanceOpenCode
+    : (providers[0]?.models ?? '').split('\n').filter(Boolean);
+  const explicit = own.find((account) => account.provider === 'opencode' && account.isDefault);
+  const legacyIds = openCodeModelIds({ models: legacyModels.join('\n') });
+  const primary =
+    explicit === undefined || (usesInstance && legacyIds.length > 0)
+      ? (legacyIds[0] ??
+        (providers[0] === undefined ? undefined : openCodeModelIds(providers[0])[0]))
+      : (openCodeModelIds(explicit)[0] ?? legacyIds[0]);
   return {
     claude:
       owns('claude') ||
       (usesInstance && (settings?.claudeCodeOauthCredentialsJson ?? '').trim().length > 0),
     codex: owns('codex') || (usesInstance && (settings?.codexAuthJson ?? '').trim().length > 0),
-    // A person's own OpenCode provider replaces the instance one for them.
-    openCode:
-      openCode !== undefined
-        ? (openCode.models ?? '').split('\n').filter(Boolean)
-        : usesInstance
-          ? instanceOpenCode
-          : [],
+    openCode: [...legacyIds, ...providers.flatMap(openCodeModelIds)],
+    openCodeDefault: primary,
   };
 }
 
@@ -195,9 +204,18 @@ export function sharedProjectPeople(
       isProjectSessionModel(model) &&
       isModelAllowedForProject(model, settings);
     const preferences = deps.eventStore.userProviderConnections;
+    const chosen = await preferences.sessionModel(session.sessionId, viewer);
+    // Keep an explicit account choice after revocation so turn preparation can
+    // show the reason instead of sending the prompt to a different provider.
+    if (
+      chosen !== null &&
+      parseOpenCodeModel(chosen)?.connectionId !== undefined &&
+      isModelAllowedForProject(chosen, settings)
+    )
+      return chosen;
     return preselectModel(
       [
-        await preferences.sessionModel(session.sessionId, viewer),
+        chosen,
         session.model,
         await preferences.projectDefaultModel(viewer, projectId),
         await preferences.lastModel(viewer, projectId),
@@ -283,18 +301,17 @@ export function peopleDirectQueries(ctx: ServerContext, availableModels: Availab
         (await availableModels({ viewer: userId })).modelOrder?.find(
           (id) => id.startsWith('codex/') && id !== CODEX_DEFAULT_MODEL,
         ),
-      openCode: async () => {
-        // Their own key or the shared access granted to them; the instance
-        // owner's is the instance one.
-        const access =
-          userId === undefined ? undefined : await openCodeAccessFor(deps.eventStore, userId);
-        const ownUrl = access?.baseUrl?.trim();
-        if (access !== undefined && ownUrl) return { baseUrl: ownUrl, apiKey: access.apiKey };
-        if (!instance) return undefined;
-        const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
-        const baseUrl = settings?.opencodeBaseUrl?.trim();
-        const apiKey = settings?.opencodeApiKey?.trim();
-        return baseUrl && apiKey ? { baseUrl, apiKey } : undefined;
+      openCode: async (connectionId) => {
+        if (connectionId === undefined && instance) {
+          const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
+          const baseUrl = settings?.opencodeBaseUrl?.trim();
+          const apiKey = settings?.opencodeApiKey?.trim();
+          if (baseUrl && apiKey) return { baseUrl, apiKey };
+        }
+        if (userId === undefined) return undefined;
+        const access = await openCodeAccessFor(deps.eventStore, userId, connectionId);
+        const baseUrl = access?.baseUrl?.trim();
+        return access !== undefined && baseUrl ? { baseUrl, apiKey: access.apiKey } : undefined;
       },
     });
   };

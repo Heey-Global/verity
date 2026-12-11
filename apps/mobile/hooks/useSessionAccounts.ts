@@ -79,6 +79,7 @@ export function useSessionAccounts({
   switchModel: (model: string, account?: string | null, from?: string | null) => void;
 }): SessionAccountChoice {
   const [connections, setConnections] = useState<Connection[]>([]);
+  const [openCodeNamedAccounts, setOpenCodeNamedAccounts] = useState(false);
   const [limits, setLimits] = useState<ProviderLimitSummary[]>([]);
   const blocked = notice?.level === 'blocked';
   useEffect(() => {
@@ -88,7 +89,10 @@ export function useSessionAccounts({
       Promise.resolve().then(() => client.listProviderLimits()),
     ]).then(([listed, read]) => {
       if (!current) return;
-      if (listed.status === 'fulfilled') setConnections(listed.value.connections);
+      if (listed.status === 'fulfilled') {
+        setConnections(listed.value.connections);
+        setOpenCodeNamedAccounts(listed.value.openCodeNamedAccounts === true);
+      }
       if (read.status === 'fulfilled') setLimits(read.value);
     });
     return () => {
@@ -101,7 +105,9 @@ export function useSessionAccounts({
     () =>
       connections.filter(
         (connection) =>
-          connection.id !== undefined && connection.provider === PROVIDER_BY_ENGINE[engine],
+          engine !== 'OpenCode' &&
+          connection.id !== undefined &&
+          connection.provider === PROVIDER_BY_ENGINE[engine],
       ),
     [connections, engine],
   );
@@ -133,20 +139,33 @@ export function useSessionAccounts({
       (account !== current || (account === defaultId && pinned !== undefined)),
     [current, defaultId, pinned],
   );
-  // OpenCode is one provider per person; its heading says whose it is, as
-  // their own or the shared access the administrator manages (ADR 0023 §3b).
-  const openCode = connections.find((c) => c.provider === 'opencode' && c.id !== undefined);
+  const openCodeConnections = connections.filter(
+    (connection) => connection.provider === 'opencode',
+  );
+  const openCode = openCodeConnections.find((connection) => connection.id !== undefined);
   const sources =
-    openCode === undefined
+    openCodeNamedAccounts || openCode === undefined
       ? undefined
       : {
           OpenCode: `${accountDisplayName(openCode, 'OpenCode', false)} · ${
             openCode.managed ? 'Managed' : 'Personal'
           }`,
         };
+  // The model id already names the OpenCode account. These groups may appear
+  // while the running session is using any engine.
+  const openCodeGroups = openCodeNamedAccounts
+    ? openCodeConnections.map((connection) => ({
+        prefix: connection.id === undefined ? 'verity/' : `verity-${connection.id}/`,
+        label: accountName(connection, 'OpenCode'),
+        isDefault: connection.isDefault,
+      }))
+    : undefined;
   if (own.length < 2 || model === undefined)
     return {
-      picker: sources === undefined ? undefined : { engine, items: [], sources },
+      picker:
+        sources === undefined && openCodeGroups === undefined
+          ? undefined
+          : { engine, items: [], sources, openCodeGroups },
       changes,
       limitAction: undefined,
       switchTo,
@@ -155,6 +174,7 @@ export function useSessionAccounts({
   const picker: EngineAccounts = {
     engine,
     ...(sources === undefined ? {} : { sources }),
+    ...(openCodeGroups === undefined ? {} : { openCodeGroups }),
     items: own.map((connection) => ({
       id: connection.id!,
       label: accountName(connection, engine),

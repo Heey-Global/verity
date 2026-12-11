@@ -14,6 +14,7 @@ import {
 } from './codex-egress-policy.js';
 import {
   injectOpenCodeCredential,
+  parseOpenCodeAuthorization,
   OPENCODE_EGRESS_ORIGIN,
   OpenCodeEgressPolicyError,
   validateOpenCodeEgress,
@@ -123,7 +124,10 @@ export interface CodexEgressGatewayHandlerOptions {
   /** `connectionId` is the account the sandbox's bearer names; absent for its
    *  person's default. */
   credential: (socket: Socket, connectionId?: string) => Promise<CodexGatewayCredential>;
-  opencodeCredential?: (socket: Socket) => { baseUrl: string; apiKey: string } | undefined;
+  opencodeCredential?: (
+    socket: Socket,
+    connectionId?: string,
+  ) => { baseUrl: string; apiKey: string } | undefined;
   refreshAfterUnauthorized?: (
     previousAccessToken: string,
     socket: Socket,
@@ -256,7 +260,14 @@ async function handleRequest(
     let previousConnectionId: string | undefined;
     const authorized = isOpenCode
       ? (() => {
-          const credential = options.opencodeCredential?.(request.socket);
+          const headers = requestHeaders(request);
+          const authorization = parseOpenCodeAuthorization(headers.authorization);
+          if (authorization === undefined)
+            throw new OpenCodeEgressPolicyError('OpenCode placeholder credential is invalid');
+          const credential = options.opencodeCredential?.(
+            request.socket,
+            authorization.connectionId,
+          );
           if (credential === undefined) {
             throw new CodexCredentialUnavailableError('OpenCode gateway credential is unavailable');
           }
@@ -264,7 +275,7 @@ async function handleRequest(
             validateOpenCodeEgress({
               method,
               url: new URL(request.url ?? '/', OPENCODE_EGRESS_ORIGIN),
-              headers: requestHeaders(request),
+              headers,
               baseUrl: credential.baseUrl,
             }),
             credential.apiKey,

@@ -25,6 +25,7 @@ import { managedAiAccountsSpec } from './managed-ai-accounts';
 import { memberAccessSpec } from './member-access';
 import { mockupReviewSpec } from './mockup-review';
 import { networkSharesSpec } from './network-shares';
+import { openCodeProvidersSpec } from './opencode-providers';
 import { meetingRecoverySpec } from './meeting-recovery';
 import { planCardSpec } from './plan-card';
 import { projectInquiryApprovalSpec } from './project-inquiry-approval';
@@ -56,6 +57,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   sandboxUpdatesSpec,
   serverMonitoringSpec,
   aiAccountsSpec,
+  openCodeProvidersSpec,
   codeWorkspaceSpec,
   sessionStabilitySpec,
   connectionStatusSpec,

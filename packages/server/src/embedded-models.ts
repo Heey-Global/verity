@@ -1,3 +1,5 @@
+import { openCodeProvidersFor } from './opencode-access.js';
+import { legacyAdministratorId } from './view-state-routes.js';
 import { CODEX_DEFAULT_MODEL } from '@verity/session';
 import type { EventStore } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
@@ -16,7 +18,8 @@ export async function createEmbeddedModels({
     EmbeddedServerConfig,
     'codexEnabled' | 'codexModels' | 'codexBundledModelLoader' | 'claudeConnectorPort'
   >;
-  eventStore: Pick<EventStore, 'getVeritySettings' | 'getVeritySettingsRaw'>;
+  eventStore: Pick<EventStore, 'getVeritySettings' | 'getVeritySettingsRaw'> &
+    Partial<Parameters<typeof openCodeProvidersFor>[0]>;
   secretRoot: string;
 }) {
   // Runners mount `<secretRoot>/opencode/opencode.json` before their first turn,
@@ -33,11 +36,33 @@ export async function createEmbeddedModels({
   const materializeOpenCodeConfig = async (reason: 'boot' | 'secret unlock'): Promise<void> => {
     try {
       const settings = await eventStore.getVeritySettings();
-      if (reason === 'boot') {
+      const { userProviderConnections, sharedOpenCode } = eventStore;
+      if (userProviderConnections !== undefined && sharedOpenCode !== undefined) {
+        const accounts = await openCodeProvidersFor(
+          { userProviderConnections, sharedOpenCode },
+          legacyAdministratorId,
+        );
+        if (reason === 'boot') {
+          ensureOpenCodeSettingsMaterialized(
+            settings,
+            secretRoot,
+            config.claudeConnectorPort,
+            accounts,
+          );
+          return;
+        }
+        materializeOpenCodeSettings(
+          settings,
+          secretRoot,
+          config.claudeConnectorPort,
+          undefined,
+          accounts,
+        );
+      } else if (reason === 'boot') {
         ensureOpenCodeSettingsMaterialized(settings, secretRoot, config.claudeConnectorPort);
-        return;
+      } else {
+        materializeOpenCodeSettings(settings, secretRoot, config.claudeConnectorPort);
       }
-      materializeOpenCodeSettings(settings, secretRoot, config.claudeConnectorPort);
     } catch (error) {
       console.warn(`verity: OpenCode configuration not materialized (${reason})`, error);
     }

@@ -165,6 +165,7 @@ describe('personal provider connection routes', () => {
         },
       ],
       usesInstanceLogins: false,
+      openCodeNamedAccounts: true,
     });
     expect(listed.body).not.toContain('sk-good');
     expect((await as(app, 'lena', 'DELETE', '/me/provider-connections/opencode')).statusCode).toBe(

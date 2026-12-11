@@ -1,7 +1,12 @@
+import { legacyAdministratorId } from './view-state-routes.js';
 import { existsSync, readdirSync } from 'node:fs';
-import { SealedError } from '@verity/store';
+import { SealedError, type EventStore } from '@verity/store';
 import { createPersonalProviderCredentials } from './personal-provider-credentials.js';
-import { openCodeAccessByPerson } from './opencode-access.js';
+import {
+  openCodeAccessByPerson,
+  openCodeProvidersFor,
+  type OpenCodeAccess,
+} from './opencode-access.js';
 import { sandboxPersonTag } from './sandbox-identity.js';
 import {
   materializeOpenCodeSettings,
@@ -23,7 +28,8 @@ export function createEmbeddedPersonalProviderCredentials({
   secretRoot,
   config,
 }: {
-  store: Parameters<typeof createPersonalProviderCredentials>[0]['store'];
+  store: Parameters<typeof createPersonalProviderCredentials>[0]['store'] &
+    Pick<EventStore, 'getVeritySettings'>;
   secretRoot: string;
   config: Pick<EmbeddedServerConfig, 'claudeConnectorPort'>;
 }): PersonalCredentials {
@@ -42,21 +48,30 @@ export function createEmbeddedPersonalProviderCredentials({
     void (async () => {
       const connections = await openCodeAccessByPerson(store);
       const written = new Set<string>();
+      const byUser = new Map<string, OpenCodeAccess[]>();
       for (const connection of connections) {
-        const tag = sandboxPersonTag(connection.userId);
-        materializePersonalOpenCodeSettings(
-          connection,
-          secretRoot,
-          tag,
-          config.claudeConnectorPort,
-        );
+        if (!(await store.isActiveLocalUser(connection.userId))) continue;
+        const accounts = byUser.get(connection.userId) ?? [];
+        accounts.push(connection);
+        byUser.set(connection.userId, accounts);
+      }
+      materializeOpenCodeSettings(
+        await store.getVeritySettings(),
+        secretRoot,
+        config.claudeConnectorPort,
+        undefined,
+        byUser.get(legacyAdministratorId),
+      );
+      for (const [userId, accounts] of byUser) {
+        const tag = sandboxPersonTag(userId);
+        materializePersonalOpenCodeSettings(accounts, secretRoot, tag, config.claudeConnectorPort);
         written.add(personalOpenCodeSubdir(tag));
       }
       const prefix = personalOpenCodeSubdir('');
       for (const entry of existsSync(secretRoot) ? readdirSync(secretRoot) : []) {
         if (entry.startsWith(prefix) && !written.has(entry))
           materializePersonalOpenCodeSettings(
-            undefined,
+            [],
             secretRoot,
             entry.slice(prefix.length),
             config.claudeConnectorPort,
@@ -97,6 +112,7 @@ type CredentialBindings = Pick<
 /** Bind settings writes and usage probes to the existing credential refresh authorities. */
 export function createEmbeddedProviderCredentialBindings({
   secretRoot,
+  store,
   config,
   claudeCredentialSync,
   personalProviderCredentials,
@@ -106,6 +122,7 @@ export function createEmbeddedProviderCredentialBindings({
   codexGatewayControlSocket,
 }: {
   secretRoot: string;
+  store: Parameters<typeof openCodeProvidersFor>[0];
   config: Pick<EmbeddedServerConfig, 'claudeConnectorPort'>;
   claudeCredentialSync: Pick<ClaudeSync, 'persistCredentials' | 'getAccessToken'>;
   personalProviderCredentials: Pick<
@@ -119,7 +136,13 @@ export function createEmbeddedProviderCredentialBindings({
 }): CredentialBindings {
   return {
     onOpenCodeSettingsChanged: async (settings) => {
-      materializeOpenCodeSettings(settings, secretRoot, config.claudeConnectorPort);
+      materializeOpenCodeSettings(
+        settings,
+        secretRoot,
+        config.claudeConnectorPort,
+        undefined,
+        await openCodeProvidersFor(store, legacyAdministratorId),
+      );
       await refreshAgentGatewayCredential();
     },
     persistAgentCredentials: async (patch, persist) => {

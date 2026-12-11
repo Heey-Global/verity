@@ -246,13 +246,16 @@ export function createPersonalProviderCredentials(options: {
           person(connection.userId).codex = { ...login, connectionId: connection.id };
         else account(connection.userId, { connectionId: connection.id, codex: login });
       }
-      // OpenCode is one provider per person: their own key, else the shared
-      // access granted to them (ADR 0023 §3b).
       for (const access of await openCodeAccessByPerson(options.store)) {
         const baseUrl = access.baseUrl?.trim();
         const apiKey = access.apiKey.trim();
         if (!baseUrl || apiKey.length === 0) continue;
-        person(access.userId).opencode = { baseUrl, apiKey };
+        const entry = person(access.userId);
+        entry.opencode ??= { baseUrl, apiKey };
+        entry.openCodeAccounts = [
+          ...(entry.openCodeAccounts ?? []),
+          { connectionId: access.id, baseUrl, apiKey },
+        ];
       }
       // Accounts no longer projected drop their refreshers.
       const live = new Set(claudeConnections.map((c) => c.id));

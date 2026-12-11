@@ -39,6 +39,10 @@ afterEach(async () => {
 function fixture(secretRoot = '/unused') {
   const context: Bindings = {
     secretRoot,
+    store: {
+      userProviderConnections: { status: async () => [] },
+      sharedOpenCode: { providerFor: async () => undefined },
+    } as Bindings['store'],
     config: { claudeConnectorPort: 9444 },
     claudeCredentialSync: {
       persistCredentials: vi.fn<Bindings['claudeCredentialSync']['persistCredentials']>(
@@ -66,12 +70,22 @@ describe('embedded provider credentials', () => {
     const secretRoot = await directory();
     const liveTag = sandboxPersonTag('live');
     const staleTag = sandboxPersonTag('removed');
-    const staleConnection = { baseUrl: 'https://provider.example/v1', models: 'old-model' };
-    materializePersonalOpenCodeSettings(staleConnection, secretRoot, staleTag, 9444);
+    const staleConnection = {
+      id: '00000000-0000-0000-0000-000000000001',
+      baseUrl: 'https://provider.example/v1',
+      models: 'old-model',
+    };
+    materializePersonalOpenCodeSettings([staleConnection], secretRoot, staleTag, 9444);
     const listByProvider = vi.fn(async () => [
-      { userId: 'live', baseUrl: 'https://provider.example/v1', models: 'new-model' },
+      {
+        id: '00000000-0000-0000-0000-000000000002',
+        userId: 'live',
+        baseUrl: 'https://provider.example/v1',
+        models: 'new-model',
+      },
     ]);
     const store = {
+      getVeritySettings: async () => undefined,
       isActiveLocalUser: vi.fn(async () => true),
       userProviderConnections: { listByProvider },
       sharedOpenCode: {

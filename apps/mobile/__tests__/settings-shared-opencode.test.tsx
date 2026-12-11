@@ -11,8 +11,7 @@ import { useSessionAccounts } from '../hooks/useSessionAccounts';
 import { mockPush, resetSettingsHarness } from './support/settingsHarness';
 
 // The shared OpenCode access (ADR 0023 §3b): the administrator shares one
-// provider key; members see it as a managed account, labelled like Claude and
-// Codex, and their own key takes its place.
+// provider key; members see it as a managed account, labelled like Claude and Codex.
 
 afterEach(() => {
   resetSettingsHarness();
@@ -20,7 +19,7 @@ afterEach(() => {
 });
 
 const people = [
-  { id: 'alex', name: 'Alex Morgan' },
+  { id: 'alex', name: 'Alex Morgan', isViewer: true, instanceOwner: true },
   { id: 'sam', name: 'Sam Rivera' },
   { id: 'kim', name: null },
 ];
@@ -115,6 +114,8 @@ describe('the administrator', () => {
     expect(screen.getByText('Alex Morgan, Sam Rivera')).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByText('Selected members'));
+    expect(await screen.findByText('Alex Morgan (you)')).toBeOnTheScreen();
+    expect(screen.getByText('Instance owner')).toBeOnTheScreen();
     await fireEvent.press(await screen.findByLabelText('Sam Rivera'));
     await waitFor(() => expect(api.setSharedOpenCodeGrant).toHaveBeenCalledWith('sam', false));
     await fireEvent.press(screen.getByLabelText('Unnamed member'));
@@ -216,7 +217,7 @@ describe('the administrator', () => {
 });
 
 describe('a member', () => {
-  it('sees the shared access as Managed and can use a provider of their own instead', async () => {
+  it('sees the shared access as Managed and can add a provider of their own', async () => {
     const client = {
       listProviderConnections: jest.fn().mockResolvedValue({
         connections: [
@@ -229,9 +230,7 @@ describe('a member', () => {
     await render(<AiAccountsView client={client} />);
     expect(await screen.findByLabelText('Claude, Personal, Connected')).toBeOnTheScreen();
     expect(screen.getByLabelText('openrouter.ai, Managed, Connected')).toBeOnTheScreen();
-    await fireEvent.press(
-      screen.getByLabelText('Use your own provider, Your own key takes precedence'),
-    );
+    await fireEvent.press(screen.getAllByLabelText('Add').at(-1)!);
     expect(mockPush).toHaveBeenCalledWith('/settings/ai-accounts/opencode');
   });
 

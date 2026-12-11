@@ -1,4 +1,4 @@
-import { openCodeProviderFor } from './opencode-access.js';
+import { openCodeProviderFor, parseOpenCodeModel } from './opencode-access.js';
 import type { EventStore } from '@verity/store';
 import { personlessWorkAllowed, PERSONLESS_TURN_REFUSAL } from './personless-credential.js';
 import { originalSandboxUser, projectDefaultSandboxUser } from './project-sandbox.js';
@@ -113,11 +113,19 @@ export async function resolveTurnAccount(
   sandbox: TurnSandbox,
   provider: TurnProvider | undefined,
   sessionId: string | undefined,
+  model?: string,
 ): Promise<TurnAccount> {
+  const openCode = provider === 'opencode' ? parseOpenCodeModel(model) : undefined;
+  if (openCode?.connectionId !== undefined) {
+    if (sandbox.personlessIn !== undefined) return { refusal: SESSION_ACCOUNT_UNAVAILABLE };
+    const access = await openCodeProviderFor(store, sandbox.userId, openCode.connectionId);
+    if (!access?.models?.split('\n').includes(openCode.model))
+      return { refusal: SESSION_ACCOUNT_UNAVAILABLE };
+    return access.source === 'shared' ? { sharedOpenCode: access.id } : {};
+  }
   const unchosen = async (): Promise<TurnAccount> => {
     const refusal = await personalTurnRefusal(store, sandbox, provider);
     if (refusal !== undefined) return { refusal };
-    // The original sandbox keeps the instance login it always had.
     if (provider !== 'opencode' || sandbox.personlessIn !== undefined || sandbox.projectDefault)
       return {};
     const access = await openCodeProviderFor(store, sandbox.userId);
@@ -148,7 +156,11 @@ export async function resolveTurnAccount(
 
 /** The provider a Verity model id runs on. */
 export function turnProviderOf(model: string): TurnProvider {
-  return model.startsWith('codex/') ? 'codex' : model.startsWith('verity/') ? 'opencode' : 'claude';
+  return model.startsWith('codex/')
+    ? 'codex'
+    : parseOpenCodeModel(model) !== undefined
+      ? 'opencode'
+      : 'claude';
 }
 
 /** Shown when a person in a shared project has no account for any usable model. */
@@ -172,6 +184,13 @@ export async function personModelRefusal(
   model: string,
 ): Promise<string | undefined> {
   const owner = await originalSandboxUser(store, projectId);
+  const openCode = parseOpenCodeModel(model);
+  if (openCode?.connectionId !== undefined) {
+    const access = await openCodeProviderFor(store, viewer, openCode.connectionId);
+    return access?.models?.split('\n').includes(openCode.model)
+      ? undefined
+      : SESSION_ACCOUNT_UNAVAILABLE;
+  }
   return personalTurnRefusal(
     store,
     { userId: viewer, projectDefault: viewer === owner },

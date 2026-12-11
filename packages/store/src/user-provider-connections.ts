@@ -281,7 +281,7 @@ export class UserProviderConnectionStore {
    */
   async updateCredential(
     id: string,
-    input: ProviderConnectionInput,
+    input: ProviderConnectionInput & { label?: string | null | undefined },
     expected?: string,
   ): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
@@ -302,6 +302,7 @@ export class UserProviderConnectionStore {
           credential: this.cipher.encrypt(input.credential),
           ...(input.baseUrl === undefined ? {} : { base_url: input.baseUrl }),
           ...(input.models === undefined ? {} : { models: input.models }),
+          ...(input.label === undefined ? {} : { label: input.label }),
           // A new login, or a refreshed one, is one the provider just issued.
           sign_in_state: 'ok',
           sign_in_checked_at: sql`now()`,

@@ -1143,6 +1143,7 @@ export async function buildEmbeddedServer(
     }),
     googleAccessToken,
     ...createEmbeddedProviderCredentialBindings({
+      store: eventStore,
       secretRoot,
       config,
       claudeCredentialSync,

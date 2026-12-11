@@ -6,6 +6,7 @@ import type { VerityClient } from '@verity/mobile';
 import { Text } from 'react-native';
 import { PersonalAiProviderBoundary } from '../components/settings/PersonalAiProviderBoundary';
 import { AiAccountsView } from '../app/settings/ai-accounts';
+import { AiAccountView } from '../app/settings/ai-accounts/account';
 import { ConnectProviderView } from '../app/settings/ai-accounts/connect';
 import { OpenCodeAccountView } from '../app/settings/ai-accounts/opencode';
 import { mockPush, resetSettingsHarness } from './support/settingsHarness';
@@ -41,7 +42,7 @@ it('lists the person’s own accounts and connects the missing ones', async () =
   } as unknown as VerityClient;
   await render(<AiAccountsView client={client} />);
   expect(await screen.findByLabelText('Claude, Personal, Connected')).toBeOnTheScreen();
-  const [anotherClaude, codex, opencode] = screen.getAllByLabelText(/^Connect(,|$)/);
+  const [anotherClaude, codex, opencode] = screen.getAllByLabelText(/^Add(,|$)/);
   await fireEvent.press(codex!);
   expect(mockPush).toHaveBeenCalledWith({
     pathname: '/settings/ai-accounts/connect',
@@ -73,7 +74,7 @@ it.each([false, true])(
     } as unknown as VerityClient;
     await render(<AiAccountsView client={client} />);
     expect(await screen.findByLabelText('Claude, Connected')).toBeOnTheScreen();
-    expect(screen.queryByText('Another Claude account')).toBeNull();
+    expect(screen.queryByText('Add Claude account')).toBeNull();
   },
 );
 
@@ -96,8 +97,8 @@ it('offers the administrator a second account beside the instance sign-in', asyn
     }),
   } as unknown as VerityClient;
   await render(<AiAccountsView client={client} />);
-  expect(await screen.findByText('Another Claude account')).toBeOnTheScreen();
-  await fireEvent.press(screen.getAllByLabelText(/^Connect(,|$)/)[0]!);
+  expect(await screen.findByText('Add Claude account')).toBeOnTheScreen();
+  await fireEvent.press(screen.getAllByLabelText(/^Add(,|$)/)[0]!);
   expect(mockPush).toHaveBeenCalledWith({
     pathname: '/settings/ai-accounts/connect',
     params: { provider: 'claude', account: 'add' },
@@ -134,7 +135,7 @@ it('lists every account of a provider, marks the default and opens each', async 
     pathname: '/settings/ai-accounts/account',
     params: { id: 'pro' },
   });
-  expect(screen.getByText('Another Claude account')).toBeOnTheScreen();
+  expect(screen.getByText('Add Claude account')).toBeOnTheScreen();
 });
 
 it('shows the device code and finishes once the sign-in completes', async () => {
@@ -191,6 +192,87 @@ it('saves OpenCode only through the person’s own connection', async () => {
   });
 });
 
+it('offers a new personal OpenCode account alongside existing and managed entries', async () => {
+  const client = {
+    listProviderConnections: jest.fn().mockResolvedValue({
+      connections: [
+        account({ provider: 'opencode', baseUrl: 'https://existing.example/v1' }),
+        account({
+          id: 'shared',
+          provider: 'opencode',
+          label: 'Shared',
+          managed: true,
+          shared: true,
+        }),
+      ],
+      usesInstanceLogins: true,
+      openCodeNamedAccounts: true,
+    }),
+  } as unknown as VerityClient;
+  await render(<AiAccountsView client={client} />);
+  expect(await screen.findByText('Add OpenCode account')).toBeOnTheScreen();
+  await fireEvent.press(screen.getAllByLabelText('Add').at(-1)!);
+  expect(mockPush).toHaveBeenLastCalledWith({
+    pathname: '/settings/ai-accounts/opencode',
+    params: { account: 'add' },
+  });
+});
+
+it('edits the named OpenCode entry while retaining its key', async () => {
+  const done = jest.fn();
+  const client = {
+    setOpenCodeConnection: jest.fn().mockResolvedValue({ models: ['m1'] }),
+  } as unknown as VerityClient;
+  await render(
+    <OpenCodeAccountView
+      client={client}
+      account="open-2"
+      connection={{
+        id: 'open-2',
+        provider: 'opencode',
+        baseUrl: 'https://llm.example/v1',
+        label: 'Second',
+        models: ['m1'],
+        updatedAt: '2026-12-11',
+        managed: false,
+        shared: false,
+        isDefault: false,
+        signIn: 'ok',
+      }}
+      onDone={done}
+    />,
+  );
+  await fireEvent.changeText(screen.getByLabelText(/^Name/), 'Renamed');
+  await fireEvent.press(screen.getByLabelText('Save changes'));
+  await waitFor(() => expect(done).toHaveBeenCalled());
+  expect(client.setOpenCodeConnection).toHaveBeenCalledWith({
+    account: 'open-2',
+    label: 'Renamed',
+    baseUrl: 'https://llm.example/v1',
+  });
+});
+
+it('keeps the existing instance OpenCode as default while a named provider remains editable', async () => {
+  const client = {
+    listProviderConnections: jest.fn().mockResolvedValue({
+      connections: [
+        account({ provider: 'opencode', baseUrl: 'https://instance.example/v1', isDefault: true }),
+        account({ id: 'named', provider: 'opencode', label: 'Named Gateway' }),
+      ],
+      usesInstanceLogins: true,
+      openCodeNamedAccounts: true,
+    }),
+  } as unknown as VerityClient;
+  await render(<AiAccountView client={client} id="named" />);
+  expect(await screen.findByText('Named Gateway')).toBeOnTheScreen();
+  expect(screen.queryByText('Default for OpenCode')).toBeNull();
+  await fireEvent.press(screen.getByText('Change address and key'));
+  expect(mockPush).toHaveBeenLastCalledWith({
+    pathname: '/settings/ai-accounts/opencode',
+    params: { account: 'named' },
+  });
+});
+
 it('opens the existing administrator controls without starting another login', async () => {
   const client = {
     listProviderConnections: jest.fn().mockResolvedValue({
@@ -222,7 +304,7 @@ it('keeps members on personal accounts when opening a provider detail link', asy
       <Text>Administrator controls</Text>
     </PersonalAiProviderBoundary>,
   );
-  expect(await screen.findAllByLabelText(/^Connect(,|$)/)).toHaveLength(3);
+  expect(await screen.findAllByLabelText(/^Add(,|$)/)).toHaveLength(3);
   expect(screen.queryByText('Administrator controls')).toBeNull();
   expect(client.getVeritySettings).not.toHaveBeenCalled();
 });

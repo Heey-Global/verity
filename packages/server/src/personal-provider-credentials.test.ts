@@ -136,7 +136,17 @@ describe('personal provider credentials', () => {
     });
     const projected = await relogin.people(new Map([[idOf('lena/claude'), 'stale-token']]));
     expect(projected.people).toEqual([
-      { userId: 'lena', opencode: { baseUrl: 'https://llm.example/v1', apiKey: 'oc-key' } },
+      {
+        userId: 'lena',
+        opencode: { baseUrl: 'https://llm.example/v1', apiKey: 'oc-key' },
+        openCodeAccounts: [
+          {
+            connectionId: idOf('lena/opencode'),
+            baseUrl: 'https://llm.example/v1',
+            apiKey: 'oc-key',
+          },
+        ],
+      },
     ]);
 
     const transient = createPersonalProviderCredentials({
