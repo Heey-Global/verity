@@ -272,6 +272,12 @@ export async function confirmPairing(
   pairing: DevicePairing,
 ): Promise<DevicePairing> {
   confirmingPairingDigits(pairing, answer);
+  // Approved already, by this answer: a retry after a lost reply has nothing left to sign.
+  if (
+    pairing.state === 'approved' &&
+    pairing.approval.statement.deviceKeyId === answer.response.keyId
+  )
+    return pairing;
   if (pairing.state !== 'revealed') throw new Error('The new device has not shown its key yet.');
   const state = await loadApprovalDevices(client, projectId);
   const local = await readLocalKey(await storageKey(client, state.safe, state.personId));
@@ -313,8 +319,11 @@ export async function removeApprovalDevice(
     ),
   );
   await client.safeSecrets.approvalDevices.remove(approval);
+  // The Safe has removed it; cleaning up after that must not report the removal as failed.
   if (removedKeyId === local.keyId) {
-    await SecureStore.deleteItemAsync(await storageKey(client, state.safe, state.personId));
-    await deleteApprovalSigningKey(local.handle);
+    await SecureStore.deleteItemAsync(await storageKey(client, state.safe, state.personId)).catch(
+      () => undefined,
+    );
+    await deleteApprovalSigningKey(local.handle).catch(() => undefined);
   }
 }
