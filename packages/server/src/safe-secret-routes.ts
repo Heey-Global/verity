@@ -63,7 +63,6 @@ const replaceBody = z
     version: positiveVersionSchema,
     importKeyId: secretContractIdSchema,
     envelope: safeImportEnvelopeSchema,
-    approval: deviceSignedApprovalSchema.optional(),
   })
   .strict();
 const deleteBody = z.object({ version: positiveVersionSchema }).strict();
@@ -581,15 +580,6 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         'Only the person who chose "Only me" can replace this secret.',
       );
     if (input.data.version !== current.version + 1) return changed();
-    const approval = input.data.approval;
-    if (
-      approval !== undefined &&
-      (approval.statement.kind !== 'value' ||
-        approval.statement.projectId !== projectId ||
-        approval.statement.secretId !== current.id ||
-        approval.statement.version !== input.data.version)
-    )
-      return changed();
     const ownerKey = await ctx.store.safeSecrets.ownerKey(current.owner);
     // A stored secret's key owner always has a key; without one nothing can be replaced.
     if (ownerKey === undefined) return changed();
@@ -605,7 +595,6 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           importKeyId: input.data.importKeyId,
         },
         envelope: input.data.envelope,
-        ...(approval === undefined ? {} : { approval }),
         ownerKey,
       });
     } catch (error) {

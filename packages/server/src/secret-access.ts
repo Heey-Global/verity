@@ -392,7 +392,6 @@ export interface SafeStorageClient {
   importValue(input: {
     binding: SafeImportBinding;
     envelope: SafeImportEnvelope;
-    approval?: Parameters<typeof importSafeSecret>[0]['approval'];
     ownerKey?: WrappedOwnerKey | undefined;
   }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }>;
   reseal(input: {
