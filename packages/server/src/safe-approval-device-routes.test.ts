@@ -7,7 +7,7 @@ import { deviceApprovalSigningText, type DeviceApprovalStatement } from '@verity
 import { startSecretHttpServer } from '@verity/vault';
 import { createSafeKeyring } from '@verity/vault/testing';
 import Fastify from 'fastify';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 
 import { pairedRoutePolicy } from './paired-route-policy.js';
 import {
@@ -81,8 +81,7 @@ it('binds registry mutations to the paired account and leaves signature enforcem
     request.localUserId = typeof user === 'string' ? user : null;
     done();
   });
-  const notifyFirstUse = vi.fn(async () => undefined);
-  installSafeApprovalDeviceRoutes(app, createSafeApprovalDeviceClient(socketPath), notifyFirstUse);
+  installSafeApprovalDeviceRoutes(app, createSafeApprovalDeviceClient(socketPath));
   const url = '/safe/approval-devices';
   const post = (personId: string, payload: object, path = url) =>
     app.inject({ method: 'POST', url: path, headers: { 'x-test-user': personId }, payload });
@@ -100,7 +99,6 @@ it('binds registry mutations to the paired account and leaves signature enforcem
       payload: { enrollment: anna.enrollment() },
     });
     expect(unauthenticated.statusCode).toBe(401);
-    expect(notifyFirstUse).not.toHaveBeenCalled();
     const denied = await post('ben', { enrollment: anna.enrollment() });
     expect(denied.statusCode).toBe(403);
     const first = await post('anna', { enrollment: anna.enrollment() });
@@ -119,7 +117,6 @@ it('binds registry mutations to the paired account and leaves signature enforcem
         })
       ).statusCode,
     ).toBe(201);
-    expect(notifyFirstUse).toHaveBeenCalledOnce();
     const listing = await app.inject({ url, headers: { 'x-test-user': 'ben' } });
     expect(listing.headers['cache-control']).toBe('no-store');
     expect(listing.json()).toMatchObject({ personId: 'ben', devices: [anna.device, ben.device] });

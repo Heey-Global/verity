@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { SessionRecord } from '@verity/store';
 import type { PushSessionContext } from './pr-ready-push.js';
@@ -6,6 +7,7 @@ import { createPushRouter, type PushRouter } from './push-router.js';
 import { createServerUpdateNotifier } from './self-update/server-update-notifier.js';
 import type { ServerDeps } from './server-deps.js';
 import { SecretSafeOutdatedError } from '@verity/vault';
+import { startSafeApprovalDeviceAlerts } from './safe-approval-device-alerts.js';
 import { startCanaryAlerts } from './safe-canary-alerts.js';
 import type { ServerContext } from './server-context.js';
 
@@ -145,6 +147,22 @@ export function registerPushShutdown(
             }
           },
         });
+  const registry = ctx.deps.safeSecrets?.approvalDevices;
+  const statePath = ctx.deps.serverUpdateNotifierStatePath;
+  const stopDeviceAlerts =
+    registry === undefined || statePath === undefined || pushSender === undefined
+      ? undefined
+      : startSafeApprovalDeviceAlerts({
+          registry,
+          statePath: join(dirname(statePath), 'safe-approval-device-alerts.json'),
+          store: ctx.deps.eventStore,
+          sender: pushSender,
+          onError: (error) => {
+            if (!(error instanceof SecretSafeOutdatedError)) {
+              ctx.app.log.warn({ err: error }, 'Secret Safe approval device alert delivery failed');
+            }
+          },
+        });
   lifecycle.onClose(async () => {
     unsubscribePushFirePoints?.();
     // Awaited, and before the sender it pushes through: a check still in flight
@@ -153,6 +171,7 @@ export function registerPushShutdown(
     await pushFirePoints?.close();
     await stopVulnerabilityPush();
     await stopCanaryAlerts?.();
+    await stopDeviceAlerts?.();
     await pushSender?.close();
   });
 }

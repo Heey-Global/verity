@@ -59,7 +59,6 @@ const removalBody = z.object({ approval: deviceSignedApprovalSchema }).strict();
 export function installSafeApprovalDeviceRoutes(
   app: FastifyInstance,
   safe: SafeApprovalDeviceClient,
-  onFirstUse?: () => Promise<void>,
 ) {
   app.get('/safe/approval-devices', async (request, reply) => {
     const personId = request.localUserId;
@@ -90,13 +89,6 @@ export function installSafeApprovalDeviceRoutes(
     }
     try {
       const device = await safe.enroll(input.data);
-      if (device.addedBy.kind === 'first-use' && onFirstUse !== undefined) {
-        try {
-          await onFirstUse();
-        } catch (error) {
-          request.log.warn({ err: error }, 'Safe first-use notification failed after enrollment');
-        }
-      }
       return reply.code(201).send({ device });
     } catch (error) {
       return safeFailure(reply, error);

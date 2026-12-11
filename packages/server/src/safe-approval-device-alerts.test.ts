@@ -1,0 +1,63 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import type { DevicePushTokenRecord } from '@verity/store';
+import { expect, it, vi } from 'vitest';
+
+import type { PushSender } from './push-sender.js';
+import { deliverSafeApprovalDeviceAlerts } from './safe-approval-device-alerts.js';
+import type { SafeApprovalDeviceClient } from './safe-approval-device-routes.js';
+
+it('retries deferred recipients across polling calls and delivers a recorded host reset', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'safe-device-alerts-'));
+  const tokens: DevicePushTokenRecord[] = ['a', 'b'].map((id) => ({
+    authTokenId: id,
+    expoToken: `test-${id}`,
+    platform: 'ios',
+    createdAt: 1,
+    updatedAt: 1,
+  }));
+  const baseResult = {
+    targets: 1,
+    ticketErrors: 0,
+    ticketsAccepted: 1,
+    receiptsQueued: 0,
+    pruned: 0,
+    transportErrors: 0,
+  };
+  const send = vi
+    .fn<PushSender['send']>()
+    .mockResolvedValue(baseResult)
+    .mockResolvedValueOnce(baseResult)
+    .mockResolvedValueOnce({ ...baseResult, ticketsAccepted: 0, deferred: 1 });
+  const result: Awaited<ReturnType<SafeApprovalDeviceClient['list']>> = {
+    type: 'approval-devices',
+    devices: [],
+    log: [{ event: 'first-use', at: '2026-12-11T09:00:00Z', keyId: 'b'.repeat(64) }],
+    total: 1,
+  };
+  const options = {
+    registry: { list: async () => result },
+    store: { listDevicePushTokens: async () => tokens },
+    sender: { send },
+    statePath: join(root, 'checkpoint.json'),
+  };
+  try {
+    await deliverSafeApprovalDeviceAlerts(options);
+    expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b']);
+    await deliverSafeApprovalDeviceAlerts(options);
+    expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b', 'b']);
+    result.log.push({ event: 'reset', at: '2026-12-11T09:02:00Z' });
+    result.total += 1;
+    await deliverSafeApprovalDeviceAlerts(options);
+    expect(send.mock.calls.slice(3).map((call) => call[0].data.kind)).toEqual([
+      'safe-approval-device-reset',
+      'safe-approval-device-reset',
+    ]);
+    await deliverSafeApprovalDeviceAlerts(options);
+    expect(send).toHaveBeenCalledTimes(5);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
