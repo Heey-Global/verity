@@ -176,6 +176,14 @@ const managedDevServerBinding = {
   secretAlias: brokeredSecretReferenceSchema.refine(
     (value) => value.split('/').at(-1)!.length <= 128,
   ),
+  doppler: z
+    .object({
+      project: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u),
+      config: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u),
+      name: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u),
+    })
+    .strict()
+    .optional(),
   // Match the catalog rule in normalizeManagedDevServerSecretBindings.
   env: z
     .string()
@@ -221,7 +229,18 @@ export const managedDevServerApprovalRequestSchema = z
       (binding) => binding.env,
     ),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ secretBindings }) =>
+      secretBindings.every(({ secretAlias, doppler }) => {
+        if (doppler === undefined) return true;
+        return (
+          secretAlias === doppler.name ||
+          secretAlias === `${doppler.project}/${doppler.config}/${doppler.name}`
+        );
+      }),
+    'Doppler targets must match their aliases',
+  );
 
 const common = {
   v: z.literal(1),

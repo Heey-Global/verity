@@ -133,7 +133,12 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
       secretBindings: [
         { secretAlias: secret.name, env: 'TOKEN', delivery: 'placeholder' as const, destinations },
         ...plainBindings,
-        { secretAlias: dopplerAlias, env: 'EXTERNAL_TOKEN', delivery: 'plaintext' as const },
+        {
+          secretAlias: dopplerAlias,
+          env: 'EXTERNAL_TOKEN',
+          delivery: 'plaintext' as const,
+          doppler: { project: dopplerProject, config: dopplerConfig, name: dopplerName },
+        },
       ],
     };
     const approval = approve({
@@ -202,6 +207,7 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
     });
     await expect(run({ ...request, workdir: '.' })).rejects.toMatchObject({ reason: 'malformed' });
     const dopplerSource = deliveries.at(-1)!.source;
+    if ('storage' in dopplerSource) throw new Error('expected a Doppler fixture');
     await expect(
       releaseSafeDevServerSecrets({
         socketPath,
@@ -221,6 +227,18 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
               ttlSeconds: 900,
             },
           },
+        ],
+      }),
+    ).rejects.toMatchObject({ reason: 'malformed' });
+    await expect(
+      releaseSafeDevServerSecrets({
+        socketPath,
+        projectId,
+        request,
+        approval,
+        deliveries: [
+          ...deliveries.slice(0, -1),
+          { delivery: 'plaintext', source: { ...dopplerSource, dopplerConfig: 'other' } },
         ],
       }),
     ).rejects.toMatchObject({ reason: 'malformed' });

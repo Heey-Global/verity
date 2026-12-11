@@ -139,6 +139,20 @@ export async function releaseCliDeliveries(
     ) {
       throw new SafeApprovalRefusedError('malformed');
     }
+    if (!cli && 'doppler' in requested && 'storage' in delivery.source) {
+      if (requested.doppler !== undefined) throw new SafeApprovalRefusedError('malformed');
+    }
+    if (!cli && !('storage' in delivery.source)) {
+      const doppler = 'doppler' in requested ? requested.doppler : undefined;
+      const { dopplerProject, dopplerConfig, secretName } = delivery.source;
+      if (
+        doppler?.project !== dopplerProject ||
+        doppler.config !== dopplerConfig ||
+        doppler.name !== secretName
+      ) {
+        throw new SafeApprovalRefusedError('malformed');
+      }
+    }
     const sourceFingerprint = sha256(canonicalJson(delivery.source));
     const previousSource = sourceForAlias.get(requested.secretAlias);
     if (previousSource !== undefined && previousSource !== sourceFingerprint) {
