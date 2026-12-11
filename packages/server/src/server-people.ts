@@ -1,4 +1,5 @@
 import {
+  controlOpenCodeModelRefusal,
   openCodeAccessFor,
   openCodeModelIds,
   openCodeProvidersFor,
@@ -276,9 +277,10 @@ export function sharedProjectPeople(
     viewer: string,
     model: string,
   ): Promise<string | undefined> =>
-    (await sharedProject(session.projectId))
+    (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId)) ??
+    ((await sharedProject(session.projectId))
       ? personModelRefusal(deps.eventStore, session.projectId!, viewer, model)
-      : undefined;
+      : undefined);
   return {
     sharedProject,
     personSessionModel,
@@ -318,13 +320,15 @@ export function peopleDirectQueries(ctx: ServerContext, availableModels: Availab
           const baseUrl = settings?.opencodeBaseUrl?.trim();
           const apiKey = settings?.opencodeApiKey?.trim();
           if (baseUrl && apiKey) {
-            // Older direct requests preferred the personal key. A bare ID
-            // cannot distinguish that choice from the configured instance key.
-            if (
+            // Before named OpenCode accounts, an explicitly stored default could
+            // also serve this bare model in direct queries. Ask for a qualified
+            // choice if that historical default would change the recipient.
+            const formerDefault =
               access?.source === 'own' &&
               ownUrl &&
-              (ownUrl !== baseUrl || access.apiKey !== apiKey)
-            )
+              (await deps.eventStore.userProviderConnections.get(userId!, 'opencode'))?.id ===
+                access.id;
+            if (formerDefault && (ownUrl !== baseUrl || access.apiKey !== apiKey))
               throw new Error('Choose a specific OpenCode account for this request.');
             return { baseUrl, apiKey };
           }

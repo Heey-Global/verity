@@ -1,3 +1,4 @@
+import { controlOpenCodeModelRefusal } from './opencode-access.js';
 import { sessionPullRequestBarStatuses } from './session-repository-pull-requests.js';
 import type { PullRequestStatus } from './forge-provider.js';
 import { mayAllowPermission } from './permission-decision-authority.js';
@@ -268,6 +269,14 @@ export function installSessionRoutes(
           reply.code(400);
           return { error: rejection };
         }
+      }
+      if (session !== undefined) {
+        const refusal = await controlOpenCodeModelRefusal(
+          deps.eventStore,
+          turnModel ?? session.model,
+          session.projectId,
+        );
+        if (refusal !== undefined) return reply.code(400).send({ error: refusal });
       }
       // Recorded only once every check above accepted it.
       if (shared && body.model !== undefined)

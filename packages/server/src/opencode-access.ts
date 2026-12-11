@@ -40,6 +40,20 @@ export function parseOpenCodeModel(
     : undefined;
 }
 
+export const CONTROL_OPEN_CODE_MODEL_ERROR =
+  'Choose a model configured for the Verity Control runner.';
+
+export async function controlOpenCodeModelRefusal(
+  store: Pick<EventStore, 'getProject'>,
+  model: string | undefined,
+  projectId: string | null,
+): Promise<string | undefined> {
+  if (parseOpenCodeModel(model)?.connectionId === undefined) return undefined;
+  if (projectId === null || (await store.getProject(projectId))?.kind === 'control_plane')
+    return CONTROL_OPEN_CODE_MODEL_ERROR;
+  return undefined;
+}
+
 export function openCodeModelIds(provider: { id?: string; models: string | null }): string[] {
   const name = provider.id === undefined ? 'verity' : `verity-${provider.id}`;
   return (provider.models ?? '')
