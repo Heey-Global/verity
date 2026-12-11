@@ -24,6 +24,11 @@ import type { SafeApprovalDeviceClient } from './safe-approval-device-routes.js'
  *
  * Requests live in memory for at most {@link DEVICE_PAIRING_MAX_SECONDS}. A restart drops
  * them; the person then starts a new request, which they would after expiry anyway.
+ *
+ * The Server cannot tell which session of an account answers, so any of them can take up
+ * a request first. That can only block a request, never choose the digits: the confirming
+ * device computes them from the random value it generated itself, not from the one the
+ * Server relays back, and stops when the relayed answer is not its own.
  */
 
 type Pairing = {
@@ -41,6 +46,9 @@ export interface SafeDevicePairingDeps {
 }
 
 const MAX_OPEN = 64;
+/** A person who keeps starting requests notifies the confirmers at most this often; the
+ *  requests still appear in their list. */
+const NOTIFY_INTERVAL_MS = 30_000;
 
 function sha256(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
@@ -49,6 +57,7 @@ function sha256(text: string): string {
 export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDevicePairingDeps) {
   const now = deps.now ?? Date.now;
   const pairings = new Map<string, Pairing>();
+  const lastNotified = new Map<string, number>();
 
   const prune = () => {
     const at = now();
@@ -139,7 +148,13 @@ export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDeviceP
       confirmers,
     };
     pairings.set(pairing.request.id, pairing);
-    void notify(pairing).catch((error: unknown) => deps.onPushError?.(error));
+    const at = now();
+    for (const [id, sent] of lastNotified)
+      if (at - sent >= NOTIFY_INTERVAL_MS) lastNotified.delete(id);
+    if (!lastNotified.has(personId)) {
+      lastNotified.set(personId, at);
+      void notify(pairing).catch((error: unknown) => deps.onPushError?.(error));
+    }
     reply.header('cache-control', 'no-store');
     return reply.code(201).send({ pairing: pairing.request });
   });

@@ -223,12 +223,15 @@ describe('device pairing relay', () => {
     };
     const first = await start();
     const second = await start();
+    // "Show new numbers" replaces the request but does not notify everyone again at once.
+    expect(relay.send).toHaveBeenCalledOnce();
     expect((await relay.call('holger', 'GET', `${base}/${first}`)).status).toBe(404);
     expect((await relay.call('holger', 'GET', `${base}/${second}`)).status).toBe(200);
     relay.advance(5 * 60 * 1000);
     expect((await relay.call('holger', 'GET', `${base}/${second}`)).status).toBe(404);
 
     const third = await start();
+    expect(relay.send).toHaveBeenCalledTimes(2);
     expect((await relay.call('holger', 'DELETE', `${base}/${third}`)).status).toBe(204);
     expect((await relay.call('holger', 'GET', base)).body.pairings).toEqual([]);
   });
