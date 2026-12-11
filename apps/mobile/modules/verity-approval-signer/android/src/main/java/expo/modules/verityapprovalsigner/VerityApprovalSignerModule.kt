@@ -14,6 +14,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.math.BigInteger
 import java.security.KeyFactory
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -27,11 +28,21 @@ class VerityApprovalSignerModule : Module() {
     Name("VerityApprovalSigner")
 
     AsyncFunction("availability") { ->
-      availability()
+      val status = biometricAvailability()
+      if (status != "available") return@AsyncFunction status
+      val probeAlias = alias(UUID.randomUUID().toString())
+      try {
+        generateKey(probeAlias)
+        "available"
+      } catch (_: Exception) {
+        "hardware_unavailable"
+      } finally {
+        runCatching { keyStore().deleteEntry(probeAlias) }
+      }
     }
 
     AsyncFunction("createKey") { promise: Promise ->
-      val status = availability()
+      val status = biometricAvailability()
       if (status != "available") {
         promise.reject("ERR_APPROVAL_SIGNER_UNAVAILABLE", status, null)
         return@AsyncFunction
@@ -39,23 +50,7 @@ class VerityApprovalSignerModule : Module() {
       val handle = UUID.randomUUID().toString()
       val alias = alias(handle)
       try {
-        val store = keyStore()
-        val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER)
-        generator.initialize(
-          KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
-            .setUserAuthenticationRequired(true)
-            .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-            .setInvalidatedByBiometricEnrollment(true)
-            .build()
-        )
-        val pair = generator.generateKeyPair()
-        if (!hardwareBacked(pair.private)) {
-          store.deleteEntry(alias)
-          promise.reject("ERR_APPROVAL_SIGNER_UNAVAILABLE", "hardware_unavailable", null)
-          return@AsyncFunction
-        }
+        val pair = generateKey(alias)
         val point = (pair.public as ECPublicKey).w
         val publicKey = byteArrayOf(4) + coordinate(point.affineX) + coordinate(point.affineY)
         promise.resolve(mapOf("handle" to handle, "publicKey" to base64(publicKey)))
@@ -67,7 +62,7 @@ class VerityApprovalSignerModule : Module() {
 
     AsyncFunction("sign") { handle: String, text: String, promise: Promise ->
       val activity = appContext.currentActivity
-      if (activity == null || availability() != "available") {
+      if (activity == null || biometricAvailability() != "available") {
         promise.reject("ERR_APPROVAL_SIGNER_UNAVAILABLE", "Biometric signing is unavailable", null)
         return@AsyncFunction
       }
@@ -117,7 +112,7 @@ class VerityApprovalSignerModule : Module() {
     }
   }
 
-  private fun availability(): String {
+  private fun biometricAvailability(): String {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "android_version"
     val context: Context = appContext.reactContext ?: return "native_module_unavailable"
     val manager = context.getSystemService(BiometricManager::class.java)
@@ -128,6 +123,20 @@ class VerityApprovalSignerModule : Module() {
       BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> "biometrics_temporarily_unavailable"
       else -> "hardware_unavailable"
     }
+  }
+
+  private fun generateKey(alias: String): KeyPair {
+    val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER)
+    generator.initialize(
+      KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+        .setDigests(KeyProperties.DIGEST_SHA256)
+        .setUserAuthenticationRequired(true)
+        .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+        .setInvalidatedByBiometricEnrollment(true)
+        .build()
+    )
+    return generator.generateKeyPair().also { check(hardwareBacked(it.private)) }
   }
 
   private fun hardwareBacked(key: PrivateKey): Boolean {
