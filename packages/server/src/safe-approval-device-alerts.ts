@@ -16,6 +16,7 @@ const pendingAlertSchema = z.object({
 const checkpointSchema = z.record(z.string(), z.union([z.literal('complete'), pendingAlertSchema]));
 const INTERVAL_MS = 60_000;
 const CHECKPOINT_BYTES = 2 * 1024 * 1024;
+const MAX_PENDING_ALERTS = 256;
 
 type Options = {
   registry: Pick<SafeApprovalDeviceClient, 'list'>;
@@ -45,18 +46,44 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
   );
   const state: z.infer<typeof checkpointSchema> =
     existing === undefined ? {} : checkpointSchema.parse(JSON.parse(existing.toString('utf8')));
+  const recipients = (await options.store.listDevicePushTokens()).map((token) => ({
+    token,
+    id: digest([token.authTokenId, token.expoToken]),
+  }));
+  const currentRecipients = new Set(recipients.map(({ id }) => id));
   let changed = false;
+  let pendingCount = 0;
   for (const [id, entry] of Object.entries(state)) {
-    if (entry === 'complete' && !current.has(id)) {
-      delete state[id];
+    if (entry === 'complete') {
+      if (!current.has(id)) {
+        delete state[id];
+        changed = true;
+      }
+      continue;
+    }
+    const accepted = entry.accepted.filter((recipient) => currentRecipients.has(recipient));
+    if (currentRecipients.size === accepted.length) {
+      if (current.has(id)) state[id] = 'complete';
+      else delete state[id];
+      changed = true;
+      continue;
+    }
+    pendingCount += 1;
+    if (accepted.length !== entry.accepted.length) {
+      state[id] = { ...entry, accepted };
       changed = true;
     }
   }
   for (const [id, event] of current) {
-    if (state[id] === undefined) {
-      state[id] = { event, accepted: [] };
-      changed = true;
+    if (state[id] !== undefined) continue;
+    if (pendingCount >= MAX_PENDING_ALERTS) break;
+    state[id] = { event, accepted: [] };
+    if (Buffer.byteLength(JSON.stringify(state)) > CHECKPOINT_BYTES) {
+      delete state[id];
+      break;
     }
+    pendingCount += 1;
+    changed = true;
   }
   const outstanding = Object.entries(state).flatMap(([id, entry]) =>
     entry === 'complete' ? [] : [{ id, entry }],
@@ -69,14 +96,8 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     return writeDurable(options.statePath, bytes, false);
   };
   if (changed) await save();
-  if (outstanding.length === 0) return;
-  const recipients = (await options.store.listDevicePushTokens()).map((token) => ({
-    token,
-    id: digest([token.authTokenId, token.expoToken]),
-  }));
-  const currentRecipients = new Set(recipients.map(({ id }) => id));
   for (const { id, entry } of outstanding) {
-    const accepted = new Set(entry.accepted.filter((id) => currentRecipients.has(id)));
+    const accepted = new Set(entry.accepted);
     let pending = false;
     for (const { token, id: recipient } of recipients) {
       if (options.signal?.aborted === true) return;

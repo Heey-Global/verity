@@ -363,10 +363,15 @@ async function archiveEvictedSecurityAlert(
     !isSecurityAlert(oldest)
   )
     return;
-  const history = await readSecurityAlertHistory(path);
-  const updated = mergeSecurityAlerts([...history, oldest]);
-  // Archive only a committed event, before the next registry write can evict it.
-  await writeStateFile(securityAlertPath(path), JSON.stringify(updated), syncDirectory);
+  try {
+    const history = await readSecurityAlertHistory(path);
+    const updated = mergeSecurityAlerts([...history, oldest]);
+    // Archive only a committed event, before the next registry write can evict it.
+    await writeStateFile(securityAlertPath(path), JSON.stringify(updated), syncDirectory);
+  } catch {
+    // The operator must still be able to remove a device or reset the registry.
+    console.warn('verity-agent-gateway: could not archive a Safe approval security alert');
+  }
 }
 
 /** Changes run one at a time per file, so two enrollments cannot both be first. The
@@ -576,9 +581,7 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
       log: { since: now.toISOString(), total: 0, entries: [] },
     };
   }
-  await archiveEvictedSecurityAlert(path, state.log).catch(() => {
-    console.warn('verity-agent-gateway: could not archive a Safe alert before host reset');
-  });
+  await archiveEvictedSecurityAlert(path, state.log);
   await writeState(path, {
     ...state,
     devices: [],
