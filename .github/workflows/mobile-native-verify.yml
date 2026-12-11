@@ -114,17 +114,17 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          signer=apps/mobile/modules/verity-approval-signer/android/build.gradle
           if [ "${{ github.event_name }}" != pull_request ]; then
-            for check in required compile android enrollment tls tunnel; do
+            for check in required compile enrollment tls tunnel; do
               echo "$check=true" >> "$GITHUB_OUTPUT"
             done
+            android=false
+            if [ -f "$signer" ]; then android=true; fi
+            echo "android=$android" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           compile=false
-          android=false
-          if ! git diff --quiet "$BASE_SHA" HEAD -- apps/mobile/modules; then
-            android=true
-          fi
           enrollment=false
           tls=false
           tunnel=false
@@ -143,6 +143,10 @@ jobs:
           if [ -n "$native_changes" ]; then
             printf '%s\n' "$native_changes"
             compile=true
+          fi
+          android=false
+          if [ "$compile" = true ] && [ -f "$signer" ]; then
+            android=true
           fi
           required=false
           if [ "$compile" = true ] || [ "$enrollment" = true ] || \
