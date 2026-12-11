@@ -67,6 +67,12 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
       'safe-approval-device-reset',
     ]);
     await deliverSafeApprovalDeviceAlerts(options);
+    const archived = result.securityAlerts!.splice(0);
+    result.securityAlertsIncomplete = true;
+    await deliverSafeApprovalDeviceAlerts(options);
+    result.securityAlerts!.push(...archived);
+    delete result.securityAlertsIncomplete;
+    await deliverSafeApprovalDeviceAlerts(options);
     expect(send).toHaveBeenCalledTimes(5);
   } finally {
     await rm(root, { recursive: true, force: true });

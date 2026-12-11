@@ -340,10 +340,7 @@ async function readSecurityAlertHistory(path: string): Promise<SafeApprovalLogEn
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '[]';
     throw error;
   });
-  const parsed = securityAlertLogSchema.safeParse(safeJson(text));
-  if (parsed.success) return parsed.data;
-  console.warn('verity-agent-gateway: Safe approval security alert archive is damaged');
-  return [];
+  return securityAlertLogSchema.parse(safeJson(text));
 }
 
 function mergeSecurityAlerts(entries: readonly SafeApprovalLogEntry[]): SafeApprovalLogEntry[] {
@@ -1037,6 +1034,7 @@ export const approvalDevicesFrameSchema = z
     devices: z.array(registeredApprovalDeviceSchema).max(SAFE_APPROVAL_DEVICES_MAX),
     log: z.array(logEntrySchema).max(SAFE_APPROVAL_LOG_LIMIT),
     securityAlerts: securityAlertLogSchema.optional(),
+    securityAlertsIncomplete: z.literal(true).optional(),
     /** Every event since the log began, including entries no longer kept. */
     total: z.number().int().min(0),
   })
@@ -1068,21 +1066,26 @@ export async function answerApprovalDeviceFrame(
       safe,
       ...(options.now === undefined ? {} : { now: options.now }),
     });
+    const securityAlerts =
+      list.data.includeSecurityAlerts === true
+        ? await readSecurityAlertHistory(path).then(
+            (history) => ({
+              securityAlerts: mergeSecurityAlerts([...history, ...state.log.entries]),
+            }),
+            () => {
+              console.warn('verity-agent-gateway: could not read archived Safe approval alerts');
+              return {
+                securityAlerts: mergeSecurityAlerts(state.log.entries),
+                securityAlertsIncomplete: true as const,
+              };
+            },
+          )
+        : {};
     return {
       type: 'approval-devices',
       devices: state.devices,
       log: state.log.entries,
-      ...(list.data.includeSecurityAlerts === true
-        ? {
-            securityAlerts: mergeSecurityAlerts([
-              ...(await readSecurityAlertHistory(path).catch(() => {
-                console.warn('verity-agent-gateway: could not read archived Safe approval alerts');
-                return [];
-              })),
-              ...state.log.entries,
-            ]),
-          }
-        : {}),
+      ...securityAlerts,
       total: state.log.total,
     } satisfies z.infer<typeof approvalDevicesFrameSchema>;
   }

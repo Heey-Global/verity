@@ -43,6 +43,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         current.set(digest([entry.event, entry.at, entry.keyId]), entry.event);
     }
   }
+  const completeHistory = 'result' in registry && registry.result.securityAlertsIncomplete !== true;
   const failures: unknown[] = 'error' in registry ? [registry.error] : [];
   const reportFailures = () => {
     if (failures.length === 1) throw failures[0];
@@ -58,7 +59,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     try {
       const bytes = await readBounded(file(id), CHECKPOINT_BYTES);
       const entry = checkpointSchema.parse(JSON.parse(bytes.toString('utf8')));
-      if (entry === 'complete' && 'result' in registry && !current.has(id)) {
+      if (entry === 'complete' && completeHistory && !current.has(id)) {
         await rm(file(id), { force: true });
       } else {
         state.set(id, entry);
