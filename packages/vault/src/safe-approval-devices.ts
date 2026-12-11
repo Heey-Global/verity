@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
 import {
+  link,
   mkdir,
   open,
   readFile,
@@ -370,7 +371,7 @@ function mergeSecurityAlerts(entries: readonly SafeApprovalLogEntry[]): SafeAppr
         .filter(isSecurityAlert)
         .map((entry) => [JSON.stringify([entry.event, entry.at, entry.keyId]), entry]),
     ).values(),
-  ].slice(-SAFE_APPROVAL_LOG_LIMIT);
+  ];
 }
 
 async function archiveEvictedSecurityAlert(
@@ -386,7 +387,7 @@ async function archiveEvictedSecurityAlert(
     return true;
   try {
     const history = await readSecurityAlertHistory(path);
-    const updated = mergeSecurityAlerts([...history, oldest]);
+    const updated = mergeSecurityAlerts([...history, oldest]).slice(-SAFE_APPROVAL_LOG_LIMIT);
     // Archive only a committed event, before the next registry write can evict it.
     await writeStateFile(securityAlertPath(path), JSON.stringify(updated), syncDirectory);
     return true;
@@ -559,19 +560,25 @@ export function safeApprovalResetPath(path: string): string {
  * Returns `false` when a reset was already pending.
  */
 export async function requestApprovalDeviceReset(options: { path: string }): Promise<boolean> {
+  const marker = safeApprovalResetPath(options.path);
+  const temporary = `${marker}.${randomBytes(8).toString('hex')}`;
   try {
-    const handle = await open(safeApprovalResetPath(options.path), 'wx', 0o600);
+    const handle = await open(temporary, 'wx', 0o600);
     try {
       await handle.writeFile(`${new Date().toISOString()}\n`);
       await handle.sync();
     } finally {
       await handle.close();
     }
-    return true;
+    await link(temporary, marker);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
     throw error;
+  } finally {
+    await rm(temporary, { force: true });
   }
+  await syncDirectory(dirname(marker));
+  return true;
 }
 
 /** Applies a pending host reset: the registry is cleared and the reset logged, keeping
@@ -586,9 +593,7 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
     resetAt = new Date(Number(created / 1_000_000n)).toISOString();
     // Keep the marker identity in the format-1 log so the reset and its receipt
     // are committed together, including on filesystems with coarse timestamps.
-    resetId = createHash('sha256')
-      .update(`${request.dev}:${request.ino}:${created}`)
-      .digest('hex');
+    resetId = createHash('sha256').update(`${request.dev}:${request.ino}:${created}`).digest('hex');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
     throw error;
@@ -1066,7 +1071,10 @@ export const approvalDevicesFrameSchema = z
     type: z.literal('approval-devices'),
     devices: z.array(registeredApprovalDeviceSchema).max(SAFE_APPROVAL_DEVICES_MAX),
     log: z.array(logEntrySchema).max(SAFE_APPROVAL_LOG_LIMIT),
-    securityAlerts: securityAlertLogSchema.optional(),
+    securityAlerts: z
+      .array(logEntrySchema)
+      .max(2 * SAFE_APPROVAL_LOG_LIMIT)
+      .optional(),
     securityAlertsIncomplete: z.literal(true).optional(),
     /** Every event since the log began, including entries no longer kept. */
     total: z.number().int().min(0),
@@ -1116,10 +1124,13 @@ export async function answerApprovalDeviceFrame(
         : {};
     return {
       type: 'approval-devices',
-      devices: state.devices,
-      log: state.log.entries.map((entry) =>
-        entry.event === 'reset' ? { at: entry.at, event: entry.event } : entry,
-      ),
+      devices: list.data.includeSecurityAlerts === true ? [] : state.devices,
+      log:
+        list.data.includeSecurityAlerts === true
+          ? []
+          : state.log.entries.map((entry) =>
+              entry.event === 'reset' ? { at: entry.at, event: entry.event } : entry,
+            ),
       ...securityAlerts,
       total: state.log.total,
     } satisfies z.infer<typeof approvalDevicesFrameSchema>;
