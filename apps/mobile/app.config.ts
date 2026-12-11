@@ -161,7 +161,8 @@ const config: ExpoConfig = {
     [
       'expo-local-authentication',
       {
-        faceIDPermission: 'Allow Verity to unlock your saved sign-in with Face ID.',
+        faceIDPermission:
+          'Allow Verity to unlock your saved sign-in and approve Secret Safe operations with Face ID.',
       },
     ],
     // Launch screen: the Verity V centered on midnight (matches the AMOLED
