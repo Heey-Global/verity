@@ -63,7 +63,8 @@ export function createEmbeddedBrokeredHttp(
   >,
   dopplerCredentialFor: ReturnType<typeof createStoreDopplerCredentials>,
   dopplerPersonId: (person: DopplerPerson) => Promise<string | null>,
-  config: Pick<EmbeddedServerConfig, 'agentGatewayControlSocket' | 'dataVolumeRoot'>,
+  config: Pick<EmbeddedServerConfig, 'agentGatewayControlSocket' | 'dataVolumeRoot'> &
+    Partial<Pick<EmbeddedServerConfig, 'dataDir' | 'workspacesDir'>>,
 ) {
   const brokeredHttpConsumptions = createBrokeredHttpConsumptionStore(db);
   const brokeredHttpGrants = createBrokeredHttpGrantStore(db, {
@@ -193,6 +194,7 @@ export function createEmbeddedBrokeredHttp(
         ?.fingerprint256;
     },
   });
+  const alertRoot = config.dataVolumeRoot || config.dataDir || config.workspacesDir;
   const safeSecrets: SafeSecretRouteDeps = {
     safe: createSafeStorageClient(safeSocketPath),
     ...(safeSocketPath === undefined
@@ -200,6 +202,15 @@ export function createEmbeddedBrokeredHttp(
       : {
           emergency: createSafeEmergencyClient(safeSocketPath),
           approvalDevices: createSafeApprovalDeviceClient(safeSocketPath),
+          ...(alertRoot
+            ? {
+                approvalDeviceAlertsStatePath: join(
+                  alertRoot,
+                  'server-state',
+                  'safe-approval-device-alerts',
+                ),
+              }
+            : {}),
         }),
     placeholderLeases,
     defaultDopplerNames: createDefaultDopplerNames({

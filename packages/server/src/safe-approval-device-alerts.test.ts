@@ -39,6 +39,7 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     total: 1,
   };
   let offline = false;
+  let registeredTokens: DevicePushTokenRecord[] = [];
   const options = {
     registry: {
       list: async () => {
@@ -46,11 +47,14 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
         return result;
       },
     },
-    store: { listActiveDevicePushTokens: async () => tokens },
+    store: { listActiveDevicePushTokens: async () => registeredTokens },
     sender: { send },
     statePath: join(root, 'checkpoints'),
   };
   try {
+    await deliverSafeApprovalDeviceAlerts(options);
+    expect(send).not.toHaveBeenCalled();
+    registeredTokens = tokens;
     await expect(deliverSafeApprovalDeviceAlerts(options)).rejects.toThrow('push transport failed');
     expect(send.mock.calls[0]?.[0].data.occurredAt).toBe('2026-12-11T09:00:00Z');
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b']);

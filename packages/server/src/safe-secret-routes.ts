@@ -73,6 +73,7 @@ export interface SafeSecretRouteDeps {
   safe: SafeStorageClient;
   emergency?: SafeEmergencyClient;
   approvalDevices?: SafeApprovalDeviceClient;
+  approvalDeviceAlertsStatePath?: string;
   /**
    * The names in the project's default Doppler binding as this person can read them now:
    * empty without a default binding, undefined when they cannot be read.

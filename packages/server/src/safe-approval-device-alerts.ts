@@ -103,6 +103,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     id: digest([token.authTokenId, token.expoToken]),
   }));
   const currentRecipients = new Set(recipients.map(({ id }) => id));
+  if (recipients.length === 0) return reportFailures();
   for (const [id, entry] of state) {
     if (entry === 'complete') continue;
     const accepted = new Set(

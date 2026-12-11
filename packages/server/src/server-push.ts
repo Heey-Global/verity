@@ -1,4 +1,3 @@
-import { dirname, join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { SessionRecord } from '@verity/store';
 import type { PushSessionContext } from './pr-ready-push.js';
@@ -148,13 +147,16 @@ export function registerPushShutdown(
           },
         });
   const registry = ctx.deps.safeSecrets?.approvalDevices;
-  const statePath = ctx.deps.serverUpdateNotifierStatePath;
+  const statePath = ctx.deps.safeSecrets?.approvalDeviceAlertsStatePath;
+  if (registry !== undefined && pushSender !== undefined && statePath === undefined)
+    ctx.app.log.warn('Secret Safe approval device alerts require a durable checkpoint path');
+
   const stopDeviceAlerts =
     registry === undefined || statePath === undefined || pushSender === undefined
       ? undefined
       : startSafeApprovalDeviceAlerts({
           registry: { list: registry.listForAlerts },
-          statePath: join(dirname(statePath), 'safe-approval-device-alerts'),
+          statePath,
           store: ctx.deps.eventStore,
           sender: pushSender,
           onError: (error) => {
