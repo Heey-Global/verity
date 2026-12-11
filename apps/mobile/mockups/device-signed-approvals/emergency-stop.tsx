@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useWindowDimensions } from 'react-native';
 
 import {
   SettingsGroup,
@@ -9,6 +10,8 @@ import { Button, HintBox, Row } from '../../components/ui';
 import { ignore } from '../secret-safe/parts';
 
 export default function EmergencyStopMockup() {
+  const { width } = useWindowDimensions();
+  const browserPreview = width >= 768;
   const [stopped, setStopped] = useState(true);
 
   return (
@@ -23,9 +26,13 @@ export default function EmergencyStopMockup() {
       {stopped ? (
         <HintBox
           title="Project secrets stopped"
-          message="Stopped by Anna at 14:32. The Safe has revoked active placeholders and blocks secret use and imports."
+          message="Stop #7 · Canary STRIPE_BACKUP_KEY triggered at 14:32 UTC. The Safe has revoked active placeholders."
         >
-          <Button label="Resume with Face ID" onPress={() => setStopped(false)} size="small" />
+          {browserPreview ? (
+            <Button label="Resume in the Verity app" onPress={ignore} size="small" />
+          ) : (
+            <Button label="Resume with Face ID" onPress={() => setStopped(false)} size="small" />
+          )}
         </HintBox>
       ) : null}
       <SettingsGroup title="Stored in Verity">

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const safe = vi.hoisted(() => ({
-  operations: new Set(['use-http', 'release', 'builtin']),
+  operations: new Set(['use-http', 'release', 'builtin', 'secret-protection']),
   useSecretHttp: vi.fn(),
   releaseSecretValue: vi.fn(),
 }));
@@ -85,7 +85,7 @@ const request = {
 } as const;
 
 beforeEach(() => {
-  safe.operations = new Set(['use-http', 'release', 'builtin']);
+  safe.operations = new Set(['use-http', 'release', 'builtin', 'secret-protection']);
   safe.useSecretHttp.mockReset().mockResolvedValue({ status: 200, body: null });
   safe.releaseSecretValue.mockReset().mockResolvedValue(Buffer.from('value'));
 });
@@ -106,6 +106,7 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
     expect(safe.useSecretHttp).toHaveBeenCalledWith(
       expect.objectContaining({
         secrets: [{ reference: 'API_TOKEN', storage: 'builtin', ...stored }],
+        requireProtection: true,
       }),
     );
   });
@@ -120,7 +121,10 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
     expect(Buffer.from(value).toString()).toBe('value');
     expect(dopplerToken).not.toHaveBeenCalled();
     expect(safe.releaseSecretValue).toHaveBeenCalledWith(
-      expect.objectContaining({ source: { storage: 'builtin', ...stored } }),
+      expect.objectContaining({
+        requireProtection: true,
+        source: { storage: 'builtin', ...stored },
+      }),
     );
 
     await access.recordUse?.({
@@ -140,27 +144,30 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
 
   // A gateway without its master key cannot open the value. Asking anyway would turn a
   // configuration problem into a confusing refusal from the Safe.
-  it('fails as an outdated Safe before reading anything when the Safe cannot open built-in secrets', async () => {
-    safe.operations.delete('builtin');
-    const readBuiltin = vi.fn(async () => stored);
-    const { access } = setup(readBuiltin);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await expect(
-      access.release([builtin], { projectId: 'p1', reference: 'API_TOKEN', person }),
-    ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
-    await expect(
-      access.useHttp({
-        request,
-        projectId: 'p1',
-        ...person,
-        bindings: [builtin],
-        consumeApproval: async () => true,
-      }),
-    ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
-    expect(readBuiltin).not.toHaveBeenCalled();
-    expect(safe.releaseSecretValue).not.toHaveBeenCalled();
-    error.mockRestore();
-  });
+  it.each(['builtin', 'secret-protection'])(
+    'refuses built-in delivery when the gateway lacks %s',
+    async (operation) => {
+      safe.operations.delete(operation);
+      const readBuiltin = vi.fn(async () => stored);
+      const { access } = setup(readBuiltin);
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await expect(
+        access.release([builtin], { projectId: 'p1', reference: 'API_TOKEN', person }),
+      ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
+      await expect(
+        access.useHttp({
+          request,
+          projectId: 'p1',
+          ...person,
+          bindings: [builtin],
+          consumeApproval: async () => true,
+        }),
+      ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
+      expect(readBuiltin).not.toHaveBeenCalled();
+      expect(safe.releaseSecretValue).not.toHaveBeenCalled();
+      error.mockRestore();
+    },
+  );
 
   it('refuses a built-in secret when no reader is wired', async () => {
     const local = createSecretAccess(

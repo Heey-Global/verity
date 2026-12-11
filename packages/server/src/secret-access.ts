@@ -225,7 +225,7 @@ async function useHttpViaSafe(
   const references = [...new Set(brokeredHttpRequestAliases(input.request))];
   const person = { sessionId: input.sessionId, turnId: input.turnId };
   if (references.some((reference) => resolveSecretReference(input.bindings, reference).builtin))
-    await requireSafe(socketPath, 'builtin');
+    await requireBuiltinDelivery(socketPath);
   const tokens: Uint8Array[] = [];
   let secrets: SecretHttpSource[];
   try {
@@ -282,6 +282,7 @@ async function useHttpViaSafe(
       projectId: input.projectId,
       request: input.request,
       secrets,
+      requireProtection: secrets.some((source) => 'storage' in source),
       authorize: async (requestHash) => {
         // Commit only the fence of the request this Server sent.
         if (requestHash !== expectedHash) return false;
@@ -320,6 +321,13 @@ async function requireSafe(
     throw error;
   }
   return socketPath;
+}
+
+async function requireBuiltinDelivery(socketPath: string): Promise<void> {
+  await requireSafe(socketPath, 'builtin');
+  // Protection belongs to the Safe. A gateway without enforcement cannot
+  // distinguish an unprotected secret from an already protected one.
+  await requireSafe(socketPath, 'secret-protection');
 }
 
 const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
@@ -478,7 +486,7 @@ export function createSecretAccess(
   ): Promise<SecretReleaseSource> => {
     if (readBuiltin === undefined)
       throw builtinSecretUnavailable(builtin.name, 'needs the Secret Safe service');
-    await requireSafe(socketPath, 'builtin');
+    await requireBuiltinDelivery(socketPath);
     const stored = await readBuiltin({
       projectId,
       secretId: builtin.secretId,
@@ -494,7 +502,12 @@ export function createSecretAccess(
     source: SecretReleaseSource,
   ): Promise<Uint8Array> => {
     try {
-      return await releaseSecretValue({ socketPath, projectId, source });
+      return await releaseSecretValue({
+        socketPath,
+        projectId,
+        source,
+        requireProtection: 'storage' in source,
+      });
     } catch (error) {
       reportSafeFailure(error, socketPath, 'release');
       throw error;
@@ -529,7 +542,12 @@ export function createSecretAccess(
               person,
             });
       try {
-        return await issueSecretPlaceholder({ socketPath, request, source });
+        return await issueSecretPlaceholder({
+          socketPath,
+          request,
+          source,
+          requireProtection: 'storage' in source,
+        });
       } catch (error) {
         reportSafeFailure(error, socketPath, 'placeholder');
         throw error;

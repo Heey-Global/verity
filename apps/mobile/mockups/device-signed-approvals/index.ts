@@ -1,3 +1,10 @@
+import CanaryNotification from './canary-notification';
+import StopConfirmation from './stop-confirmation';
+import DeviceUnavailable from './device-unavailable';
+import DeviceSetup from './device-setup';
+import BrowserApproval from './browser-approval';
+import DevServerApproval from './dev-server-approval';
+import CliApproval from './cli-approval';
 import type { MockupSpec } from '../types';
 import Approval from './approval';
 import CanaryAlert from './canary-alert';
@@ -9,6 +16,13 @@ export const deviceSignedApprovalsSpec: MockupSpec = {
   id: 'device-signed-approvals',
   title: 'Device-signed approvals',
   screens: {
+    'canary-notification': { title: 'Foreground canary alert', Component: CanaryNotification },
+    'stop-confirmation': { title: 'Confirm project stop', Component: StopConfirmation },
+    'device-unavailable': { title: 'Unsupported device', Component: DeviceUnavailable },
+    'device-setup': { title: 'First approval device', Component: DeviceSetup },
+    'browser-approval': { title: 'Browser approval', Component: BrowserApproval },
+    'dev-server-approval': { title: 'Dev-server approval', Component: DevServerApproval },
+    'cli-approval': { title: 'CLI approval', Component: CliApproval },
     approval: { title: 'Device approval', Component: Approval },
     'secret-detail': { title: 'Secret protection', Component: SecretDetail },
     devices: { title: 'Approval devices', Component: Devices },

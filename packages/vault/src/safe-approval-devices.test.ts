@@ -740,6 +740,7 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
     const release = (source: BuiltinSecretSource, useProjectId: string) =>
       releaseSecretValue({
         socketPath,
+        requireProtection: true,
         projectId: useProjectId,
         source: { storage: source.storage, ownerKey: source.ownerKey, secret: source.secret },
       });

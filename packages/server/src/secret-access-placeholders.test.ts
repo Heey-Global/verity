@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const safe = vi.hoisted(() => ({
-  operations: new Set(['release', 'builtin', 'placeholder']),
+  operations: new Set(['release', 'builtin', 'secret-protection', 'placeholder']),
   issueSecretPlaceholder: vi.fn(),
   releaseSecretValue: vi.fn(),
 }));
@@ -80,7 +80,7 @@ function setup(options: { socketPath?: string } = { socketPath: '/run/safe.sock'
 }
 
 beforeEach(() => {
-  safe.operations = new Set(['release', 'builtin', 'placeholder']);
+  safe.operations = new Set(['release', 'builtin', 'secret-protection', 'placeholder']);
   safe.issueSecretPlaceholder.mockReset().mockResolvedValue(issued);
   safe.releaseSecretValue.mockReset();
 });
@@ -104,6 +104,7 @@ describe('placeholders through the Safe (ADR 0036)', () => {
       socketPath: '/run/safe.sock',
       request: issue,
       source: { storage: 'builtin', ...stored },
+      requireProtection: true,
     });
     // The value itself is never released to the Server.
     expect(safe.releaseSecretValue).not.toHaveBeenCalled();
@@ -139,6 +140,20 @@ describe('placeholders through the Safe (ADR 0036)', () => {
     ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
     expect(readBuiltin).not.toHaveBeenCalled();
     expect(dopplerToken).not.toHaveBeenCalled();
+  });
+
+  it('blocks built-in placeholders on a gateway without protection and still delivers Doppler', async () => {
+    safe.operations.delete('secret-protection');
+    const { access, readBuiltin } = setup();
+    await expect(
+      access.placeholders.issue([builtin], { reference: 'API_TOKEN', person, request: issue }),
+    ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
+    expect(readBuiltin).not.toHaveBeenCalled();
+    expect(safe.issueSecretPlaceholder).not.toHaveBeenCalled();
+
+    await expect(
+      access.placeholders.issue([doppler], { reference: 'DB_URL', person, request: issue }),
+    ).resolves.toEqual(issued);
   });
 
   it('treats a revoke without a Safe as done', async () => {

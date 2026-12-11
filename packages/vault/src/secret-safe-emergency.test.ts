@@ -253,9 +253,10 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
       { approvalStatePath, keyring },
     );
     const resolveSecret = vi.fn(async () => Buffer.from('doppler-fixture'));
-    const release = () =>
+    const release = (requireProtection = false) =>
       releaseSecretValue({
         socketPath,
+        requireProtection,
         projectId: 'project',
         source: {
           dopplerProject: 'doppler',
@@ -276,6 +277,8 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
     }
     const fresh = await startSecretHttpServer({ socketPath, resolveSecret });
     try {
+      await expect(release(true)).rejects.toMatchObject({ reason: 'unavailable' });
+      expect(resolveSecret).not.toHaveBeenCalled();
       await expect(release()).resolves.toEqual(Buffer.from('doppler-fixture'));
       expect(resolveSecret).toHaveBeenCalledOnce();
     } finally {
