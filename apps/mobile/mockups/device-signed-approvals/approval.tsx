@@ -22,7 +22,7 @@ export default function ApprovalMockup() {
         pendingDetails={
           <HintBox
             title="Signed on this device"
-            message="Face ID signs exactly this request. The Safe runs nothing else with this secret."
+            message="Approve one GET request to events.example.com. It must start within 5 minutes."
           />
         }
         actions={{

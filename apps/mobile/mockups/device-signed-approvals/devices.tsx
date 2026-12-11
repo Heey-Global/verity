@@ -4,7 +4,7 @@ import {
   SettingsNavRow,
   SettingsScaffold,
 } from '../../components/settings/SettingsChrome';
-import { Row } from '../../components/ui';
+import { Button, HintBox, Row } from '../../components/ui';
 import { ignore } from '../secret-safe/parts';
 
 export default function DevicesMockup() {
@@ -34,6 +34,23 @@ export default function DevicesMockup() {
             icon="plus"
             title="Add another device"
             subtitle="Confirm the new device on this iPhone."
+            onPress={ignore}
+          />
+        </SettingsListPanel>
+      </SettingsGroup>
+      <HintBox
+        title="Confirm Pixel 9"
+        message="Maya Chen requested to add Pixel 9 as an approval device."
+      >
+        <Button label="Confirm with Face ID" onPress={ignore} />
+      </HintBox>
+      <SettingsGroup title="Other registered devices">
+        <SettingsListPanel>
+          <Row leading={{ icon: 'smartphone' }} title="Work iPhone" subtitle="Maya Chen" />
+          <SettingsNavRow
+            icon="trash-2"
+            title="Remove Work iPhone"
+            subtitle="Requires Face ID"
             onPress={ignore}
           />
         </SettingsListPanel>

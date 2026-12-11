@@ -48,6 +48,7 @@ import {
   assertResealAllowed,
   authorizeHttp,
 } from './secret-safe-protection.js';
+import { deliveryFrame, protectionRequiredFrameSchema } from './secret-safe-delivery-frame.js';
 import {
   builtinSecretSchema,
   builtinSourceSchema,
@@ -190,6 +191,7 @@ export type SecretSafeOperation =
   | (typeof BUILTIN_SAFE_OPERATIONS)[number]
   | typeof PLACEHOLDER_SAFE_OPERATION
   | typeof DEVICE_APPROVAL_SAFE_OPERATION
+  | 'protected-delivery'
   | typeof SAFE_SECRET_PROTECTION_OPERATION
   | typeof SAFE_EMERGENCY_STOP_OPERATION;
 
@@ -742,7 +744,12 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     AbortSignal.timeout(context.resolutionBudgetMs),
   ]);
   try {
-    const first = await withTimeout(frames.next(), REQUEST_FRAME_TIMEOUT_MS);
+    const incoming = await withTimeout(frames.next(), REQUEST_FRAME_TIMEOUT_MS);
+    const guarded = protectionRequiredFrameSchema.safeParse(incoming);
+    if (guarded.success && (keyring === undefined || context.approvalStatePath === undefined)) {
+      throw new SafeApprovalRefusedError('unavailable');
+    }
+    const first = guarded.success ? guarded.data.delivery : incoming;
     if (statusRequestSchema.safeParse(first).success) {
       if (keyring === undefined && context.approvalStatePath !== undefined) {
         writeFrame(socket, { type: 'status', operations: [], available: false }, true);
@@ -761,6 +768,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
           : [
               DEVICE_APPROVAL_SAFE_OPERATION,
               SAFE_SECRET_PROTECTION_OPERATION,
+              'protected-delivery',
               SAFE_EMERGENCY_STOP_OPERATION,
             ]),
       ];
@@ -999,6 +1007,8 @@ export async function assertSecretSafeOperation(
  * the Safe reported; the caller owns and wipes the returned buffer.
  */
 export async function releaseSecretValue(options: {
+  /** Require enforcement on the receiving connection even if the gateway has restarted. */
+  requireProtection?: boolean;
   socketPath: string;
   projectId: string;
   source: SecretReleaseSource;
@@ -1011,7 +1021,10 @@ export async function releaseSecretValue(options: {
   // so the operator learns to look at the gateway rather than at Doppler.
   const answer = await exchange(
     options.socketPath,
-    { type: 'release', version: 1, projectId: options.projectId, source: options.source },
+    deliveryFrame(
+      { type: 'release', version: 1, projectId: options.projectId, source: options.source },
+      options.requireProtection,
+    ),
     {
       timeoutMs: options.timeoutMs ?? CLIENT_TIMEOUT_MS,
       signal: options.signal,
@@ -1051,6 +1064,8 @@ function throwDopplerFailure(answer: unknown): void {
  * or {@link SecretSafeUnavailableError} when the Safe cannot be reached at all.
  */
 export async function useSecretHttp(options: {
+  /** Require enforcement on the receiving connection even if the gateway has restarted. */
+  requireProtection?: boolean;
   socketPath: string;
   projectId: string;
   request: unknown;
@@ -1071,14 +1086,20 @@ export async function useSecretHttp(options: {
     if (options.signal?.aborted === true) throw new RestrictedHttpJsonRejectedError();
     return await withTimeout(
       (async () => {
-        writeFrame(socket, {
-          type: 'use-http',
-          version: 1,
-          projectId: options.projectId,
-          request: options.request,
-          secrets: options.secrets,
-          approval: options.approval,
-        });
+        writeFrame(
+          socket,
+          deliveryFrame(
+            {
+              type: 'use-http',
+              version: 1,
+              projectId: options.projectId,
+              request: options.request,
+              secrets: options.secrets,
+              approval: options.approval,
+            },
+            options.requireProtection,
+          ),
+        );
         let frame = await frames.next();
         const ready = readyFrameSchema.safeParse(frame);
         // A result is accepted only after this side sent `proceed`: the approval is the
@@ -1311,6 +1332,8 @@ export async function escrowSafeKey(options: {
  * {@link SecretPlaceholderRefusedError}.
  */
 export async function issueSecretPlaceholder(options: {
+  /** Require enforcement on the receiving connection even if the gateway has restarted. */
+  requireProtection?: boolean;
   socketPath: string;
   request: SecretPlaceholderIssue;
   source: SecretReleaseSource;
@@ -1319,7 +1342,10 @@ export async function issueSecretPlaceholder(options: {
 }): Promise<SecretPlaceholderIssued> {
   const answer = await exchange(
     options.socketPath,
-    { type: 'placeholder-issue', version: 1, request: options.request, source: options.source },
+    deliveryFrame(
+      { type: 'placeholder-issue', version: 1, request: options.request, source: options.source },
+      options.requireProtection,
+    ),
     {
       timeoutMs: options.timeoutMs ?? CLIENT_TIMEOUT_MS,
       signal: options.signal,

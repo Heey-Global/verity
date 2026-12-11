@@ -14,8 +14,10 @@ import {
 import { createSafeKeyring } from './safe-keyring.js';
 import {
   assertSecretSafeOperation,
+  issueSecretPlaceholder,
   releaseSecretValue,
   startSecretHttpServer,
+  useSecretHttp,
 } from './secret-http-service.js';
 import { assertResealAllowed } from './secret-safe-protection.js';
 import {
@@ -253,17 +255,14 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
       { approvalStatePath, keyring },
     );
     const resolveSecret = vi.fn(async () => Buffer.from('doppler-fixture'));
-    const release = () =>
-      releaseSecretValue({
-        socketPath,
-        projectId: 'project',
-        source: {
-          dopplerProject: 'doppler',
-          dopplerConfig: 'production',
-          secretName: 'TOKEN',
-          token: 'test-token',
-        },
-      });
+    const source = {
+      dopplerProject: 'doppler',
+      dopplerConfig: 'production',
+      secretName: 'TOKEN',
+      token: 'test-token',
+    };
+    const release = (requireProtection = false) =>
+      releaseSecretValue({ socketPath, projectId: 'project', requireProtection, source });
     const server = await startSecretHttpServer({ socketPath, approvalStatePath, resolveSecret });
     try {
       await expect(assertSecretSafeOperation(socketPath, 'release')).rejects.toMatchObject({
@@ -274,8 +273,41 @@ it('refuses Doppler release if the configured Safe key cannot be loaded after a 
     } finally {
       await server.close();
     }
-    const fresh = await startSecretHttpServer({ socketPath, resolveSecret });
+    const fresh = await startSecretHttpServer({ socketPath, keyring, resolveSecret });
     try {
+      await expect(release(true)).rejects.toMatchObject({ reason: 'unavailable' });
+      const authorize = vi.fn(async () => true);
+      await expect(
+        useSecretHttp({
+          socketPath,
+          projectId: 'project',
+          requireProtection: true,
+          request: {
+            method: 'GET',
+            url: 'https://api.example.com/',
+            secretAlias: 'TOKEN',
+            auth: { kind: 'static', header: 'Authorization', scheme: 'Bearer' },
+          },
+          secrets: [{ reference: 'TOKEN', ...source }],
+          authorize,
+        }),
+      ).rejects.toMatchObject({ reason: 'unavailable' });
+      await expect(
+        issueSecretPlaceholder({
+          socketPath,
+          requireProtection: true,
+          request: {
+            purpose: 'cli',
+            projectId: 'project',
+            peerFingerprint: 'a'.repeat(64),
+            destinations: ['api.example.com'],
+            ttlSeconds: 900,
+          },
+          source,
+        }),
+      ).rejects.toMatchObject({ reason: 'unavailable' });
+      expect(authorize).not.toHaveBeenCalled();
+      expect(resolveSecret).not.toHaveBeenCalled();
       await expect(release()).resolves.toEqual(Buffer.from('doppler-fixture'));
       expect(resolveSecret).toHaveBeenCalledOnce();
     } finally {
