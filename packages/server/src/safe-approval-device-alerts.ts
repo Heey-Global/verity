@@ -32,12 +32,20 @@ function digest(value: unknown): string {
 
 /** The Safe log is the source of truth. Persist accepted tickets individually before retrying. */
 export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise<void> {
-  const { log, securityAlerts } = await options.registry.list();
+  const registry = await options.registry.list().then(
+    (result) => ({ result }) as const,
+    (error: unknown) => ({ error }) as const,
+  );
   const current = new Map<string, z.infer<typeof pendingAlertSchema>['event']>();
-  for (const entry of securityAlerts ?? log) {
-    if (entry.event === 'first-use' || entry.event === 'reset')
-      current.set(digest([entry.event, entry.at, entry.keyId]), entry.event);
+  if ('result' in registry) {
+    for (const entry of registry.result.securityAlerts ?? registry.result.log) {
+      if (entry.event === 'first-use' || entry.event === 'reset')
+        current.set(digest([entry.event, entry.at, entry.keyId]), entry.event);
+    }
   }
+  const reportRegistryFailure = () => {
+    if ('error' in registry) throw registry.error;
+  };
   const existing = await readBounded(options.statePath, CHECKPOINT_BYTES).catch(
     (error: unknown) => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
@@ -55,7 +63,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
   let pendingCount = 0;
   for (const [id, entry] of Object.entries(state)) {
     if (entry === 'complete') {
-      if (!current.has(id)) {
+      if ('result' in registry && !current.has(id)) {
         delete state[id];
         changed = true;
       }
@@ -63,7 +71,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     }
     const accepted = entry.accepted.filter((recipient) => currentRecipients.has(recipient));
     if (currentRecipients.size === accepted.length) {
-      if (current.has(id)) state[id] = 'complete';
+      if ('error' in registry || current.has(id)) state[id] = 'complete';
       else delete state[id];
       changed = true;
       continue;
@@ -88,7 +96,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
   const outstanding = Object.entries(state).flatMap(([id, entry]) =>
     entry === 'complete' ? [] : [{ id, entry }],
   );
-  if (!changed && outstanding.length === 0) return;
+  if (!changed && outstanding.length === 0) return reportRegistryFailure();
   await mkdir(dirname(options.statePath), { recursive: true, mode: 0o700 });
   const save = () => {
     const bytes = Buffer.from(JSON.stringify(state));
@@ -102,6 +110,16 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     for (const { token, id: recipient } of recipients) {
       if (options.signal?.aborted === true) return;
       if (accepted.has(recipient)) continue;
+      const next = { event: entry.event, accepted: [...accepted, recipient] };
+      const previous = state[id];
+      state[id] = next;
+      const fits = Buffer.byteLength(JSON.stringify(state)) <= CHECKPOINT_BYTES;
+      if (previous === undefined) delete state[id];
+      else state[id] = previous;
+      if (!fits) {
+        pending = true;
+        continue;
+      }
       const reset = entry.event === 'reset';
       const result = await options.sender.send(
         {
@@ -124,7 +142,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
         continue;
       }
       accepted.add(recipient);
-      state[id] = { event: entry.event, accepted: [...accepted] };
+      state[id] = next;
       await save();
     }
     if (!pending) {
@@ -132,6 +150,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
       await save();
     }
   }
+  reportRegistryFailure();
 }
 
 export function startSafeApprovalDeviceAlerts(

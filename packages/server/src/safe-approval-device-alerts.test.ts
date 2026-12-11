@@ -38,8 +38,14 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     securityAlerts: [{ event: 'first-use', at: '2026-12-11T09:00:00Z', keyId: 'b'.repeat(64) }],
     total: 1,
   };
+  let offline = false;
   const options = {
-    registry: { list: async () => result },
+    registry: {
+      list: async () => {
+        if (offline) throw new Error('Safe offline');
+        return result;
+      },
+    },
     store: { listDevicePushTokens: async () => tokens },
     sender: { send },
     statePath: join(root, 'checkpoint.json'),
@@ -49,7 +55,9 @@ it('retries deferred recipients across polling calls and delivers a recorded hos
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b']);
     // The pending record retains the event even after the Safe log rolls over.
     result.securityAlerts?.shift();
-    await deliverSafeApprovalDeviceAlerts(options);
+    offline = true;
+    await expect(deliverSafeApprovalDeviceAlerts(options)).rejects.toThrow('Safe offline');
+    offline = false;
     expect(send.mock.calls.map((call) => call[1]?.[0]?.authTokenId)).toEqual(['a', 'b', 'b']);
     result.securityAlerts?.push({ event: 'reset', at: '2026-12-11T09:02:00Z' });
     result.total += 1;
