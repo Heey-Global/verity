@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { configureAgentGateway, readCodexAccessToken } from './agent-gateway-control.js';
 import {
+  CONTROL_PLANE_GATEWAY_PROJECT_ID,
   logCodexEgressRequestEnd,
   logClaudeEgressRequestEnd,
   startAgentGatewayRuntime,
@@ -358,10 +359,16 @@ describe('standalone agent gateway runtime', () => {
       { projectId: 'one', userId: 'admin', fingerprint256: '1'.repeat(64) },
       { projectId: 'one', userId: 'lena', fingerprint256: '2'.repeat(64) },
       { projectId: 'one', userId: 'mia', fingerprint256: '3'.repeat(64) },
+      {
+        projectId: CONTROL_PLANE_GATEWAY_PROJECT_ID,
+        userId: 'admin',
+        fingerprint256: '4'.repeat(64),
+      },
     ];
     const admin = peer('1'.repeat(64));
     const lena = peer('2'.repeat(64));
     const mia = peer('3'.repeat(64));
+    const control = peer('4'.repeat(64));
     const namedOpenCode = {
       connectionId: '00000000-0000-0000-0000-000000000001',
       baseUrl: 'https://shared.example/v1',
@@ -428,6 +435,8 @@ describe('standalone agent gateway runtime', () => {
     expect(codex?.opencodeCredential?.(admin, namedOpenCode.connectionId)).toEqual(namedCredential);
     expect(codex?.opencodeCredential?.(lena, namedOpenCode.connectionId)).toEqual(namedCredential);
     expect(codex?.opencodeCredential?.(mia, namedOpenCode.connectionId)).toBeUndefined();
+    expect(codex?.opencodeCredential?.(control, namedOpenCode.connectionId)).toBeUndefined();
+    expect(codex?.opencodeCredential?.(control)).toEqual(base.opencode);
     expect(
       codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002'),
     ).toBeUndefined();

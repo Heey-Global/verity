@@ -53,6 +53,8 @@ import {
   type CodexEgressRequestObserver,
 } from './codex-egress-gateway.js';
 
+export const CONTROL_PLANE_GATEWAY_PROJECT_ID = 'verity-control';
+
 export interface AgentGatewayRuntime {
   readonly healthPort: number;
   status(): AgentGatewayStatus;
@@ -333,7 +335,10 @@ export async function startAgentGatewayRuntime(options: {
               );
             },
             opencodeCredential: (socket, connectionId) => {
-              const userId = peerUser(socket);
+              const peer = identifyClaudeEgressPeer(socket, peerBindings);
+              if (peer?.projectId === CONTROL_PLANE_GATEWAY_PROJECT_ID)
+                return connectionId === undefined ? opencodeCredential : undefined;
+              const userId = peer?.userId;
               if (
                 connectionId === undefined &&
                 typeof userId === 'string' &&

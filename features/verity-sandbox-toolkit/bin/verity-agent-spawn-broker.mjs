@@ -1622,7 +1622,9 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       if (typeof configPath !== "string")
         throw new Error("Wiki isolation requires configured OpenCode models");
       const config = JSON.parse(await readFile3(configPath, "utf8"));
-      const names = openCodeProviderNames(config);
+      const names = openCodeProviderNames(config).filter(
+        (name) => options.env?.VERITY_CONTROL_MEMORY_URL === void 0 || name === "verity"
+      );
       const placeholder = "verity-opencode-gateway-placeholder-v1";
       const scopedAlias = new Set(
         names.filter((name) => name !== "verity").map((name) => `${placeholder}.${name.slice("verity-".length)}`)
@@ -2120,7 +2122,9 @@ function normalSessionRoots(options, agentPath) {
   }
   return roots;
 }
-function configuredOpenCodeProviders(configPath) {
+function configuredOpenCodeProviders(env) {
+  if (env?.VERITY_CONTROL_MEMORY_URL !== void 0) return ["verity"];
+  const configPath = env?.OPENCODE_CONFIG;
   const allowed = ["verity"];
   if (typeof configPath === "string") {
     try {
@@ -2219,14 +2223,14 @@ function agentLaunchSpec(request, options) {
           OPENCODE_CONFIG_CONTENT: JSON.stringify({
             instructions: request.knowledgeIsolation || request.gatewayToolsOnly ? [] : [join5(request.cwd, "AGENTS.md")],
             websearch: { provider: "exa" },
-            policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies(
-              configuredOpenCodeProviders(options.env?.OPENCODE_CONFIG)
-            ) : [
+            policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies(configuredOpenCodeProviders(options.env)) : [
               { action: "integration.use", resource: "plugin:*", effect: "deny" },
               { action: "provider.use", resource: "*", effect: "deny" },
-              ...configuredOpenCodeProviders(options.env?.OPENCODE_CONFIG).map(
-                (resource) => ({ action: "provider.use", resource, effect: "allow" })
-              )
+              ...configuredOpenCodeProviders(options.env).map((resource) => ({
+                action: "provider.use",
+                resource,
+                effect: "allow"
+              }))
             ],
             permissions: request.gatewayToolsOnly ? restrictedOpenCodePermissions() : [
               { action: "external_directory", resource: "*", effect: "ask" },

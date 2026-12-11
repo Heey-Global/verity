@@ -683,7 +683,9 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       if (typeof configPath !== 'string')
         throw new Error('Wiki isolation requires configured OpenCode models');
       const config = JSON.parse(await readFile(configPath, 'utf8'));
-      const names = openCodeProviderNames(config);
+      const names = openCodeProviderNames(config).filter(
+        (name) => options.env?.VERITY_CONTROL_MEMORY_URL === undefined || name === 'verity',
+      );
       const placeholder = 'verity-opencode-gateway-placeholder-v1';
       const scopedAlias = new Set(
         names

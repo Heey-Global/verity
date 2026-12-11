@@ -1,3 +1,5 @@
+import { CONTROL_PLANE_GATEWAY_PROJECT_ID } from '@verity/vault';
+
 /**
  * The one project id the control plane runs under.
  *
@@ -9,7 +11,7 @@
  * second, so a divergence would offer a tool that can only ever be refused after burning an
  * approval card. Both are defined from this constant so the divergence cannot happen.
  */
-export const CONTROL_PLANE_PROJECT_ID = 'verity-control';
+export const CONTROL_PLANE_PROJECT_ID = CONTROL_PLANE_GATEWAY_PROJECT_ID;
 export const CONTROL_PLANE_PROJECT_OWNER = 'verity';
 export const CONTROL_PLANE_PROJECT_REPO = 'control';
 const CONTROL_PLANE_PROJECT_CONTAINER = 'verity-control';

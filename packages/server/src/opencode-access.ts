@@ -92,12 +92,13 @@ export async function openCodeAccessFor(
   userId: string,
   connectionId?: string,
 ): Promise<OpenCodeAccess | undefined> {
-  const connections = await store.userProviderConnections.connectionsOf(userId, 'opencode');
+  const provider = await openCodeProviderFor(store, userId, connectionId);
+  if (provider === undefined) return undefined;
   const own =
-    connectionId === undefined
-      ? (connections.find((account) => account.isDefault) ?? connections[0])
-      : connections.find(({ id }) => id === connectionId);
-  if (own !== undefined)
+    provider.source === 'own'
+      ? await store.userProviderConnections.getById(provider.id)
+      : undefined;
+  if (own?.userId === userId && own.provider === 'opencode')
     return {
       source: 'own',
       id: own.id,
@@ -105,8 +106,9 @@ export async function openCodeAccessFor(
       apiKey: own.credential,
       models: own.models,
     };
+  if (provider.source !== 'shared') return undefined;
   const shared = await readSharedCredential(() => store.sharedOpenCode.credentialFor(userId));
-  return shared === undefined || (connectionId !== undefined && shared.id !== connectionId)
+  return shared === undefined || shared.id !== provider.id
     ? undefined
     : { source: 'shared', ...shared };
 }

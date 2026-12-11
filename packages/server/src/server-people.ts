@@ -154,19 +154,21 @@ export async function modelAccounts(store: EventStore, viewer: string | undefine
   const legacyModels = usesInstance
     ? instanceOpenCode
     : (providers[0]?.models ?? '').split('\n').filter(Boolean);
-  const explicit = own.find((account) => account.provider === 'opencode' && account.isDefault);
   const legacyIds = openCodeModelIds({ models: legacyModels.join('\n') });
   const primary =
-    explicit === undefined || (usesInstance && legacyIds.length > 0)
-      ? (legacyIds[0] ??
-        (providers[0] === undefined ? undefined : openCodeModelIds(providers[0])[0]))
-      : (openCodeModelIds(explicit)[0] ?? legacyIds[0]);
+    usesInstance && legacyIds.length > 0
+      ? legacyIds[0]
+      : providers[0] === undefined
+        ? legacyIds[0]
+        : (openCodeModelIds(providers[0])[0] ?? legacyIds[0]);
   return {
     claude:
       owns('claude') ||
       (usesInstance && (settings?.claudeCodeOauthCredentialsJson ?? '').trim().length > 0),
     codex: owns('codex') || (usesInstance && (settings?.codexAuthJson ?? '').trim().length > 0),
-    openCode: [...legacyIds, ...providers.flatMap(openCodeModelIds)],
+    openCode: usesInstance
+      ? [...legacyIds, ...providers.flatMap(openCodeModelIds)]
+      : [...providers.flatMap(openCodeModelIds), ...legacyIds],
     openCodeDefault: primary,
   };
 }
@@ -278,8 +280,10 @@ export function sharedProjectPeople(
     model: string,
   ): Promise<string | undefined> =>
     (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId)) ??
-    ((await sharedProject(session.projectId))
-      ? personModelRefusal(deps.eventStore, session.projectId!, viewer, model)
+    (session.projectId !== null &&
+    (parseOpenCodeModel(model)?.connectionId !== undefined ||
+      (await sharedProject(session.projectId)))
+      ? personModelRefusal(deps.eventStore, session.projectId, viewer, model)
       : undefined);
   return {
     sharedProject,

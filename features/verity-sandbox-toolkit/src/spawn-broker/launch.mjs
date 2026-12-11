@@ -123,7 +123,9 @@ function normalSessionRoots(options, agentPath) {
   return roots;
 }
 
-function configuredOpenCodeProviders(configPath) {
+function configuredOpenCodeProviders(env) {
+  if (env?.VERITY_CONTROL_MEMORY_URL !== undefined) return ['verity'];
+  const configPath = env?.OPENCODE_CONFIG;
   // Read only the broker's mounted configuration, never a request-supplied path.
   const allowed = ['verity'];
   if (typeof configPath === 'string') {
@@ -249,15 +251,15 @@ export function agentLaunchSpec(request, options) {
                     : [join(request.cwd, 'AGENTS.md')],
                 websearch: { provider: 'exa' },
                 policies: request.gatewayToolsOnly
-                  ? restrictedOpenCodePolicies(
-                      configuredOpenCodeProviders(options.env?.OPENCODE_CONFIG),
-                    )
+                  ? restrictedOpenCodePolicies(configuredOpenCodeProviders(options.env))
                   : [
                       { action: 'integration.use', resource: 'plugin:*', effect: 'deny' },
                       { action: 'provider.use', resource: '*', effect: 'deny' },
-                      ...configuredOpenCodeProviders(options.env?.OPENCODE_CONFIG).map(
-                        (resource) => ({ action: 'provider.use', resource, effect: 'allow' }),
-                      ),
+                      ...configuredOpenCodeProviders(options.env).map((resource) => ({
+                        action: 'provider.use',
+                        resource,
+                        effect: 'allow',
+                      })),
                     ],
                 permissions: request.gatewayToolsOnly
                   ? restrictedOpenCodePermissions()
