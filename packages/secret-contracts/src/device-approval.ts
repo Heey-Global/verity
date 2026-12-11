@@ -194,7 +194,16 @@ export const managedDevServerApprovalRequestSchema = z
       z
         .object({
           secretAlias: brokeredSecretReferenceSchema,
-          env: trustedCliEnvNameSchema.regex(/^[A-Z_][A-Z0-9_]*$/u),
+          // Match the catalog rule in normalizeManagedDevServerSecretBindings.
+          env: z
+            .string()
+            .regex(/^[A-Z_][A-Z0-9_]{0,127}$/u)
+            .refine(
+              (value) =>
+                !/^(?:VERITY_|DOPPLER_|LD_|DYLD_|MALLOC_|LC_|NODE_|PYTHON|BASH|ENV$|PATH$|HOME$|SHELL$|LANG$|USER$|LOGNAME$|HOSTALIASES$|LOCALDOMAIN$|RES_OPTIONS$|TMPDIR$|TZDIR$|PORT$|IFS$|CDPATH$|SHELLOPTS$|BASHOPTS$|GCONV_PATH$|GETCONF_DIR$|GLIBC_TUNABLES$|LOCPATH$|NLSPATH$|PERL|RUBY|JAVA_TOOL_OPTIONS$|_JAVA_OPTIONS$|JDK_JAVA_OPTIONS$)/u.test(
+                  value,
+                ),
+            ),
         })
         .strict(),
       MAX_MANAGED_DEV_SERVER_SECRETS,

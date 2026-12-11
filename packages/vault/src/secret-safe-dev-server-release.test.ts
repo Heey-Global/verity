@@ -32,6 +32,7 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
   const server = await startSecretHttpServer({
     socketPath,
     keyring,
+    releaseLogPath: join(root, 'releases.json'),
     approvalStatePath: join(root, 'approvals.json'),
     placeholders: () => registry,
     placeholderPeerProject: (peer) => (peer === peerFingerprint ? projectId : undefined),
@@ -106,11 +107,15 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
         current: { version: 1, valueSha256 },
       }),
     });
+    const plainBindings = Array.from({ length: 15 }, (_, index) => ({
+      secretAlias: secret.name,
+      env: `TOKEN_${index}`,
+    }));
     const request = {
       serverId: 'shop-preview',
       command: 'npm run dev',
       workdir: 'apps/shop',
-      secretBindings: [{ secretAlias: secret.name, env: 'TOKEN' }],
+      secretBindings: [{ secretAlias: secret.name, env: 'TOKEN' }, ...plainBindings],
     };
     const destinations = ['api.example.com'];
     const approval = approve({
@@ -128,6 +133,15 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
           delivery: 'placeholder',
           destinations,
         },
+        ...plainBindings.map(({ env }) => ({
+          alias: secret.name,
+          env,
+          ownerProjectId: projectId,
+          secretId: secret.id,
+          valueSha256,
+          version: 1,
+          delivery: 'plaintext' as const,
+        })),
       ],
     });
     const deliveries = [
@@ -142,6 +156,10 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
           ttlSeconds: 900,
         },
       },
+      ...plainBindings.map(() => ({
+        delivery: 'plaintext' as const,
+        source: { ...current, reference: secret.name },
+      })),
     ] satisfies Parameters<typeof releaseSafeDevServerSecrets>[0]['deliveries'];
     const run = (startRequest = request) =>
       releaseSafeDevServerSecrets({
@@ -155,7 +173,14 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
       reason: 'malformed',
     });
     await expect(run({ ...request, workdir: '.' })).rejects.toMatchObject({ reason: 'malformed' });
-    const [issued] = await run();
+    const [issued, ...plaintext] = await run();
+    expect(plaintext).toHaveLength(15);
+    expect(plaintext).toEqual(
+      plainBindings.map(() => ({
+        delivery: 'plaintext',
+        value: Buffer.from('test-value').toString('base64'),
+      })),
+    );
     expect(issued).toMatchObject({
       delivery: 'placeholder',
       expiresAt: approval.statement.expiresAt,

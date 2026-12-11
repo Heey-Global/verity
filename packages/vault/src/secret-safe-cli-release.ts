@@ -50,7 +50,7 @@ export const cliReleaseFrameSchema = z.discriminatedUnion('type', [
       ...signedReleaseFields,
       type: z.literal('cli-release'),
       request: trustedCliRequestSchema,
-      deliveries: z.array(cliDeliverySchema).min(1).max(MAX_MANAGED_DEV_SERVER_SECRETS),
+      deliveries: z.array(cliDeliverySchema).min(1).max(MAX_TRUSTED_CLI_SECRETS),
     })
     .strict(),
   z
@@ -72,7 +72,7 @@ export const cliReleaseAnswerSchema = z
           secretPlaceholderIssuedSchema.extend({ delivery: z.literal('placeholder') }),
         ]),
       )
-      .max(MAX_TRUSTED_CLI_SECRETS),
+      .max(MAX_MANAGED_DEV_SERVER_SECRETS),
   })
   .strict();
 
