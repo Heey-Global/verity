@@ -215,6 +215,14 @@ export function registerProviderConnectionRoutes(
     const userId = viewerId(request);
     const connections = deps.store.userProviderConnections;
     const id = account === 'add' ? undefined : account;
+    if (
+      id !== undefined &&
+      !(await connections.status(userId)).some(
+        (account) =>
+          account.id === id && account.kind === 'personal' && account.provider === 'opencode',
+      )
+    )
+      return reply.code(404).send({ error: 'account not found' });
     const current = id === undefined ? undefined : await connections.getById(id);
     if (
       id !== undefined &&

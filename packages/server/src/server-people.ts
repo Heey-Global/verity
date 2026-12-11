@@ -319,19 +319,7 @@ export function peopleDirectQueries(ctx: ServerContext, availableModels: Availab
           const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
           const baseUrl = settings?.opencodeBaseUrl?.trim();
           const apiKey = settings?.opencodeApiKey?.trim();
-          if (baseUrl && apiKey) {
-            // Before named OpenCode accounts, an explicitly stored default could
-            // also serve this bare model in direct queries. Ask for a qualified
-            // choice if that historical default would change the recipient.
-            const formerDefault =
-              access?.source === 'own' &&
-              ownUrl &&
-              (await deps.eventStore.userProviderConnections.get(userId!, 'opencode'))?.id ===
-                access.id;
-            if (formerDefault && (ownUrl !== baseUrl || access.apiKey !== apiKey))
-              throw new Error('Choose a specific OpenCode account for this request.');
-            return { baseUrl, apiKey };
-          }
+          if (baseUrl && apiKey) return { baseUrl, apiKey };
           if (access?.source !== 'own') return undefined;
         }
         return access !== undefined && ownUrl

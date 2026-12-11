@@ -1,4 +1,4 @@
-import { controlOpenCodeModelRefusal } from './opencode-access.js';
+import { controlOpenCodeModelRefusal, parseOpenCodeModel } from './opencode-access.js';
 import { sessionPullRequestBarStatuses } from './session-repository-pull-requests.js';
 import type { PullRequestStatus } from './forge-provider.js';
 import { mayAllowPermission } from './permission-decision-authority.js';
@@ -255,12 +255,20 @@ export function installSessionRoutes(
         }
         if (turnModel === session.model && body.model === undefined) turnModel = undefined;
       }
-      if (
-        !(await isConfiguredProjectSessionModel(turnModel ?? session?.model, viewer)) &&
-        session?.projectId != null
-      ) {
-        reply.code(400);
-        return { error: PROJECT_MODEL_ERROR };
+      const requestedModel = turnModel ?? session?.model;
+      if (session?.projectId != null) {
+        const controlRunner =
+          parseOpenCodeModel(requestedModel) !== undefined &&
+          (await deps.eventStore.getProject(session.projectId))?.kind === 'control_plane';
+        if (
+          !(await isConfiguredProjectSessionModel(
+            requestedModel,
+            controlRunner ? undefined : viewer,
+          ))
+        ) {
+          reply.code(400);
+          return { error: PROJECT_MODEL_ERROR };
+        }
       }
       // Existing sessions keep their model, but a turn override is new work on its chosen agent.
       if (turnModel !== undefined && turnModel !== session?.model && session?.projectId != null) {

@@ -621,9 +621,11 @@ the active instance owner among the people eligible to use the access.
 **Resolution.** A session may select a model from any OpenCode account that
 serves its person. The selection identifies both provider and model, even if
 multiple providers list the same model id. The person's default account
-serves legacy selections without an account. For the instance owner a
-configured instance account remains the default. Otherwise an own account
-takes precedence over a shared account for selections without an account.
+serves legacy selections without an account in personal sandboxes. Legacy
+selections in the original sandbox refer to the instance provider. If that
+provider is removed, the person selects an available named account explicitly.
+Direct requests by the instance owner also use the configured instance provider
+for bare IDs. An explicit choice always identifies its account.
 Only the instance owner and work without a person can use the instance
 configuration. Revoked or removed explicitly selected accounts require a new
 selection.

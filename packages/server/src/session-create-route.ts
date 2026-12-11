@@ -153,13 +153,6 @@ export function registerSessionCreateRoute(
       return { error: 'Sessions need a project' };
     }
     if (body.project !== undefined || body.projectId !== undefined) {
-      if (
-        body.model !== undefined &&
-        !(await deps.isConfiguredProjectSessionModel(body.model, viewer))
-      ) {
-        reply.code(400);
-        return { error: deps.PROJECT_MODEL_ERROR };
-      }
       const parsed = body.project === undefined ? undefined : parseOwnerRepo(body.project);
       // The Zod `.refine` already guaranteed `parsed` is non-undefined here,
       // but TS doesn't know that. Re-cover defensively.
@@ -302,7 +295,12 @@ export function registerSessionCreateRoute(
               isModelAllowedForProject(model, settings),
           );
         }
-        if (!(await deps.isConfiguredProjectSessionModel(effectiveModel, viewer))) {
+        if (
+          !(await deps.isConfiguredProjectSessionModel(
+            effectiveModel,
+            controlRunner ? undefined : viewer,
+          ))
+        ) {
           reply.code(400);
           return { error: deps.PROJECT_MODEL_ERROR };
         }
