@@ -22,6 +22,7 @@ type Options = {
   store: Pick<EventStore, 'listDevicePushTokens'>;
   sender: Pick<PushSender, 'send'>;
   statePath: string;
+  signal?: AbortSignal;
 };
 
 function digest(value: unknown): string {
@@ -78,6 +79,7 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
     const accepted = new Set(entry.accepted.filter((id) => currentRecipients.has(id)));
     let pending = false;
     for (const { token, id: recipient } of recipients) {
+      if (options.signal?.aborted === true) return;
       if (accepted.has(recipient)) continue;
       const reset = entry.event === 'reset';
       const result = await options.sender.send(
@@ -114,14 +116,14 @@ export async function deliverSafeApprovalDeviceAlerts(options: Options): Promise
 export function startSafeApprovalDeviceAlerts(
   options: Options & { onError: (error: unknown) => void },
 ) {
-  let stopped = false;
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending = Promise.resolve();
   const poll = () => {
-    pending = deliverSafeApprovalDeviceAlerts(options)
+    pending = deliverSafeApprovalDeviceAlerts({ ...options, signal: controller.signal })
       .catch(options.onError)
       .finally(() => {
-        if (!stopped) {
+        if (!controller.signal.aborted) {
           timer = setTimeout(poll, INTERVAL_MS);
           timer.unref();
         }
@@ -129,7 +131,7 @@ export function startSafeApprovalDeviceAlerts(
   };
   poll();
   return async () => {
-    stopped = true;
+    controller.abort();
     clearTimeout(timer);
     await pending;
   };

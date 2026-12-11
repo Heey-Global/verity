@@ -132,7 +132,6 @@ const stateSchema = z
         /** Every event since then, including entries no longer kept. */
         total: z.number().int().min(0),
         entries: z.array(logEntrySchema).max(SAFE_APPROVAL_LOG_LIMIT),
-        securityAlerts: securityAlertLogSchema.optional(),
       })
       .strict()
       // A count below the kept entries was lowered by hand, which would hide a flood.
@@ -327,11 +326,44 @@ function withLog(
     since: state.log.since,
     total: state.log.total + entries.length,
     entries: [...state.log.entries, ...entries].slice(-SAFE_APPROVAL_LOG_LIMIT),
-    securityAlerts: [
-      ...(state.log.securityAlerts ?? state.log.entries.filter(isSecurityAlert)),
-      ...entries.filter(isSecurityAlert),
-    ].slice(-SAFE_APPROVAL_LOG_LIMIT),
   };
+}
+
+const securityAlertPath = (path: string) => `${path}.security-alerts`;
+
+async function readSecurityAlertHistory(path: string): Promise<SafeApprovalLogEntry[]> {
+  const text = await readFile(securityAlertPath(path), 'utf8').catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '[]';
+    throw error;
+  });
+  return securityAlertLogSchema.parse(safeJson(text));
+}
+
+function mergeSecurityAlerts(entries: readonly SafeApprovalLogEntry[]): SafeApprovalLogEntry[] {
+  return [
+    ...new Map(
+      entries
+        .filter(isSecurityAlert)
+        .map((entry) => [JSON.stringify([entry.event, entry.at, entry.keyId]), entry]),
+    ).values(),
+  ].slice(-SAFE_APPROVAL_LOG_LIMIT);
+}
+
+async function archiveEvictedSecurityAlert(
+  path: string,
+  log: SafeApprovalState['log'],
+): Promise<void> {
+  const oldest = log.entries[0];
+  if (
+    log.entries.length !== SAFE_APPROVAL_LOG_LIMIT ||
+    oldest === undefined ||
+    !isSecurityAlert(oldest)
+  )
+    return;
+  const history = await readSecurityAlertHistory(path);
+  const updated = mergeSecurityAlerts([...history, oldest]);
+  // Archive only a committed event, before the next registry write can evict it.
+  await writeStateFile(securityAlertPath(path), JSON.stringify(updated), syncDirectory);
 }
 
 /** Changes run one at a time per file, so two enrollments cannot both be first. The
@@ -422,6 +454,7 @@ export async function enrollApprovalDevice(options: {
       consumed = [statement, enrollment.approval.statement];
       logEntry = { at, event: 'added', keyId: statement.device.keyId, by: approver.keyId };
     }
+    await archiveEvictedSecurityAlert(options.path, state.log);
     await writeState(options.path, {
       ...state,
       devices: [...state.devices, entry],
@@ -465,6 +498,7 @@ export async function removeApprovalDevice(options: {
     }
     if (state.devices.length === 1) throw new SafeApprovalRefusedError('last-device');
     const at = now.toISOString();
+    await archiveEvictedSecurityAlert(options.path, state.log);
     await writeState(options.path, {
       ...state,
       devices: state.devices.filter((device) => device.keyId !== statement.removedKeyId),
@@ -539,6 +573,7 @@ async function applyPendingReset(path: string, now: Date, safe?: string): Promis
       log: { since: now.toISOString(), total: 0, entries: [] },
     };
   }
+  await archiveEvictedSecurityAlert(path, state.log);
   await writeState(path, {
     ...state,
     devices: [],
@@ -1015,9 +1050,10 @@ export async function answerApprovalDeviceFrame(
       type: 'approval-devices',
       devices: state.devices,
       log: state.log.entries,
-      ...(state.log.securityAlerts === undefined
-        ? {}
-        : { securityAlerts: state.log.securityAlerts }),
+      securityAlerts: mergeSecurityAlerts([
+        ...(await readSecurityAlertHistory(path)),
+        ...state.log.entries,
+      ]),
       total: state.log.total,
     } satisfies z.infer<typeof approvalDevicesFrameSchema>;
   }
