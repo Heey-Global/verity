@@ -204,7 +204,12 @@ export async function transactSecretUse<T>(
         afterCommit: async () => {
           stopDeliveries(context, new Set(stops.keys()));
           try {
-            await publishCanaryAlerts(path, previous, incidents);
+            await publishCanaryAlerts(
+              path,
+              previous,
+              incidents,
+              state.emergency?.pending.map(({ cursor }) => cursor),
+            );
           } catch {
             // The committed incident log can restore the alerts when the outbox recovers.
             console.error('verity-agent-gateway: could not publish Secret Safe canary alerts');

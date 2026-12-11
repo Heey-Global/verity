@@ -36,6 +36,7 @@ export async function publishCanaryAlerts(
   statePath: string,
   previous: number,
   alerts: SafeCanaryIncident[],
+  olderPending: readonly number[] = [],
 ) {
   const outbox = outboxPath(statePath);
   await mkdir(outbox, { recursive: true, mode: 0o700 });
@@ -43,6 +44,10 @@ export async function publishCanaryAlerts(
   const pending = new Set(
     (await readdir(outbox)).filter((name) => /^\d+\.(?:json|acknowledged)$/u.test(name)),
   );
+  const available = MAX_PENDING_ALERT_FILES - pending.size;
+  if (available < PAGE_SIZE && olderPending.some((cursor) => !pending.has(`${cursor}.json`))) {
+    throw new SafeApprovalRefusedError('busy');
+  }
   for (const [index, alert] of alerts.entries()) {
     const cursor = previous + index + 1;
     const filename = `${cursor}.json`;

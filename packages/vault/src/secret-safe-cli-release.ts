@@ -87,16 +87,7 @@ export async function releaseCliDeliveries(
 ): Promise<z.infer<typeof cliReleaseAnswerSchema>> {
   const { approval, deliveries, projectId, request } = frame;
   const statement = approval?.statement;
-  if (statement !== undefined && statement.kind !== 'cli')
-    throw new SafeApprovalRefusedError('wrong-kind');
-  if (
-    deliveries.length !== request.secrets.length ||
-    (statement !== undefined &&
-      (statement.projectId !== projectId ||
-        statement.requestSha256 !== sha256(deviceApprovalRequestPreimage('cli', request))))
-  ) {
-    throw new SafeApprovalRefusedError('malformed');
-  }
+  if (deliveries.length !== request.secrets.length) throw new SafeApprovalRefusedError('malformed');
   const { registry } = options;
   const stopRevision = registry?.stopRevision;
   const validPeer = (binding: SecretPlaceholderIssue) =>
@@ -142,13 +133,16 @@ export async function releaseCliDeliveries(
     );
   }
   const secrets = deliveries.flatMap(({ source }) => ('storage' in source ? [source.secret] : []));
-  if (secrets.length !== deliveries.length) {
-    await options.checkEmergencyUse(secrets);
-    throw new SafeApprovalRefusedError('unavailable');
-  }
-  if (approval === undefined || statement === undefined) {
-    await options.checkEmergencyUse(secrets);
+  await options.checkEmergencyUse(secrets);
+  if (secrets.length !== deliveries.length) throw new SafeApprovalRefusedError('unavailable');
+  if (approval === undefined || statement === undefined)
     throw new SafeApprovalRefusedError('approval-required');
+  if (statement.kind !== 'cli') throw new SafeApprovalRefusedError('wrong-kind');
+  if (
+    statement.projectId !== projectId ||
+    statement.requestSha256 !== sha256(deviceApprovalRequestPreimage('cli', request))
+  ) {
+    throw new SafeApprovalRefusedError('malformed');
   }
   const sortByEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
   if (

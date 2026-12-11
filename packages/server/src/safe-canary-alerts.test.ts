@@ -144,7 +144,10 @@ it('continues sending to later devices if checkpointing a provider acceptance fa
     listDevicePushTokensForUsers: vi.fn().mockResolvedValue(tokens),
   };
   let checkpointAttempts = 0;
+  let acknowledgements = 0;
   const emergency = vi.fn<SafeEmergencyClient>(async (request) => {
+    if (request.action === 'acknowledge' && acknowledgements++ === 0)
+      throw new Error('acknowledgment unavailable');
     if (request.action === 'delivered' && checkpointAttempts++ < 2)
       throw new Error('checkpoint unavailable');
     return {
@@ -181,12 +184,11 @@ it('continues sending to later devices if checkpointing a provider acceptance fa
     store,
     sender: { send },
     onError,
-    volatileDeliveries: new Set<string>(),
+    volatileDeliveries: new Map<number, Set<string>>(),
   };
   await deliverCanaryAlerts(options);
   expect(send).toHaveBeenCalledTimes(2);
-  expect(onError).toHaveBeenCalledTimes(2);
-  expect(emergency).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'acknowledge' }));
+  expect(onError).toHaveBeenCalledTimes(3);
   await deliverCanaryAlerts(options);
   expect(send).toHaveBeenCalledTimes(2);
   expect(emergency).toHaveBeenCalledWith({
