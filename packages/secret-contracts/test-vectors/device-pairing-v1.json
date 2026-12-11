@@ -1,0 +1,12 @@
+{
+  "description": "Adding a device by comparing six digits, version 1 (ADR 0038). SHA-256 over the UTF-8 bytes of each preimage; digits are the first four bytes of the digits hash, big-endian, modulo 1,000,000, zero-padded.",
+  "publicKey": "BDycC-Md16yhl-yFA6-ohSeeU5VSMRm6Boi8WI0yiHDVPh7ZLlTwsKgZXyID0zamZ_mv_FQKU7HSkFWo9fdt4vY",
+  "newNonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "confirmerKeyId": "76273516a125541e9f8f48cdaa5b632f80db8b0c92cb43fa56e1efc408dc3cbd",
+  "confirmerNonce": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+  "commitmentPreimage": "verity-device-pairing-v1\ncommit\n{\"nonce\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"publicKey\":\"BDycC-Md16yhl-yFA6-ohSeeU5VSMRm6Boi8WI0yiHDVPh7ZLlTwsKgZXyID0zamZ_mv_FQKU7HSkFWo9fdt4vY\"}",
+  "commitment": "94ecbeafc1565cb1da21da07592649e7722bb91d748366da731ba19d2b14a182",
+  "digitsPreimage": "verity-device-pairing-v1\ndigits\n{\"confirmerKeyId\":\"76273516a125541e9f8f48cdaa5b632f80db8b0c92cb43fa56e1efc408dc3cbd\",\"confirmerNonce\":\"ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8\",\"newNonce\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"publicKey\":\"BDycC-Md16yhl-yFA6-ohSeeU5VSMRm6Boi8WI0yiHDVPh7ZLlTwsKgZXyID0zamZ_mv_FQKU7HSkFWo9fdt4vY\"}",
+  "digitsSha256": "9413700ffffd4a2214af7169c073be9dda526f45226ef76bcec6013793d3a8ac",
+  "digits": "301839"
+}
