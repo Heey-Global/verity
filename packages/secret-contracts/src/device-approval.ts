@@ -386,10 +386,16 @@ export function deviceApprovalRequestPreimage(
   kind: 'http' | 'cli' | 'dev-server',
   request: unknown,
 ): string {
+  if (kind === 'dev-server') {
+    const parsed = managedDevServerApprovalRequestSchema.parse(request);
+    const secretBindings = [...parsed.secretBindings].sort((a, b) =>
+      a.env < b.env ? -1 : a.env > b.env ? 1 : 0,
+    );
+    return `${DEVICE_APPROVAL_REQUEST_DOMAIN}\n${kind}\n${canonicalJson({ ...parsed, secretBindings })}`;
+  }
   const requestSchemas = {
     http: brokeredHttpRequestSchema,
     cli: trustedCliRequestSchema,
-    'dev-server': managedDevServerApprovalRequestSchema,
   };
   if (!Object.hasOwn(requestSchemas, kind))
     throw new TypeError(`no request digest for ${String(kind)}`);

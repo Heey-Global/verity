@@ -171,6 +171,18 @@ describe('device approval encoding (ADR 0038)', () => {
     ]) {
       expect(deviceApprovalRequestPreimage('dev-server', { ...start, ...change })).not.toBe(signed);
     }
+    const twoBindings = [
+      ...start.secretBindings,
+      { secretAlias: 'OTHER_SECRET', env: 'ANOTHER_TOKEN' },
+    ];
+    expect(
+      deviceApprovalRequestPreimage('dev-server', { ...start, secretBindings: twoBindings }),
+    ).toBe(
+      deviceApprovalRequestPreimage('dev-server', {
+        ...start,
+        secretBindings: [...twoBindings].reverse(),
+      }),
+    );
     const requestWithAlias = (secretAlias: string) => ({
       ...start,
       secretBindings: [{ secretAlias, env: 'TOKEN' }],
