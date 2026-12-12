@@ -1,7 +1,7 @@
 // The sheets of adding an approval device: the new device waiting for and showing the
 // digits, and a registered device comparing them before it confirms with biometrics.
 import type { DevicePairing, VerityClient } from '@verity/mobile';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AuthenticationType, supportedAuthenticationTypesAsync } from 'expo-local-authentication';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -200,10 +200,21 @@ export function ConfirmDeviceSheet({
 }) {
   const [state, setState] = useState<ConfirmState>({ phase: 'comparing' });
   const biometrics = useBiometricName();
+  const confirmed = useRef(false);
 
+  // Once this device answered, no other device can take the request up. Leaving it
+  // unconfirmed, however the sheet or screen closes, withdraws it, so the new device
+  // learns at once and can show new numbers rather than wait out five minutes.
   useEffect(() => {
     const controller = new AbortController();
-    answerAndCompare(client, projectId, request.id, controller.signal)
+    let answered = false;
+    let closed = false;
+    const release = () =>
+      void client.safeSecrets.approvalDevices.pairings.cancel(request.id).catch(() => undefined);
+    answerAndCompare(client, projectId, request.id, controller.signal, () => {
+      answered = true;
+      if (closed) release();
+    })
       .then((result) => {
         if (controller.signal.aborted) return;
         setState(
@@ -214,7 +225,11 @@ export function ConfirmDeviceSheet({
         if (controller.signal.aborted || error instanceof PairingAbortedError) return;
         setState({ phase: 'failed', message: errorText(error) });
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      closed = true;
+      if (answered && !confirmed.current) release();
+    };
   }, [client, projectId, request.id]);
 
   const deny = () => {
@@ -226,7 +241,10 @@ export function ConfirmDeviceSheet({
     if (comparison === undefined) return;
     setState({ phase: 'confirming', comparison });
     confirmPairing(client, projectId, comparison.answer, comparison.pairing)
-      .then(onConfirmed)
+      .then(() => {
+        confirmed.current = true;
+        onConfirmed();
+      })
       .catch((error: unknown) =>
         setState({ phase: 'failed', message: errorText(error), comparison }),
       );
@@ -236,9 +254,9 @@ export function ConfirmDeviceSheet({
     <Sheet
       visible
       title={`Let ${request.label} approve secrets?`}
-      // Swiping the sheet away only closes it: another device may be confirming this
-      // request, and withdrawing it takes the explicit Deny.
       onClose={onClose}
+      // Not while signing: the signature is on its way to the new device.
+      dismissible={state.phase !== 'confirming'}
       footer={
         // Without an answer of its own (another device answered first) this device has
         // nothing to confirm or deny.

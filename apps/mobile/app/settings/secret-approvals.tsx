@@ -90,8 +90,8 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
   const [request, setRequest] = useState<DevicePairing | undefined>(undefined);
   // Requests this device denied or finished; the relay may list them a moment longer.
   const [handled] = useState(() => new Set<string>());
-  const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(reloadTimer.current), []);
+  const reloadTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => reloadTimers.current.forEach(clearTimeout), []);
 
   const load = useCallback(async () => {
     try {
@@ -264,9 +264,12 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
           onConfirmed={() => {
             handled.add(request.id);
             setRequest(undefined);
-            // The new device registers itself next; show it once it did.
-            clearTimeout(reloadTimer.current);
-            reloadTimer.current = setTimeout(() => void load(), REQUEST_POLL_MS);
+            // The new device registers itself next, after its own biometric check; show
+            // it once it did.
+            reloadTimers.current.forEach(clearTimeout);
+            reloadTimers.current = [3, 8, 15, 30].map((seconds) =>
+              setTimeout(() => void load(), seconds * 1000),
+            );
           }}
         />
       ) : null}

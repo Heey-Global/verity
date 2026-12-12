@@ -19,6 +19,7 @@ import {
   formatPairingDigits,
   PAIRING_POLL_MS,
   PairingAbortedError,
+  pairingDeadline,
   waitForPairing,
 } from './approvalDevicePairingFlow';
 
@@ -72,7 +73,9 @@ describe('waiting for the other device', () => {
   it('reads until the step arrived, through a relay that was briefly away', async () => {
     const { client, get } = relay([waiting, new VerityApiError(503, 'away'), answered]);
     await expect(
-      settle(waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal())),
+      settle(
+        waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal(), pairingDeadline()),
+      ),
     ).resolves.toBe(answered);
     expect(get).toHaveBeenCalledTimes(3);
   });
@@ -81,7 +84,9 @@ describe('waiting for the other device', () => {
   it('ends as expired when the relay no longer has the request', async () => {
     const { client } = relay([waiting, new VerityApiError(404, 'gone')]);
     await expect(
-      settle(waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal())),
+      settle(
+        waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal(), pairingDeadline()),
+      ),
     ).resolves.toBe('expired');
   });
 
@@ -97,7 +102,13 @@ describe('waiting for the other device', () => {
   });
 
   async function expectExpiredAfterFiveMinutes(client: VerityClient) {
-    const result = waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal());
+    const result = waitForPairing(
+      client,
+      'p1',
+      (p) => p.state !== 'waiting',
+      signal(),
+      pairingDeadline(),
+    );
     for (let i = 0; i < 5 * 60_000; i += PAIRING_POLL_MS * 20)
       await jest.advanceTimersByTimeAsync(PAIRING_POLL_MS * 20);
     await expect(result).resolves.toBe('expired');
@@ -109,13 +120,26 @@ describe('waiting for the other device', () => {
     const skewed = { ...waiting, expiresAt: new Date(NOW - 60_000).toISOString() };
     const { client } = relay([skewed, answered]);
     await expect(
-      settle(waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal())),
+      settle(
+        waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal(), pairingDeadline()),
+      ),
     ).resolves.toBe(answered);
+  });
+
+  // A reply that cannot be read fails alike on every read; it is no expiry.
+  it('reports an unreadable reply rather than waiting it out', async () => {
+    const { client, get } = relay([new Error('unexpected reply')]);
+    await expect(
+      settle(waitForPairing(client, 'p1', () => true, signal(), pairingDeadline())),
+    ).rejects.toThrow('unexpected reply');
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it('stops at a refusal rather than asking again', async () => {
     const { client, get } = relay([new VerityApiError(403, 'not yours')]);
-    await expect(settle(waitForPairing(client, 'p1', () => true, signal()))).rejects.toMatchObject({
+    await expect(
+      settle(waitForPairing(client, 'p1', () => true, signal(), pairingDeadline())),
+    ).rejects.toMatchObject({
       status: 403,
     });
     expect(get).toHaveBeenCalledTimes(1);
@@ -124,7 +148,7 @@ describe('waiting for the other device', () => {
   it('stops when the sheet closes', async () => {
     const { client } = relay([waiting]);
     const controller = new AbortController();
-    const result = waitForPairing(client, 'p1', () => false, controller.signal);
+    const result = waitForPairing(client, 'p1', () => false, controller.signal, pairingDeadline());
     result.catch(() => undefined);
     await jest.advanceTimersByTimeAsync(PAIRING_POLL_MS / 2);
     controller.abort();
@@ -197,15 +221,42 @@ describe('adding this device', () => {
   });
 });
 
+// The sheet says "valid for 5 minutes" once, for the whole request.
+it('gives the new device five minutes in all, not five per step', async () => {
+  const started = { pairing: waiting, reveal, label: 'iPad', personId: 'holger' };
+  mockStart.mockResolvedValue(started);
+  mockReveal.mockResolvedValue({ pairing: revealed, digits: '482913' });
+  const { client } = relay([waiting, answered, new TypeError('Network request failed')]);
+  let outcome: unknown;
+  void addThisDevice(
+    client,
+    'shop',
+    {
+      waiting() {
+        // The first step takes most of the time.
+        jest.setSystemTime(NOW + 4 * 60_000);
+      },
+      digits() {},
+    },
+    new AbortController().signal,
+  ).then((result) => (outcome = result));
+  for (let i = 0; i < 60 && outcome === undefined; i++)
+    await jest.advanceTimersByTimeAsync(PAIRING_POLL_MS * 4);
+  expect(outcome).toBe('expired');
+  expect(Date.now() - NOW).toBeLessThan(5 * 60_000 + 60_000);
+});
+
 describe('confirming another device', () => {
   it('shows digits only once the new device revealed its key', async () => {
     const { client } = relay([answered, answered, revealed]);
     const answer = { pairingId: 'p1', response };
     mockAnswer.mockResolvedValue(answer);
     mockDigits.mockReturnValue('482913');
+    const onAnswered = jest.fn();
     await expect(
-      settle(answerAndCompare(client, 'shop', 'p1', new AbortController().signal)),
+      settle(answerAndCompare(client, 'shop', 'p1', new AbortController().signal, onAnswered)),
     ).resolves.toEqual({ answer, pairing: revealed, digits: '482913' });
+    expect(onAnswered).toHaveBeenCalledTimes(1);
     expect(mockDigits).toHaveBeenCalledWith(answer, revealed);
   });
 

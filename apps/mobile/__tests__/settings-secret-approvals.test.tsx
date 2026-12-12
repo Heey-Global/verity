@@ -183,13 +183,50 @@ describe('Secret approvals', () => {
     await waitFor(() => expect(screen.queryByText('Let iPad approve secrets?')).toBeNull());
   });
 
-  // Another device may be confirming it; only the explicit Deny withdraws a request.
-  it('keeps the request when the sheet is dismissed', async () => {
+  // Before its answer another device may still take the request up; after it, nobody
+  // else can, and the new device should hear at once rather than wait five minutes.
+  it('withdraws the request on dismissal only once this device answered it', async () => {
     const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
-    mockCompare.mockReturnValue(new Promise(() => undefined));
-    await render(<SecretApprovalsScreen />);
+    let answered: () => void = () => undefined;
+    mockCompare.mockImplementation((...args: unknown[]) => {
+      answered = args[4] as () => void;
+      return new Promise(() => undefined);
+    });
+    const view = await render(<SecretApprovalsScreen />);
     await screen.findByText('Let iPad approve secrets?');
     await fireEvent.press(screen.getAllByLabelText('Close').at(0)!);
+    expect(cancel).not.toHaveBeenCalled();
+    // The answer lands after the sheet closed: released then.
+    await act(async () => answered());
+    expect(cancel).toHaveBeenCalledWith('p1');
+    await view.unmount();
+  });
+
+  it('withdraws an answered request when the screen is left', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    mockCompare.mockImplementation((...args: unknown[]) => {
+      (args[4] as () => void)();
+      return new Promise(() => undefined);
+    });
+    const view = await render(<SecretApprovalsScreen />);
+    await screen.findByText('Let iPad approve secrets?');
+    expect(cancel).not.toHaveBeenCalled();
+    await view.unmount();
+    expect(cancel).toHaveBeenCalledWith('p1');
+  });
+
+  it('keeps a confirmed request for the new device', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    const comparison = { answer: { pairingId: 'p1' }, pairing: request, digits: '482913' };
+    mockCompare.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as () => void)();
+      return comparison;
+    });
+    mockConfirm.mockResolvedValue(undefined);
+    const view = await render(<SecretApprovalsScreen />);
+    await act(async () => fireEvent.press(await screen.findByText('Confirm with Face ID')));
+    await waitFor(() => expect(screen.queryByText('Let iPad approve secrets?')).toBeNull());
+    await view.unmount();
     expect(cancel).not.toHaveBeenCalled();
   });
 });
