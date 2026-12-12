@@ -74,9 +74,12 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
       .then(() => client.listProviderConnections())
       .then((accounts) =>
         setInstanceOpenCode(
-          accounts.connections.find(
-            (connection) => connection.id === undefined && connection.provider === 'opencode',
-          ),
+          // Only the instance owner is listed the instance logins, without an id.
+          accounts.usesInstanceLogins
+            ? accounts.connections.find(
+                (connection) => connection.id === undefined && connection.provider === 'opencode',
+              )
+            : undefined,
         ),
       )
       .catch(() => setInstanceOpenCode(undefined));

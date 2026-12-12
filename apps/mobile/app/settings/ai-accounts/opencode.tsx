@@ -3,7 +3,7 @@
 // the key never comes back to the app.
 import type { ProviderConnection, VerityClient } from '@verity/mobile';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { SettingsMessage, SettingsScaffold } from '../../../components/settings/SettingsChrome';
 import { Button } from '../../../components/ui';
@@ -41,10 +41,51 @@ export default function OpenCodeAccountScreen() {
   );
 }
 
-/** Adding goes to the form; an existing account opens its own screen, where it is edited. */
+/**
+ * Adding goes to the form. An existing account is edited on its own screen; an
+ * older server sends no model catalog, and its accounts keep this form.
+ */
 function NamedOpenCodeAccount({ client, account }: { client: VerityClient; account: string }) {
+  const [connection, setConnection] = useState<ProviderConnection>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (account === 'add') return;
+    let active = true;
+    void client.listProviderConnections().then(
+      ({ connections }) => {
+        if (!active) return;
+        const found = connections.find(
+          (item) => item.id === account && item.provider === 'opencode' && !item.managed,
+        );
+        if (found === undefined) setError('This OpenCode account is no longer available.');
+        else setConnection(found);
+      },
+      (caught: unknown) => {
+        if (active)
+          setError(caught instanceof Error ? caught.message : 'Could not load the account');
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [account, client]);
+
   if (account === 'add') return <OpenCodeAccountView client={client} account="add" />;
-  return <Redirect href={{ pathname: '/settings/ai-accounts/account', params: { id: account } }} />;
+  if (connection?.catalogModels !== undefined)
+    return (
+      <Redirect href={{ pathname: '/settings/ai-accounts/account', params: { id: account } }} />
+    );
+  if (connection === undefined)
+    return error === undefined ? (
+      <SettingsMessage title="Loading account…" screenTitle="OpenCode" />
+    ) : (
+      <SettingsMessage
+        title="OpenCode account unavailable"
+        subtitle={error}
+        screenTitle="OpenCode"
+      />
+    );
+  return <OpenCodeAccountView client={client} account={account} connection={connection} />;
 }
 
 const INTRO =

@@ -1,9 +1,8 @@
 import { type VerityClient } from '@verity/mobile';
 import { useEffect, useRef, useState } from 'react';
-
-import { OpenCodeModelChoice } from './OpenCodeProviderSections';
 import { Text } from 'react-native';
 
+import { OpenCodeModelChoice } from './OpenCodeProviderSections';
 import {
   SecretPasteField,
   SettingsField,

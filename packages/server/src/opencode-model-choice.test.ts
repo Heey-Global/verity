@@ -112,6 +112,13 @@ it("keeps a person's switched-off models out of their sessions, only on their ow
     });
     expect((await openCodeProviderFor(db.store, 'lena', id))?.models).toBe('or/a\nor/c');
 
+    // Every model off leaves nothing to run, never everything.
+    expect((await choose('lena', ['or/a', 'or/b', 'or/c'])).statusCode).toBe(204);
+    expect(
+      await resolveTurnAccount(db.store, sandbox, 'opencode', 's1', `verity-${id}/or/a`),
+    ).toMatchObject({ refusal: expect.any(String) });
+    expect((await openCodeProviderFor(db.store, 'lena', id))?.models).toBe('');
+
     expect((await choose('lena', [])).statusCode).toBe(204);
     expect((await openCodeProviderFor(db.store, 'lena', id))?.models).toBe('or/a\nor/b\nor/c');
     expect(

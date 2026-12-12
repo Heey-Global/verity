@@ -265,9 +265,10 @@ export function OpenCodeModelList({ intro, models }: { intro: string; models: re
 }
 
 /**
- * Keeps a model choice in step with its saves: the switch moves at once, a
- * response that arrives while later choices are still saving does not undo
- * them, and a failed save falls back to what the server holds.
+ * Keeps a model choice in step with its saves. The switch moves at once; one
+ * save runs at a time and the next sends only the latest choice, so an older
+ * answer can never land after a newer one. Once the queue settles the screen
+ * shows what the server holds — `save` reloads it — including after a failure.
  */
 export function useModelChoice(
   saved: readonly string[],
@@ -275,20 +276,31 @@ export function useModelChoice(
   onError: (message: string) => void,
 ) {
   const [pending, setPending] = useState<Set<string> | null>(null);
-  const inFlight = useRef(0);
+  const queued = useRef<Set<string> | null>(null);
+  const running = useRef(false);
   const current = pending ?? new Set(saved);
+
+  const drain = async () => {
+    running.current = true;
+    try {
+      while (queued.current !== null) {
+        const next = queued.current;
+        queued.current = null;
+        try {
+          await save([...next].sort());
+        } catch (caught) {
+          onError(caught instanceof Error ? caught.message : 'Could not save the model choice');
+        }
+      }
+    } finally {
+      running.current = false;
+      setPending(null);
+    }
+  };
   const change = (next: Set<string>) => {
     setPending(next);
-    inFlight.current += 1;
-    save([...next].sort())
-      .catch((caught: unknown) => {
-        onError(caught instanceof Error ? caught.message : 'Could not save the model choice');
-      })
-      .finally(() => {
-        inFlight.current -= 1;
-        // The last answer hands over to what the server reports on reload.
-        if (inFlight.current === 0) setPending(null);
-      });
+    queued.current = next;
+    if (!running.current) void drain();
   };
   return [current, change] as const;
 }
