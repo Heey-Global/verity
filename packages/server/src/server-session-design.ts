@@ -7,6 +7,7 @@ import type { ServerDeps } from './server-deps.js';
 type SessionDesignContext = Pick<ServerContext, 'conductor'> & {
   // Project runtime is initialized after the planning actions are created.
   sessionsBeingReaped: () => ServerContext['sessionsBeingReaped'];
+  modelForApprover: NonNullable<PlanningDeps['modelForApprover']>;
 };
 
 export function createServerSessionDesign(deps: ServerDeps, wiring: SessionDesignContext) {
@@ -27,6 +28,7 @@ export function createServerSessionDesign(deps: ServerDeps, wiring: SessionDesig
   const sessionPlanning = createSessionPlanning({
     eventStore: deps.eventStore,
     dispatchTurn: dispatchServerTurn,
+    modelForApprover: wiring.modelForApprover,
   });
   const sessionMockups = createSessionMockups({ eventStore: deps.eventStore });
   return { sessionPlanning, sessionMockups };

@@ -328,7 +328,7 @@ export async function buildEmbeddedServer(
   const secretAuditLog = createPostgresSecretAuditLog(db);
   const gatewayRequestMacKeys = createGatewayRequestMacKeyring(db, secretCipher);
   // The turn's badge: names the person a supervised turn runs for to sandbox routes.
-  const turnCredentials = await createDeploymentTurnCredentials(config);
+  const turnCredentials = createDeploymentTurnCredentials(config);
   const githubUserAuthorization = createGitHubUserAuthorization({ store: eventStore });
   const { mcpGatewayTokens, mcpProxyTokens, mcpGateway } = createEmbeddedMcpGateway(config, db, {
     secretAuditLog,
@@ -1470,6 +1470,7 @@ export async function buildEmbeddedServer(
     log: app.log,
     hasClaudeEgressIdentity: claudeEgressIdentity !== undefined,
   });
+  await turnCredentials.start();
   // Start the sweep after fallible startup.
   const transcriptSweep = sessionMaintenance.start();
   sessionCleanupWorker?.start();

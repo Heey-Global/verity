@@ -135,9 +135,11 @@ describe('planning routes', () => {
     'uses the instance owner for a named account only when pairing is disabled (%s)',
     async (authEnabled) => {
       const local = Fastify();
+      const model = 'verity-00000000-0000-4000-8000-000000000002/test-model';
+      const modelForApprover = vi.fn(async () => model);
       registerPlanningRoutes(local, {
         eventStore: store,
-        planning: createSessionPlanning({ eventStore: store, dispatchTurn }),
+        planning: createSessionPlanning({ eventStore: store, dispatchTurn, modelForApprover }),
         authEnabled: () => authEnabled,
       });
       try {
@@ -155,6 +157,7 @@ describe('planning routes', () => {
           payload: { action: 'implement', planningRevision: 1 },
         });
         expect(response.statusCode).toBe(200);
+        expect(dispatchTurn.mock.calls[0]?.[2]).toEqual(authEnabled ? {} : { model });
         expect(dispatchTurn.mock.calls[0]?.[3].initiatedBy).toEqual(
           authEnabled ? undefined : { userId: legacyAdministratorId },
         );

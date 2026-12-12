@@ -154,6 +154,10 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const sessionDesign = createServerSessionDesign(deps, {
     conductor,
     sessionsBeingReaped: () => sessionsBeingReaped,
+    modelForApprover: async (session, userId) => {
+      if (!(await sharedProject(session.projectId))) return undefined;
+      return (await personSessionModel(session, userId)) ?? null;
+    },
   });
   const { sessionPlanning, sessionMockups } = sessionDesign;
   const {

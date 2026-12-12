@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createConnection } from 'node:net';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 export const OPEN_CODE_TURN_BADGE_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
@@ -8,8 +8,15 @@ export function openCodeTurnBadgeDigest(badge: string): string {
   return createHash('sha256').update(`verity.turn-capability.v1\0${badge}`).digest('hex');
 }
 
+export function deriveOpenCodeTurnBadge(turnCapability: string): string {
+  return createHash('sha256')
+    .update(`verity.opencode-turn.v1\0${turnCapability}`)
+    .digest('base64url');
+}
+
 export function openCodeTurnGrantSocketPath(controlSocket: string): string {
-  return join(dirname(controlSocket), 'opencode-turns.sock');
+  const name = createHash('sha256').update(basename(controlSocket)).digest('hex').slice(0, 16);
+  return join(dirname(controlSocket), `oc-${name}.sock`);
 }
 
 export interface OpenCodeTurnGrant {

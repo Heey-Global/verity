@@ -12,7 +12,7 @@ import {
 } from '@verity/events';
 import { interactiveTurnUser } from './opencode-access.js';
 import type { DispatchTurnOptions, TurnOptions } from '@verity/session';
-import type { EventStore, PlanningConsent, SessionPlanning } from '@verity/store';
+import type { EventStore, PlanningConsent, SessionPlanning, SessionRecord } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -109,6 +109,7 @@ export interface PlanningDeps {
     EventStore,
     'getSession' | 'setSessionPlanning' | 'startSessionPlanning' | 'presentSessionPlan'
   >;
+  modelForApprover?: (session: SessionRecord, userId: string) => Promise<string | null | undefined>;
   dispatchTurn: (
     sessionId: string,
     prompt: string,
@@ -151,6 +152,8 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
       if (session?.planningRevision !== planningRevision || session.planningPlan == null)
         return false;
       if (openPlanDecisions(session.planningPlan) > 0) return false;
+      const model = initiatedBy && (await deps.modelForApprover?.(session, initiatedBy.userId));
+      if (model === null) return false;
       // Acceptance and the implementation backlog entry share one transaction;
       // recovery can resume it even if the server exits before updating its queue.
       // A plan listing mockups is built in two halves: the mockups, then, once the
@@ -162,7 +165,7 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
       const result = await deps.dispatchTurn(
         sessionId,
         `${IMPLEMENT_PLAN_PROMPT}${mockupsFirst}\n\nApproved plan (revision ${planningRevision}):\n${session.planningPlan}`,
-        {},
+        model === undefined ? {} : { model },
         {
           displayPrompt: IMPLEMENT_PLAN_DISPLAY,
           queueBehindActiveTurn: true,

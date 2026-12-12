@@ -230,6 +230,7 @@ class SessionTurnHandle implements RunnerTurn {
    * credential the turn uses is selected for this user; undefined means the turn
    * has no personal identity and must not receive personal credentials. */
   initiatedBy: { readonly userId: string } | undefined;
+  model: string | undefined;
   /** Which settle path owns this turn's terminal writes + release: the turn's own
    * run loop (`'run'`) or the stop watchdog's force-settle (`'force'`). Claimed
    * SYNCHRONOUSLY before any terminal side effect, so exactly one owner ever
@@ -1137,6 +1138,7 @@ export class Conductor {
     const handle = this.turns.get(sessionId) ?? new SessionTurnHandle();
     this.turns.set(sessionId, handle);
     const selectedModel = opts.model ?? session.model;
+    handle.model = selectedModel;
     const backendKind = this.backendKey(selectedModel);
     const backendKey = await this.stateKey(session, selectedModel, handle.initiatedBy);
     const backend = await this.backendForSession(
@@ -3026,13 +3028,8 @@ export class Conductor {
     const displayPrompt = dispatchOpts.displayPrompt ?? prompt;
     if (this.deletingSessions.has(sessionId)) throw new SessionBusyError(sessionId);
     if (this.stopping.has(sessionId)) throw new SessionBusyError(sessionId);
-    // Busy → first try to STEER the running turn (#101 Stage B): if it exposes a
-    // live stdin channel, fold the message into it so claude injects it at its next
-    // step boundary — same turn, no wait for the process to exit. Only if there's no
-    // live channel (turn not steerable, or it ended in the race between the busy
-    // check and the write) do we fall back to enqueueing behind it (#90 Stage A),
-    // which runs the message as a fresh `--resume` turn the moment claude is free.
-    // Validate the prompt here too so we never steer/queue a blank turn.
+    // A busy session can steer compatible messages into its live turn. Otherwise
+    // persist a fresh turn in the backlog, including its model and initiator.
     if (this.inFlight.has(sessionId) || dispatchOpts.planningRevision !== undefined) {
       if (opts.requireStandalone === true) throw new SessionBusyError(sessionId);
       if (!turnHasContent(prompt, opts))
@@ -3052,8 +3049,10 @@ export class Conductor {
       // their sandbox. Another person's message waits for a turn of its own.
       const running = this.turns.get(sessionId);
       const otherPerson = running?.initiatedBy?.userId !== dispatchOpts.initiatedBy?.userId;
+      const requestedModel = opts.model ?? currentSession?.model;
       const turn =
         hasFileAttachment ||
+        running?.model !== requestedModel ||
         postureChanged ||
         otherPerson ||
         dispatchOpts.queueBehindActiveTurn === true ||
@@ -4200,6 +4199,7 @@ export class Conductor {
     // (below), matching the old aborter/injector registration timing.
     const handle = new SessionTurnHandle();
     handle.initiatedBy = opts.initiatedBy;
+    handle.model = opts.model;
     // A spawn under a preallocated id runs against a session row the caller has
     // already written (with its project), so the same lookup the turn path uses
     // classifies this fresh context too. A spawn whose id the backend still has

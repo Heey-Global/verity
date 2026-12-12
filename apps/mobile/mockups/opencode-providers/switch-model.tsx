@@ -2,7 +2,24 @@ import { EngineSwitcherSheet } from '../../components/session/SessionSwitchers';
 import { Text } from '../../components/ui';
 import { ignore, SessionScreen, UserMessage } from '../managed-ai-accounts/parts';
 
-const models = ['verity/openai/gpt-oss-120b'];
+const providerGroups = [
+  {
+    prefix: 'verity-00000000-0000-4000-8000-000000000001/',
+    label: 'DeepInfra · Personal',
+    isDefault: true,
+  },
+  {
+    prefix: 'verity-00000000-0000-4000-8000-000000000002/',
+    label: 'OpenRouter · Personal',
+    isDefault: false,
+  },
+  {
+    prefix: 'verity-00000000-0000-4000-8000-000000000003/',
+    label: 'Experiential Labs · Managed',
+    isDefault: false,
+  },
+];
+const models = providerGroups.map(({ prefix }) => `${prefix}openai/gpt-oss-120b`);
 
 export default function SwitchModel() {
   return (
@@ -18,29 +35,7 @@ export default function SwitchModel() {
           selected={models[0]}
           busy={false}
           rateLimitNotice={null}
-          accounts={{
-            engine: 'OpenCode',
-            items: [
-              {
-                id: 'deepinfra',
-                label: 'DeepInfra · Personal',
-                selected: true,
-                limitReached: false,
-              },
-              {
-                id: 'openrouter',
-                label: 'OpenRouter · Personal',
-                selected: false,
-                limitReached: false,
-              },
-              {
-                id: 'experiential',
-                label: 'Experiential Labs · Managed',
-                selected: false,
-                limitReached: false,
-              },
-            ],
-          }}
+          accounts={{ engine: 'OpenCode', items: [], openCodeGroups: providerGroups }}
           onPick={ignore}
           onClose={ignore}
         />

@@ -1,4 +1,4 @@
-import { openCodeTurnBadgeDigest } from '@verity/vault';
+import { deriveOpenCodeTurnBadge, openCodeTurnBadgeDigest } from '@verity/vault';
 import { createConnection } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -130,7 +130,7 @@ it('checks the live OpenCode turn identity and revokes it on release', async () 
         const socket = createConnection(path, () => {
           socket.write(
             JSON.stringify({
-              digest: openCodeTurnBadgeDigest(token),
+              digest: openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(token)),
               projectId,
               userId,
               connectionId: accountId,
@@ -163,12 +163,18 @@ it('does not reauthorize a previous process’s OpenCode turn on restart', () =>
     const connectionId = '00000000-0000-4000-8000-000000000001';
     const token = previous.issue({ ...binding, openCodeConnectionId: connectionId });
     const grant = {
-      digest: openCodeTurnBadgeDigest(token),
+      digest: openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(token)),
       projectId: binding.projectId,
       userId: binding.userId,
       connectionId,
     };
     expect(previous.permitsOpenCode(grant)).toBe(true);
+    expect(previous.permitsOpenCode({ ...grant, digest: openCodeTurnBadgeDigest(token) })).toBe(
+      false,
+    );
+    expect(
+      previous.resolve({ projectId: binding.projectId, token: deriveOpenCodeTurnBadge(token) }),
+    ).toBeUndefined();
     expect(readFileSync(persistPath, 'utf8')).not.toContain(connectionId);
     const restarted = createTurnCredentials(options);
     expect(restarted.resolve({ projectId: binding.projectId, token })).toEqual(binding);

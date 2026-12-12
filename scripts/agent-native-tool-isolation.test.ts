@@ -1,3 +1,4 @@
+import { deriveOpenCodeTurnBadge } from '@verity/vault';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -321,16 +322,22 @@ it.each([
       }
       const home = await prepared;
       try {
-        const config = JSON.parse(
-          await readFile(join(home.home, 'config', 'opencode.json'), 'utf8'),
-        ) as { provider: Record<string, unknown>; policies?: unknown[] };
+        const content = await readFile(join(home.home, 'config', 'opencode.json'), 'utf8');
+        expect(content).not.toContain(turnBadge);
+        const config = JSON.parse(content) as {
+          provider: Record<string, unknown>;
+          policies?: unknown[];
+        };
         const names = badge === turnBadge ? [name, 'verity'] : ['verity'];
         expect(Object.keys(config.provider)).toEqual(names);
         for (const provider of names)
           expect(config.provider[provider]).toMatchObject({
             options: {
               baseURL: 'http://127.0.0.1:47821/opencode',
-              apiKey: badge === turnBadge ? `${placeholder}.${id}.${turnBadge}` : placeholder,
+              apiKey:
+                badge === turnBadge
+                  ? `${placeholder}.${id}.${deriveOpenCodeTurnBadge(turnBadge)}`
+                  : placeholder,
             },
             models: { probe: { name: 'probe' } },
           });

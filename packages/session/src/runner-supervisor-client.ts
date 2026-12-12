@@ -138,6 +138,7 @@ export interface SupervisorRunnerClientOptions {
   /** Test seam for legacy wire fixtures; production keeps the capability check enabled. */
   securityPreflight?: boolean;
   persistentSessionHomes?: boolean;
+  resolveLaunchModel?: (model: string | undefined) => string | undefined;
   runtimeDir: string;
   store: RunnerFrameStore;
   bus: EventBus;
@@ -1018,11 +1019,8 @@ export class SupervisorRunnerClient implements RunnerClient {
     const turnCapability = bearer && this.options.turnCapabilities?.issue(opts.turnId);
     if (turnCapability !== undefined && bearer !== undefined)
       bearer.turnCapability = turnCapability;
-    // Built ONCE and re-sent byte-identical on retry. Idempotence here is not a
-    // nicety: the supervisor keys its claim on `turnId`, so an identical frame can
-    // only ever adopt the existing turn, while a frame carrying a fresh id would
-    // spawn a SECOND worker against the same worktree — which is how the incident's
-    // retry produced `agent exited with code 1 without a terminal event`.
+    // Retry an identical start frame so the supervisor adopts the existing worker.
+    const model = this.options.resolveLaunchModel?.(opts.model) ?? opts.model;
     const request: Record<string, unknown> = {
       kind: 'start-turn',
       turnId: opts.turnId,
@@ -1042,7 +1040,7 @@ export class SupervisorRunnerClient implements RunnerClient {
             })),
           }
         : {}),
-      ...(opts.model !== undefined ? { model: opts.model } : {}),
+      ...(model !== undefined ? { model } : {}),
       steerable: opts.steerable === true,
       permissionControl: opts.permissionControl === true,
       // Execution authority is separate from advertising the native Codex tool. ACP

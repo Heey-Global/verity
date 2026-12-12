@@ -198,7 +198,7 @@ import {
   runsUnderGvisor
 } from "./verity-memory-guard.mjs";
 import { stopTaggedManagedPids } from "./verity-managed-secret-servers.mjs";
-import { createHash as createHash2, randomUUID as randomUUID4 } from "node:crypto";
+import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
 import { createConnection as createConnection2 } from "node:net";
 import {
   chmod as chmod5,
@@ -326,7 +326,7 @@ function trustedCliEgressProxyEnv(proxy) {
 
 // features/verity-sandbox-toolkit/src/spawn-broker/launch.mjs
 import { spawn as spawn4 } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import {
   chmod as chmod4,
   chown as chown3,
@@ -346,7 +346,7 @@ import { join as join5, resolve as resolve2 } from "node:path";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/session-home.mjs
 import { spawn as spawn3 } from "node:child_process";
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { createHash, randomUUID as randomUUID3 } from "node:crypto";
 import {
   chmod as chmod3,
   chown as chown2,
@@ -1799,12 +1799,14 @@ function openCodeTurnProviders(config, request, env) {
   );
   const scopedKeys = new Set(scoped.values());
   const providers = /* @__PURE__ */ new Map();
-  const turnBadge = request.turnCapability;
-  const allowScoped = typeof turnBadge === "string" && TURN_CAPABILITY_PATTERN.test(turnBadge) && env?.VERITY_CONTROL_MEMORY_URL === void 0;
+  const turnCapability = request.turnCapability;
+  const allowScoped = typeof turnCapability === "string" && TURN_CAPABILITY_PATTERN.test(turnCapability) && env?.VERITY_CONTROL_MEMORY_URL === void 0;
+  const turnBadge = allowScoped ? createHash("sha256").update(`verity.opencode-turn.v1\0${turnCapability}`).digest("base64url") : void 0;
   for (const name of names) {
     const key = name === "verity" ? config.provider.verity?.options?.apiKey : scoped.get(name);
     if (typeof key === "string" && key.startsWith(`${placeholder}.`)) {
-      if (allowScoped && scopedKeys.has(key)) providers.set(name, `${key}.${turnBadge}`);
+      if (turnBadge !== void 0 && scopedKeys.has(key))
+        providers.set(name, `${key}.${turnBadge}`);
     } else if (name === "verity") {
       providers.set(name, placeholder);
     }
@@ -2859,7 +2861,7 @@ async function materializeTrustedCliEntryScript(request, options) {
     throw new Error("trusted CLI entry script is not at the attested argument position");
   }
   const bytes = await agentWorkspaceRead("readEntry", request.entryScript.path, options);
-  const digest = createHash("sha256").update(bytes).digest("hex");
+  const digest = createHash2("sha256").update(bytes).digest("hex");
   if (digest !== request.entryScript.sha256) {
     throw new Error("trusted CLI entry script content hash changed after approval");
   }
@@ -3036,7 +3038,7 @@ async function runnerStackHealth(options = {}) {
       const stat = read(`/proc/${pid}/stat`);
       if (stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/u)[19] !== startTime || !read(`/proc/${pid}/cmdline`).includes("/usr/local/bin/verity-egress-connector"))
         throw new Error("stale identity");
-      const hash = createHash2("sha256");
+      const hash = createHash3("sha256");
       for (const name of [
         "VERITY_CLAUDE_EGRESS_URL",
         "VERITY_CLAUDE_EGRESS_AUTHORITY",
@@ -3052,7 +3054,7 @@ async function runnerStackHealth(options = {}) {
       ]) {
         const path = env[name];
         if (!path || !isAbsolute3(path)) throw new Error("missing configuration");
-        hash.update(`${createHash2("sha256").update(read(path)).digest("hex")}  ${path}
+        hash.update(`${createHash3("sha256").update(read(path)).digest("hex")}  ${path}
 `);
       }
       if (fingerprint !== hash.digest("hex")) throw new Error("configuration changed");
@@ -3491,7 +3493,7 @@ async function validateSpawnRequest(raw, options) {
       }
       const entry = await agentWorkspaceRead("lstat", canonical, options);
       if (!entry.isFile()) throw new Error("trusted CLI entry script must be a regular file");
-      const digest = createHash2("sha256").update(await agentWorkspaceRead("readEntry", canonical, options)).digest("hex");
+      const digest = createHash3("sha256").update(await agentWorkspaceRead("readEntry", canonical, options)).digest("hex");
       if (digest !== raw.entryScript.sha256) {
         throw new Error("trusted CLI entry script content hash changed after approval");
       }
@@ -3744,7 +3746,7 @@ async function waitForSessionHome(home) {
 function sessionHomePath(runtimeDir, sessionId) {
   if (typeof sessionId !== "string" || !sessionId || sessionId.length > 256 || hasControlCharacter(sessionId))
     throw new Error("invalid session id");
-  return join6(runtimeDir, "session-homes", createHash2("sha256").update(sessionId).digest("hex"));
+  return join6(runtimeDir, "session-homes", createHash3("sha256").update(sessionId).digest("hex"));
 }
 async function policyWrite(path, content, options = {}) {
   const temporary = `${path}.${randomUUID4()}.tmp`;

@@ -886,12 +886,19 @@ export function installSessionRoutes(
       return { error: 'finish the current session activity before saving to the project' };
     }
 
+    const viewer = request.localUserId ?? legacyAdministratorId;
+    const model = await personSessionModel(session, viewer);
+    if (model === undefined && (await sharedProject(session.projectId)))
+      return reply.code(400).send({ error: NO_PERSONAL_MODEL });
+    if (localSavesInFlight.has(id) || conductor.isBusy(id)) {
+      reply.code(409);
+      return { error: 'finish the current session activity before saving to the project' };
+    }
     localSavesInFlight.add(id);
-    // The save and its follow-up turns run for the user who asked for it, so they keep
-    // gateway tool access under authentication.
+    const turnOpts = model === undefined ? undefined : { model };
     const userId = interactiveTurnUser(
       request.localUserId,
-      session.model,
+      model ?? session.model,
       deps.authRegistry?.isEnabled() === true,
     );
     const initiatedBy = userId ? { userId } : undefined;
@@ -906,7 +913,7 @@ export function installSessionRoutes(
       `Only after all checks pass and the work is ready to add, run git update-ref ${approvalRef} HEAD as your final command. Do not create that ref when declining to save.`;
     void (async () => {
       try {
-        const result = await conductor.sendTurn(id, prompt, {}, 'Save to project', origin);
+        const result = await conductor.sendTurn(id, prompt, turnOpts, 'Save to project', origin);
         if (result.aborted || result.exitCode !== 0) return;
         let approvedTip: string;
         try {
@@ -924,7 +931,7 @@ export function installSessionRoutes(
           await conductor.dispatchTurn(
             id,
             'Saving to the local project stopped because some file changes are still uncommitted. Explain which changes need attention. Do not merge them.',
-            undefined,
+            turnOpts,
             { displayPrompt: 'Save to project needs attention', ...origin },
           );
           return;
@@ -938,7 +945,7 @@ export function installSessionRoutes(
               'local merge error',
               { error: merged.error },
             ),
-            undefined,
+            turnOpts,
             { displayPrompt: 'Save to project needs attention', ...origin },
           );
         }
@@ -948,7 +955,7 @@ export function installSessionRoutes(
           .dispatchTurn(
             id,
             'Saving to the local project stopped unexpectedly. Explain that the work has not been added to the project and ask to retry once the session is ready.',
-            undefined,
+            turnOpts,
             { displayPrompt: 'Save to project needs attention', ...origin },
           )
           .catch(() => undefined);

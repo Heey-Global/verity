@@ -3,6 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { chmod, rm } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
 import {
+  deriveOpenCodeTurnBadge,
   openCodeTurnGrantSocketPath,
   openCodeTurnBadgeDigest,
   type OpenCodeTurnGrant,
@@ -61,11 +62,11 @@ export const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
 const tokenDigest = openCodeTurnBadgeDigest;
 
-export async function createDeploymentTurnCredentials(config: {
+export function createDeploymentTurnCredentials(config: {
   turnCredentialStatePath?: string | undefined;
   agentGatewayControlSocket?: string | undefined;
   runnerSupervisor?: boolean | undefined;
-}): Promise<TurnCredentials & { close(): Promise<void> }> {
+}): TurnCredentials & { start(): Promise<void>; close(): Promise<void> } {
   const namedOpenCodeEnabled =
     config.runnerSupervisor === true && config.agentGatewayControlSocket !== undefined;
   const registry = createTurnCredentials({
@@ -74,13 +75,21 @@ export async function createDeploymentTurnCredentials(config: {
       : { persistPath: config.turnCredentialStatePath }),
     namedOpenCodeEnabled,
   });
-  const close = namedOpenCodeEnabled
-    ? await listenForOpenCodeTurnGrants(
-        openCodeTurnGrantSocketPath(config.agentGatewayControlSocket!),
-        registry,
-      )
-    : () => Promise.resolve();
-  return { ...registry, close };
+  let close: (() => Promise<void>) | undefined;
+  return {
+    ...registry,
+    async start() {
+      if (config.runnerSupervisor === true && config.agentGatewayControlSocket !== undefined)
+        close = await listenForOpenCodeTurnGrants(
+          openCodeTurnGrantSocketPath(config.agentGatewayControlSocket),
+          registry,
+        );
+    },
+    async close() {
+      await close?.();
+      close = undefined;
+    },
+  };
 }
 
 /** A private socket in the Server/Gateway control volume. A crashed Server cannot authorize a request. */
@@ -176,10 +185,16 @@ export function createTurnCredentials(options?: {
 
   interface Entry extends TurnCredentialBinding {
     readonly expiresAt: number;
+    readonly openCodeDigest?: string;
   }
   const byDigest = new Map<string, Entry>();
+  const openCodeDigests = new Map<string, string>();
+  const remove = (digest: string, entry: Entry): boolean => {
+    if (entry.openCodeDigest !== undefined) openCodeDigests.delete(entry.openCodeDigest);
+    return byDigest.delete(digest);
+  };
   const purgeExpired = (instant: number): void => {
-    for (const [digest, entry] of byDigest) if (entry.expiresAt <= instant) byDigest.delete(digest);
+    for (const [digest, entry] of byDigest) if (entry.expiresAt <= instant) remove(digest, entry);
   };
   const path = options?.persistPath;
   if (path !== undefined) {
@@ -246,7 +261,13 @@ export function createTurnCredentials(options?: {
         throw new Error('Named OpenCode accounts require a personal turn and Agent Gateway.');
       const token = randomBytes(TOKEN_BYTES).toString('base64url');
       const digest = tokenDigest(token);
+      const openCodeDigest =
+        binding.openCodeConnectionId === undefined
+          ? undefined
+          : openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(token));
+      if (openCodeDigest !== undefined) openCodeDigests.set(openCodeDigest, digest);
       byDigest.set(digest, {
+        ...(openCodeDigest === undefined ? {} : { openCodeDigest }),
         projectId: binding.projectId,
         sessionId: binding.sessionId,
         turnId: binding.turnId,
@@ -260,7 +281,8 @@ export function createTurnCredentials(options?: {
       return token;
     },
     permitsOpenCode({ digest, projectId, userId, connectionId }) {
-      const entry = byDigest.get(digest);
+      const turnDigest = openCodeDigests.get(digest);
+      const entry = turnDigest === undefined ? undefined : byDigest.get(turnDigest);
       return (
         entry !== undefined &&
         entry.expiresAt > now() &&
@@ -275,7 +297,7 @@ export function createTurnCredentials(options?: {
       const entry = byDigest.get(digest);
       if (entry === undefined) return undefined;
       if (entry.expiresAt <= now()) {
-        byDigest.delete(digest);
+        remove(digest, entry);
         return undefined;
       }
       // A credential is only ever good inside the container of its own project.
@@ -292,20 +314,20 @@ export function createTurnCredentials(options?: {
       const digest = tokenDigest(token);
       const entry = byDigest.get(digest);
       if (entry === undefined) return;
-      byDigest.delete(digest);
+      remove(digest, entry);
       save();
     },
     revokeProject(projectId) {
       let changed = false;
       for (const [digest, entry] of byDigest)
-        if (entry.projectId === projectId) changed = byDigest.delete(digest) || changed;
+        if (entry.projectId === projectId) changed = remove(digest, entry) || changed;
       if (changed) save();
     },
     revokeUser(projectId, userId) {
       let changed = false;
       for (const [digest, entry] of byDigest)
         if (entry.projectId === projectId && entry.userId === userId)
-          changed = byDigest.delete(digest) || changed;
+          changed = remove(digest, entry) || changed;
       if (changed) save();
     },
   };

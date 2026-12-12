@@ -17,6 +17,7 @@ export * from './egress-stream.js';
 export * from './opencode-egress-policy.js';
 export {
   openCodeTurnGrantSocketPath,
+  deriveOpenCodeTurnBadge,
   openCodeTurnBadgeDigest,
   type OpenCodeTurnGrant,
 } from './opencode-turn-grants.js';

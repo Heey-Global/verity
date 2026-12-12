@@ -1,4 +1,5 @@
 import { DockerExecBackend } from './project-backend.js';
+import { parseOpenCodeModel } from './opencode-access.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { EventStore } from '@verity/store';
 import type { EmbeddedServerConfig } from './embedded-types.js';
@@ -272,6 +273,16 @@ export function buildRunnerConductorWiring(deps: {
         const ephemeralFrames = new Set<string>();
         const supervisorClient: SupervisorRunnerClient = new SupervisorRunnerClient(backend, {
           runtimeDir,
+          ...(openCodeConnectionId === undefined
+            ? {}
+            : {
+                resolveLaunchModel: (model) => {
+                  const parsed = parseOpenCodeModel(model);
+                  return parsed !== undefined && parsed.connectionId === undefined
+                    ? `verity-${openCodeConnectionId}/${parsed.model}`
+                    : model;
+                },
+              }),
           // This construction used to pass no budget at all and silently inherited the
           // client's old one-second default — which is how a `start-turn` on a busy
           // host became `runner supervisor request timed out: start-turn` while the

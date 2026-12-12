@@ -265,12 +265,10 @@ export function createEmbeddedSessionBackend(
               providers,
             );
           } else {
-            const account = providers.find(({ id }) => id === turnAccount.openCodeConnectionId);
-            if (account === undefined) throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
+            if (!providers.some(({ id }) => id === turnAccount.openCodeConnectionId))
+              throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
             materializePersonalOpenCodeSettings(
-              namedOpenCode
-                ? providers
-                : [account, ...providers.filter(({ id }) => id !== account.id)],
+              providers,
               secretRoot,
               sandboxPersonTag(turnSandbox.userId),
               config.claudeConnectorPort,

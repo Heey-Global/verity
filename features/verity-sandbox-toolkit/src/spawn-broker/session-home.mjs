@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmod,
   chown,
@@ -890,15 +890,19 @@ export function openCodeTurnProviders(config, request, env) {
   );
   const scopedKeys = new Set(scoped.values());
   const providers = new Map();
-  const turnBadge = request.turnCapability;
+  const turnCapability = request.turnCapability;
   const allowScoped =
-    typeof turnBadge === 'string' &&
-    TURN_CAPABILITY_PATTERN.test(turnBadge) &&
+    typeof turnCapability === 'string' &&
+    TURN_CAPABILITY_PATTERN.test(turnCapability) &&
     env?.VERITY_CONTROL_MEMORY_URL === undefined;
+  const turnBadge = allowScoped
+    ? createHash('sha256').update(`verity.opencode-turn.v1\0${turnCapability}`).digest('base64url')
+    : undefined;
   for (const name of names) {
     const key = name === 'verity' ? config.provider.verity?.options?.apiKey : scoped.get(name);
     if (typeof key === 'string' && key.startsWith(`${placeholder}.`)) {
-      if (allowScoped && scopedKeys.has(key)) providers.set(name, `${key}.${turnBadge}`);
+      if (turnBadge !== undefined && scopedKeys.has(key))
+        providers.set(name, `${key}.${turnBadge}`);
     } else if (name === 'verity') {
       providers.set(name, placeholder);
     }
