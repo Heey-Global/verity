@@ -26,8 +26,8 @@ export const MODELS: { id: string; name: string; enabled: boolean }[] = [
   { id: 'aion-2.0', name: 'Aion 2.0', enabled: false },
   { id: 'chatgpt-image-latest', name: 'Chatgpt Image Latest', enabled: false },
 ];
-export const MODEL_TOTAL = 214;
-export const MODEL_ENABLED = 4;
+const MODEL_TOTAL = 214;
+const MODEL_ENABLED = 4;
 
 /** One titled block of the screen: heading, optional explanation, content. */
 export function Section({

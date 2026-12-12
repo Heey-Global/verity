@@ -268,7 +268,7 @@ export function OpenCodeModelList({ intro, models }: { intro: string; models: re
  * Keeps a model choice in step with its saves. The switch moves at once; one
  * save runs at a time and the next sends only the latest choice, so an older
  * answer can never land after a newer one. Once the queue settles the screen
- * shows what the server holds — `save` reloads it — including after a failure.
+ * shows the last state `save` reloaded; a failed save leaves that one in place.
  */
 export function useModelChoice(
   saved: readonly string[],

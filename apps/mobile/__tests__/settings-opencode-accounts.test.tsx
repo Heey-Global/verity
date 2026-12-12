@@ -179,3 +179,17 @@ it('keeps the edit form for an account from a server without model choice', asyn
   expect(screen.getByLabelText('Save changes')).toBeOnTheScreen();
   expect(mockReplace).not.toHaveBeenCalled();
 });
+
+// Without named accounts the server refuses an account id and a name, so the
+// in-place editor that sends both must not appear.
+it('keeps the in-place editor away from servers without named OpenCode accounts', async () => {
+  const client = {
+    listProviderConnections: jest
+      .fn()
+      .mockResolvedValue({ ...listing([own()]), openCodeNamedAccounts: false }),
+  } as unknown as VerityClient;
+  await render(<AiAccountView client={client} id="own-1" />);
+  expect(await screen.findByText('DeepInfra')).toBeOnTheScreen();
+  expect(screen.queryByLabelText('Check and save')).toBeNull();
+  expect(screen.queryByLabelText('Name')).toBeNull();
+});

@@ -157,11 +157,12 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
   const expired = account?.signIn === 'expired';
   const renameRow = <Row leading={{ icon: 'edit-2' }} title="Rename" onPress={rename} />;
   // The person's own OpenCode provider is edited in place, models included;
-  // older servers send no catalog and keep the separate form.
+  // older servers, and servers without named accounts, keep the separate form.
   const ownOpenCode =
     account !== undefined &&
     !managed &&
     provider === 'opencode' &&
+    accounts?.openCodeNamedAccounts === true &&
     account.catalogModels !== undefined
       ? { ...account, id }
       : undefined;
