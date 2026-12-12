@@ -31,7 +31,7 @@ export type { ManagedInstanceView, ManagedServerView } from './managed-dev-serve
 import { PreviewNetworkProtectionError } from './preview-network-policy.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
-import type { DeviceSignedApproval } from '@verity/secret-contracts';
+import { secretApprovalNeedsDevice, type DeviceSignedApproval } from '@verity/secret-contracts';
 import { ManagedDevServerApprovalNeededError } from './managed-dev-server-device-approval.js';
 import { assertOwnApproval, personFor, type StartedBy } from './managed-dev-server-people.js';
 export type { StartedBy } from './managed-dev-server-people.js';
@@ -285,6 +285,15 @@ export class ManagedDevServerManager {
         const own = instances.find(
           (instance) => instance.serverId === entry.id && instance.sessionId === sessionId,
         );
+        const device =
+          entry.secretBindings.length > 0 && snapshot
+            ? await this.options.deviceApproval?.view(
+                project.id,
+                entry.id,
+                entry,
+                snapshot.secretDelivery,
+              )
+            : undefined;
         const runCurrent =
           entry.secretBindings.length === 0 ||
           own?.lastRunProviderAuthority === snapshot?.authority;
@@ -294,16 +303,16 @@ export class ManagedDevServerManager {
           command: entry.command,
           secretBindings: entry.secretBindings,
           ...managedSnapshotView(snapshot),
-          ...(entry.secretBindings.length > 0 && snapshot
-            ? await this.options.deviceApproval?.view(
-                project.id,
-                entry.id,
-                entry,
-                snapshot.secretDelivery,
-              )
-            : undefined),
+          ...device,
           workdir: entry.workdir,
-          approved,
+          // Protected secrets also need a device approval for the next start (ADR 0038).
+          approved:
+            approved &&
+            !(
+              device &&
+              secretApprovalNeedsDevice(device.secretApproval) &&
+              !device.deviceApprovalExpiresAt
+            ),
           accessSwitches: true as const,
           instance: own
             ? this.instanceView({ ...entry, approved: approved && runCurrent }, own)

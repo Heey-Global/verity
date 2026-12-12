@@ -1,17 +1,29 @@
-import { ConfirmSheet } from '../../components/ui';
-import { ignore } from '../secret-safe/parts';
+import { Row } from '../../components/ui';
+import { ApprovalPreview, stripePlaceholder } from '../secret-safe/destination-approval';
 
-export default function Mockup() {
+const secretAlias = 'STRIPE_SECRET_KEY';
+
+export default function DevServerApprovalMockup() {
   return (
-    <ConfirmSheet
-      visible
-      title="Approve secrets for Shop Preview?"
-      message={
-        'Command: npm run dev\nWorking directory: apps/shop\n\nSTRIPE_SECRET_KEY → api.stripe.com (placeholder)\n\nApprove one start, with secret access for up to 12 hours.'
+    <ApprovalPreview
+      allowLabel="Approve with Face ID"
+      title="Start Shop Preview"
+      request={{
+        tool: 'verity_secret_run',
+        input: {
+          command: ['npm', 'run', 'dev'],
+          secrets: [{ secretAlias, env: secretAlias }],
+          secretDelivery: [stripePlaceholder],
+        },
+        secretSource: { project: '', config: '', builtin: true },
+      }}
+      details={
+        <Row
+          leading={{ icon: 'clock' }}
+          title="Starts and restarts for 12 hours"
+          subtitle="In apps/shop, then Face ID asks again"
+        />
       }
-      confirmLabel="Approve with Face ID"
-      onConfirm={ignore}
-      onCancel={ignore}
     />
   );
 }

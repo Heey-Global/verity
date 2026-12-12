@@ -45,7 +45,9 @@ export function ApprovalPreview({
   details,
   allowLabel = 'Allow once',
   onceOnly = true,
+  title,
 }: {
+  title?: string;
   request: ApprovalRequest;
   details?: ReactNode;
   allowLabel?: string;
@@ -56,6 +58,7 @@ export function ApprovalPreview({
       <SecretApprovalCard
         request={request}
         pendingDetails={details}
+        title={title}
         actions={{
           allow: ignore,
           allowPlaintext: ignore,

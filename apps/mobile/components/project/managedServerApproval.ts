@@ -1,4 +1,6 @@
 import { Alert } from 'react-native';
+import { requestDevServerApproval } from '../../lib/devServerApprovals';
+import { devServerProtectedCard, unreadableSecretApproval } from '../../lib/protectedSecrets';
 import {
   plaintextReasonSentence,
   secretDeliveryOf,
@@ -63,6 +65,12 @@ export async function confirmAndApproveManagedServer(
   options: { title: string; action: string; warning: string },
   approve: { local?: boolean } = {},
 ) {
+  // Protected secrets are approved on their card with Face ID (ADR 0038); a card this
+  // app cannot read may hide one.
+  if (unreadableSecretApproval({ secretApproval: server.secretApproval }))
+    throw new Error('Update the app to approve this server. Nothing was approved.');
+  if (devServerProtectedCard(server) !== undefined)
+    return requestDevServerApproval({ client, sessionId, server, seen, approve });
   const delivery = managedServerDelivery(server);
   if (!(await confirmManagedServerApproval(seen, options, delivery))) return null;
   const plaintext = delivery?.some((entry) => entry.delivery === 'plaintext') === true;
