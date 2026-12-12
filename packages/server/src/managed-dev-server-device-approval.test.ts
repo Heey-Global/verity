@@ -213,9 +213,7 @@ describe('device-signed approvals of managed dev servers (ADR 0038)', () => {
     const { approvals, deps, stored } = setup();
     const approval = await signed(deps);
     stored.set('shop-preview', approval);
-    await expect(approvals.refused('shop-preview', approval)).rejects.toBeInstanceOf(
-      ManagedDevServerApprovalNeededError,
-    );
+    await expect(approvals.refused('shop-preview', approval)).resolves.toBeUndefined();
     await expect(approvals.forStart('shop', request)).rejects.toBeInstanceOf(
       ManagedDevServerApprovalNeededError,
     );

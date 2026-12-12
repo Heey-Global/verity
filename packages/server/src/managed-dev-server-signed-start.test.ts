@@ -40,9 +40,7 @@ function setup(options: {
         { delivery: 'plaintext', value: Buffer.from('signed-value').toString('base64') },
       ]),
   );
-  const refused = vi.fn(async () => {
-    throw new ManagedDevServerApprovalNeededError('refused by the Safe');
-  });
+  const refused = vi.fn(async () => undefined);
   const resolve = createManagedDevServerSecretResolver({
     placeholders: {
       ...NO_DEV_SERVER_PLACEHOLDERS,
@@ -101,7 +99,8 @@ describe('starting a managed dev server with protected secrets (ADR 0038)', () =
         throw new SafeApprovalRefusedError('replayed');
       },
     });
-    await expect(start()).rejects.toThrow('refused by the Safe');
+    // The Safe's reason reaches the server, which says to approve again.
+    await expect(start()).rejects.toThrow('refused the approval for this start (replayed)');
     expect(refused).toHaveBeenCalledWith('shop-preview', approval);
   });
 

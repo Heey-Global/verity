@@ -197,16 +197,17 @@ export function createManagedDevServerDeviceApproval(
       );
     },
 
-    /** Drops a statement the Safe refused, so the next start asks for a new one. */
-    async refused(serverId: string, approval: DeviceSignedApproval): Promise<never> {
-      await deps.store.managedDevServers.clearDeviceApproval(
-        serverId,
-        approval.statement.approvalId,
-      );
-      throw new ManagedDevServerApprovalNeededError(
-        'The Secret Safe no longer accepts the approval for its protected secrets. Approve ' +
-          'again. No server was started.',
-      );
+    /** Drops a statement the Safe refused for good, so the next start asks for a new
+     *  one. Never throws: the start reports the Safe's reason either way. */
+    async refused(serverId: string, approval: DeviceSignedApproval): Promise<void> {
+      try {
+        await deps.store.managedDevServers.clearDeviceApproval(
+          serverId,
+          approval.statement.approvalId,
+        );
+      } catch {
+        // Kept, it is refused again at the next start and dropped then.
+      }
     },
 
     /**
@@ -226,14 +227,14 @@ export function createManagedDevServerDeviceApproval(
       { secretApproval: SecretApprovalCard; deviceApprovalExpiresAt: string | null } | undefined
     > {
       let card: SecretApprovalCard | undefined;
-      const request = managedDevServerApprovalRequest(
-        { serverId, command: seen.command, workdir: seen.workdir },
-        seen.secretBindings ?? [],
-        delivery,
-      );
-      if (request === undefined) return undefined;
       // Only what the app adds to the list; a failure here must not fail the list itself.
       try {
+        const request = managedDevServerApprovalRequest(
+          { serverId, command: seen.command, workdir: seen.workdir },
+          seen.secretBindings ?? [],
+          delivery,
+        );
+        if (request === undefined) return undefined;
         card = await secretApprovalCard(deps, projectId, MANAGED_DEV_SERVER_APPROVAL, request);
         if (card === undefined) return undefined;
         const approval = await stored(request.serverId);
