@@ -357,6 +357,7 @@ describe('saving', () => {
       secret: stored({ version: 4 }),
       value: 'new',
       sign,
+      protected: true,
     });
     const sent = (replace.mock.calls[0] as unknown[])[2] as { envelope: unknown };
     expect(sign).toHaveBeenCalledWith(
@@ -364,6 +365,29 @@ describe('saving', () => {
       sent.envelope,
     );
     expect(sent).toMatchObject({ version: 5, approval });
+  });
+
+  // Its protection may not be known yet when the sheet saves; the Server then says so.
+  it('signs the same envelope when the Server asks for a signature', async () => {
+    const key = safePublicKey();
+    const { client: verity, replace } = client(() => key);
+    replace.mockRejectedValueOnce(
+      new VerityApiError(409, 'protected', { code: 'secret_value_approval_required' }),
+    );
+    const approval = { statement: { approvalId: 'signed' }, signature: 'sig' } as never;
+    const sign = jest.fn(async () => approval);
+    await replaceSafeSecretValue(verity, {
+      projectId: 'shop',
+      viewerId: 'anna',
+      secret: stored({ version: 4 }),
+      value: 'new',
+      sign,
+    });
+    const [first, second] = replace.mock.calls.map(
+      (call) => (call as unknown[])[2] as { envelope: unknown; approval?: unknown },
+    );
+    expect(first?.approval).toBeUndefined();
+    expect(second).toMatchObject({ envelope: first?.envelope, approval });
   });
 });
 

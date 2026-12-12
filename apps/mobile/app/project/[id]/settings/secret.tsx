@@ -267,14 +267,12 @@ export function ProjectSecretView({
         viewerId={list.viewerId}
         replacing={secret}
         offerUsage={false}
-        {...(protectedOn
-          ? {
-              signValue: (binding, envelope) =>
-                signWithThisDevice(client, projectId, (context) =>
-                  secretValueStatement(binding, envelope, context),
-                ),
-            }
-          : {})}
+        signValue={(binding, envelope) =>
+          signWithThisDevice(client, projectId, (context) =>
+            secretValueStatement(binding, envelope, context),
+          )
+        }
+        valueProtected={protectedOn}
         visible={replacing}
         onClose={() => setReplacing(false)}
         onSaved={(saved) => {

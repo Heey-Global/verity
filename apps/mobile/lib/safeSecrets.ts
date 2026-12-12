@@ -219,11 +219,13 @@ export async function replaceSafeSecretValue(
     viewerId: string;
     secret: SafeSecret;
     value: string;
-    /** For a protected secret: signs the new value on this device (ADR 0038). */
+    /** Signs the new value on this device (ADR 0038); used when the secret is protected. */
     sign?: (
       binding: SafeImportBinding,
       envelope: SafeImportEnvelope,
     ) => Promise<DeviceSignedApproval>;
+    /** Known to be protected: sign right away rather than after the Server asks. */
+    protected?: boolean;
   },
 ): Promise<SafeSecret> {
   const key = await pinnedImportKey(client, input.projectId);
@@ -240,13 +242,23 @@ export async function replaceSafeSecretValue(
     importKeyId: key.keyId,
   };
   const envelope = key.seal(binding, input.value);
-  const approval = await input.sign?.(binding, envelope);
-  return client.safeSecrets.replace(input.projectId, input.secret.id, {
-    version,
-    importKeyId: key.keyId,
-    envelope,
-    ...(approval === undefined ? {} : { approval }),
-  });
+  const send = (approval?: DeviceSignedApproval) =>
+    client.safeSecrets.replace(input.projectId, input.secret.id, {
+      version,
+      importKeyId: key.keyId,
+      envelope,
+      ...(approval === undefined ? {} : { approval }),
+    });
+  if (input.sign === undefined) return send();
+  if (input.protected === true) return send(await input.sign(binding, envelope));
+  try {
+    return await send();
+  } catch (error) {
+    // Protected after all, as when its state was not read yet: sign the same envelope.
+    if (!(error instanceof VerityApiError) || error.code !== 'secret_value_approval_required')
+      throw error;
+    return send(await input.sign(binding, envelope));
+  }
 }
 
 const usageLabel: Record<SafeSecretUsage, string> = {

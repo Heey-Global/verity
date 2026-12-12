@@ -57,8 +57,9 @@ export function SecretProtection({
     };
   }, [client, projectId, secret.id, secret.version]);
 
+  // Also cleared when a further attempt starts, so a stale message does not stay.
   useEffect(() => {
-    if (signature.error !== undefined) report.current.onError(signature.error);
+    report.current.onError(signature.error);
   }, [signature.error]);
 
   const protectedOn = state !== undefined && state.protection !== 'none';

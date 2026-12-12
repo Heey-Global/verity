@@ -928,7 +928,7 @@ it('replaces a protected value only when signed, and finishes one the Server did
 
     // While the Safe is busy, a fresh attempt must not replace the import it committed.
     let busy = true;
-    const committed = safe.importValue;
+    const committed = safe.importValue.bind(safe);
     safe.importValue = async (input) => {
       if (busy) throw new SafeApprovalRefusedError('busy');
       return committed(input);
