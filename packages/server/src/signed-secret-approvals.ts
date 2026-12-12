@@ -342,8 +342,10 @@ function statementMatches(
 }
 
 /**
- * Signed statements between the decision and the run, keyed by session and card. Held in
- * memory until the statement expires: a restart loses them, and the Safe then refuses the
+ * Signed statements between the decision and the run, keyed by session and card. Only a
+ * statement {@link checkSignedDecision} matched to its card is held, and its schema
+ * bounds its lifetime by kind (5 minutes for a web request). Held in memory until the
+ * statement expires: a restart loses them, and the Safe then refuses the
  * run, which the person answers with a new approval.
  */
 /** More open signed decisions than any person answers within a statement's lifetime. */

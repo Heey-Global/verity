@@ -357,6 +357,19 @@ describe('Session control routes', () => {
         payload: { behavior: 'allow', deviceApproval: { ...approval, signature: 'x' } },
       });
       expect(malformed.statusCode).toBe(400);
+      // Its schema bounds how long a statement lives, and so how long it is held.
+      const longLived = await app.inject({
+        method: 'POST',
+        url: '/sessions/s1/permissions/tool-1',
+        payload: {
+          behavior: 'allow',
+          deviceApproval: {
+            ...approval,
+            statement: { ...approval.statement, expiresAt: '2026-12-13T10:00:00Z' },
+          },
+        },
+      });
+      expect(longLived.statusCode).toBe(400);
       expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
     });
   });
