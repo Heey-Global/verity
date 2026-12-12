@@ -144,7 +144,7 @@ export class DependencyCapacity {
     }
   }
 
-  private async retire(lease: CapacityLease): Promise<CapacityLease> {
+  private async retire(lease: CapacityLease, withEvidence = false): Promise<CapacityLease> {
     // The broker tombstones the original inode while holding it exclusively.
     // A missing file or a client-reported exit never counts as retirement.
     let state = await this.broker(lease, 'retire');
@@ -159,7 +159,12 @@ export class DependencyCapacity {
     // A stopped, restarted or replaced Sandbox loses the broker record under /run
     // together with every writer, so the broker can only answer `unknown` from then
     // on. Without host evidence of that end the reservation would never be released.
-    if (state !== 'retired' && state !== 'held' && (await this.generationEnded(lease)))
+    if (
+      withEvidence &&
+      state !== 'retired' &&
+      state !== 'held' &&
+      (await this.generationEnded(lease))
+    )
       return this.move(lease, 'settled');
     if (state === 'held' || (state === 'unknown' && lease.state === 'reserved')) return lease;
     return this.move(lease, state === 'retired' ? 'settled' : 'uncertain');
@@ -167,8 +172,8 @@ export class DependencyCapacity {
 
   private async generationEnded(lease: CapacityLease): Promise<boolean> {
     // Recent leases belong to installs that are still running or settling on
-    // their own; skipping them keeps Docker queries out of admission latency.
-    if (!this.ownerEnded || Date.now() - lease.updatedAt.getTime() < EVIDENCE_AFTER_MS)
+    // their own. createdAt, because every unresolved pass rewrites updatedAt.
+    if (!this.ownerEnded || Date.now() - lease.createdAt.getTime() < EVIDENCE_AFTER_MS)
       return false;
     try {
       return (await this.ownerEnded(lease)) === true;
@@ -278,7 +283,8 @@ export class DependencyCapacity {
       const id = ids[this.cursor++ % ids.length]!;
       await this.serial(async () => {
         const lease = this.leases.get(id);
-        if (lease) await this.retire(lease);
+        // Only this background pass asks Docker; requests never wait for it.
+        if (lease) await this.retire(lease, true);
       });
     }
   }
