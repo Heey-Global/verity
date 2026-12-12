@@ -293,7 +293,11 @@ export function installDetachedSecretApprovals(
   app: FastifyInstance,
   deps: Pick<
     ServerDeps,
-    'eventStore' | 'mcpGateway' | 'authRegistry' | 'secretDestinationApprovals'
+    | 'eventStore'
+    | 'mcpGateway'
+    | 'authRegistry'
+    | 'secretDestinationApprovals'
+    | 'signedApprovalHold'
   >,
   conductor: Conductor,
   canExecuteAs: (userId: string | null | undefined, projectId: string | null) => Promise<boolean>,
@@ -353,5 +357,8 @@ export function installDetachedSecretApprovals(
       await gateway.authorizeDetachedApproval?.(input);
     },
     surfaceDetachedApproval: (sessionId: string) => conductor.refreshDetachedPermissions(sessionId),
+    ...(deps.signedApprovalHold === undefined
+      ? {}
+      : { takeDeviceApproval: deps.signedApprovalHold.take }),
   };
 }

@@ -74,6 +74,7 @@ import type { WorktreeProvisioner } from './worktree.js';
 import type { InspectionTrust } from './sandbox-updates.js';
 import type { SignInRecorder } from './provider-sign-in-recorder.js';
 import type { SecretDestinationApprovals } from './secret-destination-approvals.js';
+import type { SignedApprovalHold, SignedSecretApprovalDeps } from './signed-secret-approvals.js';
 
 export interface ServerDeps {
   dependencyCapacity?: DependencyCapacity | undefined;
@@ -221,6 +222,10 @@ export interface ServerDeps {
   safeSecrets?: SafeSecretRouteDeps | undefined;
   /** "Remember this destination" on brokered HTTP cards (ADR 0036). Absent → not offered. */
   secretDestinationApprovals?: SecretDestinationApprovals | undefined;
+  /** Protected secrets on cards (ADR 0038). Absent → no Safe, and nothing is protected. */
+  signedSecretApprovals?: SignedSecretApprovalDeps | undefined;
+  /** Signed statements between a card's decision and its run (ADR 0038). */
+  signedApprovalHold?: SignedApprovalHold | undefined;
   /** Re-attest Docker/runsc for health probes when the Secret Job runtime is required. */
   secretJobRuntimeReadiness?: (() => Promise<void>) | undefined;
   /** Expo notification transport + durable receipt worker. The factory form

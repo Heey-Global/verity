@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
-  canonicalJson,
   deviceSignedApprovalSchema,
   positiveVersionSchema,
   safeHybridImportKeyRequestSchema,
@@ -43,6 +42,7 @@ import type { SafeStorageClient } from './secret-access.js';
 import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audit-log.js';
 import { viewerId } from './view-state-routes.js';
 import { placeholderSecretKey, type SecretPlaceholderLeases } from './secret-placeholder-leases.js';
+import { storedValueSha256 } from './signed-secret-approvals.js';
 
 const projectParams = z.object({ id: z.string().min(1).max(200) }).strict();
 const secretParams = z
@@ -306,9 +306,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       return safeFailure(reply, new SecretSafeUnavailableError());
 
     const { keyId, nonce, ciphertext, version } = current;
-    const valueSha256 = createHash('sha256')
-      .update(canonicalJson({ keyId, nonce, ciphertext }))
-      .digest('hex');
+    const valueSha256 = storedValueSha256(current);
     const approval =
       request.method === 'PUT'
         ? z.object({ approval: deviceSignedApprovalSchema }).strict().safeParse(request.body)

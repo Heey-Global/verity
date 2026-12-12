@@ -1,0 +1,201 @@
+import { createHash } from 'node:crypto';
+import {
+  brokeredHttpRequestSchema,
+  canonicalJson,
+  deviceApprovalRequestPreimage,
+  httpApprovalSecrets,
+  secretApprovalNeedsDevice,
+  trustedCliRequestSchema,
+  type DeviceSignedApproval,
+  type SecretApprovalCard,
+  type SecretApprovalEntry,
+  type SecretProtection,
+} from '@verity/secret-contracts';
+import type { EventStore } from '@verity/store';
+
+import { resolveSecretReference, type ProjectSecretSource } from './doppler-secret-reference.js';
+
+/**
+ * Device-signed approvals of protected secrets (ADR 0038) on the Server's side: what a
+ * card tells the app about the built-in secrets it names, the check of a decision, and
+ * the signed statement held between that decision and the run it allows.
+ *
+ * None of this is the security boundary. The Safe checks every signature against its own
+ * registry and records; the Server only refuses early, with a message the app can show,
+ * what the Safe would refuse anyway.
+ */
+
+/** The keys the Server adds to a card's input; none of them is part of the request. */
+const PRESENTATION_KEYS = ['secretDestination', 'secretDelivery', 'secretApproval'] as const;
+
+export function cardRequest(input: unknown): Record<string, unknown> {
+  const request = { ...(input as Record<string, unknown>) };
+  for (const key of PRESENTATION_KEYS) delete request[key];
+  return request;
+}
+
+function aliasesOf(toolName: string, request: unknown): string[] | undefined {
+  if (toolName === 'verity_http_request') {
+    const parsed = brokeredHttpRequestSchema.safeParse(request);
+    return parsed.success ? [parsed.data.secretAlias] : undefined;
+  }
+  if (toolName === 'verity_secret_run') {
+    const parsed = trustedCliRequestSchema.safeParse(request);
+    return parsed.success ? parsed.data.secrets.map((secret) => secret.secretAlias) : undefined;
+  }
+  return undefined;
+}
+
+/** The Safe's fingerprint of a stored value: SHA-256 of its ciphertext's canonical JSON. */
+export function storedValueSha256(value: { keyId: string; nonce: string; ciphertext: string }) {
+  const { keyId, nonce, ciphertext } = value;
+  return createHash('sha256').update(canonicalJson({ keyId, nonce, ciphertext })).digest('hex');
+}
+
+export interface SignedSecretApprovalDeps {
+  store: Pick<EventStore, 'safeSecrets'>;
+  getProjectBindings: (projectId: string) => Promise<readonly ProjectSecretSource[]>;
+  /** The Safe's protection state of one secret, read from the Safe itself. */
+  protectionOf: (ownerProjectId: string, secretId: string) => Promise<SecretProtection>;
+}
+
+/**
+ * The card's `secretApproval` for a request, or undefined when it names no built-in
+ * secret or cannot be read. Doppler references are left out: they cannot be protected.
+ */
+export async function secretApprovalCard(
+  deps: SignedSecretApprovalDeps,
+  projectId: string,
+  toolName: string,
+  request: unknown,
+): Promise<SecretApprovalCard | undefined> {
+  const aliases = aliasesOf(toolName, request);
+  if (aliases === undefined) return undefined;
+  const sources = await deps.getProjectBindings(projectId);
+  const secrets: SecretApprovalEntry[] = [];
+  for (const alias of new Set(aliases)) {
+    const { builtin } = resolveSecretReference(sources, alias);
+    if (builtin === undefined) continue;
+    // A shared secret is owned, fingerprinted and protected in its home project.
+    const secret = await deps.store.safeSecrets.getAvailable(projectId, builtin.secretId);
+    if (secret === undefined) return undefined;
+    secrets.push({
+      alias,
+      secretId: secret.id,
+      version: secret.version,
+      ownerProjectId: secret.projectId,
+      valueSha256: storedValueSha256(secret),
+      protection: await deps.protectionOf(secret.projectId, secret.id),
+    });
+  }
+  return secrets.length === 0 ? undefined : { projectId, secrets };
+}
+
+export type SignedDecisionCheck =
+  { ok: true } | { ok: false; status: 400 | 409; code: string; error: string };
+
+const refused = (status: 400 | 409, code: string, error: string): SignedDecisionCheck => ({
+  ok: false,
+  status,
+  code,
+  error,
+});
+
+/**
+ * Whether an allow may decide a card: a protected secret needs a statement for exactly
+ * this request, allowed once and unedited. The card is derived again from the request,
+ * so a stale or forged `secretApproval` in the event changes nothing.
+ */
+export async function checkSignedDecision(
+  deps: SignedSecretApprovalDeps,
+  input: {
+    projectId: string;
+    toolName: string;
+    request: unknown;
+    approval: DeviceSignedApproval | undefined;
+    scope: string | undefined;
+    edited: boolean;
+  },
+): Promise<SignedDecisionCheck> {
+  let card: SecretApprovalCard | undefined;
+  try {
+    card = await secretApprovalCard(deps, input.projectId, input.toolName, input.request);
+  } catch {
+    // Without the Safe's answer the Server cannot tell; the Safe still refuses an
+    // unsigned use of a protected secret when the run reaches it.
+    card = undefined;
+  }
+  const needed = card !== undefined && secretApprovalNeedsDevice(card);
+  if (!needed && input.approval === undefined) return { ok: true };
+  if (input.scope !== undefined && input.scope !== 'once')
+    return refused(400, 'device_approval_once_only', 'A protected secret is allowed once only.');
+  if (needed && input.toolName !== 'verity_http_request')
+    return refused(
+      409,
+      'device_approval_unavailable',
+      'This request cannot use a protected secret yet. Nothing ran.',
+    );
+  if (input.edited)
+    return refused(400, 'device_approval_edited', 'A signed approval covers the shown request.');
+  if (input.approval === undefined)
+    return refused(
+      409,
+      'device_approval_required',
+      'Approve this request in the Verity app on your approval device. Nothing ran.',
+    );
+  if (card === undefined || !statementMatches(card, input.toolName, input.request, input.approval))
+    return refused(
+      409,
+      'device_approval_stale',
+      'The request or its secrets changed. Open the request again. Nothing ran.',
+    );
+  return { ok: true };
+}
+
+function statementMatches(
+  card: SecretApprovalCard,
+  toolName: string,
+  request: unknown,
+  { statement }: DeviceSignedApproval,
+): boolean {
+  if (statement.kind !== 'http' || toolName !== 'verity_http_request') return false;
+  const parsed = brokeredHttpRequestSchema.safeParse(request);
+  if (!parsed.success || statement.projectId !== card.projectId) return false;
+  const byAlias = (a: { alias: string }, b: { alias: string }) => a.alias.localeCompare(b.alias);
+  return (
+    statement.host === new URL(parsed.data.url).hostname &&
+    statement.requestSha256 ===
+      createHash('sha256')
+        .update(deviceApprovalRequestPreimage('http', parsed.data))
+        .digest('hex') &&
+    canonicalJson([...statement.secrets].sort(byAlias)) ===
+      canonicalJson([...httpApprovalSecrets(card, parsed.data)].sort(byAlias))
+  );
+}
+
+/**
+ * Signed statements between the decision and the run, keyed by session and card. Held in
+ * memory until the statement expires: a restart loses them, and the Safe then refuses the
+ * run, which the person answers with a new approval.
+ */
+export function createSignedApprovalHold(now: () => number = Date.now) {
+  const held = new Map<string, DeviceSignedApproval>();
+  const key = (sessionId: string, cardId: string) => JSON.stringify([sessionId, cardId]);
+  const live = (approval: DeviceSignedApproval) => Date.parse(approval.statement.expiresAt) > now();
+  return {
+    hold(this: void, sessionId: string, cardId: string, approval: DeviceSignedApproval): void {
+      for (const [entry, value] of held) if (!live(value)) held.delete(entry);
+      held.set(key(sessionId, cardId), approval);
+    },
+    /** The statement for this card, once: a second run of the same card gets none. */
+    take(this: void, sessionId: string, cardId: string): DeviceSignedApproval | undefined {
+      const approval = held.get(key(sessionId, cardId));
+      held.delete(key(sessionId, cardId));
+      return approval !== undefined && live(approval) ? approval : undefined;
+    },
+    drop(this: void, sessionId: string, cardId: string): void {
+      held.delete(key(sessionId, cardId));
+    },
+  };
+}
+export type SignedApprovalHold = ReturnType<typeof createSignedApprovalHold>;

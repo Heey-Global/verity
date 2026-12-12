@@ -1,6 +1,6 @@
 import { sessionPullRequestBarStatuses } from './session-repository-pull-requests.js';
 import type { PullRequestStatus } from './forge-provider.js';
-import { mayAllowPermission } from './permission-decision-authority.js';
+import { mayAllowPermission, permissionEvent } from './permission-decision-authority.js';
 import { NO_PERSONAL_MODEL, personModelRefusal } from './turn-sandbox.js';
 import { isVulnerabilityWorkspace } from './vulnerability-project.js';
 import { buildVulnerabilityFixPrompt } from './vulnerability-fix.js';
@@ -65,6 +65,7 @@ import type { registerServerMcpRoutes } from './server-mcp-routes.js';
 import type { PrRepairTurns } from './server-pr-repair.js';
 import type { SessionIssueLinks } from './session-issue-links.js';
 import { rememberCardDestination } from './secret-destination-approvals.js';
+import { cardRequest, checkSignedDecision } from './signed-secret-approvals.js';
 import { viewerId } from './view-state-routes.js';
 
 type SessionOverview = ReturnType<typeof createServerSessionOverview>;
@@ -440,6 +441,38 @@ export function installSessionRoutes(
             ),
         }),
     ...(decidePendingLinkedMessage === undefined ? {} : { decidePendingLinkedMessage }),
+    ...(deps.signedSecretApprovals === undefined || deps.signedApprovalHold === undefined
+      ? {}
+      : {
+          signedApprovals: {
+            check: async (sessionId, toolUseId, decision) => {
+              const session = await deps.eventStore.getSession(sessionId);
+              const event = await permissionEvent({ store: deps.eventStore }, sessionId, toolUseId);
+              // A saved card is answered by its record's ID and carries its own request.
+              const saved =
+                event === null
+                  ? await deps.mcpGateway?.detachedApprovals?.get(toolUseId, sessionId)
+                  : undefined;
+              const card =
+                event !== null
+                  ? { tool: event.tool, input: cardRequest(event.input) }
+                  : saved === undefined
+                    ? undefined
+                    : { tool: saved.toolName, input: JSON.parse(saved.canonicalInput) as unknown };
+              // Not a card this Server wrote; the conductor answers it as it always did.
+              if (session?.projectId == null || card === undefined) return { ok: true };
+              return checkSignedDecision(deps.signedSecretApprovals!, {
+                projectId: session.projectId,
+                toolName: card.tool,
+                request: card.input,
+                approval: decision.approval,
+                scope: decision.scope,
+                edited: decision.edited,
+              });
+            },
+            hold: deps.signedApprovalHold,
+          },
+        }),
     dockerSessionGrants: ctx.dockerSessionGrants,
   });
   registerSessionLinkRoutes(app, deps.eventStore);

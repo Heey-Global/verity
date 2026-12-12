@@ -10,6 +10,8 @@ import {
   type SessionControlRouteDeps,
 } from './session-control-routes.js';
 
+type SignedCheck = NonNullable<SessionControlRouteDeps['signedApprovals']>['check'];
+
 const database = {
   bindingId: `${BUILTIN_SOURCE_PREFIX}s1`,
   storage: 'builtin' as const,
@@ -236,5 +238,107 @@ describe('Session control routes', () => {
       payload: { behavior: 'allow', scope: 'session' },
     });
     expect(response.statusCode).toBe(200);
+  });
+
+  describe('protected secrets (ADR 0038)', () => {
+    const approval = {
+      statement: {
+        v: 1,
+        kind: 'http',
+        safe: 'a'.repeat(64),
+        approvalId: 'AAECAwQFBgcICQoLDA0ODw',
+        deviceKeyId: 'c'.repeat(64),
+        issuedAt: '2026-12-12T10:00:00Z',
+        expiresAt: '2026-12-12T10:05:00Z',
+        projectId: 'shop',
+        secrets: [
+          {
+            alias: 'DB',
+            secretId: 's1',
+            version: 1,
+            ownerProjectId: 'shop',
+            valueSha256: 'b'.repeat(64),
+          },
+        ],
+        requestSha256: 'd'.repeat(64),
+        host: 'db.example.com',
+      },
+      signature: 'A'.repeat(86),
+    };
+    const routesWith = (check: Awaited<ReturnType<SignedCheck>>) => {
+      const signedApprovals = {
+        check: vi.fn<SignedCheck>(async () => check),
+        hold: { hold: vi.fn(), drop: vi.fn() },
+      };
+      const routes = Fastify();
+      registerSessionControlRoutes(routes, { ...deps, signedApprovals });
+      const allow = (payload: object = {}) =>
+        routes.inject({
+          method: 'POST',
+          url: '/sessions/s1/permissions/tool-1',
+          payload: { behavior: 'allow', ...payload },
+        });
+      return { signedApprovals, allow };
+    };
+
+    it('refuses an allow the check refuses, before the card is decided', async () => {
+      const { signedApprovals, allow } = routesWith({
+        ok: false,
+        status: 409,
+        code: 'device_approval_required',
+        error: 'Approve on your device.',
+      });
+      const response = await allow({ scope: 'session' });
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toEqual({
+        code: 'device_approval_required',
+        error: 'Approve on your device.',
+      });
+      expect(signedApprovals.check).toHaveBeenCalledWith('s1', 'tool-1', {
+        approval: undefined,
+        scope: 'session',
+        edited: false,
+      });
+      expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
+      expect(signedApprovals.hold.hold).not.toHaveBeenCalled();
+    });
+
+    it('holds the statement before the card is decided, since the run starts at once', async () => {
+      const { signedApprovals, allow } = routesWith({ ok: true });
+      vi.mocked(deps.conductor.decidePermission).mockImplementationOnce(async () => {
+        expect(signedApprovals.hold.hold).toHaveBeenCalledWith('s1', 'tool-1', approval);
+        return true;
+      });
+      expect((await allow({ deviceApproval: approval })).statusCode).toBe(200);
+      expect(signedApprovals.hold.drop).not.toHaveBeenCalled();
+    });
+
+    it('drops the statement when the allow did not decide the card', async () => {
+      const { signedApprovals, allow } = routesWith({ ok: true });
+      vi.mocked(deps.conductor.decidePermission).mockResolvedValueOnce(false);
+      expect((await allow({ deviceApproval: approval })).statusCode).toBe(404);
+      vi.mocked(deps.conductor.decidePermission).mockRejectedValueOnce(
+        new PermissionDecisionInProgressError('s1', 'tool-1'),
+      );
+      expect((await allow({ deviceApproval: approval })).statusCode).toBe(409);
+      expect(signedApprovals.hold.drop).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses a statement a server without the Safe cannot check, and a malformed one', async () => {
+      const unsigned = await app.inject({
+        method: 'POST',
+        url: '/sessions/s1/permissions/tool-1',
+        payload: { behavior: 'allow', deviceApproval: approval },
+      });
+      expect(unsigned.statusCode).toBe(409);
+      expect(unsigned.json()).toMatchObject({ code: 'device_approval_unavailable' });
+      const malformed = await app.inject({
+        method: 'POST',
+        url: '/sessions/s1/permissions/tool-1',
+        payload: { behavior: 'allow', deviceApproval: { ...approval, signature: 'x' } },
+      });
+      expect(malformed.statusCode).toBe(400);
+      expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
+    });
   });
 });

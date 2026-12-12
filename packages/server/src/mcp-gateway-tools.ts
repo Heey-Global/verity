@@ -111,6 +111,7 @@ export function createMcpGatewayToolExecutor(options: {
     approvedByCard,
     executionClaimId,
     authorizationSnapshot,
+    deviceApproval,
   }) => {
     if (toolName === 'verity_secret_output') {
       if (options.trustedCliOutput === undefined) throw new Error('trusted CLI output unavailable');
@@ -150,6 +151,7 @@ export function createMcpGatewayToolExecutor(options: {
         consumptionId: executionClaimId ?? brokeredExecutionClaimId(invocationId),
         name: 'verity_http_request',
         input: request,
+        ...(deviceApproval === undefined ? {} : { deviceApproval }),
         ...(authorizationSnapshot === undefined
           ? {}
           : { approvedBinding: parseBrokeredDopplerBinding(authorizationSnapshot) }),

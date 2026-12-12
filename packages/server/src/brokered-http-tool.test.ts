@@ -161,4 +161,40 @@ describe('brokered HTTP tool integration', () => {
     expect(refusals).toEqual(['evil.example.com', 'api.example.com']);
     expect(sent).toEqual([]);
   });
+
+  it('passes the statement a device signed for the card on to the Safe (ADR 0038)', async () => {
+    const seen: unknown[] = [];
+    const tool = createBrokeredHttpTool({
+      getProjectBindings: async () => [
+        {
+          id: 'default',
+          connectionId: 'conn',
+          isDefault: true,
+          dopplerProject: 'acme-api',
+          dopplerConfig: 'prod',
+        },
+      ],
+      secretAccess: {
+        useHttp: async (input) => {
+          seen.push(input.deviceApproval);
+          return { status: 204, body: null };
+        },
+        recordUse: undefined,
+      },
+      consumeApproval: async () => true,
+    });
+    const deviceApproval = { signature: 'signed' } as never;
+    await tool('project-1', 'session-1', 'turn-1', {
+      id: 'call-signed',
+      name: 'verity_http_request',
+      input: {
+        method: 'GET',
+        url: 'https://api.example.com/v1/items',
+        secretAlias: 'API_TOKEN',
+        auth: { header: 'authorization', scheme: 'Bearer' },
+      },
+      deviceApproval,
+    });
+    expect(seen).toEqual([deviceApproval]);
+  });
 });

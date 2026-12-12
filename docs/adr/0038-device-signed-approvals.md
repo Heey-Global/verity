@@ -254,9 +254,23 @@ secrets and refuses a request that needs another one. The request digest is the 
 of a canonical encoding of the request the card shows, as its tool schema parses
 it, with defaults such as the HTTP method filled in. The app computes it from
 that request, and the Safe from the request it executes. Both run the same
-code from `@verity/secret-contracts`. The digest of a dev server request is
-defined with the Server step of the rollout; until then the Safe refuses
-`dev-server` statements, since the app could not recompute their digest.
+code from `@verity/secret-contracts`. For a managed dev server, the digest
+covers the catalog entry, the exact command, the normalized working directory
+and every alias-to-environment binding, also defined there.
+
+The Server tells the app what to sign. Each card for a brokered HTTP request
+or a trusted CLI command carries `secretApproval`: the card's project and, for
+every built-in secret the request names, its alias, secret ID, version,
+owning project, ciphertext fingerprint and protection state, read from the
+Safe. The Server always sets the field, so an agent's input of that name never
+reaches the app. A wrong entry only makes the Safe refuse the use. An allow on
+a card with a protected secret carries `deviceApproval`, the signed statement.
+The Server refuses an unsigned allow, any scope other than once, and an edited
+request, and it compares the statement with the card it derives again from the
+request. It holds the statement in memory under the card's ID until the run
+collects it, at most until the statement expires; after a restart the Safe
+refuses the run and the person approves again. The Safe remains the only check
+of the signature.
 
 The signed bytes are the domain `verity-device-approval-v1`, a line feed and
 the canonical JSON of the statement: object keys sorted, no whitespace. The
