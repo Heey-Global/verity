@@ -6,6 +6,15 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.131.0](https://github.com/Heey-Global/verity/compare/v4.130.0...v4.131.0) (2026-12-12)
+
+
+### Features
+
+* **server:** carry device-signed approvals for protected secrets ([#3453](https://github.com/Heey-Global/verity/issues/3453)) ([1b974e3](https://github.com/Heey-Global/verity/commit/1b974e3df5351b1670e1e229f1b9d6c971c8f698))
+* **server:** one device-signed approval covers a dev server's restarts for 12 hours ([#3458](https://github.com/Heey-Global/verity/issues/3458)) ([2b8407a](https://github.com/Heey-Global/verity/commit/2b8407a02c4f86e3ca37a16a2cd00b3cc1859847))
+* **server:** run trusted CLI commands with device-signed approvals ([#3457](https://github.com/Heey-Global/verity/issues/3457)) ([9c8906f](https://github.com/Heey-Global/verity/commit/9c8906f08c39d907d5b1bb27e63b0400b0a5ca3c))
+
 ## [4.130.0](https://github.com/Heey-Global/verity/compare/v4.129.1...v4.130.0) (2026-12-12)
 
 
