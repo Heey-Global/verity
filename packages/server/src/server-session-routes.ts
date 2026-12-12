@@ -458,7 +458,10 @@ export function installSessionRoutes(
                   ? { tool: event.tool, input: cardRequest(event.input) }
                   : saved === undefined
                     ? undefined
-                    : { tool: saved.toolName, input: parseSavedInput(saved.canonicalInput) };
+                    : {
+                        tool: saved.toolName,
+                        input: cardRequest(parseSavedInput(saved.canonicalInput)),
+                      };
               // Not a card this Server wrote; the conductor answers it as it always did.
               if (session?.projectId == null || card === undefined) return { ok: true };
               return checkSignedDecision(deps.signedSecretApprovals!, {

@@ -42,6 +42,8 @@ function deps(
       if (protection instanceof Error) throw protection;
       return protection;
     },
+    // Within the statements below, which run from 10:00 to 10:05.
+    now: () => Date.parse('2026-12-12T10:01:00Z'),
   };
 }
 
@@ -220,6 +222,22 @@ describe('deciding a card with a protected secret (ADR 0038)', () => {
 
   it('accepts a statement for exactly the shown request and secrets', async () => {
     await expect(decide(await signed())).resolves.toEqual({ ok: true });
+  });
+
+  it('refuses a statement that expired before the card was decided', async () => {
+    await expect(
+      checkSignedDecision(
+        { ...deps(), now: () => Date.parse('2026-12-12T10:05:00Z') },
+        {
+          projectId: 'shop',
+          toolName: 'verity_http_request',
+          request,
+          approval: await signed(),
+          scope: undefined,
+          edited: false,
+        },
+      ),
+    ).resolves.toMatchObject({ status: 409, code: 'device_approval_expired' });
   });
 
   it('allows a protected secret once only, and never with an edited request', async () => {

@@ -58,6 +58,7 @@ export interface SignedSecretApprovalDeps {
   getProjectBindings: (projectId: string) => Promise<readonly ProjectSecretSource[]>;
   /** The Safe's protection state of one secret, read from the Safe itself. */
   protectionOf: (ownerProjectId: string, secretId: string) => Promise<SecretProtection>;
+  now?: () => number;
 }
 
 /** The Safe did not say whether a secret is protected. */
@@ -164,7 +165,7 @@ export async function checkSignedDecision(
     return refused(
       409,
       'device_approval_mixed',
-      'A protected secret cannot share a request with a Doppler secret. Nothing ran.',
+      'A protected secret can only share a request with other secrets stored in Verity. Nothing ran.',
     );
   if (input.edited)
     return refused(400, 'device_approval_edited', 'A signed approval covers the shown request.');
@@ -174,6 +175,8 @@ export async function checkSignedDecision(
       'device_approval_required',
       'Approve this request in the Verity app on your approval device. Nothing ran.',
     );
+  if (Date.parse(input.approval.statement.expiresAt) <= (deps.now ?? Date.now)())
+    return refused(409, 'device_approval_expired', 'The approval expired. Nothing ran.');
   if (
     card === undefined ||
     !(() => {
