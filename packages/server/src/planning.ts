@@ -147,12 +147,10 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
       return store.startSessionPlanning(sessionId);
     },
     async present(sessionId, plan, model) {
-      const qualified = parseOpenCodeModel(model)?.connectionId !== undefined;
-      const session = qualified ? await store.getSession(sessionId) : undefined;
       return store.presentSessionPlan(
         sessionId,
         plan,
-        qualified && session?.model !== model ? model : undefined,
+        parseOpenCodeModel(model)?.connectionId === undefined ? undefined : model,
       );
     },
     async implement(sessionId, planningRevision, consent, initiatedBy, useInstanceOwner) {

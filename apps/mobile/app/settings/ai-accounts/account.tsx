@@ -187,17 +187,22 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
                   ? null
                   : renameRow}
                 {provider === 'opencode' ? (
-                  <Row
-                    leading={{ icon: 'refresh-cw' }}
-                    title="Change address and key"
-                    onPress={() =>
-                      router.push(
-                        accounts?.openCodeNamedAccounts === true
-                          ? { pathname: '/settings/ai-accounts/opencode', params: { account: id } }
-                          : '/settings/ai-accounts/opencode',
-                      )
-                    }
-                  />
+                  accounts?.openCodeNamedAccounts === false ? null : (
+                    <Row
+                      leading={{ icon: 'refresh-cw' }}
+                      title="Change address and key"
+                      onPress={() =>
+                        router.push(
+                          accounts?.openCodeNamedAccounts === true
+                            ? {
+                                pathname: '/settings/ai-accounts/opencode',
+                                params: { account: id },
+                              }
+                            : '/settings/ai-accounts/opencode',
+                        )
+                      }
+                    />
+                  )
                 ) : (
                   <Row
                     leading={{ icon: 'refresh-cw' }}

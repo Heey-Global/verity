@@ -291,6 +291,19 @@ it('keeps the existing instance OpenCode as default while a named provider remai
   });
 });
 
+it('does not open the instance editor from a named account while named accounts are disabled', async () => {
+  const client = {
+    listProviderConnections: jest.fn().mockResolvedValue({
+      connections: [account({ id: 'named', provider: 'opencode', label: 'Named Gateway' })],
+      usesInstanceLogins: true,
+      openCodeNamedAccounts: false,
+    }),
+  } as unknown as VerityClient;
+  await render(<AiAccountView client={client} id="named" />);
+  expect(await screen.findByText('Named Gateway')).toBeOnTheScreen();
+  expect(screen.queryByText('Change address and key')).toBeNull();
+});
+
 it('opens the existing administrator controls without starting another login', async () => {
   const client = {
     listProviderConnections: jest.fn().mockResolvedValue({

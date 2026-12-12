@@ -166,14 +166,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         undefined
       )
         return null;
-      if (
-        parseOpenCodeModel(model)?.connectionId !== undefined &&
-        (deps.turnCredentials?.namedOpenCodeEnabled === false ||
-          (session.projectId !== null &&
+      if (parseOpenCodeModel(model)?.connectionId !== undefined) {
+        if (deps.turnCredentials?.namedOpenCodeEnabled === false) return null;
+        if (
+          session.projectId !== null &&
+          ((await projectAgentRejection(model, session.projectId)) !== undefined ||
             (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
-              undefined))
-      )
-        return null;
+              undefined)
+        )
+          return null;
+      }
       return selection;
     },
   });

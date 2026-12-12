@@ -170,8 +170,10 @@ describe('planning routes', () => {
   it('keeps the qualified OpenCode model with the plan revision', async () => {
     const model = 'verity-00000000-0000-4000-8000-000000000002/test-model';
     const planning = createSessionPlanning({ eventStore: store, dispatchTurn });
+    await store.setSessionModel('s1', model);
     await planning.start('s1');
     const revision = await planning.present('s1', 'Approved work', model);
+    await store.setSessionModel('s1', 'codex/test');
     expect(await store.getSession('s1')).toMatchObject({
       planningRevision: revision,
       planningModel: model,
