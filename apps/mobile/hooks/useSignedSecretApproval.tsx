@@ -85,34 +85,48 @@ export function useSignedSecretApproval(
   const allow = useCallback(
     (options: { plaintext?: boolean } = {}) => {
       if (card === undefined || submit === undefined || client === null || busy.current) return;
-      setError(undefined);
-      const signAndDecide = async () => {
-        if (busy.current) return;
+      // Held from the tap on, so a second tap cannot start a second signature or sheet.
+      const hold = () => {
         busy.current = true;
         setDeciding(true);
-        try {
-          const deviceApproval = await signSecretUse(client, card.projectId, card, use());
-          await submit(deviceApproval, options);
-        } finally {
-          busy.current = false;
-          setDeciding(false);
-        }
+      };
+      const release = () => {
+        busy.current = false;
+        setDeciding(false);
       };
       const fail = (cause: unknown) =>
         setError(cause instanceof Error ? cause.message : 'Could not approve. Nothing ran.');
+      const signAndDecide = async () => {
+        const deviceApproval = await signSecretUse(client, card.projectId, card, use());
+        await submit(deviceApproval, options);
+      };
+      hold();
+      setError(undefined);
       void (async () => {
-        // Asked again unless ready: the device may have been added meanwhile.
-        const now =
-          readiness?.state === 'ready'
-            ? readiness
-            : await secretSigningReadiness(client, card.projectId);
-        if (now.state === 'unavailable') throw new Error(now.message);
-        if (now.state === 'add-device')
-          throw new Error(
-            'Add this device in Settings › App & Server › Secret approvals first. A device ' +
-              'that already approves secrets confirms it.',
-          );
-        if (now.state === 'ready') return signAndDecide();
+        try {
+          // Asked again unless ready: the device may have been added meanwhile.
+          const now =
+            readiness?.state === 'ready'
+              ? readiness
+              : await secretSigningReadiness(client, card.projectId);
+          if (now.state === 'unavailable') throw new Error(now.message);
+          if (now.state === 'add-device')
+            throw new Error(
+              'Add this device in Settings › App & Server › Secret approvals first. A device ' +
+                'that already approves secrets confirms it.',
+            );
+          if (now.state === 'ready') {
+            await signAndDecide();
+            release();
+            return;
+          }
+        } catch (cause) {
+          fail(cause);
+          release();
+          return;
+        }
+        // The sheet can be dismissed without an answer; only its confirm holds again.
+        release();
         confirm({
           title: 'Use this device to approve secrets?',
           message:
@@ -120,16 +134,20 @@ export function useSignedSecretApproval(
             'can add more devices later in Secret approvals.',
           confirmLabel: 'Use this device',
           onConfirm: async () => {
+            if (busy.current) return;
+            hold();
             try {
               await enrollFirstApprovalDevice(client, card.projectId);
               setReadiness({ state: 'ready' });
               await signAndDecide();
             } catch (cause) {
               fail(cause);
+            } finally {
+              release();
             }
           },
         });
-      })().catch(fail);
+      })();
     },
     [card, client, confirm, readiness, submit, use],
   );

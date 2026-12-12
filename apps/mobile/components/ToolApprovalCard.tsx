@@ -45,7 +45,12 @@ export function hasToolApprovalCard(request: Request): boolean {
 export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
   const decide = actions?.decide;
   const { tool, input } = request;
-  const card = useMemo(() => protectedSecretCard(input), [input]);
+  // Only the brokered secret tools carry one (ADR 0038); a Docker card never signs.
+  const secretTool = tool === 'verity_http_request' || tool === 'verity_secret_run';
+  const card = useMemo(
+    () => (secretTool ? protectedSecretCard(input) : undefined),
+    [input, secretTool],
+  );
   const use = useCallback(() => secretUseOf(tool, input), [tool, input]);
   const submit = useMemo(
     () =>
@@ -60,7 +65,10 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
     [decide],
   );
   const signed = useSignedSecretApproval(card, use, submit);
-  const unreadable = useMemo(() => unreadableSecretApproval(input), [input]);
+  const unreadable = useMemo(
+    () => secretTool && unreadableSecretApproval(input),
+    [input, secretTool],
+  );
   const docker = request.tool === 'verity_docker' ? dockerRequestSummary(request.input) : null;
   const cardActions: CardActions | undefined =
     actions === undefined

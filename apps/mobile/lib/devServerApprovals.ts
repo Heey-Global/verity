@@ -35,13 +35,13 @@ export function currentDevServerApproval(): DevServerApprovalRequest | undefined
 
 /**
  * Shows the card for `server`. While another card is open, which may already be signing,
- * this one is answered as not approved: replacing it could hide an approval that the
- * Server still records.
+ * this one fails: replacing it could hide an approval that the Server still records.
  */
 export function requestDevServerApproval(
   request: Omit<DevServerApprovalRequest, 'resolve'>,
 ): Promise<ManagedDevServer[] | null> {
-  if (current !== undefined) return Promise.resolve(null);
+  if (current !== undefined)
+    return Promise.reject(new Error('Another server approval is open. Finish it first.'));
   // Without the host nobody could answer, and the caller would wait forever.
   if (listeners.size === 0)
     return Promise.reject(new Error('Approving this server is not available here.'));

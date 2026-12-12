@@ -158,6 +158,19 @@ it('signs once while an approval is under way', async () => {
   expect(decide).toHaveBeenCalledTimes(1);
 });
 
+it('signs once when tapped twice while it still asks whether this device approves', async () => {
+  let ready: (value: { state: 'ready' }) => void = () => undefined;
+  readiness.mockImplementation(() => new Promise((resolve) => (ready = resolve)));
+  const { decide } = await renderCard();
+  const button = screen.getByRole('button', { name: 'Allow once with Face ID' });
+  await fireEvent.press(button);
+  await fireEvent.press(button);
+  await act(async () => ready({ state: 'ready' }));
+  await act(async () => undefined);
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(decide).toHaveBeenCalledTimes(1);
+});
+
 const devServer = (extra: Partial<ManagedDevServer> = {}): ManagedDevServer => ({
   id: 'shop-preview',
   name: 'Shop Preview',
