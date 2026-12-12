@@ -122,7 +122,8 @@ const OWNER_INSPECT = `{{json .State.Running}}\n{{json .State.StartedAt}}\n${LAB
  * daemon's measured clock offset and the measurement's own uncertainty. */
 const RESTART_MARGIN_MS = 60_000;
 const EVIDENCE_TIMEOUT_MS = 5_000;
-// A live Sandbox plus a parked predecessor; more is ambiguous and stays reserved.
+// A generation normally has one container, briefly a parked copy as well; a larger
+// inventory is unexpected and stays reserved.
 const MAX_OWNER_CONTAINERS = 4;
 
 /**

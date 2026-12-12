@@ -283,7 +283,8 @@ export class DependencyCapacity {
       const id = ids[this.cursor++ % ids.length]!;
       await this.serial(async () => {
         const lease = this.leases.get(id);
-        // Only this background pass asks Docker; requests never wait for it.
+        // Only this background pass asks Docker. It shares the request queue, so a
+        // slow daemon can delay a request by the bounded evidence timeouts.
         if (lease) await this.retire(lease, true);
       });
     }
