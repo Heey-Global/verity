@@ -72,8 +72,8 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
       issuedAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 120_000).toISOString(),
     };
-    const approve = (fields: Fields) => {
-      const statement = { ...common, ...fields, approvalId: randomBytes(16).toString('base64url') };
+    const approve = (fields: Fields, approvalId = randomBytes(16).toString('base64url')) => {
+      const statement = { ...common, ...fields, approvalId };
       return {
         statement,
         signature: sign('sha256', Buffer.from(deviceApprovalSigningText(statement)), {
@@ -95,7 +95,7 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
     };
     const current = { storage: 'builtin', secret, ownerKey } as const;
     const valueSha256 = sealedValueFingerprint(secret);
-    await accessSafeSecretProtection({
+    const activated = await accessSafeSecretProtection({
       socketPath,
       projectId,
       secretId: secret.id,
@@ -130,8 +130,8 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
         ...plainBindings,
       ],
     };
-    const approval = approve({
-      kind: 'dev-server',
+    const signedStart = {
+      kind: 'dev-server' as const,
       projectId,
       requestSha256: sha256(deviceApprovalRequestPreimage('dev-server', request)),
       secrets: [
@@ -142,7 +142,7 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
           secretId: secret.id,
           valueSha256,
           version: 1,
-          delivery: 'placeholder',
+          delivery: 'placeholder' as const,
           destinations,
         },
         ...plainBindings.map(({ env }) => ({
@@ -155,7 +155,8 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
           delivery: 'plaintext' as const,
         })),
       ],
-    });
+    };
+    const approval = approve(signedStart);
     const deliveries = [
       {
         delivery: 'placeholder',
@@ -173,12 +174,12 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
         source: { ...current, secret: plainSecret, reference: plainSecret.name },
       })),
     ] satisfies Parameters<typeof releaseSafeDevServerSecrets>[0]['deliveries'];
-    const run = (startRequest = request) =>
+    const run = (startRequest = request, signed = approval) =>
       releaseSafeDevServerSecrets({
         socketPath,
         projectId,
         request: startRequest,
-        approval,
+        approval: signed,
         deliveries,
       });
     await expect(run({ ...request, serverId: 'other-preview' })).rejects.toMatchObject({
@@ -225,6 +226,49 @@ it('binds a dev-server release to the signed start and caps placeholder renewal'
         request: { placeholder: issued.placeholder, destinations, ttlSeconds: 900 },
       }),
     ).resolves.toMatchObject({ expiresAt: approval.statement.expiresAt });
+    // One approval covers restarts of the same server until its signed end (ADR 0038).
+    const [restarted] = await run();
+    expect(restarted).toMatchObject({
+      delivery: 'placeholder',
+      expiresAt: approval.statement.expiresAt,
+    });
+    // Reuse is bound to the statement first used, not to its ID: a differently signed
+    // statement under the same ID would otherwise extend or widen the approval.
+    const widened = approve(signedStart, approval.statement.approvalId);
+    widened.statement.issuedAt = new Date(Date.now() - 1000).toISOString();
+    widened.signature = sign('sha256', Buffer.from(deviceApprovalSigningText(widened.statement)), {
+      key: privateKey,
+      dsaEncoding: 'ieee-p1363',
+    }).toString('base64url');
+    await expect(run(request, widened)).rejects.toMatchObject({ reason: 'replayed' });
+    // A new protection activation ends it: the secret was released under another one.
+    await accessSafeSecretProtection({
+      socketPath,
+      projectId,
+      secretId: secret.id,
+      current,
+      approval: approve({
+        kind: 'protection',
+        projectId,
+        secretId: secret.id,
+        protection: 'none',
+        current: { version: 1, valueSha256 },
+        revision: activated.revision,
+      }),
+    });
+    await accessSafeSecretProtection({
+      socketPath,
+      projectId,
+      secretId: secret.id,
+      current,
+      approval: approve({
+        kind: 'protection',
+        projectId,
+        secretId: secret.id,
+        protection: 'device',
+        current: { version: 1, valueSha256 },
+      }),
+    });
     await expect(run()).rejects.toMatchObject({ reason: 'replayed' });
   } finally {
     await server.close();

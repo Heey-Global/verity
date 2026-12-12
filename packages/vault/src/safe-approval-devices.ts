@@ -15,6 +15,7 @@ import { basename, dirname, join } from 'node:path';
 import { constants } from 'node:fs';
 import {
   DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
+  MAX_MANAGED_DEV_SERVER_SECRETS,
   canonicalJson,
   base64Schema,
   SAFE_APPROVAL_DEVICES_MAX,
@@ -106,6 +107,34 @@ const protectionEntrySchema = z
         entry.revision !== undefined,
   );
 
+/**
+ * What a `dev-server` approval was first used with (ADR 0038): it covers restarts of the
+ * same server until its signed end, but only while the signed statement is the same and
+ * the protection of every secret is still the activation it was first released under.
+ */
+const devServerReuseSchema = z
+  .object({
+    statementSha256: sha256HexSchema,
+    /** Per secret in release order, the protection revision; null where none is active. */
+    revisions: z.array(deviceApprovalIdSchema.nullable()).max(MAX_MANAGED_DEV_SERVER_SECRETS),
+  })
+  .strict();
+type DevServerReuse = z.infer<typeof devServerReuseSchema>;
+
+/** The record a reusable statement is consumed with, or undefined for a single use. */
+function reuseRecord(
+  statement: DeviceApprovalStatement,
+  revisions: readonly (string | null)[] | undefined,
+): DevServerReuse | undefined {
+  if (revisions === undefined || statement.kind !== 'dev-server') return undefined;
+  return {
+    statementSha256: createHash('sha256')
+      .update(deviceApprovalSigningText(statement), 'utf8')
+      .digest('hex'),
+    revisions: [...revisions],
+  };
+}
+
 const stateSchema = z
   .object({
     format: z.literal(1),
@@ -124,7 +153,13 @@ const stateSchema = z
     devices: z.array(registeredApprovalDeviceSchema).max(SAFE_APPROVAL_DEVICES_MAX),
     consumed: z
       .array(
-        z.object({ approvalId: deviceApprovalIdSchema, expiresAt: isoUtcTimestampSchema }).strict(),
+        z
+          .object({
+            approvalId: deviceApprovalIdSchema,
+            expiresAt: isoUtcTimestampSchema,
+            reuse: devServerReuseSchema.optional(),
+          })
+          .strict(),
       )
       .max(SAFE_CONSUMED_APPROVALS_MAX),
     log: z
@@ -267,6 +302,7 @@ function checkStatement(
   statement: DeviceApprovalStatement,
   safe: string,
   now: Date,
+  reuse?: readonly (string | null)[],
 ): void {
   if (statement.safe !== safe) throw new SafeApprovalRefusedError('wrong-safe');
   const at = now.getTime();
@@ -275,7 +311,17 @@ function checkStatement(
     throw new SafeApprovalRefusedError('not-yet-valid');
   }
   if (at >= Date.parse(statement.expiresAt)) throw new SafeApprovalRefusedError('expired');
-  if (state.consumed.some((entry) => entry.approvalId === statement.approvalId)) {
+  const used = state.consumed.find((entry) => entry.approvalId === statement.approvalId);
+  if (used === undefined) return;
+  // Only a dev-server start may use a statement again, and only the very statement first
+  // used, with every protection still at the activation it was first released under.
+  const again = reuseRecord(statement, reuse);
+  if (
+    again === undefined ||
+    used.reuse === undefined ||
+    used.reuse.statementSha256 !== again.statementSha256 ||
+    canonicalJson(used.reuse.revisions) !== canonicalJson(again.revisions)
+  ) {
     throw new SafeApprovalRefusedError('replayed');
   }
 }
@@ -289,9 +335,9 @@ function checkStatement(
 function verifyRegisteredApproval(
   state: SafeApprovalState,
   signed: DeviceSignedApproval,
-  options: { safe: string; now: Date },
+  options: { safe: string; now: Date; reuse?: readonly (string | null)[] | undefined },
 ): RegisteredApprovalDevice {
-  checkStatement(state, signed.statement, options.safe, options.now);
+  checkStatement(state, signed.statement, options.safe, options.now, options.reuse);
   return verifyRegisteredSignature(state, signed);
 }
 
@@ -309,11 +355,21 @@ function consume(
   state: SafeApprovalState,
   statements: readonly DeviceApprovalStatement[],
   now: Date,
+  reuse?: readonly (string | null)[],
 ): SafeApprovalState['consumed'] {
   const live = state.consumed.filter((entry) => Date.parse(entry.expiresAt) > now.getTime());
   const next = [
     ...live,
-    ...statements.map(({ approvalId, expiresAt }) => ({ approvalId, expiresAt })),
+    ...statements
+      // A reused statement keeps the record of its first use.
+      .filter(({ approvalId }) => !live.some((entry) => entry.approvalId === approvalId))
+      .map((statement) => {
+        const record = reuseRecord(statement, reuse);
+        const { approvalId, expiresAt } = statement;
+        return record === undefined
+          ? { approvalId, expiresAt }
+          : { approvalId, expiresAt, reuse: record };
+      }),
   ];
   if (next.length > SAFE_CONSUMED_APPROVALS_MAX) throw new SafeApprovalRefusedError('busy');
   return next;
@@ -784,6 +840,8 @@ interface SafeApprovalTransaction<T> {
   verifyOnly?: boolean;
   retry?: boolean;
   beforeCommit?: () => void | Promise<void>;
+  /** A `dev-server` approval may start again: the protection revisions of its secrets. */
+  reuse?: readonly (string | null)[];
 }
 
 export function transactSafeApproval<T>(
@@ -806,6 +864,7 @@ export function transactSafeApproval<T>(
       beforeCommit,
       afterCommit,
       stopCommit,
+      reuse,
     } = await prepare(state);
     if (approval === undefined && emergency === undefined) return result;
     const now = new Date();
@@ -817,10 +876,10 @@ export function transactSafeApproval<T>(
       verifyRegisteredSignature(state, approval);
       return result;
     }
-    if (approval !== undefined) verifyRegisteredApproval(state, approval, { safe, now });
+    if (approval !== undefined) verifyRegisteredApproval(state, approval, { safe, now, reuse });
     if (verifyOnly === true) return result;
     const consumed =
-      approval === undefined ? state.consumed : consume(state, [approval.statement], now);
+      approval === undefined ? state.consumed : consume(state, [approval.statement], now, reuse);
     const protections =
       protection === undefined
         ? emergency === undefined

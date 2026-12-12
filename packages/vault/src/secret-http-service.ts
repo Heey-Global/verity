@@ -830,7 +830,12 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
       const answer = await releaseCliDeliveries(cliRelease.data, {
         registry: context.placeholders?.(),
         projectOfPeer: (fingerprint) => context.placeholderPeerProject?.(fingerprint),
-        ...createCliApprovalFence(context, resolution, projectId),
+        ...createCliApprovalFence(
+          context,
+          resolution,
+          projectId,
+          cliRelease.data.type === 'dev-server-release',
+        ),
         checkEmergencyUse: (secrets) => assertEmergencyUse(context, projectId, secrets),
         resolve: (source) => resolveSource(context, source, projectId, resolution),
         logReleases: (secrets) => logRelease(context, secrets, projectId),
