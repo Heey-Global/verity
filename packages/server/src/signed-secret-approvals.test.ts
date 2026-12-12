@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   canonicalJson,
+  cliApprovalSecrets,
   deviceApprovalRequestPreimage,
   httpApprovalSecrets,
   type DeviceSignedApproval,
@@ -29,6 +30,9 @@ const row = {
   ...sealed,
 };
 
+/** The secret's stored destinations; none means it reaches a command in plaintext. */
+let storedDestinations: readonly string[] = [];
+
 function deps(
   protection: SecretProtection | Error = 'device',
   rows = [row],
@@ -43,6 +47,10 @@ function deps(
     protectionOf: async () => {
       if (protection instanceof Error) throw protection;
       return protection;
+    },
+    destinations: {
+      destinationsOf: async (_sources, references) =>
+        new Map(references.map((reference) => [reference, storedDestinations])),
     },
     // Within the statements below, which run from 10:00 to 10:05.
     now: () => Date.parse('2026-12-12T10:01:00Z'),
@@ -322,16 +330,83 @@ describe('deciding a card with a protected secret (ADR 0038)', () => {
       });
   });
 
-  it('refuses a protected secret in a command until commands can be signed', async () => {
-    await expect(
-      decide(undefined, {
-        toolName: 'verity_secret_run',
-        request: {
-          command: ['/usr/bin/true'],
-          secrets: [{ secretAlias: 'ATTENDEE_API_KEY', env: 'ATTENDEE_API_KEY' }],
-        },
-      }),
-    ).resolves.toMatchObject({ status: 409, code: 'device_approval_unavailable' });
+  describe('a command', () => {
+    const command = {
+      command: ['/usr/bin/example-cli', 'list'],
+      secrets: [{ secretAlias: 'ATTENDEE_API_KEY', env: 'API_KEY' }],
+    };
+    const placeholder = {
+      reference: 'ATTENDEE_API_KEY',
+      delivery: 'placeholder' as const,
+      destinations: ['api.example.com'],
+    };
+    const cli = (approval?: DeviceSignedApproval) =>
+      decide(approval, { toolName: 'verity_secret_run', request: command });
+    async function signedCli(
+      overrides: Record<string, unknown> = {},
+      delivery: Parameters<typeof cliApprovalSecrets>[2] = [placeholder],
+    ): Promise<DeviceSignedApproval> {
+      const card = (await secretApprovalCard(deps(), 'shop', 'verity_secret_run', command))!;
+      // A command's statement names no host.
+      const statement = { ...(await signed()).statement } as Record<string, unknown>;
+      delete statement.host;
+      return {
+        statement: {
+          ...statement,
+          kind: 'cli',
+          secrets: cliApprovalSecrets(card, command, delivery),
+          requestSha256: sha256(deviceApprovalRequestPreimage('cli', command)),
+          ...overrides,
+        } as DeviceSignedApproval['statement'],
+        signature: 'A'.repeat(86),
+      };
+    }
+
+    it('needs a statement, and takes one for the shown command and its delivery', async () => {
+      storedDestinations = ['api.example.com'];
+      try {
+        await expect(cli()).resolves.toMatchObject({ code: 'device_approval_required' });
+        await expect(cli(await signedCli())).resolves.toEqual({ ok: true });
+        // Without destinations the secret goes out in plaintext, and is signed so.
+        storedDestinations = [];
+        await expect(
+          cli(await signedCli({}, [{ reference: 'ATTENDEE_API_KEY', delivery: 'plaintext' }])),
+        ).resolves.toEqual({ ok: true });
+      } finally {
+        storedDestinations = [];
+      }
+    });
+
+    it('refuses a statement for another command, variable, delivery or destination', async () => {
+      storedDestinations = ['api.example.com'];
+      try {
+        const stale = [
+          await signedCli({
+            requestSha256: sha256(
+              deviceApprovalRequestPreimage('cli', { ...command, command: ['/usr/bin/other'] }),
+            ),
+          }),
+          await signedCli({}, [{ ...placeholder, destinations: ['other.example.com'] }]),
+          await signedCli({}, [{ reference: 'ATTENDEE_API_KEY', delivery: 'plaintext' }]),
+          await signedCli({ kind: 'http', host: 'events.example.com' }),
+        ];
+        const renamed = await signedCli();
+        renamed.statement = {
+          ...renamed.statement,
+          secrets: (renamed.statement as { secrets: object[] }).secrets.map((entry) => ({
+            ...entry,
+            env: 'OTHER_KEY',
+          })),
+        } as DeviceSignedApproval['statement'];
+        for (const approval of [...stale, renamed])
+          await expect(cli(approval)).resolves.toMatchObject({
+            status: 409,
+            code: 'device_approval_stale',
+          });
+      } finally {
+        storedDestinations = [];
+      }
+    });
   });
 
   it('leaves an unreadable protection state to the Safe for one use, but grants nothing', async () => {

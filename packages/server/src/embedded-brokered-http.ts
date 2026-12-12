@@ -293,6 +293,7 @@ export function createEmbeddedBrokeredHttp(
               store: eventStore,
               getProjectBindings: getBrokeredProjectBindings,
               protectionOf,
+              destinations: secretDestinationPolicy,
             },
           }),
       signedApprovalHold,

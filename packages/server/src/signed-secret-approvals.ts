@@ -4,6 +4,7 @@ import {
   brokeredHttpRequestAliases,
   brokeredHttpRequestSchema,
   canonicalJson,
+  cliApprovalSecrets,
   deviceApprovalRequestPreimage,
   httpApprovalSecrets,
   secretApprovalCardSchema,
@@ -18,6 +19,8 @@ import type { EventStore } from '@verity/store';
 
 import { resolveSecretReference, type ProjectSecretSource } from './doppler-secret-reference.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
+import type { SecretDestinationPolicy } from './secret-destination-policy.js';
+import { secretRunDelivery, type SecretDeliveryEntry } from './secret-run-delivery.js';
 
 /**
  * Device-signed approvals of protected secrets (ADR 0038) on the Server's side: what a
@@ -61,6 +64,8 @@ export interface SignedSecretApprovalDeps {
   getProjectBindings: (projectId: string) => Promise<readonly ProjectSecretSource[]>;
   /** The Safe's protection state of one secret, read from the Safe itself. */
   protectionOf: (ownerProjectId: string, secretId: string) => Promise<SecretProtection>;
+  /** Where each secret of a command goes, which a `cli` statement signs. */
+  destinations: Pick<SecretDestinationPolicy, 'destinationsOf'>;
   now?: () => number;
 }
 
@@ -83,7 +88,7 @@ class SecretProtectionUnknownError extends Error {}
  * secret or cannot be read. Doppler references are left out: they cannot be protected.
  */
 export async function secretApprovalCard(
-  deps: SignedSecretApprovalDeps,
+  deps: Omit<SignedSecretApprovalDeps, 'destinations'>,
   projectId: string,
   toolName: string,
   request: unknown,
@@ -171,12 +176,6 @@ export async function checkSignedDecision(
   if (!needed && input.approval === undefined) return { ok: true };
   if (input.scope !== undefined && input.scope !== 'once')
     return refused(400, 'device_approval_once_only', 'A protected secret is allowed once only.');
-  if (needed && input.toolName !== 'verity_http_request')
-    return refused(
-      409,
-      'device_approval_unavailable',
-      'This request cannot use a protected secret yet. Nothing ran.',
-    );
   // The Safe signs and serves a protected request only when it holds every secret.
   let mixed: boolean;
   try {
@@ -223,11 +222,30 @@ export async function checkSignedDecision(
       'device_approval_clock',
       'The approval was signed in the future. Check this device’s time. Nothing ran.',
     );
+  let delivery: SecretDeliveryEntry[] | undefined;
+  if (input.approval.statement.kind === 'cli') {
+    const parsed = trustedCliRequestSchema.safeParse(input.request);
+    try {
+      delivery = parsed.success
+        ? await secretRunDelivery(
+            deps.destinations,
+            await deps.getProjectBindings(input.projectId),
+            parsed.data,
+          )
+        : undefined;
+    } catch {
+      return refused(
+        409,
+        'secret_protection_unknown',
+        'Could not read where this command’s secrets go. Try again.',
+      );
+    }
+  }
   if (
     card === undefined ||
     !(() => {
       try {
-        return statementMatches(card, input.toolName, input.request, input.approval);
+        return statementMatches(card, input.toolName, input.request, input.approval, delivery);
       } catch {
         return false;
       }
@@ -334,7 +352,25 @@ function statementMatches(
   toolName: string,
   request: unknown,
   { statement }: DeviceSignedApproval,
+  delivery: readonly SecretDeliveryEntry[] | undefined,
 ): boolean {
+  const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+  if (statement.kind === 'cli' && toolName === 'verity_secret_run') {
+    const parsed = trustedCliRequestSchema.safeParse(request);
+    if (!parsed.success || delivery === undefined || statement.projectId !== card.projectId)
+      return false;
+    const byEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
+    const signed = statement.secrets.map((entry) =>
+      entry.delivery === 'placeholder'
+        ? { ...entry, destinations: [...entry.destinations].sort() }
+        : entry,
+    );
+    return (
+      statement.requestSha256 === sha256(deviceApprovalRequestPreimage('cli', parsed.data)) &&
+      canonicalJson(signed.sort(byEnv)) ===
+        canonicalJson(cliApprovalSecrets(card, parsed.data, delivery).sort(byEnv))
+    );
+  }
   if (statement.kind !== 'http' || toolName !== 'verity_http_request') return false;
   const parsed = brokeredHttpRequestSchema.safeParse(request);
   if (!parsed.success || statement.projectId !== card.projectId) return false;
