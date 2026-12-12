@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cliApprovalSecrets,
+  devServerApprovalSecrets,
   deviceApprovalStatementSchema,
   httpApprovalSecrets,
   secretApprovalCardSchema,
@@ -118,5 +119,59 @@ describe('secret approval card (ADR 0038)', () => {
       cliApprovalSecrets(card, { secrets: [{ secretAlias: 'OTHER_KEY', env: 'X' }] }, delivery),
     ).toThrow(/OTHER_KEY/u);
     expect(() => cliApprovalSecrets(card, cli, delivery.slice(0, 1))).toThrow(/UNUSED/u);
+  });
+
+  it('yields dev-server entries from the delivery the request itself names', () => {
+    const secrets = devServerApprovalSecrets(card, {
+      secretBindings: [
+        {
+          secretAlias: 'ATTENDEE_API_KEY',
+          env: 'API_KEY',
+          delivery: 'placeholder',
+          destinations: ['z.example.com', 'api.example.com'],
+        },
+        { secretAlias: 'UNUSED', env: 'OTHER', delivery: 'plaintext' },
+      ],
+    });
+    expect(secrets).toEqual([
+      {
+        alias: 'ATTENDEE_API_KEY',
+        secretId: 'secret-attendee_api_key',
+        version: 2,
+        ownerProjectId: 'shop',
+        valueSha256: 'b'.repeat(64),
+        env: 'API_KEY',
+        delivery: 'placeholder',
+        destinations: ['api.example.com', 'z.example.com'],
+      },
+      {
+        alias: 'UNUSED',
+        secretId: 'secret-unused',
+        version: 2,
+        ownerProjectId: 'shop',
+        valueSha256: 'b'.repeat(64),
+        env: 'OTHER',
+        delivery: 'plaintext',
+      },
+    ]);
+    expect(
+      deviceApprovalStatementSchema.safeParse({
+        v: 1,
+        kind: 'dev-server',
+        safe: 'a'.repeat(64),
+        approvalId: 'AAECAwQFBgcICQoLDA0ODw',
+        deviceKeyId: 'c'.repeat(64),
+        issuedAt: '2026-12-12T10:00:00Z',
+        expiresAt: '2026-12-12T22:00:00Z',
+        projectId: card.projectId,
+        secrets,
+        requestSha256: 'd'.repeat(64),
+      }).success,
+    ).toBe(true);
+    expect(() =>
+      devServerApprovalSecrets(card, {
+        secretBindings: [{ secretAlias: 'OTHER_KEY', env: 'X', delivery: 'plaintext' }],
+      }),
+    ).toThrow(/OTHER_KEY/u);
   });
 });

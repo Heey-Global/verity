@@ -69,6 +69,8 @@ export function createCliApprovalFence(
   context: ApprovalContext,
   signal: AbortSignal,
   projectId?: string,
+  /** A dev-server start, whose approval covers restarts until its signed end (ADR 0038). */
+  reusable = false,
 ) {
   let committedRevisions: readonly (string | undefined)[] = [];
   const revisionsFor = (state: SafeApprovalState, secrets: readonly BuiltinIdentity[]) =>
@@ -98,6 +100,7 @@ export function createCliApprovalFence(
           result: undefined,
           approval,
           verifyOnly,
+          ...(reusable ? { reuse: revisions.map((revision) => revision ?? null) } : {}),
           ...(beforeCommit === undefined ? {} : { beforeCommit }),
         };
       }),

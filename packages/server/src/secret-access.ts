@@ -12,6 +12,7 @@ import {
   type SecretPlaceholderRenew,
   type SecretPlaceholderRevoke,
   type DeviceSignedApproval,
+  type ManagedDevServerApprovalRequest,
   type TrustedCliRequest,
 } from '@verity/secret-contracts';
 import {
@@ -22,6 +23,7 @@ import {
   readSafeHybridImportKey,
   readSafeImportKey,
   releaseSafeCliSecrets,
+  releaseSafeDevServerSecrets,
   releaseSecretValue,
   renewSecretPlaceholder,
   resealSafeSecret,
@@ -632,21 +634,27 @@ export function createSecretAccess(
       recordedAt: new Date().toISOString(),
     });
   };
-  const releaseCli: SignedCliRelease = async ({ bindings, person, deliveries, ...input }) => {
-    const socketPath = await requireSafe(secretHttpSocketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+  const signedSources = async (
+    socketPath: string,
+    projectId: string,
+    bindings: readonly ProjectSecretSource[],
+    person: DopplerPerson,
+    deliveries: readonly SignedCliDelivery[],
+    what: string,
+  ) => {
     const sources = [];
     for (const delivery of deliveries) {
       const { builtin, name } = resolveSecretReference(bindings, delivery.reference);
-      // The Safe signs and serves a protected command only when it holds every secret.
+      // The Safe signs and serves a protected run only when it holds every secret.
       if (builtin === undefined)
         throw new DopplerSecretResolutionError(
-          `Secret \`${name}\` is not stored in Verity, so it cannot share a command with a ` +
+          `Secret \`${name}\` is not stored in Verity, so it cannot share a ${what} with a ` +
             'protected secret. Nothing ran and no secret value was exposed.',
           'Doppler binding',
         );
       const source = {
         reference: delivery.reference,
-        ...(await builtinSource(socketPath, { projectId: input.projectId, builtin, person })),
+        ...(await builtinSource(socketPath, { projectId, builtin, person })),
       };
       sources.push(
         delivery.delivery === 'placeholder'
@@ -654,6 +662,40 @@ export function createSecretAccess(
           : { delivery: delivery.delivery, source },
       );
     }
+    return sources;
+  };
+  const releaseDevServer: SignedDevServerRelease = async ({
+    bindings,
+    person,
+    deliveries,
+    ...input
+  }) => {
+    const socketPath = await requireSafe(secretHttpSocketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+    const sources = await signedSources(
+      socketPath,
+      input.projectId,
+      bindings,
+      person,
+      deliveries,
+      'dev server',
+    );
+    try {
+      return await releaseSafeDevServerSecrets({ socketPath, ...input, deliveries: sources });
+    } catch (error) {
+      reportSafeFailure(error, socketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+      throw error;
+    }
+  };
+  const releaseCli: SignedCliRelease = async ({ bindings, person, deliveries, ...input }) => {
+    const socketPath = await requireSafe(secretHttpSocketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+    const sources = await signedSources(
+      socketPath,
+      input.projectId,
+      bindings,
+      person,
+      deliveries,
+      'command',
+    );
     try {
       return await releaseSafeCliSecrets({ socketPath, ...input, deliveries: sources });
     } catch (error) {
@@ -664,6 +706,7 @@ export function createSecretAccess(
   return {
     ...createLocalSecretAccess(resolveSecret, recordUse, releaseBuiltin),
     releaseCli,
+    releaseDevServer,
     placeholders,
     useHttp: (input: UseHttpInput) =>
       useHttpViaSafe(input, {
@@ -714,3 +757,10 @@ export type SignedCliRelease = (input: {
     { delivery: 'plaintext'; value: string } | { delivery: 'placeholder'; placeholder: string }
   )[]
 >;
+
+/** The dev-server counterpart of {@link SignedCliRelease}, with the start's request. */
+export type SignedDevServerRelease = (
+  input: Omit<Parameters<SignedCliRelease>[0], 'request'> & {
+    request: ManagedDevServerApprovalRequest;
+  },
+) => ReturnType<SignedCliRelease>;

@@ -3,6 +3,7 @@ import {
   type ManagedDevServerInstanceRecord,
 } from '@verity/store';
 import type { ManagedServerProviderSnapshot } from '@verity/events';
+import type { SecretApprovalCard } from '@verity/secret-contracts';
 import type { SecretDeliveryEntry } from './secret-run-delivery.js';
 
 // What the app sees of a managed dev server and its running instances.
@@ -32,6 +33,10 @@ export interface ManagedServerView {
   providerSnapshot?: ManagedServerProviderSnapshot | null | undefined;
   /** How each secret reaches the server (ADR 0036); beside the snapshot the app echoes. */
   secretDelivery?: SecretDeliveryEntry[];
+  /** The built-in secrets a device-signed approval names (ADR 0038). */
+  secretApproval?: SecretApprovalCard;
+  /** Until when the stored device approval covers starts; null when a start needs a new one. */
+  deviceApprovalExpiresAt?: string | null;
   id: string;
   name: string;
   command: string;

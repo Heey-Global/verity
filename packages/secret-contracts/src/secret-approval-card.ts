@@ -108,3 +108,36 @@ export function cliApprovalSecrets(
       : { ...signed, delivery: 'plaintext' as const };
   });
 }
+
+/**
+ * The `secrets` of a `dev-server` statement for `request`. The request names each
+ * secret's delivery itself, so App, Server and Safe derive the list from it alone.
+ */
+export function devServerApprovalSecrets(
+  card: SecretApprovalCard,
+  request: {
+    secretBindings: readonly (
+      | { secretAlias: string; env: string; delivery: 'plaintext' }
+      | {
+          secretAlias: string;
+          env: string;
+          delivery: 'placeholder';
+          destinations: readonly string[];
+        }
+    )[];
+  },
+) {
+  return cliApprovalSecrets(
+    card,
+    { secrets: request.secretBindings.map(({ secretAlias, env }) => ({ secretAlias, env })) },
+    request.secretBindings.map((binding) =>
+      binding.delivery === 'placeholder'
+        ? {
+            reference: binding.secretAlias,
+            delivery: 'placeholder' as const,
+            destinations: binding.destinations,
+          }
+        : { reference: binding.secretAlias, delivery: 'plaintext' as const },
+    ),
+  );
+}

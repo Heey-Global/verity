@@ -822,3 +822,16 @@ migrations['0268_planning_open_code_model'] = {
     await sql`alter table sessions drop column planning_model`.execute(db);
   },
 };
+
+migrations['0269_managed_dev_server_device_approval'] = {
+  // The device-signed statement that lets a dev server with protected secrets start
+  // and restart until its signed end (ADR 0038). It holds no secret value.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table managed_dev_servers add column approved_device_approval jsonb`.execute(
+      db,
+    );
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table managed_dev_servers drop column approved_device_approval`.execute(db);
+  },
+};

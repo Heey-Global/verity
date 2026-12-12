@@ -239,6 +239,8 @@ interface ManagedApproval {
   /** The person approving; their approval admits their own secret-bearing starts. */
   approvedBy?: string | null | undefined;
   requiredSecretPermission?: 'execute' | 'code' | undefined;
+  /** The device-signed statement for protected secrets; replaced or cleared by every approval. */
+  deviceApproval?: unknown;
 }
 
 export class ManagedDevServerStore {
@@ -336,10 +338,26 @@ export class ManagedDevServerStore {
       values.secret_bindings = JSON.stringify(
         normalizeManagedDevServerSecretBindings(patch.secretBindings),
       );
+    // A signed statement names the command, directory and secrets; a change spends it.
+    // Compared with the row as it was, so saving an unchanged form keeps it.
+    const unchanged = [
+      values.command === undefined ? undefined : sql<boolean>`command = ${values.command}`,
+      values.workdir === undefined ? undefined : sql<boolean>`workdir = ${values.workdir}`,
+      values.secret_bindings === undefined
+        ? undefined
+        : sql<boolean>`secret_bindings = ${values.secret_bindings}::jsonb`,
+    ].filter((check) => check !== undefined);
+    const signed =
+      unchanged.length === 0
+        ? {}
+        : {
+            approved_device_approval: sql`case when ${sql.join(unchanged, sql` and `)}
+              then approved_device_approval else null end` as unknown as string | null,
+          };
     try {
       const row = await this.db
         .updateTable('managed_dev_servers')
-        .set({ ...values, updated_at: sql`now()` as unknown as string })
+        .set({ ...values, ...signed, updated_at: sql`now()` as unknown as string })
         .where('id', '=', id)
         .returningAll()
         .executeTakeFirst();
@@ -369,6 +387,26 @@ export class ManagedDevServerStore {
       .where('id', '=', id)
       .executeTakeFirst();
     return row?.approved_provider_authority ?? undefined;
+  }
+
+  /** The device-signed statement of the current approval, unparsed; undefined without one. */
+  async approvedDeviceApproval(id: string): Promise<unknown> {
+    const row = await this.db
+      .selectFrom('managed_dev_servers')
+      .select('approved_device_approval')
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return row?.approved_device_approval ?? undefined;
+  }
+
+  /** Drops a statement the Safe refused or that expired, only if it is still the stored one. */
+  async clearDeviceApproval(id: string, approvalId: string): Promise<void> {
+    await this.db
+      .updateTable('managed_dev_servers')
+      .set({ approved_device_approval: null, updated_at: sql`now()` as unknown as string })
+      .where('id', '=', id)
+      .where(sql<boolean>`approved_device_approval->'statement'->>'approvalId' = ${approvalId}`)
+      .execute();
   }
 
   /**
@@ -407,6 +445,7 @@ export class ManagedDevServerStore {
           approved_workdir: null,
           approved_by_user_id: null,
           approved_secret_bindings: '[]',
+          approved_device_approval: null,
           updated_at: sql`now()` as unknown as string,
         })
         .where('id', 'in', ids)
@@ -450,6 +489,8 @@ export class ManagedDevServerStore {
         approved_secret_bindings: JSON.stringify(
           normalizeManagedDevServerSecretBindings(seen.secretBindings),
         ),
+        approved_device_approval:
+          seen.deviceApproval === undefined ? null : JSON.stringify(seen.deviceApproval),
         updated_at: sql`now()` as unknown as string,
       })
       .where('id', '=', id)
