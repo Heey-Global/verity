@@ -348,18 +348,32 @@ function statementMatches(
  */
 /** More open signed decisions than any person answers within a statement's lifetime. */
 const SIGNED_APPROVALS_HELD_MAX = 1024;
+/** One session's share, so a single session cannot fill the Server's. */
+const SIGNED_APPROVALS_SESSION_MAX = 32;
 
 export function createSignedApprovalHold(now: () => number = Date.now) {
   const held = new Map<string, DeviceSignedApproval>();
   const key = (sessionId: string, cardId: string) => JSON.stringify([sessionId, cardId]);
   const live = (approval: DeviceSignedApproval) => Date.parse(approval.statement.expiresAt) > now();
   return {
-    /** False when another allow of this card holds a statement still: it decides. */
-    hold(this: void, sessionId: string, cardId: string, approval: DeviceSignedApproval): boolean {
+    /**
+     * `busy` when another allow of this card holds a statement still: that one decides.
+     * `full` when this session, or the Server, holds as many as it keeps.
+     */
+    hold(
+      this: void,
+      sessionId: string,
+      cardId: string,
+      approval: DeviceSignedApproval,
+    ): 'held' | 'busy' | 'full' {
       for (const [entry, value] of held) if (!live(value)) held.delete(entry);
-      if (held.has(key(sessionId, cardId)) || held.size >= SIGNED_APPROVALS_HELD_MAX) return false;
+      if (held.has(key(sessionId, cardId))) return 'busy';
+      const prefix = JSON.stringify([sessionId, '']).slice(0, -3);
+      const ofSession = [...held.keys()].filter((entry) => entry.startsWith(prefix)).length;
+      if (held.size >= SIGNED_APPROVALS_HELD_MAX || ofSession >= SIGNED_APPROVALS_SESSION_MAX)
+        return 'full';
       held.set(key(sessionId, cardId), approval);
-      return true;
+      return 'held';
     },
     /** The statement for this card, once: a second run of the same card gets none. */
     take(this: void, sessionId: string, cardId: string): DeviceSignedApproval | undefined {

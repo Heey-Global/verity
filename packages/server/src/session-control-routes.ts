@@ -197,14 +197,22 @@ export function registerSessionControlRoutes(
       body.updatedInput === undefined &&
       deps.dockerSessionGrants?.offered(id, toolUseId) === true;
     // Held before deciding: the run can start as soon as the card is allowed.
-    if (
-      deviceApproval !== undefined &&
-      deps.signedApprovals?.hold.hold(id, toolUseId, deviceApproval) === false
-    ) {
+    const held =
+      deviceApproval === undefined
+        ? undefined
+        : deps.signedApprovals?.hold.hold(id, toolUseId, deviceApproval);
+    if (held === 'busy') {
       reply.code(409);
       return {
         code: 'permission_decision_in_progress',
         error: `permission '${toolUseId}' for session '${id}' is already being decided`,
+      };
+    }
+    if (held === 'full') {
+      reply.code(503);
+      return {
+        code: 'device_approval_capacity',
+        error: 'Too many approvals are waiting to run. Try again in a few minutes. Nothing ran.',
       };
     }
     let decided: boolean;

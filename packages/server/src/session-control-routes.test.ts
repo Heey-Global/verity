@@ -268,7 +268,7 @@ describe('Session control routes', () => {
     const routesWith = (check: Awaited<ReturnType<SignedCheck>>) => {
       const signedApprovals = {
         check: vi.fn<SignedCheck>(async () => check),
-        hold: { hold: vi.fn(() => true), drop: vi.fn() },
+        hold: { hold: vi.fn((): 'held' | 'busy' | 'full' => 'held'), drop: vi.fn() },
       };
       const routes = Fastify();
       registerSessionControlRoutes(routes, { ...deps, signedApprovals });
@@ -315,10 +315,14 @@ describe('Session control routes', () => {
 
     it('lets the first held statement decide, refusing a second allow of the card', async () => {
       const { signedApprovals, allow } = routesWith({ ok: true });
-      signedApprovals.hold.hold.mockReturnValueOnce(false);
+      signedApprovals.hold.hold.mockReturnValueOnce('busy');
       const refused = await allow({ deviceApproval: approval });
       expect(refused.statusCode).toBe(409);
       expect(refused.json()).toMatchObject({ code: 'permission_decision_in_progress' });
+      signedApprovals.hold.hold.mockReturnValueOnce('full');
+      const full = await allow({ deviceApproval: approval });
+      expect(full.statusCode).toBe(503);
+      expect(full.json()).toMatchObject({ code: 'device_approval_capacity' });
       expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
       expect(signedApprovals.hold.drop).not.toHaveBeenCalled();
     });

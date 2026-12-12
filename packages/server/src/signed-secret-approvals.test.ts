@@ -377,9 +377,9 @@ describe('held statements', () => {
     expect(hold.take('s1', 'other')).toBeUndefined();
     expect(hold.take('s1', 'card')).toBe(approval);
     expect(hold.take('s1', 'card')).toBeUndefined();
-    expect(hold.hold('s1', 'card', approval)).toBe(true);
+    expect(hold.hold('s1', 'card', approval)).toBe('held');
     // A second allow of the same card does not replace the statement already held.
-    expect(hold.hold('s1', 'card', await signed())).toBe(false);
+    expect(hold.hold('s1', 'card', await signed())).toBe('busy');
     // A losing allow of the same card drops its own statement, never the winner's.
     hold.drop('s1', 'card', await signed());
     expect(hold.take('s1', 'card')).toBe(approval);
@@ -387,9 +387,14 @@ describe('held statements', () => {
     hold.drop('s1', 'card', approval);
     expect(hold.take('s1', 'card')).toBeUndefined();
     hold.hold('s1', 'card', approval);
-    // Bounded: a flood of decisions whose runs never come cannot grow it without end.
-    for (let i = 0; i < 1023; i += 1) hold.hold('s1', `flood-${String(i)}`, approval);
-    expect(hold.hold('s1', 'one-too-many', approval)).toBe(false);
+    // Bounded: a flood of decisions whose runs never come fills one session's share only,
+    // and the Server's as a whole stays bounded too.
+    for (let i = 1; i < 32; i += 1) hold.hold('s1', `flood-${String(i)}`, approval);
+    expect(hold.hold('s1', 'one-too-many', approval)).toBe('full');
+    expect(hold.hold('s10', 'card', approval)).toBe('held');
+    for (let s = 0; s < 40; s += 1)
+      for (let i = 0; i < 32; i += 1) hold.hold(`other-${String(s)}`, String(i), approval);
+    expect(hold.hold('s2', 'card', approval)).toBe('full');
     now = Date.parse('2026-12-12T10:05:00Z');
     expect(hold.take('s1', 'card')).toBeUndefined();
   });
