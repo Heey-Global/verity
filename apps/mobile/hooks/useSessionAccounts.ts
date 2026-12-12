@@ -43,6 +43,7 @@ function atLimit(limits: readonly ProviderLimitSummary[], id: string, nowSeconds
 }
 
 export interface SessionAccountChoice {
+  usesInstanceLogins?: boolean | undefined;
   /** The picker's account groups, with fewer than two accounts none; absent
    *  when there is nothing to show beside the headings either. */
   picker: EngineAccounts | undefined;
@@ -80,6 +81,7 @@ export function useSessionAccounts({
   switchModel: (model: string, account?: string | null, from?: string | null) => void;
 }): SessionAccountChoice {
   const [connections, setConnections] = useState<Connection[]>([]);
+  const [usesInstanceLogins, setUsesInstanceLogins] = useState<boolean>();
   const [openCodeNamedAccounts, setOpenCodeNamedAccounts] = useState(false);
   const [limits, setLimits] = useState<ProviderLimitSummary[]>([]);
   const blocked = notice?.level === 'blocked';
@@ -92,6 +94,7 @@ export function useSessionAccounts({
       if (!current) return;
       if (listed.status === 'fulfilled') {
         setConnections(listed.value.connections);
+        setUsesInstanceLogins(listed.value.usesInstanceLogins);
         setOpenCodeNamedAccounts(listed.value.openCodeNamedAccounts === true);
       }
       if (read.status === 'fulfilled') setLimits(read.value);
@@ -159,6 +162,7 @@ export function useSessionAccounts({
     : undefined;
   if (own.length < 2 || model === undefined)
     return {
+      usesInstanceLogins,
       picker:
         sources === undefined && openCodeGroups === undefined
           ? undefined
@@ -188,6 +192,7 @@ export function useSessionAccounts({
         )
       : undefined;
   return {
+    usesInstanceLogins,
     picker,
     changes,
     switchTo,

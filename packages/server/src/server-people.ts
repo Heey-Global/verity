@@ -46,16 +46,12 @@ import {
 } from './server-support.js';
 import type { ServerContext } from './server-context.js';
 import type { AgentLoginService } from './agent-login.js';
-import type { ModelList } from './server-types.js';
 
 // People in shared projects, as the Server wires them (ADR 0023): each person's own
 // accounts, models and settings routes. Installed from buildServer
 // (docs/adr/0029-module-boundaries-and-file-size.md).
 
-type AvailableModels = (options?: {
-  allowLegacyCodexFallback?: boolean;
-  viewer?: string | undefined;
-}) => Promise<ModelList>;
+type AvailableModels = import('./server-models.js').ServerModels['availableModels'];
 
 /**
  * Each account's own quota probe (ADR 0023 §3, §3a): the instance probes serve

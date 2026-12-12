@@ -67,10 +67,7 @@ export interface SessionCreateRouteDeps extends Pick<
     viewer: string,
     projectId: string | null,
   ) => Promise<'allow' | 'forbidden' | 'not_found'>;
-  availableModels: (options: {
-    allowLegacyCodexFallback?: boolean;
-    viewer?: string | undefined;
-  }) => Promise<{ models: string[]; default?: string | undefined }>;
+  availableModels: import('./server-models.js').ServerModels['availableModels'];
   deleteSessionEverywhere: (id: string) => Promise<boolean>;
   PROJECT_MODEL_ERROR: string;
   isSleepLifecycleState: (state: ProjectRecord['state']) => boolean;
@@ -186,9 +183,15 @@ export function registerSessionCreateRoute(
           effectiveModel =
             body.model ??
             resolveProjectDefaultModel(
-              await deps.availableModels({ allowLegacyCodexFallback: true }),
+              await deps.availableModels({
+                allowLegacyCodexFallback: true,
+                viewer,
+                instanceControl: true,
+              }),
               projectSettings,
-              deps.isProjectSessionModel,
+              (model) =>
+                deps.isProjectSessionModel(model) &&
+                controlOpenCodeSelectionRefusal(model, viewer) === undefined,
             );
           if (effectiveModel === undefined) {
             reply.code(400);
@@ -295,7 +298,8 @@ export function registerSessionCreateRoute(
         if (body.model === undefined) {
           const available = await deps.availableModels({
             allowLegacyCodexFallback: true,
-            viewer: controlRunner ? undefined : viewer,
+            viewer,
+            instanceControl: controlRunner,
           });
           const settings = projectSettings;
           effectiveModel = preselectModel(
@@ -333,7 +337,8 @@ export function registerSessionCreateRoute(
         if (effectiveModel === undefined && allowedAgents !== null) {
           const available = await deps.availableModels({
             allowLegacyCodexFallback: true,
-            viewer: controlRunner ? undefined : viewer,
+            viewer,
+            instanceControl: controlRunner,
           });
           const remembered = await deps.eventStore.getLastCreatedSessionModel(project.id);
           effectiveModel =
@@ -342,7 +347,14 @@ export function registerSessionCreateRoute(
             deps.isProjectSessionModel(remembered) &&
             isModelAllowedForProject(remembered, projectSettings)
               ? remembered
-              : resolveProjectDefaultModel(available, projectSettings, deps.isProjectSessionModel);
+              : resolveProjectDefaultModel(
+                  available,
+                  projectSettings,
+                  (model) =>
+                    deps.isProjectSessionModel(model) &&
+                    (!controlRunner ||
+                      controlOpenCodeSelectionRefusal(model, viewer) === undefined),
+                );
           if (effectiveModel === undefined) {
             reply.code(400);
             return { error: new NoAllowedAgentError(allowedAgents).message };
@@ -458,7 +470,8 @@ export function registerSessionCreateRoute(
     if (effectiveModel === undefined) {
       const available = await deps.availableModels({
         allowLegacyCodexFallback: true,
-        viewer: controlRunner ? undefined : viewer,
+        viewer,
+        instanceControl: controlRunner,
       });
       const remembered = await deps.eventStore.getLastCreatedSessionModel(projectId ?? null);
       const lastUsed =

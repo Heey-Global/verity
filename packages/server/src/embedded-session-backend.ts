@@ -1,3 +1,4 @@
+import { refreshInstanceOpenCodeConfig } from './embedded-provider-credentials.js';
 import { openCodeProvidersFor, parseOpenCodeModel } from './opencode-access.js';
 import type { EventStore, ProjectRecord } from '@verity/store';
 import { sandboxNotReadyError } from '@verity/events';
@@ -12,7 +13,6 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import type { DockerClient } from './docker.js';
 import {
-  materializeOpenCodeSettings,
   materializePersonalOpenCodeSettings,
   projectClonePath,
   type ProvisionerImpl,
@@ -255,16 +255,10 @@ export function createEmbeddedSessionBackend(
         const namedOpenCode =
           parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined;
         if (isOpenCodeSession && (!turnSandbox.projectDefault || namedOpenCode)) {
-          const providers = await openCodeProvidersFor(store, turnSandbox.userId);
           if (turnSandbox.projectDefault) {
-            materializeOpenCodeSettings(
-              await store.getVeritySettings(),
-              secretRoot,
-              config.claudeConnectorPort,
-              undefined,
-              providers,
-            );
+            await refreshInstanceOpenCodeConfig(store, secretRoot, config.claudeConnectorPort);
           } else {
+            const providers = await openCodeProvidersFor(store, turnSandbox.userId);
             if (!providers.some(({ id }) => id === turnAccount.openCodeConnectionId))
               throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
             materializePersonalOpenCodeSettings(

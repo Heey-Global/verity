@@ -75,7 +75,11 @@ export function installControlSession(
         settings?.allowedAgents == null
           ? (own ?? DEFAULT_MODEL)
           : resolveProjectDefaultModel(
-              await availableModels({ allowLegacyCodexFallback: true }),
+              await availableModels({
+                allowLegacyCodexFallback: true,
+                viewer,
+                instanceControl: true,
+              }),
               { ...settings, defaultModel: own },
               (candidate) =>
                 isProjectSessionModel(candidate) &&

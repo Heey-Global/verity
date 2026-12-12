@@ -448,6 +448,12 @@ describe('POST /sessions/:id/turns', () => {
       payload: { prompt: 'go' },
     };
     try {
+      const catalog = await secondary.inject('/models?projectId=control');
+      expect(catalog.statusCode).toBe(200);
+      expect(catalog.json().models).not.toContain('verity/test-model');
+      expect(catalog.json().default).not.toBe('verity/test-model');
+      const ownerCatalog = await app.inject('/models?projectId=control');
+      expect(ownerCatalog.json().models).toContain('verity/test-model');
       const refused = await secondary.inject(input);
       expect(refused.statusCode).toBe(400);
       expect(refused.json().error).toContain('instance owner');

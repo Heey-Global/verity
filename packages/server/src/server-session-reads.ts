@@ -1,4 +1,4 @@
-import { parseOpenCodeModel } from './opencode-access.js';
+import { controlOpenCodeSelectionRefusal } from './opencode-access.js';
 import { registerAttachmentRoute } from './attachment-route.js';
 import { diskSpaceAt } from './disk-space.js';
 import type { FastifyInstance } from 'fastify';
@@ -297,7 +297,7 @@ export function installSessionReads(
     listModels: async (projectId, viewer) => {
       if (projectId === undefined) return availableModels({ viewer });
       const controlPlane = (await deps.eventStore.getProject(projectId))?.kind === 'control_plane';
-      const available = await availableModels({ viewer: controlPlane ? undefined : viewer });
+      const available = await availableModels({ viewer, instanceControl: controlPlane });
       const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
       // The default offered is the person's own for this project, within its agent rule.
       const own =
@@ -311,7 +311,8 @@ export function installSessionReads(
           : {
               ...settings,
               defaultModel:
-                controlPlane && parseOpenCodeModel(own ?? undefined)?.connectionId !== undefined
+                controlPlane &&
+                controlOpenCodeSelectionRefusal(own ?? undefined, viewer) !== undefined
                   ? null
                   : own,
             },

@@ -25,19 +25,27 @@ type ClaudeSync = ReturnType<typeof startClaudeCredentialSync>;
 type OpenCodeSettingsStore = Parameters<typeof openCodeProvidersFor>[0] &
   Pick<EventStore, 'getVeritySettings'>;
 
-const instanceProjection = new WeakMap<OpenCodeSettingsStore, number>();
+interface InstanceProjection {
+  done?: Promise<void>;
+}
 
-async function refreshInstanceOpenCodeConfig(
+const instanceProjection = new WeakMap<OpenCodeSettingsStore, InstanceProjection>();
+
+export function refreshInstanceOpenCodeConfig(
   store: OpenCodeSettingsStore,
   secretRoot: string,
   port: number | undefined,
 ): Promise<void> {
-  const projection = (instanceProjection.get(store) ?? 0) + 1;
+  const projection: InstanceProjection = {};
   instanceProjection.set(store, projection);
-  const accounts = await openCodeProvidersFor(store, legacyAdministratorId);
-  const settings = await store.getVeritySettings();
-  if (instanceProjection.get(store) === projection)
+  projection.done = (async () => {
+    const accounts = await openCodeProvidersFor(store, legacyAdministratorId);
+    const settings = await store.getVeritySettings();
+    const latest = instanceProjection.get(store);
+    if (latest !== projection) return latest?.done;
     materializeOpenCodeSettings(settings, secretRoot, port, undefined, accounts);
+  })();
+  return projection.done;
 }
 
 /** Project changed personal OpenCode logins into their existing directory mounts. */
