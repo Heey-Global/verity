@@ -277,6 +277,23 @@ export function createManagedDevServerSecretResolver(options: {
           );
         let released: Awaited<ReturnType<SignedDevServerRelease>> = [];
         const delivery = await deliverSigned(input, async (requests) => {
+          // Destinations changed since the approval: the statement no longer covers the
+          // start. The Safe would refuse it and so spend an approval still good for the
+          // configuration it names.
+          const sorted = (list: readonly string[]) => JSON.stringify([...list].sort());
+          if (
+            request.secretBindings.some((signedBinding) => {
+              const placeholder = requests.get(signedBinding.secretAlias);
+              return signedBinding.delivery === 'placeholder'
+                ? placeholder === undefined ||
+                    sorted(placeholder.destinations) !== sorted(signedBinding.destinations)
+                : placeholder !== undefined;
+            })
+          )
+            throw new ManagedDevServerApprovalNeededError(
+              'Where its secrets go changed since the approval. Approve again. No server was ' +
+                'started.',
+            );
           const deliveries = request.secretBindings.map(({ secretAlias: reference }) => {
             const placeholder = requests.get(reference);
             if (placeholder !== undefined)
@@ -285,18 +302,6 @@ export function createManagedDevServerSecretResolver(options: {
             if (!plaintext.has(reference)) throw new Error('provider binding changed');
             return { reference, delivery: 'plaintext' as const };
           });
-          // Destinations changed since the approval: the statement no longer covers the
-          // start, which the Safe would refuse and so spend an approval still good for the
-          // configuration it names.
-          if (
-            deliveries.some(
-              (entry, index) => entry.delivery !== request.secretBindings[index]!.delivery,
-            )
-          )
-            throw new ManagedDevServerApprovalNeededError(
-              'Where its secrets go changed since the approval. Approve again. No server was ' +
-                'started.',
-            );
           released = await releaseDevServer({
             projectId,
             bindings: projectBindings,

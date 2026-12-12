@@ -34,6 +34,8 @@ function setup(options: {
   release?: SignedDevServerRelease;
   /** Placeholder requests under the destinations stored at the start. */
   requests?: ReadonlyMap<string, never>;
+  /** The secret's stored destinations, from which the approved delivery follows. */
+  destinations?: readonly string[];
 }) {
   const resolveSecret = vi.fn(async () => new TextEncoder().encode('unsigned-value'));
   const releaseDevServer = vi.fn<SignedDevServerRelease>(
@@ -51,13 +53,35 @@ function setup(options: {
         return { placeholders: new Map(issued), delivered: [], release: () => Promise.resolve() };
       },
     },
-    destinations: NO_SECRET_DESTINATIONS,
+    destinations:
+      options.destinations === undefined
+        ? NO_SECRET_DESTINATIONS
+        : {
+            destinationsOf: async (_sources, references) =>
+              new Map(references.map((reference) => [reference, [...options.destinations!]])),
+          },
     getProjectBindings: async () => projectBindings,
     secretAccess: { ...createLocalSecretAccess(resolveSecret), releaseDevServer },
     deviceApproval: { forStart: vi.fn(options.forStart ?? (async () => approval)), refused },
   });
   return {
-    start: () => resolve('shop', bindings, authority, 'lena', 'instance-1', run),
+    start: () =>
+      resolve(
+        'shop',
+        bindings,
+        options.destinations === undefined
+          ? authority
+          : managedDevServerProviderSnapshot(projectBindings, bindings, [
+              {
+                reference: 'STRIPE_SECRET_KEY',
+                delivery: 'placeholder',
+                destinations: options.destinations,
+              },
+            ]).authority,
+        'lena',
+        'instance-1',
+        run,
+      ),
     resolveSecret,
     releaseDevServer,
     refused,
@@ -131,7 +155,17 @@ describe('starting a managed dev server with protected secrets (ADR 0038)', () =
   // Destinations changed after the approval; the statement still covers what it names.
   it('keeps the statement and leaves the Safe alone when the delivery drifted', async () => {
     const { start, releaseDevServer, refused } = setup({
-      requests: new Map([['STRIPE_SECRET_KEY', {} as never]]),
+      requests: new Map([['STRIPE_SECRET_KEY', { destinations: ['api.stripe.com'] } as never]]),
+    });
+    await expect(start()).rejects.toThrow('Where its secrets go changed');
+    expect(releaseDevServer).not.toHaveBeenCalled();
+    expect(refused).not.toHaveBeenCalled();
+  });
+
+  it('keeps the statement when a placeholder’s destinations changed', async () => {
+    const { start, releaseDevServer, refused } = setup({
+      destinations: ['api.stripe.com'],
+      requests: new Map([['STRIPE_SECRET_KEY', { destinations: ['other.example'] } as never]]),
     });
     await expect(start()).rejects.toThrow('Where its secrets go changed');
     expect(releaseDevServer).not.toHaveBeenCalled();
