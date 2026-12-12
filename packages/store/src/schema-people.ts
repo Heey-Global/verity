@@ -50,6 +50,8 @@ interface ProviderConnectionsTable {
   credential: string;
   base_url: ColumnType<string | null, string | null | undefined, string | null>;
   models: ColumnType<string | null, string | null | undefined, string | null>;
+  /** OpenCode models switched off; newly discovered ones stay on. */
+  disabled_models: ColumnType<string | null, string | null | undefined, string | null>;
   /** The administrator who signed a managed account in. */
   managed_by: ColumnType<string | null, string | null | undefined, string | null>;
   /** Whether the provider still accepts the account's sign-in (ADR 0023 §3a). */
@@ -70,6 +72,8 @@ interface SharedOpenCodeAccessTable {
   credential: string;
   base_url: string;
   models: ColumnType<string | null, string | null | undefined, string | null>;
+  /** OpenCode models switched off; newly discovered ones stay on. */
+  disabled_models: ColumnType<string | null, string | null | undefined, string | null>;
   /** Serves every active member, not only the granted ones. */
   all_members: ColumnType<boolean, boolean | undefined, boolean>;
   managed_by: ColumnType<string | null, string | null | undefined, string | null>;

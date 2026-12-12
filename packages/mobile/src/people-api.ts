@@ -128,6 +128,10 @@ const providerConnectionSchema = z.object({
   /** The account new sessions start on; older servers had one per provider. */
   isDefault: z.boolean().default(true),
   signIn: signInStateSchema,
+  /** Of the person's own OpenCode accounts: everything the provider listed
+   *  (`models` holds the enabled ones) and what they switched off. */
+  catalogModels: z.array(z.string()).optional(),
+  disabledModels: z.array(z.string()).optional(),
 });
 export type ProviderConnection = z.infer<typeof providerConnectionSchema>;
 export const providerConnectionsSchema = z.preprocess(
@@ -157,6 +161,8 @@ const openCodeConnectionSchema = z.object({
   provider: z.literal('opencode'),
   baseUrl: z.string(),
   models: z.array(z.string()),
+  /** The account that was saved; older servers do not name it. */
+  id: z.string().optional(),
 });
 
 const teamJoinedSchema = z.object({

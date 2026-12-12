@@ -26,7 +26,7 @@ const PROVIDERS: { provider: ProviderConnectionKind; title: string; connect: str
   {
     provider: 'opencode',
     title: 'OpenCode',
-    connect: 'Connect with a provider address and API key',
+    connect: 'Any OpenAI-compatible provider with an API key',
   },
 ];
 
@@ -51,6 +51,12 @@ function ProviderMark({ provider }: { provider: ProviderConnectionKind }) {
 
 type Connection = ProviderConnections['connections'][number];
 
+/** How many models an OpenCode account offers its sessions. */
+function modelCount(connection: Connection): string {
+  const count = connection.models.length;
+  return count === 1 ? '1 model' : `${String(count)} models`;
+}
+
 /**
  * What a row says about an account: whose it is. An expired one also says what
  * to do — a managed one is signed in again by the administrator — and, as its
@@ -62,7 +68,8 @@ function accountSubtitle(connection: Connection, several: boolean): string | und
   // The same two words for every provider: the shared OpenCode access is
   // managed for them like an assigned account (ADR 0023 §3b).
   const whose = connection.managed ? 'Managed' : 'Personal';
-  if (connection.signIn !== 'expired') return whose;
+  if (connection.signIn !== 'expired')
+    return connection.provider === 'opencode' ? `${whose} · ${modelCount(connection)}` : whose;
   const marked =
     several && connection.isDefault && whose !== undefined ? `${whose} · Default` : whose;
   return connection.managed ? `${marked} · ask your administrator` : marked;
@@ -162,22 +169,13 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                       onPress={() => open(connection, title)}
                     />
                   ))}
-                  {provider === 'opencode' &&
-                  (namedAccounts || own.length > 0) &&
-                  accounts.usesInstanceLogins &&
-                  own.every((connection) => connection.id !== undefined) ? (
-                    <Row
-                      leading={{ icon: 'settings', quiet: true }}
-                      title="Instance OpenCode settings"
-                      navigates
-                      onPress={() => router.push('/settings/ai-accounts/opencode')}
-                    />
-                  ) : null}
                   {canAdd ? (
                     <Row
                       leading={{ icon: 'plus', quiet: true }}
                       title={`Add ${title} account`}
                       subtitle={connectText}
+                      // The whole row adds, not only its button.
+                      onPress={() => connect(provider, own.length > 0)}
                       trailing={
                         <Button
                           label="Add"

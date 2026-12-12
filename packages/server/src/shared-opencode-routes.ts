@@ -26,6 +26,9 @@ const saveBody = z
     label: z.string().trim().min(1).max(60).nullable().optional(),
   })
   .strict();
+const modelsBody = z
+  .object({ disabled: z.array(z.string().trim().min(1).max(512)).max(5000) })
+  .strict();
 const allMembersBody = z.object({ allMembers: z.boolean() }).strict();
 const grantParams = z.object({ userId: z.string().min(1).max(200) }).strict();
 const grantBody = z.object({ granted: z.boolean() }).strict();
@@ -123,6 +126,8 @@ export function installSharedOpenCode(
               label: access.label,
               baseUrl: access.baseUrl,
               models: (access.models ?? '').split('\n').filter(Boolean),
+              catalogModels: (access.catalogModels ?? '').split('\n').filter(Boolean),
+              disabledModels: (access.disabledModels ?? '').split('\n').filter(Boolean),
               allMembers: access.allMembers,
               grantees: access.grantees,
               updatedAt: access.updatedAt.toISOString(),
@@ -193,6 +198,24 @@ export function installSharedOpenCode(
     });
     if (removed === undefined) return reply.code(404).send({ error: 'no shared access' });
     await audit(userId, { action: 'removed', accessId: removed });
+    return reply.code(204).send();
+  });
+
+  // Which of the provider's models members may use. Models it lists later stay on.
+  app.put('/shared-opencode/models', async (request, reply) => {
+    const userId = viewerId(request);
+    if (!(await administrator(userId))) return reply.code(403).send({ error: 'forbidden' });
+    const body = modelsBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: 'invalid model choice' });
+    const access = await shared().status();
+    if (access === undefined) return reply.code(404).send({ error: 'no shared access' });
+    const changed = await changePermissions(userId, () =>
+      shared().setDisabledModels(access.id, body.data.disabled),
+    );
+    if (changed === undefined)
+      return reply
+        .code(409)
+        .send({ error: 'the shared OpenCode access changed; reload and retry' });
     return reply.code(204).send();
   });
 

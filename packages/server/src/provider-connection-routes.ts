@@ -31,6 +31,10 @@ const loginBody = z
   .optional();
 const defaultBody = z.object({ connectionId: connectionId.nullable() }).strict();
 const renameBody = z.object({ label: z.string().trim().min(1).max(60).nullable() }).strict();
+/** The models of an OpenCode account its sessions may not use. */
+const disabledModelsBody = z
+  .object({ disabled: z.array(z.string().trim().min(1).max(512)).max(5000) })
+  .strict();
 const openCodeBody = z
   .object({
     baseUrl: z.string().trim().url().max(2048),
@@ -121,6 +125,13 @@ export function registerProviderConnectionRoutes(
           updatedAt: connection.updatedAt.toISOString(),
           label: connection.label,
           managed: connection.kind === 'managed',
+          // The person's own choice of models; a managed account's is not theirs to see.
+          ...(connection.provider === 'opencode' && connection.kind === 'personal'
+            ? {
+                catalogModels: models(connection.catalogModels),
+                disabledModels: models(connection.disabledModels),
+              }
+            : {}),
           isDefault:
             connection.provider === 'opencode'
               ? connection.id === defaultOpenCode?.id
@@ -248,6 +259,7 @@ export function registerProviderConnectionRoutes(
         .send({ error: 'this address and key did not answer with a model list' });
     }
     const config = { credential: apiKey, baseUrl, models: models.join('\n') };
+    let createdId: string | undefined;
     try {
       await persist(
         userId,
@@ -265,7 +277,7 @@ export function registerProviderConnectionRoutes(
             )
               throw new AccountNotFound();
           } else if (account === 'add') {
-            await connections.add(
+            createdId = await connections.add(
               userId,
               'opencode',
               { ...config, label: label ?? null },
@@ -291,7 +303,38 @@ export function registerProviderConnectionRoutes(
       throw error;
     }
     reply.header('cache-control', 'no-store');
-    return { provider: 'opencode', baseUrl, models };
+    const savedId = createdId ?? id;
+    return {
+      provider: 'opencode',
+      baseUrl,
+      models,
+      ...(savedId === undefined ? {} : { id: savedId }),
+    };
+  });
+
+  // Which models of one of the person's own OpenCode accounts their sessions
+  // offer. Models the provider lists later stay on.
+  app.put('/me/provider-connections/accounts/:connectionId/models', async (request, reply) => {
+    const { connectionId: id } = accountParams.parse(request.params);
+    const input = disabledModelsBody.safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ error: 'invalid model choice' });
+    const userId = viewerId(request);
+    const outcome = { changed: false };
+    // In the person's queue, so their sandboxes are reprojected with the choice.
+    await persist(
+      userId,
+      'opencode',
+      async () => {
+        outcome.changed = await deps.store.userProviderConnections.setDisabledModels(
+          userId,
+          id,
+          input.data.disabled,
+        );
+      },
+      id,
+    );
+    if (!outcome.changed) return reply.code(404).send({ error: 'account not found' });
+    return reply.code(204).send();
   });
 
   // One of the person's own accounts (ADR 0023 §3a). A managed account is not

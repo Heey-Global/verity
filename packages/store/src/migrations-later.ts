@@ -835,3 +835,16 @@ migrations['0269_managed_dev_server_device_approval'] = {
     await sql`alter table managed_dev_servers drop column approved_device_approval`.execute(db);
   },
 };
+
+// OpenCode accounts remember which discovered models are switched off; models
+// the provider adds later stay on. Existing accounts keep every model.
+migrations['0270_opencode_disabled_models'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table provider_connections add column disabled_models text`.execute(db);
+    await sql`alter table shared_opencode_access add column disabled_models text`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table shared_opencode_access drop column disabled_models`.execute(db);
+    await sql`alter table provider_connections drop column disabled_models`.execute(db);
+  },
+};

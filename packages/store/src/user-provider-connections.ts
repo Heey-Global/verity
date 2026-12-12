@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { SecretCipher } from './crypto.js';
 import type { Database } from './schema.js';
+import { disabledModelsValue, enabledOpenCodeModels } from './opencode-enabled-models.js';
 
 export type ProviderConnectionKind = 'claude' | 'codex' | 'opencode';
 
@@ -45,7 +46,12 @@ export interface UserProviderConnectionStatus {
   kind: ProviderConnectionOwnership;
   label: string | null;
   baseUrl: string | null;
+  /** The models sessions may use: the catalog without the disabled ones. */
   models: string | null;
+  /** Everything the provider listed when it was last checked. */
+  catalogModels: string | null;
+  /** The models the person switched off. */
+  disabledModels: string | null;
   isDefault: boolean;
   signIn: ProviderSignInState;
   updatedAt: Date;
@@ -90,6 +96,7 @@ type Row = {
   credential: string;
   base_url: string | null;
   models: string | null;
+  disabled_models: string | null;
   managed_by: string | null;
   sign_in_state: ProviderSignInState;
   updated_at: Date;
@@ -125,6 +132,7 @@ export class UserProviderConnectionStore {
         'c.credential',
         'c.base_url',
         'c.models',
+        'c.disabled_models',
         'c.managed_by',
         'c.sign_in_state',
         'c.updated_at',
@@ -141,7 +149,7 @@ export class UserProviderConnectionStore {
       label: row.label,
       credential: this.cipher.decrypt(row.credential),
       baseUrl: row.base_url,
-      models: row.models,
+      models: enabledOpenCodeModels(row.models, row.disabled_models),
       managedBy: row.managed_by,
       isDefault: row.default_id !== null,
       updatedAt: row.updated_at,
@@ -208,11 +216,34 @@ export class UserProviderConnectionStore {
       kind: row.kind,
       label: row.label,
       baseUrl: row.base_url,
-      models: row.models,
+      models: enabledOpenCodeModels(row.models, row.disabled_models),
+      catalogModels: row.models,
+      disabledModels: row.disabled_models,
       isDefault: row.default_id !== null,
       signIn: row.sign_in_state,
       updatedAt: row.updated_at,
     }));
+  }
+
+  /**
+   * Switch models of one of the person's own OpenCode accounts off. Only their
+   * personal accounts: a managed one's choice belongs to its administrator.
+   * Returns whether such an account was found.
+   */
+  async setDisabledModels(
+    userId: string,
+    id: string,
+    disabled: readonly string[],
+  ): Promise<boolean> {
+    const result = await this.db
+      .updateTable('provider_connections')
+      .set({ disabled_models: disabledModelsValue(disabled), updated_at: sql`now()` })
+      .where('id', '=', id)
+      .where('owner_id', '=', userId)
+      .where('kind', '=', 'personal')
+      .where('provider', '=', 'opencode')
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
   }
 
   /**
