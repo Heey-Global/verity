@@ -116,7 +116,7 @@ describe('secret approval card (ADR 0038)', () => {
         ...request,
         secretAlias: 'doppler-project/prd/ATTENDEE_API_KEY',
       }),
-    ).rejects.toThrow();
+    ).resolves.toBeUndefined();
     await expect(
       secretApprovalCard(deps(), 'shop', 'verity_http_request', { url: 'nope' }),
     ).resolves.toBeUndefined();
@@ -207,6 +207,24 @@ describe('a request with several secrets', () => {
       jwt,
     );
     expect(card?.secrets.map((secret) => secret.alias)).toEqual(['ASC_ISSUER_ID']);
+  });
+
+  it('keeps a protected secret on the card when another reference resolves to nothing', async () => {
+    const dangling = { ...jwt, auth: { ...jwt.auth, issuer: { alias: 'gone/prd/ISSUER' } } };
+    const onlyKey: SignedSecretApprovalDeps = {
+      ...deps('device'),
+      protectionOf: async () => 'device',
+    };
+    await expect(
+      checkSignedDecision(onlyKey, {
+        projectId: 'shop',
+        toolName: 'verity_http_request',
+        request: dangling,
+        approval: undefined,
+        scope: 'session',
+        edited: false,
+      }),
+    ).resolves.toMatchObject({ code: 'device_approval_once_only' });
   });
 
   it('needs a signature when any of them is protected', async () => {

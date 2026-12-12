@@ -202,7 +202,10 @@ export function registerSessionControlRoutes(
       deps.signedApprovals?.hold.hold(id, toolUseId, deviceApproval) === false
     ) {
       reply.code(409);
-      return { error: `permission '${toolUseId}' for session '${id}' is already being decided` };
+      return {
+        code: 'permission_decision_in_progress',
+        error: `permission '${toolUseId}' for session '${id}' is already being decided`,
+      };
     }
     let decided: boolean;
     try {

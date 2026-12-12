@@ -316,7 +316,9 @@ describe('Session control routes', () => {
     it('lets the first held statement decide, refusing a second allow of the card', async () => {
       const { signedApprovals, allow } = routesWith({ ok: true });
       signedApprovals.hold.hold.mockReturnValueOnce(false);
-      expect((await allow({ deviceApproval: approval })).statusCode).toBe(409);
+      const refused = await allow({ deviceApproval: approval });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toMatchObject({ code: 'permission_decision_in_progress' });
       expect(deps.conductor.decidePermission).not.toHaveBeenCalled();
       expect(signedApprovals.hold.drop).not.toHaveBeenCalled();
     });

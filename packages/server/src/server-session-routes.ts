@@ -446,42 +446,60 @@ export function installSessionRoutes(
       : {
           signedApprovals: {
             check: async (sessionId, toolUseId, decision) => {
-              const session = await deps.eventStore.getSession(sessionId);
-              const event = await permissionEvent({ store: deps.eventStore }, sessionId, toolUseId);
-              // A saved card is answered by its record's ID and carries its own request.
-              const saved =
-                event === null
-                  ? await deps.mcpGateway?.detachedApprovals?.get(toolUseId, sessionId)
-                  : undefined;
-              const card =
-                event !== null
-                  ? { tool: event.tool, input: cardRequest(event.input) }
-                  : saved === undefined
-                    ? undefined
+              try {
+                const session = await deps.eventStore.getSession(sessionId);
+                const event = await permissionEvent(
+                  { store: deps.eventStore },
+                  sessionId,
+                  toolUseId,
+                );
+                // A saved card is answered by its record's ID and carries its own request.
+                const saved =
+                  event === null
+                    ? await deps.mcpGateway?.detachedApprovals?.get(toolUseId, sessionId)
+                    : undefined;
+                const card =
+                  event !== null
+                    ? { tool: event.tool, input: cardRequest(event.input) }
+                    : saved === undefined
+                      ? undefined
+                      : {
+                          tool: saved.toolName,
+                          input: cardRequest(parseSavedInput(saved.canonicalInput)),
+                        };
+                // Not a card this Server wrote (every secret card has its event or saved
+                // record); the conductor answers it as it always did. A statement for it
+                // cannot be checked, so it is not taken.
+                if (session?.projectId == null || card === undefined)
+                  return decision.approval === undefined
+                    ? { ok: true }
                     : {
-                        tool: saved.toolName,
-                        input: cardRequest(parseSavedInput(saved.canonicalInput)),
+                        ok: false,
+                        status: 409,
+                        code: 'device_approval_stale',
+                        error: 'This request is no longer open. Nothing ran.',
                       };
-              // Not a card this Server wrote (every secret card has its event or saved
-              // record); the conductor answers it as it always did. A statement for it
-              // cannot be checked, so it is not taken.
-              if (session?.projectId == null || card === undefined)
-                return decision.approval === undefined
+                return await checkSignedDecision(deps.signedSecretApprovals!, {
+                  projectId: session.projectId,
+                  toolName: card.tool,
+                  request: card.input,
+                  approval: decision.approval,
+                  scope: decision.scope,
+                  edited: decision.edited,
+                });
+              } catch {
+                // Unreadable session or card: let a plain once through as before; the
+                // Safe still refuses an unsigned use of a protected secret.
+                return decision.approval === undefined &&
+                  (decision.scope === undefined || decision.scope === 'once')
                   ? { ok: true }
                   : {
                       ok: false,
                       status: 409,
-                      code: 'device_approval_stale',
-                      error: 'This request is no longer open. Nothing ran.',
+                      code: 'secret_protection_unknown',
+                      error: 'Could not read this request. Allow it once, or try again.',
                     };
-              return checkSignedDecision(deps.signedSecretApprovals!, {
-                projectId: session.projectId,
-                toolName: card.tool,
-                request: card.input,
-                approval: decision.approval,
-                scope: decision.scope,
-                edited: decision.edited,
-              });
+              }
             },
             hold: deps.signedApprovalHold,
           },

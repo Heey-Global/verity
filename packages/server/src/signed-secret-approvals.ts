@@ -62,6 +62,17 @@ export interface SignedSecretApprovalDeps {
   now?: () => number;
 }
 
+/** The built-in secret an alias names; none for Doppler or a reference to nothing. */
+function builtinOf(sources: readonly ProjectSecretSource[], alias: string) {
+  try {
+    return resolveSecretReference(sources, alias).builtin;
+  } catch (error) {
+    // Its run fails on its own; the other secrets of the request still count.
+    if (error instanceof DopplerSecretResolutionError) return undefined;
+    throw error;
+  }
+}
+
 /** The Safe did not say whether a secret is protected. */
 export class SecretProtectionUnknownError extends Error {}
 
@@ -80,7 +91,7 @@ export async function secretApprovalCard(
   const sources = await deps.getProjectBindings(projectId);
   const secrets: SecretApprovalEntry[] = [];
   for (const alias of new Set(aliases)) {
-    const { builtin } = resolveSecretReference(sources, alias);
+    const builtin = builtinOf(sources, alias);
     if (builtin === undefined) continue;
     // A shared secret is owned, fingerprinted and protected in its home project.
     const secret = await deps.store.safeSecrets.getAvailable(projectId, builtin.secretId);
@@ -134,12 +145,11 @@ export async function checkSignedDecision(
   let unknown = false;
   try {
     card = await secretApprovalCard(deps, input.projectId, input.toolName, input.request);
-  } catch (error) {
+  } catch {
     // Without the Safe's or the store's answer the Server cannot tell. Once is still
     // fine: the Safe refuses an unsigned use of a protected secret when the run reaches
-    // it. A standing grant is not, since a protected secret could never use it. Only a
-    // reference that resolves to nothing is known to need no device; its run fails.
-    unknown = !(error instanceof DopplerSecretResolutionError);
+    // it. A standing grant is not, since a protected secret could never use it.
+    unknown = true;
   }
   if (
     unknown &&
@@ -161,7 +171,17 @@ export async function checkSignedDecision(
       'This request cannot use a protected secret yet. Nothing ran.',
     );
   // The Safe signs and serves a protected request only when it holds every secret.
-  if (needed && (await namesDoppler(deps, input.projectId, input.toolName, input.request)))
+  let mixed: boolean;
+  try {
+    mixed = needed && (await namesDoppler(deps, input.projectId, input.toolName, input.request));
+  } catch {
+    return refused(
+      409,
+      'secret_protection_unknown',
+      'Could not read whether this secret is protected. Try again.',
+    );
+  }
+  if (mixed)
     return refused(
       409,
       'device_approval_mixed',
@@ -203,13 +223,9 @@ async function namesDoppler(
   request: unknown,
 ): Promise<boolean> {
   const sources = await deps.getProjectBindings(projectId);
-  return (aliasesOf(toolName, request) ?? []).some((alias) => {
-    try {
-      return resolveSecretReference(sources, alias).builtin === undefined;
-    } catch {
-      return true;
-    }
-  });
+  return (aliasesOf(toolName, request) ?? []).some(
+    (alias) => builtinOf(sources, alias) === undefined,
+  );
 }
 
 function statementMatches(
