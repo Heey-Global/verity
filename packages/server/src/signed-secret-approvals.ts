@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
   brokeredHttpRequestAliases,
   brokeredHttpRequestSchema,
   canonicalJson,
@@ -209,8 +210,19 @@ export async function checkSignedDecision(
       'device_approval_required',
       'Approve this request in the Verity app on your approval device. Nothing ran.',
     );
-  if (Date.parse(input.approval.statement.expiresAt) <= (deps.now ?? Date.now)())
+  const now = (deps.now ?? Date.now)();
+  if (Date.parse(input.approval.statement.expiresAt) <= now)
     return refused(409, 'device_approval_expired', 'The approval expired. Nothing ran.');
+  // The Safe allows the same skew; a later start would also be held for longer.
+  if (
+    Date.parse(input.approval.statement.issuedAt) >
+    now + DEVICE_APPROVAL_CLOCK_SKEW_SECONDS * 1000
+  )
+    return refused(
+      409,
+      'device_approval_clock',
+      'The approval was signed in the future. Check this device’s time. Nothing ran.',
+    );
   if (
     card === undefined ||
     !(() => {
@@ -334,6 +346,9 @@ function statementMatches(
  * memory until the statement expires: a restart loses them, and the Safe then refuses the
  * run, which the person answers with a new approval.
  */
+/** More open signed decisions than any person answers within a statement's lifetime. */
+const SIGNED_APPROVALS_HELD_MAX = 1024;
+
 export function createSignedApprovalHold(now: () => number = Date.now) {
   const held = new Map<string, DeviceSignedApproval>();
   const key = (sessionId: string, cardId: string) => JSON.stringify([sessionId, cardId]);
@@ -342,7 +357,7 @@ export function createSignedApprovalHold(now: () => number = Date.now) {
     /** False when another allow of this card holds a statement still: it decides. */
     hold(this: void, sessionId: string, cardId: string, approval: DeviceSignedApproval): boolean {
       for (const [entry, value] of held) if (!live(value)) held.delete(entry);
-      if (held.has(key(sessionId, cardId))) return false;
+      if (held.has(key(sessionId, cardId)) || held.size >= SIGNED_APPROVALS_HELD_MAX) return false;
       held.set(key(sessionId, cardId), approval);
       return true;
     },

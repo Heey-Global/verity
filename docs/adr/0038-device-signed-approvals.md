@@ -266,7 +266,7 @@ Safe. The Server always sets the field, so an agent's input of that name never
 reaches the app. A wrong entry only makes the Safe refuse the use. An allow on
 a card with a protected secret carries `deviceApproval`, the signed statement.
 The Server refuses an unsigned allow, any scope other than once, and an edited
-request, and it compares the statement with the card it derives again from the
+request (the gateway never runs an edited secret request in any case), and it compares the statement with the card it derives again from the
 request. It holds the statement in memory under the card's ID until the run
 collects it, at most until the statement expires; after a restart the Safe
 refuses the run and the person approves again. The Safe remains the only check

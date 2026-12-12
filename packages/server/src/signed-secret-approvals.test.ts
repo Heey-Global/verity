@@ -287,6 +287,14 @@ describe('deciding a card with a protected secret (ADR 0038)', () => {
     ).resolves.toMatchObject({ status: 409, code: 'device_approval_expired' });
   });
 
+  it('refuses a statement signed further ahead than the Safe’s clock skew', async () => {
+    const ahead = await signed({
+      issuedAt: '2026-12-12T10:03:00Z',
+      expiresAt: '2026-12-12T10:08:00Z',
+    });
+    await expect(decide(ahead)).resolves.toMatchObject({ code: 'device_approval_clock' });
+  });
+
   it('allows a protected secret once only, and never with an edited request', async () => {
     await expect(decide(await signed(), { scope: 'session' })).resolves.toMatchObject({
       status: 400,
@@ -379,6 +387,9 @@ describe('held statements', () => {
     hold.drop('s1', 'card', approval);
     expect(hold.take('s1', 'card')).toBeUndefined();
     hold.hold('s1', 'card', approval);
+    // Bounded: a flood of decisions whose runs never come cannot grow it without end.
+    for (let i = 0; i < 1023; i += 1) hold.hold('s1', `flood-${String(i)}`, approval);
+    expect(hold.hold('s1', 'one-too-many', approval)).toBe(false);
     now = Date.parse('2026-12-12T10:05:00Z');
     expect(hold.take('s1', 'card')).toBeUndefined();
   });
