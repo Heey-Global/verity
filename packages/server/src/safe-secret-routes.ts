@@ -298,7 +298,22 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       const { id, secretId } = params.data;
       return lockedSecret(id, secretId, async () => {
         // Before anything reads the secret's version: finish what an earlier change left.
-        await pendingImports.resume(id, secretId).catch(() => undefined);
+        const resumed = await pendingImports.resume(id, secretId).then(
+          () => true,
+          () => false,
+        );
+        // A change while it waits could make the Safe's only accepted copy look stale.
+        if (
+          !resumed &&
+          request.method !== 'GET' &&
+          (await ctx.store.safeSecrets.pendingImport(id, secretId)) !== undefined
+        )
+          return refuse(
+            reply,
+            409,
+            'secret_change_pending',
+            'An earlier change to this secret is still being finished. Try again shortly.',
+          );
         return handler(request, reply);
       });
     };
@@ -627,7 +642,12 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         approval.statement.secretId !== current.id ||
         approval.statement.version !== version)
     )
-      return reply.code(400).send({ error: 'invalid value approval' });
+      return refuse(
+        reply,
+        400,
+        'invalid_value_approval',
+        'The approval does not name this new value. Nothing was changed.',
+      );
     // Kept before the Safe commits a signed value, so a failure below can be resumed.
     if (
       approval !== undefined &&

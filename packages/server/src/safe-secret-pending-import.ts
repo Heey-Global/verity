@@ -5,7 +5,7 @@ import {
   secretContractIdSchema,
 } from '@verity/secret-contracts';
 import type { EventStore, SafeSecretChangeRecorder } from '@verity/store';
-import { SafeApprovalRefusedError } from '@verity/vault';
+import { SafeApprovalRefusedError, SafeKeyringError } from '@verity/vault';
 import { z } from 'zod';
 
 import type { SafeStorageClient } from './secret-access.js';
@@ -60,11 +60,8 @@ export function createPendingImports(deps: {
         return;
       }
       const ownerKey = await safeSecrets.ownerKey(current.owner);
-      // Without the owner's key nothing can be stored; the change cannot be finished.
-      if (ownerKey === undefined) {
-        await safeSecrets.clearPendingImport(projectId, secretId, current.version);
-        return;
-      }
+      // Without the owner's key nothing can be stored; the import waits for an operator.
+      if (ownerKey === undefined) throw new Error('secret owner key missing');
       const { version, importKeyId, envelope, approval, updatedBy } = pending.data;
       let imported;
       try {
@@ -82,8 +79,11 @@ export function createPendingImports(deps: {
           approval,
         });
       } catch (error) {
-        // Refused for good: the Safe never committed this value, so nothing waits.
-        if (error instanceof SafeApprovalRefusedError && !RETRYABLE.has(error.reason))
+        // Refused for good, or not even opened: the Safe never committed this value.
+        if (
+          (error instanceof SafeApprovalRefusedError && !RETRYABLE.has(error.reason)) ||
+          error instanceof SafeKeyringError
+        )
           await safeSecrets.clearPendingImport(projectId, secretId, current.version);
         throw error;
       }

@@ -955,6 +955,9 @@ it('replaces a protected value only when signed, and finishes one the Server did
     expect(retried.statusCode).toBe(409);
     expect(retried.json()).toMatchObject({ code: 'secret_change_pending' });
     expect(await store.safeSecrets.pendingImport('p1', 's-token')).toMatchObject({ approval });
+    // Nor does any other change of the secret run while that import waits.
+    const removal = await call(app, 'manager', 'DELETE', url, { version: 1 });
+    expect(removal.json()).toMatchObject({ code: 'secret_change_pending' });
     busy = false;
 
     // The next access to the secret finishes it with the same statement.
