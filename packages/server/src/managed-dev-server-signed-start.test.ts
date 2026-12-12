@@ -112,7 +112,7 @@ describe('starting a managed dev server with protected secrets (ADR 0038)', () =
         throw new SafeApprovalRefusedError('busy');
       },
     });
-    await expect(start()).rejects.toThrow('Could not resolve');
+    await expect(start()).rejects.toThrow('could not check the approval right now (busy)');
     expect(refused).not.toHaveBeenCalled();
   });
 
