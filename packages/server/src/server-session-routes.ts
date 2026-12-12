@@ -65,7 +65,7 @@ import type { registerServerMcpRoutes } from './server-mcp-routes.js';
 import type { PrRepairTurns } from './server-pr-repair.js';
 import type { SessionIssueLinks } from './session-issue-links.js';
 import { rememberCardDestination } from './secret-destination-approvals.js';
-import { cardRequest, checkSignedDecision } from './signed-secret-approvals.js';
+import { checkCardDecision } from './signed-secret-approvals.js';
 import { viewerId } from './view-state-routes.js';
 
 type SessionOverview = ReturnType<typeof createServerSessionOverview>;
@@ -445,62 +445,20 @@ export function installSessionRoutes(
       ? {}
       : {
           signedApprovals: {
-            check: async (sessionId, toolUseId, decision) => {
-              try {
-                const session = await deps.eventStore.getSession(sessionId);
-                const event = await permissionEvent(
-                  { store: deps.eventStore },
-                  sessionId,
-                  toolUseId,
-                );
-                // A saved card is answered by its record's ID and carries its own request.
-                const saved =
-                  event === null
-                    ? await deps.mcpGateway?.detachedApprovals?.get(toolUseId, sessionId)
-                    : undefined;
-                const card =
-                  event !== null
-                    ? { tool: event.tool, input: cardRequest(event.input) }
-                    : saved === undefined
-                      ? undefined
-                      : {
-                          tool: saved.toolName,
-                          input: cardRequest(parseSavedInput(saved.canonicalInput)),
-                        };
-                // Not a card this Server wrote (every secret card has its event or saved
-                // record); the conductor answers it as it always did. A statement for it
-                // cannot be checked, so it is not taken.
-                if (session?.projectId == null || card === undefined)
-                  return decision.approval === undefined
-                    ? { ok: true }
-                    : {
-                        ok: false,
-                        status: 409,
-                        code: 'device_approval_stale',
-                        error: 'This request is no longer open. Nothing ran.',
-                      };
-                return await checkSignedDecision(deps.signedSecretApprovals!, {
-                  projectId: session.projectId,
-                  toolName: card.tool,
-                  request: card.input,
-                  approval: decision.approval,
-                  scope: decision.scope,
-                  edited: decision.edited,
-                });
-              } catch {
-                // Unreadable session or card: let a plain once through as before; the
-                // Safe still refuses an unsigned use of a protected secret.
-                return decision.approval === undefined &&
-                  (decision.scope === undefined || decision.scope === 'once')
-                  ? { ok: true }
-                  : {
-                      ok: false,
-                      status: 409,
-                      code: 'secret_protection_unknown',
-                      error: 'Could not read this request. Allow it once, or try again.',
-                    };
-              }
-            },
+            check: (sessionId, toolUseId, decision) =>
+              checkCardDecision(
+                deps.signedSecretApprovals!,
+                {
+                  projectOf: async (id) => (await deps.eventStore.getSession(id))?.projectId,
+                  liveCard: (id, callId) => permissionEvent({ store: deps.eventStore }, id, callId),
+                  // A saved card is answered by its record's ID and carries its own request.
+                  savedCard: async (id, callId) =>
+                    await deps.mcpGateway?.detachedApprovals?.get(callId, id),
+                },
+                sessionId,
+                toolUseId,
+                decision,
+              ),
             hold: deps.signedApprovalHold,
           },
         }),
@@ -1069,13 +1027,4 @@ export function installSessionRoutes(
       }
     },
   });
-}
-
-/** A saved card's request, or undefined when its record cannot be read. */
-function parseSavedInput(canonicalInput: string): unknown {
-  try {
-    return JSON.parse(canonicalInput) as unknown;
-  } catch {
-    return undefined;
-  }
 }

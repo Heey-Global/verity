@@ -10,9 +10,11 @@ import { describe, expect, it } from 'vitest';
 
 import { builtinSecretSources } from './project-secret-sources.js';
 import {
+  checkCardDecision,
   checkSignedDecision,
   createSignedApprovalHold,
   secretApprovalCard,
+  type CardLookup,
   type SignedSecretApprovalDeps,
 } from './signed-secret-approvals.js';
 
@@ -379,5 +381,63 @@ describe('held statements', () => {
     hold.hold('s1', 'card', approval);
     now = Date.parse('2026-12-12T10:05:00Z');
     expect(hold.take('s1', 'card')).toBeUndefined();
+  });
+});
+
+describe('finding the card an allow answers', () => {
+  const lookup = (overrides: Partial<CardLookup> = {}): CardLookup => ({
+    projectOf: async () => 'shop',
+    liveCard: async () => ({ tool: 'verity_http_request', input: request }),
+    savedCard: async () => undefined,
+    ...overrides,
+  });
+  const check = (
+    found: CardLookup,
+    decision: Partial<Parameters<typeof checkCardDecision>[4]> = {},
+  ) =>
+    checkCardDecision(deps(), found, 's1', 'tool-1', {
+      approval: undefined,
+      edited: false,
+      ...decision,
+    });
+
+  it('checks a live card and a saved one alike', async () => {
+    await expect(check(lookup())).resolves.toMatchObject({ code: 'device_approval_required' });
+    await expect(
+      check(
+        lookup({
+          liveCard: async () => null,
+          savedCard: async () => ({
+            toolName: 'verity_http_request',
+            canonicalInput: JSON.stringify(request),
+          }),
+        }),
+      ),
+    ).resolves.toMatchObject({ code: 'device_approval_required' });
+  });
+
+  it('answers a card of another tool as before, without reading further', async () => {
+    const docker = lookup({
+      liveCard: async () => ({ tool: 'verity_docker', input: {} }),
+      projectOf: () => Promise.reject(new Error('db down')),
+    });
+    await expect(check(docker, { scope: 'session' })).resolves.toEqual({ ok: true });
+  });
+
+  it('lets only a plain once through for a secret card it cannot find or read', async () => {
+    const missing = lookup({ liveCard: async () => null });
+    const unreadable = lookup({
+      liveCard: async () => null,
+      savedCard: async () => ({ toolName: 'verity_http_request', canonicalInput: '{' }),
+    });
+    for (const found of [missing, unreadable]) {
+      await expect(check(found)).resolves.toEqual({ ok: true });
+      await expect(check(found, { scope: 'project' })).resolves.toMatchObject({
+        code: 'secret_protection_unknown',
+      });
+      await expect(check(found, { approval: await signed() })).resolves.toMatchObject({
+        code: 'secret_protection_unknown',
+      });
+    }
   });
 });

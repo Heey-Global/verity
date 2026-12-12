@@ -5,6 +5,7 @@ import {
   canonicalJson,
   deviceApprovalRequestPreimage,
   httpApprovalSecrets,
+  secretApprovalCardSchema,
   secretApprovalNeedsDevice,
   trustedCliRequestSchema,
   type DeviceSignedApproval,
@@ -112,7 +113,12 @@ export async function secretApprovalCard(
       protection,
     });
   }
-  return secrets.length === 0 ? undefined : { projectId, secrets };
+  if (secrets.length === 0) return undefined;
+  // What the app parses. A card it would refuse is not written, and a decision on it
+  // treats its protection as unknown.
+  const card = secretApprovalCardSchema.safeParse({ projectId, secrets });
+  if (!card.success) throw new SecretProtectionUnknownError('secret approval card invalid');
+  return card.data;
 }
 
 export type SignedDecisionCheck =
@@ -221,6 +227,67 @@ export async function checkSignedDecision(
       'The request or its secrets changed. Open the request again. Nothing ran.',
     );
   return { ok: true };
+}
+
+const SECRET_TOOLS: ReadonlySet<string> = new Set(['verity_http_request', 'verity_secret_run']);
+
+/** Where the decision route finds the card an allow answers. */
+export interface CardLookup {
+  projectOf(sessionId: string): Promise<string | null | undefined>;
+  /** The card's permission event, with the Server's presentation in its input. */
+  liveCard(sessionId: string, toolUseId: string): Promise<{ tool: string; input: unknown } | null>;
+  /** A saved card, answered by its record's ID. */
+  savedCard(
+    sessionId: string,
+    toolUseId: string,
+  ): Promise<{ toolName: string; canonicalInput: string } | null | undefined>;
+}
+
+/**
+ * {@link checkSignedDecision} for the card an allow answers. A card of another tool is
+ * answered as before. A secret card the Server cannot find or read could name a
+ * protected secret, so only a plain allow once passes: the Safe refuses its unsigned use.
+ */
+export async function checkCardDecision(
+  deps: SignedSecretApprovalDeps,
+  lookup: CardLookup,
+  sessionId: string,
+  toolUseId: string,
+  decision: { approval: DeviceSignedApproval | undefined; scope?: string; edited: boolean },
+): Promise<SignedDecisionCheck> {
+  const plain = decision.approval === undefined;
+  const unreadable = (): SignedDecisionCheck =>
+    plain && (decision.scope === undefined || decision.scope === 'once')
+      ? { ok: true }
+      : refused(
+          409,
+          'secret_protection_unknown',
+          'Could not read this request. Allow it once, or try again.',
+        );
+  try {
+    const event = await lookup.liveCard(sessionId, toolUseId);
+    // Read first, so a later failure never reaches a card of another tool.
+    if (event !== null && !SECRET_TOOLS.has(event.tool) && plain) return { ok: true };
+    let card: { tool: string; input: unknown } | undefined;
+    if (event !== null) card = { tool: event.tool, input: cardRequest(event.input) };
+    else {
+      const saved = await lookup.savedCard(sessionId, toolUseId);
+      if (saved != null)
+        card = { tool: saved.toolName, input: cardRequest(JSON.parse(saved.canonicalInput)) };
+    }
+    const projectId = await lookup.projectOf(sessionId);
+    if (projectId == null || card === undefined) return unreadable();
+    return await checkSignedDecision(deps, {
+      projectId,
+      toolName: card.tool,
+      request: card.input,
+      approval: decision.approval,
+      scope: decision.scope,
+      edited: decision.edited,
+    });
+  } catch {
+    return unreadable();
+  }
 }
 
 /** Whether a request names a Doppler secret; a reference to nothing is not one. */
