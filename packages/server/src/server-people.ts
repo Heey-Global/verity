@@ -212,6 +212,8 @@ export function sharedProjectPeople(
       isModelAllowedForProject(chosen, settings)
     )
       return chosen;
+    if (viewer === legacyAdministratorId && session.model.startsWith('verity/'))
+      return chosen !== null && usable(chosen) ? chosen : session.model;
     if (
       parseOpenCodeModel(session.model)?.connectionId !== undefined &&
       isModelAllowedForProject(session.model, settings) &&

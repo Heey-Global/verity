@@ -216,7 +216,18 @@ export function MeetingModelSheet({
                   : provider.startsWith('verity-')
                     ? (modelProviderNames[provider] ?? `Provider ${provider.slice(7, 15)}`)
                     : undefined;
-              const label = [modelDisplayName(model), source].filter(Boolean).join(' · ');
+              const title = modelDisplayName(model);
+              const duplicate =
+                source !== undefined &&
+                group.models.some(
+                  (candidate) =>
+                    candidate !== model &&
+                    candidate.startsWith(`${provider}/`) &&
+                    modelDisplayName(candidate) === title,
+                );
+              const label = [duplicate ? model.slice(provider.length + 1) : title, source]
+                .filter(Boolean)
+                .join(' · ');
               return (
                 <Pressable
                   key={model}

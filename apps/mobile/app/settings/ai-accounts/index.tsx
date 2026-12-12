@@ -163,7 +163,7 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                     />
                   ))}
                   {provider === 'opencode' &&
-                  namedAccounts &&
+                  (namedAccounts || own.length > 0) &&
                   accounts.usesInstanceLogins &&
                   own.every((connection) => connection.id !== undefined) ? (
                     <Row

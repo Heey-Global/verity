@@ -1,3 +1,4 @@
+import { refreshInstanceOpenCodeConfig } from './embedded-provider-credentials.js';
 import { openCodeProvidersFor } from './opencode-access.js';
 import { legacyAdministratorId } from './view-state-routes.js';
 import { CODEX_DEFAULT_MODEL } from '@verity/session';
@@ -51,12 +52,14 @@ export async function createEmbeddedModels({
           );
           return;
         }
-        materializeOpenCodeSettings(
-          settings,
+        await refreshInstanceOpenCodeConfig(
+          {
+            userProviderConnections,
+            sharedOpenCode,
+            getVeritySettings: () => eventStore.getVeritySettings(),
+          },
           secretRoot,
           config.claudeConnectorPort,
-          undefined,
-          accounts,
         );
       } else if (reason === 'boot') {
         ensureOpenCodeSettingsMaterialized(settings, secretRoot, config.claudeConnectorPort);

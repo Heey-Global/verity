@@ -181,36 +181,39 @@ it('advertises the same model from separate OpenCode accounts without changing t
   });
 });
 
-it('retains a revoked model selected when the creator started a shared session', async () => {
-  const id = await shareWith(ADMIN);
-  const model = `verity-${id}/or/a`;
-  await db.store.upsertProject({
-    id: 'p1',
-    owner: 'acme',
-    repo: 'site',
-    containerName: 'acme-site',
-    state: 'active',
-  });
-  const session = { sessionId: 's1', projectId: 'p1', model };
-  await db.store.createSession({ ...session, worktree: '/wt/one', createdByUserId: ADMIN });
-  await db.store.sharedOpenCode.setGrant(id, ADMIN, false);
-  const list = vi.spyOn(db.store, 'listProjectUserIds').mockResolvedValue(['lena', ADMIN]);
-  try {
-    const { personSessionModel } = sharedProjectPeople(
-      { deps: { eventStore: db.store } } as never,
-      {
-        availableModels: async () => ({
-          models: ['claude-sonnet-4-6'],
-          default: 'claude-sonnet-4-6',
-        }),
-      },
-    );
-    expect(await personSessionModel(session, ADMIN)).toBe(model);
-    expect(await personSessionModel(session, 'lena')).toBe('claude-sonnet-4-6');
-  } finally {
-    list.mockRestore();
-  }
-});
+it.each([false, true])(
+  'retains an unavailable owner model in a shared session (legacy: %s)',
+  async (legacy) => {
+    const id = await shareWith(ADMIN);
+    const model = legacy ? 'verity/or/a' : `verity-${id}/or/a`;
+    await db.store.upsertProject({
+      id: 'p1',
+      owner: 'acme',
+      repo: 'site',
+      containerName: 'acme-site',
+      state: 'active',
+    });
+    const session = { sessionId: 's1', projectId: 'p1', model };
+    await db.store.createSession({ ...session, worktree: '/wt/one', createdByUserId: ADMIN });
+    await db.store.sharedOpenCode.setGrant(id, ADMIN, false);
+    const list = vi.spyOn(db.store, 'listProjectUserIds').mockResolvedValue(['lena', ADMIN]);
+    try {
+      const { personSessionModel } = sharedProjectPeople(
+        { deps: { eventStore: db.store } } as never,
+        {
+          availableModels: async () => ({
+            models: ['claude-sonnet-4-6'],
+            default: 'claude-sonnet-4-6',
+          }),
+        },
+      );
+      expect(await personSessionModel(session, ADMIN)).toBe(model);
+      expect(await personSessionModel(session, 'lena')).toBe('claude-sonnet-4-6');
+    } finally {
+      list.mockRestore();
+    }
+  },
+);
 
 function harness(beforeWrite?: () => Promise<void>) {
   const bus = new InMemoryEventBus();
