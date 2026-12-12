@@ -92,6 +92,7 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
   const [handled] = useState(() => new Set<string>());
   const reloadTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mounted = useRef(true);
+  const project = useRef<string | undefined>(undefined);
   useEffect(
     () => () => {
       mounted.current = false;
@@ -103,7 +104,9 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
   const load = useCallback(async () => {
     try {
       // The Safe and its import key serve the whole server; any visible project reaches them.
-      const projectId = (await client.listProjects())[0]?.id;
+      // Kept once chosen: a running request must not restart because a reload listed
+      // the projects in another order.
+      const projectId = (project.current ??= (await client.listProjects())[0]?.id);
       if (!mounted.current) return;
       if (projectId === undefined) {
         setError('Secret approvals are available once you have a project.');

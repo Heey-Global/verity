@@ -215,7 +215,12 @@ describe('settings index — destinations', () => {
       personId: 'holger',
       devices: [{ personId: 'holger' }, { personId: 'holger' }, { personId: 'anna' }],
     });
-    mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { approvalDevices: list }));
+    mockCreateVerityClient.mockReturnValue(
+      makeClient('unlocked', {
+        approvalDevices: list,
+        listProjects: jest.fn().mockResolvedValue([{ id: 'shop' }]),
+      }),
+    );
     const { unmount } = await render(<SettingsIndexScreen />);
     expect(await screen.findByText('2 devices')).toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText(rowLabel('Secret approvals')));
@@ -223,8 +228,20 @@ describe('settings index — destinations', () => {
     await unmount();
 
     list.mockClear().mockRejectedValue(new Error('not found'));
-    await render(<SettingsIndexScreen />);
+    const second = await render(<SettingsIndexScreen />);
     await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(screen.queryByText('Secret approvals')).toBeNull();
+    await second.unmount();
+
+    // The screen reaches the Safe through a project; without one it would lead nowhere.
+    list.mockClear().mockResolvedValue({ personId: 'holger', devices: [] });
+    const noProjects = jest.fn().mockResolvedValue([]);
+    mockCreateVerityClient.mockReturnValue(
+      makeClient('unlocked', { approvalDevices: list, listProjects: noProjects }),
+    );
+    await render(<SettingsIndexScreen />);
+    await waitFor(() => expect(noProjects).toHaveBeenCalled());
     await act(async () => undefined);
     expect(screen.queryByText('Secret approvals')).toBeNull();
   });

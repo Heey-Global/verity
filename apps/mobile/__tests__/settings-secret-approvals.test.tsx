@@ -285,4 +285,20 @@ describe('Secret approvals', () => {
     expect(cancel).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText('Let iPad approve secrets?')).toBeNull());
   });
+
+  // The approval may be with the relay already; a second signature is no retry.
+  it('does not sign again after a confirmation whose reply was lost', async () => {
+    setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    const comparison = { answer: { pairingId: 'p1' }, pairing: request, digits: '482913' };
+    mockCompare.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as () => void)();
+      return comparison;
+    });
+    mockConfirm.mockRejectedValue(new TypeError('Network request failed'));
+    await render(<SecretApprovalsScreen />);
+    await act(async () => fireEvent.press(await screen.findByText('Confirm with Face ID')));
+    expect(await screen.findByText('Network request failed')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Confirm with Face ID'));
+    expect(mockConfirm).toHaveBeenCalledTimes(1);
+  });
 });

@@ -177,7 +177,13 @@ type ConfirmState =
   | { phase: 'comparing'; comparison?: PairingComparison }
   | { phase: 'confirming'; comparison: PairingComparison }
   | { phase: 'expired' }
-  | { phase: 'failed'; message: string; comparison?: PairingComparison };
+  | {
+      phase: 'failed';
+      message: string;
+      comparison?: PairingComparison;
+      /** False when the approval may have reached the relay: signing again is no retry. */
+      retry?: boolean;
+    };
 
 /**
  * A registered device: answers a request, shows the digits once the new device revealed
@@ -252,9 +258,10 @@ export function ConfirmDeviceSheet({
       .catch((error: unknown) => {
         // Only a refusal proves the approval never reached the relay; after a lost reply
         // the new device may be about to finish with it.
-        if (error instanceof VerityApiError && error.status >= 400 && error.status < 500)
-          keep.current = false;
-        setState({ phase: 'failed', message: errorText(error), comparison });
+        const refused =
+          error instanceof VerityApiError && error.status >= 400 && error.status < 500;
+        if (refused) keep.current = false;
+        setState({ phase: 'failed', message: errorText(error), comparison, retry: refused });
       });
   };
 
@@ -298,7 +305,11 @@ export function ConfirmDeviceSheet({
             <Button
               label={`Confirm with ${biometrics}`}
               fullWidth
-              disabled={comparison === undefined || state.phase === 'confirming'}
+              disabled={
+                comparison === undefined ||
+                state.phase === 'confirming' ||
+                (state.phase === 'failed' && state.retry === false)
+              }
               loading={state.phase === 'confirming'}
               onPress={confirm}
             />

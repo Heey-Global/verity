@@ -172,13 +172,15 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
     useCallback(() => {
       if (isDemoMode()) return;
       let active = true;
-      // Inside the promise, so a failure of any kind only leaves the row away.
+      // Inside the promise, so a failure of any kind only leaves the row away. The screen
+      // reaches the Safe through a project, so without one the row would lead nowhere.
       Promise.resolve()
-        .then(() => client.safeSecrets.approvalDevices.list())
-        .then(
-          ({ devices, personId }) =>
-            active && setApprovalDeviceCount(devices.filter((d) => d.personId === personId).length),
-        )
+        .then(async () => {
+          if ((await client.listProjects()).length === 0) return null;
+          const { devices, personId } = await client.safeSecrets.approvalDevices.list();
+          return devices.filter((d) => d.personId === personId).length;
+        })
+        .then((count) => active && setApprovalDeviceCount(count))
         .catch(() => active && setApprovalDeviceCount(null));
       return () => {
         active = false;
