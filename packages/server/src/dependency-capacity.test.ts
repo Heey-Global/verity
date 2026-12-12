@@ -530,7 +530,7 @@ it.each(['reserved', 'started', 'uncertain'] as const)(
   },
 );
 
-it('never consults generation evidence for a lock the broker reports as held', async () => {
+it('never releases a lock the broker reports as held, whatever the generation evidence', async () => {
   const f = fixture();
   const lease = persisted({ state: 'started' });
   f.store.rows.set(lease.id, lease);
@@ -538,8 +538,8 @@ it('never consults generation evidence for a lock the broker reports as held', a
   f.ended.mockResolvedValue(true);
   await f.manager.initialize();
   await f.manager.reconcile();
-  expect(f.ended).not.toHaveBeenCalled();
   expect(f.store.rows.get(lease.id)?.state).toBe('started');
+  expect(f.manager.pressure()).toEqual({ bytes: lease.bytes, inodes: lease.inodes });
 });
 
 it('retains the reservation when generation evidence fails', async () => {
@@ -589,4 +589,23 @@ it('never asks Docker while serving a settle request', async () => {
   await f.manager.request(owner, { action: 'settle', id: lease.id });
   expect(f.ended).not.toHaveBeenCalled();
   expect(f.store.rows.get(lease.id)?.state).toBe('uncertain');
+});
+
+it('asks Docker outside the request queue so admissions never wait for it', async () => {
+  const f = fixture();
+  const lease = persisted();
+  f.store.rows.set(lease.id, lease);
+  f.broker.override = undefined;
+  const gate = deferred();
+  f.ended.mockImplementation(async () => {
+    await gate.promise;
+    return false;
+  });
+  await f.manager.initialize();
+  const pass = f.manager.reconcile();
+  await vi.waitFor(() => expect(f.ended).toHaveBeenCalled());
+  const admitted = await f.manager.request(owner, copy(10, 1));
+  expect(admitted.admitted).toBe(true);
+  gate.resolve();
+  await pass;
 });

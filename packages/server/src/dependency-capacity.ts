@@ -144,7 +144,7 @@ export class DependencyCapacity {
     }
   }
 
-  private async retire(lease: CapacityLease, withEvidence = false): Promise<CapacityLease> {
+  private async retire(lease: CapacityLease, generationEnded = false): Promise<CapacityLease> {
     // The broker tombstones the original inode while holding it exclusively.
     // A missing file or a client-reported exit never counts as retirement.
     let state = await this.broker(lease, 'retire');
@@ -159,12 +159,7 @@ export class DependencyCapacity {
     // A stopped, restarted or replaced Sandbox loses the broker record under /run
     // together with every writer, so the broker can only answer `unknown` from then
     // on. Without host evidence of that end the reservation would never be released.
-    if (
-      withEvidence &&
-      state !== 'retired' &&
-      state !== 'held' &&
-      (await this.generationEnded(lease))
-    )
+    if (generationEnded && state !== 'retired' && state !== 'held')
       return this.move(lease, 'settled');
     if (state === 'held' || (state === 'unknown' && lease.state === 'reserved')) return lease;
     return this.move(lease, state === 'retired' ? 'settled' : 'uncertain');
@@ -281,11 +276,13 @@ export class DependencyCapacity {
     const until = Date.now() + 10_000;
     for (let count = 0; count < Math.min(8, ids.length) && Date.now() < until; count++) {
       const id = ids[this.cursor++ % ids.length]!;
+      // Docker is asked outside the request queue, so a slow daemon never delays
+      // admissions; the answer is applied to the lease's state at that point.
+      const candidate = this.leases.get(id);
+      const ended = candidate ? await this.generationEnded(candidate) : false;
       await this.serial(async () => {
         const lease = this.leases.get(id);
-        // Only this background pass asks Docker. It shares the request queue, so a
-        // slow daemon can delay a request by the bounded evidence timeouts.
-        if (lease) await this.retire(lease, true);
+        if (lease) await this.retire(lease, ended);
       });
     }
   }
