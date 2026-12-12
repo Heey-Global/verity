@@ -2,6 +2,7 @@ import {
   deviceSignedApprovalSchema,
   positiveVersionSchema,
   safeImportEnvelopeSchema,
+  safeKeyOwnerSchema,
   secretContractIdSchema,
 } from '@verity/secret-contracts';
 import type { EventStore, SafeSecretChangeRecorder } from '@verity/store';
@@ -21,6 +22,9 @@ import type { SafeStorageClient } from './secret-access.js';
 export const pendingImportSchema = z
   .object({
     version: positiveVersionSchema,
+    /** The signed binding's name and owner, replayed verbatim rather than read again. */
+    name: z.string().min(1),
+    owner: safeKeyOwnerSchema,
     importKeyId: secretContractIdSchema,
     envelope: safeImportEnvelopeSchema,
     approval: deviceSignedApprovalSchema,
@@ -70,15 +74,15 @@ export function createPendingImports(deps: {
       const ownerKey = await safeSecrets.ownerKey(current.owner);
       // Without the owner's key nothing can be stored; the import waits for an operator.
       if (ownerKey === undefined) throw new Error('secret owner key missing');
-      const { version, importKeyId, envelope, approval, updatedBy } = pending.data;
+      const { version, name, owner, importKeyId, envelope, approval, updatedBy } = pending.data;
       let imported;
       try {
         imported = await deps.safe.importValue({
           binding: {
             projectId,
             secretId,
-            name: current.name,
-            owner: current.owner,
+            name,
+            owner,
             version,
             importKeyId,
           },
@@ -87,6 +91,9 @@ export function createPendingImports(deps: {
           approval,
         });
       } catch (error) {
+        // A replay of a committed value is answered from the Safe's receipt before any
+        // expiry or replay check (safe-approval-devices.test.ts, "retains the version
+        // fence on reset"), so a refusal here means it was never committed.
         if (importNeverCommitted(error))
           await safeSecrets.clearPendingImport(projectId, secretId, current.version);
         throw error;

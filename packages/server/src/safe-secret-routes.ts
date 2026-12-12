@@ -657,6 +657,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       approval !== undefined &&
       !(await ctx.store.safeSecrets.setPendingImport(projectId, current.id, current.version, {
         version,
+        name: current.name,
+        owner: current.owner,
         importKeyId,
         envelope,
         approval,
