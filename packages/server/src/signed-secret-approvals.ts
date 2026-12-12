@@ -287,7 +287,8 @@ export async function checkCardDecision(
       secret = SECRET_TOOLS.has(event.tool);
       card = { tool: event.tool, input: cardRequest(event.input) };
     } else {
-      // Saved cards are secret cards only.
+      // Saved cards are secret cards only, so failing to read one is failing on one.
+      secret = true;
       const saved = await lookup.savedCard(sessionId, toolUseId);
       secret = saved != null;
       if (saved != null)

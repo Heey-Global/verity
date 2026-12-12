@@ -445,6 +445,9 @@ describe('finding the card an allow answers', () => {
     await expect(check(lookup({ liveCard: down }), { scope: 'session' })).resolves.toEqual({
       ok: true,
     });
+    await expect(
+      check(lookup({ liveCard: async () => null, savedCard: down }), { scope: 'session' }),
+    ).resolves.toMatchObject({ code: 'secret_protection_unknown' });
     await expect(check(lookup({ projectOf: down }), { scope: 'session' })).resolves.toMatchObject({
       code: 'secret_protection_unknown',
     });
