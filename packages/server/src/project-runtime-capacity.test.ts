@@ -124,8 +124,34 @@ describe('host evidence that a capacity lease generation ended', () => {
     const runner = vi
       .fn<RuntimeRunner>()
       .mockResolvedValueOnce({ stdout: `${containerId}\n`, stderr: '' })
-      .mockResolvedValueOnce({ stdout, stderr: '' });
+      .mockResolvedValueOnce({ stdout, stderr: '' })
+      .mockResolvedValueOnce({ stdout: JSON.stringify(new Date().toISOString()), stderr: '' });
     expect(await ended(runner)).toBe(expected);
+  });
+
+  // Without the measured offset, a daemon two hours ahead makes a container that
+  // started before the lease look restarted, releasing a live writer's allowance.
+  it('corrects the container start by the measured daemon clock offset', async () => {
+    const ahead = 2 * 60 * 60_000;
+    const runner = vi
+      .fn<RuntimeRunner>()
+      .mockResolvedValueOnce({ stdout: `${containerId}\n`, stderr: '' })
+      .mockResolvedValueOnce({ stdout: state(true, '2026-12-01T11:00:00Z'), stderr: '' })
+      .mockResolvedValueOnce({
+        stdout: JSON.stringify(new Date(Date.now() + ahead).toISOString()),
+        stderr: '',
+      });
+    expect(await ended(runner)).toBe(false);
+    expect(runner.mock.calls[2]?.[1]?.[0]).toBe('info');
+  });
+
+  it('fails closed for a running container when the daemon clock is unavailable', async () => {
+    const runner = vi
+      .fn<RuntimeRunner>()
+      .mockResolvedValueOnce({ stdout: `${containerId}\n`, stderr: '' })
+      .mockResolvedValueOnce({ stdout: state(true, '2026-12-01T11:00:00Z'), stderr: '' })
+      .mockResolvedValueOnce({ stdout: '"not a time"', stderr: '' });
+    expect(await ended(runner)).toBe(false);
   });
 
   it('fails closed when the daemon cannot be asked', async () => {

@@ -552,3 +552,15 @@ it('retains the reservation when generation evidence fails', async () => {
   expect(f.manager.pressure()).toEqual({ bytes: lease.bytes, inodes: lease.inodes });
   expect(f.store.rows.get(lease.id)?.state).toBe('uncertain');
 });
+
+it('keeps Docker evidence out of recently changed leases', async () => {
+  const f = fixture();
+  const lease = persisted({ updatedAt: new Date() });
+  f.store.rows.set(lease.id, lease);
+  f.broker.override = (value) => f.broker.reply(value, 'unknown');
+  f.ended.mockResolvedValue(true);
+  await f.manager.initialize();
+  await f.manager.reconcile();
+  expect(f.ended).not.toHaveBeenCalled();
+  expect(f.store.rows.get(lease.id)?.state).toBe('uncertain');
+});

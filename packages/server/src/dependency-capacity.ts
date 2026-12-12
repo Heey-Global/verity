@@ -20,6 +20,8 @@ type Control = (
 type OwnerEnded = (lease: CapacityLease) => Promise<boolean>;
 const ownership = ['projectId', 'userId', 'sessionId', 'containerGeneration'] as const;
 const LIMIT = 10_000;
+/** Host evidence is only consulted for leases unchanged for this long. */
+const EVIDENCE_AFTER_MS = 5 * 60_000;
 const lockPath = (id: string) => `/run/verity-capacity-leases/${id}.lock`;
 
 /** The Server is the single admission owner. Provisional amounts are visible to
@@ -164,7 +166,10 @@ export class DependencyCapacity {
   }
 
   private async generationEnded(lease: CapacityLease): Promise<boolean> {
-    if (!this.ownerEnded) return false;
+    // Recent leases belong to installs that are still running or settling on
+    // their own; skipping them keeps Docker queries out of admission latency.
+    if (!this.ownerEnded || Date.now() - lease.updatedAt.getTime() < EVIDENCE_AFTER_MS)
+      return false;
     try {
       return (await this.ownerEnded(lease)) === true;
     } catch {

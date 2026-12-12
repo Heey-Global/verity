@@ -118,8 +118,10 @@ export async function requestProjectCapacityLease(
 }
 
 const OWNER_INSPECT = `{{json .State.Running}}\n{{json .State.StartedAt}}\n${LABELS}`;
-/** Clock skew tolerated between the Server's lease timestamps and the Docker daemon. */
+/** Required distance between the lease and a later container start, after the
+ * daemon's measured clock offset and the measurement's own uncertainty. */
 const RESTART_MARGIN_MS = 60_000;
+const EVIDENCE_TIMEOUT_MS = 5_000;
 // A live Sandbox plus a parked predecessor; more is ambiguous and stays reserved.
 const MAX_OWNER_CONTAINERS = 4;
 
@@ -160,17 +162,18 @@ export async function projectCapacityOwnerEnded(
         '--format',
         '{{.ID}}',
       ],
-      { env: options.env, timeoutMs: 10_000, maxBuffer: 4096 },
+      { env: options.env, timeoutMs: EVIDENCE_TIMEOUT_MS, maxBuffer: 4096 },
     );
     if (!listed || typeof listed.stdout !== 'string') return false;
     const ids = listed.stdout.split('\n').filter((line) => line.trim() !== '');
     if (ids.length > MAX_OWNER_CONTAINERS || ids.some((id) => !/^[a-f0-9]{64}$/.test(id)))
       return false;
+    let clock: { offsetMs: number; uncertaintyMs: number } | undefined;
     for (const id of ids) {
       const inspect = await options.runner(
         options.dockerCommand,
         ['inspect', '--format', OWNER_INSPECT, id],
-        { env: options.env, timeoutMs: 10_000, maxBuffer: 4096 },
+        { env: options.env, timeoutMs: EVIDENCE_TIMEOUT_MS, maxBuffer: 4096 },
       );
       const lines = (inspect?.stdout ?? '')
         .trim()
@@ -185,11 +188,37 @@ export async function projectCapacityOwnerEnded(
       )
         return false;
       if (lines[0] === false) continue;
-      const startedAt = Date.parse(lines[1]);
-      if (!Number.isFinite(startedAt) || startedAt - createdAt <= RESTART_MARGIN_MS) return false;
+      // StartedAt is the daemon's clock and createdAt the Server's; a remote daemon
+      // running ahead would otherwise make a live writer's container look restarted.
+      clock ??= await daemonClockOffset(options);
+      const startedAt = Date.parse(lines[1]) - clock.offsetMs;
+      if (
+        !Number.isFinite(startedAt) ||
+        startedAt - createdAt <= RESTART_MARGIN_MS + clock.uncertaintyMs
+      )
+        return false;
     }
     return true;
   } catch {
     return false;
   }
+}
+
+/** The daemon clock minus the Server clock, bounded by the round trip. Throws when unknown. */
+async function daemonClockOffset(options: {
+  runner: RuntimeRunner;
+  dockerCommand: string;
+  env: NodeJS.ProcessEnv;
+}): Promise<{ offsetMs: number; uncertaintyMs: number }> {
+  const before = Date.now();
+  const info = await options.runner(
+    options.dockerCommand,
+    ['info', '--format', '{{json .SystemTime}}'],
+    { env: options.env, timeoutMs: EVIDENCE_TIMEOUT_MS, maxBuffer: 4096 },
+  );
+  const after = Date.now();
+  const value = JSON.parse(info?.stdout ?? '') as unknown;
+  const daemon = typeof value === 'string' ? Date.parse(value) : NaN;
+  if (!Number.isFinite(daemon) || after < before) throw new Error('Daemon clock unavailable.');
+  return { offsetMs: daemon - (before + after) / 2, uncertaintyMs: after - before };
 }
