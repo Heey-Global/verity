@@ -166,6 +166,25 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
   // Members never see a Server version, so this summary is app-only for them.
   const updateSummary = appUpdateSummary(appUpdate, updateVersion);
   const [connectedCount, setConnectedCount] = useState<number | undefined>(undefined);
+  // `null` while unknown or on a Server without a Secret Safe device registry: no row then.
+  const [approvalDeviceCount, setApprovalDeviceCount] = useState<number | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (isDemoMode()) return;
+      let active = true;
+      // Inside the promise, so a failure of any kind only leaves the row away.
+      Promise.resolve()
+        .then(() => client.safeSecrets.approvalDevices.list())
+        .then(
+          ({ devices, personId }) =>
+            active && setApprovalDeviceCount(devices.filter((d) => d.personId === personId).length),
+        )
+        .catch(() => undefined);
+      return () => {
+        active = false;
+      };
+    }, [client]),
+  );
   const keyConfigured = settings?.uplinkSubscriptionKeyConfigured === true;
   const [uplinkState, setUplinkState] = useState<'active' | 'rejected' | 'pending'>('pending');
   // `null` until the Server says this device may read audit logs; members and
@@ -434,6 +453,20 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
               title="Backup"
               {...backupRowSummary(backup)}
               onPress={() => router.push('/settings/backup' as Href)}
+            />
+          ) : null}
+          {approvalDeviceCount !== null ? (
+            <SettingsNavRow
+              icon="lock"
+              title="Secret approvals"
+              subtitle={
+                approvalDeviceCount === 1
+                  ? '1 device'
+                  : approvalDeviceCount === 0
+                    ? 'No device yet'
+                    : `${String(approvalDeviceCount)} devices`
+              }
+              onPress={() => router.push('/settings/secret-approvals' as Href)}
             />
           ) : null}
           <SettingsNavRow

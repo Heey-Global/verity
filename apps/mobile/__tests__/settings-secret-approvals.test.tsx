@@ -1,0 +1,173 @@
+// Settings › Secret approvals: the person's devices, removing one, adding this device by
+// comparing digits, and confirming another device's request.
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import type { DevicePairing, RegisteredApprovalDevice, VerityClient } from '@verity/mobile';
+
+import { mockCreateVerityClient, resetSettingsHarness } from './support/settingsHarness';
+
+jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
+jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
+jest.mock('expo-local-authentication', () => ({
+  AuthenticationType: { FINGERPRINT: 1, FACIAL_RECOGNITION: 2 },
+  supportedAuthenticationTypesAsync: async () => [2],
+}));
+jest.mock('../lib/deviceLabel', () => ({ deviceLabel: () => 'iPhone' }));
+const mockLoad = jest.fn();
+const mockRemove = jest.fn();
+const mockConfirm = jest.fn();
+jest.mock('../lib/approvalDevices', () => ({
+  loadApprovalDevices: (...args: unknown[]) => mockLoad(...args),
+  removeApprovalDevice: (...args: unknown[]) => mockRemove(...args),
+  confirmPairing: (...args: unknown[]) => mockConfirm(...args),
+}));
+jest.mock('../lib/approvalSigner', () => ({
+  approvalSignerAvailability: async () => ({ available: true }),
+}));
+const mockAdd = jest.fn();
+const mockCompare = jest.fn();
+jest.mock('../lib/approvalDevicePairingFlow', () => ({
+  ...jest.requireActual('../lib/approvalDevicePairingFlow'),
+  addThisDevice: (...args: unknown[]) => mockAdd(...args),
+  answerAndCompare: (...args: unknown[]) => mockCompare(...args),
+}));
+
+import SecretApprovalsScreen from '../app/settings/secret-approvals';
+
+const device = (name: string, personId = 'holger'): RegisteredApprovalDevice => ({
+  keyId: name.padEnd(64, '0'),
+  publicKey: 'pk',
+  label: name,
+  personId,
+  addedAt: '2026-12-11T10:00:00Z',
+  addedBy: { kind: 'first-use' },
+});
+const iphone = device('iPhone');
+const ipad = device('iPad');
+const annasPhone = device('Anna iPhone', 'anna');
+
+const request: DevicePairing = {
+  id: 'p1',
+  state: 'waiting',
+  personId: 'holger',
+  label: 'iPad',
+  commitment: 'c'.repeat(64),
+  expiresAt: '2026-12-12T10:05:00Z',
+};
+
+function setup(
+  state: { devices: RegisteredApprovalDevice[]; thisDevice?: RegisteredApprovalDevice },
+  pending: DevicePairing[] = [],
+) {
+  const list = jest.fn(async () => pending);
+  const cancel = jest.fn(async () => undefined);
+  const client = {
+    listProjects: async () => [{ id: 'shop' }],
+    safeSecrets: { approvalDevices: { pairings: { list, cancel } } },
+  } as unknown as VerityClient;
+  mockCreateVerityClient.mockReturnValue(client);
+  mockLoad.mockResolvedValue({ safe: 's', personId: 'holger', ...state });
+  return { client, list, cancel };
+}
+
+beforeEach(() => {
+  resetSettingsHarness();
+  jest.clearAllMocks();
+});
+
+describe('Secret approvals', () => {
+  it("lists only the person's own devices, this one marked, the others removable", async () => {
+    setup({ devices: [ipad, annasPhone, iphone], thisDevice: iphone });
+    await render(<SecretApprovalsScreen />);
+    expect(await screen.findByText('This device')).toBeTruthy();
+    expect(screen.getByText('iPad')).toBeTruthy();
+    expect(screen.queryByText('Anna iPhone')).toBeNull();
+    expect(screen.getAllByText('Remove')).toHaveLength(1);
+    expect(screen.getByText(/The last device cannot be removed/u)).toBeTruthy();
+  });
+
+  it('removes a device only after the confirmation, then reads the registry again', async () => {
+    setup({ devices: [iphone, ipad], thisDevice: iphone });
+    mockRemove.mockResolvedValue(undefined);
+    await render(<SecretApprovalsScreen />);
+    await fireEvent.press(await screen.findByText('Remove'));
+    expect(screen.getByText('Remove iPad?')).toBeTruthy();
+    expect(mockRemove).not.toHaveBeenCalled();
+    const [, confirm] = screen.getAllByText('Remove');
+    await act(async () => fireEvent.press(confirm!));
+    expect(mockRemove).toHaveBeenCalledWith(expect.anything(), 'shop', ipad.keyId);
+    await waitFor(() => expect(mockLoad).toHaveBeenCalledTimes(2));
+  });
+
+  // The Safe refuses the last one too; the screen does not offer it.
+  it('offers no removal while one device approves, and suggests a second', async () => {
+    setup({ devices: [iphone], thisDevice: iphone });
+    await render(<SecretApprovalsScreen />);
+    expect(await screen.findByText(/Only this iPhone approves/u)).toBeTruthy();
+    expect(screen.queryByText('Remove')).toBeNull();
+  });
+
+  it('adds this device: digits while waiting, then set up', async () => {
+    setup({ devices: [ipad] });
+    let finish: (device: RegisteredApprovalDevice) => void = () => undefined;
+    mockAdd.mockImplementation(
+      (_client, _project, steps: { waiting(): void; digits(d: string): void }) => {
+        steps.waiting();
+        steps.digits('482913');
+        return new Promise((resolve) => (finish = resolve));
+      },
+    );
+    await render(<SecretApprovalsScreen />);
+    expect(await screen.findByText(/You confirm it on iPad/u)).toBeTruthy();
+    await fireEvent.press(screen.getByText('Add this iPhone'));
+    expect(await screen.findByText('Confirm this iPhone on your iPad')).toBeTruthy();
+    expect(screen.getByText('482 913')).toBeTruthy();
+    await act(async () => finish(iphone));
+    expect(await screen.findByText('This iPhone approves secrets')).toBeTruthy();
+  });
+
+  it('offers new numbers once the old ones expired', async () => {
+    setup({ devices: [ipad] });
+    mockAdd.mockResolvedValue('expired');
+    await render(<SecretApprovalsScreen />);
+    await fireEvent.press(await screen.findByText('Add this iPhone'));
+    await fireEvent.press(await screen.findByText('Show new numbers'));
+    await waitFor(() => expect(mockAdd).toHaveBeenCalledTimes(2));
+  });
+
+  it('has nothing to add with when no device approves yet', async () => {
+    setup({ devices: [] });
+    await render(<SecretApprovalsScreen />);
+    expect(await screen.findByText(/No device approves secrets yet/u)).toBeTruthy();
+    expect(screen.queryByText('Add this iPhone')).toBeNull();
+  });
+
+  it('confirms a waiting request only after the digits are shown', async () => {
+    setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    let compare: (value: unknown) => void = () => undefined;
+    mockCompare.mockReturnValue(new Promise((resolve) => (compare = resolve)));
+    mockConfirm.mockResolvedValue(undefined);
+    await render(<SecretApprovalsScreen />);
+    expect(await screen.findByText('Let iPad approve secrets?')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Confirm with Face ID'));
+    expect(mockConfirm).not.toHaveBeenCalled();
+    const comparison = { answer: { pairingId: 'p1' }, pairing: request, digits: '482913' };
+    await act(async () => compare(comparison));
+    expect(screen.getByText('482 913')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByText('Confirm with Face ID')));
+    expect(mockConfirm).toHaveBeenCalledWith(
+      expect.anything(),
+      'shop',
+      comparison.answer,
+      comparison.pairing,
+    );
+  });
+
+  it('denies a request by withdrawing it', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    mockCompare.mockReturnValue(new Promise(() => undefined));
+    await render(<SecretApprovalsScreen />);
+    await fireEvent.press(await screen.findByText('Deny'));
+    expect(cancel).toHaveBeenCalledWith('p1');
+    await waitFor(() => expect(screen.queryByText('Let iPad approve secrets?')).toBeNull());
+  });
+});

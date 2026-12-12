@@ -209,6 +209,25 @@ describe('settings index — destinations', () => {
     expect(await screen.findByText('3 connected')).toBeOnTheScreen();
   });
 
+  // Only the person's own devices count: the registry lists everyone's on the server.
+  it("counts the person's own approval devices and hides the row without a registry", async () => {
+    const list = jest.fn().mockResolvedValue({
+      personId: 'holger',
+      devices: [{ personId: 'holger' }, { personId: 'holger' }, { personId: 'anna' }],
+    });
+    mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { approvalDevices: list }));
+    const { unmount } = await render(<SettingsIndexScreen />);
+    expect(await screen.findByText('2 devices')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText(rowLabel('Secret approvals')));
+    expect(mockPush).toHaveBeenCalledWith('/settings/secret-approvals');
+    await unmount();
+
+    list.mockRejectedValue(new Error('not found'));
+    await render(<SettingsIndexScreen />);
+    await screen.findByText('3 connected').catch(() => undefined);
+    expect(screen.queryByText('Secret approvals')).toBeNull();
+  });
+
   // A stored key is not an active subscription; the row must not say "Active"
   // while Uplink refuses it.
   it('flags a rejected subscription key on the Verity Premium row', async () => {

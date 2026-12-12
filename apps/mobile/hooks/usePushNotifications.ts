@@ -1,5 +1,5 @@
 import * as Notifications from 'expo-notifications';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import type { VerityClient } from '@verity/mobile';
@@ -82,6 +82,7 @@ export function usePushNotifications(client: VerityClient | null, baseUrl: strin
             });
           else router.push({ pathname: '/project/[id]/qa', params: { id: projectId } });
         },
+        () => router.push('/settings/secret-approvals' as Href),
       );
     };
 
