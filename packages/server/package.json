@@ -35,7 +35,7 @@
     "graphql": "17.1.0",
     "ipaddr.js": "2.5.0",
     "kysely": "0.29.9",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.12",
     "pdfjs-dist": "6.5.438",
     "pg": "8.23.1",
     "pg-copy-streams": "7.0.0",
