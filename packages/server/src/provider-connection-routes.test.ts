@@ -87,6 +87,8 @@ function harness(namedOpenCodeEnabled = true) {
               isDefault: true,
               baseUrl: value.baseUrl ?? null,
               models: value.models ?? null,
+              catalogModels: value.models ?? null,
+              disabledModels: null,
               updatedAt: new Date(0),
             })),
         set: async (userId: string, provider: string, value: { credential: string }) => {
@@ -165,6 +167,9 @@ describe('personal provider connection routes', () => {
           updatedAt: new Date(0).toISOString(),
           label: null,
           managed: false,
+          // Its own account: the person sees the whole catalog and their choice.
+          catalogModels: ['m1', 'm2'],
+          disabledModels: [],
           isDefault: true,
         },
       ],

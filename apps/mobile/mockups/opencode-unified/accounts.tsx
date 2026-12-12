@@ -3,15 +3,15 @@ import { StyleSheet } from 'react-native-unistyles';
 
 import { SettingsScaffold } from '../../components/settings/SettingsChrome';
 import { Button, Group, Row, SectionHeader, StatusTag } from '../../components/ui';
-import { ignore, ProviderMark } from '../ai-accounts/parts';
+import { ignore, ProviderMark } from './parts';
 
 const sections = [
   {
     title: 'Claude',
     provider: 'claude',
     accounts: [
-      ['Max 20x', 'Personal'],
-      ['Max 5x', 'Managed'],
+      ['Max 20x Heey', 'Personal'],
+      ['Max 20x', 'Managed'],
     ],
     hint: 'Sign in with your Claude account',
   },
@@ -25,14 +25,14 @@ const sections = [
     title: 'OpenCode',
     provider: 'opencode',
     accounts: [
-      ['DeepInfra', 'Personal'],
-      ['OpenRouter', 'Personal'],
-      ['Experiential Labs', 'Managed'],
+      ['DeepInfra', 'Personal · 12 models'],
+      ['Experiential Labs', 'Managed · 4 models'],
     ],
-    hint: 'Connect with a provider address and API key',
+    hint: 'Any OpenAI-compatible provider with an API key',
   },
 ] as const;
 
+/** AI Account without the instance settings link: only accounts and the way to add one. */
 export default function Accounts() {
   return (
     <SettingsScaffold title="AI Account" detail>
@@ -63,6 +63,7 @@ export default function Accounts() {
               leading={{ icon: 'plus', quiet: true }}
               title={`Add ${title} account`}
               subtitle={hint}
+              onPress={ignore}
               trailing={<Button label="Add" size="small" variant="secondary" onPress={ignore} />}
             />
           </Group>

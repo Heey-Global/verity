@@ -630,6 +630,19 @@ Only the instance owner and work without a person can use the instance
 configuration. Revoked or removed explicitly selected accounts require a new
 selection.
 
+**Model choice.** Every OpenCode account — a person's own and the shared
+access — keeps the full list of models its provider returned and, separately,
+the models switched off. Sessions offer only the remaining ones: the account
+list, the model catalog, the model check when a session starts or switches,
+the turn's account resolution and the gateway projection all read the enabled
+models, so a model switched off is refused even in a session that selected it
+before. A model the provider lists later starts enabled, and an account that
+never made a choice keeps every model. A person chooses for their own
+accounts; the administrator chooses for the shared access, and members see
+only its enabled models, never the choice itself. Changing the choice goes
+through the same per-person queue as a credential change, so configured
+sandboxes are reprojected with it.
+
 **Visibility.** In the account list the shared access reads “Managed” alongside
 the person's own providers, which read “Personal”. The model picker groups
 models under the provider that serves them.
