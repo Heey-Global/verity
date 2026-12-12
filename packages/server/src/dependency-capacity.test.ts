@@ -609,3 +609,16 @@ it('asks Docker outside the request queue so admissions never wait for it', asyn
   gate.resolve();
   await pass;
 });
+
+// The sandbox client skips settlement after this refusal; a row persisted first
+// would stay charged with nobody left to settle it.
+it('refuses a fresh reservation before persisting or creating anything', async () => {
+  const f = fixture();
+  await f.manager.initialize();
+  await expect(f.manager.request(owner, copy(95, 1))).rejects.toThrow(
+    /^Build storage admission rejected/,
+  );
+  expect(f.store.reserveCalls).toBe(0);
+  expect(f.broker.calls).toEqual([]);
+  expect(f.manager.pressure()).toEqual({ bytes: 0, inodes: 0 });
+});
