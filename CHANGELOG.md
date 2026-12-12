@@ -6,6 +6,38 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.130.0](https://github.com/Heey-Global/verity/compare/v4.129.1...v4.130.0) (2026-12-12)
+
+
+### Features
+
+* **mobile:** add hardware-backed Secret Safe approval signing ([#3428](https://github.com/Heey-Global/verity/issues/3428)) ([85221cd](https://github.com/Heey-Global/verity/commit/85221cd35789fc6551c375d58b55b4ee9b85cf30))
+* **mobile:** set up and add Secret Safe approval devices ([#3433](https://github.com/Heey-Global/verity/issues/3433)) ([927ef0d](https://github.com/Heey-Global/verity/commit/927ef0df64782e31b181dc8cbc42f1b844589906))
+* **opencode:** support personal and shared providers with turn authorization ([#3451](https://github.com/Heey-Global/verity/issues/3451)) ([df626e9](https://github.com/Heey-Global/verity/commit/df626e95649483b0f8ed20eaa0b258e4ef394c14))
+* **secret-contracts:** add devices by comparing six digits (ADR 0038) ([#3431](https://github.com/Heey-Global/verity/issues/3431)) ([50a43b4](https://github.com/Heey-Global/verity/commit/50a43b423d2188c7116cadfa155289b839e018e9))
+* **server:** expose Safe approval devices and security alerts ([#3427](https://github.com/Heey-Global/verity/issues/3427)) ([a7f33a3](https://github.com/Heey-Global/verity/commit/a7f33a355e38ebc08eeffef7fbe917340cb5caef))
+* **server:** follow a GitHub repository that was deleted and recreated under the same name ([#3419](https://github.com/Heey-Global/verity/issues/3419)) ([49ab081](https://github.com/Heey-Global/verity/commit/49ab081df092a7bf051bc7178b4314dcba09e98a))
+* **server:** relay requests to add a Safe approval device ([#3432](https://github.com/Heey-Global/verity/issues/3432)) ([c9eb647](https://github.com/Heey-Global/verity/commit/c9eb647011fe9a08a5373e0e7738ef914d744702))
+* **vault:** enforce project emergency stops and canary alerts ([#3423](https://github.com/Heey-Global/verity/issues/3423)) ([674ce22](https://github.com/Heey-Global/verity/commit/674ce22619eb71e984459a4a9b947d2a2223ccc4))
+* **vault:** enforce signed approvals for protected secrets ([#3422](https://github.com/Heey-Global/verity/issues/3422)) ([c5fb042](https://github.com/Heey-Global/verity/commit/c5fb0427a40fe02b07e2567621e77719b1114adc))
+* **vault:** prepare signed managed releases and secret protection routes ([#3426](https://github.com/Heey-Global/verity/issues/3426)) ([f8b12c2](https://github.com/Heey-Global/verity/commit/f8b12c22ebf6d0458f332aaad874fd2028fe5c99))
+
+
+### Bug Fixes
+
+* **dependencies:** release capacity leases whose sandbox generation ended ([#3450](https://github.com/Heey-Global/verity/issues/3450)) ([8b25801](https://github.com/Heey-Global/verity/commit/8b25801a0c5fadd9d73098327d30e49cda70fce5))
+* **deps:** update agent clis ([#3439](https://github.com/Heey-Global/verity/issues/3439)) ([074312b](https://github.com/Heey-Global/verity/commit/074312b1b9bdcae5eb6490ba3c858d0b2596f1b6))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.13.2 ([#3444](https://github.com/Heey-Global/verity/issues/3444)) ([bbbd467](https://github.com/Heey-Global/verity/commit/bbbd46745ce8fcb1122e3a6bf19879cb308578a5))
+* **deps:** update dependency @noble/ciphers to v2.5.0 ([#3445](https://github.com/Heey-Global/verity/issues/3445)) ([f02b0c9](https://github.com/Heey-Global/verity/commit/f02b0c9f06164f8edb719983f214c471ddf13f0c))
+* **deps:** update dependency @noble/post-quantum to v0.7.1 ([#3410](https://github.com/Heey-Global/verity/issues/3410)) ([dd65cc9](https://github.com/Heey-Global/verity/commit/dd65cc914c22eb226f73519b67fab195108b8bd5))
+* **deps:** update dependency @noble/post-quantum to v0.8.0 ([#3446](https://github.com/Heey-Global/verity/issues/3446)) ([9d2fc31](https://github.com/Heey-Global/verity/commit/9d2fc3181d4b54f5ed4e6b4c705dd03146371458))
+* **deps:** update dependency fflate to v0.8.4 ([#3440](https://github.com/Heey-Global/verity/issues/3440)) ([f655503](https://github.com/Heey-Global/verity/commit/f655503dece3b8d7af9ac559a9c6ce3d9a2bfcc4))
+* **deps:** update dependency minimatch to v11.0.12 ([#3441](https://github.com/Heey-Global/verity/issues/3441)) ([a4f0806](https://github.com/Heey-Global/verity/commit/a4f0806de836facd4fd8d19b5d3220e8ed8d9286))
+* **relay:** allow slow repository checkouts to finish ([#3430](https://github.com/Heey-Global/verity/issues/3430)) ([5cee1b6](https://github.com/Heey-Global/verity/commit/5cee1b6cf580b7111ebfac343b7240cd0d31e8d6))
+* **runner:** rebuild the bundled worker for @agentclientprotocol/sdk 2.13.2 ([#3452](https://github.com/Heey-Global/verity/issues/3452)) ([90dc196](https://github.com/Heey-Global/verity/commit/90dc1964adf151939059abfc714b81307f11e762))
+* **vault:** require protection support for built-in delivery ([#3424](https://github.com/Heey-Global/verity/issues/3424)) ([b716885](https://github.com/Heey-Global/verity/commit/b716885aad52ba9cb2aacd3ddcb9d600d5f33d5e))
+* **vault:** wipe temporary X-Wing seed copies during public key derivation ([#3425](https://github.com/Heey-Global/verity/issues/3425)) ([80f09c4](https://github.com/Heey-Global/verity/commit/80f09c47b5287723100c652fd48979a50c63752d))
+
 ## [4.129.1](https://github.com/Heey-Global/verity/compare/v4.129.0...v4.129.1) (2026-12-10)
 
 
