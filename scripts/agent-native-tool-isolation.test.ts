@@ -1,4 +1,3 @@
-import { deriveOpenCodeTurnBadge } from '@verity/vault';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -260,6 +259,7 @@ it.skipIf(!hasOpenCode)(
 );
 
 const turnBadge = 'a'.repeat(43);
+const expectedOpenCodeBadge = '4mxCo_PEdHP-OqiOWzeUWzqCdDjGOBICaMV8eM_El8U';
 it.each([
   { gatewayToolsOnly: false, badge: turnBadge, scopedAlias: true },
   { gatewayToolsOnly: true, badge: turnBadge, scopedAlias: true },
@@ -335,9 +335,7 @@ it.each([
             options: {
               baseURL: 'http://127.0.0.1:47821/opencode',
               apiKey:
-                badge === turnBadge
-                  ? `${placeholder}.${id}.${deriveOpenCodeTurnBadge(turnBadge)}`
-                  : placeholder,
+                badge === turnBadge ? `${placeholder}.${id}.${expectedOpenCodeBadge}` : placeholder,
             },
             models: { probe: { name: 'probe' } },
           });
