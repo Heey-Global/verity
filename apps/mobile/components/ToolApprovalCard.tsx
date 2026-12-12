@@ -1,12 +1,31 @@
-import { dockerRequestSummary, type PendingPermission } from '@verity/mobile';
-import type { ComponentProps } from 'react';
+import {
+  dockerRequestSummary,
+  type DeviceSignedApproval,
+  type PendingPermission,
+  type PermissionDecision,
+} from '@verity/mobile';
+import { useCallback, useMemo, type ComponentProps } from 'react';
 
+import {
+  protectedSecretCard,
+  secretUseOf,
+  useSignedSecretApproval,
+} from '../hooks/useSignedSecretApproval';
 import { DockerApprovalCard } from './DockerApprovalCard';
 import { SecretApprovalCard } from './SecretApprovalCard';
+import { HintBox } from './ui';
 
 type Request = Pick<PendingPermission, 'tool' | 'input' | 'secretSource'>;
-type Props = Pick<ComponentProps<typeof SecretApprovalCard>, 'actions' | 'onDismiss'> & {
+type CardActions = NonNullable<ComponentProps<typeof SecretApprovalCard>['actions']>;
+type Props = Pick<ComponentProps<typeof SecretApprovalCard>, 'onDismiss'> & {
   request: Request;
+  /** `decide` answers the card directly; with it, the card builds the other answers. */
+  actions?:
+    | (Omit<CardActions, 'deny'> & {
+        deny?: () => void;
+        decide?: (decision: PermissionDecision) => void;
+      })
+    | undefined;
 };
 
 /** Whether a pending request has a card of its own rather than the generic prompt. A Docker
@@ -21,8 +40,68 @@ export function hasToolApprovalCard(request: Request): boolean {
 
 /** The dedicated approval card for a brokered secret or a `verity_docker` request. */
 export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
+  const decide = actions?.decide;
+  const { tool, input } = request;
+  const card = useMemo(() => protectedSecretCard(input), [input]);
+  const use = useCallback(() => secretUseOf(tool, input), [tool, input]);
+  const submit = useMemo(
+    () =>
+      decide === undefined
+        ? undefined
+        : (deviceApproval: DeviceSignedApproval, options: { plaintext?: boolean }) =>
+            decide({
+              behavior: 'allow',
+              deviceApproval,
+              ...(options.plaintext ? { plaintextAcknowledged: true as const } : {}),
+            }),
+    [decide],
+  );
+  const signed = useSignedSecretApproval(card, use, submit);
   const docker = request.tool === 'verity_docker' ? dockerRequestSummary(request.input) : null;
+  const cardActions: CardActions | undefined =
+    actions === undefined
+      ? undefined
+      : {
+          ...actions,
+          deny: actions.deny ?? (() => decide?.({ behavior: 'deny' })),
+          ...(decide === undefined
+            ? {}
+            : {
+                allowAndRemember: () => decide({ behavior: 'allow', rememberDestination: true }),
+                allowPlaintext: () => decide({ behavior: 'allow', plaintextAcknowledged: true }),
+              }),
+          // A protected secret is allowed once, signed on this device (ADR 0038).
+          ...(signed.card === undefined
+            ? {}
+            : {
+                signed: true,
+                onceOnly: true,
+                allowUnavailable: signed.unavailable !== undefined,
+                allow: () => signed.allow(),
+                allowPlaintext: () => signed.allow({ plaintext: true }),
+                allowAndRemember: undefined,
+              }),
+        };
   if (docker !== null)
-    return <DockerApprovalCard summary={docker} actions={actions} onDismiss={onDismiss} />;
-  return <SecretApprovalCard request={request} actions={actions} onDismiss={onDismiss} />;
+    return <DockerApprovalCard summary={docker} actions={cardActions} onDismiss={onDismiss} />;
+  return (
+    <>
+      <SecretApprovalCard
+        request={request}
+        actions={cardActions}
+        onDismiss={onDismiss}
+        pendingDetails={
+          signed.card === undefined ? undefined : signed.unavailable !== undefined ? (
+            <HintBox
+              title="Approve in the Verity app"
+              message="This secret is protected. Open this request in the Verity app on a device that approves secrets."
+            />
+          ) : signed.error !== undefined ? (
+            <HintBox title="Not approved" message={signed.error} />
+          ) : undefined
+        }
+      />
+      {signed.sheet}
+    </>
+  );
 }

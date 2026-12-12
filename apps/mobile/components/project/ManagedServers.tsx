@@ -7,6 +7,7 @@ import { Icon } from '../Icon';
 import { StatusPill } from '../StatusPill';
 import { Toggle } from '../Toggle';
 import { Button } from '../ui';
+import { devServerProtectedCard } from '../../lib/protectedSecrets';
 
 // Servers the agent set up and Verity runs (concept 2.6). Each has two access
 // switches, Local and Online sharing; any switch on runs the server and none on
@@ -82,6 +83,7 @@ export function ManagedServerBlock({
   onDetails,
   onStopElsewhere,
   onOpenSettings,
+  approvalExpired,
 }: {
   server: ManagedDevServer;
   publicLink: ManagedPublicLink | undefined;
@@ -98,8 +100,16 @@ export function ManagedServerBlock({
   onDetails: () => void;
   onStopElsewhere: (instanceId: string) => void;
   onOpenSettings: (() => void) | undefined;
+  /** The 12-hour approval of a protected secret ended; Local asks for Face ID again.
+   *  Derived from the server unless given. */
+  approvalExpired?: boolean;
 }) {
   const { theme } = useUnistyles();
+  // Protected secrets need a device approval for the next start (ADR 0038). A server that
+  // ran before had one, which has ended.
+  const faceId =
+    approvalExpired ??
+    (devServerProtectedCard(server) !== undefined && !server.deviceApprovalExpiresAt);
   const status = managedStatus(server);
   const crashed = status.intent === 'needsSetup';
   const localOn = managedLocalOn(server);
@@ -163,7 +173,11 @@ export function ManagedServerBlock({
               <Text style={styles.rowDetail}>
                 {localOn
                   ? (server.instance?.detail ?? 'Starting on your network…')
-                  : 'Starts the server on your network'}
+                  : faceId
+                    ? server.instance !== null || approvalExpired
+                      ? 'Approval expired. Turn on to approve with Face ID.'
+                      : 'Turn on to approve with Face ID.'
+                    : 'Starts the server on your network'}
               </Text>
             )}
           </View>
