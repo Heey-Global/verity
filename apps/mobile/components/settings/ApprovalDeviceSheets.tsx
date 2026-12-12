@@ -1,6 +1,6 @@
 // The sheets of adding an approval device: the new device waiting for and showing the
 // digits, and a registered device comparing them before it confirms with biometrics.
-import type { DevicePairing, VerityClient } from '@verity/mobile';
+import { VerityApiError, type DevicePairing, type VerityClient } from '@verity/mobile';
 import { useEffect, useRef, useState } from 'react';
 import { AuthenticationType, supportedAuthenticationTypesAsync } from 'expo-local-authentication';
 import { ActivityIndicator, Platform, View } from 'react-native';
@@ -207,6 +207,8 @@ export function ConfirmDeviceSheet({
   // this device should not do that for someone else just because this screen is open.
   const foreign = request.personId !== ownPersonId;
   const [taken, setTaken] = useState(!foreign);
+  // Whether the request is this device's: before that, another device may be confirming it.
+  const [ours, setOurs] = useState(false);
 
   // Once this device answered, no other device can take the request up. Leaving it
   // unconfirmed, however the sheet or screen closes, withdraws it, so the new device
@@ -221,6 +223,7 @@ export function ConfirmDeviceSheet({
     answerAndCompare(client, projectId, request.id, controller.signal, () => {
       answered = true;
       if (closed) release();
+      else setOurs(true);
     })
       .then((result) => {
         if (controller.signal.aborted) return;
@@ -239,8 +242,11 @@ export function ConfirmDeviceSheet({
     };
   }, [client, projectId, request.id, taken]);
 
+  // Withdraws the request once it is this device's; before, it only closes the sheet, and
+  // an answer still arriving is withdrawn as the sheet goes.
   const deny = () => {
-    void client.safeSecrets.approvalDevices.pairings.cancel(request.id).catch(() => undefined);
+    if (ours)
+      void client.safeSecrets.approvalDevices.pairings.cancel(request.id).catch(() => undefined);
     onClose();
   };
   const comparison = state.phase === 'expired' ? undefined : state.comparison;
@@ -251,7 +257,10 @@ export function ConfirmDeviceSheet({
     confirmPairing(client, projectId, comparison.answer, comparison.pairing)
       .then(onConfirmed)
       .catch((error: unknown) => {
-        keep.current = false;
+        // Only a refusal proves the approval never reached the relay; after a lost reply
+        // the new device may be about to finish with it.
+        if (error instanceof VerityApiError && error.status >= 400 && error.status < 500)
+          keep.current = false;
         setState({ phase: 'failed', message: errorText(error), comparison });
       });
   };
@@ -270,8 +279,8 @@ export function ConfirmDeviceSheet({
         }
       >
         <Text tone="muted">
-          Requested for another account on this server: {request.personId}. It has no device that
-          approves secrets yet.
+          Requested for another account on this server: {request.personId}. No device of that
+          account approves secrets yet.
         </Text>
         <Text variant="footnote" tone="muted">
           Show the numbers only if {request.label} is with you; then no other device can confirm it.

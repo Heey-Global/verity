@@ -91,7 +91,14 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
   // Requests this device denied or finished; the relay may list them a moment longer.
   const [handled] = useState(() => new Set<string>());
   const reloadTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  useEffect(() => () => reloadTimers.current.forEach(clearTimeout), []);
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+      reloadTimers.current.forEach(clearTimeout);
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
     try {
@@ -115,15 +122,25 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
 
   // A device that approves picks up requests to confirm, such as the one a push announced.
   const approves = loaded?.thisDevice !== undefined;
+  const personId = loaded?.personId;
+  const devices = loaded?.devices;
   useEffect(() => {
     // Not over another dialog: a request would otherwise open on top of a removal.
-    if (!approves || request !== undefined || adding || removing !== undefined || busy) return;
+    if (!approves || personId === undefined || devices === undefined) return;
+    if (request !== undefined || adding || removing !== undefined || busy) return;
     let stopped = false;
     const look = async () => {
       const pairings: DevicePairing[] = await client.safeSecrets.approvalDevices.pairings
         .list()
         .catch(() => []);
-      const open = pairings.find((p) => p.state === 'waiting' && !handled.has(p.id));
+      // Another account's request reaches this device only while that account has no
+      // device of its own; the registry this screen read says whether that holds.
+      const open = pairings.find(
+        (p) =>
+          p.state === 'waiting' &&
+          !handled.has(p.id) &&
+          (p.personId === personId || !devices.some((d) => d.personId === p.personId)),
+      );
       if (!stopped && open !== undefined) setRequest(open);
     };
     void look();
@@ -132,7 +149,7 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [approves, request, adding, removing, busy, client, handled]);
+  }, [approves, personId, devices, request, adding, removing, busy, client, handled]);
 
   const own =
     loaded === undefined
@@ -267,6 +284,7 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
             // The new device registers itself next, after its own biometric check; show
             // it once it did.
             reloadTimers.current.forEach(clearTimeout);
+            if (!mounted.current) return;
             reloadTimers.current = [3, 8, 15, 30].map((seconds) =>
               setTimeout(() => void load(), seconds * 1000),
             );

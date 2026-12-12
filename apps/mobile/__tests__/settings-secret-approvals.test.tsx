@@ -164,7 +164,10 @@ describe('Secret approvals', () => {
 
   it('denies a request by withdrawing it', async () => {
     const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
-    mockCompare.mockReturnValue(new Promise(() => undefined));
+    mockCompare.mockImplementation((...args: unknown[]) => {
+      (args[4] as () => void)();
+      return new Promise(() => undefined);
+    });
     await render(<SecretApprovalsScreen />);
     await fireEvent.press(await screen.findByText('Deny'));
     expect(cancel).toHaveBeenCalledWith('p1');
@@ -258,5 +261,27 @@ describe('Secret approvals', () => {
     expect(mockConfirm).toHaveBeenCalled();
     await view.unmount();
     expect(cancel).not.toHaveBeenCalled();
+  });
+
+  // Such a request reaches this device only while that account has no device; one that
+  // claims otherwise is not offered for confirming here.
+  it('ignores a request for another account that already has a device', async () => {
+    const { list } = setup({ devices: [iphone, annasPhone], thisDevice: iphone }, [
+      { ...request, personId: 'anna' },
+    ]);
+    await render(<SecretApprovalsScreen />);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(screen.queryByText('Let iPad approve secrets?')).toBeNull();
+  });
+
+  // Until this device's answer is in, another device may be confirming the request.
+  it('denies by closing only, until the request is this device’s', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    mockCompare.mockReturnValue(new Promise(() => undefined));
+    await render(<SecretApprovalsScreen />);
+    await fireEvent.press(await screen.findByText('Deny'));
+    expect(cancel).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText('Let iPad approve secrets?')).toBeNull());
   });
 });
