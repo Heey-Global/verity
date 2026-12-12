@@ -190,6 +190,14 @@ describe('device-signed approvals of managed dev servers (ADR 0038)', () => {
     expect(stored.get('shop-preview')).toEqual(other);
   });
 
+  // Re-approving would not help against a skewed clock or an unreadable Safe.
+  it('asks to retry, not to approve again, when only this start cannot check the statement', async () => {
+    const early = setup({ now: ISSUED - 10 * 60 * 1000 });
+    early.stored.set('shop-preview', await signed(early.deps));
+    await expect(early.approvals.forStart('shop', request)).rejects.toThrow(/this device’s time/u);
+    expect(early.stored.has('shop-preview')).toBe(true);
+  });
+
   // Without a known delivery nothing can be signed; the Safe still refuses unsigned use.
   it('approves an unsigned server whose delivery is unknown, but no signature for it', async () => {
     const { approvals, deps } = setup();

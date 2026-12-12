@@ -164,8 +164,13 @@ export function createManagedDevServerDeviceApproval(
       try {
         card = await secretApprovalCard(deps, projectId, MANAGED_DEV_SERVER_APPROVAL, request);
       } catch {
-        // Unknown protection: the Safe refuses an unsigned use of a protected secret.
-        return undefined;
+        // Unknown protection: the Safe refuses an unsigned use of a protected secret. A
+        // server approved on a device is protected, so say what actually went wrong.
+        if ((await stored(request.serverId)) === undefined) return undefined;
+        throw new ManagedDevServerApprovalNeededError(
+          'Could not read whether its secrets are protected right now. Try again. No server ' +
+            'was started.',
+        );
       }
       if (card === undefined || !secretApprovalNeedsDevice(card)) return undefined;
       const approval = await stored(request.serverId);
@@ -185,8 +190,10 @@ export function createManagedDevServerDeviceApproval(
         );
       }
       throw new ManagedDevServerApprovalNeededError(
-        'The approval for its protected secrets does not cover what this start runs. Approve ' +
-          'again. No server was started.',
+        result.code === 'device_approval_clock' || result.code === 'secret_protection_unknown'
+          ? `${result.error.replace(/ Nothing ran\.$/u, '')} No server was started.`
+          : 'The approval for its protected secrets does not cover what this start runs. ' +
+              'Approve again. No server was started.',
       );
     },
 
