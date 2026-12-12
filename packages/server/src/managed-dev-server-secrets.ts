@@ -9,6 +9,7 @@ import type {
 } from '@verity/secret-contracts';
 import {
   ManagedDevServerApprovalNeededError,
+  approvalSpent,
   managedDevServerApprovalRequest,
   type ManagedDevServerDeviceApproval,
   type ManagedDevServerRun,
@@ -204,7 +205,7 @@ export function createManagedDevServerSecretResolver(options: {
       const signedRequest =
         run === undefined || options.deviceApproval === undefined
           ? undefined
-          : managedDevServerApprovalRequest(run, normalized, snapshot.secretDelivery ?? []);
+          : managedDevServerApprovalRequest(run, normalized, snapshot.secretDelivery);
       const approval =
         signedRequest === undefined
           ? undefined
@@ -218,7 +219,6 @@ export function createManagedDevServerSecretResolver(options: {
       };
       if (approval !== undefined) {
         const released = await releaseSigned(placeholderInput, signedRequest!, approval);
-        buffers.push(...released.buffers);
         await finish(released.delivery.delivered);
         return released.secrets;
       }
@@ -293,7 +293,7 @@ export function createManagedDevServerSecretResolver(options: {
             deliveries,
             approval: signed,
           }).catch(async (error: unknown) => {
-            if (error instanceof SafeApprovalRefusedError)
+            if (error instanceof SafeApprovalRefusedError && approvalSpent(error.reason))
               await options.deviceApproval!.refused(request.serverId, signed);
             throw error;
           });
@@ -303,15 +303,15 @@ export function createManagedDevServerSecretResolver(options: {
               : [],
           );
         });
-        const raws: Uint8Array[] = [];
         const values = released.map((entry, index) => {
           const env = request.secretBindings[index]!.env;
           if (entry.delivery === 'placeholder') return { env, value: entry.placeholder };
           const raw = Buffer.from(entry.value, 'base64');
-          raws.push(raw);
+          // Zeroed in `finally` even when a later value turns out unusable.
+          buffers.push(raw);
           return { env, value: secretText(raw) };
         });
-        return { delivery, secrets: values, buffers: raws };
+        return { delivery, secrets: values };
       }
     } catch (error) {
       await options.placeholders.release(instanceId);

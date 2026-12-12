@@ -745,13 +745,6 @@ type SignedCliDelivery =
  * exchange: the Safe checks the statement against the request and the deliveries, and
  * returns each value or issues each placeholder. Only built-in secrets can be signed for.
  */
-/** The dev-server counterpart of {@link SignedCliRelease}, with the start's request. */
-export type SignedDevServerRelease = (
-  input: Omit<Parameters<SignedCliRelease>[0], 'request'> & {
-    request: ManagedDevServerApprovalRequest;
-  },
-) => ReturnType<SignedCliRelease>;
-
 export type SignedCliRelease = (input: {
   projectId: string;
   bindings: readonly ProjectSecretSource[];
@@ -764,3 +757,10 @@ export type SignedCliRelease = (input: {
     { delivery: 'plaintext'; value: string } | { delivery: 'placeholder'; placeholder: string }
   )[]
 >;
+
+/** The dev-server counterpart of {@link SignedCliRelease}, with the start's request. */
+export type SignedDevServerRelease = (
+  input: Omit<Parameters<SignedCliRelease>[0], 'request'> & {
+    request: ManagedDevServerApprovalRequest;
+  },
+) => ReturnType<SignedCliRelease>;

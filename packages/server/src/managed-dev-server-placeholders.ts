@@ -146,6 +146,8 @@ export function createManagedDevServerPlaceholders(deps: {
       const prepared = await prepare(placeholderInput);
       try {
         const issued = await issue(prepared?.requests ?? new Map());
+        if (prepared === undefined && issued.length > 0)
+          throw new Error('the Safe issued placeholders this start did not ask for');
         for (const [reference, placeholder] of issued) prepared!.hold(reference, placeholder);
         return adopt({
           placeholders: new Map(issued),

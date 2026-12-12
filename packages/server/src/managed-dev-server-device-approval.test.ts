@@ -47,7 +47,7 @@ const request = managedDevServerApprovalRequest(
   { serverId: 'shop-preview', command: seen.command, workdir: seen.workdir },
   seen.secretBindings,
   delivery,
-);
+)!;
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const ISSUED = Date.parse('2026-12-12T10:00:00Z');
 const HOUR = 60 * 60 * 1000;
@@ -180,12 +180,25 @@ describe('device-signed approvals of managed dev servers (ADR 0038)', () => {
     );
   });
 
-  // A statement left after an edit would read as covering a server nobody signed for.
-  it('drops a stored statement that no longer names what the start runs', async () => {
+  // A recovery runs what last ran. After an edit was approved again, the stored statement
+  // names the edit; dropping it there would throw away the approval just given.
+  it('keeps a stored statement that names another configuration than this start', async () => {
     const { approvals, deps, stored } = setup();
-    stored.set('shop-preview', await signed(deps, { requestSha256: 'd'.repeat(64) }));
-    await expect(approvals.forStart('shop', request)).rejects.toThrow(/no longer matches/u);
-    expect(stored.has('shop-preview')).toBe(false);
+    const other = await signed(deps, { requestSha256: 'd'.repeat(64) });
+    stored.set('shop-preview', other);
+    await expect(approvals.forStart('shop', request)).rejects.toThrow(/does not cover/u);
+    expect(stored.get('shop-preview')).toEqual(other);
+  });
+
+  // Without a known delivery nothing can be signed; the Safe still refuses unsigned use.
+  it('approves an unsigned server whose delivery is unknown, but no signature for it', async () => {
+    const { approvals, deps } = setup();
+    await expect(
+      approvals.check('shop', 'shop-preview', seen, undefined, undefined),
+    ).resolves.toBeUndefined();
+    await expect(
+      approvals.check('shop', 'shop-preview', seen, undefined, await signed(deps)),
+    ).rejects.toMatchObject({ statusCode: 409 });
   });
 
   it('drops a statement the Safe refused, so the next start asks again', async () => {

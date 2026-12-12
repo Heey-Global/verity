@@ -105,6 +105,17 @@ describe('starting a managed dev server with protected secrets (ADR 0038)', () =
     expect(refused).toHaveBeenCalledWith('shop-preview', approval);
   });
 
+  // Within its 12 hours the statement is still good once the Safe has room again.
+  it('keeps the statement when the Safe refuses only for now', async () => {
+    const { start, refused } = setup({
+      release: async () => {
+        throw new SafeApprovalRefusedError('busy');
+      },
+    });
+    await expect(start()).rejects.toThrow('Could not resolve');
+    expect(refused).not.toHaveBeenCalled();
+  });
+
   // The generic resolver failure says to review the provider, which would not help here.
   it('says why a start needs a new approval', async () => {
     const { start, releaseDevServer } = setup({

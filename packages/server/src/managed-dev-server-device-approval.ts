@@ -47,28 +47,45 @@ export interface ManagedDevServerRun {
 
 /**
  * The request a `dev-server` statement signs: the run and each secret with the delivery
- * it gets. Throws when a secret has no delivery, since the Safe would refuse the start.
+ * it gets. Undefined when a secret's delivery is unknown: nothing can be signed for it,
+ * and the Safe refuses an unsigned use of a protected secret on its own.
  */
 export function managedDevServerApprovalRequest(
   run: ManagedDevServerRun,
   bindings: readonly ManagedDevServerSecretBinding[],
-  delivery: readonly SecretDeliveryEntry[],
-): ManagedDevServerApprovalRequest {
-  const how = new Map(delivery.map((entry) => [entry.reference, entry]));
-  return {
-    serverId: run.serverId,
-    command: run.command,
-    workdir: run.workdir,
-    secretBindings: normalizeManagedDevServerSecretBindings(bindings).map(
-      ({ secretAlias, env }) => {
-        const entry = how.get(secretAlias);
-        if (entry === undefined) throw new TypeError(`no delivery for ${secretAlias}`);
-        return entry.delivery === 'placeholder'
-          ? { secretAlias, env, delivery: 'placeholder', destinations: [...entry.destinations] }
-          : { secretAlias, env, delivery: 'plaintext' };
-      },
-    ),
-  };
+  delivery: readonly SecretDeliveryEntry[] | undefined,
+): ManagedDevServerApprovalRequest | undefined {
+  const how = new Map((delivery ?? []).map((entry) => [entry.reference, entry]));
+  const secretBindings: ManagedDevServerApprovalRequest['secretBindings'] = [];
+  for (const { secretAlias, env } of normalizeManagedDevServerSecretBindings(bindings)) {
+    const entry = how.get(secretAlias);
+    if (entry === undefined) return undefined;
+    secretBindings.push(
+      entry.delivery === 'placeholder'
+        ? { secretAlias, env, delivery: 'placeholder', destinations: [...entry.destinations] }
+        : { secretAlias, env, delivery: 'plaintext' },
+    );
+  }
+  return { serverId: run.serverId, command: run.command, workdir: run.workdir, secretBindings };
+}
+
+/** Refusals that end a statement for good; a busy Safe or a skewed clock do not. */
+const SPENDING_REFUSALS: ReadonlySet<string> = new Set([
+  'wrong-safe',
+  'wrong-kind',
+  'expired',
+  'replayed',
+  'unknown-device',
+  'bad-key',
+  'bad-signature',
+  'approval-required',
+  'not-registered',
+  'malformed',
+]);
+
+/** Whether the Safe's refusal means the stored statement can never be used again. */
+export function approvalSpent(reason: string): boolean {
+  return SPENDING_REFUSALS.has(reason);
 }
 
 export type ManagedDevServerDeviceApproval = ReturnType<
@@ -120,16 +137,24 @@ export function createManagedDevServerDeviceApproval(
       const request = managedDevServerApprovalRequest(
         { serverId, command: seen.command, workdir: seen.workdir },
         seen.secretBindings ?? [],
-        delivery ?? [],
+        delivery,
       );
+      if (request === undefined) {
+        if (approval === undefined) return;
+        throw new ManagedDevServerError(
+          'Could not read where this server’s secrets go. Try again. Nothing was approved.',
+          409,
+        );
+      }
       const result = await decide(projectId, request, approval);
       if (!result.ok) throw new ManagedDevServerError(result.error, result.status);
     },
 
     /**
      * The stored statement a start hands to the Safe, or undefined for a start without
-     * protected secrets. Throws, and drops a statement that can no longer be used, when
-     * the start needs a new approval.
+     * protected secrets. Throws when the start needs a new approval, and drops a stored
+     * statement once it has expired. One that names another configuration stays: a
+     * recovery runs what last ran, and the statement may approve the current entry.
      */
     async forStart(
       projectId: string,
@@ -150,15 +175,18 @@ export function createManagedDevServerDeviceApproval(
         );
       const result = await decide(projectId, request, approval);
       if (result.ok) return approval;
-      await deps.store.managedDevServers.clearDeviceApproval(
-        request.serverId,
-        approval.statement.approvalId,
-      );
+      if (Date.parse(approval.statement.expiresAt) <= now()) {
+        await deps.store.managedDevServers.clearDeviceApproval(
+          request.serverId,
+          approval.statement.approvalId,
+        );
+        throw new ManagedDevServerApprovalNeededError(
+          'The approval for its protected secrets expired. Approve again. No server was started.',
+        );
+      }
       throw new ManagedDevServerApprovalNeededError(
-        Date.parse(approval.statement.expiresAt) <= now()
-          ? 'The approval for its protected secrets expired. Approve again. No server was started.'
-          : 'The approval for its protected secrets no longer matches this server. Approve ' +
-              'again. No server was started.',
+        'The approval for its protected secrets does not cover what this start runs. Approve ' +
+          'again. No server was started.',
       );
     },
 
@@ -191,13 +219,13 @@ export function createManagedDevServerDeviceApproval(
       { secretApproval: SecretApprovalCard; deviceApprovalExpiresAt: string | null } | undefined
     > {
       let card: SecretApprovalCard | undefined;
-      let request: ManagedDevServerApprovalRequest;
+      const request = managedDevServerApprovalRequest(
+        { serverId, command: seen.command, workdir: seen.workdir },
+        seen.secretBindings ?? [],
+        delivery,
+      );
+      if (request === undefined) return undefined;
       try {
-        request = managedDevServerApprovalRequest(
-          { serverId, command: seen.command, workdir: seen.workdir },
-          seen.secretBindings ?? [],
-          delivery ?? [],
-        );
         card = await secretApprovalCard(deps, projectId, MANAGED_DEV_SERVER_APPROVAL, request);
       } catch {
         return undefined;
