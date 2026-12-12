@@ -969,3 +969,51 @@ it('replaces a protected value only when signed, and finishes one the Server did
     await app.close();
   }
 });
+
+// ADR 0038: device protection is switched on with a statement for the value the Safe holds.
+it('switches device protection on through the Safe', async () => {
+  const { safe } = fakeSafe();
+  const protection = vi.fn<NonNullable<SafeStorageClient['protection']>>(async (input) => ({
+    type: 'secret-protection',
+    protection: input.approval === undefined ? 'none' : 'device',
+    ...(input.approval === undefined
+      ? {}
+      : {
+          revision: 'A'.repeat(22),
+          version: input.current!.secret.version,
+          valueSha256: (input.approval.statement as { current: { valueSha256: string } }).current
+            .valueSha256,
+        }),
+  }));
+  safe.protection = protection;
+  const app = await server({ safe });
+  try {
+    expect((await add(app, 'TOKEN')).statusCode).toBe(201);
+    const url = '/projects/p1/safe-secrets/s-token';
+    const { current } = (await call(app, 'manager', 'GET', `${url}/protection`)).json<{
+      current: { version: number; valueSha256: string };
+    }>();
+    const approval = {
+      statement: {
+        v: 1,
+        kind: 'protection',
+        projectId: 'p1',
+        secretId: 's-token',
+        protection: 'device',
+        safe: 'a'.repeat(64),
+        approvalId: 'A'.repeat(22),
+        deviceKeyId: 'b'.repeat(64),
+        issuedAt: '2026-12-11T08:00:00Z',
+        expiresAt: '2026-12-11T08:04:00Z',
+        current,
+      },
+      signature: 'A'.repeat(86),
+    };
+    const on = await call(app, 'manager', 'PUT', `${url}/protection`, { approval });
+    expect(on.statusCode).toBe(200);
+    expect(on.json()).toMatchObject({ protection: 'device', current });
+    expect(protection).toHaveBeenLastCalledWith(expect.objectContaining({ approval }));
+  } finally {
+    await app.close();
+  }
+});

@@ -81,7 +81,8 @@ For a protected secret:
   Should storing fail, the Safe already refuses the older stored value and a
   new attempt for the same version. The Server therefore keeps the import,
   which holds no plaintext, until the value is stored, and replays it with the
-  same statement on the next access to the secret and after a restart; the Safe
+  same statement on the next access to the secret, every minute and after a
+  restart; the Safe
   recognises its receipt and returns the same ciphertext.
 - A person who manages the secret switches device protection on or off on the
   secret's page in the app, each time with a signed `protection` statement. The

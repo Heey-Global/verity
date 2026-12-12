@@ -37,11 +37,14 @@ export type PendingImport = z.infer<typeof pendingImportSchema>;
 /** Refusals after which a busy or damaged Safe may still accept the import later. */
 const RETRYABLE = new Set(['busy', 'damaged', 'unavailable', 'project-stopped']);
 
-/** The Safe refused for good, or could not even open the value: it committed nothing. */
-export function importNeverCommitted(error: unknown): boolean {
+/**
+ * The Safe committed nothing: it refused for good, or, on the first attempt, could not
+ * even open the value. On a replay a keyring error says nothing about the earlier one.
+ */
+export function importNeverCommitted(error: unknown, firstAttempt = false): boolean {
   return (
     (error instanceof SafeApprovalRefusedError && !RETRYABLE.has(error.reason)) ||
-    error instanceof SafeKeyringError
+    (firstAttempt && error instanceof SafeKeyringError)
   );
 }
 
@@ -51,7 +54,7 @@ export function createPendingImports(deps: {
   record: (userId: string) => SafeSecretChangeRecorder;
 }) {
   const { safeSecrets } = deps.store;
-  return {
+  const pendingImports = {
     /**
      * Stores an import the Safe may have committed but the Server has not, or drops one
      * the Safe will never commit. Throws when the Safe is not reachable or busy; the
@@ -126,9 +129,12 @@ export function createPendingImports(deps: {
         return;
       }
       for (const { projectId, id } of waiting)
-        await lock(projectId, id, () => this.resume(projectId, id)).catch(() => undefined);
+        await lock(projectId, id, () => pendingImports.resume(projectId, id)).catch(
+          () => undefined,
+        );
     },
   };
+  return pendingImports;
 }
 
 export type PendingImports = ReturnType<typeof createPendingImports>;

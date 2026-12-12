@@ -73,6 +73,8 @@ const replaceBody = z
     approval: deviceSignedApprovalSchema.optional(),
   })
   .strict();
+/** How often waiting imports of protected values are retried. */
+const PENDING_IMPORT_SWEEP_MS = 60_000;
 const deleteBody = z.object({ version: positiveVersionSchema }).strict();
 const usageBody = deleteBody.extend({ usage: safeSecretUsageSchema });
 
@@ -323,7 +325,15 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     };
   // After a restart, a protected value the Safe committed but the Server did not store;
   // each under its secret's lock, like a request.
-  void pendingImports.sweep((projectId, secretId, step) => lockedSecret(projectId, secretId, step));
+  const sweep = () =>
+    void pendingImports.sweep((projectId, secretId, step) =>
+      lockedSecret(projectId, secretId, step),
+    );
+  sweep();
+  // Agents' uses of the secret fail meanwhile, so it is not left to the next settings visit.
+  const sweeping = setInterval(sweep, PENDING_IMPORT_SWEEP_MS);
+  sweeping.unref();
+  app.addHook('onClose', async () => clearInterval(sweeping));
 
   const protection: SecretHandler = async (request, reply) => {
     const params = secretParams.parse(request.params);
@@ -692,7 +702,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     } catch (error) {
       if (approval !== undefined) {
         // Refused, the Safe committed nothing; unreachable, it may have: resume decides.
-        if (importNeverCommitted(error))
+        if (importNeverCommitted(error, true))
           await ctx.store.safeSecrets.clearPendingImport(projectId, current.id, current.version);
         else await pendingImports.resume(projectId, current.id).catch(() => undefined);
         const stored = await ctx.store.safeSecrets.get(projectId, current.id);
