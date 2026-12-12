@@ -371,6 +371,7 @@ export function installPeople(
     store: deps.eventStore,
     agentLogin,
     administratorAccounts,
+    namedOpenCodeEnabled: deps.turnCredentials?.namedOpenCodeEnabled,
     ...(deps.secretCipher !== undefined ? { secretCipher: deps.secretCipher } : {}),
     listOpenCodeModels: (baseUrl, apiKey) => fetchOpenCodeModels(baseUrl, apiKey),
     persist: persistPersonal,

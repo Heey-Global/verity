@@ -135,7 +135,10 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                 ? accounts.openCodeNamedAccounts === true
                 : own.some((c) => c.id !== undefined) || accounts.namesAccounts === true;
             const canAdd =
-              namedAccounts || own.length === 0 || own.every((connection) => connection.shared);
+              (provider !== 'opencode' ||
+                accounts.openCodeNamedAccounts !== false ||
+                accounts.usesInstanceLogins) &&
+              (namedAccounts || own.length === 0 || own.every((connection) => connection.shared));
             return (
               <View key={provider} style={styles.section}>
                 <SectionHeader title={title} />

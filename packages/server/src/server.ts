@@ -168,8 +168,10 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
         return null;
       if (
         parseOpenCodeModel(model)?.connectionId !== undefined &&
-        session.projectId !== null &&
-        (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !== undefined
+        (deps.turnCredentials?.namedOpenCodeEnabled === false ||
+          (session.projectId !== null &&
+            (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
+              undefined))
       )
         return null;
       return selection;

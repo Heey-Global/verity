@@ -66,7 +66,11 @@ export function createDeploymentTurnCredentials(config: {
   turnCredentialStatePath?: string | undefined;
   agentGatewayControlSocket?: string | undefined;
   runnerSupervisor?: boolean | undefined;
-}): TurnCredentials & { start(): Promise<void>; close(): Promise<void> } {
+}): TurnCredentials & {
+  namedOpenCodeEnabled: boolean;
+  start(): Promise<void>;
+  close(): Promise<void>;
+} {
   const namedOpenCodeEnabled =
     config.runnerSupervisor === true && config.agentGatewayControlSocket !== undefined;
   const registry = createTurnCredentials({
@@ -78,6 +82,7 @@ export function createDeploymentTurnCredentials(config: {
   let close: (() => Promise<void>) | undefined;
   return {
     ...registry,
+    namedOpenCodeEnabled,
     async start() {
       if (config.runnerSupervisor === true && config.agentGatewayControlSocket !== undefined)
         close = await listenForOpenCodeTurnGrants(

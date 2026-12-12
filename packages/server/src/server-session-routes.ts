@@ -894,6 +894,18 @@ export function installSessionRoutes(
     const model = await personSessionModel(session, viewer);
     if (model === undefined && (await sharedProject(session.projectId)))
       return reply.code(400).send({ error: NO_PERSONAL_MODEL });
+    const requestedModel = model ?? session.model;
+    if (parseOpenCodeModel(requestedModel)?.connectionId !== undefined) {
+      if (!(await isConfiguredProjectSessionModel(requestedModel, viewer)))
+        return reply.code(400).send({ error: PROJECT_MODEL_ERROR });
+      const refusal = await personModelRefusal(
+        deps.eventStore,
+        target.project.id,
+        viewer,
+        requestedModel,
+      );
+      if (refusal !== undefined) return reply.code(400).send({ error: refusal });
+    }
     if (localSavesInFlight.has(id) || conductor.isBusy(id)) {
       reply.code(409);
       return { error: 'finish the current session activity before saving to the project' };

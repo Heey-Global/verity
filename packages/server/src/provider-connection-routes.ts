@@ -61,6 +61,7 @@ export function registerProviderConnectionRoutes(
     store: Store;
     administratorAccounts: ReturnType<typeof administratorProviderConnections>;
     agentLogin: AgentLoginService;
+    namedOpenCodeEnabled?: boolean | undefined;
     secretCipher?: SealableSecretCipher | undefined;
     /** Lists the provider's models with the given address and key, proving both work. */
     listOpenCodeModels: (baseUrl: string, apiKey: string) => Promise<string[]>;
@@ -147,7 +148,7 @@ export function registerProviderConnectionRoutes(
       ],
       // The administrator's turns fall back to the instance login, which was theirs.
       usesInstanceLogins: ownsInstance,
-      openCodeNamedAccounts: true,
+      openCodeNamedAccounts: deps.namedOpenCodeEnabled !== false,
     };
   });
 
@@ -214,6 +215,11 @@ export function registerProviderConnectionRoutes(
     const { account, baseUrl, label } = input.data;
     const userId = viewerId(request);
     const connections = deps.store.userProviderConnections;
+    const ownsInstance = deps.administratorAccounts.owns(userId);
+    if (deps.namedOpenCodeEnabled === false && (account !== undefined || !ownsInstance))
+      return reply
+        .code(503)
+        .send({ error: 'Personal OpenCode accounts require Runner Supervisor and Agent Gateway.' });
     const id = account === 'add' ? undefined : account;
     if (
       id !== undefined &&
@@ -242,7 +248,6 @@ export function registerProviderConnectionRoutes(
         .send({ error: 'this address and key did not answer with a model list' });
     }
     const config = { credential: apiKey, baseUrl, models: models.join('\n') };
-    const ownsInstance = deps.administratorAccounts.owns(userId);
     try {
       await persist(
         userId,

@@ -29,6 +29,9 @@ interface ServerModels {
 
 export function createServerModels(ctx: ServerContext): ServerModels {
   const { app, deps } = ctx;
+  const openCodeAvailable = (model: string): boolean =>
+    deps.turnCredentials?.namedOpenCodeEnabled !== false ||
+    parseOpenCodeModel(model)?.connectionId === undefined;
   // The usable model set for the picker (ADR 0001 / #143): Claude and Codex are
   // subscription-backed and therefore appear only when their login exists in Verity
   // settings. OpenCode provider-qualified ids still come from the configured backend.
@@ -51,7 +54,7 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     // someone else.
     dynamicModels = [
       ...dynamicModels.filter((id) => parseOpenCodeModel(id) === undefined),
-      ...accounts.openCode,
+      ...accounts.openCode.filter(openCodeAvailable),
     ];
     const seen = new Set<string>();
     const merged: string[] = [];
@@ -138,7 +141,10 @@ export function createServerModels(ctx: ServerContext): ServerModels {
   ): Promise<boolean> => {
     if (!isProjectSessionModel(model)) return false;
     if (model === undefined || parseOpenCodeModel(model) === undefined) return true;
-    return (await modelAccounts(deps.eventStore, viewer)).openCode.includes(model);
+    return (
+      openCodeAvailable(model) &&
+      (await modelAccounts(deps.eventStore, viewer)).openCode.includes(model)
+    );
   };
 
   return {

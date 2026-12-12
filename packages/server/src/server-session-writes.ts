@@ -1,5 +1,5 @@
 import { turnProviderOf } from './turn-sandbox.js';
-import { parseOpenCodeModel } from './opencode-access.js';
+import { controlOpenCodeSelectionRefusal } from './opencode-access.js';
 import type { FastifyInstance } from 'fastify';
 import type { ServerContext } from './server-context.js';
 import type { createServerModels } from './server-models.js';
@@ -68,16 +68,23 @@ export function installControlSession(
       );
       // The control runner has the instance configuration, not a person's project sandbox.
       const own =
-        parseOpenCodeModel(preferred ?? undefined)?.connectionId === undefined ? preferred : null;
+        controlOpenCodeSelectionRefusal(preferred ?? undefined, viewer) === undefined
+          ? preferred
+          : null;
       const model =
         settings?.allowedAgents == null
           ? (own ?? DEFAULT_MODEL)
           : resolveProjectDefaultModel(
               await availableModels({ allowLegacyCodexFallback: true }),
               { ...settings, defaultModel: own },
-              isProjectSessionModel,
+              (candidate) =>
+                isProjectSessionModel(candidate) &&
+                controlOpenCodeSelectionRefusal(candidate, viewer) === undefined,
             );
-      return (await isConfiguredProjectSessionModel(model)) ? model : undefined;
+      return controlOpenCodeSelectionRefusal(model, viewer) === undefined &&
+        (await isConfiguredProjectSessionModel(model))
+        ? model
+        : undefined;
     },
   });
 }
