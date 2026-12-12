@@ -116,7 +116,8 @@ const OWNER_INSPECT =
   '{{json .State.Running}}\n{{json .State.StartedAt}}\n{{json (index .Config.Labels "verity.project-id")}}\n{{json (index .Config.Labels "verity.container-generation")}}';
 /** Clock skew tolerated between the Server's lease timestamps and the Docker daemon. */
 const RESTART_MARGIN_MS = 60_000;
-const MAX_OWNER_CONTAINERS = 16;
+// A live Sandbox plus a parked predecessor; more is ambiguous and stays reserved.
+const MAX_OWNER_CONTAINERS = 4;
 
 /**
  * Host evidence that every process of a capacity lease's container generation has
@@ -130,7 +131,7 @@ export async function projectCapacityOwnerEnded(
   owner: { projectId: string; generation: string; leaseCreatedAt: Date },
   options: { runner: RuntimeRunner; dockerCommand: string; env: NodeJS.ProcessEnv },
 ): Promise<boolean> {
-  const createdAt = owner.leaseCreatedAt.getTime();
+  const createdAt = owner.leaseCreatedAt instanceof Date ? owner.leaseCreatedAt.getTime() : NaN;
   if (
     typeof owner.projectId !== 'string' ||
     !owner.projectId ||
