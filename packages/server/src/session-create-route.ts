@@ -1,4 +1,8 @@
-import { CONTROL_OPEN_CODE_MODEL_ERROR, parseOpenCodeModel } from './opencode-access.js';
+import {
+  CONTROL_OPEN_CODE_MODEL_ERROR,
+  controlOpenCodeSelectionRefusal,
+  parseOpenCodeModel,
+} from './opencode-access.js';
 import { parseSpawnRequestBody, type SpawnBody } from './session-create-schema.js';
 import { isLocalProject } from '@verity/store';
 import { randomUUID } from 'node:crypto';
@@ -191,9 +195,10 @@ export function registerSessionCreateRoute(
             return { error: new NoAllowedAgentError(allowedAgents).message };
           }
         }
-        if (parseOpenCodeModel(effectiveModel)?.connectionId !== undefined) {
+        const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
+        if (refusal !== undefined) {
           reply.code(400);
-          return { error: CONTROL_OPEN_CODE_MODEL_ERROR };
+          return { error: refusal };
         }
         if (!(await deps.isConfiguredProjectSessionModel(effectiveModel))) {
           reply.code(400);
@@ -343,12 +348,12 @@ export function registerSessionCreateRoute(
             return { error: new NoAllowedAgentError(allowedAgents).message };
           }
         }
-        if (
-          project.kind === 'control_plane' &&
-          parseOpenCodeModel(effectiveModel)?.connectionId !== undefined
-        ) {
-          reply.code(400);
-          return { error: CONTROL_OPEN_CODE_MODEL_ERROR };
+        if (controlRunner) {
+          const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
+          if (refusal !== undefined) {
+            reply.code(400);
+            return { error: refusal };
+          }
         }
         // A Sandbox in a sleep lifecycle state is provisioned, not missing: its
         // clone and deps.worktrees sit on the host, and the first turn brings the
@@ -464,6 +469,13 @@ export function registerSessionCreateRoute(
         (projectId === undefined || deps.isProjectSessionModel(candidate))
       ) {
         effectiveModel = candidate;
+      }
+    }
+    if (controlRunner) {
+      const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
+      if (refusal !== undefined) {
+        reply.code(400);
+        return { error: refusal };
       }
     }
     // A client-minted id (see `spawnBody.sessionId`) is used verbatim — the app has

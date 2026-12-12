@@ -43,15 +43,33 @@ export function parseOpenCodeModel(
 
 export const CONTROL_OPEN_CODE_MODEL_ERROR =
   'Choose a model configured for the Verity Control runner.';
+export const CONTROL_OPEN_CODE_OWNER_ERROR =
+  'Only the instance owner can use OpenCode in Verity Control.';
+
+export function controlOpenCodeSelectionRefusal(
+  model: string | undefined,
+  viewer?: string,
+): string | undefined {
+  const openCode = parseOpenCodeModel(model);
+  if (openCode === undefined) return undefined;
+  if (openCode.connectionId !== undefined) return CONTROL_OPEN_CODE_MODEL_ERROR;
+  if (viewer !== undefined && viewer !== legacyAdministratorId)
+    return CONTROL_OPEN_CODE_OWNER_ERROR;
+  return undefined;
+}
 
 export async function controlOpenCodeModelRefusal(
   store: Pick<EventStore, 'getProject'>,
   model: string | undefined,
   projectId: string | null,
+  viewer?: string,
 ): Promise<string | undefined> {
-  if (parseOpenCodeModel(model)?.connectionId === undefined) return undefined;
-  if (projectId === null || (await store.getProject(projectId))?.kind === 'control_plane')
-    return CONTROL_OPEN_CODE_MODEL_ERROR;
+  const refusal = controlOpenCodeSelectionRefusal(model, viewer);
+  if (
+    refusal !== undefined &&
+    (projectId === null || (await store.getProject(projectId))?.kind === 'control_plane')
+  )
+    return refusal;
   return undefined;
 }
 

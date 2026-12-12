@@ -481,6 +481,18 @@ describe('standalone agent gateway runtime', () => {
       await expect(
         codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
       ).resolves.toBeUndefined();
+      grant = { ...grant, projectId: 'one' };
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toEqual(namedCredential);
+      await configureAgentGateway(join(root, 'control.sock'), {
+        ...base,
+        revision: 'lena-signed-out',
+        personal: { instanceUserId: 'admin', unsealKey: key, people: [] },
+      });
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
     } finally {
       await new Promise<void>((resolve, reject) =>
         grantServer.close((error) => (error ? reject(error) : resolve())),
@@ -494,17 +506,6 @@ describe('standalone agent gateway runtime', () => {
       'no login for this person',
     );
 
-    await configureAgentGateway(join(root, 'control.sock'), {
-      ...base,
-      revision: 'lena-signed-out',
-      personal: { instanceUserId: 'admin', unsealKey: key, people: [] },
-    });
-    await expect(
-      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
-    ).resolves.toBeUndefined();
-    await expect(
-      codex?.opencodeCredential?.(lena, namedOpenCode.connectionId, badge),
-    ).resolves.toBeUndefined();
     await expect(claude?.accessToken('one', lena)).rejects.toThrow('no login for this person');
     await expect(codex?.credential(lena)).rejects.toThrow('no login for this person');
   });

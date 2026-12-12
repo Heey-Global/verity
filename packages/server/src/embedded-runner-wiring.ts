@@ -1,5 +1,6 @@
+import { legacyAdministratorId } from './view-state-routes.js';
 import { DockerExecBackend } from './project-backend.js';
-import { parseOpenCodeModel } from './opencode-access.js';
+import { CONTROL_OPEN_CODE_OWNER_ERROR, parseOpenCodeModel } from './opencode-access.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { EventStore } from '@verity/store';
 import type { EmbeddedServerConfig } from './embedded-types.js';
@@ -169,6 +170,13 @@ export function buildRunnerConductorWiring(deps: {
         // no provider and fails somewhere inside the first prompt rather than saying
         // so — and the loopback is not an alternative for any ACP backend.
         const useControlPlaneRunner = controlPlaneTurn;
+        if (
+          useControlPlaneRunner &&
+          backend.runnerSupervisorBackend === 'opencode-acp' &&
+          context.initiatedBy !== undefined &&
+          context.initiatedBy.userId !== legacyAdministratorId
+        )
+          throw new Error(CONTROL_OPEN_CODE_OWNER_ERROR);
         const runnerProjectId = useControlPlaneRunner
           ? deps.controlPlaneProjectId
           : (context.projectId ?? undefined);

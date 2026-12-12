@@ -42,6 +42,7 @@ function fixture(secretRoot = '/unused') {
     store: {
       userProviderConnections: { status: async () => [] },
       sharedOpenCode: { providerFor: async () => undefined },
+      getVeritySettings: vi.fn(),
     } as Bindings['store'],
     config: { claudeConnectorPort: 9444 },
     claudeCredentialSync: {
@@ -87,7 +88,7 @@ describe('embedded provider credentials', () => {
     const store = {
       getVeritySettings: async () => undefined,
       isActiveLocalUser: vi.fn(async () => true),
-      userProviderConnections: { listByProvider },
+      userProviderConnections: { listByProvider, status: async () => [] },
       sharedOpenCode: {
         credentialWithGrants: async () => undefined,
         providerFor: async () => undefined,
@@ -224,11 +225,37 @@ describe('embedded provider credentials', () => {
         'model',
       );
     });
-    await bindings.onOpenCodeSettingsChanged!({
+    const settings = {
       opencodeBaseUrl: 'https://provider.example/v1',
       opencodeApiKey: 'key',
       opencodeModels: 'model',
-    } as VeritySettingsRecord);
+    } as VeritySettingsRecord;
+    vi.mocked(context.store.getVeritySettings).mockResolvedValue(settings);
+    await bindings.onOpenCodeSettingsChanged!(settings);
     expect(context.refreshAgentGatewayCredential).toHaveBeenCalledOnce();
+  });
+  it('keeps the most recent instance projection when an older read finishes late', async () => {
+    const secretRoot = await directory();
+    const { context, bindings } = fixture(secretRoot);
+    const settings = (opencodeModels: string) =>
+      ({
+        opencodeBaseUrl: 'https://provider.example/v1',
+        opencodeApiKey: 'key',
+        opencodeModels,
+      }) as VeritySettingsRecord;
+    let resolveOlder!: (value: VeritySettingsRecord) => void;
+    const first = new Promise<VeritySettingsRecord>((resolve) => {
+      resolveOlder = resolve;
+    });
+    const read = vi.mocked(context.store.getVeritySettings);
+    read.mockReturnValueOnce(first).mockResolvedValueOnce(settings('new-model'));
+    const older = bindings.onOpenCodeSettingsChanged!(settings('old-model'));
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    await bindings.onOpenCodeSettingsChanged!(settings('new-model'));
+    resolveOlder(settings('old-model'));
+    await older;
+    const config = await readFile(join(secretRoot, 'opencode', 'opencode.json'), 'utf8');
+    expect(config).toContain('new-model');
+    expect(config).not.toContain('old-model');
   });
 });

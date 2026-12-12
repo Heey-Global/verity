@@ -287,6 +287,7 @@ export function installSessionRoutes(
           deps.eventStore,
           turnModel ?? session.model,
           session.projectId,
+          viewer,
         );
         if (refusal !== undefined) return reply.code(400).send({ error: refusal });
       }

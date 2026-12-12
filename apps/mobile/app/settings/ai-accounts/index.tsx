@@ -1,3 +1,4 @@
+import { openCodeConnectionLabels } from '../../../lib/openCodeConnectionLabels';
 // AI Account: the signed-in person's Claude, Codex and OpenCode accounts —
 // several per provider, their own and those an administrator handed them. Their
 // turns run only on these (ADR 0023 §3, §3a); no credential ever reaches this
@@ -128,6 +129,7 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
         ? null
         : PROVIDERS.map(({ provider, title, connect: connectText }) => {
             const own = accounts.connections.filter((c) => c.provider === provider);
+            const openCodeLabels = provider === 'opencode' ? openCodeConnectionLabels(own) : [];
             const namedAccounts =
               provider === 'opencode'
                 ? accounts.openCodeNamedAccounts === true
@@ -138,11 +140,14 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
               <View key={provider} style={styles.section}>
                 <SectionHeader title={title} />
                 <Group>
-                  {own.map((connection) => (
+                  {own.map((connection, index) => (
                     <Row
                       key={connection.id ?? `instance-${provider}`}
                       leading={{ element: <ProviderMark provider={provider} /> }}
-                      title={accountDisplayName(connection, title, own.length > 1)}
+                      title={
+                        openCodeLabels[index]?.name ??
+                        accountDisplayName(connection, title, own.length > 1)
+                      }
                       subtitle={accountSubtitle(connection, own.length > 1)}
                       trailing={accountSignInTag(
                         connection.signIn,

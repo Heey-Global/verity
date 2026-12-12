@@ -279,7 +279,7 @@ export function sharedProjectPeople(
     viewer: string,
     model: string,
   ): Promise<string | undefined> =>
-    (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId)) ??
+    (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId, viewer)) ??
     (session.projectId !== null &&
     (parseOpenCodeModel(model)?.connectionId !== undefined ||
       (await sharedProject(session.projectId)))

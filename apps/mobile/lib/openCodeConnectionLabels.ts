@@ -15,6 +15,7 @@ export function openCodeConnectionLabels(connections: readonly ProviderConnectio
       connection.id === undefined ? 'Instance' : connection.managed ? 'Managed' : 'Personal';
     return {
       prefix: connection.id === undefined ? 'verity/' : `verity-${connection.id}/`,
+      name: `${name}${distinction}`,
       label: `${name}${distinction} · ${kind}`,
       isDefault: connection.isDefault,
     };

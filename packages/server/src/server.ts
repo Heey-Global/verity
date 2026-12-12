@@ -162,12 +162,14 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       if (shared && selection === undefined) return null;
       const model = selection ?? session.model;
       if (
+        (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId, userId)) !==
+        undefined
+      )
+        return null;
+      if (
         parseOpenCodeModel(model)?.connectionId !== undefined &&
-        ((await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId)) !==
-          undefined ||
-          (session.projectId !== null &&
-            (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
-              undefined))
+        session.projectId !== null &&
+        (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !== undefined
       )
         return null;
       return selection;

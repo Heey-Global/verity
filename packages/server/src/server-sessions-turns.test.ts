@@ -414,6 +414,51 @@ describe('POST /sessions/:id/turns', () => {
     expect(dispatchTurn).toHaveBeenCalledWith('s-control-turn', 'go', expect.any(Object));
   });
 
+  it('reserves the Control OpenCode credential for the instance owner', async () => {
+    await ctx.store.updateVeritySettings({
+      opencodeBaseUrl: 'https://provider.example/v1',
+      opencodeApiKey: 'key',
+      opencodeModels: 'test-model',
+    });
+    await ctx.store.upsertProject({
+      id: 'control',
+      kind: 'control_plane',
+      owner: 'verity',
+      repo: 'control',
+      containerName: 'verity-control',
+      state: 'active',
+    });
+    await ctx.store.createSession({
+      sessionId: 'control-turn',
+      worktree: '/wt/control',
+      model: 'verity/test-model',
+      projectId: 'control',
+    });
+    await ctx.db
+      .insertInto('users')
+      .values({ id: 'second-admin', role: 'administrator', status: 'active' })
+      .execute();
+    const secondary = buildServer({ eventStore: ctx.store, bus, conductor });
+    secondary.addHook('onRequest', async (request) => {
+      request.localUserId = 'second-admin';
+    });
+    const input = {
+      method: 'POST' as const,
+      url: '/sessions/control-turn/turns',
+      payload: { prompt: 'go' },
+    };
+    try {
+      const refused = await secondary.inject(input);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error).toContain('instance owner');
+      expect(dispatchTurn).not.toHaveBeenCalled();
+      dispatchTurn.mockResolvedValueOnce({ queued: false });
+      expect((await app.inject(input)).statusCode).toBe(202);
+    } finally {
+      await secondary.close();
+    }
+  });
+
   it('allows Codex model overrides for project-bound sessions', async () => {
     dispatchTurn.mockResolvedValueOnce({ queued: false });
     await ctx.store.upsertProject({
