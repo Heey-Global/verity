@@ -862,6 +862,8 @@ export async function beginCapacityLease(kind, growth, options = {}) {
     try {
       reply = await request({ version: 1, id, action, ...body });
     } catch (error) {
+      // The broker checks capacity before persisting a fresh reservation.
+      if (action === 'reserve' && error instanceof DependencyStorageReserveError) throw error;
       // Lost replies must consult the same id, never reserve a second allowance.
       // When that cannot prove admission either, a Server refusal stays the
       // reason; after a lost reply, the status answer explains more.
@@ -884,11 +886,12 @@ export async function beginCapacityLease(kind, growth, options = {}) {
   let holder;
   const settle = async () => {
     try {
-      await request({ version: 1, id, action: 'settle' });
+      const reply = await request({ version: 1, id, action: 'settle' });
+      if (reply?.version === 1 && reply.id === id && reply.state === 'settled') return;
     } catch {
-      // A hint cannot prove retirement. The broker keeps uncertain holders charged.
-      console.warn('Dependency capacity settlement is pending broker reconciliation.');
+      // A failed request cannot prove retirement.
     }
+    console.warn('Dependency capacity settlement is pending broker reconciliation.');
   };
   try {
     await transition('reserve', { kind, bytes: growth.bytes, inodes: growth.inodes }, ['reserved']);
@@ -907,7 +910,7 @@ export async function beginCapacityLease(kind, growth, options = {}) {
     };
   } catch (error) {
     holder?.close();
-    await settle();
+    if (holder || !(error instanceof DependencyStorageReserveError)) await settle();
     const reason = admissionFailureReason(error);
     // No cause: Node prints it for uncaught errors, and an unrecognized failure
     // may carry broker text or credentials that the reason deliberately omits.
