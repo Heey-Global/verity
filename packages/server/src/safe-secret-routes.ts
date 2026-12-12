@@ -619,6 +619,15 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     // A stored secret's key owner always has a key; without one nothing can be replaced.
     if (ownerKey === undefined) return changed();
     const { version, importKeyId, envelope, approval } = input.data;
+    // Checked before it takes the one pending slot; the Safe checks the rest.
+    if (
+      approval !== undefined &&
+      (approval.statement.kind !== 'value' ||
+        approval.statement.projectId !== projectId ||
+        approval.statement.secretId !== current.id ||
+        approval.statement.version !== version)
+    )
+      return reply.code(400).send({ error: 'invalid value approval' });
     // Kept before the Safe commits a signed value, so a failure below can be resumed.
     if (
       approval !== undefined &&

@@ -30,7 +30,8 @@ interface SafeSecretsTable {
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string>;
   updated_by: string;
-  /** A protected value's import awaiting storage (ADR 0038); cleared with every change. */
+  /** A protected value's import awaiting storage (ADR 0038); cleared whenever a new
+   *  version is stored. */
   pending_import: ColumnType<unknown, string | null | undefined, string | null>;
 }
 
