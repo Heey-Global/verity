@@ -36,7 +36,13 @@ const reveal = { publicKey: 'pk', nonce: 'm' };
 const waiting = { ...base, state: 'waiting' } as DevicePairing;
 const answered = { ...base, state: 'answered', response } as DevicePairing;
 const revealed = { ...base, state: 'revealed', response, reveal } as DevicePairing;
-const approved = { ...base, state: 'approved', response, reveal, approval: {} } as DevicePairing;
+const approved = {
+  ...base,
+  state: 'approved',
+  response,
+  reveal,
+  approval: { statement: { expiresAt: new Date(NOW + 4 * 60_000).toISOString() } },
+} as DevicePairing;
 
 /** A relay that answers each read with the next step, the last one repeatedly. */
 function relay(steps: (DevicePairing | Error)[]) {
@@ -276,6 +282,34 @@ it('retries only the registration after the other device approved', async () => 
   expect(mockStart).toHaveBeenCalledTimes(1);
   expect(mockFinish).toHaveBeenCalledTimes(2);
   expect(cancel).not.toHaveBeenCalled();
+});
+
+// Repeating a step the Safe refused, or one whose approval ran out, cannot succeed.
+it.each([
+  ['a refusal', new VerityApiError(403, 'refused'), NOW],
+  ['an approval past its lifetime', new Error('Authentication was cancelled.'), NOW + 5 * 60_000],
+])('offers no repeat of the registration after %s', async (_name, failure, now) => {
+  const started = { pairing: waiting, reveal, label: 'iPad', personId: 'holger' };
+  mockStart.mockResolvedValue(started);
+  mockReveal.mockResolvedValue({ pairing: revealed, digits: '482913' });
+  mockFinish.mockImplementationOnce(async () => {
+    jest.setSystemTime(now);
+    throw failure;
+  });
+  const { client, cancel } = relay([answered, approved]);
+  const retryFinish = jest.fn(async () => true);
+  await expect(
+    settle(
+      addThisDevice(
+        client,
+        'shop',
+        { waiting() {}, digits() {}, retryFinish },
+        new AbortController().signal,
+      ),
+    ),
+  ).rejects.toBe(failure);
+  expect(retryFinish).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledWith('p1');
 });
 
 describe('confirming another device', () => {

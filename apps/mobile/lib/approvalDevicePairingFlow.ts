@@ -142,7 +142,13 @@ export async function addThisDevice(
         finished = true;
         return device;
       } catch (error) {
-        if (signal.aborted || !(await steps.retryFinish(error))) throw error;
+        // Not after a refusal, nor once the approval ran out: only new numbers help then.
+        const refused =
+          error instanceof VerityApiError && error.status >= 400 && error.status < 500;
+        const current =
+          approved.state === 'approved' &&
+          Date.parse(approved.approval.statement.expiresAt) > Date.now();
+        if (signal.aborted || refused || !current || !(await steps.retryFinish(error))) throw error;
       }
     }
   } finally {

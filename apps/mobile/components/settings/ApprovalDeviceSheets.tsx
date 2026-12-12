@@ -273,18 +273,24 @@ export function ConfirmDeviceSheet({
     if (comparison === undefined) return;
     setState({ phase: 'confirming', comparison });
     keep.current = true;
-    confirmPairing(client, projectId, comparison.answer, comparison.pairing)
+    let sent = false;
+    confirmPairing(client, projectId, comparison.answer, comparison.pairing, () => {
+      sent = true;
+    })
       .then(onConfirmed)
       .catch((error: unknown) => {
-        // Only a sent approval whose reply was lost may be with the relay, and the new
-        // device about to finish with it. A cancelled biometric check or a refusal left
-        // nothing there: confirming again, or withdrawing on close, is safe.
-        const lost =
-          error instanceof VerityApiError
-            ? error.status >= 500 || error.status === 408
-            : error instanceof TypeError;
-        if (!lost) keep.current = false;
-        setState({ phase: 'failed', message: errorText(error), comparison, retry: !lost });
+        // Before signing finished (a cancelled biometric check, for one) nothing was
+        // sent, and a refusal took nothing in. Any other failure of a sent approval may
+        // have reached the relay, where the new device is about to finish with it.
+        const nothingThere =
+          !sent || (error instanceof VerityApiError && error.status >= 400 && error.status < 500);
+        if (nothingThere) keep.current = false;
+        setState({
+          phase: 'failed',
+          message: errorText(error),
+          comparison,
+          retry: nothingThere,
+        });
       });
   };
 

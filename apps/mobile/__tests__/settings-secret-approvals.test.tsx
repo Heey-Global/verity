@@ -159,6 +159,7 @@ describe('Secret approvals', () => {
       'shop',
       comparison.answer,
       comparison.pairing,
+      expect.any(Function),
     );
   });
 
@@ -294,7 +295,10 @@ describe('Secret approvals', () => {
       (args[4] as () => void)();
       return comparison;
     });
-    mockConfirm.mockRejectedValue(new TypeError('Network request failed'));
+    mockConfirm.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as () => void)();
+      throw new TypeError('Network request failed');
+    });
     await render(<SecretApprovalsScreen />);
     await act(async () => fireEvent.press(await screen.findByText('Confirm with Face ID')));
     expect(await screen.findByText('Network request failed')).toBeTruthy();
@@ -350,5 +354,26 @@ describe('Secret approvals', () => {
     await act(async () => fireEvent.press(screen.getByText('Try again')));
     expect(await screen.findByText('This iPhone approves secrets')).toBeTruthy();
     expect(mockAdd).toHaveBeenCalledTimes(1);
+  });
+
+  // A sent approval whose reply could not be read may well be with the relay.
+  it('keeps a sent approval whatever went wrong after sending', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    const comparison = { answer: { pairingId: 'p1' }, pairing: request, digits: '482913' };
+    mockCompare.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as () => void)();
+      return comparison;
+    });
+    mockConfirm.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as () => void)();
+      throw new Error('Unexpected reply.');
+    });
+    const view = await render(<SecretApprovalsScreen />);
+    await act(async () => fireEvent.press(await screen.findByText('Confirm with Face ID')));
+    expect(await screen.findByText('Unexpected reply.')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Confirm with Face ID'));
+    expect(mockConfirm).toHaveBeenCalledTimes(1);
+    await view.unmount();
+    expect(cancel).not.toHaveBeenCalled();
   });
 });
