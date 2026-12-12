@@ -689,6 +689,27 @@ describe('managed servers with secret bindings', () => {
     });
   });
 
+  it('keeps no device-signed approval that nothing checked', async () => {
+    await withResolver(vi.fn(async () => []));
+    const entry = await manager.add('s1', {
+      name: 'api',
+      command: 'node server.mjs',
+      secretBindings,
+    });
+    await manager.approve(
+      's1',
+      'api',
+      {
+        command: entry.command,
+        workdir: '.',
+        secretBindings,
+        providerSnapshot: (await manager.view('s1'))[0]!.providerSnapshot,
+      },
+      { deviceApproval: { statement: { approvalId: 'unchecked' }, signature: 'sig' } as never },
+    );
+    expect(await ctx.store.managedDevServers.approvedDeviceApproval(entry.id)).toBeUndefined();
+  });
+
   it('requires displayed binding approval for agent starts and resolves fresh values at restart', async () => {
     const resolveSecrets = vi.fn(async () => [
       { env: 'API_KEY', value: `synthetic-value-${resolveSecrets.mock.calls.length}` },

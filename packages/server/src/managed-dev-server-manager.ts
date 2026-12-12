@@ -509,7 +509,10 @@ export class ManagedDevServerManager {
         ...(providerAuthority === undefined ? {} : { providerAuthority }),
         approvedBy: options.approvedBy ?? null,
         requiredSecretPermission,
-        ...(seen.secretBindings?.length ? { deviceApproval: options.deviceApproval } : {}),
+        // Kept only where it was checked against what it approves.
+        ...(seen.secretBindings?.length && this.options.deviceApproval
+          ? { deviceApproval: options.deviceApproval }
+          : {}),
       });
       if (!approved)
         throw new ManagedDevServerError(
