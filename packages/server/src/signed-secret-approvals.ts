@@ -76,7 +76,7 @@ function builtinOf(sources: readonly ProjectSecretSource[], alias: string) {
 }
 
 /** The Safe did not say whether a secret is protected. */
-export class SecretProtectionUnknownError extends Error {}
+class SecretProtectionUnknownError extends Error {}
 
 /**
  * The card's `secretApproval` for a request, or undefined when it names no built-in
