@@ -68,6 +68,14 @@ function fakeClient(options: { manage: boolean; administrator?: boolean; backup?
     ),
     share: jest.fn(async () => ({ sharedWith: ['admin', 'web'] })),
     unshare: jest.fn(async () => undefined),
+    // The Protection section reads the Safe's state (ADR 0038).
+    protection: {
+      get: jest.fn(async () => ({
+        protection: 'none' as const,
+        current: { version: 3, valueSha256: 'e'.repeat(64) },
+      })),
+      set: jest.fn(),
+    },
     remove: jest.fn(async () => undefined),
     leave: jest.fn(async () => undefined),
   };

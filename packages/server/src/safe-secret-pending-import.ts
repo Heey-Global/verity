@@ -19,7 +19,7 @@ import type { SafeStorageClient } from './secret-access.js';
  * is stored, and replays it with the same statement: the Safe recognises its receipt and
  * returns the same sealed value.
  */
-export const pendingImportSchema = z
+const pendingImportSchema = z
   .object({
     version: positiveVersionSchema,
     /** The signed binding's name and owner, replayed verbatim rather than read again. */
@@ -136,5 +136,3 @@ export function createPendingImports(deps: {
   };
   return pendingImports;
 }
-
-export type PendingImports = ReturnType<typeof createPendingImports>;
