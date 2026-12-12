@@ -2,7 +2,8 @@
 
 - Status: accepted
 - Date: 2026-12-09
-- Amended: 2026-12-11, adding a device by comparing six digits
+- Amended: 2026-12-11, adding a device by comparing six digits; 2026-12-12,
+  one approval covers a managed dev server's restarts
 - Builds on: [ADR 0034](0034-secret-safe-service.md) step 5,
   [ADR 0035](0035-built-in-safe-storage.md),
   [ADR 0036](0036-destination-bound-secret-placeholders.md)
@@ -43,15 +44,29 @@ before using the secret.
 
 For a protected secret:
 
-- Each approval covers one use. "Allow for this session" and "Allow for
+- Each approval covers one use, except that a managed dev server's approval
+  covers its restarts (below). "Allow for this session" and "Allow for
   30 days" are not offered, and the Server refuses such a decision.
 - Approving is possible only in the app on a registered device, after Face ID,
   Touch ID or the device's own biometric check. The browser cannot approve.
 - A brokered HTTP request must start within 5 minutes of the signature.
 - A trusted CLI command is covered for at most 1 hour, a managed dev server for
-  at most 12 hours. The approval is consumed when the run starts. Placeholder
-  renewals continue until the signed end, and a new approval is needed
-  afterwards.
+  at most 12 hours. A command's approval is consumed when the run starts.
+  Placeholder renewals continue until the signed end, and a new approval is
+  needed afterwards.
+- A managed dev server's approval covers every start of the same server until
+  its signed end: a restart by the person or the agent, after a crash, after a
+  Server restart or when the sandbox is recreated. A dev server restarts often
+  while someone works on it, and asking on every restart would leave the
+  preview down until they reach their phone. The Safe records the statement's
+  digest and the protection revisions of its secrets at the first start. It
+  accepts the same approval ID again only for that very statement, while
+  every revision is unchanged, and checks signature, device, expiry, emergency
+  stop, versions and value fingerprints on each start as on the first. A
+  changed command, directory, secret, delivery or destination, a new value or
+  protection activation, a removed device or the end of the 12 hours each
+  require a new approval. A running server is not stopped by the end of its
+  approval; its placeholders end with it, and the next start asks again.
 - A new value requires a signed statement naming the secret, the new version
   and the digests of the import binding and the parsed envelope (ADR 0035). The Safe keeps the highest
   signed version and the fingerprint of the resulting ciphertext. It refuses an
@@ -259,7 +274,8 @@ covers the catalog entry, the exact command, the normalized working directory
 and every alias-to-environment binding, also defined there.
 
 The Server tells the app what to sign. Each card for a brokered HTTP request
-or a trusted CLI command carries `secretApproval`: the card's project and, for
+or a trusted CLI command, and the view of a managed dev server, carries
+`secretApproval`: the card's project and, for
 every built-in secret the request names, its alias, secret ID, version,
 owning project, ciphertext fingerprint and protection state, read from the
 Safe. The Server always sets the field, so an agent's input of that name never
@@ -279,6 +295,14 @@ read is allowed once at most. The Server holds the statement in memory under
 the card's ID until the run collects it, at most until the statement expires;
 after a restart the Safe refuses the run and the person approves again. The
 Safe remains the only check of the signature.
+A managed dev server's approval carries `deviceApproval` too. The Server
+checks it against the server's current command, directory, secrets and their
+delivery, and keeps it with the approval in its database, since it has to
+outlast a Server restart. Editing the command, directory or secrets clears it.
+Each start hands it to the Safe in one signed release. When it has expired,
+no longer matches or is refused, the Server drops it and the start reports
+that it needs a new approval. The view tells the app until when the stored
+approval covers starts.
 
 The signed bytes are the domain `verity-device-approval-v1`, a line feed and
 the canonical JSON of the statement: object keys sorted, no whitespace. The
@@ -396,7 +420,12 @@ so the signed activation names the record currently stored in the database.
 - A person who approves a harmful request authorizes it. Destinations and
   digests limit what is approved, not whether it is wise.
 - Plaintext delivery to a command or dev server still lets the process copy
-  the value. The signature ensures that it happens once, with consent.
+  the value. The signature ensures that it happens once, with consent; for a
+  dev server, once per start within the approved 12 hours.
+- Within those 12 hours, a compromised Server can start the same dev server
+  again, with the same command, directory and secrets, and so receive the same
+  values or placeholders again. It cannot obtain any other secret, change what
+  runs, or extend the approval past its signed end.
 - The first device is trusted on first use. An instance whose Server is
   already compromised at that moment can enroll a key of its own. The Safe's log
   and the notification to every device make this visible, but cannot prevent
