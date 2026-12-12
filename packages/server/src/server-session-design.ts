@@ -40,6 +40,7 @@ export function installSessionDesign(
   registerPlanningRoutes(app, {
     eventStore: ctx.deps.eventStore,
     planning: wiring.sessionPlanning,
+    authEnabled: () => ctx.deps.authRegistry?.isEnabled() === true,
   });
   registerMockupRoutes(app, { mockups: wiring.sessionMockups });
 }

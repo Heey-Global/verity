@@ -1,3 +1,4 @@
+import { legacyAdministratorId } from './view-state-routes.js';
 import { SharedOpenCodeDecryptionError, type EventStore } from '@verity/store';
 import { isProviderConnectionId } from '@verity/vault';
 
@@ -145,4 +146,18 @@ export async function openCodeAccessByPerson(
       result.push({ userId, source: 'shared', ...shared.credential });
   }
   return result;
+}
+
+/** Without a pairing gate the direct HTTP caller has the account settings' instance authority. */
+export function interactiveTurnUser(
+  localUserId: string | null | undefined,
+  model: string | undefined,
+  authEnabled: boolean,
+): string | undefined {
+  return (
+    localUserId ??
+    (!authEnabled && parseOpenCodeModel(model)?.connectionId !== undefined
+      ? legacyAdministratorId
+      : undefined)
+  );
 }

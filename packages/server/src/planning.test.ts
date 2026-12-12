@@ -12,6 +12,7 @@ import {
   registerPlanningRoutes,
   type PlanningDeps,
 } from './planning.js';
+import { legacyAdministratorId } from './view-state-routes.js';
 
 let ctx: TestDb;
 let app: FastifyInstance;
@@ -129,6 +130,39 @@ describe('planning routes', () => {
       await authed.close();
     }
   });
+
+  it.each([false, true])(
+    'uses the instance owner for a named account only when pairing is disabled (%s)',
+    async (authEnabled) => {
+      const local = Fastify();
+      registerPlanningRoutes(local, {
+        eventStore: store,
+        planning: createSessionPlanning({ eventStore: store, dispatchTurn }),
+        authEnabled: () => authEnabled,
+      });
+      try {
+        const sessionId = 'named';
+        await store.createSession({
+          sessionId,
+          worktree: '/wt/named',
+          model: 'verity-00000000-0000-4000-8000-000000000001/test-model',
+        });
+        await store.setSessionPlanning(sessionId, 'active');
+        await store.presentSessionPlan(sessionId, '1. Do it');
+        const response = await local.inject({
+          method: 'POST',
+          url: '/sessions/named/planning',
+          payload: { action: 'implement', planningRevision: 1 },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(dispatchTurn.mock.calls[0]?.[3].initiatedBy).toEqual(
+          authEnabled ? undefined : { userId: legacyAdministratorId },
+        );
+      } finally {
+        await local.close();
+      }
+    },
+  );
 
   it('recovers an accepted implementation if dispatch is interrupted before the live queue update', async () => {
     await store.startSessionPlanning('s1');

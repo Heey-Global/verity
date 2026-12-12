@@ -1,4 +1,8 @@
-import { controlOpenCodeModelRefusal, parseOpenCodeModel } from './opencode-access.js';
+import {
+  controlOpenCodeModelRefusal,
+  interactiveTurnUser,
+  parseOpenCodeModel,
+} from './opencode-access.js';
 import { sessionPullRequestBarStatuses } from './session-repository-pull-requests.js';
 import type { PullRequestStatus } from './forge-provider.js';
 import { mayAllowPermission } from './permission-decision-authority.js';
@@ -1032,18 +1036,4 @@ export function installSessionRoutes(
       }
     },
   });
-}
-
-/** Without a pairing gate the direct HTTP caller has the account settings' instance authority. */
-function interactiveTurnUser(
-  localUserId: string | null | undefined,
-  model: string | undefined,
-  authEnabled: boolean,
-): string | undefined {
-  return (
-    localUserId ??
-    (!authEnabled && parseOpenCodeModel(model)?.connectionId !== undefined
-      ? legacyAdministratorId
-      : undefined)
-  );
 }

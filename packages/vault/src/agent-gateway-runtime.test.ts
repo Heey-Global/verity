@@ -1,9 +1,9 @@
-import { OPEN_CODE_TURN_GRANTS_FILE, openCodeTurnBadgeDigest } from './opencode-turn-grants.js';
+import { openCodeTurnGrantSocketPath, openCodeTurnBadgeDigest } from './opencode-turn-grants.js';
 import type { IncomingMessage } from 'node:http';
-import { Socket } from 'node:net';
+import { createServer, Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -430,48 +430,65 @@ describe('standalone agent gateway runtime', () => {
     });
     await expect(codex?.opencodeCredential?.(lena)).resolves.toBeUndefined();
     const badge = 'a'.repeat(43);
-    const grants = join(root, OPEN_CODE_TURN_GRANTS_FILE);
-    const grant = {
+    let grant = {
       digest: openCodeTurnBadgeDigest(badge),
       projectId: 'one',
       userId: 'admin',
       connectionId: namedOpenCode.connectionId,
-      expiresAt: Date.now() + 60_000,
     };
     const namedCredential = { baseUrl: namedOpenCode.baseUrl, apiKey: namedOpenCode.apiKey };
     await expect(
       codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
     ).resolves.toBeUndefined();
-    await writeFile(grants, JSON.stringify([grant]));
+    const grantServer = createServer((socket) => {
+      socket.setEncoding('utf8');
+      let request = '';
+      socket.on('data', (chunk: string) => {
+        request += chunk;
+        if (!request.endsWith('\n')) return;
+        const candidate = JSON.parse(request) as Record<string, unknown>;
+        socket.end(
+          Object.entries(grant).every(([key, value]) => candidate[key] === value) ? '1' : '0',
+        );
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      grantServer.once('error', reject);
+      grantServer.listen(openCodeTurnGrantSocketPath(join(root, 'control.sock')), resolve);
+    });
+    try {
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toEqual(namedCredential);
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(lena, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(mia, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(control, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(codex?.opencodeCredential?.(control)).resolves.toEqual(base.opencode);
+      await expect(
+        codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002', badge),
+      ).resolves.toBeUndefined();
+      await expect(codex?.opencodeCredential?.(mia)).resolves.toBeUndefined();
+      grant = { ...grant, projectId: 'other' };
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        grantServer.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
     await expect(
       codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
-    ).resolves.toEqual(namedCredential);
-    await expect(
-      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId),
     ).resolves.toBeUndefined();
-    await expect(
-      codex?.opencodeCredential?.(lena, namedOpenCode.connectionId, badge),
-    ).resolves.toBeUndefined();
-    await expect(
-      codex?.opencodeCredential?.(mia, namedOpenCode.connectionId, badge),
-    ).resolves.toBeUndefined();
-    await expect(
-      codex?.opencodeCredential?.(control, namedOpenCode.connectionId, badge),
-    ).resolves.toBeUndefined();
-    await expect(codex?.opencodeCredential?.(control)).resolves.toEqual(base.opencode);
-    await expect(
-      codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002', badge),
-    ).resolves.toBeUndefined();
-    await expect(codex?.opencodeCredential?.(mia)).resolves.toBeUndefined();
-    await writeFile(grants, JSON.stringify([{ ...grant, projectId: 'other' }]));
-    await expect(
-      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
-    ).resolves.toBeUndefined();
-    await writeFile(grants, JSON.stringify([{ ...grant, expiresAt: 0 }]));
-    await expect(
-      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
-    ).resolves.toBeUndefined();
-    await writeFile(grants, JSON.stringify([grant]));
     // A peer that matches no binding is nobody, not the administrator.
     await expect(claude?.accessToken('one', peer('4'.repeat(64)))).rejects.toThrow(
       'no login for this person',

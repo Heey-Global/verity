@@ -1,5 +1,4 @@
-import { dirname, join } from 'node:path';
-import { hasOpenCodeTurnGrant, OPEN_CODE_TURN_GRANTS_FILE } from './opencode-turn-grants.js';
+import { hasOpenCodeTurnGrant, openCodeTurnGrantSocketPath } from './opencode-turn-grants.js';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 
@@ -347,7 +346,7 @@ export async function startAgentGatewayRuntime(options: {
                 turnBadge === undefined ||
                 peer.userId === null ||
                 !(await hasOpenCodeTurnGrant(
-                  join(dirname(options.controlSocketPath), OPEN_CODE_TURN_GRANTS_FILE),
+                  openCodeTurnGrantSocketPath(options.controlSocketPath),
                   {
                     projectId: peer.projectId,
                     userId: peer.userId,

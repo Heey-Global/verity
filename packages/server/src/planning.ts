@@ -10,6 +10,7 @@ import {
   parsePlanningProposal,
   planningToolName,
 } from '@verity/events';
+import { interactiveTurnUser } from './opencode-access.js';
 import type { DispatchTurnOptions, TurnOptions } from '@verity/session';
 import type { EventStore, PlanningConsent, SessionPlanning } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
@@ -194,23 +195,33 @@ const planningBody = z.discriminatedUnion('action', [
 /** `POST /sessions/:id/planning` — the operator ends planning mode from the app. */
 export function registerPlanningRoutes(
   app: FastifyInstance,
-  deps: { eventStore: PlanningDeps['eventStore']; planning: SessionPlanningActions },
+  deps: {
+    eventStore: PlanningDeps['eventStore'];
+    planning: SessionPlanningActions;
+    authEnabled?: (() => boolean) | undefined;
+  },
 ): void {
   app.post('/sessions/:id/planning', async (request, reply) => {
     const { id } = sessionParams.parse(request.params);
     const body = planningBody.parse(request.body);
     const { action } = body;
-    if ((await deps.eventStore.getSession(id)) === undefined) {
+    const existing = await deps.eventStore.getSession(id);
+    if (existing === undefined) {
       reply.code(404);
       return { error: `session ${id} not found` };
     }
+    const userId = interactiveTurnUser(
+      request.localUserId,
+      existing.model,
+      deps.authEnabled?.() !== false,
+    );
     const ended =
       body.action === 'implement'
         ? await deps.planning.implement(
             id,
             body.planningRevision,
             undefined,
-            request.localUserId ? { userId: request.localUserId } : undefined,
+            userId ? { userId } : undefined,
           )
         : await deps.planning.discard(id, body.planningRevision);
     if (!ended) {

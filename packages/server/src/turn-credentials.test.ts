@@ -1,3 +1,5 @@
+import { openCodeTurnBadgeDigest } from '@verity/vault';
+import { createConnection } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   createTurnCredentials,
+  listenForOpenCodeTurnGrants,
   TURN_CAPABILITY_PATTERN,
   turnFitsSandbox,
 } from './turn-credentials.js';
@@ -111,31 +114,42 @@ describe('turn credentials across a Server restart', () => {
   });
 });
 
-it('projects only the scoped digest of a personal OpenCode turn and revokes it on release', () => {
-  const temp = mkdtempSync(join(tmpdir(), 'open-code-turn-grant-'));
+it('checks the live OpenCode turn identity and revokes it on release', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'oc-turn-'));
+  const path = join(temp, 'grants.sock');
+  const turns = createTurnCredentials({ namedOpenCodeEnabled: true, now: () => 10 });
+  const close = await listenForOpenCodeTurnGrants(path, turns);
+  const connectionId = '00000000-0000-4000-8000-000000000001';
   try {
-    const path = join(temp, 'grants.json');
-    const turns = createTurnCredentials({ openCodeGrantPath: path, now: () => 10 });
-    const connectionId = '00000000-0000-4000-8000-000000000001';
     expect(() =>
       turns.issue({ ...binding, userId: null, openCodeConnectionId: connectionId }),
     ).toThrow('personal turn');
-    turns.issue({ ...binding, userId: null });
     const token = turns.issue({ ...binding, openCodeConnectionId: connectionId });
-    const json = readFileSync(path, 'utf8');
-    expect(json).not.toContain(token);
-    expect(JSON.parse(json)).toEqual([
-      {
-        digest: expect.stringMatching(/^[a-f0-9]{64}$/u),
-        projectId: binding.projectId,
-        userId: binding.userId,
-        connectionId,
-        expiresAt: expect.any(Number),
-      },
-    ]);
+    const check = (projectId: string, userId: string, accountId: string) =>
+      new Promise<string>((resolve, reject) => {
+        const socket = createConnection(path, () => {
+          socket.write(
+            JSON.stringify({
+              digest: openCodeTurnBadgeDigest(token),
+              projectId,
+              userId,
+              connectionId: accountId,
+            }) + '\n',
+          );
+        });
+        socket.setEncoding('utf8');
+        socket.once('data', resolve);
+        socket.once('error', reject);
+      });
+    const authorized = () => check(binding.projectId, binding.userId, connectionId);
+    expect(await authorized()).toBe('1');
+    expect(await check('other', binding.userId, connectionId)).toBe('0');
+    expect(await check(binding.projectId, 'other', connectionId)).toBe('0');
+    expect(await check(binding.projectId, binding.userId, 'other')).toBe('0');
     turns.release(token);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual([]);
+    expect(await authorized()).toBe('0');
   } finally {
+    await close();
     rmSync(temp, { recursive: true, force: true });
   }
 });
@@ -143,18 +157,22 @@ it('projects only the scoped digest of a personal OpenCode turn and revokes it o
 it('does not reauthorize a previous process’s OpenCode turn on restart', () => {
   const temp = mkdtempSync(join(tmpdir(), 'open-code-turn-restart-'));
   try {
-    const openCodeGrantPath = join(temp, 'grants.json');
     const persistPath = join(temp, 'badges.json');
-    const options = { openCodeGrantPath, persistPath };
-    const token = createTurnCredentials(options).issue({
-      ...binding,
-      openCodeConnectionId: '00000000-0000-4000-8000-000000000001',
-    });
-    expect(JSON.parse(readFileSync(openCodeGrantPath, 'utf8'))).toHaveLength(1);
-    expect(createTurnCredentials(options).resolve({ projectId: binding.projectId, token })).toEqual(
-      binding,
-    );
-    expect(JSON.parse(readFileSync(openCodeGrantPath, 'utf8'))).toEqual([]);
+    const options = { namedOpenCodeEnabled: true, persistPath };
+    const previous = createTurnCredentials(options);
+    const connectionId = '00000000-0000-4000-8000-000000000001';
+    const token = previous.issue({ ...binding, openCodeConnectionId: connectionId });
+    const grant = {
+      digest: openCodeTurnBadgeDigest(token),
+      projectId: binding.projectId,
+      userId: binding.userId,
+      connectionId,
+    };
+    expect(previous.permitsOpenCode(grant)).toBe(true);
+    expect(readFileSync(persistPath, 'utf8')).not.toContain(connectionId);
+    const restarted = createTurnCredentials(options);
+    expect(restarted.resolve({ projectId: binding.projectId, token })).toEqual(binding);
+    expect(restarted.permitsOpenCode(grant)).toBe(false);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

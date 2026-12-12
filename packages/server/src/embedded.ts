@@ -328,7 +328,7 @@ export async function buildEmbeddedServer(
   const secretAuditLog = createPostgresSecretAuditLog(db);
   const gatewayRequestMacKeys = createGatewayRequestMacKeyring(db, secretCipher);
   // The turn's badge: names the person a supervised turn runs for to sandbox routes.
-  const turnCredentials = createDeploymentTurnCredentials(config);
+  const turnCredentials = await createDeploymentTurnCredentials(config);
   const githubUserAuthorization = createGitHubUserAuthorization({ store: eventStore });
   const { mcpGatewayTokens, mcpProxyTokens, mcpGateway } = createEmbeddedMcpGateway(config, db, {
     secretAuditLog,
@@ -1367,6 +1367,7 @@ export async function buildEmbeddedServer(
 
   app.addHook('onClose', async () => {
     maintenanceImages?.abort();
+    await turnCredentials.close();
     await runnerCacheStorage?.stop();
     await sessionStorage?.stop();
   });
