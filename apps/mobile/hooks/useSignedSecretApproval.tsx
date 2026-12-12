@@ -70,6 +70,7 @@ export function useSignedSecretApproval(
   const projectId = card?.projectId;
 
   useEffect(() => {
+    setReadiness(undefined);
     if (projectId === undefined || client === null) return;
     let current = true;
     secretSigningReadiness(client, projectId).then(
@@ -92,15 +93,22 @@ export function useSignedSecretApproval(
         try {
           const deviceApproval = await signSecretUse(client, card.projectId, card, use());
           await submit(deviceApproval, options);
-        } finally {
+          // Decided: stays latched, so a further tap signs nothing more.
+          return;
+        } catch (cause) {
           busy.current = false;
           setDeciding(false);
+          throw cause;
         }
       };
       const fail = (cause: unknown) =>
         setError(cause instanceof Error ? cause.message : 'Could not approve. Nothing ran.');
       void (async () => {
-        const now = readiness ?? (await secretSigningReadiness(client, card.projectId));
+        // Asked again unless ready: the device may have been added meanwhile.
+        const now =
+          readiness?.state === 'ready'
+            ? readiness
+            : await secretSigningReadiness(client, card.projectId);
         if (now.state === 'unavailable') throw new Error(now.message);
         if (now.state === 'add-device')
           throw new Error(
