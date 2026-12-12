@@ -710,6 +710,14 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         else await pendingImports.resume(projectId, current.id).catch(() => undefined);
         const stored = await ctx.store.safeSecrets.get(projectId, current.id);
         if (stored?.version === version) return view(stored, userId);
+        // Still kept: the Safe may have taken it, and the Server finishes it later.
+        if ((await ctx.store.safeSecrets.pendingImport(projectId, current.id)) !== undefined)
+          return refuse(
+            reply,
+            409,
+            'secret_change_pending',
+            'Your new value is still being stored. Open the secret again in a moment.',
+          );
       }
       if (
         approval === undefined &&
