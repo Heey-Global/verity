@@ -189,8 +189,9 @@ reveals `rN`. Either way the digits on the two screens match only by chance,
 one in a million per request, and each attempt is a request the person sees.
 
 After the person confirms the matching digits with a biometric check, the
-registered device signs `device-add`; the new device signs its enrollment and
-submits both through the existing registration route. The Server relays a
+registered device signs `device-add` and hands it back through the same
+relay; the new device signs its enrollment and submits both through the
+existing registration route. The Server relays a
 request for at most 5 minutes and keeps at most one open per person. It
 sees only the commitment, random values, public keys and labels.
 

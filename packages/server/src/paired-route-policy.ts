@@ -929,6 +929,7 @@ const activeUserRoutes = new Set([
   routeScopeKey('GET', '/safe/approval-device-pairings/:id'),
   routeScopeKey('POST', '/safe/approval-device-pairings/:id/response'),
   routeScopeKey('POST', '/safe/approval-device-pairings/:id/reveal'),
+  routeScopeKey('POST', '/safe/approval-device-pairings/:id/approval'),
   routeScopeKey('DELETE', '/safe/approval-device-pairings/:id'),
   // A device registers only its own push token: the handler refuses any id but
   // the authenticated device's. What it is then sent is targeted per user.

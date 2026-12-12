@@ -342,6 +342,7 @@ export {
 export {
   DEVICE_PAIRING_DOMAIN,
   DEVICE_PAIRING_MAX_SECONDS,
+  devicePairingApprovalSchema,
   devicePairingCommitmentPreimage,
   devicePairingDigits,
   devicePairingDigitsPreimage,
@@ -352,6 +353,7 @@ export {
   devicePairingSchema,
   devicePairingStartSchema,
   type DevicePairing,
+  type DevicePairingApproval,
   type DevicePairingResponse,
   type DevicePairingReveal,
   type DevicePairingStart,

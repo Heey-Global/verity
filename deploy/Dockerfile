@@ -101,6 +101,7 @@ RUN node scripts/build-project-egress-release.mjs /egress-release /egress-object
 # Export only browser assets; Expo dependencies stay out of the runtime image.
 FROM builder-deps AS web-builder
 COPY packages/events packages/events
+COPY packages/secret-contracts packages/secret-contracts
 COPY packages/mobile packages/mobile
 COPY apps/mobile apps/mobile
 RUN CI=1 EXPO_NO_TELEMETRY=1 npm run build:web --workspace @verity/mobile-app -- --max-workers 1

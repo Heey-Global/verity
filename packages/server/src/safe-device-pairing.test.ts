@@ -1,9 +1,11 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 
 import {
+  deviceApprovalSigningText,
   devicePairingCommitmentPreimage,
   devicePairingDigits,
   devicePairingDigitsPreimage,
+  type DeviceApprovalStatement,
   type DevicePairing,
   type DevicePairingReveal,
   type RegisteredApprovalDevice,
@@ -28,6 +30,28 @@ function registered(name: string, personId: string): RegisteredApprovalDevice {
     addedAt: '2026-12-11T10:00:00Z',
     addedBy: { kind: 'first-use' },
   };
+}
+
+/** A registered device with a real key, for the steps the relay checks signatures on. */
+function signingDevice(name: string, personId: string) {
+  const { publicKey: key, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = key.export({ format: 'jwk' });
+  const raw = Buffer.concat([
+    Buffer.from([4]),
+    Buffer.from(jwk.x!, 'base64url'),
+    Buffer.from(jwk.y!, 'base64url'),
+  ]);
+  const device: RegisteredApprovalDevice = {
+    ...registered(name, personId),
+    keyId: createHash('sha256').update(raw).digest('hex'),
+    publicKey: raw.toString('base64url'),
+  };
+  const signWith = (statement: DeviceApprovalStatement) =>
+    sign('sha256', Buffer.from(deviceApprovalSigningText(statement)), {
+      key: privateKey,
+      dsaEncoding: 'ieee-p1363',
+    }).toString('base64url');
+  return { device, signWith };
 }
 
 async function setup(devices: RegisteredApprovalDevice[]) {
@@ -106,13 +130,14 @@ describe('device pairing relay', () => {
       ['GET', `${base}/:id`],
       ['POST', `${base}/:id/response`],
       ['POST', `${base}/:id/reveal`],
+      ['POST', `${base}/:id/approval`],
       ['DELETE', `${base}/:id`],
     ] as const)
       expect(pairedRoutePolicy(method, url)).toEqual({ kind: 'active_user' });
   });
 
   it('relays one request to the same digits on both devices', async () => {
-    const iphone = registered('Holger iPhone', 'holger');
+    const { device: iphone, signWith } = signingDevice('Holger iPhone', 'holger');
     const relay = await setup([iphone]);
     const ipad = newDevice('Holger iPad');
 
@@ -156,6 +181,43 @@ describe('device pairing relay', () => {
     });
     expect(onIphone).toMatch(/^\d{6}$/u);
     expect(onIphone).toBe(onIpad);
+
+    // Only a device-add by the answering device, for exactly this key and name, passes on.
+    const approval = (fields: { label?: string; signer?: string; forged?: boolean }) => {
+      const statement = {
+        v: 1,
+        kind: 'device-add',
+        safe: 'a'.repeat(64),
+        approvalId: randomBytes(16).toString('base64url'),
+        deviceKeyId: fields.signer ?? iphone.keyId,
+        issuedAt: '2026-12-11T10:00:00Z',
+        expiresAt: '2026-12-11T10:05:00Z',
+        device: {
+          keyId: createHash('sha256')
+            .update(Buffer.from(ipad.reveal.publicKey, 'base64url'))
+            .digest('hex'),
+          publicKey: ipad.reveal.publicKey,
+          label: fields.label ?? ipad.label,
+          personId: 'holger',
+        },
+      } as const;
+      const signature =
+        fields.forged === true ? randomBytes(64).toString('base64url') : signWith(statement);
+      return { approval: { statement, signature } };
+    };
+    const url = `${base}/${id}/approval`;
+    expect((await relay.call('holger', 'POST', url, approval({ label: 'Renamed' }))).status).toBe(
+      400,
+    );
+    expect(
+      (await relay.call('holger', 'POST', url, approval({ signer: keyId('other') }))).status,
+    ).toBe(400);
+    // A forged signature cannot fix the request, so nobody asked can block it with one.
+    expect((await relay.call('holger', 'POST', url, approval({ forged: true }))).status).toBe(403);
+    const approved = await relay.call('holger', 'POST', url, approval({}));
+    expect(approved.status).toBe(200);
+    expect(approved.body.pairing.state).toBe('approved');
+    expect((await relay.call('holger', 'POST', url, approval({}))).status).toBe(409);
   });
 
   it('asks every registered device when the person has none yet', async () => {

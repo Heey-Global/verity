@@ -9,6 +9,7 @@ import {
   deviceKeyIdSchema,
   deviceLabelSchema,
   devicePublicKeySchema,
+  deviceSignedApprovalSchema,
   exactBase64Url,
 } from './device-approval.js';
 
@@ -84,8 +85,28 @@ export const devicePairingSchema = z.discriminatedUnion('state', [
       reveal: devicePairingRevealSchema,
     })
     .strict(),
+  z
+    .object({
+      ...pairingBase,
+      state: z.literal('approved'),
+      response: devicePairingResponseSchema,
+      reveal: devicePairingRevealSchema,
+      approval: deviceSignedApprovalSchema,
+    })
+    .strict(),
 ]);
 export type DevicePairing = z.infer<typeof devicePairingSchema>;
+
+/**
+ * Step 4, registered device → Server, once the person confirmed matching digits: its
+ * signed `device-add` for exactly the revealed key, label and person. The new device then
+ * signs its own enrollment and submits both.
+ */
+export const devicePairingApprovalSchema = z
+  .object({ approval: deviceSignedApprovalSchema })
+  .strict()
+  .refine(({ approval }) => approval.statement.kind === 'device-add', 'a signed device-add');
+export type DevicePairingApproval = z.infer<typeof devicePairingApprovalSchema>;
 
 /** The text whose SHA-256 is the new device's `commitment`. */
 export function devicePairingCommitmentPreimage(reveal: DevicePairingReveal): string {

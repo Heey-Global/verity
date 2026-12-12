@@ -34,7 +34,9 @@ config.resolver.blockList = [
 //   1. the bare specifier `@verity/mobile` → `packages/mobile/src/index.ts`
 //   2. the NodeNext `.js` extension on relative imports INSIDE that source
 //      (e.g. `./reducer.js`) → resolved to the real `.ts` file
-const VERITY_PACKAGES = ['mobile', 'events'];
+// `secret-contracts` is runtime-neutral (zod only); the Secret Safe client in
+// `@verity/mobile` builds its device statements with it.
+const VERITY_PACKAGES = ['mobile', 'events', 'secret-contracts'];
 const veritySrcIndex = Object.fromEntries(
   VERITY_PACKAGES.map((pkg) => [
     `@verity/${pkg}`,
