@@ -264,6 +264,12 @@ every built-in secret the request names, its alias, secret ID, version,
 owning project, ciphertext fingerprint and protection state, read from the
 Safe. The Server always sets the field, so an agent's input of that name never
 reaches the app. A wrong entry only makes the Safe refuse the use.
+A command's statement names each environment variable with its secret and the
+delivery the card's `secretDelivery` shows: a placeholder with its destinations,
+sorted, or plaintext. A secret the agent asks to receive in plaintext goes out
+in plaintext for every variable that names it. The Server sends the Safe one
+signed release with exactly these deliveries, so a placeholder or value outside
+the statement is never issued.
 An allow on a card with a protected secret carries `deviceApproval`, the
 signed statement. Where the Server can read the card, it refuses an unsigned
 allow, any scope other than once, and an edited request, and it compares the

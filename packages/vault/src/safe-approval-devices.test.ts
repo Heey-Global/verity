@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import {
   DEVICE_APPROVAL_DOMAIN,
   canonicalJson,
+  cliApprovalSecrets,
   deviceApprovalSigningText,
   deviceApprovalRequestPreimage,
   safeImportBindingText,
@@ -1006,31 +1007,28 @@ describe('protected built-in secrets on the Safe socket (ADR 0038)', () => {
         { secretAlias: placeholderSource.reference, env: 'PLACEHOLDER' },
       ],
     };
+    // Built as the app builds it from a card, so a drift between the contract and this
+    // Safe's comparison refuses the run below.
+    const card = [plain, placeholderSource].map((source) => ({
+      alias: source.reference,
+      secretId: source.secret.id,
+      version: 1,
+      ownerProjectId: projectId,
+      valueSha256: valueFingerprint(source.secret),
+      protection: 'device' as const,
+    }));
     const approval = approve(signer, {
       kind: 'cli',
       projectId,
       requestSha256: hash(deviceApprovalRequestPreimage('cli', request)),
-      secrets: [
+      secrets: cliApprovalSecrets({ projectId, secrets: card }, request, [
+        { reference: plain.reference, delivery: 'plaintext' },
         {
-          alias: plain.reference,
-          env: 'PLAIN',
-          ownerProjectId: projectId,
-          secretId: plain.secret.id,
-          valueSha256: valueFingerprint(plain.secret),
-          version: 1,
-          delivery: 'plaintext',
-        },
-        {
-          alias: placeholderSource.reference,
-          env: 'PLACEHOLDER',
-          ownerProjectId: projectId,
-          secretId: placeholderSource.secret.id,
-          valueSha256: valueFingerprint(placeholderSource.secret),
-          version: 1,
+          reference: placeholderSource.reference,
           delivery: 'placeholder',
           destinations: ['api.example.com'],
         },
-      ],
+      ]),
     });
     const deliveries = [
       { delivery: 'plaintext', source: plain },

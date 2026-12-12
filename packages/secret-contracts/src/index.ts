@@ -359,10 +359,12 @@ export {
   type DevicePairingStart,
 } from './device-pairing.js';
 export {
+  cliApprovalSecrets,
   httpApprovalSecrets,
   secretApprovalCardSchema,
   secretApprovalEntrySchema,
   secretApprovalNeedsDevice,
   type SecretApprovalCard,
+  type SecretApprovalDelivery,
   type SecretApprovalEntry,
 } from './secret-approval-card.js';

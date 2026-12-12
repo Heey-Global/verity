@@ -2,7 +2,9 @@ import type { Database, SecretCipher } from '@verity/store';
 import type { Kysely } from 'kysely';
 import type { FastifyInstance } from 'fastify';
 import type { createEmbeddedBrokeredHttp } from './embedded-brokered-http.js';
+import type { SignedCliRelease } from './secret-access.js';
 import { createTrustedCliOutputStore } from './trusted-cli-output.js';
+import type { TrustedCliPlaceholders } from './trusted-cli-placeholders.js';
 import { createTrustedCliTool } from './trusted-cli-tool.js';
 
 export function createEmbeddedTrustedCli(
@@ -28,8 +30,10 @@ export function createEmbeddedTrustedCli(
     requireApprovalBinding: true,
     outputStore: trustedCliOutput,
     getProjectBindings: getBrokeredProjectBindings,
-    secretAccess,
-    placeholders: trustedCliPlaceholders,
+    // Required here, though optional for the tool: without them every command a device
+    // signed for would be refused after its once-only approval was spent (ADR 0038).
+    secretAccess: secretAccess satisfies { releaseCli: SignedCliRelease },
+    placeholders: trustedCliPlaceholders satisfies Pick<TrustedCliPlaceholders, 'prepare'>,
     destinations: secretDestinationPolicy,
     consumeApproval: (input) => brokeredHttpConsumptions.consume(input),
   });

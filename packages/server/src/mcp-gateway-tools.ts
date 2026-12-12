@@ -138,6 +138,7 @@ export function createMcpGatewayToolExecutor(options: {
           consumptionId: executionClaimId ?? brokeredExecutionClaimId(invocationId),
           name: 'verity_secret_run',
           input: request,
+          ...(deviceApproval === undefined ? {} : { deviceApproval }),
           ...(authorizationSnapshot === undefined
             ? {}
             : { approvedBinding: parseBrokeredDopplerBinding(authorizationSnapshot) }),
