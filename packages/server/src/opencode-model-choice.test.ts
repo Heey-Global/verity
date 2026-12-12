@@ -4,6 +4,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import { openCodeAccessFor, openCodeProviderFor } from './opencode-access.js';
+import { pairedRoutePolicy } from './paired-route-policy.js';
 import { createPersonalProviderCredentials } from './personal-provider-credentials.js';
 import { registerProviderConnectionRoutes } from './provider-connection-routes.js';
 import { installSharedOpenCode } from './shared-opencode-routes.js';
@@ -194,4 +195,16 @@ it('keeps every model of an account nobody has chosen for', async () => {
     catalogModels: CATALOG,
     disabledModels: null,
   });
+});
+
+// Paired devices reach the shared choice exactly as the other shared-access
+// writes — administrators only — and a person's own choice as an active user.
+it('classifies both model-choice routes like their siblings', () => {
+  expect(pairedRoutePolicy('PUT', '/shared-opencode/models')).toEqual(
+    pairedRoutePolicy('PUT', '/shared-opencode/all-members'),
+  );
+  expect(pairedRoutePolicy('PUT', '/shared-opencode/models').kind).toBe('administrator');
+  expect(
+    pairedRoutePolicy('PUT', '/me/provider-connections/accounts/:connectionId/models'),
+  ).toEqual(pairedRoutePolicy('PATCH', '/me/provider-connections/accounts/:connectionId'));
 });
