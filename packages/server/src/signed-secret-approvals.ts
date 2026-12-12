@@ -215,7 +215,7 @@ export async function checkSignedDecision(
   return { ok: true };
 }
 
-/** Whether a request names a secret that is not stored in Verity. */
+/** Whether a request names a Doppler secret; a reference to nothing is not one. */
 async function namesDoppler(
   deps: SignedSecretApprovalDeps,
   projectId: string,
@@ -223,9 +223,14 @@ async function namesDoppler(
   request: unknown,
 ): Promise<boolean> {
   const sources = await deps.getProjectBindings(projectId);
-  return (aliasesOf(toolName, request) ?? []).some(
-    (alias) => builtinOf(sources, alias) === undefined,
-  );
+  return (aliasesOf(toolName, request) ?? []).some((alias) => {
+    try {
+      return resolveSecretReference(sources, alias).binding !== undefined;
+    } catch (error) {
+      if (error instanceof DopplerSecretResolutionError) return false;
+      throw error;
+    }
+  });
 }
 
 function statementMatches(
@@ -268,6 +273,7 @@ export function createSignedApprovalHold(now: () => number = Date.now) {
     },
     /** The statement for this card, once: a second run of the same card gets none. */
     take(this: void, sessionId: string, cardId: string): DeviceSignedApproval | undefined {
+      for (const [entry, value] of held) if (!live(value)) held.delete(entry);
       const approval = held.get(key(sessionId, cardId));
       held.delete(key(sessionId, cardId));
       return approval !== undefined && live(approval) ? approval : undefined;

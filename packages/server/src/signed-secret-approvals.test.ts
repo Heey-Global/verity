@@ -225,6 +225,17 @@ describe('a request with several secrets', () => {
         edited: false,
       }),
     ).resolves.toMatchObject({ code: 'device_approval_once_only' });
+    // Nor is it called a Doppler secret when the protected one is signed for.
+    await expect(
+      checkSignedDecision(onlyKey, {
+        projectId: 'shop',
+        toolName: 'verity_http_request',
+        request: dangling,
+        approval: undefined,
+        scope: undefined,
+        edited: false,
+      }),
+    ).resolves.toMatchObject({ code: 'device_approval_required' });
   });
 
   it('needs a signature when any of them is protected', async () => {
