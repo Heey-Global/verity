@@ -225,21 +225,22 @@ export function createManagedDevServerDeviceApproval(
         delivery,
       );
       if (request === undefined) return undefined;
+      // Only what the app adds to the list; a failure here must not fail the list itself.
       try {
         card = await secretApprovalCard(deps, projectId, MANAGED_DEV_SERVER_APPROVAL, request);
+        if (card === undefined) return undefined;
+        const approval = await stored(request.serverId);
+        const usable =
+          approval !== undefined &&
+          Date.parse(approval.statement.expiresAt) > now() &&
+          (await decide(projectId, request, approval)).ok;
+        return {
+          secretApproval: card,
+          deviceApprovalExpiresAt: usable ? approval.statement.expiresAt : null,
+        };
       } catch {
         return undefined;
       }
-      if (card === undefined) return undefined;
-      const approval = await stored(request.serverId);
-      const usable =
-        approval !== undefined &&
-        Date.parse(approval.statement.expiresAt) > now() &&
-        (await decide(projectId, request, approval)).ok;
-      return {
-        secretApproval: card,
-        deviceApprovalExpiresAt: usable ? approval.statement.expiresAt : null,
-      };
     },
   };
 }

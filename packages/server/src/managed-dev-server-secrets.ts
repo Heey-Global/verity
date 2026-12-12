@@ -297,6 +297,12 @@ export function createManagedDevServerSecretResolver(options: {
               await options.deviceApproval!.refused(request.serverId, signed);
             throw error;
           });
+          // Matched by position below: a reply of another shape must not shift a value.
+          if (
+            released.length !== deliveries.length ||
+            released.some((entry, index) => entry.delivery !== deliveries[index]!.delivery)
+          )
+            throw new Error('unexpected Safe release');
           return released.flatMap((entry, index) =>
             entry.delivery === 'placeholder'
               ? [[deliveries[index]!.reference, entry.placeholder] as const]

@@ -100,6 +100,9 @@ describe('managed dev server entries', () => {
     await approve(signed);
     await servers().update(demo.id, { name: 'Renamed' });
     expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
+    // A form saved without changes sends its fields again.
+    await servers().update(demo.id, { command: 'npm run dev', workdir: '.', secretBindings: [] });
+    expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
     await servers().update(demo.id, { command: 'npm run start' });
     expect(await servers().approvedDeviceApproval(demo.id)).toBeUndefined();
   });

@@ -326,7 +326,6 @@ export class ManagedDevServerStore {
       command?: string;
       workdir?: string;
       secret_bindings?: string;
-      approved_device_approval?: null;
     } = {};
     if (patch.name !== undefined) {
       values.name = patch.name.trim();
@@ -339,17 +338,26 @@ export class ManagedDevServerStore {
       values.secret_bindings = JSON.stringify(
         normalizeManagedDevServerSecretBindings(patch.secretBindings),
       );
-    // A signed statement names the command, directory and secrets; a changed one is spent.
-    if (
-      values.command !== undefined ||
-      values.workdir !== undefined ||
-      values.secret_bindings !== undefined
-    )
-      values.approved_device_approval = null;
+    // A signed statement names the command, directory and secrets; a change spends it.
+    // Compared with the row as it was, so saving an unchanged form keeps it.
+    const unchanged = [
+      values.command === undefined ? undefined : sql<boolean>`command = ${values.command}`,
+      values.workdir === undefined ? undefined : sql<boolean>`workdir = ${values.workdir}`,
+      values.secret_bindings === undefined
+        ? undefined
+        : sql<boolean>`secret_bindings = ${values.secret_bindings}::jsonb`,
+    ].filter((check) => check !== undefined);
+    const signed =
+      unchanged.length === 0
+        ? {}
+        : {
+            approved_device_approval: sql`case when ${sql.join(unchanged, sql` and `)}
+              then approved_device_approval else null end` as unknown as string | null,
+          };
     try {
       const row = await this.db
         .updateTable('managed_dev_servers')
-        .set({ ...values, updated_at: sql`now()` as unknown as string })
+        .set({ ...values, ...signed, updated_at: sql`now()` as unknown as string })
         .where('id', '=', id)
         .returningAll()
         .executeTakeFirst();
