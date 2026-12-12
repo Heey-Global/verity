@@ -672,6 +672,7 @@ export {
 } from './doppler-api.js';
 export * from './safe-secrets-api.js';
 export * from './safe-approval-devices-api.js';
+export * from './secret-use-approval.js';
 export {
   networkShareConnectionSchema,
   projectNetworkShareFolderSchema,

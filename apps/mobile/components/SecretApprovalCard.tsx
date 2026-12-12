@@ -86,8 +86,11 @@ export function SecretApprovalCard({
   reopen,
   onDismiss,
   pendingDetails,
+  title,
 }: {
   pendingDetails?: ReactNode;
+  /** A program Verity starts for itself, such as a dev server, names what it starts. */
+  title?: string;
   request: Request;
   decision?: Decision;
   actions?: {
@@ -95,6 +98,10 @@ export function SecretApprovalCard({
     deciding: boolean;
     onceOnly?: boolean;
     allowLabel?: string;
+    /** A protected secret (ADR 0038): one use, signed with Face ID; nothing to remember. */
+    signed?: boolean;
+    /** This device cannot approve, such as a browser; only Deny is offered. */
+    allowUnavailable?: boolean;
     allow: (scope?: StandingSecretGrantScope) => void;
     /** Allow a card that delivers plaintext, confirming its warning was shown (ADR 0036).
      *  Without it such a card cannot be allowed. */
@@ -125,7 +132,7 @@ export function SecretApprovalCard({
   const cli = isHttp ? null : trustedCliSummary(request.input);
   // A host the Server offers to remember, only where the caller can send that decision.
   const offer =
-    pending && actions?.allowAndRemember !== undefined
+    pending && actions?.allowAndRemember !== undefined && actions.signed !== true
       ? secretDestinationOffer(request.input)
       : null;
   const mayRemember = useMayRememberDestination(offer);
@@ -144,7 +151,10 @@ export function SecretApprovalCard({
   const plaintext = secretPlaintextEntries(delivery).length > 0;
   // Remembering is a one-off approval of its own, and plaintext is only ever allowed once;
   // otherwise the usual choices stay.
-  const scopes = remembering || plaintext || unreadable ? [] : secretGrantScopes(request.tool);
+  const scopes =
+    remembering || plaintext || unreadable || actions?.signed === true
+      ? []
+      : secretGrantScopes(request.tool);
   const aliases = http
     ? [http.secretAlias]
     : (cli?.secrets.map((secret) => secret.secretAlias) ?? []);
@@ -161,7 +171,9 @@ export function SecretApprovalCard({
         style={styles.heading}
         accessibilityRole={pending ? 'alert' : undefined}
         accessibilityLabel={
-          pending ? `Approval required for ${isHttp ? 'a web request' : 'a program'}` : undefined
+          pending
+            ? `Approval required for ${title ?? (isHttp ? 'a web request' : 'a program')}`
+            : undefined
         }
       >
         <View style={styles.title}>
@@ -180,7 +192,7 @@ export function SecretApprovalCard({
             }
           />
           <Text variant="bodySmall" style={styles.emphasis}>
-            {isHttp ? 'Web request' : 'Run a program'}
+            {title ?? (isHttp ? 'Web request' : 'Run a program')}
           </Text>
         </View>
         <View style={styles.status}>
@@ -362,30 +374,34 @@ export function SecretApprovalCard({
               disabled={actions.disabled}
               onPress={actions.deny}
             />
-            <Button
-              label={
-                plaintext
-                  ? 'Allow plaintext once'
-                  : remembering
-                    ? 'Allow and remember'
-                    : (actions.allowLabel ?? 'Allow once')
-              }
-              size="small"
-              icon="check"
-              disabled={
-                actions.disabled ||
-                unreadable ||
-                (plaintext && actions.allowPlaintext === undefined)
-              }
-              loading={actions.deciding}
-              onPress={() =>
-                plaintext
-                  ? actions.allowPlaintext?.()
-                  : remembering && actions.allowAndRemember
-                    ? actions.allowAndRemember()
-                    : actions.allow()
-              }
-            />
+            {actions.allowUnavailable ? null : (
+              <Button
+                label={`${
+                  plaintext
+                    ? actions.signed && actions.allowLabel !== undefined
+                      ? `${actions.allowLabel} plaintext`
+                      : 'Allow plaintext once'
+                    : remembering
+                      ? 'Allow and remember'
+                      : (actions.allowLabel ?? 'Allow once')
+                }${actions.signed ? ' with Face ID' : ''}`}
+                size="small"
+                icon="check"
+                disabled={
+                  actions.disabled ||
+                  unreadable ||
+                  (plaintext && actions.allowPlaintext === undefined)
+                }
+                loading={actions.deciding}
+                onPress={() =>
+                  plaintext
+                    ? actions.allowPlaintext?.()
+                    : remembering && actions.allowAndRemember
+                      ? actions.allowAndRemember()
+                      : actions.allow()
+                }
+              />
+            )}
           </View>
           {!actions.onceOnly && scopes.length > 0 ? (
             <View style={styles.actions}>

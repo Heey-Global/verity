@@ -5,6 +5,7 @@ import DeviceSetup from './device-setup';
 import BrowserApproval from './browser-approval';
 import BrowserEmergencyStop from './browser-emergency-stop';
 import DevServerApproval from './dev-server-approval';
+import DevServerApprovalExpired from './dev-server-approval-expired';
 import CliApproval from './cli-approval';
 import type { MockupSpec } from '../types';
 import Approval from './approval';
@@ -23,6 +24,10 @@ export const deviceSignedApprovalsSpec: MockupSpec = {
     'device-setup': { title: 'First approval device', Component: DeviceSetup },
     'browser-approval': { title: 'Browser approval', Component: BrowserApproval },
     'dev-server-approval': { title: 'Dev-server approval', Component: DevServerApproval },
+    'dev-server-approval-expired': {
+      title: 'Approval expired',
+      Component: DevServerApprovalExpired,
+    },
     'cli-approval': { title: 'CLI approval', Component: CliApproval },
     approval: { title: 'Device approval', Component: Approval },
     'secret-detail': { title: 'Secret protection', Component: SecretDetail },

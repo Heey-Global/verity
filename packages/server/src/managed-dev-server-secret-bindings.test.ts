@@ -1,6 +1,7 @@
 import { builtinSecretUnavailable, createLocalSecretAccess } from './secret-access.js';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ProjectRecord } from '@verity/store';
+import type { SecretApprovalCard } from '@verity/secret-contracts';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ListeningProcess } from './listening-ports.js';
 import type { LocalPreviewShare } from './local-preview-manager.js';
@@ -649,10 +650,15 @@ describe('managed servers with secret bindings', () => {
     const check = vi.fn(async (...args: unknown[]) => {
       if (args[4] === undefined) throw new ManagedDevServerError('Approve on your device.', 409);
     });
-    const view = vi.fn(async () => ({
-      secretApproval: { projectId: 'p1', secrets: [] },
-      deviceApprovalExpiresAt: '2026-12-12T22:00:00.000Z',
-    }));
+    const view = vi.fn(
+      async (): Promise<{
+        secretApproval: SecretApprovalCard;
+        deviceApprovalExpiresAt: string | null;
+      }> => ({
+        secretApproval: { projectId: 'p1', secrets: [] },
+        deviceApprovalExpiresAt: '2026-12-12T22:00:00.000Z',
+      }),
+    );
     await withResolver(
       vi.fn(async () => []),
       undefined,
@@ -687,6 +693,27 @@ describe('managed servers with secret bindings', () => {
     expect((await manager.view('s1'))[0]).toMatchObject({
       deviceApprovalExpiresAt: '2026-12-12T22:00:00.000Z',
     });
+    // Without a usable device approval the next start needs one: the app asks again.
+    const protectedCard = {
+      projectId: 'p1',
+      secrets: [
+        {
+          alias: 'ATTENDEE_API_KEY',
+          secretId: 'sec-1',
+          version: 1,
+          ownerProjectId: 'p1',
+          valueSha256: 'b'.repeat(64),
+          protection: 'device' as const,
+        },
+      ],
+    };
+    view.mockResolvedValueOnce({
+      secretApproval: protectedCard,
+      deviceApprovalExpiresAt: '2026-12-12T22:00:00.000Z',
+    });
+    expect((await manager.view('s1'))[0]?.approved).toBe(true);
+    view.mockResolvedValueOnce({ secretApproval: protectedCard, deviceApprovalExpiresAt: null });
+    expect((await manager.view('s1'))[0]?.approved).toBe(false);
   });
 
   it('keeps no device-signed approval that nothing checked', async () => {

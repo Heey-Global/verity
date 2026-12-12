@@ -19,6 +19,8 @@ import {
   loadApprovalDevices,
   removeApprovalDevice,
   revealThisDevice,
+  secretSigningReadiness,
+  signSecretUse,
   startAddingThisDevice,
 } from './approvalDevices';
 
@@ -48,6 +50,7 @@ const mockDeleted: string[] = [];
 jest.mock('./approvalSigner', () => {
   const crypto = jest.requireActual('node:crypto');
   return {
+    approvalSignerAvailability: async () => ({ available: true }),
     createApprovalSigningKey: async () => {
       const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
       const jwk = publicKey.export({ format: 'jwk' });
@@ -334,4 +337,48 @@ it('never removes the last device, and forgets its own key once removed', async 
   expect(server.devices.map((device) => device.keyId)).toEqual(['b'.repeat(64)]);
   expect(mockDeleted).toHaveLength(1);
   expect([...mockStores.iphone.values()]).toEqual(['[]']);
+});
+
+// ADR 0038: a use of a protected secret is signed by this device's registered key, for the
+// Safe it pinned; a device that is not registered yet must not sign with a stray key.
+it('signs a secret use with the registered key, and tells what a device still needs', async () => {
+  const server = fakeServer();
+  expect(await secretSigningReadiness(server.client, 'shop')).toEqual({ state: 'first-device' });
+  const iphone = await enrollFirstApprovalDevice(server.client, 'shop', "Holger's iPhone");
+  expect(await secretSigningReadiness(server.client, 'shop')).toEqual({ state: 'ready' });
+  const card = {
+    projectId: 'shop',
+    secrets: [
+      {
+        alias: 'STRIPE_SECRET_KEY',
+        secretId: 'sec-1',
+        version: 1,
+        ownerProjectId: 'shop',
+        valueSha256: 'b'.repeat(64),
+        protection: 'device' as const,
+      },
+    ],
+  };
+  const use = {
+    kind: 'http' as const,
+    request: {
+      url: 'https://api.stripe.com/v1/customers',
+      secretAlias: 'STRIPE_SECRET_KEY',
+      auth: { header: 'Authorization', scheme: 'Bearer' },
+    },
+  };
+  const approval = await signSecretUse(server.client, 'shop', card, use);
+  expect(approval.statement).toMatchObject({
+    kind: 'http',
+    safe: 'a'.repeat(64),
+    deviceKeyId: iphone.keyId,
+    projectId: 'shop',
+  });
+  expect(signedBy(iphone.publicKey, approval)).toBe(true);
+
+  mockDevice = 'ipad';
+  expect(await secretSigningReadiness(server.client, 'shop')).toEqual({ state: 'add-device' });
+  await expect(signSecretUse(server.client, 'shop', card, use)).rejects.toThrow(
+    'does not approve secrets yet',
+  );
 });

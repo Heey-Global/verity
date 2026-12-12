@@ -6234,11 +6234,7 @@ function PermissionPrompt({
           disabled: !active || canAnswer !== true,
           deciding,
           allow,
-          allowAndRemember: () =>
-            onDecide(pending.toolUseId, { behavior: 'allow', rememberDestination: true }),
-          allowPlaintext: () =>
-            onDecide(pending.toolUseId, { behavior: 'allow', plaintextAcknowledged: true }),
-          deny: () => onDecide(pending.toolUseId, { behavior: 'deny' }),
+          decide: (decision) => onDecide(pending.toolUseId, decision),
         }}
         onDismiss={onDismiss}
       />

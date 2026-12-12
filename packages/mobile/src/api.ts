@@ -5,6 +5,8 @@ import {
   type WikiProposalDecision,
   type WikiProposalSummary,
 } from '@verity/events';
+import type { DeviceSignedApproval } from '@verity/secret-contracts';
+import type { PermissionDecision } from './permission-decision.js';
 import {
   branchListSchema,
   pullRequestSchema,
@@ -943,6 +945,10 @@ const managedDevServerSchema = z.object({
   providerSnapshot: managedServerProviderSnapshotSchema.nullable().optional(),
   secretBindings: z.array(z.object({ secretAlias: z.string(), env: z.string() })).default([]),
   secretDelivery: z.unknown().optional(), // ADR 0036; read with `secretDeliveryOf`
+  /** ADR 0038; read with `secretApprovalOf`. Absent from Servers before signed starts. */
+  secretApproval: z.unknown().optional(),
+  /** Until when the stored device approval covers starts; null when a start needs one. */
+  deviceApprovalExpiresAt: z.string().nullable().optional(),
   id: z.string(),
   name: z.string(),
   command: z.string(),
@@ -1875,22 +1881,7 @@ const queuedTurnCancelledSchema = z.object({
 });
 export type QueuedTurnCancelled = z.infer<typeof queuedTurnCancelledSchema>;
 
-/** Body for `POST /sessions/:id/permissions/:toolUseId` (#149/#27): the operator's
- * mid-turn allow/deny answer for the parked tool. `allow` may carry an edited
- * `updatedInput` (the tool runs with it); `deny` may carry a `message` shown to the
- * model as the rejection reason. A per-tool RUNTIME decision, never a bypass of the
- * §5b permission invariants. Mirrors the server's `permissionDecisionBody`. */
-export type PermissionDecision =
-  | {
-      behavior: 'allow';
-      updatedInput?: Record<string, unknown>;
-      /** Standing grant for the same (alias, tool, target), ADR 0011 D2; absent = once. ADR
-       * 0036: `rememberDestination` keeps the host, `plaintextAcknowledged` the warning seen. */
-      scope?: 'once' | 'session' | 'project' | 'forever';
-      rememberDestination?: true;
-      plaintextAcknowledged?: true;
-    }
-  | { behavior: 'deny'; message?: string };
+export type { PermissionDecision } from './permission-decision.js';
 
 /** One standing grant from `GET /projects/:id/secret-grants`. `target` is the destination
  * host for `verity_http_request`, or an executable label plus the digest of the exact
@@ -5295,7 +5286,12 @@ export class VerityClient {
       workdir: string;
       secretBindings?: { secretAlias: string; env: string }[];
     },
-    options: { local?: boolean; plaintextAcknowledged?: true } = {},
+    options: {
+      local?: boolean;
+      plaintextAcknowledged?: true;
+      /** For protected secrets: covers this server's starts until its end (ADR 0038). */
+      deviceApproval?: DeviceSignedApproval;
+    } = {},
   ): Promise<ManagedDevServer[]> {
     const res = await this.request(
       `/sessions/${encodeURIComponent(sessionId)}/managed-dev-servers/${encodeURIComponent(serverId)}/approve`,

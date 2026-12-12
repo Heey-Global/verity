@@ -9,6 +9,7 @@ import {
   deviceApprovalSigningText,
   deviceRegistryStatement,
   newDevicePairingDigits,
+  secretUseStatement,
   startDevicePairing,
   type ApprovalDevice,
   type DeviceApprovalStatement,
@@ -17,12 +18,15 @@ import {
   type DevicePairingReveal,
   type DeviceSignedApproval,
   type RegisteredApprovalDevice,
+  type SecretApprovalCard,
+  type SecretUse,
   type VerityClient,
 } from '@verity/mobile';
 import { CryptoDigestAlgorithm, digestStringAsync, getRandomBytes } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 
 import {
+  approvalSignerAvailability,
   createApprovalSigningKey,
   deleteApprovalSigningKey,
   signApprovalText,
@@ -194,6 +198,55 @@ export async function enrollFirstApprovalDevice(
       enrollment: await signEnrollment(state, local),
     });
   });
+}
+
+/**
+ * Whether this device can sign a use of a protected secret now (ADR 0038): it approves
+ * already, it can become the first approval device of this instance, another device has
+ * to add it first, or it cannot approve at all, such as in a browser.
+ */
+export type SecretSigningReadiness =
+  | { state: 'ready' }
+  | { state: 'first-device' }
+  | { state: 'add-device' }
+  | { state: 'unavailable'; message: string };
+
+export async function secretSigningReadiness(
+  client: VerityClient,
+  projectId: string,
+): Promise<SecretSigningReadiness> {
+  const signer = await approvalSignerAvailability();
+  if (!signer.available) return { state: 'unavailable', message: signer.message };
+  const state = await loadApprovalDevices(client, projectId);
+  if (state.thisDevice !== undefined && (await thisDeviceKey(client, state)) !== undefined)
+    return { state: 'ready' };
+  return { state: state.devices.length === 0 ? 'first-device' : 'add-device' };
+}
+
+/**
+ * Signs one use of protected secrets after the biometric check: the statement names the
+ * request the card shows and the secrets as the card describes them, for this device's
+ * Safe. Throws when this device does not approve yet.
+ */
+export async function signSecretUse(
+  client: VerityClient,
+  projectId: string,
+  card: SecretApprovalCard,
+  use: SecretUse,
+): Promise<DeviceSignedApproval> {
+  const state = await loadApprovalDevices(client, projectId);
+  const local = await thisDeviceKey(client, state);
+  if (state.thisDevice === undefined || local === undefined)
+    throw new Error('This device does not approve secrets yet.');
+  return signed(
+    local.handle,
+    secretUseStatement(card, use, {
+      safe: state.safe,
+      signerKeyId: local.keyId,
+      now: Date.now(),
+      random: getRandomBytes,
+    }),
+  );
 }
 
 /** A request this device started; the random value never leaves it before the answer. */
