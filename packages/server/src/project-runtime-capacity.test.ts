@@ -92,14 +92,23 @@ describe('host evidence that a capacity lease generation ended', () => {
   const ended = (runner: RuntimeRunner) =>
     new DockerProjectRuntime({ runner }).capacityOwnerEnded(owner);
 
-  it('filters the daemon inventory by project and generation labels', async () => {
+  // An empty inventory only proves the end when it queries exactly the labels the
+  // lease bridge matched before the lease could start; renaming one side would
+  // silently release every live reservation.
+  it('queries the same labels the lease bridge matched before the lease started', async () => {
+    const bridge = vi.fn<RuntimeRunner>().mockResolvedValue({ stdout: '', stderr: '' });
+    await new DockerProjectRuntime({ runner: bridge }).capacityLease(project, input);
+    const format = String(bridge.mock.calls[0]?.[1]?.[2]);
+    const [projectLabel, generationLabel] = [...format.matchAll(/\.Config\.Labels "([^"]+)"/g)].map(
+      (match) => match[1],
+    );
     const runner = vi.fn<RuntimeRunner>().mockResolvedValue({ stdout: '', stderr: '' });
     expect(await ended(runner)).toBe(true);
     expect(runner.mock.calls[0]?.[1]).toEqual(
       expect.arrayContaining([
         '--all',
-        `label=verity.project-id=${project.id}`,
-        `label=verity.container-generation=${input.generation}`,
+        `label=${projectLabel}=${project.id}`,
+        `label=${generationLabel}=${input.generation}`,
       ]),
     );
   });

@@ -864,7 +864,8 @@ export async function beginCapacityLease(kind, growth, options = {}) {
     try {
       reply = await request({ version: 1, id, action, ...body });
     } catch (error) {
-      // The broker checks capacity before persisting a fresh reservation.
+      // This error type only carries the admission check's refusal, which the
+      // broker raises before persisting a fresh reservation; nothing to settle.
       if (action === 'reserve' && error instanceof DependencyStorageReserveError) {
         refused = true;
         throw error;

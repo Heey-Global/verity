@@ -26,8 +26,13 @@ process.stdin.on('end',()=>{const socket=net.createConnection('/run/verity-runne
 socket.setTimeout(10000,()=>{socket.destroy();process.exit(1)});socket.on('error',()=>process.exit(1));
 socket.on('connect',()=>socket.write(input));socket.on('data',chunk=>{output+=chunk;if(output.length>4096)process.exit(1)});
 socket.on('end',()=>{try{const value=JSON.parse(output);if(value.ok!==true)process.exit(1);process.stdout.write(JSON.stringify(value))}catch{process.exit(1)}});});`;
-const INSPECT =
-  '{{json .Id}}\n{{json .State.Running}}\n{{json (index .Config.Labels "verity.project-id")}}\n{{json (index .Config.Labels "verity.container-generation")}}';
+// The lease bridge and the generation evidence read the same labels: a lease can
+// only start after the bridge matched them on this daemon, so an empty label
+// query for that generation cannot stem from differently labelled containers.
+const PROJECT_LABEL = 'verity.project-id';
+const GENERATION_LABEL = 'verity.container-generation';
+const LABELS = `{{json (index .Config.Labels "${PROJECT_LABEL}")}}\n{{json (index .Config.Labels "${GENERATION_LABEL}")}}`;
+const INSPECT = `{{json .Id}}\n{{json .State.Running}}\n${LABELS}`;
 
 /** The caller resolves the user's sandbox from the store, never from request input. */
 export async function requestProjectCapacityLease(
@@ -112,8 +117,7 @@ export async function requestProjectCapacityLease(
   }
 }
 
-const OWNER_INSPECT =
-  '{{json .State.Running}}\n{{json .State.StartedAt}}\n{{json (index .Config.Labels "verity.project-id")}}\n{{json (index .Config.Labels "verity.container-generation")}}';
+const OWNER_INSPECT = `{{json .State.Running}}\n{{json .State.StartedAt}}\n${LABELS}`;
 /** Clock skew tolerated between the Server's lease timestamps and the Docker daemon. */
 const RESTART_MARGIN_MS = 60_000;
 // A live Sandbox plus a parked predecessor; more is ambiguous and stays reserved.
@@ -125,7 +129,9 @@ const MAX_OWNER_CONTAINERS = 4;
  * stopped or was started again after the lease was created. A restart or stop
  * kills the whole process tree, including the writer that held the lease, and
  * it also clears the in-container broker record under /run, so the broker alone
- * can never prove retirement afterwards. Any failure or ambiguity is `false`.
+ * can never prove retirement afterwards. A `reserved` lease cannot start without
+ * the bridge's label match, and a started one already passed it on this daemon.
+ * Any failure or ambiguity is `false`.
  */
 export async function projectCapacityOwnerEnded(
   owner: { projectId: string; generation: string; leaseCreatedAt: Date },
@@ -148,9 +154,9 @@ export async function projectCapacityOwnerEnded(
         '--all',
         '--no-trunc',
         '--filter',
-        `label=verity.project-id=${owner.projectId}`,
+        `label=${PROJECT_LABEL}=${owner.projectId}`,
         '--filter',
-        `label=verity.container-generation=${owner.generation}`,
+        `label=${GENERATION_LABEL}=${owner.generation}`,
         '--format',
         '{{.ID}}',
       ],
