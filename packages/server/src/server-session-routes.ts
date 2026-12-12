@@ -451,7 +451,8 @@ export function installSessionRoutes(
                 {
                   projectOf: async (id) => (await deps.eventStore.getSession(id))?.projectId,
                   liveCard: (id, callId) => permissionEvent({ store: deps.eventStore }, id, callId),
-                  // A saved card is answered by its record's ID and carries its own request.
+                  // A saved card is answered by its record's ID and carries its own request;
+                  // the store looks records up as (id, sessionId).
                   savedCard: async (id, callId) =>
                     await deps.mcpGateway?.detachedApprovals?.get(callId, id),
                 },

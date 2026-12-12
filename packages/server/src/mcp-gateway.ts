@@ -1258,6 +1258,8 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         }
         signal?.throwIfAborted();
         transport?.signal.throwIfAborted();
+        // The decision route holds it under the card's ID: a live card's toolUseId is this
+        // callId, and a saved card's is its record's ID (detached-secret-approvals.ts).
         const deviceApproval =
           secretTool && !standingAuthorization
             ? deps.takeDeviceApproval?.(sessionId, detachedApproval?.id ?? callId)

@@ -440,17 +440,29 @@ describe('finding the card an allow answers', () => {
     await expect(check(docker, { scope: 'session' })).resolves.toEqual({ ok: true });
   });
 
-  it('lets only a plain once through for a secret card it cannot find or read', async () => {
+  it('keeps a store failure from blocking a card it could not tell to be a secret card', async () => {
+    const down = () => Promise.reject(new Error('db down'));
+    await expect(check(lookup({ liveCard: down }), { scope: 'session' })).resolves.toEqual({
+      ok: true,
+    });
+    await expect(check(lookup({ projectOf: down }), { scope: 'session' })).resolves.toMatchObject({
+      code: 'secret_protection_unknown',
+    });
+  });
+
+  it('lets only a plain once through for a secret card it cannot read, and takes no statement', async () => {
     const missing = lookup({ liveCard: async () => null });
     const unreadable = lookup({
       liveCard: async () => null,
       savedCard: async () => ({ toolName: 'verity_http_request', canonicalInput: '{' }),
     });
+    // No card at all: the conductor answers 404 for any scope, as before.
+    await expect(check(missing, { scope: 'session' })).resolves.toEqual({ ok: true });
+    await expect(check(unreadable, { scope: 'session' })).resolves.toMatchObject({
+      code: 'secret_protection_unknown',
+    });
     for (const found of [missing, unreadable]) {
       await expect(check(found)).resolves.toEqual({ ok: true });
-      await expect(check(found, { scope: 'project' })).resolves.toMatchObject({
-        code: 'secret_protection_unknown',
-      });
       await expect(check(found, { approval: await signed() })).resolves.toMatchObject({
         code: 'secret_protection_unknown',
       });

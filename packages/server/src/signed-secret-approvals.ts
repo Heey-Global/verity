@@ -276,19 +276,27 @@ export async function checkCardDecision(
           'secret_protection_unknown',
           'Could not read this request. Allow it once, or try again.',
         );
+  // Whether the card is known to be a secret card; only then can its protection matter.
+  let secret = false;
   try {
     const event = await lookup.liveCard(sessionId, toolUseId);
     // Read first, so a later failure never reaches a card of another tool.
     if (event !== null && !SECRET_TOOLS.has(event.tool) && plain) return { ok: true };
     let card: { tool: string; input: unknown } | undefined;
-    if (event !== null) card = { tool: event.tool, input: cardRequest(event.input) };
-    else {
+    if (event !== null) {
+      secret = SECRET_TOOLS.has(event.tool);
+      card = { tool: event.tool, input: cardRequest(event.input) };
+    } else {
+      // Saved cards are secret cards only.
       const saved = await lookup.savedCard(sessionId, toolUseId);
+      secret = saved != null;
       if (saved != null)
         card = { tool: saved.toolName, input: cardRequest(JSON.parse(saved.canonicalInput)) };
     }
+    // No such card: the conductor answers 404 as it always did. A statement is not taken.
+    if (card === undefined) return plain ? { ok: true } : unreadable();
     const projectId = await lookup.projectOf(sessionId);
-    if (projectId == null || card === undefined) return unreadable();
+    if (projectId == null) return unreadable();
     return await checkSignedDecision(deps, {
       projectId,
       toolName: card.tool,
@@ -298,7 +306,7 @@ export async function checkCardDecision(
       edited: decision.edited,
     });
   } catch {
-    return unreadable();
+    return secret || !plain ? unreadable() : { ok: true };
   }
 }
 
