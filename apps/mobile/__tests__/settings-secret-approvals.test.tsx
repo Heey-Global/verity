@@ -229,4 +229,34 @@ describe('Secret approvals', () => {
     await view.unmount();
     expect(cancel).not.toHaveBeenCalled();
   });
+
+  // Answering claims a request for good; this device does not do that for another
+  // account just because the screen happens to be open.
+  it("takes up another account's request only on a tap", async () => {
+    setup({ devices: [iphone], thisDevice: iphone }, [{ ...request, personId: 'anna' }]);
+    mockCompare.mockReturnValue(new Promise(() => undefined));
+    await render(<SecretApprovalsScreen />);
+    expect(
+      await screen.findByText(/Requested for another account on this server: anna/u),
+    ).toBeTruthy();
+    expect(mockCompare).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByText('Show numbers'));
+    expect(mockCompare).toHaveBeenCalledTimes(1);
+  });
+
+  // Its approval may already be with the relay for the new device to pick up.
+  it('keeps a request whose confirmation is under way when the screen is left', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    const comparison = { answer: { pairingId: 'p1' }, pairing: request, digits: '482913' };
+    mockCompare.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as () => void)();
+      return comparison;
+    });
+    mockConfirm.mockReturnValue(new Promise(() => undefined));
+    const view = await render(<SecretApprovalsScreen />);
+    await act(async () => fireEvent.press(await screen.findByText('Confirm with Face ID')));
+    expect(mockConfirm).toHaveBeenCalled();
+    await view.unmount();
+    expect(cancel).not.toHaveBeenCalled();
+  });
 });

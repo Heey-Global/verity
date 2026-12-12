@@ -200,12 +200,19 @@ export function ConfirmDeviceSheet({
 }) {
   const [state, setState] = useState<ConfirmState>({ phase: 'comparing' });
   const biometrics = useBiometricName();
-  const confirmed = useRef(false);
+  // Set from the moment signing starts: its approval may reach the relay even if this
+  // screen goes away before the reply.
+  const keep = useRef(false);
+  // A request for another account is taken up only on a tap: answering claims it, and
+  // this device should not do that for someone else just because this screen is open.
+  const foreign = request.personId !== ownPersonId;
+  const [taken, setTaken] = useState(!foreign);
 
   // Once this device answered, no other device can take the request up. Leaving it
   // unconfirmed, however the sheet or screen closes, withdraws it, so the new device
   // learns at once and can show new numbers rather than wait out five minutes.
   useEffect(() => {
+    if (!taken) return;
     const controller = new AbortController();
     let answered = false;
     let closed = false;
@@ -228,9 +235,9 @@ export function ConfirmDeviceSheet({
     return () => {
       controller.abort();
       closed = true;
-      if (answered && !confirmed.current) release();
+      if (answered && !keep.current) release();
     };
-  }, [client, projectId, request.id]);
+  }, [client, projectId, request.id, taken]);
 
   const deny = () => {
     void client.safeSecrets.approvalDevices.pairings.cancel(request.id).catch(() => undefined);
@@ -240,15 +247,37 @@ export function ConfirmDeviceSheet({
   const confirm = () => {
     if (comparison === undefined) return;
     setState({ phase: 'confirming', comparison });
+    keep.current = true;
     confirmPairing(client, projectId, comparison.answer, comparison.pairing)
-      .then(() => {
-        confirmed.current = true;
-        onConfirmed();
-      })
-      .catch((error: unknown) =>
-        setState({ phase: 'failed', message: errorText(error), comparison }),
-      );
+      .then(onConfirmed)
+      .catch((error: unknown) => {
+        keep.current = false;
+        setState({ phase: 'failed', message: errorText(error), comparison });
+      });
   };
+
+  if (!taken)
+    return (
+      <Sheet
+        visible
+        title={`Let ${request.label} approve secrets?`}
+        onClose={onClose}
+        footer={
+          <View style={styles.actions}>
+            <Button label="Show numbers" fullWidth onPress={() => setTaken(true)} />
+            <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+          </View>
+        }
+      >
+        <Text tone="muted">
+          Requested for another account on this server: {request.personId}. It has no device that
+          approves secrets yet.
+        </Text>
+        <Text variant="footnote" tone="muted">
+          Show the numbers only if {request.label} is with you; then no other device can confirm it.
+        </Text>
+      </Sheet>
+    );
 
   return (
     <Sheet
@@ -294,7 +323,7 @@ export function ConfirmDeviceSheet({
               ? `Waiting for ${request.label} to show its numbers.`
               : `${request.label} must show the same numbers:`}
           </Text>
-          {request.personId !== ownPersonId ? (
+          {foreign ? (
             <Text variant="footnote" tone="muted">
               Requested for another account on this server: {request.personId}
             </Text>

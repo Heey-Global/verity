@@ -67,15 +67,18 @@ export async function waitForPairing(
 ): Promise<DevicePairing | 'expired'> {
   for (;;) {
     if (signal.aborted) throw new PairingAbortedError();
+    let pairing: DevicePairing | undefined;
     try {
-      const pairing = await client.safeSecrets.approvalDevices.pairings.get(id);
-      if (ready(pairing)) return pairing;
+      pairing = await client.safeSecrets.approvalDevices.pairings.get(id);
     } catch (error) {
       if (error instanceof VerityApiError && error.status === 404) return 'expired';
+      // `fetch` reports an unreachable relay as a TypeError; a reply it got is parsed
+      // into a VerityApiError or fails its schema, and the latter would fail again.
       const transient =
         error instanceof VerityApiError ? error.status >= 500 : error instanceof TypeError;
       if (!transient) throw error;
     }
+    if (pairing !== undefined && ready(pairing)) return pairing;
     if (Date.now() >= deadline) return 'expired';
     await sleep(PAIRING_POLL_MS, signal);
   }
