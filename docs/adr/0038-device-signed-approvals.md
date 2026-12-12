@@ -65,8 +65,11 @@ For a protected secret:
   stop, versions and value fingerprints on each start as on the first. A
   changed command, directory, secret, delivery or destination, a new value or
   protection activation, a removed device or the end of the 12 hours each
-  require a new approval. A running server is not stopped by the end of its
-  approval; its placeholders end with it, and the next start asks again.
+  require a new approval. At the signed end, a server that received only
+  plaintext keeps running until its next start, which asks again. A server
+  holding placeholders loses them then, since the Safe renews none past the
+  end; Verity's automatic restart asks for a new approval, and the server stays
+  stopped until it is given.
 - A new value requires a signed statement naming the secret, the new version
   and the digests of the import binding and the parsed envelope (ADR 0035). The Safe keeps the highest
   signed version and the fingerprint of the resulting ciphertext. It refuses an
