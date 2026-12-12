@@ -591,7 +591,9 @@ export interface ServerDeps {
    *  one renewal serves both. Defaults to a store-backed instance. */
   githubUserAuthorization?: GitHubUserAuthorization | undefined;
   /** Per-turn sandbox credentials; resolve a calling turn and its person. */
-  turnCredentials?: Pick<TurnCredentials, 'resolve' | 'revokeUser'> | undefined;
+  turnCredentials?:
+    | (Pick<TurnCredentials, 'resolve' | 'revokeUser'> & { namedOpenCodeEnabled?: boolean })
+    | undefined;
   /** Sandbox client certificates; a removed member's is revoked with their access. */
   claudeEgressIdentity?:
     | Pick<import('./claude-egress-identity.js').ClaudeEgressIdentityService, 'revokeSandbox'>

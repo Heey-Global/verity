@@ -5,6 +5,7 @@ import { InMemoryEventBus } from '@verity/session';
 import { EventStore, createSealableSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { FastifyInstance } from 'fastify';
+import { sql } from 'kysely';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
@@ -493,4 +494,15 @@ export async function withInternalTcpListener(
     await listener.close();
     await harness.app.close();
   }
+}
+
+/** Adds `u1` as an executing `p1` member with a personal Claude login, so approval turns resolve a usable model. */
+export async function addExecutingMemberWithClaude(
+  harness: ReturnType<typeof build>,
+): Promise<void> {
+  await sql`insert into users (id, role, status) values ('u1', 'member', 'active')`.execute(ctx.db);
+  await sql`insert into project_memberships (project_id, user_id, can_read, can_execute, can_manage) values ('p1', 'u1', true, true, false)`.execute(
+    ctx.db,
+  );
+  await harness.store.userProviderConnections.set('u1', 'claude', { credential: '{}' });
 }

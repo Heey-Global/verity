@@ -7,7 +7,7 @@ import { legacyAdministratorId } from './view-state-routes.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
 import { registerProviderConnectionRoutes } from './provider-connection-routes.js';
 
-function harness() {
+function harness(namedOpenCodeEnabled = true) {
   const stored = new Map<
     string,
     { credential: string; baseUrl?: string | null; models?: string | null }
@@ -95,10 +95,14 @@ function harness() {
         delete: async (userId: string, provider: string) => {
           stored.delete(`${userId}/${provider}`);
         },
+        remove: async (userId: string) => {
+          stored.delete(`${userId}/opencode`);
+        },
       },
     } as never,
     agentLogin,
     administratorAccounts,
+    namedOpenCodeEnabled,
     listOpenCodeModels: async (_baseUrl, apiKey) => {
       if (apiKey !== 'sk-good') throw new Error('401');
       return ['m1', 'm2'];
@@ -165,6 +169,7 @@ describe('personal provider connection routes', () => {
         },
       ],
       usesInstanceLogins: false,
+      openCodeNamedAccounts: true,
     });
     expect(listed.body).not.toContain('sk-good');
     expect((await as(app, 'lena', 'DELETE', '/me/provider-connections/opencode')).statusCode).toBe(
@@ -172,6 +177,30 @@ describe('personal provider connection routes', () => {
     );
     expect(stored.size).toBe(0);
   });
+});
+
+it('advertises named accounts only with the required turn runtime', async () => {
+  const { app, updateInstance } = harness(false);
+  try {
+    const status = await as(app, 'lena', 'GET', '/me/provider-connections');
+    expect(status.json().openCodeNamedAccounts).toBe(false);
+    const body = { baseUrl: 'https://llm.example/v1', apiKey: 'sk-good' };
+    expect(
+      (
+        await as(app, 'lena', 'PUT', '/me/provider-connections/opencode', {
+          ...body,
+          account: 'add',
+        })
+      ).statusCode,
+    ).toBe(503);
+    expect(
+      (await as(app, legacyAdministratorId, 'PUT', '/me/provider-connections/opencode', body))
+        .statusCode,
+    ).toBe(200);
+    expect(updateInstance).toHaveBeenCalledOnce();
+  } finally {
+    await app.close();
+  }
 });
 
 it('exposes original administrator logins only to their owner and disconnects the actual runtime login', async () => {

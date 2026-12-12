@@ -1078,7 +1078,7 @@ describe('GET /models (#143)', () => {
       expect(nothing.json<{ models: string[] }>().models).toEqual([]);
 
       await ctx.store.userProviderConnections.set('lena', 'codex', { credential: '{}' });
-      await ctx.store.userProviderConnections.set('lena', 'opencode', {
+      const openCodeId = await ctx.store.userProviderConnections.add('lena', 'opencode', {
         credential: 'lena-key',
         baseUrl: 'https://lena-llm.example/v1',
         models: 'lena-model',
@@ -1086,6 +1086,7 @@ describe('GET /models (#143)', () => {
       const own = await asLena.inject({ method: 'GET', url: '/models' });
       expect(own.json<{ models: string[] }>().models).toEqual([
         'codex/gpt-5.5',
+        `verity-${openCodeId}/lena-model`,
         'verity/lena-model',
       ]);
     } finally {

@@ -2,12 +2,32 @@ import { describe, expect, it } from 'vitest';
 
 import {
   injectOpenCodeCredential,
+  OPENCODE_EGRESS_PLACEHOLDER,
+  parseOpenCodeAuthorization,
   OPENCODE_EGRESS_ORIGIN,
   OpenCodeEgressPolicyError,
   validateOpenCodeEgress,
 } from './opencode-egress-policy.js';
 
 describe('OpenCode egress policy', () => {
+  it('consumes the named turn badge before adding the provider authorization', () => {
+    const connectionId = '00000000-0000-0000-0000-000000000001';
+    const turnBadge = 'a'.repeat(43);
+    const authorization = `Bearer ${OPENCODE_EGRESS_PLACEHOLDER}.${connectionId}.${turnBadge}`;
+    expect(parseOpenCodeAuthorization(authorization)).toEqual({ connectionId, turnBadge });
+    expect(parseOpenCodeAuthorization(`${authorization}.extra`)).toBeUndefined();
+    const validated = validateOpenCodeEgress({
+      method: 'GET',
+      url: new URL('/opencode/models', OPENCODE_EGRESS_ORIGIN),
+      baseUrl: 'https://provider.example/v1',
+      headers: { authorization },
+    });
+    expect(validated.headers.has('authorization')).toBe(false);
+    expect(injectOpenCodeCredential(validated, 'provider-key').headers.get('authorization')).toBe(
+      'Bearer provider-key',
+    );
+  });
+
   it('replaces the sandbox placeholder without exposing the provider key', () => {
     const request = validateOpenCodeEgress({
       method: 'POST',

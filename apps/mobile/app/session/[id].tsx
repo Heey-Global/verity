@@ -2650,11 +2650,11 @@ export const SessionChat = memo(function SessionChat({
     switchModel,
   });
 
-  // Bumped on every send so the input's TextInput remounts fresh (one line). A
-  // native multiline field doesn't shrink back when its value is cleared
-  // programmatically on iOS/Fabric, so without this it stays grown after sending.
-  // Keyed only on SEND (not on any empty draft) so manually clearing the field
-  // while typing doesn't remount and drop focus.
+  const supportsControlModel = (model: string) =>
+    projectId !== null ||
+    accountChoice.usesInstanceLogins !== false ||
+    !model.startsWith('verity/');
+  // Remount the composer on send to clear the native input without a layout flash.
   const [sendNonce, setSendNonce] = useState(0);
   const composerFocusedRef = useRef(false);
   const keyboardShownRef = useRef(false);
@@ -4074,9 +4074,9 @@ export const SessionChat = memo(function SessionChat({
         <EngineSwitcherSheet
           loading={modelsLoading}
           error={modelsError}
-          models={selectableModels}
-          modelOrder={selectableModelOrder}
-          moreModels={selectableMoreModels}
+          models={selectableModels.filter(supportsControlModel)}
+          modelOrder={selectableModelOrder.filter(supportsControlModel)}
+          moreModels={selectableMoreModels.filter(supportsControlModel)}
           selected={effectiveModel}
           busy={switchingModel}
           rateLimitNotice={rateNotice}

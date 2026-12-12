@@ -1,5 +1,13 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmod, rm } from 'node:fs/promises';
+import { createConnection, createServer } from 'node:net';
+import {
+  deriveOpenCodeTurnBadge,
+  openCodeTurnGrantSocketPath,
+  openCodeTurnBadgeDigest,
+  type OpenCodeTurnGrant,
+} from '@verity/vault';
 
 /**
  * Per-turn sandbox credentials ("the turn's badge").
@@ -26,6 +34,7 @@ interface TurnCredentialBinding {
   readonly turnId: string;
   /** The person the turn runs for; null for a turn without an initiator. */
   readonly userId: string | null;
+  readonly openCodeConnectionId?: string;
 }
 
 export interface TurnCredentials {
@@ -40,6 +49,10 @@ export interface TurnCredentials {
   revokeUser(projectId: string, userId: string): void;
 }
 
+interface OpenCodeTurnAuthorizer {
+  permitsOpenCode(grant: OpenCodeTurnGrant): boolean;
+}
+
 /** The longest a supervised turn may run (24 h) plus slack for its settle path. */
 const DEFAULT_TTL_MS = 25 * 60 * 60_000;
 const DEFAULT_CAPACITY = 4_096;
@@ -47,8 +60,112 @@ const TOKEN_BYTES = 32;
 /** 32 bytes as unpadded base64url: the exact shape the sandbox helpers accept. */
 export const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
-function tokenDigest(token: string): string {
-  return createHash('sha256').update(`verity.turn-capability.v1\0${token}`).digest('hex');
+const tokenDigest = openCodeTurnBadgeDigest;
+
+export function createDeploymentTurnCredentials(config: {
+  turnCredentialStatePath?: string | undefined;
+  agentGatewayControlSocket?: string | undefined;
+  runnerSupervisor?: boolean | undefined;
+}): TurnCredentials & {
+  namedOpenCodeEnabled: boolean;
+  start(): Promise<void>;
+  close(): Promise<void>;
+} {
+  const namedOpenCodeEnabled =
+    config.runnerSupervisor === true && config.agentGatewayControlSocket !== undefined;
+  const registry = createTurnCredentials({
+    ...(config.turnCredentialStatePath === undefined
+      ? {}
+      : { persistPath: config.turnCredentialStatePath }),
+    namedOpenCodeEnabled,
+  });
+  let close: (() => Promise<void>) | undefined;
+  return {
+    ...registry,
+    namedOpenCodeEnabled,
+    async start() {
+      if (config.runnerSupervisor === true && config.agentGatewayControlSocket !== undefined)
+        close = await listenForOpenCodeTurnGrants(
+          openCodeTurnGrantSocketPath(config.agentGatewayControlSocket),
+          registry,
+        );
+    },
+    async close() {
+      await close?.();
+      close = undefined;
+    },
+  };
+}
+
+/** A private socket in the Server/Gateway control volume. A crashed Server cannot authorize a request. */
+export async function listenForOpenCodeTurnGrants(
+  path: string,
+  registry: OpenCodeTurnAuthorizer,
+): Promise<() => Promise<void>> {
+  const active = await new Promise<boolean>((resolve, reject) => {
+    const probe = createConnection(path);
+    probe.once('connect', () => {
+      probe.destroy();
+      resolve(true);
+    });
+    probe.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ECONNREFUSED') resolve(false);
+      else reject(error);
+    });
+  });
+  if (active) throw new Error('An OpenCode turn authorization listener is already running');
+  await rm(path, { force: true });
+  const server = createServer((socket) => {
+    let request = '';
+    socket.setEncoding('utf8');
+    socket.setTimeout(1_000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    function receive(chunk: string) {
+      request += chunk;
+      if (request.length > 4_096) {
+        socket.destroy();
+        return;
+      }
+      if (!request.endsWith('\n')) return;
+      socket.off('data', receive);
+      let permitted = false;
+      try {
+        const candidate: unknown = JSON.parse(request);
+        if (typeof candidate === 'object' && candidate !== null) {
+          const grant = candidate as Partial<OpenCodeTurnGrant>;
+          if (
+            typeof grant.digest === 'string' &&
+            typeof grant.connectionId === 'string' &&
+            typeof grant.projectId === 'string' &&
+            typeof grant.userId === 'string'
+          )
+            permitted = registry.permitsOpenCode(grant as OpenCodeTurnGrant);
+        }
+      } catch {
+        // Malformed queries cannot authorize credentials.
+      }
+      socket.end(permitted ? '1' : '0');
+    }
+    socket.on('data', receive);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(path, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  try {
+    await chmod(path, 0o600);
+  } catch (error) {
+    server.close();
+    throw error;
+  }
+  server.unref();
+  return () =>
+    new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
 }
 
 export function createTurnCredentials(options?: {
@@ -62,7 +179,8 @@ export function createTurnCredentials(options?: {
    * the rest of the turn. Only digests are written, never a badge.
    */
   persistPath?: string;
-}): TurnCredentials {
+  namedOpenCodeEnabled?: boolean;
+}): TurnCredentials & OpenCodeTurnAuthorizer {
   const now = options?.now ?? (() => Date.now());
   const ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
   const capacity = options?.capacity ?? DEFAULT_CAPACITY;
@@ -72,10 +190,16 @@ export function createTurnCredentials(options?: {
 
   interface Entry extends TurnCredentialBinding {
     readonly expiresAt: number;
+    readonly openCodeDigest?: string;
   }
   const byDigest = new Map<string, Entry>();
+  const openCodeDigests = new Map<string, string>();
+  const remove = (digest: string, entry: Entry): boolean => {
+    if (entry.openCodeDigest !== undefined) openCodeDigests.delete(entry.openCodeDigest);
+    return byDigest.delete(digest);
+  };
   const purgeExpired = (instant: number): void => {
-    for (const [digest, entry] of byDigest) if (entry.expiresAt <= instant) byDigest.delete(digest);
+    for (const [digest, entry] of byDigest) if (entry.expiresAt <= instant) remove(digest, entry);
   };
   const path = options?.persistPath;
   if (path !== undefined) {
@@ -95,7 +219,13 @@ export function createTurnCredentials(options?: {
             entry.expiresAt > now() &&
             byDigest.size < capacity
           )
-            byDigest.set(digest, entry);
+            byDigest.set(digest, {
+              projectId: entry.projectId,
+              sessionId: entry.sessionId,
+              turnId: entry.turnId,
+              userId: entry.userId,
+              expiresAt: entry.expiresAt,
+            });
         }
     } catch {
       // No or unreadable state: start empty, as before persistence.
@@ -105,7 +235,19 @@ export function createTurnCredentials(options?: {
     if (path === undefined) return;
     try {
       const temp = `${path}.${process.pid}.tmp`;
-      writeFileSync(temp, JSON.stringify([...byDigest]), { mode: 0o600 });
+      // OpenCode authorizations are process-local. A restarted Server has no
+      // launch badge to release when it reattaches to an older turn.
+      const badges = [...byDigest].map(([digest, entry]) => [
+        digest,
+        {
+          projectId: entry.projectId,
+          sessionId: entry.sessionId,
+          turnId: entry.turnId,
+          userId: entry.userId,
+          expiresAt: entry.expiresAt,
+        },
+      ]);
+      writeFileSync(temp, JSON.stringify(badges), { mode: 0o600 });
       renameSync(temp, path);
     } catch {
       // Persistence is best effort: a failed write costs badges only on restart.
@@ -117,16 +259,42 @@ export function createTurnCredentials(options?: {
       const instant = now();
       purgeExpired(instant);
       if (byDigest.size >= capacity) throw new Error('turn credential capacity exhausted');
+      if (
+        binding.openCodeConnectionId !== undefined &&
+        (binding.userId === null || options?.namedOpenCodeEnabled !== true)
+      )
+        throw new Error('Named OpenCode accounts require a personal turn and Agent Gateway.');
       const token = randomBytes(TOKEN_BYTES).toString('base64url');
-      byDigest.set(tokenDigest(token), {
+      const digest = tokenDigest(token);
+      const openCodeDigest =
+        binding.openCodeConnectionId === undefined
+          ? undefined
+          : openCodeTurnBadgeDigest(deriveOpenCodeTurnBadge(token));
+      if (openCodeDigest !== undefined) openCodeDigests.set(openCodeDigest, digest);
+      byDigest.set(digest, {
+        ...(openCodeDigest === undefined ? {} : { openCodeDigest }),
         projectId: binding.projectId,
         sessionId: binding.sessionId,
         turnId: binding.turnId,
         userId: binding.userId,
+        ...(binding.openCodeConnectionId === undefined
+          ? {}
+          : { openCodeConnectionId: binding.openCodeConnectionId }),
         expiresAt: instant + ttlMs,
       });
       save();
       return token;
+    },
+    permitsOpenCode({ digest, projectId, userId, connectionId }) {
+      const turnDigest = openCodeDigests.get(digest);
+      const entry = turnDigest === undefined ? undefined : byDigest.get(turnDigest);
+      return (
+        entry !== undefined &&
+        entry.expiresAt > now() &&
+        entry.projectId === projectId &&
+        entry.userId === userId &&
+        entry.openCodeConnectionId === connectionId
+      );
     },
     resolve({ projectId, token }) {
       if (!TURN_CAPABILITY_PATTERN.test(token)) return undefined;
@@ -134,7 +302,7 @@ export function createTurnCredentials(options?: {
       const entry = byDigest.get(digest);
       if (entry === undefined) return undefined;
       if (entry.expiresAt <= now()) {
-        byDigest.delete(digest);
+        remove(digest, entry);
         return undefined;
       }
       // A credential is only ever good inside the container of its own project.
@@ -147,19 +315,24 @@ export function createTurnCredentials(options?: {
       };
     },
     release(token) {
-      if (TURN_CAPABILITY_PATTERN.test(token) && byDigest.delete(tokenDigest(token))) save();
+      if (!TURN_CAPABILITY_PATTERN.test(token)) return;
+      const digest = tokenDigest(token);
+      const entry = byDigest.get(digest);
+      if (entry === undefined) return;
+      remove(digest, entry);
+      save();
     },
     revokeProject(projectId) {
       let changed = false;
       for (const [digest, entry] of byDigest)
-        if (entry.projectId === projectId) changed = byDigest.delete(digest) || changed;
+        if (entry.projectId === projectId) changed = remove(digest, entry) || changed;
       if (changed) save();
     },
     revokeUser(projectId, userId) {
       let changed = false;
       for (const [digest, entry] of byDigest)
         if (entry.projectId === projectId && entry.userId === userId)
-          changed = byDigest.delete(digest) || changed;
+          changed = remove(digest, entry) || changed;
       if (changed) save();
     },
   };

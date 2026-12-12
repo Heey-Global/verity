@@ -813,3 +813,12 @@ migrations['0264_safe_secret_shares'] = safeSecretSharesMigration;
 migrations['0265_safe_key_escrow'] = safeKeyEscrowMigration;
 migrations['0266_secret_destinations'] = secretDestinationsMigration;
 migrations['0267_project_checkout_replacements'] = projectCheckoutReplacementMigration;
+
+migrations['0268_planning_open_code_model'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sessions add column planning_model text`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sessions drop column planning_model`.execute(db);
+  },
+};

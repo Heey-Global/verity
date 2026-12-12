@@ -9,7 +9,6 @@ import { z } from 'zod';
 import './fastify-augmentation.js';
 import type { administratorProviderConnections } from './administrator-provider-connections.js';
 import type { AgentLoginService } from './agent-login.js';
-import { openCodeProviderFor } from './opencode-access.js';
 import { viewerId } from './view-state-routes.js';
 
 type Store = Pick<EventStore, 'userProviderConnections' | 'sharedOpenCode'>;
@@ -35,7 +34,9 @@ const renameBody = z.object({ label: z.string().trim().min(1).max(60).nullable()
 const openCodeBody = z
   .object({
     baseUrl: z.string().trim().url().max(2048),
-    apiKey: z.string().trim().min(1).max(4096),
+    apiKey: z.string().trim().min(1).max(4096).optional(),
+    account: z.union([z.literal('add'), connectionId]).optional(),
+    label: renameBody.shape.label.optional(),
   })
   .strict();
 
@@ -60,6 +61,7 @@ export function registerProviderConnectionRoutes(
     store: Store;
     administratorAccounts: ReturnType<typeof administratorProviderConnections>;
     agentLogin: AgentLoginService;
+    namedOpenCodeEnabled?: boolean | undefined;
     secretCipher?: SealableSecretCipher | undefined;
     /** Lists the provider's models with the given address and key, proving both work. */
     listOpenCodeModels: (baseUrl: string, apiKey: string) => Promise<string[]>;
@@ -90,10 +92,12 @@ export function registerProviderConnectionRoutes(
     const instance = ownsInstance ? await deps.administratorAccounts.status() : [];
     const models = (value: string | null) =>
       value === null ? [] : value.split('\n').filter(Boolean);
-    // The shared OpenCode access, when it serves them: their own key wins
-    // (ADR 0023 §3b). It is managed for them like an assigned account.
-    const shared = await openCodeProviderFor(deps.store, userId);
-    const sharedAccess = shared?.source === 'shared' ? shared : undefined;
+    const sharedAccess = await deps.store.sharedOpenCode.providerFor(userId);
+    const ownOpenCode = own.filter((account) => account.provider === 'opencode');
+    const hasInstanceOpenCode = instance.some((account) => account.provider === 'opencode');
+    const defaultOpenCode = hasInstanceOpenCode
+      ? undefined
+      : (ownOpenCode.find((account) => account.isDefault) ?? ownOpenCode[0]);
     return {
       // The instance logins first: they are the administrator's default unless
       // they chose one of their own accounts.
@@ -105,9 +109,9 @@ export function registerProviderConnectionRoutes(
           updatedAt: connection.updatedAt.toISOString(),
           label: null,
           managed: false,
-          isDefault: !own.some(
-            (account) => account.provider === connection.provider && account.isDefault,
-          ),
+          isDefault:
+            connection.provider === 'opencode' ||
+            !own.some((account) => account.provider === connection.provider && account.isDefault),
         })),
         ...own.map((connection) => ({
           id: connection.id,
@@ -117,7 +121,10 @@ export function registerProviderConnectionRoutes(
           updatedAt: connection.updatedAt.toISOString(),
           label: connection.label,
           managed: connection.kind === 'managed',
-          isDefault: connection.isDefault,
+          isDefault:
+            connection.provider === 'opencode'
+              ? connection.id === defaultOpenCode?.id
+              : connection.isDefault,
           // Instance logins carry none: the administrator's own controls show theirs.
           signIn: connection.signIn,
         })),
@@ -134,13 +141,14 @@ export function registerProviderConnectionRoutes(
                 label: sharedAccess.label,
                 managed: true,
                 shared: true,
-                isDefault: true,
+                isDefault: !hasInstanceOpenCode && defaultOpenCode === undefined,
                 signIn: 'ok' as const,
               },
             ]),
       ],
       // The administrator's turns fall back to the instance login, which was theirs.
       usesInstanceLogins: ownsInstance,
+      openCodeNamedAccounts: deps.namedOpenCodeEnabled !== false,
     };
   });
 
@@ -204,30 +212,86 @@ export function registerProviderConnectionRoutes(
     unsealed();
     const input = openCodeBody.safeParse(request.body);
     if (!input.success) return reply.code(400).send({ error: 'invalid OpenCode connection' });
+    const { account, baseUrl, label } = input.data;
+    const userId = viewerId(request);
+    const connections = deps.store.userProviderConnections;
+    const ownsInstance = deps.administratorAccounts.owns(userId);
+    if (deps.namedOpenCodeEnabled === false && (account !== undefined || !ownsInstance))
+      return reply
+        .code(503)
+        .send({ error: 'Personal OpenCode accounts require Runner Supervisor and Agent Gateway.' });
+    const id = account === 'add' ? undefined : account;
+    if (
+      id !== undefined &&
+      !(await connections.status(userId)).some(
+        (account) =>
+          account.id === id && account.kind === 'personal' && account.provider === 'opencode',
+      )
+    )
+      return reply.code(404).send({ error: 'account not found' });
+    const current = id === undefined ? undefined : await connections.getById(id);
+    if (
+      id !== undefined &&
+      (current?.kind !== 'personal' || current.userId !== userId || current.provider !== 'opencode')
+    )
+      return reply.code(404).send({ error: 'account not found' });
+    const apiKey =
+      input.data.apiKey ?? (current?.baseUrl === baseUrl ? current.credential : undefined);
+    if (apiKey === undefined)
+      return reply.code(400).send({ error: 'an API key is required for this address' });
     let models: string[];
     try {
-      models = await deps.listOpenCodeModels(input.data.baseUrl, input.data.apiKey);
+      models = await deps.listOpenCodeModels(baseUrl, apiKey);
     } catch {
       return reply
         .code(400)
         .send({ error: 'this address and key did not answer with a model list' });
     }
-    const userId = viewerId(request);
-    await persist(userId, 'opencode', () =>
-      deps.administratorAccounts.owns(userId)
-        ? deps.administratorAccounts.set('opencode', {
-            credential: input.data.apiKey,
-            baseUrl: input.data.baseUrl,
-            models: models.join('\n'),
-          })
-        : deps.store.userProviderConnections.set(userId, 'opencode', {
-            credential: input.data.apiKey,
-            baseUrl: input.data.baseUrl,
-            models: models.join('\n'),
-          }),
-    );
+    const config = { credential: apiKey, baseUrl, models: models.join('\n') };
+    try {
+      await persist(
+        userId,
+        'opencode',
+        async () => {
+          if (id !== undefined) {
+            if (
+              !(await connections.updateCredential(
+                id,
+                { ...config, label },
+                current?.credential,
+                current?.baseUrl,
+                label === undefined ? undefined : current?.label,
+              ))
+            )
+              throw new AccountNotFound();
+          } else if (account === 'add') {
+            await connections.add(
+              userId,
+              'opencode',
+              { ...config, label: label ?? null },
+              ownsInstance ? 'never' : 'ifNone',
+            );
+          } else if (ownsInstance) {
+            await deps.administratorAccounts.set('opencode', config);
+          } else {
+            const personal = (await connections.status(userId)).filter(
+              (item) => item.provider === 'opencode' && item.kind === 'personal',
+            );
+            if (personal.length > 1) throw new OpenCodeAccountRequired();
+            await connections.set(userId, 'opencode', config);
+          }
+        },
+        id,
+      );
+    } catch (error) {
+      if (error instanceof OpenCodeAccountRequired)
+        return reply.code(409).send({ error: 'Choose the OpenCode account to update.' });
+      if (error instanceof AccountNotFound)
+        return reply.code(409).send({ error: 'account changed; reload and retry' });
+      throw error;
+    }
     reply.header('cache-control', 'no-store');
-    return { provider: 'opencode', baseUrl: input.data.baseUrl, models };
+    return { provider: 'opencode', baseUrl, models };
   });
 
   // One of the person's own accounts (ADR 0023 §3a). A managed account is not
@@ -270,11 +334,17 @@ export function registerProviderConnectionRoutes(
    *  gives the administrator their instance login back. */
   app.put('/me/provider-connections/:provider/default', async (request, reply) => {
     unsealed();
-    const { provider } = loginProvider.parse(request.params);
+    const { provider } = anyProvider.parse(request.params);
     const { connectionId: id } = defaultBody.parse(request.body);
     const userId = viewerId(request);
-    if (id === null && !deps.administratorAccounts.owns(userId))
+    const ownsInstance = deps.administratorAccounts.owns(userId);
+    if (id === null && !ownsInstance)
       return reply.code(400).send({ error: 'choose one of your accounts' });
+    if (provider === 'opencode' && id !== null && ownsInstance) {
+      const instance = await deps.administratorAccounts.status();
+      if (instance.some((connection) => connection.provider === 'opencode'))
+        return reply.code(400).send({ error: 'the instance OpenCode account is the default' });
+    }
     const chosen = await persist(
       userId,
       provider,
@@ -297,13 +367,33 @@ export function registerProviderConnectionRoutes(
   app.delete('/me/provider-connections/:provider', async (request, reply) => {
     const { provider } = anyProvider.parse(request.params);
     const userId = viewerId(request);
-    await persist(userId, provider, () =>
-      deps.administratorAccounts.owns(userId)
-        ? deps.administratorAccounts.delete(provider)
-        : deps.store.userProviderConnections.delete(userId, provider),
-    );
+    let ambiguousOpenCode = false;
+    await persist(userId, provider, async () => {
+      if (deps.administratorAccounts.owns(userId)) {
+        await deps.administratorAccounts.delete(provider);
+        return;
+      }
+      const connections = deps.store.userProviderConnections;
+      if (provider === 'opencode') {
+        const personal = (await connections.status(userId)).filter(
+          (account) => account.provider === 'opencode' && account.kind === 'personal',
+        );
+        if (personal.length > 1) {
+          ambiguousOpenCode = true;
+          return;
+        }
+        const current = personal[0];
+        if (current !== undefined) await connections.remove(userId, current.id, true);
+        return;
+      }
+      await connections.delete(userId, provider);
+    });
+    if (ambiguousOpenCode)
+      return reply.code(409).send({ error: 'Choose the OpenCode account to disconnect.' });
     return reply.code(204).send();
   });
 }
 
 class AccountNotFound extends Error {}
+
+class OpenCodeAccountRequired extends Error {}

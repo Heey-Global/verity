@@ -1501,6 +1501,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           const planningRevision = await sessionPlanning.present(
             input.sessionId,
             (input.request as { plan: string }).plan,
+            conductor.modelForTurn?.(input.sessionId, input.turnId),
           );
           if (planningRevision === undefined)
             throw new ControlPlaneSessionAuthorityError('this session is not in planning mode');
@@ -1543,7 +1544,6 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               input.sessionId,
               planningRevision,
               planningConsents.get(input.request as object),
-              // Approved from the planning turn, so the implementation runs for its initiator.
               await runningTurnInitiator(input.sessionId, input.turnId),
             ))
           )

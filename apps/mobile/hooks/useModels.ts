@@ -74,10 +74,13 @@ export function useModels(
       try {
         const res = await client.listModels(projectId ?? undefined, controller.signal);
         if (!fresh()) return;
-        setModels(res.models);
-        setModelOrder(res.modelOrder ?? res.models);
-        setMoreModels(res.moreModels ?? []);
-        setDefaultModel(res.default);
+        const supported = (model: string) => projectId !== null || !model.startsWith('verity-');
+        setModels(res.models.filter(supported));
+        setModelOrder((res.modelOrder ?? res.models).filter(supported));
+        setMoreModels((res.moreModels ?? []).filter(supported));
+        setDefaultModel(
+          res.default !== undefined && supported(res.default) ? res.default : undefined,
+        );
         setAllowedAgents(res.allowedAgents);
         setError(undefined);
       } catch (caught) {

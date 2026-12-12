@@ -108,8 +108,8 @@ export function installSharedOpenCode(
 
   app.get('/shared-opencode', async (request, reply) => {
     reply.header('cache-control', 'no-store');
-    if (!(await administrator(viewerId(request))))
-      return reply.code(403).send({ error: 'forbidden' });
+    const userId = viewerId(request);
+    if (!(await administrator(userId))) return reply.code(403).send({ error: 'forbidden' });
     const [access, people] = await Promise.all([
       shared().status(),
       store.userProfiles.listActive(),
@@ -127,11 +127,12 @@ export function installSharedOpenCode(
               grantees: access.grantees,
               updatedAt: access.updatedAt.toISOString(),
             },
-      // Whom it can serve: every active person but the instance owner, whose
-      // OpenCode is the instance one.
-      people: people
-        .filter((person) => person.userId !== legacyAdministratorId)
-        .map((person) => ({ id: person.userId, name: person.displayName })),
+      people: people.map((person) => ({
+        id: person.userId,
+        name: person.displayName,
+        isViewer: person.userId === userId,
+        instanceOwner: person.userId === legacyAdministratorId,
+      })),
     };
   });
 
@@ -222,7 +223,7 @@ export function installSharedOpenCode(
     if (!params.success || !body.success) return reply.code(400).send({ error: 'invalid grant' });
     const person = params.data.userId;
     const { granted } = body.data;
-    if (granted && (person === legacyAdministratorId || !(await store.isActiveLocalUser(person))))
+    if (granted && !(await store.isActiveLocalUser(person)))
       return reply.code(400).send({ error: 'this person cannot be given the shared access' });
     const access = await shared().status();
     if (access === undefined) return reply.code(404).send({ error: 'no shared access' });

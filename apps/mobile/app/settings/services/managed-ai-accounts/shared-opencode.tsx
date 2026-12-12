@@ -279,7 +279,10 @@ export function SharedOpenCodeView({ client }: { client: VerityClient }) {
             {people.map((person) => (
               <ToggleRow
                 key={person.id}
-                title={personName(person.name)}
+                title={
+                  person.isViewer ? `${personName(person.name)} (you)` : personName(person.name)
+                }
+                subtitle={person.instanceOwner ? 'Instance owner' : undefined}
                 value={access?.grantees.includes(person.id) === true}
                 disabled={busy}
                 onValueChange={(value) =>

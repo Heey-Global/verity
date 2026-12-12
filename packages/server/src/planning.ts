@@ -10,8 +10,10 @@ import {
   parsePlanningProposal,
   planningToolName,
 } from '@verity/events';
+import { interactiveTurnUser, parseOpenCodeModel } from './opencode-access.js';
+import { legacyAdministratorId } from './view-state-routes.js';
 import type { DispatchTurnOptions, TurnOptions } from '@verity/session';
-import type { EventStore, PlanningConsent, SessionPlanning } from '@verity/store';
+import type { EventStore, PlanningConsent, SessionPlanning, SessionRecord } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -108,6 +110,7 @@ export interface PlanningDeps {
     EventStore,
     'getSession' | 'setSessionPlanning' | 'startSessionPlanning' | 'presentSessionPlan'
   >;
+  modelForApprover?: (session: SessionRecord, userId: string) => Promise<string | null | undefined>;
   dispatchTurn: (
     sessionId: string,
     prompt: string,
@@ -129,8 +132,9 @@ export interface SessionPlanningActions {
     planningRevision: number,
     consent?: PlanningConsent,
     initiatedBy?: { userId: string },
+    useInstanceOwner?: boolean,
   ): Promise<boolean>;
-  present(sessionId: string, plan: string): Promise<number | undefined>;
+  present(sessionId: string, plan: string, model?: string): Promise<number | undefined>;
   /** Leave planning mode without implementing. False when it was not planning. */
   discard(sessionId: string, planningRevision?: number): Promise<boolean>;
   isPlanning(sessionId: string): Promise<boolean>;
@@ -142,14 +146,30 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
     async start(sessionId) {
       return store.startSessionPlanning(sessionId);
     },
-    async present(sessionId, plan) {
-      return store.presentSessionPlan(sessionId, plan);
+    async present(sessionId, plan, model) {
+      return store.presentSessionPlan(
+        sessionId,
+        plan,
+        parseOpenCodeModel(model)?.connectionId === undefined ? undefined : model,
+      );
     },
-    async implement(sessionId, planningRevision, consent, initiatedBy) {
+    async implement(sessionId, planningRevision, consent, initiatedBy, useInstanceOwner) {
       const session = await store.getSession(sessionId);
       if (session?.planningRevision !== planningRevision || session.planningPlan == null)
         return false;
       if (openPlanDecisions(session.planningPlan) > 0) return false;
+      const viewer = initiatedBy?.userId ?? (useInstanceOwner ? legacyAdministratorId : undefined);
+      const model =
+        viewer === undefined ? undefined : await deps.modelForApprover?.(session, viewer);
+      if (model === null)
+        throw Object.assign(new Error('Choose an available model before implementing this plan.'), {
+          statusCode: 409,
+        });
+      const turnUser = interactiveTurnUser(
+        initiatedBy?.userId,
+        model ?? session.model,
+        !useInstanceOwner,
+      );
       // Acceptance and the implementation backlog entry share one transaction;
       // recovery can resume it even if the server exits before updating its queue.
       // A plan listing mockups is built in two halves: the mockups, then, once the
@@ -161,13 +181,13 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
       const result = await deps.dispatchTurn(
         sessionId,
         `${IMPLEMENT_PLAN_PROMPT}${mockupsFirst}\n\nApproved plan (revision ${planningRevision}):\n${session.planningPlan}`,
-        {},
+        model === undefined ? {} : { model },
         {
           displayPrompt: IMPLEMENT_PLAN_DISPLAY,
           queueBehindActiveTurn: true,
           planningRevision,
           ...(consent !== undefined ? { planningConsent: consent } : {}),
-          ...(initiatedBy !== undefined ? { initiatedBy } : {}),
+          ...(turnUser === undefined ? {} : { initiatedBy: { userId: turnUser } }),
         },
       );
       if (result.accepted === false) return false;
@@ -194,13 +214,18 @@ const planningBody = z.discriminatedUnion('action', [
 /** `POST /sessions/:id/planning` — the operator ends planning mode from the app. */
 export function registerPlanningRoutes(
   app: FastifyInstance,
-  deps: { eventStore: PlanningDeps['eventStore']; planning: SessionPlanningActions },
+  deps: {
+    eventStore: PlanningDeps['eventStore'];
+    planning: SessionPlanningActions;
+    authEnabled?: (() => boolean) | undefined;
+  },
 ): void {
   app.post('/sessions/:id/planning', async (request, reply) => {
     const { id } = sessionParams.parse(request.params);
     const body = planningBody.parse(request.body);
     const { action } = body;
-    if ((await deps.eventStore.getSession(id)) === undefined) {
+    const existing = await deps.eventStore.getSession(id);
+    if (existing === undefined) {
       reply.code(404);
       return { error: `session ${id} not found` };
     }
@@ -211,6 +236,7 @@ export function registerPlanningRoutes(
             body.planningRevision,
             undefined,
             request.localUserId ? { userId: request.localUserId } : undefined,
+            deps.authEnabled?.() === false,
           )
         : await deps.planning.discard(id, body.planningRevision);
     if (!ended) {

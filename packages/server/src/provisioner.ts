@@ -1,6 +1,16 @@
+import { legacyAdministratorId } from './view-state-routes.js';
 import { OFFICIAL_SANDBOX_IMAGE_REPOS } from './sandbox-artifacts.js';
 import { isImageFromRepository } from './signed-release-images.js';
-import { openCodeProviderFor } from './opencode-access.js';
+import { openCodeProvidersFor } from './opencode-access.js';
+import {
+  openCodeSettingsConfig,
+  OPENCODE_KNOWLEDGE_READ_PERMISSION,
+  type OpenCodeConfigProvider,
+} from './opencode-sandbox-config.js';
+export {
+  openCodeSettingsConfig,
+  OPENCODE_KNOWLEDGE_READ_PERMISSION,
+} from './opencode-sandbox-config.js';
 import {
   devcontainerContentHash,
   devcontainerBuildInputsConfined,
@@ -197,7 +207,6 @@ import {
   ensureSharedKnowledge,
   knowledgeSandboxBinds,
 } from './knowledge-folder.js';
-import { OPENCODE_EGRESS_PLACEHOLDER } from '@verity/vault';
 import { RUNNER_CLAUDE_HOME_DIRNAME, RUNNER_CODEX_SESSIONS_DIRNAME } from './runner-transcript.js';
 import {
   attestRunnerSupervisorBoundary,
@@ -261,7 +270,6 @@ export {
 } from './devcontainer-lifecycle.js';
 import type { GitHubInstallationTokenMint, GitHubProjectTokenMint } from './github-app-token.js';
 import type { ProjectRelayActivation, ProjectRelayBinding } from './project-relay-lifecycle.js';
-import { selectedOpenCodeModels } from './opencode-model-selection.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
 import { carriesCurrentSeccompProfile, sandboxSeccompFor } from './project-sandbox-seccomp.js';
 import { readSupervisorStackHealth } from './runner-supervisor-probes.js';
@@ -1639,60 +1647,21 @@ function codexGatewayConfigBind(
   return [`${path}:${codexHome}/${spec.filename}:ro`];
 }
 
-/** Build the complete OpenCode provider configuration from server-owned settings.
- * The generated file is read-only in sandboxes; its API key never comes from an
- * environment variable or a deployment-managed shared volume. */
-export const OPENCODE_KNOWLEDGE_READ_PERMISSION = {
-  read: { '/knowledge/**': 'allow' },
-  external_directory: { '/knowledge/**': 'allow' },
-} as const;
-
-export function openCodeSettingsConfig(
-  settings: VeritySettingsRecord | undefined,
-  connectorPort = 47_821,
-): string | undefined {
-  const baseURL = settings?.opencodeBaseUrl?.trim();
-  const apiKey = settings?.opencodeApiKey?.trim();
-  const models = selectedOpenCodeModels(settings);
-  if (!baseURL || !apiKey || models.length === 0) return undefined;
-  return JSON.stringify(
-    {
-      $schema: 'https://opencode.ai/config.json',
-      autoupdate: false,
-      permission: OPENCODE_KNOWLEDGE_READ_PERMISSION,
-      provider: {
-        verity: {
-          npm: '@opencode/ai/providers/openai-compatible',
-          name: 'OpenAI-compatible',
-          options: {
-            baseURL: `http://127.0.0.1:${String(connectorPort)}/opencode`,
-            apiKey: OPENCODE_EGRESS_PLACEHOLDER,
-          },
-          models: Object.fromEntries(models.map((model) => [model, { name: model }])),
-        },
-      },
-    },
-    null,
-    2,
-  );
-}
-
 function openCodeSettingsBind(
   settings: VeritySettingsRecord | undefined,
   secretRoot: string | undefined,
   connectorPort: number | undefined,
-  /** A person's own sandbox reads their own provider's models. */
+  accounts: readonly OpenCodeConfigProvider[],
   personal?: {
     personTag: string;
-    connection: { baseUrl: string | null; models: string | null } | undefined;
   },
 ): string[] {
   if (secretRoot === undefined || connectorPort === undefined) return [];
   const directory =
     personal === undefined
-      ? materializeOpenCodeSettings(settings, secretRoot, connectorPort)
+      ? materializeOpenCodeSettings(settings, secretRoot, connectorPort, undefined, accounts)
       : materializePersonalOpenCodeSettings(
-          personal.connection,
+          accounts,
           secretRoot,
           personal.personTag,
           connectorPort,
@@ -1715,9 +1684,11 @@ export function materializeOpenCodeSettings(
   connectorPort = 47_821,
   /** A person's own directory instead of the instance one (ADR 0023 §3). */
   subdir: string = GATEWAY_MOUNTS.opencode.subdir,
+  accounts: readonly OpenCodeConfigProvider[] = [],
+  legacyFallback = false,
 ): string {
   const config =
-    openCodeSettingsConfig(settings, connectorPort) ??
+    openCodeSettingsConfig(settings, connectorPort, accounts, legacyFallback) ??
     JSON.stringify(
       {
         $schema: 'https://opencode.ai/config.json',
@@ -1746,26 +1717,18 @@ export function personalOpenCodeSubdir(personTag: string): string {
  * models; without a connection it is the provider-free fallback.
  */
 export function materializePersonalOpenCodeSettings(
-  connection: { baseUrl: string | null; models: string | null } | undefined,
+  accounts: readonly OpenCodeConfigProvider[],
   secretRoot: string,
   personTag: string,
   connectorPort = 47_821,
 ): string {
-  const settings =
-    connection?.baseUrl == null
-      ? undefined
-      : ({
-          opencodeBaseUrl: connection.baseUrl,
-          // Only checked for presence; the file carries the placeholder, and the
-          // gateway holds the person's real key.
-          opencodeApiKey: 'gateway',
-          opencodeModels: connection.models,
-        } as VeritySettingsRecord);
   return materializeOpenCodeSettings(
-    settings,
+    undefined,
     secretRoot,
     connectorPort,
     personalOpenCodeSubdir(personTag),
+    accounts,
+    true,
   );
 }
 
@@ -1791,10 +1754,11 @@ export function ensureOpenCodeSettingsMaterialized(
   settings: VeritySettingsRecord | undefined,
   secretRoot: string,
   connectorPort = 47_821,
+  accounts?: readonly OpenCodeConfigProvider[],
 ): boolean {
-  const configured = openCodeSettingsConfig(settings, connectorPort) !== undefined;
+  const configured = openCodeSettingsConfig(settings, connectorPort, accounts) !== undefined;
   if (!configured && existsSync(join(secretRoot, 'opencode', 'opencode.json'))) return false;
-  materializeOpenCodeSettings(settings, secretRoot, connectorPort);
+  materializeOpenCodeSettings(settings, secretRoot, connectorPort, undefined, accounts);
   return true;
 }
 
@@ -6128,12 +6092,13 @@ export class ProvisionerImpl implements Provisioner {
       veritySettings,
       this.opts.gitSecretRoot,
       this.opts.claudeConnectorPort,
+      await openCodeProvidersFor(
+        this.opts.store,
+        sandbox.identity.projectDefault ? legacyAdministratorId : sandbox.identity.userId,
+      ),
       sandbox.identity.projectDefault
         ? undefined
-        : {
-            personTag: sandboxPersonTag(sandbox.identity.userId),
-            connection: await openCodeProviderFor(this.opts.store, sandbox.identity.userId),
-          },
+        : { personTag: sandboxPersonTag(sandbox.identity.userId) },
     );
     const gitEnv = gitSettingsEnv(veritySettings);
     // The sandbox authenticates to the broker with a token derived from the signing

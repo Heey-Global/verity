@@ -1,5 +1,6 @@
-import { SharedOpenCodeDecryptionError, type EventStore } from '@verity/store';
 import { legacyAdministratorId } from './view-state-routes.js';
+import { SharedOpenCodeDecryptionError, type EventStore } from '@verity/store';
+import { isProviderConnectionId } from '@verity/vault';
 
 type Store = Pick<EventStore, 'userProviderConnections' | 'sharedOpenCode'>;
 
@@ -24,38 +25,102 @@ export type OpenCodeProvider =
       updatedAt: Date;
     });
 
-/**
- * Which OpenCode provider serves a person, as {@link openCodeAccessFor} decides,
- * without its key: for model lists and a sandbox's configuration file, which
- * must work while the store's secrets are sealed.
- */
+/** Parse an OpenCode model ID while retaining support for saved legacy IDs. */
+export function parseOpenCodeModel(
+  value: string | undefined,
+): { model: string; connectionId?: string } | undefined {
+  if (value === undefined) return undefined;
+  const slash = value.indexOf('/');
+  if (slash < 0 || slash === value.length - 1) return undefined;
+  const provider = value.slice(0, slash);
+  const model = value.slice(slash + 1);
+  if (provider === 'verity') return { model };
+  const id = provider.slice('verity-'.length);
+  return provider.startsWith('verity-') && isProviderConnectionId(id)
+    ? { model, connectionId: id }
+    : undefined;
+}
+
+export const CONTROL_OPEN_CODE_MODEL_ERROR =
+  'Choose a model configured for the Verity Control runner.';
+export const CONTROL_OPEN_CODE_OWNER_ERROR =
+  'Only the instance owner can use OpenCode in Verity Control.';
+
+export function controlOpenCodeSelectionRefusal(
+  model: string | undefined,
+  viewer?: string,
+): string | undefined {
+  const openCode = parseOpenCodeModel(model);
+  if (openCode === undefined) return undefined;
+  if (openCode.connectionId !== undefined) return CONTROL_OPEN_CODE_MODEL_ERROR;
+  if (viewer !== undefined && viewer !== legacyAdministratorId)
+    return CONTROL_OPEN_CODE_OWNER_ERROR;
+  return undefined;
+}
+
+export async function controlOpenCodeModelRefusal(
+  store: Pick<EventStore, 'getProject'>,
+  model: string | undefined,
+  projectId: string | null,
+  viewer?: string,
+): Promise<string | undefined> {
+  const refusal = controlOpenCodeSelectionRefusal(model, viewer);
+  if (
+    refusal !== undefined &&
+    (projectId === null || (await store.getProject(projectId))?.kind === 'control_plane')
+  )
+    return refusal;
+  return undefined;
+}
+
+export function openCodeModelIds(provider: { id?: string; models: string | null }): string[] {
+  const name = provider.id === undefined ? 'verity' : `verity-${provider.id}`;
+  return (provider.models ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .map((model) => `${name}/${model}`);
+}
+
+/** Assigned accounts, ordered with the person's default first and shared access last. */
+export async function openCodeProvidersFor(
+  store: {
+    userProviderConnections: Pick<Store['userProviderConnections'], 'status'>;
+    sharedOpenCode: Pick<Store['sharedOpenCode'], 'providerFor'>;
+  },
+  userId: string,
+): Promise<OpenCodeProvider[]> {
+  const connections = await store.userProviderConnections.status(userId);
+  const own: OpenCodeProvider[] = connections
+    .filter((connection) => connection.provider === 'opencode')
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+    .map(({ id, baseUrl, models }) => ({ source: 'own', id, baseUrl, models }));
+  const shared = await store.sharedOpenCode.providerFor(userId);
+  return shared === undefined ? own : [...own, { source: 'shared', ...shared }];
+}
+
 export async function openCodeProviderFor(
   store: Store,
   userId: string,
+  connectionId?: string,
 ): Promise<OpenCodeProvider | undefined> {
-  // OpenCode is one account per person; their oldest, as everywhere here.
-  const own = (await store.userProviderConnections.status(userId)).find(
-    (connection) => connection.provider === 'opencode',
-  );
-  if (own !== undefined)
-    return { source: 'own', id: own.id, baseUrl: own.baseUrl, models: own.models };
-  if (userId === legacyAdministratorId) return undefined;
-  const shared = await store.sharedOpenCode.providerFor(userId);
-  return shared === undefined ? undefined : { source: 'shared', ...shared };
+  const providers = await openCodeProvidersFor(store, userId);
+  return connectionId === undefined
+    ? providers[0]
+    : providers.find(({ id }) => id === connectionId);
 }
 
-/**
- * Which OpenCode provider serves a person (ADR 0023 §3b): their own key, else
- * the shared access when it is granted to them, else none. The instance owner's
- * OpenCode is the instance settings, which stay theirs; the shared access never
- * replaces it and is never theirs by fallback.
- */
 export async function openCodeAccessFor(
   store: Store,
   userId: string,
+  connectionId?: string,
 ): Promise<OpenCodeAccess | undefined> {
-  const [own] = await store.userProviderConnections.connectionsOf(userId, 'opencode');
-  if (own !== undefined)
+  const provider = await openCodeProviderFor(store, userId, connectionId);
+  if (provider === undefined) return undefined;
+  const own =
+    provider.source === 'own'
+      ? await store.userProviderConnections.getById(provider.id)
+      : undefined;
+  if (own?.userId === userId && own.provider === 'opencode')
     return {
       source: 'own',
       id: own.id,
@@ -63,9 +128,11 @@ export async function openCodeAccessFor(
       apiKey: own.credential,
       models: own.models,
     };
-  if (userId === legacyAdministratorId) return undefined;
+  if (provider.source !== 'shared') return undefined;
   const shared = await readSharedCredential(() => store.sharedOpenCode.credentialFor(userId));
-  return shared === undefined ? undefined : { source: 'shared', ...shared };
+  return shared === undefined || shared.id !== provider.id
+    ? undefined
+    : { source: 'shared', ...shared };
 }
 
 /** A credential encrypted with an old key cannot serve requests. A sealed store still says so. */
@@ -79,34 +146,39 @@ async function readSharedCredential<T>(read: () => Promise<T>): Promise<T | unde
   }
 }
 
-/**
- * Every person an OpenCode provider serves, own or shared, for the gateway's
- * personal section and the people's sandbox files. Own keys first; a person
- * with one never appears twice.
- */
+/** Each account projected only to the people entitled to use it. */
 export async function openCodeAccessByPerson(
   store: Store,
 ): Promise<Array<OpenCodeAccess & { userId: string }>> {
-  const result: Array<OpenCodeAccess & { userId: string }> = [];
-  const seen = new Set<string>();
-  for (const own of await store.userProviderConnections.listByProvider('opencode')) {
-    // OpenCode is one account per person.
-    if (seen.has(own.userId)) continue;
-    seen.add(own.userId);
-    result.push({
-      userId: own.userId,
+  const connections = await store.userProviderConnections.listByProvider('opencode');
+  const result: Array<OpenCodeAccess & { userId: string }> = connections
+    .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+    .map(({ userId, id, baseUrl, credential, models }) => ({
+      userId,
       source: 'own',
-      id: own.id,
-      baseUrl: own.baseUrl,
-      apiKey: own.credential,
-      models: own.models,
-    });
-  }
+      id,
+      baseUrl,
+      apiKey: credential,
+      models,
+    }));
   const shared = await readSharedCredential(() => store.sharedOpenCode.credentialWithGrants());
-  if (shared === undefined) return result;
-  for (const userId of shared.userIds) {
-    if (seen.has(userId) || userId === legacyAdministratorId) continue;
-    result.push({ userId, source: 'shared', ...shared.credential });
+  if (shared !== undefined) {
+    for (const userId of shared.userIds)
+      result.push({ userId, source: 'shared', ...shared.credential });
   }
   return result;
+}
+
+/** Without a pairing gate the direct HTTP caller has the account settings' instance authority. */
+export function interactiveTurnUser(
+  localUserId: string | null | undefined,
+  model: string | undefined,
+  authEnabled: boolean,
+): string | undefined {
+  return (
+    localUserId ??
+    (!authEnabled && parseOpenCodeModel(model)?.connectionId !== undefined
+      ? legacyAdministratorId
+      : undefined)
+  );
 }

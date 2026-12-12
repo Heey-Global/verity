@@ -1,4 +1,5 @@
 import { turnProviderOf } from './turn-sandbox.js';
+import { controlOpenCodeSelectionRefusal } from './opencode-access.js';
 import type { FastifyInstance } from 'fastify';
 import type { ServerContext } from './server-context.js';
 import type { createServerModels } from './server-models.js';
@@ -61,19 +62,33 @@ export function installControlSession(
       const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
       // Each person's own default (migration 0217 retired the project-wide one);
       // a project that restricts agents still decides which of them it allows.
-      const own = await deps.eventStore.userProviderConnections.projectDefaultModel(
+      const preferred = await deps.eventStore.userProviderConnections.projectDefaultModel(
         viewer,
         projectId,
       );
+      // The control runner has the instance configuration, not a person's project sandbox.
+      const own =
+        controlOpenCodeSelectionRefusal(preferred ?? undefined, viewer) === undefined
+          ? preferred
+          : null;
       const model =
         settings?.allowedAgents == null
           ? (own ?? DEFAULT_MODEL)
           : resolveProjectDefaultModel(
-              await availableModels({ allowLegacyCodexFallback: true }),
+              await availableModels({
+                allowLegacyCodexFallback: true,
+                viewer,
+                instanceControl: true,
+              }),
               { ...settings, defaultModel: own },
-              isProjectSessionModel,
+              (candidate) =>
+                isProjectSessionModel(candidate) &&
+                controlOpenCodeSelectionRefusal(candidate, viewer) === undefined,
             );
-      return (await isConfiguredProjectSessionModel(model)) ? model : undefined;
+      return controlOpenCodeSelectionRefusal(model, viewer) === undefined &&
+        (await isConfiguredProjectSessionModel(model))
+        ? model
+        : undefined;
     },
   });
 }
@@ -115,7 +130,7 @@ export function installSessionMetadata(
     closeSession: (id) => conductor.closeSession?.(id),
     isModelAllowed: isProjectSessionModel,
     projectModelError: PROJECT_MODEL_ERROR,
-    projectAgentRejection: (model, projectId) => projectAgentRejection(model, projectId),
+    projectAgentRejection,
     choosePersonModel,
     personModelRefusal: personalModelRefusal,
     sessionAccount: {

@@ -267,7 +267,7 @@ const SPAWNABLE_AGENT_COMMANDS = new Set(['claude-agent-acp', 'codex-acp', 'open
  * route can tell which turn, and so whose turn, is calling. It travels as its own
  * request field rather than in `sessionEnv`, whose key list older brokers enforce.
  */
-const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+export const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
 /**
  * The person a turn's commits are authored by (see packages/session/src/git-author.ts,

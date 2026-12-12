@@ -39,6 +39,7 @@ import {
   planningRuntimeRoots,
   restrictedOpenCodePermissions,
   restrictedOpenCodePolicies,
+  openCodeTurnProviders,
 } from './session-home.mjs';
 
 function claudePolicyRoots(command) {
@@ -120,6 +121,24 @@ function normalSessionRoots(options, agentPath) {
       roots.push('--secret', path);
   }
   return roots;
+}
+
+function configuredOpenCodeProviders(request, env) {
+  const home = request.knowledgeHome ?? request.managedHome;
+  // The broker-owned home is the exact snapshot the child will read.
+  const configPath = home ? join(home, 'config', 'opencode.json') : env?.OPENCODE_CONFIG;
+  if (typeof configPath === 'string') {
+    try {
+      const config = JSON.parse(readFileSync(configPath, 'utf8'));
+      return home
+        ? Object.keys(config.provider ?? {})
+        : [...openCodeTurnProviders(config, request, env).keys()];
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      if (home) return [];
+    }
+  }
+  return ['verity'];
 }
 
 export function agentLaunchSpec(request, options) {
@@ -234,11 +253,15 @@ export function agentLaunchSpec(request, options) {
                     : [join(request.cwd, 'AGENTS.md')],
                 websearch: { provider: 'exa' },
                 policies: request.gatewayToolsOnly
-                  ? restrictedOpenCodePolicies()
+                  ? restrictedOpenCodePolicies(configuredOpenCodeProviders(request, options.env))
                   : [
                       { action: 'integration.use', resource: 'plugin:*', effect: 'deny' },
                       { action: 'provider.use', resource: '*', effect: 'deny' },
-                      { action: 'provider.use', resource: 'verity', effect: 'allow' },
+                      ...configuredOpenCodeProviders(request, options.env).map((resource) => ({
+                        action: 'provider.use',
+                        resource,
+                        effect: 'allow',
+                      })),
                     ],
                 permissions: request.gatewayToolsOnly
                   ? restrictedOpenCodePermissions()

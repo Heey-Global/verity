@@ -198,7 +198,7 @@ import {
   runsUnderGvisor
 } from "./verity-memory-guard.mjs";
 import { stopTaggedManagedPids } from "./verity-managed-secret-servers.mjs";
-import { createHash as createHash2, randomUUID as randomUUID4 } from "node:crypto";
+import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
 import { createConnection as createConnection2 } from "node:net";
 import {
   chmod as chmod5,
@@ -326,7 +326,7 @@ function trustedCliEgressProxyEnv(proxy) {
 
 // features/verity-sandbox-toolkit/src/spawn-broker/launch.mjs
 import { spawn as spawn4 } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import {
   chmod as chmod4,
   chown as chown3,
@@ -346,7 +346,7 @@ import { join as join5, resolve as resolve2 } from "node:path";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/session-home.mjs
 import { spawn as spawn3 } from "node:child_process";
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { createHash, randomUUID as randomUUID3 } from "node:crypto";
 import {
   chmod as chmod3,
   chown as chown2,
@@ -1622,27 +1622,29 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       if (typeof configPath !== "string")
         throw new Error("Wiki isolation requires configured OpenCode models");
       const config = JSON.parse(await readFile3(configPath, "utf8"));
-      const models = config?.provider?.verity?.models;
-      if (!models || typeof models !== "object" || Array.isArray(models))
-        throw new Error("Invalid OpenCode model gateway configuration");
-      await writeConfig(
-        join4(home, "config", "opencode.json"),
-        JSON.stringify({
-          autoupdate: false,
-          provider: {
-            verity: {
+      const provider = Object.fromEntries(
+        [...openCodeTurnProviders(config, request, options.env)].map(([name, apiKey]) => {
+          const { models } = config.provider[name];
+          if (!models || typeof models !== "object" || Array.isArray(models))
+            throw new Error("Invalid OpenCode model gateway configuration");
+          return [
+            name,
+            {
               npm: "@opencode/ai/providers/openai-compatible",
               name: "Verity",
-              options: {
-                baseURL: `${gateway.origin}/opencode`,
-                apiKey: "verity-opencode-gateway-placeholder-v1"
-              },
+              options: { baseURL: `${gateway.origin}/opencode`, apiKey },
               models: Object.fromEntries(
                 Object.keys(models).map((model) => [model, { name: model }])
               )
             }
-          }
+          ];
         })
+      );
+      if (Object.keys(provider).length === 0)
+        throw new Error("Invalid OpenCode model gateway configuration");
+      await writeConfig(
+        join4(home, "config", "opencode.json"),
+        JSON.stringify({ autoupdate: false, provider })
       );
     }
     if (!activeSessionHomes.has(home)) {
@@ -1784,10 +1786,37 @@ function restrictedOpenCodePermissions() {
     { action: "verity_*", resource: "*", effect: "allow" }
   ];
 }
-function restrictedOpenCodePolicies() {
+function openCodeProviderNames(config) {
+  return Object.keys(config?.provider ?? {}).filter(
+    (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
+  );
+}
+function openCodeTurnProviders(config, request, env) {
+  const placeholder = "verity-opencode-gateway-placeholder-v1";
+  const names = openCodeProviderNames(config);
+  const scoped = new Map(
+    names.filter((name) => name !== "verity").map((name) => [name, `${placeholder}.${name.slice("verity-".length)}`])
+  );
+  const scopedKeys = new Set(scoped.values());
+  const providers = /* @__PURE__ */ new Map();
+  const turnCapability = request.turnCapability;
+  const allowScoped = typeof turnCapability === "string" && TURN_CAPABILITY_PATTERN.test(turnCapability) && env?.VERITY_CONTROL_MEMORY_URL === void 0;
+  const turnBadge = allowScoped ? createHash("sha256").update(`verity.opencode-turn.v1\0${turnCapability}`).digest("base64url") : void 0;
+  for (const name of names) {
+    const key = name === "verity" ? config.provider.verity?.options?.apiKey : scoped.get(name);
+    if (typeof key === "string" && key.startsWith(`${placeholder}.`)) {
+      if (turnBadge !== void 0 && scopedKeys.has(key))
+        providers.set(name, `${key}.${turnBadge}`);
+    } else if (name === "verity") {
+      providers.set(name, placeholder);
+    }
+  }
+  return providers;
+}
+function restrictedOpenCodePolicies(providers = ["verity"]) {
   return [
     { action: "provider.use", resource: "*", effect: "deny" },
-    { action: "provider.use", resource: "verity", effect: "allow" },
+    ...providers.map((resource) => ({ action: "provider.use", resource, effect: "allow" })),
     { action: "tool.use", resource: "*", effect: "deny" },
     { action: "tool.use", resource: "verity_*:*", effect: "allow" },
     { action: "skill.use", resource: "*", effect: "deny" },
@@ -1982,7 +2011,7 @@ async function materializeManagedAgentHome(request, options, connectorUrl) {
       await chown2(path, process.getuid(), process.getgid());
       if (request.gatewayToolsOnly === true) {
         const config = JSON.parse(await readFile3(path, "utf8"));
-        config.policies = restrictedOpenCodePolicies();
+        config.policies = restrictedOpenCodePolicies(openCodeProviderNames(config));
         config.permissions = restrictedOpenCodePermissions();
         await policyWrite(path, JSON.stringify(config), { mode: 420 });
       }
@@ -2107,6 +2136,20 @@ function normalSessionRoots(options, agentPath) {
   }
   return roots;
 }
+function configuredOpenCodeProviders(request, env) {
+  const home = request.knowledgeHome ?? request.managedHome;
+  const configPath = home ? join5(home, "config", "opencode.json") : env?.OPENCODE_CONFIG;
+  if (typeof configPath === "string") {
+    try {
+      const config = JSON.parse(readFileSync(configPath, "utf8"));
+      return home ? Object.keys(config.provider ?? {}) : [...openCodeTurnProviders(config, request, env).keys()];
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+      if (home) return [];
+    }
+  }
+  return ["verity"];
+}
 function agentLaunchSpec(request, options) {
   if (request.gatewayToolsOnly && request.knowledgeIsolation)
     throw new Error("Native tool isolation cannot use the separate knowledge runtime");
@@ -2194,10 +2237,14 @@ function agentLaunchSpec(request, options) {
           OPENCODE_CONFIG_CONTENT: JSON.stringify({
             instructions: request.knowledgeIsolation || request.gatewayToolsOnly ? [] : [join5(request.cwd, "AGENTS.md")],
             websearch: { provider: "exa" },
-            policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies() : [
+            policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies(configuredOpenCodeProviders(request, options.env)) : [
               { action: "integration.use", resource: "plugin:*", effect: "deny" },
               { action: "provider.use", resource: "*", effect: "deny" },
-              { action: "provider.use", resource: "verity", effect: "allow" }
+              ...configuredOpenCodeProviders(request, options.env).map((resource) => ({
+                action: "provider.use",
+                resource,
+                effect: "allow"
+              }))
             ],
             permissions: request.gatewayToolsOnly ? restrictedOpenCodePermissions() : [
               { action: "external_directory", resource: "*", effect: "ask" },
@@ -2814,7 +2861,7 @@ async function materializeTrustedCliEntryScript(request, options) {
     throw new Error("trusted CLI entry script is not at the attested argument position");
   }
   const bytes = await agentWorkspaceRead("readEntry", request.entryScript.path, options);
-  const digest = createHash("sha256").update(bytes).digest("hex");
+  const digest = createHash2("sha256").update(bytes).digest("hex");
   if (digest !== request.entryScript.sha256) {
     throw new Error("trusted CLI entry script content hash changed after approval");
   }
@@ -2991,7 +3038,7 @@ async function runnerStackHealth(options = {}) {
       const stat = read(`/proc/${pid}/stat`);
       if (stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\s+/u)[19] !== startTime || !read(`/proc/${pid}/cmdline`).includes("/usr/local/bin/verity-egress-connector"))
         throw new Error("stale identity");
-      const hash = createHash2("sha256");
+      const hash = createHash3("sha256");
       for (const name of [
         "VERITY_CLAUDE_EGRESS_URL",
         "VERITY_CLAUDE_EGRESS_AUTHORITY",
@@ -3007,7 +3054,7 @@ async function runnerStackHealth(options = {}) {
       ]) {
         const path = env[name];
         if (!path || !isAbsolute3(path)) throw new Error("missing configuration");
-        hash.update(`${createHash2("sha256").update(read(path)).digest("hex")}  ${path}
+        hash.update(`${createHash3("sha256").update(read(path)).digest("hex")}  ${path}
 `);
       }
       if (fingerprint !== hash.digest("hex")) throw new Error("configuration changed");
@@ -3446,7 +3493,7 @@ async function validateSpawnRequest(raw, options) {
       }
       const entry = await agentWorkspaceRead("lstat", canonical, options);
       if (!entry.isFile()) throw new Error("trusted CLI entry script must be a regular file");
-      const digest = createHash2("sha256").update(await agentWorkspaceRead("readEntry", canonical, options)).digest("hex");
+      const digest = createHash3("sha256").update(await agentWorkspaceRead("readEntry", canonical, options)).digest("hex");
       if (digest !== raw.entryScript.sha256) {
         throw new Error("trusted CLI entry script content hash changed after approval");
       }
@@ -3699,7 +3746,7 @@ async function waitForSessionHome(home) {
 function sessionHomePath(runtimeDir, sessionId) {
   if (typeof sessionId !== "string" || !sessionId || sessionId.length > 256 || hasControlCharacter(sessionId))
     throw new Error("invalid session id");
-  return join6(runtimeDir, "session-homes", createHash2("sha256").update(sessionId).digest("hex"));
+  return join6(runtimeDir, "session-homes", createHash3("sha256").update(sessionId).digest("hex"));
 }
 async function policyWrite(path, content, options = {}) {
   const temporary = `${path}.${randomUUID4()}.tmp`;

@@ -15,6 +15,14 @@ query path) are **not** exempt. They mint no bearer, so they clear the bearer
 gate, but the same stale backend list gates `trustedCliExecution`, which the
 Server sends for every ACP turn regardless, and they are refused there instead.
 
+## Named OpenCode providers
+
+Personal and shared OpenCode providers require a broker that can attach the
+current turn's capability to the gateway request. Refresh existing project
+Sandboxes when deploying this change. A legacy session that used a personal or
+shared provider will be refused until its Sandbox is refreshed. The instance
+provider retains its existing credential path.
+
 ## Plan it: deploy the Server, then recreate, in that order
 
 This page exists for containers that were missed — but on this release *every*

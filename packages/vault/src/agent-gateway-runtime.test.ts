@@ -1,5 +1,6 @@
+import { openCodeTurnGrantSocketPath, openCodeTurnBadgeDigest } from './opencode-turn-grants.js';
 import type { IncomingMessage } from 'node:http';
-import { Socket } from 'node:net';
+import { createServer, Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
@@ -9,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { configureAgentGateway, readCodexAccessToken } from './agent-gateway-control.js';
 import {
+  CONTROL_PLANE_GATEWAY_PROJECT_ID,
   logCodexEgressRequestEnd,
   logClaudeEgressRequestEnd,
   startAgentGatewayRuntime,
@@ -358,10 +360,21 @@ describe('standalone agent gateway runtime', () => {
       { projectId: 'one', userId: 'admin', fingerprint256: '1'.repeat(64) },
       { projectId: 'one', userId: 'lena', fingerprint256: '2'.repeat(64) },
       { projectId: 'one', userId: 'mia', fingerprint256: '3'.repeat(64) },
+      {
+        projectId: CONTROL_PLANE_GATEWAY_PROJECT_ID,
+        userId: 'admin',
+        fingerprint256: '5'.repeat(64),
+      },
     ];
     const admin = peer('1'.repeat(64));
     const lena = peer('2'.repeat(64));
     const mia = peer('3'.repeat(64));
+    const control = peer('5'.repeat(64));
+    const namedOpenCode = {
+      connectionId: '00000000-0000-0000-0000-000000000001',
+      baseUrl: 'https://shared.example/v1',
+      apiKey: 'shared-open-code',
+    };
     const lenaCodex = JSON.stringify({
       tokens: {
         access_token: 'lena-codex',
@@ -391,7 +404,9 @@ describe('standalone agent gateway runtime', () => {
             claude: { accessToken: 'lena-token' },
             codex: { sourceRevision: 'a'.repeat(64), authJson: lenaCodex },
             opencode: { baseUrl: 'https://lena.example/v1', apiKey: 'lena-oc' },
+            openCodeAccounts: [namedOpenCode],
           },
+          { userId: 'admin', openCodeAccounts: [namedOpenCode] },
         ],
       },
     });
@@ -409,25 +424,88 @@ describe('standalone agent gateway runtime', () => {
       accountId: 'acct-lena',
     });
     await expect(readCodexAccessToken(join(root, 'control.sock'), 'mia')).resolves.toBeUndefined();
-    expect(codex?.opencodeCredential?.(admin)).toEqual({
+    await expect(codex?.opencodeCredential?.(admin)).resolves.toEqual({
       baseUrl: 'https://admin.example/v1',
       apiKey: 'admin-oc',
     });
-    expect(codex?.opencodeCredential?.(lena)).toEqual({
-      baseUrl: 'https://lena.example/v1',
-      apiKey: 'lena-oc',
+    await expect(codex?.opencodeCredential?.(lena)).resolves.toBeUndefined();
+    const badge = 'a'.repeat(43);
+    let grant = {
+      digest: openCodeTurnBadgeDigest(badge),
+      projectId: 'one',
+      userId: 'admin',
+      connectionId: namedOpenCode.connectionId,
+    };
+    const namedCredential = { baseUrl: namedOpenCode.baseUrl, apiKey: namedOpenCode.apiKey };
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    const grantServer = createServer((socket) => {
+      socket.setEncoding('utf8');
+      let request = '';
+      socket.on('data', (chunk: string) => {
+        request += chunk;
+        if (!request.endsWith('\n')) return;
+        const candidate = JSON.parse(request) as Record<string, unknown>;
+        socket.end(
+          Object.entries(grant).every(([key, value]) => candidate[key] === value) ? '1' : '0',
+        );
+      });
     });
-    expect(codex?.opencodeCredential?.(mia)).toBeUndefined();
+    await new Promise<void>((resolve, reject) => {
+      grantServer.once('error', reject);
+      grantServer.listen(openCodeTurnGrantSocketPath(join(root, 'control.sock')), resolve);
+    });
+    try {
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toEqual(namedCredential);
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(lena, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(mia, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(control, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(codex?.opencodeCredential?.(control)).resolves.toEqual(base.opencode);
+      await expect(
+        codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002', badge),
+      ).resolves.toBeUndefined();
+      await expect(codex?.opencodeCredential?.(mia)).resolves.toBeUndefined();
+      grant = { ...grant, projectId: 'other' };
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      grant = { ...grant, projectId: 'one' };
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toEqual(namedCredential);
+      await configureAgentGateway(join(root, 'control.sock'), {
+        ...base,
+        revision: 'lena-signed-out',
+        personal: { instanceUserId: 'admin', unsealKey: key, people: [] },
+      });
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        grantServer.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
     // A peer that matches no binding is nobody, not the administrator.
     await expect(claude?.accessToken('one', peer('4'.repeat(64)))).rejects.toThrow(
       'no login for this person',
     );
 
-    await configureAgentGateway(join(root, 'control.sock'), {
-      ...base,
-      revision: 'lena-signed-out',
-      personal: { instanceUserId: 'admin', unsealKey: key, people: [] },
-    });
     await expect(claude?.accessToken('one', lena)).rejects.toThrow('no login for this person');
     await expect(codex?.credential(lena)).rejects.toThrow('no login for this person');
   });

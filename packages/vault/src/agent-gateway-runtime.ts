@@ -1,3 +1,4 @@
+import { hasOpenCodeTurnGrant, openCodeTurnGrantSocketPath } from './opencode-turn-grants.js';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 
@@ -52,6 +53,8 @@ import {
   type CodexEgressRequestEnd,
   type CodexEgressRequestObserver,
 } from './codex-egress-gateway.js';
+
+export const CONTROL_PLANE_GATEWAY_PROJECT_ID = 'verity-control';
 
 export interface AgentGatewayRuntime {
   readonly healthPort: number;
@@ -332,11 +335,29 @@ export async function startAgentGatewayRuntime(options: {
                 codexAuthority?.refreshAfterUnauthorized(previousAccessToken) ?? Promise.resolve()
               );
             },
-            opencodeCredential: (socket) => {
-              const choice = personal.opencode(peerUser(socket));
-              if (choice.kind === 'own') return choice.value;
-              if (choice.kind === 'none') return undefined;
-              return opencodeCredential;
+            opencodeCredential: async (socket, connectionId, turnBadge) => {
+              const peer = identifyClaudeEgressPeer(socket, peerBindings);
+              if (peer?.projectId === CONTROL_PLANE_GATEWAY_PROJECT_ID)
+                return connectionId === undefined ? opencodeCredential : undefined;
+              if (peer === undefined) return undefined;
+              if (connectionId === undefined)
+                return personal.servesInstance(peer.userId) ? opencodeCredential : undefined;
+              if (
+                turnBadge === undefined ||
+                peer.userId === null ||
+                !(await hasOpenCodeTurnGrant(
+                  openCodeTurnGrantSocketPath(options.controlSocketPath),
+                  {
+                    projectId: peer.projectId,
+                    userId: peer.userId,
+                    connectionId,
+                    badge: turnBadge,
+                  },
+                ))
+              )
+                return undefined;
+              const choice = personal.opencode(peer.userId, connectionId);
+              return choice.kind === 'own' ? choice.value : undefined;
             },
             onRequestEnd: options.onCodexRequestEnd ?? logCodexEgressRequestEnd,
           });

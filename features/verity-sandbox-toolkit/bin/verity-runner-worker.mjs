@@ -32773,7 +32773,8 @@ function openCodeMode(permissionMode) {
 }
 async function configureSession(setup, opts) {
   if (opts.model !== void 0 && opts.model !== OPENCODE_DEFAULT_MODEL_LABEL) {
-    await applySelectOption(
+    const managedProvider = opts.model.startsWith("verity-") || opts.model.startsWith("verity/");
+    const outcome2 = await applySelectOption(
       setup,
       MODEL_CONFIG_ID2,
       opts.model,
@@ -32788,8 +32789,10 @@ async function configureSession(setup, opts) {
       // read-back refusal, where the session offered the model, took the write, and
       // came back on another one. Both cases are true of the wording, and only one is
       // true of "unavailable".
-      (value, current) => `OpenCode model "${value}" was not applied; this turn runs on "${current}".`
+      (value, current) => managedProvider ? void 0 : `OpenCode model "${value}" was not applied; this turn runs on "${current}".`
     );
+    if (managedProvider && outcome2 !== "set" && outcome2 !== "unchanged")
+      throw new Error("OpenCode could not select this provider. Update the sandbox toolkit or choose another account.");
   }
   const mode = opts.planning === true ? PLAN_MODE : openCodeMode(opts.permissionMode);
   const outcome = await applySelectOption(

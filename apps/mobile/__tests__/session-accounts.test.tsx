@@ -281,4 +281,65 @@ describe('the session’s AI accounts', () => {
     await fireEvent.press(screen.getByLabelText(/on Pro · Personal$/));
     expect(onPick).toHaveBeenCalledWith('claude-opus-5-5', 'pro');
   });
+
+  it('switches from Claude to the exact OpenCode provider for overlapping model names', async () => {
+    const api = {
+      listProviderConnections: jest.fn().mockResolvedValue({
+        connections: [
+          account('personal', null, {
+            provider: 'opencode',
+            baseUrl: 'https://gateway.test',
+            isDefault: true,
+          }),
+          account('shared', null, {
+            provider: 'opencode',
+            baseUrl: 'https://gateway.test',
+            managed: true,
+          }),
+        ],
+        openCodeNamedAccounts: true,
+      }),
+      listProviderLimits: jest.fn().mockResolvedValue([]),
+    } as unknown as VerityClient;
+    const switchModel = jest.fn();
+    const { result } = await renderHook(() =>
+      useSessionAccounts({
+        client: api,
+        model: 'claude-opus-5-5',
+        chosen: undefined,
+        refresh: true,
+        notice: null,
+        switchModel,
+      }),
+    );
+    await waitFor(() => expect(result.current.picker?.openCodeGroups).toHaveLength(2));
+    const models = [
+      'claude-opus-5-5',
+      'verity/common',
+      'verity-personal/common',
+      'verity-shared/common',
+      'verity-shared/shared-only',
+    ];
+    await render(
+      <EngineSwitcherSheet
+        loading={false}
+        error={undefined}
+        models={models}
+        modelOrder={models}
+        moreModels={[]}
+        selected={models[0]}
+        busy={false}
+        rateLimitNotice={null}
+        accounts={result.current.picker}
+        onPick={result.current.switchTo}
+        onClose={jest.fn()}
+      />,
+    );
+    expect(screen.getAllByText('common')).toHaveLength(2);
+    expect(screen.getAllByText('shared-only')).toHaveLength(1);
+    expect(screen.getByText('OpenCode · gateway.test (1) · Personal')).toBeOnTheScreen();
+    expect(screen.getByText('OpenCode · gateway.test (2) · Managed')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText(/Use model common, .* on gateway\.test \(2\)/));
+    expect(switchModel).toHaveBeenCalledWith('verity-shared/common');
+  });
 });

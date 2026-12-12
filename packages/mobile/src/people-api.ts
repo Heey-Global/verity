@@ -149,6 +149,7 @@ export const providerConnectionsSchema = z.preprocess(
     usesInstanceLogins: z.boolean(),
     /** The server takes several accounts per provider; false from older servers. */
     namesAccounts: z.boolean().optional(),
+    openCodeNamedAccounts: z.boolean().optional(),
   }),
 );
 export type ProviderConnections = z.infer<typeof providerConnectionsSchema>;
@@ -349,7 +350,9 @@ export function peopleClient(request: Request) {
     /** Saves the person's own OpenCode provider after it answered with its models. */
     setOpenCodeConnection: async (input: {
       baseUrl: string;
-      apiKey: string;
+      apiKey?: string;
+      account?: string;
+      label?: string | null;
     }): Promise<z.infer<typeof openCodeConnectionSchema>> => {
       const res = await request('/me/provider-connections/opencode', {
         method: 'PUT',

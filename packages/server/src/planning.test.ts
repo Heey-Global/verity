@@ -12,6 +12,7 @@ import {
   registerPlanningRoutes,
   type PlanningDeps,
 } from './planning.js';
+import { legacyAdministratorId } from './view-state-routes.js';
 
 let ctx: TestDb;
 let app: FastifyInstance;
@@ -127,6 +128,84 @@ describe('planning routes', () => {
       );
     } finally {
       await authed.close();
+    }
+  });
+
+  it.each([false, true])(
+    'resolves a named override for the instance owner only when pairing is disabled (%s)',
+    async (authEnabled) => {
+      const local = Fastify();
+      const model = 'verity-00000000-0000-4000-8000-000000000002/test-model';
+      const modelForApprover = vi.fn(async () => model);
+      registerPlanningRoutes(local, {
+        eventStore: store,
+        planning: createSessionPlanning({ eventStore: store, dispatchTurn, modelForApprover }),
+        authEnabled: () => authEnabled,
+      });
+      try {
+        const sessionId = 'named';
+        await store.createSession({
+          sessionId,
+          worktree: '/wt/named',
+          model: 'verity/test-model',
+        });
+        await store.setSessionPlanning(sessionId, 'active');
+        await store.presentSessionPlan(sessionId, '1. Do it');
+        const response = await local.inject({
+          method: 'POST',
+          url: '/sessions/named/planning',
+          payload: { action: 'implement', planningRevision: 1 },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(dispatchTurn.mock.calls[0]?.[2]).toEqual(authEnabled ? {} : { model });
+        expect(dispatchTurn.mock.calls[0]?.[3].initiatedBy).toEqual(
+          authEnabled ? undefined : { userId: legacyAdministratorId },
+        );
+      } finally {
+        await local.close();
+      }
+    },
+  );
+
+  it('keeps the qualified OpenCode model with the plan revision', async () => {
+    const model = 'verity-00000000-0000-4000-8000-000000000002/test-model';
+    const planning = createSessionPlanning({ eventStore: store, dispatchTurn });
+    await store.setSessionModel('s1', model);
+    await planning.start('s1');
+    const revision = await planning.present('s1', 'Approved work', model);
+    await store.setSessionModel('s1', 'codex/test');
+    expect(await store.getSession('s1')).toMatchObject({
+      planningRevision: revision,
+      planningModel: model,
+    });
+    await planning.present('s1', 'New plan', 'codex/test');
+    expect((await store.getSession('s1'))?.planningModel).toBeUndefined();
+  });
+
+  it('leaves the plan active when its selected account has been revoked', async () => {
+    const local = Fastify();
+    registerPlanningRoutes(local, {
+      eventStore: store,
+      planning: createSessionPlanning({
+        eventStore: store,
+        dispatchTurn,
+        modelForApprover: async () => null,
+      }),
+      authEnabled: () => false,
+    });
+    try {
+      await store.startSessionPlanning('s1');
+      const planningRevision = await store.presentSessionPlan('s1', 'Approved work');
+      const response = await local.inject({
+        method: 'POST',
+        url: '/sessions/s1/planning',
+        payload: { action: 'implement', planningRevision },
+      });
+      expect(response.statusCode).toBe(409);
+      expect((await store.getSession('s1'))?.planning).toBe('active');
+      expect(dispatchTurn).not.toHaveBeenCalled();
+    } finally {
+      await local.close();
     }
   });
 

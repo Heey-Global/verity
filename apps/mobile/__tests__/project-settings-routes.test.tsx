@@ -972,6 +972,38 @@ describe('project settings — agents', () => {
     expect(screen.getByLabelText(/^Use model Codex, codex\/default(,|$)/)).toBeOnTheScreen();
   });
 
+  it('distinguishes overlapping models by OpenCode account when saving the project default', async () => {
+    const first = 'verity-first/common';
+    const second = 'verity-second/common';
+    const setOwnProjectDefaultModel = jest.fn().mockResolvedValue({ defaultModel: second });
+    mockCreateVerityClient.mockReturnValue(
+      Object.assign(
+        makeClient({
+          listModels: jest.fn().mockResolvedValue({ models: ['verity/common', first, second] }),
+          setOwnProjectDefaultModel,
+        }),
+        {
+          listProviderConnections: jest.fn().mockResolvedValue({
+            connections: ['first', 'second'].map((id) => ({
+              id,
+              provider: 'opencode',
+              baseUrl: 'https://gateway.test/v1',
+              models: ['common'],
+              isDefault: id === 'first',
+            })),
+          }),
+        },
+      ),
+    );
+    await render(<ProjectModelScreen />);
+    expect(await screen.findByText('gateway.test (1) · Personal')).toBeOnTheScreen();
+    expect(screen.getAllByText('common')).toHaveLength(2);
+    await fireEvent.press(
+      screen.getByLabelText(/^Use model common, gateway\.test \(2\) · Personal/),
+    );
+    await waitFor(() => expect(setOwnProjectDefaultModel).toHaveBeenCalledWith('p/1', second));
+  });
+
   // The default model is the signed-in person's own (ADR 0023 §3): it is saved
   // through their own route, never as a project setting everyone shares.
   it('saves the person’s own default model when picked and null for Automatic', async () => {

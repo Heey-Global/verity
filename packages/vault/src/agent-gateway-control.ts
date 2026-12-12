@@ -74,11 +74,18 @@ export interface AgentGatewayPerson {
    *  names it explicitly finds it too. */
   claude?: { accessToken: string; connectionId?: string };
   codex?: AgentGatewayCodexLogin & { connectionId?: string };
-  opencode?: { baseUrl: string; apiKey: string };
+  opencode?: AgentGatewayOpenCodeLogin;
+  /** Named OpenCode providers available to this person's authenticated sandboxes. */
+  openCodeAccounts?: readonly (AgentGatewayOpenCodeLogin & { connectionId: string })[];
   /** The person's other accounts (ADR 0023 §3a), served only to a turn whose
    *  bearer names them. A gateway without `perConnectionCredentials` ignores
    *  them and refuses such a bearer. */
   accounts?: readonly AgentGatewayAccount[];
+}
+
+export interface AgentGatewayOpenCodeLogin {
+  baseUrl: string;
+  apiKey: string;
 }
 
 export interface AgentGatewayCodexLogin {
@@ -579,7 +586,8 @@ function isPersonal(value: unknown): value is AgentGatewayPersonalConfiguration 
     // depend on order.
     if (seen.has(person.userId)) return false;
     seen.add(person.userId);
-    const { claude, codex, opencode, accounts } = person;
+    const { claude, codex, opencode, accounts, openCodeAccounts } = person;
+    const openCodeIds = new Set<string>();
     const unique = (id: unknown): boolean => {
       if (id === undefined) return true;
       if (typeof id !== 'string' || !isProviderConnectionId(id) || ids.has(id)) return false;
@@ -591,11 +599,22 @@ function isPersonal(value: unknown): value is AgentGatewayPersonalConfiguration 
         (isRecord(claude) && isHeaderSafe(claude.accessToken) && unique(claude.connectionId))) &&
       (codex === undefined ||
         (isCodexLogin(codex) && unique((codex as { connectionId?: unknown }).connectionId))) &&
-      (opencode === undefined ||
-        (isRecord(opencode) &&
-          typeof opencode.baseUrl === 'string' &&
-          opencode.baseUrl.length > 0 &&
-          isHeaderSafe(opencode.apiKey))) &&
+      (opencode === undefined || isOpenCodeLogin(opencode)) &&
+      (openCodeAccounts === undefined ||
+        (Array.isArray(openCodeAccounts) &&
+          openCodeAccounts.every((account: unknown) => {
+            if (
+              !isRecord(account) ||
+              !isOpenCodeLogin(account) ||
+              typeof account.connectionId !== 'string' ||
+              !isProviderConnectionId(account.connectionId) ||
+              openCodeIds.has(account.connectionId)
+            )
+              return false;
+            // Shared accounts use the same ID for each grantee; the peer still scopes lookup.
+            openCodeIds.add(account.connectionId);
+            return true;
+          }))) &&
       (accounts === undefined ||
         (Array.isArray(accounts) &&
           accounts.every(
@@ -614,6 +633,15 @@ function isPersonal(value: unknown): value is AgentGatewayPersonalConfiguration 
           )))
     );
   });
+}
+
+function isOpenCodeLogin(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    typeof value.baseUrl === 'string' &&
+    value.baseUrl.length > 0 &&
+    isHeaderSafe(value.apiKey)
+  );
 }
 
 function isCodexLogin(value: unknown): value is AgentGatewayCodexLogin {

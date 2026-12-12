@@ -191,7 +191,7 @@ import { DataVolumeUsage } from './data-volume-usage.js';
 import { PreviewShareConflictError, PreviewShareManager } from './preview-share-manager.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createGatewayRequestMacKeyring } from './gateway-request-mac.js';
-import { createTurnCredentials } from './turn-credentials.js';
+import { createDeploymentTurnCredentials } from './turn-credentials.js';
 import { createGitHubUserAuthorization } from './github-user-authorization.js';
 import { listSecretNames } from './secret-access.js';
 
@@ -328,11 +328,7 @@ export async function buildEmbeddedServer(
   const secretAuditLog = createPostgresSecretAuditLog(db);
   const gatewayRequestMacKeys = createGatewayRequestMacKeyring(db, secretCipher);
   // The turn's badge: names the person a supervised turn runs for to sandbox routes.
-  const turnCredentials = createTurnCredentials(
-    config.turnCredentialStatePath === undefined
-      ? undefined
-      : { persistPath: config.turnCredentialStatePath },
-  );
+  const turnCredentials = createDeploymentTurnCredentials(config);
   const githubUserAuthorization = createGitHubUserAuthorization({ store: eventStore });
   const { mcpGatewayTokens, mcpProxyTokens, mcpGateway } = createEmbeddedMcpGateway(config, db, {
     secretAuditLog,
@@ -1143,6 +1139,7 @@ export async function buildEmbeddedServer(
     }),
     googleAccessToken,
     ...createEmbeddedProviderCredentialBindings({
+      store: eventStore,
       secretRoot,
       config,
       claudeCredentialSync,
@@ -1370,6 +1367,7 @@ export async function buildEmbeddedServer(
 
   app.addHook('onClose', async () => {
     maintenanceImages?.abort();
+    await turnCredentials.close();
     await runnerCacheStorage?.stop();
     await sessionStorage?.stop();
   });
@@ -1472,6 +1470,7 @@ export async function buildEmbeddedServer(
     log: app.log,
     hasClaudeEgressIdentity: claudeEgressIdentity !== undefined,
   });
+  await turnCredentials.start();
   // Start the sweep after fallible startup.
   const transcriptSweep = sessionMaintenance.start();
   sessionCleanupWorker?.start();

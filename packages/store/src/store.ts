@@ -753,8 +753,12 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     return this.sessionPlanning.startSessionPlanning(sessionId);
   }
 
-  async presentSessionPlan(sessionId: string, plan: string): Promise<number | undefined> {
-    return this.sessionPlanning.presentSessionPlan(sessionId, plan);
+  async presentSessionPlan(
+    sessionId: string,
+    plan: string,
+    model?: string,
+  ): Promise<number | undefined> {
+    return this.sessionPlanning.presentSessionPlan(sessionId, plan, model);
   }
 
   /**

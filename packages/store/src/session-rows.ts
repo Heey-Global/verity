@@ -23,6 +23,7 @@ export interface SessionRecord {
   planning?: SessionPlanning | null;
   planningRevision?: number;
   planningPlan?: string | null;
+  planningModel?: string;
   /** Mockups the agent presented for review. Absent when it never presented any. */
   mockupReview?: SessionMockupReview;
   /** Operator-marked favorite, highlighted in the session list. Global like the
@@ -41,6 +42,7 @@ export const SESSION_COLUMNS = [
   'planning',
   'planning_revision',
   'planning_plan',
+  'planning_model',
   'mockup_review',
   'mockup_revision',
   'mockup_screens',
@@ -60,6 +62,7 @@ export function sessionFromRow(row: SessionRow): SessionRecord {
     ...(row.planning !== null ? { planning: row.planning } : {}),
     planningRevision: row.planning_revision,
     planningPlan: row.planning_plan,
+    ...(row.planning_model == null ? {} : { planningModel: row.planning_model }),
     ...mockupReview(row.mockup_review, row.mockup_revision, row.mockup_screens),
     ...(row.favorite ? { favorite: true } : {}),
   };

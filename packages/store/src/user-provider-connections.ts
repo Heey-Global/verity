@@ -281,8 +281,10 @@ export class UserProviderConnectionStore {
    */
   async updateCredential(
     id: string,
-    input: ProviderConnectionInput,
+    input: ProviderConnectionInput & { label?: string | null | undefined },
     expected?: string,
+    expectedBaseUrl?: string | null,
+    expectedLabel?: string | null,
   ): Promise<boolean> {
     return this.db.transaction().execute(async (tx) => {
       if (expected !== undefined) {
@@ -290,11 +292,17 @@ export class UserProviderConnectionStore {
         // and the write.
         const row = await tx
           .selectFrom('provider_connections')
-          .select('credential')
+          .select(['credential', 'base_url', 'label'])
           .where('id', '=', id)
           .forUpdate()
           .executeTakeFirst();
-        if (row === undefined || this.cipher.decrypt(row.credential) !== expected) return false;
+        if (
+          row === undefined ||
+          this.cipher.decrypt(row.credential) !== expected ||
+          (expectedBaseUrl !== undefined && row.base_url !== expectedBaseUrl) ||
+          (expectedLabel !== undefined && row.label !== expectedLabel)
+        )
+          return false;
       }
       const result = await tx
         .updateTable('provider_connections')
@@ -302,6 +310,7 @@ export class UserProviderConnectionStore {
           credential: this.cipher.encrypt(input.credential),
           ...(input.baseUrl === undefined ? {} : { base_url: input.baseUrl }),
           ...(input.models === undefined ? {} : { models: input.models }),
+          ...(input.label === undefined ? {} : { label: input.label }),
           // A new login, or a refreshed one, is one the provider just issued.
           sign_in_state: 'ok',
           sign_in_checked_at: sql`now()`,

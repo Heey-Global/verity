@@ -6,7 +6,10 @@ import { join, resolve } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { expect, it } from 'vitest';
-import { materializeManagedAgentHome } from '../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs';
+import {
+  agentLaunchSpec,
+  materializeManagedAgentHome,
+} from '../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs';
 
 type ModelRequest = {
   tools?: { name?: string; type?: string; function?: { name?: string } }[];
@@ -253,4 +256,108 @@ it.skipIf(!hasOpenCode)(
     );
   },
   35_000,
+);
+
+const turnBadge = 'a'.repeat(43);
+const expectedOpenCodeBadge = '4mxCo_PEdHP-OqiOWzeUWzqCdDjGOBICaMV8eM_El8U';
+it.each([
+  { gatewayToolsOnly: false, badge: turnBadge, scopedAlias: true },
+  { gatewayToolsOnly: true, badge: turnBadge, scopedAlias: true },
+  { gatewayToolsOnly: true, badge: undefined, scopedAlias: false },
+  { gatewayToolsOnly: false, badge: 'invalid', scopedAlias: false },
+  { gatewayToolsOnly: true, badge: undefined, scopedAlias: true },
+])(
+  'scopes managed OpenCode config and policies to the turn ($gatewayToolsOnly, $scopedAlias)',
+  async ({ gatewayToolsOnly, badge, scopedAlias }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'named-opencode-'));
+    const id = '00000000-0000-4000-8000-000000000001';
+    const name = `verity-${id}`;
+    const placeholder = 'verity-opencode-gateway-placeholder-v1';
+    const source = join(directory, 'models.json');
+    try {
+      await mkdir(join(directory, 'codex-sessions'), { recursive: true });
+      await mkdir(join(directory, 'codex-state', 'thread-writer-locks'), { recursive: true });
+      await writeFile(
+        source,
+        JSON.stringify({
+          provider: {
+            [name]: { models: { probe: {} } },
+            verity: {
+              models: { probe: {} },
+              options: { apiKey: scopedAlias ? `${placeholder}.${id}` : placeholder },
+            },
+            other: { models: { probe: {} } },
+          },
+        }),
+      );
+      const request = {
+        command: 'opencode-acp',
+        gatewayToolsOnly,
+        ...(badge === undefined ? {} : { turnCapability: badge }),
+      };
+      const options = {
+        runtimeDir: directory,
+        enforceRoot: false,
+        agentUid: process.getuid?.() || 1000,
+        agentGid: process.getgid?.() || 1000,
+        env: { OPENCODE_CONFIG: source, VERITY_TURN_CAPABILITY: turnBadge },
+      };
+      const prepared = materializeManagedAgentHome(request, options, 'http://127.0.0.1:47821');
+      if (badge !== turnBadge && scopedAlias) {
+        await expect(prepared).rejects.toThrow('Invalid OpenCode model gateway configuration');
+        const launch = agentLaunchSpec(
+          { ...request, args: [], cwd: directory, managedHome: join(directory, 'home') },
+          options,
+        );
+        expect(launch.spawnOptions.env?.OPENCODE_CONFIG_CONTENT).not.toContain(
+          '"effect":"allow","action":"provider.use"',
+        );
+        expect(launch.spawnOptions.env?.OPENCODE_CONFIG_CONTENT).toContain(
+          '"action":"provider.use","resource":"*","effect":"deny"',
+        );
+        expect(launch.spawnOptions.env?.OPENCODE_CONFIG_CONTENT).not.toContain(
+          '"action":"provider.use","resource":"verity","effect":"allow"',
+        );
+        return;
+      }
+      const home = await prepared;
+      try {
+        const content = await readFile(join(home.home, 'config', 'opencode.json'), 'utf8');
+        expect(content).not.toContain(turnBadge);
+        const config = JSON.parse(content) as {
+          provider: Record<string, unknown>;
+          policies?: unknown[];
+        };
+        const names = badge === turnBadge ? [name, 'verity'] : ['verity'];
+        expect(Object.keys(config.provider)).toEqual(names);
+        for (const provider of names)
+          expect(config.provider[provider]).toMatchObject({
+            options: {
+              baseURL: 'http://127.0.0.1:47821/opencode',
+              apiKey:
+                badge === turnBadge ? `${placeholder}.${id}.${expectedOpenCodeBadge}` : placeholder,
+            },
+            models: { probe: { name: 'probe' } },
+          });
+        const launch = agentLaunchSpec(
+          { ...request, args: [], cwd: directory, managedHome: home.home },
+          options,
+        );
+        const inline = JSON.parse(launch.spawnOptions.env?.OPENCODE_CONFIG_CONTENT ?? '{}') as {
+          policies: { action: string; resource: string; effect: string }[];
+        };
+        expect(
+          inline.policies
+            .filter(({ action, effect }) => action === 'provider.use' && effect === 'allow')
+            .map(({ resource }) => resource),
+        ).toEqual(names);
+        if (gatewayToolsOnly) expect(config.policies).toEqual(inline.policies);
+        expect(await readFile(source, 'utf8')).not.toContain(turnBadge);
+      } finally {
+        await home.cleanup();
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
 );

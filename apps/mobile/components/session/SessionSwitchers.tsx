@@ -289,6 +289,19 @@ export interface EngineAccounts {
   /** Whose an engine's single account is, beside its heading: OpenCode's
    *  provider and "Managed" or "Personal" ("OpenRouter · Managed"). */
   sources?: Readonly<Record<string, string>>;
+  openCodeGroups?: { prefix: string; label: string; isDefault: boolean }[] | undefined;
+}
+
+function qualifiedDefaultOpenCodeModel(
+  model: string | undefined,
+  accounts: EngineAccounts | undefined,
+  available: ReadonlySet<string>,
+): string | undefined {
+  if (!model?.startsWith('verity/')) return undefined;
+  const account = accounts?.openCodeGroups?.find(({ isDefault }) => isDefault);
+  if (account === undefined || account.prefix === 'verity/') return undefined;
+  const qualified = account.prefix + model.slice('verity/'.length);
+  return available.has(qualified) ? qualified : undefined;
 }
 
 // The engine/model picker for a RUNNING session (#switch-engine): a bottom sheet of
@@ -329,9 +342,19 @@ export function EngineSwitcherSheet({
   onClose: () => void;
 }) {
   const { theme } = useUnistyles();
+  const available = useMemo(() => new Set(models), [models]);
   const partitionedModels = useMemo(
-    () => partitionModels(models, moreModels, modelOrder),
-    [models, moreModels, modelOrder],
+    () =>
+      partitionModels(
+        models.filter(
+          (model) =>
+            model === selected ||
+            qualifiedDefaultOpenCodeModel(model, accounts, available) === undefined,
+        ),
+        moreModels,
+        modelOrder,
+      ),
+    [models, moreModels, modelOrder, accounts, available, selected],
   );
   const [moreOpen, setMoreOpen] = useState(
     () => selected !== undefined && partitionedModels.more.includes(selected),
@@ -340,7 +363,7 @@ export function EngineSwitcherSheet({
   useEffect(() => {
     if (selectedIsMore) setMoreOpen(true);
   }, [selectedIsMore]);
-  const renderModelRow = (m: string, account?: EngineAccount) => {
+  const renderModelRow = (m: string, account?: EngineAccount, provider?: string) => {
     const isSelected = m === selected && (account === undefined || account.selected);
     const modelEngine = engineLabel(m);
     const rateLimited =
@@ -359,7 +382,7 @@ export function EngineSwitcherSheet({
         accessibilityRole="button"
         accessibilityState={{ selected: isSelected, disabled }}
         accessibilityLabel={`Use model ${modelDisplayName(m)}, ${m}${
-          account !== undefined ? ` on ${account.label}` : ''
+          provider === undefined && account === undefined ? '' : ` on ${provider ?? account?.label}`
         }${isSelected ? ', current' : ''}${rateLimited ? ', limit reached' : ''}`}
       >
         <View
@@ -382,24 +405,52 @@ export function EngineSwitcherSheet({
   // Several accounts of one provider: one group per account, its models under it.
   const renderGroups = (items: string[]) =>
     groupModelsByEngine(items)
-      .flatMap((group) =>
-        accounts !== undefined && accounts.engine === group.engine && accounts.items.length > 1
-          ? accounts.items.map((account) => ({
-              key: `${group.engine}:${account.id}`,
-              label: `${group.engine} · ${account.label}`,
-              account: account as EngineAccount | undefined,
-              models: group.models,
-            }))
-          : [
-              {
-                key: group.engine,
-                label: [group.engine, accounts?.sources?.[group.engine]]
-                  .filter(Boolean)
-                  .join(' · '),
-                account: undefined,
+      .flatMap(
+        (
+          group,
+        ): {
+          key: string;
+          label: string;
+          account?: EngineAccount;
+          provider?: string;
+          models: string[];
+        }[] => {
+          if (group.engine === 'OpenCode' && accounts?.openCodeGroups?.length) {
+            const known = accounts.openCodeGroups.map(({ prefix, label }) => ({
+              key: prefix,
+              label: `OpenCode · ${label}`,
+              provider: label,
+              models: group.models.filter((model) => model.startsWith(prefix)),
+            }));
+            const other = group.models.filter(
+              (model) => !accounts.openCodeGroups?.some(({ prefix }) => model.startsWith(prefix)),
+            );
+            return [
+              ...known.filter(({ models }) => models.length > 0),
+              ...(other.length === 0
+                ? []
+                : [{ key: group.engine, label: group.engine, models: other }]),
+            ];
+          }
+          return accounts !== undefined &&
+            accounts.engine === group.engine &&
+            accounts.items.length > 1
+            ? accounts.items.map((account) => ({
+                key: `${group.engine}:${account.id}`,
+                label: `${group.engine} · ${account.label}`,
+                account,
                 models: group.models,
-              },
-            ],
+              }))
+            : [
+                {
+                  key: group.engine,
+                  label: [group.engine, accounts?.sources?.[group.engine]]
+                    .filter(Boolean)
+                    .join(' · '),
+                  models: group.models,
+                },
+              ];
+        },
       )
       .map((entry, index) => (
         <View key={entry.key}>
@@ -407,7 +458,7 @@ export function EngineSwitcherSheet({
             <View style={styles.sheetModelSeparator} testID="model-group-separator" />
           ) : null}
           <Text style={styles.sheetSectionLabel}>{entry.label}</Text>
-          {entry.models.map((m) => renderModelRow(m, entry.account))}
+          {entry.models.map((m) => renderModelRow(m, entry.account, entry.provider))}
         </View>
       ));
   return (

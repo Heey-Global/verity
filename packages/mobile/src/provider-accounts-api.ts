@@ -60,8 +60,15 @@ export type SharedOpenCodeAccess = z.infer<typeof sharedOpenCodeAccessSchema>;
 
 const sharedOpenCodeSchema = z.object({
   access: sharedOpenCodeAccessSchema.nullable(),
-  /** Whom it can serve: every active person but the instance owner. */
-  people: z.array(z.object({ id: z.string(), name: z.string().nullable() })),
+  /** Every active person eligible for the shared access. */
+  people: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string().nullable(),
+      isViewer: z.boolean().optional(),
+      instanceOwner: z.boolean().optional(),
+    }),
+  ),
 });
 export type SharedOpenCode = z.infer<typeof sharedOpenCodeSchema>;
 
