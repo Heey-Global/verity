@@ -5,7 +5,9 @@ import {
   brokeredHttpRequestSchema,
   canonicalJson,
   cliApprovalSecrets,
+  devServerApprovalSecrets,
   deviceApprovalRequestPreimage,
+  managedDevServerApprovalRequestSchema,
   httpApprovalSecrets,
   secretApprovalCardSchema,
   secretApprovalNeedsDevice,
@@ -41,7 +43,16 @@ export function cardRequest(input: unknown): Record<string, unknown> {
   return request;
 }
 
+/** The name a managed dev server's start goes by where a card's tool would (ADR 0038). */
+export const MANAGED_DEV_SERVER_APPROVAL = 'managed_dev_server';
+
 function aliasesOf(toolName: string, request: unknown): string[] | undefined {
+  if (toolName === MANAGED_DEV_SERVER_APPROVAL) {
+    const parsed = managedDevServerApprovalRequestSchema.safeParse(request);
+    return parsed.success
+      ? parsed.data.secretBindings.map((binding) => binding.secretAlias)
+      : undefined;
+  }
   if (toolName === 'verity_http_request') {
     const parsed = brokeredHttpRequestSchema.safeParse(request);
     return parsed.success ? [...brokeredHttpRequestAliases(parsed.data)] : undefined;
@@ -355,11 +366,26 @@ function statementMatches(
   delivery: readonly SecretDeliveryEntry[] | undefined,
 ): boolean {
   const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+  const byEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
+  if (statement.kind === 'dev-server' && toolName === MANAGED_DEV_SERVER_APPROVAL) {
+    const parsed = managedDevServerApprovalRequestSchema.safeParse(request);
+    if (!parsed.success || statement.projectId !== card.projectId) return false;
+    const signed = statement.secrets.map((entry) =>
+      entry.delivery === 'placeholder'
+        ? { ...entry, destinations: [...entry.destinations].sort() }
+        : entry,
+    );
+    return (
+      statement.requestSha256 ===
+        sha256(deviceApprovalRequestPreimage('dev-server', parsed.data)) &&
+      canonicalJson(signed.sort(byEnv)) ===
+        canonicalJson(devServerApprovalSecrets(card, parsed.data).sort(byEnv))
+    );
+  }
   if (statement.kind === 'cli' && toolName === 'verity_secret_run') {
     const parsed = trustedCliRequestSchema.safeParse(request);
     if (!parsed.success || delivery === undefined || statement.projectId !== card.projectId)
       return false;
-    const byEnv = (a: { env: string }, b: { env: string }) => a.env.localeCompare(b.env);
     const signed = statement.secrets.map((entry) =>
       entry.delivery === 'placeholder'
         ? { ...entry, destinations: [...entry.destinations].sort() }

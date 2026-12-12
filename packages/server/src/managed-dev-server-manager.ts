@@ -31,7 +31,10 @@ export type { ManagedInstanceView, ManagedServerView } from './managed-dev-serve
 import { PreviewNetworkProtectionError } from './preview-network-policy.js';
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
-import { originalSandboxUser } from './project-sandbox.js';
+import type { DeviceSignedApproval } from '@verity/secret-contracts';
+import { ManagedDevServerApprovalNeededError } from './managed-dev-server-device-approval.js';
+import { assertOwnApproval, personFor, type StartedBy } from './managed-dev-server-people.js';
+export type { StartedBy } from './managed-dev-server-people.js';
 import {
   ManagedDevServerConflictError,
   managedDevServerBindingsEqual,
@@ -59,8 +62,6 @@ const WAKING_DETAIL = 'Waking sandbox…';
 /** A running server off its port this long, with its processes alive, is crashed. */
 export const MANAGED_SILENT_LIMIT_MS = 30_000;
 const MANAGED_SHARE_TTL_SECONDS = 30 * 86_400;
-
-export type StartedBy = 'agent' | 'operator' | 'recovery';
 
 /** IDs needed to stop processes after the session's FK cascade removed their rows. */
 export interface ManagedSessionCleanupSnapshot {
@@ -293,6 +294,14 @@ export class ManagedDevServerManager {
           command: entry.command,
           secretBindings: entry.secretBindings,
           ...managedSnapshotView(snapshot),
+          ...(entry.secretBindings.length > 0 && snapshot
+            ? await this.options.deviceApproval?.view(
+                project.id,
+                entry.id,
+                entry,
+                snapshot.secretDelivery,
+              )
+            : undefined),
           workdir: entry.workdir,
           approved,
           accessSwitches: true as const,
@@ -415,7 +424,7 @@ export class ManagedDevServerManager {
     await this.authorizeRequestedSecrets(
       projectId,
       bindings,
-      () => this.personFor(sessionId, projectId, 'agent', sandboxUserId),
+      () => personFor(this.options, sessionId, projectId, 'agent', sandboxUserId),
       false,
     );
   }
@@ -451,7 +460,11 @@ export class ManagedDevServerManager {
       workdir: string;
       secretBindings?: ManagedDevServerSecretBinding[] | undefined;
     },
-    options: { local?: boolean | undefined; approvedBy?: string | null | undefined } = {},
+    options: {
+      local?: boolean | undefined;
+      approvedBy?: string | null | undefined;
+      deviceApproval?: DeviceSignedApproval | undefined;
+    } = {},
   ): Promise<ManagedServerView[]> {
     const { project } = await this.context(sessionId);
     const entry = await this.entry(project.id, idOrName);
@@ -477,6 +490,13 @@ export class ManagedDevServerManager {
             'The secret provider changed or is unavailable. Refresh and review it again before approving.',
             409,
           );
+        await this.options.deviceApproval?.check(
+          project.id,
+          entry.id,
+          seen,
+          current.secretDelivery,
+          options.deviceApproval,
+        );
         requiredSecretPermission = await this.authorizeRequestedSecrets(
           project.id,
           seen.secretBindings,
@@ -489,6 +509,7 @@ export class ManagedDevServerManager {
         ...(providerAuthority === undefined ? {} : { providerAuthority }),
         approvedBy: options.approvedBy ?? null,
         requiredSecretPermission,
+        ...(seen.secretBindings?.length ? { deviceApproval: options.deviceApproval } : {}),
       });
       if (!approved)
         throw new ManagedDevServerError(
@@ -545,7 +566,7 @@ export class ManagedDevServerManager {
     options: { local?: boolean | undefined; person?: string | null | undefined } = {},
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
-    const person = await this.personFor(sessionId, context.project.id, by, options.person);
+    const person = await personFor(this.options, sessionId, context.project.id, by, options.person);
     const entry = await this.locked(context.project.id, async () => {
       const entry = await this.entry(context.project.id, idOrName);
       if (by !== 'recovery' && entry.secretBindings.length)
@@ -591,7 +612,7 @@ export class ManagedDevServerManager {
             );
           }
           if (!authority || !this.ranApproved(entry, instance)) {
-            this.assertOwnApproval(entry, 'operator', person);
+            assertOwnApproval(entry, 'operator', person);
             await this.authorizeRequestedSecrets(project.id, entry.secretBindings, () =>
               Promise.resolve(person),
             );
@@ -604,7 +625,7 @@ export class ManagedDevServerManager {
             entry.secretBindings,
             () => Promise.resolve(person),
           );
-          if (required) this.assertOwnApproval(entry, 'operator', person);
+          if (required) assertOwnApproval(entry, 'operator', person);
           const updated = await this.servers.updateInstance(instance.id, { localAccess: true });
           if (updated?.state === 'running') await this.publish(project, updated);
           return entry;
@@ -681,7 +702,7 @@ export class ManagedDevServerManager {
     operator: string | null = null,
   ): Promise<ManagedServerView> {
     const context = await this.context(sessionId);
-    const person = await this.personFor(sessionId, context.project.id, by, operator);
+    const person = await personFor(this.options, sessionId, context.project.id, by, operator);
     const entry = await this.locked(context.project.id, async () => {
       const entry = await this.entry(context.project.id, idOrName);
       if (by !== 'recovery' && entry.secretBindings.length)
@@ -697,7 +718,7 @@ export class ManagedDevServerManager {
         (!entry.approved || !(await managedProviderApproved(this.options, entry)))
       )
         throw new ManagedDevServerError('Review and approve the command first', 409);
-      this.assertOwnApproval(entry, by, person);
+      assertOwnApproval(entry, by, person);
       const instance = (await this.servers.listInstances({ serverId: entry.id, sessionId }))[0];
       if (instance) await this.stopInstance(context.project, instance, null);
       // Restart keeps the switches; with both off it turns Local on.
@@ -838,44 +859,6 @@ export class ManagedDevServerManager {
     };
   }
 
-  private async personFor(
-    sessionId: string,
-    projectId: string,
-    by: StartedBy,
-    requester: string | null | undefined,
-  ): Promise<string | null> {
-    if (by !== 'agent') return requester ?? null;
-    if (this.options.agentPerson === undefined) return null;
-    const person = await this.options.agentPerson(sessionId);
-    if (person === undefined)
-      throw new ManagedDevServerError('the session has no running turn to act for', 409);
-    // The session in the request can only name a turn running in the authenticated sandbox.
-    if (
-      requester != null &&
-      requester !== (person ?? (await originalSandboxUser(this.options.store, projectId)))
-    )
-      throw new ManagedDevServerError('The session is running in a different sandbox.', 403);
-    return person;
-  }
-
-  /** Secret-bearing starts require the runner’s own approval (ADR 0023 §3). */
-  private assertOwnApproval(
-    entry: ManagedDevServerRecord,
-    by: StartedBy,
-    person: string | null,
-  ): void {
-    if (
-      by !== 'recovery' &&
-      person !== null &&
-      entry.secretBindings.length > 0 &&
-      entry.approvedBy !== person
-    )
-      throw new ManagedDevServerError(
-        'Review and approve this server yourself before starting it with its secrets.',
-        409,
-      );
-  }
-
   private async startEntry(
     context: SessionContext,
     entry: ManagedDevServerRecord,
@@ -885,7 +868,7 @@ export class ManagedDevServerManager {
   ): Promise<void> {
     const { project, sessionId } = context;
     await this.assertStartAllowed(sessionId);
-    this.assertOwnApproval(entry, by, person);
+    assertOwnApproval(entry, by, person);
     if ((project.state === 'sleeping' || project.state === 'waking') && this.options.wakeSandbox) {
       const instance = await this.servers.ensureInstance({
         serverId: entry.id,
@@ -1062,6 +1045,7 @@ export class ManagedDevServerManager {
           approvedAuthority,
           runAs,
           instance.id,
+          { serverId: entry.id, command, workdir },
         );
         if (
           approvedAuthority !==
@@ -1084,7 +1068,8 @@ export class ManagedDevServerManager {
         detail:
           error instanceof DopplerSecretResolutionError && error.phase === 'Doppler connection'
             ? 'Could not resolve server secrets: the person who started it has not connected Doppler for this project. No server was started.'
-            : error instanceof SecretPlaceholderUnavailableError
+            : error instanceof SecretPlaceholderUnavailableError ||
+                error instanceof ManagedDevServerApprovalNeededError
               ? error.message
               : 'Could not validate or resolve server secrets. Review the provider and approve again. No server was started.',
       });

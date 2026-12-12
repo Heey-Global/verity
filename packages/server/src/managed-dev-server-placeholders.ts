@@ -3,9 +3,11 @@ import type { EventStore, ManagedDevServerInstanceRecord, ProjectRecord } from '
 import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import type { ManagedDevServerRuntime } from './managed-dev-server-options.js';
 import type { SecretDestinationPolicy } from './secret-destination-policy.js';
+import type { SecretPlaceholderIssue } from '@verity/secret-contracts';
 import type {
   createSecretPlaceholders,
   SecretPlaceholderDelivery,
+  SecretPlaceholderDeliverInput,
 } from './trusted-cli-placeholders.js';
 
 /**
@@ -22,8 +24,18 @@ const RESTART_DUE_INTERVAL_MS = 10 * 60_000;
 
 export type ManagedDevServerPlaceholders = ReturnType<typeof createManagedDevServerPlaceholders>;
 
+interface DeliverInput {
+  projectId: string;
+  instanceId: string;
+  /** Who started the server; null for the project's original sandbox user. */
+  startedBy: string | null;
+  bindings: readonly BrokeredHttpProjectBinding[];
+  references: readonly string[];
+}
+
 export function createManagedDevServerPlaceholders(deps: {
-  placeholders: Pick<ReturnType<typeof createSecretPlaceholders>, 'deliver'>;
+  placeholders: Pick<ReturnType<typeof createSecretPlaceholders>, 'deliver'> &
+    Partial<Pick<ReturnType<typeof createSecretPlaceholders>, 'prepare'>>;
   destinations: Pick<SecretDestinationPolicy, 'destinationsOf'>;
   store: Pick<EventStore, 'managedDevServers'>;
   /** SHA-256 of the egress client certificate of the sandbox a server started by
@@ -63,54 +75,87 @@ export function createManagedDevServerPlaceholders(deps: {
     }
   };
 
-  return {
-    /**
-     * Issues the placeholders of one start of `instanceId`, after revoking those of its
-     * previous run. Refuses rather than fall back to plaintext.
-     */
-    async deliver(input: {
-      projectId: string;
-      instanceId: string;
-      /** Who started the server; null for the project's original sandbox user. */
-      startedBy: string | null;
-      bindings: readonly BrokeredHttpProjectBinding[];
-      references: readonly string[];
-    }): Promise<SecretPlaceholderDelivery> {
-      await release(input.instanceId);
-      launching.delete(input.instanceId);
-      lastDelivered.set(input.instanceId, now());
-      // Undefined while the placeholders are still being issued: a renewal or refresh can
-      // reach these callbacks before `deliver` returns.
-      const issued: { delivery?: SecretPlaceholderDelivery } = {};
-      const delivery = await deps.placeholders.deliver({
-        projectId: input.projectId,
-        person: { userId: input.startedBy },
-        bindings: input.bindings,
-        references: input.references,
-        purpose: 'dev-server',
-        outcome: 'No server was started',
-        sandbox: {
-          // The broker reports this when the server is launched; an older one refuses
-          // the launch there (`DockerProjectRuntime.startManagedServer`).
-          supportsPlaceholders: () => Promise.resolve(true),
-          peerFingerprint: () => deps.peerFingerprint(input.projectId, input.startedBy),
-        },
-        // A placeholder the Safe no longer renews leaves the server without it: end the
-        // rest too, so the server counts as holding none and is restarted.
-        onEnded: () => {
-          if (issued.delivery !== undefined && held.get(input.instanceId) === issued.delivery)
-            void release(input.instanceId);
-        },
-        live: async () =>
-          issued.delivery === undefined ||
-          (held.get(input.instanceId) === issued.delivery && (await running(input.instanceId))),
-      });
+  /** Revokes the previous run's placeholders and describes this start's, with the
+   *  callbacks that end them once the start is no longer the one this module holds. */
+  const begin = async (input: DeliverInput) => {
+    await release(input.instanceId);
+    launching.delete(input.instanceId);
+    lastDelivered.set(input.instanceId, now());
+    // Undefined while the placeholders are still being issued: a renewal or refresh can
+    // reach these callbacks before `deliver` returns.
+    const issued: { delivery?: SecretPlaceholderDelivery } = {};
+    const placeholderInput: SecretPlaceholderDeliverInput = {
+      projectId: input.projectId,
+      person: { userId: input.startedBy },
+      bindings: input.bindings,
+      references: input.references,
+      purpose: 'dev-server',
+      outcome: 'No server was started',
+      sandbox: {
+        // The broker reports this when the server is launched; an older one refuses
+        // the launch there (`DockerProjectRuntime.startManagedServer`).
+        supportsPlaceholders: () => Promise.resolve(true),
+        peerFingerprint: () => deps.peerFingerprint(input.projectId, input.startedBy),
+      },
+      // A placeholder the Safe no longer renews leaves the server without it: end the
+      // rest too, so the server counts as holding none and is restarted.
+      onEnded: () => {
+        if (issued.delivery !== undefined && held.get(input.instanceId) === issued.delivery)
+          void release(input.instanceId);
+      },
+      live: async () =>
+        issued.delivery === undefined ||
+        (held.get(input.instanceId) === issued.delivery && (await running(input.instanceId))),
+    };
+    const adopt = (delivery: SecretPlaceholderDelivery) => {
       issued.delivery = delivery;
       if (delivery.placeholders.size > 0) {
         held.set(input.instanceId, delivery);
         launching.set(input.instanceId, delivery);
       }
       return delivery;
+    };
+    return { placeholderInput, adopt };
+  };
+
+  return {
+    /**
+     * Issues the placeholders of one start of `instanceId`, after revoking those of its
+     * previous run. Refuses rather than fall back to plaintext.
+     */
+    async deliver(input: DeliverInput): Promise<SecretPlaceholderDelivery> {
+      const { placeholderInput, adopt } = await begin(input);
+      return adopt(await deps.placeholders.deliver(placeholderInput));
+    },
+
+    /**
+     * For a start a registered device signed for (ADR 0038): checks how each secret with
+     * destinations goes out, lets `issue` obtain the placeholders from the Safe together
+     * with the start's values, and holds them like {@link deliver} does.
+     */
+    async deliverSigned(
+      input: DeliverInput,
+      /** Returns each placeholder the Safe issued, with its reference. */
+      issue: (
+        requests: ReadonlyMap<string, SecretPlaceholderIssue>,
+      ) => Promise<readonly (readonly [reference: string, placeholder: string])[]>,
+    ): Promise<SecretPlaceholderDelivery> {
+      const prepare = deps.placeholders.prepare;
+      if (prepare === undefined) throw new Error('placeholders cannot be prepared');
+      const { placeholderInput, adopt } = await begin(input);
+      const prepared = await prepare(placeholderInput);
+      try {
+        const issued = await issue(prepared?.requests ?? new Map());
+        for (const [reference, placeholder] of issued) prepared!.hold(reference, placeholder);
+        return adopt({
+          placeholders: new Map(issued),
+          delivered: prepared?.delivered ?? [],
+          release: prepared?.release ?? (() => Promise.resolve()),
+        });
+      } catch (error) {
+        await prepared?.release();
+        throw error;
+      }
     },
 
     /** Revokes the placeholders of `instanceId`. Never throws. */

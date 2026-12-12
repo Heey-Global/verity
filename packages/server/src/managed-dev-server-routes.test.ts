@@ -390,6 +390,60 @@ it('passes the exact displayed secret mapping through Preview approval', async (
   });
 });
 
+// ADR 0038: the statement reaches the manager, which checks it against the server.
+it('forwards a device-signed approval and refuses a malformed one', async () => {
+  const app = Fastify();
+  apps.push(app);
+  const approve = vi.fn(async () => []);
+  registerManagedDevServerRoutes(app, {
+    manager: { approve } as unknown as ManagedDevServerManager,
+  });
+  const seen = {
+    command: 'node server.mjs',
+    workdir: '.',
+    secretBindings: [{ secretAlias: 'ATTENDEE_API_KEY', env: 'API_KEY' }],
+  };
+  const deviceApproval = {
+    statement: {
+      v: 1,
+      kind: 'dev-server',
+      safe: 'a'.repeat(64),
+      approvalId: 'AAECAwQFBgcICQoLDA0ODw',
+      deviceKeyId: 'c'.repeat(64),
+      issuedAt: '2026-12-12T10:00:00Z',
+      expiresAt: '2026-12-12T22:00:00Z',
+      projectId: 'p1',
+      secrets: [
+        {
+          alias: 'ATTENDEE_API_KEY',
+          env: 'API_KEY',
+          secretId: 'sec-1',
+          version: 1,
+          ownerProjectId: 'p1',
+          valueSha256: 'b'.repeat(64),
+          delivery: 'plaintext',
+        },
+      ],
+      requestSha256: 'd'.repeat(64),
+    },
+    signature: 'A'.repeat(86),
+  };
+  const url = '/sessions/s1/managed-dev-servers/srv/approve';
+  const sent = await app.inject({ method: 'POST', url, payload: { ...seen, deviceApproval } });
+  expect(sent.statusCode).toBe(200);
+  expect(approve).toHaveBeenCalledWith('s1', 'srv', seen, {
+    local: undefined,
+    approvedBy: legacyAdministratorId,
+    deviceApproval,
+  });
+  const malformed = { ...deviceApproval, signature: 'not a signature' };
+  expect(
+    (await app.inject({ method: 'POST', url, payload: { ...seen, deviceApproval: malformed } }))
+      .statusCode,
+  ).toBe(400);
+  expect(approve).toHaveBeenCalledOnce();
+});
+
 it('forwards the displayed provider snapshot and reports stale approval conflicts', async () => {
   const app = Fastify();
   apps.push(app);

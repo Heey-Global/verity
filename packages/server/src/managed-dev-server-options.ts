@@ -1,5 +1,9 @@
 import type { ManagedDeliverySnapshot } from './managed-dev-server-secrets.js';
 import type {
+  ManagedDevServerDeviceApproval,
+  ManagedDevServerRun,
+} from './managed-dev-server-device-approval.js';
+import type {
   EventStore,
   ManagedDevServerInstanceRecord,
   ManagedDevServerSecretBinding,
@@ -72,7 +76,10 @@ export interface ManagedDevServerManagerOptions {
     providerAuthority: string,
     startedBy: string | null,
     instanceId: string,
+    run: ManagedDevServerRun,
   ) => Promise<{ env: string; value: string }[]>;
+  /** Device-signed approvals of protected secrets (ADR 0038); absent without a Safe. */
+  deviceApproval?: Pick<ManagedDevServerDeviceApproval, 'check' | 'view'>;
   /** Whether a running instance has to start again to receive placeholders, as after a
    *  Server restart (ADR 0036). */
   placeholderRestartDue?: (

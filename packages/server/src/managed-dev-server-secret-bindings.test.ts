@@ -12,6 +12,7 @@ import {
 } from './managed-dev-server-secrets.js';
 import { createSecretDestinationPolicy } from './secret-destination-policy.js';
 import {
+  ManagedDevServerError,
   ManagedDevServerManager,
   type ManagedDevServerRuntime,
   type ManagedLocalShares,
@@ -641,6 +642,53 @@ describe('managed servers with secret bindings', () => {
     );
   }
 
+  // ADR 0038: an approval of protected secrets is stored only with the statement the
+  // device signed for exactly the shown server, which then covers its starts.
+  it('stores a device-signed approval only after it was checked against the shown server', async () => {
+    const approval = { statement: { approvalId: 'first' }, signature: 'sig' } as never;
+    const check = vi.fn(async (...args: unknown[]) => {
+      if (args[4] === undefined) throw new ManagedDevServerError('Approve on your device.', 409);
+    });
+    const view = vi.fn(async () => ({
+      secretApproval: { projectId: 'p1', secrets: [] },
+      deviceApprovalExpiresAt: '2026-12-12T22:00:00.000Z',
+    }));
+    await withResolver(
+      vi.fn(async () => []),
+      undefined,
+      undefined,
+      undefined,
+      {
+        deviceApproval: { check, view },
+      },
+    );
+    const entry = await manager.add('s1', {
+      name: 'api',
+      command: 'node server.mjs',
+      secretBindings,
+    });
+    const seen = {
+      command: entry.command,
+      workdir: '.',
+      secretBindings,
+      providerSnapshot: (await manager.view('s1'))[0]!.providerSnapshot,
+    };
+    await expect(manager.approve('s1', 'api', seen)).rejects.toThrow('Approve on your device.');
+    expect((await ctx.store.managedDevServers.get(entry.id))?.approved).toBe(false);
+    await manager.approve('s1', 'api', seen, { deviceApproval: approval });
+    expect(check).toHaveBeenLastCalledWith(
+      'p1',
+      entry.id,
+      expect.objectContaining({ command: entry.command, workdir: '.', secretBindings }),
+      [expect.objectContaining({ reference: 'ATTENDEE_API_KEY' })],
+      approval,
+    );
+    expect(await ctx.store.managedDevServers.approvedDeviceApproval(entry.id)).toEqual(approval);
+    expect((await manager.view('s1'))[0]).toMatchObject({
+      deviceApprovalExpiresAt: '2026-12-12T22:00:00.000Z',
+    });
+  });
+
   it('requires displayed binding approval for agent starts and resolves fresh values at restart', async () => {
     const resolveSecrets = vi.fn(async () => [
       { env: 'API_KEY', value: `synthetic-value-${resolveSecrets.mock.calls.length}` },
@@ -669,6 +717,8 @@ describe('managed servers with secret bindings', () => {
       (await manager.view('s1'))[0]!.providerSnapshot?.authority,
       null,
       sandbox.started[0]!.instanceId,
+      // What a device-signed approval names (ADR 0038): the entry, not a request field.
+      { serverId: entry.id, command: 'node server.mjs', workdir: '.' },
     );
     expect(sandbox.started[0]!.secrets).toEqual([{ env: 'API_KEY', value: 'synthetic-value-1' }]);
     expect(sandbox.started[0]!.env).not.toHaveProperty('API_KEY');
@@ -964,9 +1014,11 @@ describe('managed servers with secret bindings', () => {
     now += 6000;
     await manager.tick();
     const authority = await ctx.store.managedDevServers.approvedProviderAuthority(entry.id);
+    // Recovery runs what last ran, and a signed approval must name that, not the edit.
+    const ran = { serverId: entry.id, command: 'node server.mjs', workdir: '.' };
     expect(resolveSecrets.mock.calls).toEqual([
-      ['p1', secretBindings, authority, null, run.instanceId],
-      ['p1', secretBindings, authority, null, run.instanceId],
+      ['p1', secretBindings, authority, null, run.instanceId, ran],
+      ['p1', secretBindings, authority, null, run.instanceId, ran],
     ]);
     expect(sandbox.started[1]!.secrets).toEqual([{ env: 'API_KEY', value: 'synthetic-value' }]);
     await expect(manager.restart('s1', 'api', 'agent')).rejects.toThrow('approve');

@@ -316,6 +316,7 @@ export {
   deviceApprovalIdSchema,
   deviceApprovalRequestPreimage,
   managedDevServerApprovalRequestSchema,
+  type ManagedDevServerApprovalRequest,
   deviceApprovalSigningText,
   deviceApprovalStatementSchema,
   deviceKeyIdSchema,

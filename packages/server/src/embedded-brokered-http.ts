@@ -41,6 +41,7 @@ import {
   createTrustedCliPlaceholders,
 } from './trusted-cli-placeholders.js';
 import { createManagedDevServerPlaceholders } from './managed-dev-server-placeholders.js';
+import { createManagedDevServerDeviceApproval } from './managed-dev-server-device-approval.js';
 import {
   createManagedDevServerSecretResolver,
   managedDevServerDeliverySnapshot,
@@ -204,6 +205,15 @@ export function createEmbeddedBrokeredHttp(
       : async (projectId: string, secretId: string) =>
           (await safeStorage.protection!({ projectId, secretId })).protection;
   const signedApprovalHold = createSignedApprovalHold();
+  const devServerDeviceApproval =
+    protectionOf === undefined
+      ? undefined
+      : createManagedDevServerDeviceApproval({
+          store: eventStore,
+          getProjectBindings: getBrokeredProjectBindings,
+          protectionOf,
+          destinations: secretDestinationPolicy,
+        });
   const safeSecrets: SafeSecretRouteDeps = {
     safe: safeStorage,
     ...(safeSocketPath === undefined
@@ -267,7 +277,11 @@ export function createEmbeddedBrokeredHttp(
         secretAccess,
         placeholders: devServerPlaceholders,
         destinations: secretDestinationPolicy,
+        ...(devServerDeviceApproval === undefined
+          ? {}
+          : { deviceApproval: devServerDeviceApproval }),
       }),
+      ...(devServerDeviceApproval === undefined ? {} : { deviceApproval: devServerDeviceApproval }),
       placeholderRestartDue: (instance: ManagedDevServerInstanceRecord, target: ProjectRecord) =>
         devServerPlaceholders.restartDue(instance, target),
       releaseSecrets: (instanceId: string) => devServerPlaceholders.release(instanceId),

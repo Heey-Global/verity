@@ -1,4 +1,5 @@
 import { managedServerProviderSnapshotSchema } from '@verity/events';
+import { deviceSignedApprovalSchema } from '@verity/secret-contracts';
 import type { EventStore } from '@verity/store';
 import { viewerId } from './view-state-routes.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -92,7 +93,7 @@ export function registerManagedDevServerRoutes(
     if (!m) return;
     return respond(reply, async () => {
       const { sessionId, serverId } = serverParams.parse(request.params);
-      const { local, plaintextAcknowledged, ...seen } = z
+      const { local, plaintextAcknowledged, deviceApproval, ...seen } = z
         .object({
           command: z.string().min(1),
           workdir: z.string().min(1),
@@ -113,6 +114,8 @@ export function registerManagedDevServerRoutes(
           local: z.boolean().optional(),
           /** The app showed the plaintext warning (ADR 0036). */
           plaintextAcknowledged: z.literal(true).optional(),
+          /** A statement signed on a registered device, for protected secrets (ADR 0038). */
+          deviceApproval: deviceSignedApprovalSchema.optional(),
         })
         .strict()
         .parse(request.body);
@@ -130,6 +133,7 @@ export function registerManagedDevServerRoutes(
         servers: await m.approve(sessionId, serverId, seen, {
           local,
           approvedBy: viewerId(request),
+          deviceApproval,
         }),
       };
     });

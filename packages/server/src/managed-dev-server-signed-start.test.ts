@@ -1,0 +1,118 @@
+import type { DeviceSignedApproval } from '@verity/secret-contracts';
+import { SafeApprovalRefusedError } from '@verity/vault';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ManagedDevServerApprovalNeededError } from './managed-dev-server-device-approval.js';
+import { NO_DEV_SERVER_PLACEHOLDERS } from './managed-dev-server-placeholders.test-helper.js';
+import {
+  createManagedDevServerSecretResolver,
+  managedDevServerProviderSnapshot,
+} from './managed-dev-server-secrets.js';
+import { createLocalSecretAccess, type SignedDevServerRelease } from './secret-access.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
+
+const bindings = [{ secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_KEY' }];
+const projectBindings = [
+  {
+    id: 'default',
+    connectionId: 'conn',
+    isDefault: true,
+    dopplerProject: 'shop',
+    dopplerConfig: 'dev',
+  },
+];
+const authority = managedDevServerProviderSnapshot(projectBindings, bindings, [
+  { reference: 'STRIPE_SECRET_KEY', delivery: 'plaintext', reason: 'no_destinations' },
+]).authority;
+const run = { serverId: 'shop-preview', command: 'npm run dev', workdir: 'apps/shop' };
+const approval = {
+  statement: { approvalId: 'AAECAwQFBgcICQoLDA0ODw' },
+} as unknown as DeviceSignedApproval;
+
+function setup(options: {
+  forStart?: () => Promise<DeviceSignedApproval | undefined>;
+  release?: SignedDevServerRelease;
+}) {
+  const resolveSecret = vi.fn(async () => new TextEncoder().encode('unsigned-value'));
+  const releaseDevServer = vi.fn<SignedDevServerRelease>(
+    options.release ??
+      (async () => [
+        { delivery: 'plaintext', value: Buffer.from('signed-value').toString('base64') },
+      ]),
+  );
+  const refused = vi.fn(async () => {
+    throw new ManagedDevServerApprovalNeededError('refused by the Safe');
+  });
+  const resolve = createManagedDevServerSecretResolver({
+    placeholders: {
+      ...NO_DEV_SERVER_PLACEHOLDERS,
+      deliverSigned: async (_input, issue) => {
+        const issued = await issue(new Map());
+        return { placeholders: new Map(issued), delivered: [], release: () => Promise.resolve() };
+      },
+    },
+    destinations: NO_SECRET_DESTINATIONS,
+    getProjectBindings: async () => projectBindings,
+    secretAccess: { ...createLocalSecretAccess(resolveSecret), releaseDevServer },
+    deviceApproval: { forStart: vi.fn(options.forStart ?? (async () => approval)), refused },
+  });
+  return {
+    start: () => resolve('shop', bindings, authority, 'lena', 'instance-1', run),
+    resolveSecret,
+    releaseDevServer,
+    refused,
+  };
+}
+
+describe('starting a managed dev server with protected secrets (ADR 0038)', () => {
+  it('releases every secret in one signed exchange that names exactly the run', async () => {
+    const { start, resolveSecret, releaseDevServer } = setup({});
+    await expect(start()).resolves.toEqual([{ env: 'STRIPE_KEY', value: 'signed-value' }]);
+    // The unsigned path would hand out the value without the device's statement.
+    expect(resolveSecret).not.toHaveBeenCalled();
+    expect(releaseDevServer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'shop',
+        approval,
+        person: { userId: 'lena' },
+        request: {
+          ...run,
+          secretBindings: [
+            { secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_KEY', delivery: 'plaintext' },
+          ],
+        },
+        deliveries: [{ reference: 'STRIPE_SECRET_KEY', delivery: 'plaintext' }],
+      }),
+    );
+  });
+
+  it('keeps the unsigned path for a server without protected secrets', async () => {
+    const { start, resolveSecret, releaseDevServer } = setup({
+      forStart: async () => undefined,
+    });
+    await expect(start()).resolves.toEqual([{ env: 'STRIPE_KEY', value: 'unsigned-value' }]);
+    expect(resolveSecret).toHaveBeenCalledOnce();
+    expect(releaseDevServer).not.toHaveBeenCalled();
+  });
+
+  it('drops a statement the Safe refuses and asks for a new approval', async () => {
+    const { start, refused } = setup({
+      release: async () => {
+        throw new SafeApprovalRefusedError('replayed');
+      },
+    });
+    await expect(start()).rejects.toThrow('refused by the Safe');
+    expect(refused).toHaveBeenCalledWith('shop-preview', approval);
+  });
+
+  // The generic resolver failure says to review the provider, which would not help here.
+  it('says why a start needs a new approval', async () => {
+    const { start, releaseDevServer } = setup({
+      forStart: async () => {
+        throw new ManagedDevServerApprovalNeededError('The approval expired. Approve again.');
+      },
+    });
+    await expect(start()).rejects.toThrow('The approval expired. Approve again.');
+    expect(releaseDevServer).not.toHaveBeenCalled();
+  });
+});

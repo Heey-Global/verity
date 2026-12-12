@@ -221,6 +221,8 @@ export const managedDevServerApprovalRequestSchema = z
   })
   .strict();
 
+export type ManagedDevServerApprovalRequest = z.infer<typeof managedDevServerApprovalRequestSchema>;
+
 const common = {
   v: z.literal(1),
   /** SHA-256 of the Safe's raw X25519 import key, as the app pinned it (ADR 0035). */
