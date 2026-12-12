@@ -10,6 +10,7 @@ const safe = vi.hoisted(() => ({
   ]),
   useSecretHttp: vi.fn(),
   releaseSecretValue: vi.fn(),
+  releaseSafeCliSecrets: vi.fn(),
 }));
 vi.mock('@verity/vault', async (original) => {
   const vault = await original<typeof import('@verity/vault')>();
@@ -23,6 +24,7 @@ vi.mock('@verity/vault', async (original) => {
     },
     useSecretHttp: safe.useSecretHttp,
     releaseSecretValue: safe.releaseSecretValue,
+    releaseSafeCliSecrets: safe.releaseSafeCliSecrets,
   };
 });
 
@@ -97,7 +99,9 @@ beforeEach(() => {
     'builtin',
     'secret-protection',
     'protected-delivery',
+    'device-approval',
   ]);
+  safe.releaseSafeCliSecrets.mockReset().mockResolvedValue([]);
   safe.useSecretHttp.mockReset().mockResolvedValue({ status: 200, body: null });
   safe.releaseSecretValue.mockReset().mockResolvedValue(Buffer.from('value'));
 });
@@ -196,6 +200,61 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
       error.mockRestore();
     },
   );
+
+  // The Safe matches each delivery to the request entry at the same index by reference;
+  // a source without it, or a Doppler token among them, is refused as a whole.
+  it('releases a signed command from built-in sources only, in request order', async () => {
+    const { access, dopplerToken } = setup();
+    const approval = { signature: 'signed' } as never;
+    const request = {
+      command: ['/usr/bin/example'],
+      secrets: [
+        { secretAlias: 'API_TOKEN', env: 'A' },
+        { secretAlias: 'API_TOKEN', env: 'B' },
+      ],
+    };
+    const placeholder = {
+      purpose: 'cli' as const,
+      projectId: 'p1',
+      peerFingerprint: 'a'.repeat(64),
+      destinations: ['api.example.com'],
+      ttlSeconds: 900,
+    };
+    await access.releaseCli({
+      projectId: 'p1',
+      bindings: [doppler, builtin],
+      person,
+      request,
+      approval,
+      deliveries: [
+        { reference: 'API_TOKEN', delivery: 'placeholder', placeholder },
+        { reference: 'API_TOKEN', delivery: 'plaintext' },
+      ],
+    });
+    const source = { reference: 'API_TOKEN', storage: 'builtin', ...stored };
+    expect(safe.releaseSafeCliSecrets).toHaveBeenCalledWith({
+      socketPath: '/run/safe.sock',
+      projectId: 'p1',
+      request,
+      approval,
+      deliveries: [
+        { delivery: 'placeholder', source, placeholder },
+        { delivery: 'plaintext', source },
+      ],
+    });
+    await expect(
+      access.releaseCli({
+        projectId: 'p1',
+        bindings: [doppler, builtin],
+        person,
+        request: { ...request, secrets: [{ secretAlias: 'acme/prd/DB_URL', env: 'A' }] },
+        approval,
+        deliveries: [{ reference: 'acme/prd/DB_URL', delivery: 'plaintext' }],
+      }),
+    ).rejects.toThrow(/not stored in Verity, so it cannot share a command/u);
+    expect(safe.releaseSafeCliSecrets).toHaveBeenCalledTimes(1);
+    expect(dopplerToken).not.toHaveBeenCalled();
+  });
 
   it('refuses a built-in secret when no reader is wired', async () => {
     const local = createSecretAccess(

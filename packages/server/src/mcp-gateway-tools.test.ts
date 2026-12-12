@@ -189,6 +189,37 @@ describe('MCP gateway trusted CLI integration', () => {
   });
 });
 
+describe('MCP signed trusted CLI run', () => {
+  // Dropped here, a signed command would reach the Safe unsigned and every protected
+  // secret in it would be refused, with nothing on the Server saying why (ADR 0038).
+  it('hands the device-signed statement to the trusted CLI tool', async () => {
+    const trustedCliTool = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+    const deviceApproval = { statement: { kind: 'cli' }, signature: 'A' };
+    const invoke = createMcpGatewayToolExecutor({
+      brokeredHttpTool: vi.fn(),
+      trustedCliTool,
+      runnerRoot: '/nonexistent',
+    });
+    await invoke({
+      projectId: 'project-1',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      callId: 'call-1',
+      invocationId: 'invocation-1',
+      toolName: 'verity_secret_run',
+      request: { command: ['/usr/bin/true'], secrets: [{ secretAlias: 'A', env: 'A' }] },
+      deviceApproval: deviceApproval as never,
+    });
+    expect(trustedCliTool).toHaveBeenCalledWith(
+      'project-1',
+      'session-1',
+      'turn-1',
+      expect.objectContaining({ name: 'verity_secret_run', deviceApproval }),
+      expect.any(Function),
+    );
+  });
+});
+
 describe('MCP trusted output retrieval', () => {
   it('uses authenticated owner scope without rerunning the command or resolving secrets', async () => {
     const trustedCliTool = vi.fn();

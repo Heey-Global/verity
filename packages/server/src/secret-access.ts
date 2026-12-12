@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  SAFE_DEVICE_APPROVAL_OPERATION,
   brokeredHttpRequestAliases,
   type SafeImportBinding,
   type SafeImportEnvelope,
@@ -11,6 +12,7 @@ import {
   type SecretPlaceholderRenew,
   type SecretPlaceholderRevoke,
   type DeviceSignedApproval,
+  type TrustedCliRequest,
 } from '@verity/secret-contracts';
 import {
   accessSafeSecretProtection,
@@ -19,6 +21,7 @@ import {
   issueSecretPlaceholder,
   readSafeHybridImportKey,
   readSafeImportKey,
+  releaseSafeCliSecrets,
   releaseSecretValue,
   renewSecretPlaceholder,
   resealSafeSecret,
@@ -629,8 +632,38 @@ export function createSecretAccess(
       recordedAt: new Date().toISOString(),
     });
   };
+  const releaseCli: SignedCliRelease = async ({ bindings, person, deliveries, ...input }) => {
+    const socketPath = await requireSafe(secretHttpSocketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+    const sources = [];
+    for (const delivery of deliveries) {
+      const { builtin, name } = resolveSecretReference(bindings, delivery.reference);
+      // The Safe signs and serves a protected command only when it holds every secret.
+      if (builtin === undefined)
+        throw new DopplerSecretResolutionError(
+          `Secret \`${name}\` is not stored in Verity, so it cannot share a command with a ` +
+            'protected secret. Nothing ran and no secret value was exposed.',
+          'Doppler binding',
+        );
+      const source = {
+        reference: delivery.reference,
+        ...(await builtinSource(socketPath, { projectId: input.projectId, builtin, person })),
+      };
+      sources.push(
+        delivery.delivery === 'placeholder'
+          ? { delivery: delivery.delivery, source, placeholder: delivery.placeholder }
+          : { delivery: delivery.delivery, source },
+      );
+    }
+    try {
+      return await releaseSafeCliSecrets({ socketPath, ...input, deliveries: sources });
+    } catch (error) {
+      reportSafeFailure(error, socketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+      throw error;
+    }
+  };
   return {
     ...createLocalSecretAccess(resolveSecret, recordUse, releaseBuiltin),
+    releaseCli,
     placeholders,
     useHttp: (input: UseHttpInput) =>
       useHttpViaSafe(input, {
@@ -658,3 +691,26 @@ export function createLocalSecretAccess(
 }
 
 export type SecretAccess = ReturnType<typeof createLocalSecretAccess>;
+
+/** One secret of a signed command, in request order: its value or a placeholder for it. */
+export type SignedCliDelivery =
+  | { reference: string; delivery: 'plaintext' }
+  | { reference: string; delivery: 'placeholder'; placeholder: SecretPlaceholderIssue };
+
+/**
+ * Releases every secret of a command a registered device signed for (ADR 0038), in one
+ * exchange: the Safe checks the statement against the request and the deliveries, and
+ * returns each value or issues each placeholder. Only built-in secrets can be signed for.
+ */
+export type SignedCliRelease = (input: {
+  projectId: string;
+  bindings: readonly ProjectSecretSource[];
+  person: DopplerPerson;
+  request: TrustedCliRequest;
+  deliveries: readonly SignedCliDelivery[];
+  approval: DeviceSignedApproval;
+}) => Promise<
+  readonly (
+    { delivery: 'plaintext'; value: string } | { delivery: 'placeholder'; placeholder: string }
+  )[]
+>;
