@@ -301,4 +301,40 @@ describe('Secret approvals', () => {
     await fireEvent.press(screen.getByText('Confirm with Face ID'));
     expect(mockConfirm).toHaveBeenCalledTimes(1);
   });
+
+  // Nothing was sent: the person can try again, and closing frees the request.
+  it('lets a cancelled biometric check be retried and withdrawn', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    const comparison = { answer: { pairingId: 'p1' }, pairing: request, digits: '482913' };
+    mockCompare.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as () => void)();
+      return comparison;
+    });
+    mockConfirm.mockRejectedValueOnce(new Error('Authentication was cancelled.'));
+    const view = await render(<SecretApprovalsScreen />);
+    await act(async () => fireEvent.press(await screen.findByText('Confirm with Face ID')));
+    expect(await screen.findByText('Authentication was cancelled.')).toBeTruthy();
+    mockConfirm.mockReturnValue(new Promise(() => undefined));
+    await act(async () => fireEvent.press(screen.getByText('Confirm with Face ID')));
+    expect(mockConfirm).toHaveBeenCalledTimes(2);
+    mockConfirm.mockClear();
+    await view.unmount();
+    // The second attempt is under way, so its request stays for the new device.
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('withdraws the request when the sheet closes after a cancelled biometric check', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    const comparison = { answer: { pairingId: 'p1' }, pairing: request, digits: '482913' };
+    mockCompare.mockImplementation(async (...args: unknown[]) => {
+      (args[4] as () => void)();
+      return comparison;
+    });
+    mockConfirm.mockRejectedValue(new Error('Authentication was cancelled.'));
+    await render(<SecretApprovalsScreen />);
+    await act(async () => fireEvent.press(await screen.findByText('Confirm with Face ID')));
+    await screen.findByText('Authentication was cancelled.');
+    await fireEvent.press(screen.getByText('Deny'));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith('p1'));
+  });
 });

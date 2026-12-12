@@ -148,13 +148,16 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
           !handled.has(p.id) &&
           (p.personId === personId || !devices.some((d) => d.personId === p.personId)),
       );
-      if (!stopped && open !== undefined) setRequest(open);
+      if (stopped) return;
+      if (open !== undefined) setRequest(open);
+      // The next read only after this one: a slow relay gets one request at a time.
+      else timer = setTimeout(() => void look(), REQUEST_POLL_MS);
     };
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void look();
-    const timer = setInterval(() => void look(), REQUEST_POLL_MS);
     return () => {
       stopped = true;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [approves, personId, devices, request, adding, removing, busy, client, handled]);
 

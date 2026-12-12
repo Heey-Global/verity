@@ -256,12 +256,15 @@ export function ConfirmDeviceSheet({
     confirmPairing(client, projectId, comparison.answer, comparison.pairing)
       .then(onConfirmed)
       .catch((error: unknown) => {
-        // Only a refusal proves the approval never reached the relay; after a lost reply
-        // the new device may be about to finish with it.
-        const refused =
-          error instanceof VerityApiError && error.status >= 400 && error.status < 500;
-        if (refused) keep.current = false;
-        setState({ phase: 'failed', message: errorText(error), comparison, retry: refused });
+        // Only a sent approval whose reply was lost may be with the relay, and the new
+        // device about to finish with it. A cancelled biometric check or a refusal left
+        // nothing there: confirming again, or withdrawing on close, is safe.
+        const lost =
+          error instanceof VerityApiError
+            ? error.status >= 500 || error.status === 408
+            : error instanceof TypeError;
+        if (!lost) keep.current = false;
+        setState({ phase: 'failed', message: errorText(error), comparison, retry: !lost });
       });
   };
 
