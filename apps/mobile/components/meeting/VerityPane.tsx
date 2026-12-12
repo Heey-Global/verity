@@ -10,9 +10,10 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { accountDisplayName, groupModelsByEngine, modelDisplayName } from '@verity/mobile';
+import { groupModelsByEngine, modelDisplayName } from '@verity/mobile';
 
 import { createVerityClient } from '../../lib/client';
+import { openCodeConnectionLabels } from '../../lib/openCodeConnectionLabels';
 import { Icon } from '../Icon';
 import { Sheet } from '../ui';
 import { tint } from '../ui/tint';
@@ -185,11 +186,10 @@ export function MeetingModelSheet({
         if (!active) return;
         setModelProviderNames(
           Object.fromEntries(
-            connections.flatMap((account) =>
-              account.provider === 'opencode' && account.id !== undefined
-                ? [[`verity-${account.id}`, accountDisplayName(account, 'OpenCode', true)]]
-                : [],
-            ),
+            openCodeConnectionLabels(connections).map(({ prefix, label }) => [
+              prefix.slice(0, -1),
+              label,
+            ]),
           ),
         );
       })

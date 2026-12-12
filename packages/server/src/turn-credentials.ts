@@ -116,7 +116,13 @@ export function createTurnCredentials(options?: {
             entry.expiresAt > now() &&
             byDigest.size < capacity
           )
-            byDigest.set(digest, entry);
+            byDigest.set(digest, {
+              projectId: entry.projectId,
+              sessionId: entry.sessionId,
+              turnId: entry.turnId,
+              userId: entry.userId,
+              expiresAt: entry.expiresAt,
+            });
         }
     } catch {
       // No or unreadable state: start empty, as before persistence.
@@ -156,7 +162,19 @@ export function createTurnCredentials(options?: {
     if (path === undefined) return;
     try {
       const temp = `${path}.${process.pid}.tmp`;
-      writeFileSync(temp, JSON.stringify([...byDigest]), { mode: 0o600 });
+      // OpenCode authorizations are process-local. A restarted Server has no
+      // launch badge to release when it reattaches to an older turn.
+      const badges = [...byDigest].map(([digest, entry]) => [
+        digest,
+        {
+          projectId: entry.projectId,
+          sessionId: entry.sessionId,
+          turnId: entry.turnId,
+          userId: entry.userId,
+          expiresAt: entry.expiresAt,
+        },
+      ]);
+      writeFileSync(temp, JSON.stringify(badges), { mode: 0o600 });
       renameSync(temp, path);
     } catch {
       // Persistence is best effort: a failed write costs badges only on restart.

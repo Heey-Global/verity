@@ -355,6 +355,7 @@ export function registerProviderConnectionRoutes(
   app.delete('/me/provider-connections/:provider', async (request, reply) => {
     const { provider } = anyProvider.parse(request.params);
     const userId = viewerId(request);
+    let ambiguousOpenCode = false;
     await persist(userId, provider, async () => {
       if (deps.administratorAccounts.owns(userId)) {
         await deps.administratorAccounts.delete(provider);
@@ -365,12 +366,18 @@ export function registerProviderConnectionRoutes(
         const personal = (await connections.status(userId)).filter(
           (account) => account.provider === 'opencode' && account.kind === 'personal',
         );
-        const current = personal.find((account) => account.isDefault) ?? personal[0];
+        if (personal.length > 1) {
+          ambiguousOpenCode = true;
+          return;
+        }
+        const current = personal[0];
         if (current !== undefined) await connections.remove(userId, current.id, true);
         return;
       }
       await connections.delete(userId, provider);
     });
+    if (ambiguousOpenCode)
+      return reply.code(409).send({ error: 'Choose the OpenCode account to disconnect.' });
     return reply.code(204).send();
   });
 }

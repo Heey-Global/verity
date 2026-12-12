@@ -139,3 +139,23 @@ it('projects only the scoped digest of a personal OpenCode turn and revokes it o
     rmSync(temp, { recursive: true, force: true });
   }
 });
+
+it('does not reauthorize a previous process’s OpenCode turn on restart', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'open-code-turn-restart-'));
+  try {
+    const openCodeGrantPath = join(temp, 'grants.json');
+    const persistPath = join(temp, 'badges.json');
+    const options = { openCodeGrantPath, persistPath };
+    const token = createTurnCredentials(options).issue({
+      ...binding,
+      openCodeConnectionId: '00000000-0000-4000-8000-000000000001',
+    });
+    expect(JSON.parse(readFileSync(openCodeGrantPath, 'utf8'))).toHaveLength(1);
+    expect(createTurnCredentials(options).resolve({ projectId: binding.projectId, token })).toEqual(
+      binding,
+    );
+    expect(JSON.parse(readFileSync(openCodeGrantPath, 'utf8'))).toEqual([]);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
