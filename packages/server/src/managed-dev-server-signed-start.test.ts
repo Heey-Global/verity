@@ -32,6 +32,8 @@ const approval = {
 function setup(options: {
   forStart?: () => Promise<DeviceSignedApproval | undefined>;
   release?: SignedDevServerRelease;
+  /** Placeholder requests under the destinations stored at the start. */
+  requests?: ReadonlyMap<string, never>;
 }) {
   const resolveSecret = vi.fn(async () => new TextEncoder().encode('unsigned-value'));
   const releaseDevServer = vi.fn<SignedDevServerRelease>(
@@ -45,7 +47,7 @@ function setup(options: {
     placeholders: {
       ...NO_DEV_SERVER_PLACEHOLDERS,
       deliverSigned: async (_input, issue) => {
-        const issued = await issue(new Map());
+        const issued = await issue(options.requests ?? new Map());
         return { placeholders: new Map(issued), delivered: [], release: () => Promise.resolve() };
       },
     },
@@ -123,6 +125,16 @@ describe('starting a managed dev server with protected secrets (ADR 0038)', () =
       },
     });
     await expect(start()).rejects.toThrow('right now (project-stopped). Try again.');
+    expect(refused).not.toHaveBeenCalled();
+  });
+
+  // Destinations changed after the approval; the statement still covers what it names.
+  it('keeps the statement and leaves the Safe alone when the delivery drifted', async () => {
+    const { start, releaseDevServer, refused } = setup({
+      requests: new Map([['STRIPE_SECRET_KEY', {} as never]]),
+    });
+    await expect(start()).rejects.toThrow('Where its secrets go changed');
+    expect(releaseDevServer).not.toHaveBeenCalled();
     expect(refused).not.toHaveBeenCalled();
   });
 

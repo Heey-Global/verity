@@ -285,6 +285,18 @@ export function createManagedDevServerSecretResolver(options: {
             if (!plaintext.has(reference)) throw new Error('provider binding changed');
             return { reference, delivery: 'plaintext' as const };
           });
+          // Destinations changed since the approval: the statement no longer covers the
+          // start, which the Safe would refuse and so spend an approval still good for the
+          // configuration it names.
+          if (
+            deliveries.some(
+              (entry, index) => entry.delivery !== request.secretBindings[index]!.delivery,
+            )
+          )
+            throw new ManagedDevServerApprovalNeededError(
+              'Where its secrets go changed since the approval. Approve again. No server was ' +
+                'started.',
+            );
           released = await releaseDevServer({
             projectId,
             bindings: projectBindings,
