@@ -142,12 +142,11 @@ export async function addThisDevice(
         finished = true;
         return device;
       } catch (error) {
-        // Not after a refusal, nor once the approval ran out: only new numbers help then.
+        // Not after a refusal, nor once the request ran out (by this device's clock, as
+        // everywhere here): only new numbers help then.
         const refused =
           error instanceof VerityApiError && error.status >= 400 && error.status < 500;
-        const current =
-          approved.state === 'approved' &&
-          Date.parse(approved.approval.statement.expiresAt) > Date.now();
+        const current = Date.now() < deadline;
         if (signal.aborted || refused || !current || !(await steps.retryFinish(error))) throw error;
       }
     }

@@ -287,7 +287,7 @@ it('retries only the registration after the other device approved', async () => 
 // Repeating a step the Safe refused, or one whose approval ran out, cannot succeed.
 it.each([
   ['a refusal', new VerityApiError(403, 'refused'), NOW],
-  ['an approval past its lifetime', new Error('Authentication was cancelled.'), NOW + 5 * 60_000],
+  ['a request past its five minutes', new Error('Authentication was cancelled.'), NOW + 5 * 60_000],
 ])('offers no repeat of the registration after %s', async (_name, failure, now) => {
   const started = { pairing: waiting, reveal, label: 'iPad', personId: 'holger' };
   mockStart.mockResolvedValue(started);
