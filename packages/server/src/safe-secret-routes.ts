@@ -333,7 +333,10 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
   // Agents' uses of the secret fail meanwhile, so it is not left to the next settings visit.
   const sweeping = setInterval(sweep, PENDING_IMPORT_SWEEP_MS);
   sweeping.unref();
-  app.addHook('onClose', async () => clearInterval(sweeping));
+  app.addHook('onClose', (_instance, done) => {
+    clearInterval(sweeping);
+    done();
+  });
 
   const protection: SecretHandler = async (request, reply) => {
     const params = secretParams.parse(request.params);
