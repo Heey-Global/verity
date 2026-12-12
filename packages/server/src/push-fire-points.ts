@@ -1,4 +1,5 @@
 import { LIVE_ALERT_MAX_CHOICES, type AgentEvent } from '@verity/events';
+import { secretApprovalCardSchema, secretApprovalNeedsDevice } from '@verity/secret-contracts';
 import type { SequencedEvent } from '@verity/store';
 import type { PushSessionContext } from './pr-ready-push.js';
 import type { PushRouter } from './push-router.js';
@@ -156,9 +157,17 @@ class DefaultPushFirePoints implements PushFirePoints {
         if (!current()) return;
         const title = pushHeading(context, 'Permission needed');
         const body = `${pushSessionName(context)} requests permission to continue.`;
-        // Setup choices need the session card's explicit action; generic Allow loses it.
+        // Setup choices need the session card's explicit action; generic Allow loses it. A
+        // protected secret is approved on the card with Face ID (ADR 0038); an unsigned
+        // Allow from the notification would only be refused.
+        const card = secretApprovalCardSchema.safeParse(
+          (event.input as { secretApproval?: unknown } | null)?.secretApproval,
+        );
         const categoryId =
-          event.tool === 'verity_package_install' ? 'SESSION_STATUS' : 'PERMISSION_PROMPT';
+          event.tool === 'verity_package_install' ||
+          (card.success && secretApprovalNeedsDevice(card.data))
+            ? 'SESSION_STATUS'
+            : 'PERMISSION_PROMPT';
         return this.options.router.notify({
           key,
           sessionId,
