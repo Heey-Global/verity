@@ -343,29 +343,28 @@ export function EngineSwitcherSheet({
 }) {
   const { theme } = useUnistyles();
   const available = useMemo(() => new Set(models), [models]);
-  const displayedSelection =
-    qualifiedDefaultOpenCodeModel(selected, accounts, available) ?? selected;
   const partitionedModels = useMemo(
     () =>
       partitionModels(
         models.filter(
-          (model) => qualifiedDefaultOpenCodeModel(model, accounts, available) === undefined,
+          (model) =>
+            model === selected ||
+            qualifiedDefaultOpenCodeModel(model, accounts, available) === undefined,
         ),
         moreModels,
         modelOrder,
       ),
-    [models, moreModels, modelOrder, accounts, available],
+    [models, moreModels, modelOrder, accounts, available, selected],
   );
   const [moreOpen, setMoreOpen] = useState(
-    () => displayedSelection !== undefined && partitionedModels.more.includes(displayedSelection),
+    () => selected !== undefined && partitionedModels.more.includes(selected),
   );
-  const selectedIsMore =
-    displayedSelection !== undefined && partitionedModels.more.includes(displayedSelection);
+  const selectedIsMore = selected !== undefined && partitionedModels.more.includes(selected);
   useEffect(() => {
     if (selectedIsMore) setMoreOpen(true);
   }, [selectedIsMore]);
   const renderModelRow = (m: string, account?: EngineAccount, provider?: string) => {
-    const isSelected = m === displayedSelection && (account === undefined || account.selected);
+    const isSelected = m === selected && (account === undefined || account.selected);
     const modelEngine = engineLabel(m);
     const rateLimited =
       account !== undefined ? account.limitReached : modelRateLimited(rateLimitNotice, modelEngine);

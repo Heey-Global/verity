@@ -252,11 +252,9 @@ export function createEmbeddedSessionBackend(
         const sandbox = turnSandbox.projectDefault
           ? sandboxIdentity(project, turnSandbox)
           : await runtime.provisioner!.ensurePersonalSandbox(project.id, turnSandbox.userId);
-        if (
-          isOpenCodeSession &&
-          (!turnSandbox.projectDefault ||
-            parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined)
-        ) {
+        const namedOpenCode =
+          parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined;
+        if (isOpenCodeSession && (!turnSandbox.projectDefault || namedOpenCode)) {
           const providers = await openCodeProvidersFor(store, turnSandbox.userId);
           if (turnSandbox.projectDefault) {
             materializeOpenCodeSettings(
@@ -267,8 +265,12 @@ export function createEmbeddedSessionBackend(
               providers,
             );
           } else {
+            const account = providers.find(({ id }) => id === turnAccount.openCodeConnectionId);
+            if (account === undefined) throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
             materializePersonalOpenCodeSettings(
-              providers,
+              namedOpenCode
+                ? providers
+                : [account, ...providers.filter(({ id }) => id !== account.id)],
               secretRoot,
               sandboxPersonTag(turnSandbox.userId),
               config.claudeConnectorPort,

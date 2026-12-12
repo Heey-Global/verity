@@ -27,6 +27,8 @@ import {
   isAttachmentBase64TotalSizeAllowed,
 } from './server.js';
 
+import { legacyAdministratorId } from './view-state-routes.js';
+
 describe('POST /sessions/:id/turns', () => {
   it('accepts a turn (202) and dispatches it to the conductor', async () => {
     dispatchTurn.mockResolvedValueOnce({ queued: false });
@@ -262,6 +264,42 @@ describe('POST /sessions/:id/turns', () => {
       'go',
       expect.objectContaining({ model: 'verity/model-a' }),
     );
+  });
+
+  it('attributes a named OpenCode request on a single-user server to the instance owner', async () => {
+    dispatchTurn.mockResolvedValueOnce({ queued: false });
+    await ctx.store.upsertProject({
+      id: 'named-opencode-project',
+      owner: 'test',
+      repo: 'repo',
+      containerName: 'named-opencode',
+      state: 'active',
+    });
+    const connectionId = await ctx.store.userProviderConnections.add(
+      legacyAdministratorId,
+      'opencode',
+      {
+        credential: 'fixture-key',
+        baseUrl: 'https://provider.example/v1',
+        models: 'model-a',
+      },
+    );
+    const model = `verity-${connectionId}/model-a`;
+    await ctx.store.createSession({
+      sessionId: 's-named-opencode',
+      worktree: '/wt/opencode',
+      projectId: 'named-opencode-project',
+      model,
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/sessions/s-named-opencode/turns',
+      payload: { prompt: 'go' },
+    });
+    expect(res.statusCode, res.body).toBe(202);
+    expect(dispatchTurn).toHaveBeenCalledWith('s-named-opencode', 'go', expect.any(Object), {
+      initiatedBy: { userId: legacyAdministratorId },
+    });
   });
 
   it('rejects a stored OpenCode model after its central configuration is removed', async () => {

@@ -359,11 +359,19 @@ export function installSessionRoutes(
         // recipient of its notifications. Taken from the auth gate, never the body.
         // Quick replies add their idempotency key; with neither, the turn keeps the
         // plain 3-arg dispatch.
+        // A direct HTTP request on a single-user installation has the same
+        // instance-owner authority as the interactive account settings.
+        const initiator =
+          request.localUserId ??
+          (deps.authRegistry?.isEnabled() !== true &&
+          parseOpenCodeModel(requestedModel)?.connectionId !== undefined
+            ? legacyAdministratorId
+            : undefined);
         const dispatchOpts = {
           ...(vulnerabilityDisplayPrompt ? { displayPrompt: vulnerabilityDisplayPrompt } : {}),
           ...(body.clientReplyId !== undefined ? { clientReplyId: body.clientReplyId } : {}),
           ...(body.queueBehindActiveTurn ? { queueBehindActiveTurn: true } : {}),
-          ...(request.localUserId ? { initiatedBy: { userId: request.localUserId } } : {}),
+          ...(initiator ? { initiatedBy: { userId: initiator } } : {}),
         };
         ({ queued } =
           Object.keys(dispatchOpts).length > 0

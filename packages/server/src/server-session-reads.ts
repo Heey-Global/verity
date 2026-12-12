@@ -1,3 +1,4 @@
+import { parseOpenCodeModel } from './opencode-access.js';
 import { registerAttachmentRoute } from './attachment-route.js';
 import { diskSpaceAt } from './disk-space.js';
 import type { FastifyInstance } from 'fastify';
@@ -305,7 +306,15 @@ export function installSessionReads(
           : await deps.eventStore.userProviderConnections.projectDefaultModel(viewer, projectId);
       return filterModelListForProject(
         available,
-        settings === undefined || settings === null ? settings : { ...settings, defaultModel: own },
+        settings === undefined || settings === null
+          ? settings
+          : {
+              ...settings,
+              defaultModel:
+                controlPlane && parseOpenCodeModel(own ?? undefined)?.connectionId !== undefined
+                  ? null
+                  : own,
+            },
         isProjectSessionModel,
       );
     },
