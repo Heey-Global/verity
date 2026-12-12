@@ -77,6 +77,10 @@ export class AgentGatewayPersonalCredentials {
    * when the peer could not be identified at all. `connectionId` is the account
    * the turn's bearer names; absent for the person's default.
    */
+  servesInstance(userId: string | null): boolean {
+    return this.instanceUserId === undefined || userId === null || userId === this.instanceUserId;
+  }
+
   claude(userId: string | null | undefined, connectionId?: string): PersonalCredential<string> {
     return this.pick(userId, connectionId, (person) => person.claude);
   }

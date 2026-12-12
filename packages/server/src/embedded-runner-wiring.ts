@@ -1,3 +1,4 @@
+import { DockerExecBackend } from './project-backend.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { EventStore } from '@verity/store';
 import type { EmbeddedServerConfig } from './embedded-types.js';
@@ -138,6 +139,16 @@ export function buildRunnerConductorWiring(deps: {
         // its members here — a third and fourth agent were exactly the drift this
         // hand-rolled disjunction was waiting for.
         const isAcpBackend = isRunnerSupervisorBackend(backend.runnerSupervisorBackend);
+        const openCodeConnectionId =
+          backend instanceof DockerExecBackend ? backend.openCodeConnectionId : undefined;
+        if (
+          openCodeConnectionId !== undefined &&
+          (deps.turnCredentials === undefined ||
+            context.sessionId === null ||
+            context.initiatedBy === undefined)
+        )
+          throw new Error('Named OpenCode accounts require a supervised personal turn.');
+
         const controlPlaneTurn =
           isAcpBackend &&
           (context.projectId === null ||
@@ -385,6 +396,7 @@ export function buildRunnerConductorWiring(deps: {
                       sessionId: context.sessionId!,
                       turnId,
                       userId: context.initiatedBy?.userId ?? null,
+                      ...(openCodeConnectionId === undefined ? {} : { openCodeConnectionId }),
                     }),
                   release: (token: string) => deps.turnCredentials!.release(token),
                 },

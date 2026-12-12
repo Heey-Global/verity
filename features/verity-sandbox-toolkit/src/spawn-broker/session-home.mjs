@@ -21,6 +21,7 @@ import {
   DEFAULT_RUNTIME_DIR,
   OPENCODE_STATE_DIR,
   SESSION_HOME_BUSY,
+  TURN_CAPABILITY_PATTERN,
   activeSessionHomes,
   isLocalConnectorUrl,
   isObject,
@@ -683,26 +684,11 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       if (typeof configPath !== 'string')
         throw new Error('Wiki isolation requires configured OpenCode models');
       const config = JSON.parse(await readFile(configPath, 'utf8'));
-      const names = openCodeProviderNames(config).filter(
-        (name) => options.env?.VERITY_CONTROL_MEMORY_URL === undefined || name === 'verity',
-      );
-      const placeholder = 'verity-opencode-gateway-placeholder-v1';
-      const scopedAlias = new Set(
-        names
-          .filter((name) => name !== 'verity')
-          .map((name) => `${placeholder}.${name.slice('verity-'.length)}`),
-      );
       const provider = Object.fromEntries(
-        names.map((name) => {
-          const { models, options: source } = config.provider[name];
+        [...openCodeTurnProviders(config, request, options.env)].map(([name, apiKey]) => {
+          const { models } = config.provider[name];
           if (!models || typeof models !== 'object' || Array.isArray(models))
             throw new Error('Invalid OpenCode model gateway configuration');
-          const apiKey =
-            name === 'verity'
-              ? scopedAlias.has(source?.apiKey)
-                ? source.apiKey
-                : placeholder
-              : `${placeholder}.${name.slice('verity-'.length)}`;
           return [
             name,
             {
@@ -887,11 +873,37 @@ export function restrictedOpenCodePermissions() {
   ];
 }
 
-export function openCodeProviderNames(config) {
+function openCodeProviderNames(config) {
   return Object.keys(config?.provider ?? {}).filter(
     (name) =>
       name === 'verity' || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name),
   );
+}
+
+export function openCodeTurnProviders(config, request, env) {
+  const placeholder = 'verity-opencode-gateway-placeholder-v1';
+  const names = openCodeProviderNames(config);
+  const scoped = new Map(
+    names
+      .filter((name) => name !== 'verity')
+      .map((name) => [name, `${placeholder}.${name.slice('verity-'.length)}`]),
+  );
+  const scopedKeys = new Set(scoped.values());
+  const providers = new Map();
+  const turnBadge = request.turnCapability;
+  const allowScoped =
+    typeof turnBadge === 'string' &&
+    TURN_CAPABILITY_PATTERN.test(turnBadge) &&
+    env?.VERITY_CONTROL_MEMORY_URL === undefined;
+  for (const name of names) {
+    const key = name === 'verity' ? config.provider.verity?.options?.apiKey : scoped.get(name);
+    if (typeof key === 'string' && key.startsWith(`${placeholder}.`)) {
+      if (allowScoped && scopedKeys.has(key)) providers.set(name, `${key}.${turnBadge}`);
+    } else if (name === 'verity') {
+      providers.set(name, placeholder);
+    }
+  }
+  return providers;
 }
 
 export function restrictedOpenCodePolicies(providers = ['verity']) {

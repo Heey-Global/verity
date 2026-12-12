@@ -122,6 +122,7 @@ it('lets a granted person start OpenCode turns, attributed to the shared access'
   expect(await personalTurnRefusal(db.store, sandbox('lena'), 'opencode')).toBeUndefined();
   expect(await resolveTurnAccount(db.store, sandbox('lena'), 'opencode', 's1')).toEqual({
     sharedOpenCode: id,
+    openCodeConnectionId: id,
   });
   // Not granted: refused before anything runs, as without the shared access.
   expect(await personalTurnRefusal(db.store, sandbox('mia'), 'opencode')).toMatch(/Connect/u);
@@ -132,7 +133,9 @@ it('lets a granted person start OpenCode turns, attributed to the shared access'
     credential: 'sk-lena',
     baseUrl: 'https://own.example/v1',
   });
-  expect(await resolveTurnAccount(db.store, sandbox('lena'), 'opencode', 's1')).toEqual({});
+  expect(await resolveTurnAccount(db.store, sandbox('lena'), 'opencode', 's1')).toEqual({
+    openCodeConnectionId: (await db.store.userProviderConnections.get('lena', 'opencode'))?.id,
+  });
 });
 
 it('uses a named grant in the original sandbox and refuses it after revocation', async () => {
@@ -141,6 +144,7 @@ it('uses a named grant in the original sandbox and refuses it after revocation',
   const model = `verity-${id}/or/a`;
   expect(await resolveTurnAccount(db.store, sandbox, 'opencode', 's1', model)).toEqual({
     sharedOpenCode: id,
+    openCodeConnectionId: id,
   });
   expect(
     await resolveTurnAccount(db.store, { ...sandbox, personlessIn: 'p' }, 'opencode', 's1', model),

@@ -1622,19 +1622,11 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       if (typeof configPath !== "string")
         throw new Error("Wiki isolation requires configured OpenCode models");
       const config = JSON.parse(await readFile3(configPath, "utf8"));
-      const names = openCodeProviderNames(config).filter(
-        (name) => options.env?.VERITY_CONTROL_MEMORY_URL === void 0 || name === "verity"
-      );
-      const placeholder = "verity-opencode-gateway-placeholder-v1";
-      const scopedAlias = new Set(
-        names.filter((name) => name !== "verity").map((name) => `${placeholder}.${name.slice("verity-".length)}`)
-      );
       const provider = Object.fromEntries(
-        names.map((name) => {
-          const { models, options: source } = config.provider[name];
+        [...openCodeTurnProviders(config, request, options.env)].map(([name, apiKey]) => {
+          const { models } = config.provider[name];
           if (!models || typeof models !== "object" || Array.isArray(models))
             throw new Error("Invalid OpenCode model gateway configuration");
-          const apiKey = name === "verity" ? scopedAlias.has(source?.apiKey) ? source.apiKey : placeholder : `${placeholder}.${name.slice("verity-".length)}`;
           return [
             name,
             {
@@ -1798,6 +1790,26 @@ function openCodeProviderNames(config) {
   return Object.keys(config?.provider ?? {}).filter(
     (name) => name === "verity" || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name)
   );
+}
+function openCodeTurnProviders(config, request, env) {
+  const placeholder = "verity-opencode-gateway-placeholder-v1";
+  const names = openCodeProviderNames(config);
+  const scoped = new Map(
+    names.filter((name) => name !== "verity").map((name) => [name, `${placeholder}.${name.slice("verity-".length)}`])
+  );
+  const scopedKeys = new Set(scoped.values());
+  const providers = /* @__PURE__ */ new Map();
+  const turnBadge = request.turnCapability;
+  const allowScoped = typeof turnBadge === "string" && TURN_CAPABILITY_PATTERN.test(turnBadge) && env?.VERITY_CONTROL_MEMORY_URL === void 0;
+  for (const name of names) {
+    const key = name === "verity" ? config.provider.verity?.options?.apiKey : scoped.get(name);
+    if (typeof key === "string" && key.startsWith(`${placeholder}.`)) {
+      if (allowScoped && scopedKeys.has(key)) providers.set(name, `${key}.${turnBadge}`);
+    } else if (name === "verity") {
+      providers.set(name, placeholder);
+    }
+  }
+  return providers;
 }
 function restrictedOpenCodePolicies(providers = ["verity"]) {
   return [
@@ -2122,14 +2134,13 @@ function normalSessionRoots(options, agentPath) {
   }
   return roots;
 }
-function configuredOpenCodeProviders(env) {
-  if (env?.VERITY_CONTROL_MEMORY_URL !== void 0) return ["verity"];
+function configuredOpenCodeProviders(request, env) {
   const configPath = env?.OPENCODE_CONFIG;
   const allowed = ["verity"];
   if (typeof configPath === "string") {
     try {
       const config = JSON.parse(readFileSync(configPath, "utf8"));
-      return openCodeProviderNames(config);
+      return [...openCodeTurnProviders(config, request, env).keys()];
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
     }
@@ -2223,10 +2234,10 @@ function agentLaunchSpec(request, options) {
           OPENCODE_CONFIG_CONTENT: JSON.stringify({
             instructions: request.knowledgeIsolation || request.gatewayToolsOnly ? [] : [join5(request.cwd, "AGENTS.md")],
             websearch: { provider: "exa" },
-            policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies(configuredOpenCodeProviders(options.env)) : [
+            policies: request.gatewayToolsOnly ? restrictedOpenCodePolicies(configuredOpenCodeProviders(request, options.env)) : [
               { action: "integration.use", resource: "plugin:*", effect: "deny" },
               { action: "provider.use", resource: "*", effect: "deny" },
-              ...configuredOpenCodeProviders(options.env).map((resource) => ({
+              ...configuredOpenCodeProviders(request, options.env).map((resource) => ({
                 action: "provider.use",
                 resource,
                 effect: "allow"

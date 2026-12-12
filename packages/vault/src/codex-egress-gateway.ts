@@ -127,7 +127,11 @@ export interface CodexEgressGatewayHandlerOptions {
   opencodeCredential?: (
     socket: Socket,
     connectionId?: string,
-  ) => { baseUrl: string; apiKey: string } | undefined;
+    turnBadge?: string,
+  ) =>
+    | { baseUrl: string; apiKey: string }
+    | undefined
+    | Promise<{ baseUrl: string; apiKey: string } | undefined>;
   refreshAfterUnauthorized?: (
     previousAccessToken: string,
     socket: Socket,
@@ -259,14 +263,15 @@ async function handleRequest(
     let previousAccessToken: string | undefined;
     let previousConnectionId: string | undefined;
     const authorized = isOpenCode
-      ? (() => {
+      ? await (async () => {
           const headers = requestHeaders(request);
           const authorization = parseOpenCodeAuthorization(headers.authorization);
           if (authorization === undefined)
             throw new OpenCodeEgressPolicyError('OpenCode placeholder credential is invalid');
-          const credential = options.opencodeCredential?.(
+          const credential = await options.opencodeCredential?.(
             request.socket,
             authorization.connectionId,
+            authorization.turnBadge,
           );
           if (credential === undefined) {
             throw new CodexCredentialUnavailableError('OpenCode gateway credential is unavailable');

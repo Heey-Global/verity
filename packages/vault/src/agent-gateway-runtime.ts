@@ -1,3 +1,5 @@
+import { dirname, join } from 'node:path';
+import { hasOpenCodeTurnGrant, OPEN_CODE_TURN_GRANTS_FILE } from './opencode-turn-grants.js';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 
@@ -334,22 +336,29 @@ export async function startAgentGatewayRuntime(options: {
                 codexAuthority?.refreshAfterUnauthorized(previousAccessToken) ?? Promise.resolve()
               );
             },
-            opencodeCredential: (socket, connectionId) => {
+            opencodeCredential: async (socket, connectionId, turnBadge) => {
               const peer = identifyClaudeEgressPeer(socket, peerBindings);
               if (peer?.projectId === CONTROL_PLANE_GATEWAY_PROJECT_ID)
                 return connectionId === undefined ? opencodeCredential : undefined;
-              const userId = peer?.userId;
+              if (peer === undefined) return undefined;
+              if (connectionId === undefined)
+                return personal.servesInstance(peer.userId) ? opencodeCredential : undefined;
               if (
-                connectionId === undefined &&
-                typeof userId === 'string' &&
-                userId === configuration?.personal?.instanceUserId &&
-                opencodeCredential !== undefined
+                turnBadge === undefined ||
+                peer.userId === null ||
+                !(await hasOpenCodeTurnGrant(
+                  join(dirname(options.controlSocketPath), OPEN_CODE_TURN_GRANTS_FILE),
+                  {
+                    projectId: peer.projectId,
+                    userId: peer.userId,
+                    connectionId,
+                    badge: turnBadge,
+                  },
+                ))
               )
-                return opencodeCredential;
-              const choice = personal.opencode(userId, connectionId);
-              if (choice.kind === 'own') return choice.value;
-              if (choice.kind === 'none') return undefined;
-              return opencodeCredential;
+                return undefined;
+              const choice = personal.opencode(peer.userId, connectionId);
+              return choice.kind === 'own' ? choice.value : undefined;
             },
             onRequestEnd: options.onCodexRequestEnd ?? logCodexEgressRequestEnd,
           });

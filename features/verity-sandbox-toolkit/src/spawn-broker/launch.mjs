@@ -39,7 +39,7 @@ import {
   planningRuntimeRoots,
   restrictedOpenCodePermissions,
   restrictedOpenCodePolicies,
-  openCodeProviderNames,
+  openCodeTurnProviders,
 } from './session-home.mjs';
 
 function claudePolicyRoots(command) {
@@ -123,15 +123,14 @@ function normalSessionRoots(options, agentPath) {
   return roots;
 }
 
-function configuredOpenCodeProviders(env) {
-  if (env?.VERITY_CONTROL_MEMORY_URL !== undefined) return ['verity'];
+function configuredOpenCodeProviders(request, env) {
   const configPath = env?.OPENCODE_CONFIG;
   // Read only the broker's mounted configuration, never a request-supplied path.
   const allowed = ['verity'];
   if (typeof configPath === 'string') {
     try {
       const config = JSON.parse(readFileSync(configPath, 'utf8'));
-      return openCodeProviderNames(config);
+      return [...openCodeTurnProviders(config, request, env).keys()];
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
     }
@@ -251,11 +250,11 @@ export function agentLaunchSpec(request, options) {
                     : [join(request.cwd, 'AGENTS.md')],
                 websearch: { provider: 'exa' },
                 policies: request.gatewayToolsOnly
-                  ? restrictedOpenCodePolicies(configuredOpenCodeProviders(options.env))
+                  ? restrictedOpenCodePolicies(configuredOpenCodeProviders(request, options.env))
                   : [
                       { action: 'integration.use', resource: 'plugin:*', effect: 'deny' },
                       { action: 'provider.use', resource: '*', effect: 'deny' },
-                      ...configuredOpenCodeProviders(options.env).map((resource) => ({
+                      ...configuredOpenCodeProviders(request, options.env).map((resource) => ({
                         action: 'provider.use',
                         resource,
                         effect: 'allow',

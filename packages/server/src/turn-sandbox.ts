@@ -93,6 +93,7 @@ export type TurnAccount =
       connectionId?: string;
       /** The shared OpenCode access serves the turn (ADR 0023 §3b): its id. */
       sharedOpenCode?: string;
+      openCodeConnectionId?: string;
     };
 
 /**
@@ -121,7 +122,10 @@ export async function resolveTurnAccount(
     const access = await openCodeProviderFor(store, sandbox.userId, openCode.connectionId);
     if (!access?.models?.split('\n').includes(openCode.model))
       return { refusal: SESSION_ACCOUNT_UNAVAILABLE };
-    return access.source === 'shared' ? { sharedOpenCode: access.id } : {};
+    return {
+      openCodeConnectionId: access.id,
+      ...(access.source === 'shared' ? { sharedOpenCode: access.id } : {}),
+    };
   }
   const unchosen = async (): Promise<TurnAccount> => {
     const refusal = await personalTurnRefusal(store, sandbox, provider);
@@ -129,7 +133,11 @@ export async function resolveTurnAccount(
     if (provider !== 'opencode' || sandbox.personlessIn !== undefined || sandbox.projectDefault)
       return {};
     const access = await openCodeProviderFor(store, sandbox.userId);
-    return access?.source === 'shared' ? { sharedOpenCode: access.id } : {};
+    if (access === undefined) return { refusal: SESSION_ACCOUNT_UNAVAILABLE };
+    return {
+      openCodeConnectionId: access.id,
+      ...(access.source === 'shared' ? { sharedOpenCode: access.id } : {}),
+    };
   };
   if (
     sandbox.personlessIn !== undefined ||

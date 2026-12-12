@@ -1,8 +1,9 @@
+import { OPEN_CODE_TURN_GRANTS_FILE, openCodeTurnBadgeDigest } from './opencode-turn-grants.js';
 import type { IncomingMessage } from 'node:http';
 import { Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -423,24 +424,54 @@ describe('standalone agent gateway runtime', () => {
       accountId: 'acct-lena',
     });
     await expect(readCodexAccessToken(join(root, 'control.sock'), 'mia')).resolves.toBeUndefined();
-    expect(codex?.opencodeCredential?.(admin)).toEqual({
+    await expect(codex?.opencodeCredential?.(admin)).resolves.toEqual({
       baseUrl: 'https://admin.example/v1',
       apiKey: 'admin-oc',
     });
-    expect(codex?.opencodeCredential?.(lena)).toEqual({
-      baseUrl: 'https://lena.example/v1',
-      apiKey: 'lena-oc',
-    });
+    await expect(codex?.opencodeCredential?.(lena)).resolves.toBeUndefined();
+    const badge = 'a'.repeat(43);
+    const grants = join(root, OPEN_CODE_TURN_GRANTS_FILE);
+    const grant = {
+      digest: openCodeTurnBadgeDigest(badge),
+      projectId: 'one',
+      userId: 'admin',
+      connectionId: namedOpenCode.connectionId,
+      expiresAt: Date.now() + 60_000,
+    };
     const namedCredential = { baseUrl: namedOpenCode.baseUrl, apiKey: namedOpenCode.apiKey };
-    expect(codex?.opencodeCredential?.(admin, namedOpenCode.connectionId)).toEqual(namedCredential);
-    expect(codex?.opencodeCredential?.(lena, namedOpenCode.connectionId)).toEqual(namedCredential);
-    expect(codex?.opencodeCredential?.(mia, namedOpenCode.connectionId)).toBeUndefined();
-    expect(codex?.opencodeCredential?.(control, namedOpenCode.connectionId)).toBeUndefined();
-    expect(codex?.opencodeCredential?.(control)).toEqual(base.opencode);
-    expect(
-      codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002'),
-    ).toBeUndefined();
-    expect(codex?.opencodeCredential?.(mia)).toBeUndefined();
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    await writeFile(grants, JSON.stringify([grant]));
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toEqual(namedCredential);
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId),
+    ).resolves.toBeUndefined();
+    await expect(
+      codex?.opencodeCredential?.(lena, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    await expect(
+      codex?.opencodeCredential?.(mia, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    await expect(
+      codex?.opencodeCredential?.(control, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    await expect(codex?.opencodeCredential?.(control)).resolves.toEqual(base.opencode);
+    await expect(
+      codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002', badge),
+    ).resolves.toBeUndefined();
+    await expect(codex?.opencodeCredential?.(mia)).resolves.toBeUndefined();
+    await writeFile(grants, JSON.stringify([{ ...grant, projectId: 'other' }]));
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    await writeFile(grants, JSON.stringify([{ ...grant, expiresAt: 0 }]));
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    await writeFile(grants, JSON.stringify([grant]));
     // A peer that matches no binding is nobody, not the administrator.
     await expect(claude?.accessToken('one', peer('4'.repeat(64)))).rejects.toThrow(
       'no login for this person',
@@ -451,8 +482,12 @@ describe('standalone agent gateway runtime', () => {
       revision: 'lena-signed-out',
       personal: { instanceUserId: 'admin', unsealKey: key, people: [] },
     });
-    expect(codex?.opencodeCredential?.(admin, namedOpenCode.connectionId)).toBeUndefined();
-    expect(codex?.opencodeCredential?.(lena, namedOpenCode.connectionId)).toBeUndefined();
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    await expect(
+      codex?.opencodeCredential?.(lena, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
     await expect(claude?.accessToken('one', lena)).rejects.toThrow('no login for this person');
     await expect(codex?.credential(lena)).rejects.toThrow('no login for this person');
   });

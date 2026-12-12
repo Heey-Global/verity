@@ -376,6 +376,7 @@ export function createEmbeddedSessionBackend(
           throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
         const accessId = turnAccount.sharedOpenCode;
         return new DockerExecBackend({
+          openCodeConnectionId: turnAccount.openCodeConnectionId,
           beforeTurnDispatch:
             accessId === undefined
               ? undefined

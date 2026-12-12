@@ -110,3 +110,32 @@ describe('turn credentials across a Server restart', () => {
     }
   });
 });
+
+it('projects only the scoped digest of a personal OpenCode turn and revokes it on release', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'open-code-turn-grant-'));
+  try {
+    const path = join(temp, 'grants.json');
+    const turns = createTurnCredentials({ openCodeGrantPath: path, now: () => 10 });
+    const connectionId = '00000000-0000-4000-8000-000000000001';
+    expect(() =>
+      turns.issue({ ...binding, userId: null, openCodeConnectionId: connectionId }),
+    ).toThrow('personal turn');
+    turns.issue({ ...binding, userId: null });
+    const token = turns.issue({ ...binding, openCodeConnectionId: connectionId });
+    const json = readFileSync(path, 'utf8');
+    expect(json).not.toContain(token);
+    expect(JSON.parse(json)).toEqual([
+      {
+        digest: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        projectId: binding.projectId,
+        userId: binding.userId,
+        connectionId,
+        expiresAt: expect.any(Number),
+      },
+    ]);
+    turns.release(token);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual([]);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});

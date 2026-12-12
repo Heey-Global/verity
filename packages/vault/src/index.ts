@@ -15,6 +15,7 @@ export * from './codex-sign-in-error.js';
 export * from './control-socket.js';
 export * from './egress-stream.js';
 export * from './opencode-egress-policy.js';
+export { OPEN_CODE_TURN_GRANTS_FILE, openCodeTurnBadgeDigest } from './opencode-turn-grants.js';
 export * from './provider-connection-placeholder.js';
 export * from './spill-cipher.js';
 export * from './doppler-secret-download.js';
