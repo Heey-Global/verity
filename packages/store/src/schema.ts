@@ -12,6 +12,7 @@ import type { SandboxDatabase, SandboxRepairIntentsTable } from './schema-sandbo
 export type { SandboxRepairIntentsTable } from './schema-sandbox.js';
 import type { CapacityLeaseDatabase } from './schema-capacity-leases.js';
 import type { ProjectQADatabase } from './schema-project-qa.js';
+import type { ManagedDevServerApprovalColumns } from './schema-managed-dev-servers.js';
 import type { WikiDatabase } from './schema-wiki.js';
 import type { ServerMonitoringDatabase } from './schema-server-monitoring.js';
 import type { PersonalOverviewDatabase } from './schema-personal-overview.js';
@@ -1126,19 +1127,11 @@ export interface SessionAutomationsTable {
 /** A dev server the agent set up for a project (concept 2.6). `name_key` is the
  *  name normalized to upper-case letters, digits and underscores; it is unique per
  *  project because it also names the sibling URL variable. No column holds a credential. */
-export interface ManagedDevServersTable {
+export interface ManagedDevServersTable extends ManagedDevServerApprovalColumns {
   secret_bindings: ColumnType<
     import('./managed-dev-servers.js').ManagedDevServerSecretBinding[],
     string | undefined,
     string
-  >;
-  approved_provider_authority: ColumnType<string | null, string | null | undefined, string | null>;
-  /** Who approved the current command; null for approvals before people (ADR 0023). */
-  approved_by_user_id: ColumnType<string | null, string | null | undefined, string | null>;
-  approved_secret_bindings: ColumnType<
-    import('./managed-dev-servers.js').ManagedDevServerSecretBinding[] | null,
-    string | null | undefined,
-    string | null
   >;
   id: string;
   project_id: ColumnType<string, string, never>;

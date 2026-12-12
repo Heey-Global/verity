@@ -79,6 +79,30 @@ describe('managed dev server entries', () => {
     ).toBe(true);
     expect(await servers().isApproved(demo.id, 'node evil.mjs', 'curtis-voice')).toBe(false);
   });
+
+  // The signed statement names the command, directory and secrets it covers (ADR 0038).
+  // Left in place after an edit, it would keep looking like a valid approval of a
+  // configuration nobody signed, until the Safe refuses it at the next start.
+  it('keeps a device-signed approval only with the approval that carried it', async () => {
+    const demo = await add('Signed', 'npm run dev');
+    const signed = { statement: { approvalId: 'first' }, signature: 'sig' };
+    const approve = (deviceApproval?: unknown) =>
+      servers().approve(demo.id, { command: 'npm run dev', workdir: '.', deviceApproval });
+    await approve(signed);
+    expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
+    await servers().clearDeviceApproval(demo.id, 'other');
+    expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
+    await servers().clearDeviceApproval(demo.id, 'first');
+    expect(await servers().approvedDeviceApproval(demo.id)).toBeUndefined();
+    await approve(signed);
+    await approve();
+    expect(await servers().approvedDeviceApproval(demo.id)).toBeUndefined();
+    await approve(signed);
+    await servers().update(demo.id, { name: 'Renamed' });
+    expect(await servers().approvedDeviceApproval(demo.id)).toEqual(signed);
+    await servers().update(demo.id, { command: 'npm run start' });
+    expect(await servers().approvedDeviceApproval(demo.id)).toBeUndefined();
+  });
 });
 
 describe('managed dev server instances', () => {
