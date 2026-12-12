@@ -51,8 +51,11 @@ export function createPendingImports(deps: {
       const current = await safeSecrets.get(projectId, secretId);
       if (current === undefined) return;
       const pending = pendingImportSchema.safeParse(raw);
+      // Kept when unreadable, as by an older or newer Server: it may be the only copy of a
+      // value the Safe committed, and a change of this secret then waits for an operator.
+      if (!pending.success) throw new Error('pending secret import unreadable');
       // Not for the next version: stored meanwhile, or never committed under this one.
-      if (!pending.success || pending.data.version !== current.version + 1) {
+      if (pending.data.version !== current.version + 1) {
         await safeSecrets.clearPendingImport(projectId, secretId, current.version);
         return;
       }

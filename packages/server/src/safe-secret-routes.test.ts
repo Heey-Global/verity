@@ -908,6 +908,16 @@ it('replaces a protected value only when signed, and finishes one the Server did
       },
       signature: 'A'.repeat(86),
     };
+    // A statement for another secret never takes the one pending slot.
+    const elsewhere = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+      approval: { ...approval, statement: { ...approval.statement, secretId: 's-other' } },
+    });
+    expect(elsewhere.statusCode).toBe(400);
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toBeUndefined();
+
     // The Safe commits; storing the value then fails.
     const replace = vi
       .spyOn(Object.getPrototypeOf(store.safeSecrets) as typeof store.safeSecrets, 'replace')
