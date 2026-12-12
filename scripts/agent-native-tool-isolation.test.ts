@@ -297,8 +297,8 @@ it.each([
       const options = {
         runtimeDir: directory,
         enforceRoot: false,
-        agentUid: process.getuid!(),
-        agentGid: process.getgid!(),
+        agentUid: process.getuid?.() || 1000,
+        agentGid: process.getgid?.() || 1000,
         env: { OPENCODE_CONFIG: source, VERITY_TURN_CAPABILITY: turnBadge },
       };
       const prepared = materializeManagedAgentHome(request, options, 'http://127.0.0.1:47821');

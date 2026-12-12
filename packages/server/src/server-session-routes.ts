@@ -359,14 +359,11 @@ export function installSessionRoutes(
         // recipient of its notifications. Taken from the auth gate, never the body.
         // Quick replies add their idempotency key; with neither, the turn keeps the
         // plain 3-arg dispatch.
-        // A direct HTTP request on a single-user installation has the same
-        // instance-owner authority as the interactive account settings.
-        const initiator =
-          request.localUserId ??
-          (deps.authRegistry?.isEnabled() !== true &&
-          parseOpenCodeModel(requestedModel)?.connectionId !== undefined
-            ? legacyAdministratorId
-            : undefined);
+        const initiator = interactiveTurnUser(
+          request.localUserId,
+          requestedModel,
+          deps.authRegistry?.isEnabled() === true,
+        );
         const dispatchOpts = {
           ...(vulnerabilityDisplayPrompt ? { displayPrompt: vulnerabilityDisplayPrompt } : {}),
           ...(body.clientReplyId !== undefined ? { clientReplyId: body.clientReplyId } : {}),
@@ -888,7 +885,12 @@ export function installSessionRoutes(
     localSavesInFlight.add(id);
     // The save and its follow-up turns run for the user who asked for it, so they keep
     // gateway tool access under authentication.
-    const initiatedBy = request.localUserId ? { userId: request.localUserId } : undefined;
+    const userId = interactiveTurnUser(
+      request.localUserId,
+      session.model,
+      deps.authRegistry?.isEnabled() === true,
+    );
+    const initiatedBy = userId ? { userId } : undefined;
     const origin = initiatedBy ? { initiatedBy } : {};
     const approvalRef = `refs/verity/save-approval/${randomUUID()}`;
     const prompt =
@@ -1030,4 +1032,18 @@ export function installSessionRoutes(
       }
     },
   });
+}
+
+/** Without a pairing gate the direct HTTP caller has the account settings' instance authority. */
+function interactiveTurnUser(
+  localUserId: string | null | undefined,
+  model: string | undefined,
+  authEnabled: boolean,
+): string | undefined {
+  return (
+    localUserId ??
+    (!authEnabled && parseOpenCodeModel(model)?.connectionId !== undefined
+      ? legacyAdministratorId
+      : undefined)
+  );
 }

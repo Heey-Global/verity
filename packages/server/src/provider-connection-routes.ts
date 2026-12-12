@@ -255,6 +255,7 @@ export function registerProviderConnectionRoutes(
                 { ...config, label },
                 current?.credential,
                 current?.baseUrl,
+                label === undefined ? undefined : current?.label,
               ))
             )
               throw new AccountNotFound();

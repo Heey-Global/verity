@@ -124,18 +124,21 @@ function normalSessionRoots(options, agentPath) {
 }
 
 function configuredOpenCodeProviders(request, env) {
-  const configPath = env?.OPENCODE_CONFIG;
-  // Read only the broker's mounted configuration, never a request-supplied path.
-  const allowed = ['verity'];
+  const home = request.knowledgeHome ?? request.managedHome;
+  // The broker-owned home is the exact snapshot the child will read.
+  const configPath = home ? join(home, 'config', 'opencode.json') : env?.OPENCODE_CONFIG;
   if (typeof configPath === 'string') {
     try {
       const config = JSON.parse(readFileSync(configPath, 'utf8'));
-      return [...openCodeTurnProviders(config, request, env).keys()];
+      return home
+        ? Object.keys(config.provider ?? {})
+        : [...openCodeTurnProviders(config, request, env).keys()];
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
+      if (home) return [];
     }
   }
-  return allowed;
+  return ['verity'];
 }
 
 export function agentLaunchSpec(request, options) {

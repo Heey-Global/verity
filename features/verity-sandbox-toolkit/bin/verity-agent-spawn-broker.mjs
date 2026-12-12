@@ -2135,17 +2135,18 @@ function normalSessionRoots(options, agentPath) {
   return roots;
 }
 function configuredOpenCodeProviders(request, env) {
-  const configPath = env?.OPENCODE_CONFIG;
-  const allowed = ["verity"];
+  const home = request.knowledgeHome ?? request.managedHome;
+  const configPath = home ? join5(home, "config", "opencode.json") : env?.OPENCODE_CONFIG;
   if (typeof configPath === "string") {
     try {
       const config = JSON.parse(readFileSync(configPath, "utf8"));
-      return [...openCodeTurnProviders(config, request, env).keys()];
+      return home ? Object.keys(config.provider ?? {}) : [...openCodeTurnProviders(config, request, env).keys()];
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
+      if (home) return [];
     }
   }
-  return allowed;
+  return ["verity"];
 }
 function agentLaunchSpec(request, options) {
   if (request.gatewayToolsOnly && request.knowledgeIsolation)
