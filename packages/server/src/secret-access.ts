@@ -693,7 +693,7 @@ export function createLocalSecretAccess(
 export type SecretAccess = ReturnType<typeof createLocalSecretAccess>;
 
 /** One secret of a signed command, in request order: its value or a placeholder for it. */
-export type SignedCliDelivery =
+type SignedCliDelivery =
   | { reference: string; delivery: 'plaintext' }
   | { reference: string; delivery: 'placeholder'; placeholder: SecretPlaceholderIssue };
 
