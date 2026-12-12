@@ -16,6 +16,8 @@ type Control = (
   lease: CapacityLease,
   action: 'create' | 'status' | 'retire',
 ) => Promise<CapacityLeaseReply>;
+/** Host evidence that every process of the lease's container generation ended. */
+type OwnerEnded = (lease: CapacityLease) => Promise<boolean>;
 const ownership = ['projectId', 'userId', 'sessionId', 'containerGeneration'] as const;
 const LIMIT = 10_000;
 const lockPath = (id: string) => `/run/verity-capacity-leases/${id}.lock`;
@@ -38,6 +40,7 @@ export class DependencyCapacity {
     private readonly check: (bytes: number, inodes: number) => void,
     private readonly control: Control,
     private readonly policy: BuildStoragePolicy = buildStoragePolicy(),
+    private readonly ownerEnded?: OwnerEnded,
   ) {}
 
   initialize(): Promise<void> {
@@ -151,8 +154,22 @@ export class DependencyCapacity {
       if (created === 'idle' || created === 'held' || created === 'retired')
         state = await this.broker(lease, 'retire');
     }
+    // A stopped, restarted or replaced Sandbox loses the broker record under /run
+    // together with every writer, so the broker can only answer `unknown` from then
+    // on. Without host evidence of that end the reservation would never be released.
+    if (state !== 'retired' && state !== 'held' && (await this.generationEnded(lease)))
+      return this.move(lease, 'settled');
     if (state === 'held' || (state === 'unknown' && lease.state === 'reserved')) return lease;
     return this.move(lease, state === 'retired' ? 'settled' : 'uncertain');
+  }
+
+  private async generationEnded(lease: CapacityLease): Promise<boolean> {
+    if (!this.ownerEnded) return false;
+    try {
+      return (await this.ownerEnded(lease)) === true;
+    } catch {
+      return false;
+    }
   }
 
   async request(owner: Owner, input: DependencyCapacityRequest) {
@@ -246,7 +263,8 @@ export class DependencyCapacity {
     });
   }
 
-  /** Small rotating passes never clear an uncertain owner merely because time passed. */
+  /** Small rotating passes never clear an uncertain owner merely because time passed;
+   * only broker retirement or host evidence that its generation ended does. */
   async reconcile(): Promise<void> {
     await this.initialize();
     const ids = [...this.leases.keys()].sort();

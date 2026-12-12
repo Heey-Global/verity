@@ -111,3 +111,78 @@ export async function requestProjectCapacityLease(
     return unknown;
   }
 }
+
+const OWNER_INSPECT =
+  '{{json .State.Running}}\n{{json .State.StartedAt}}\n{{json (index .Config.Labels "verity.project-id")}}\n{{json (index .Config.Labels "verity.container-generation")}}';
+/** Clock skew tolerated between the Server's lease timestamps and the Docker daemon. */
+const RESTART_MARGIN_MS = 60_000;
+const MAX_OWNER_CONTAINERS = 16;
+
+/**
+ * Host evidence that every process of a capacity lease's container generation has
+ * ended: Docker lists no container of that generation, or each listed one is
+ * stopped or was started again after the lease was created. A restart or stop
+ * kills the whole process tree, including the writer that held the lease, and
+ * it also clears the in-container broker record under /run, so the broker alone
+ * can never prove retirement afterwards. Any failure or ambiguity is `false`.
+ */
+export async function projectCapacityOwnerEnded(
+  owner: { projectId: string; generation: string; leaseCreatedAt: Date },
+  options: { runner: RuntimeRunner; dockerCommand: string; env: NodeJS.ProcessEnv },
+): Promise<boolean> {
+  const createdAt = owner.leaseCreatedAt.getTime();
+  if (
+    typeof owner.projectId !== 'string' ||
+    !owner.projectId ||
+    /[\s=]/.test(owner.projectId) ||
+    !/^[a-zA-Z0-9_-]{1,128}$/.test(owner.generation) ||
+    !Number.isFinite(createdAt)
+  )
+    return false;
+  try {
+    const listed = await options.runner(
+      options.dockerCommand,
+      [
+        'ps',
+        '--all',
+        '--no-trunc',
+        '--filter',
+        `label=verity.project-id=${owner.projectId}`,
+        '--filter',
+        `label=verity.container-generation=${owner.generation}`,
+        '--format',
+        '{{.ID}}',
+      ],
+      { env: options.env, timeoutMs: 10_000, maxBuffer: 4096 },
+    );
+    if (!listed || typeof listed.stdout !== 'string') return false;
+    const ids = listed.stdout.split('\n').filter((line) => line.trim() !== '');
+    if (ids.length > MAX_OWNER_CONTAINERS || ids.some((id) => !/^[a-f0-9]{64}$/.test(id)))
+      return false;
+    for (const id of ids) {
+      const inspect = await options.runner(
+        options.dockerCommand,
+        ['inspect', '--format', OWNER_INSPECT, id],
+        { env: options.env, timeoutMs: 10_000, maxBuffer: 4096 },
+      );
+      const lines = (inspect?.stdout ?? '')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as unknown);
+      if (
+        lines.length !== 4 ||
+        typeof lines[0] !== 'boolean' ||
+        typeof lines[1] !== 'string' ||
+        lines[2] !== owner.projectId ||
+        lines[3] !== owner.generation
+      )
+        return false;
+      if (lines[0] === false) continue;
+      const startedAt = Date.parse(lines[1]);
+      if (!Number.isFinite(startedAt) || startedAt - createdAt <= RESTART_MARGIN_MS) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -83,3 +83,47 @@ describe('immutable sandbox capacity lease bridge', () => {
     );
   });
 });
+
+describe('host evidence that a capacity lease generation ended', () => {
+  const leaseCreatedAt = new Date('2026-12-01T10:00:00Z');
+  const owner = { projectId: project.id, generation: input.generation, leaseCreatedAt };
+  const state = (running: boolean, startedAt: string, generation = input.generation) =>
+    [running, startedAt, project.id, generation].map((item) => JSON.stringify(item)).join('\n');
+  const ended = (runner: RuntimeRunner) =>
+    new DockerProjectRuntime({ runner }).capacityOwnerEnded(owner);
+
+  it('filters the daemon inventory by project and generation labels', async () => {
+    const runner = vi.fn<RuntimeRunner>().mockResolvedValue({ stdout: '', stderr: '' });
+    expect(await ended(runner)).toBe(true);
+    expect(runner.mock.calls[0]?.[1]).toEqual(
+      expect.arrayContaining([
+        '--all',
+        `label=verity.project-id=${project.id}`,
+        `label=verity.container-generation=${input.generation}`,
+      ]),
+    );
+  });
+
+  it.each([
+    ['stopped', state(false, '2026-12-01T09:00:00Z'), true],
+    ['restarted after the lease', state(true, '2026-12-01T11:00:00Z'), true],
+    ['still running since before the lease', state(true, '2026-12-01T09:00:00Z'), false],
+    ['started within the clock margin', state(true, '2026-12-01T10:00:30Z'), false],
+    ['labelled for another generation', state(false, '2026-12-01T09:00:00Z', 'other'), false],
+    ['unparseable', 'garbage', false],
+  ])('treats a container that is %s accordingly', async (_name, stdout, expected) => {
+    const runner = vi
+      .fn<RuntimeRunner>()
+      .mockResolvedValueOnce({ stdout: `${containerId}\n`, stderr: '' })
+      .mockResolvedValueOnce({ stdout, stderr: '' });
+    expect(await ended(runner)).toBe(expected);
+  });
+
+  it('fails closed when the daemon cannot be asked', async () => {
+    expect(await ended(vi.fn<RuntimeRunner>().mockRejectedValue(new Error('down')))).toBe(false);
+    expect(await ended(vi.fn<RuntimeRunner>().mockResolvedValue(undefined))).toBe(false);
+    expect(
+      await ended(vi.fn<RuntimeRunner>().mockResolvedValue({ stdout: 'not-an-id\n', stderr: '' })),
+    ).toBe(false);
+  });
+});

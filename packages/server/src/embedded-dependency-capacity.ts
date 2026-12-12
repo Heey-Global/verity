@@ -29,6 +29,13 @@ export function createEmbeddedDependencyCapacity(
         },
       );
     },
+    undefined,
+    (lease) =>
+      runtime.capacityOwnerEnded({
+        projectId: lease.projectId,
+        generation: lease.containerGeneration,
+        leaseCreatedAt: lease.createdAt,
+      }),
   );
   storage.setDependencyReservations(() => capacity.pressure());
   void capacity.initialize().catch(() => undefined);

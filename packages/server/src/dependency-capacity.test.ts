@@ -159,8 +159,15 @@ function fixture() {
   const check = vi.fn((bytes: number, inodes: number) =>
     build.checkDependencyCapacity(bytes, inodes),
   );
+  const ended = vi.fn<(lease: CapacityLease) => Promise<boolean>>().mockResolvedValue(false);
   const make = () =>
-    new DependencyCapacity(store, check, (lease, action) => broker.control(lease, action), policy);
+    new DependencyCapacity(
+      store,
+      check,
+      (lease, action) => broker.control(lease, action),
+      policy,
+      (lease) => ended(lease),
+    );
   let manager = make();
   build.setDependencyReservations(() => manager.pressure());
   return {
@@ -168,6 +175,7 @@ function fixture() {
     broker,
     build,
     check,
+    ended,
     local,
     writeReport,
     get manager() {
@@ -503,4 +511,44 @@ it('retries an unavailable never-started broker after restart and never reopens 
   await other.manager.reconcile();
   expect(other.broker.calls.map((value) => value.action)).toEqual(['retire']);
   expect(other.manager.pressure()).toEqual({ bytes: writing.bytes, inodes: writing.inodes });
+});
+
+// A stopped, restarted or replaced Sandbox takes the broker record under /run with
+// it; without host evidence such a reservation blocked every later install forever.
+it.each(['reserved', 'started', 'uncertain'] as const)(
+  'releases a %s reservation once the host proves its container generation ended',
+  async (state) => {
+    const f = fixture();
+    const lease = persisted({ state });
+    f.store.rows.set(lease.id, lease);
+    f.broker.override = (value) => f.broker.reply(value, 'unknown');
+    f.ended.mockImplementation(async (value) => value.id === lease.id);
+    await f.manager.initialize();
+    await f.manager.reconcile();
+    expect(f.manager.pressure()).toEqual({ bytes: 0, inodes: 0 });
+    expect(f.store.rows.get(lease.id)?.state).toBe('settled');
+  },
+);
+
+it('never consults generation evidence for a lock the broker reports as held', async () => {
+  const f = fixture();
+  const lease = persisted({ state: 'started' });
+  f.store.rows.set(lease.id, lease);
+  f.broker.states.set(lease.id, 'held');
+  f.ended.mockResolvedValue(true);
+  await f.manager.initialize();
+  await f.manager.reconcile();
+  expect(f.ended).not.toHaveBeenCalled();
+  expect(f.store.rows.get(lease.id)?.state).toBe('started');
+});
+
+it('retains the reservation when generation evidence fails', async () => {
+  const f = fixture();
+  const lease = persisted();
+  f.store.rows.set(lease.id, lease);
+  f.ended.mockRejectedValue(new Error('docker unavailable'));
+  await f.manager.initialize();
+  await f.manager.reconcile();
+  expect(f.manager.pressure()).toEqual({ bytes: lease.bytes, inodes: lease.inodes });
+  expect(f.store.rows.get(lease.id)?.state).toBe('uncertain');
 });
