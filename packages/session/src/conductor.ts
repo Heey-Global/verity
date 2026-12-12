@@ -1130,11 +1130,7 @@ export class Conductor {
     resumeSessionId: string | undefined,
   ): Promise<BackendTurnAttempt> {
     let backendSessionId: string | undefined;
-    // The handle was registered synchronously at turn-accept (so a cancel racing the
-    // spawn lands); thread its operator-cancel signal into the run and bind the live
-    // Runner turn as the handle's delegate for steer/answerPermission. If it's absent
-    // (defensive — every start path registers it before calling here), fall back to a
-    // fresh handle so the run still cancels/steers correctly.
+    // Keep cancellation and steering attached to the accepted turn during launch.
     const handle = this.turns.get(sessionId) ?? new SessionTurnHandle();
     this.turns.set(sessionId, handle);
     const selectedModel = opts.model ?? session.model;
@@ -1467,10 +1463,14 @@ export class Conductor {
     return context ? (context.compact === true ? 2 : 1) : undefined;
   }
 
-  /** Restricts the live turn even after the session's planning decision.
-   * Recovered turns retain restrictions until their unknown posture settles. */
+  /** Recovered or planning turns keep their restrictions until they settle. */
   isPlanningTurn(sessionId: string): boolean {
     return this.inFlight.has(sessionId) && this.runningPlanning.get(sessionId) !== false;
+  }
+
+  modelForTurn(sessionId: string, turnId: string | undefined): string | undefined {
+    const turn = this.turns.get(sessionId);
+    return turnId !== undefined && turn?.markerTurnId === turnId ? turn.model : undefined;
   }
 
   /**

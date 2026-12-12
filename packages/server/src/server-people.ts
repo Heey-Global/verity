@@ -275,6 +275,10 @@ export function sharedProjectPeople(
     viewer: string,
     model: string,
   ): Promise<string | undefined> =>
+    (deps.turnCredentials?.namedOpenCodeEnabled === false &&
+    parseOpenCodeModel(model)?.connectionId !== undefined
+      ? 'Personal OpenCode accounts require Runner Supervisor and Agent Gateway.'
+      : undefined) ??
     (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId, viewer)) ??
     (session.projectId !== null &&
     (parseOpenCodeModel(model)?.connectionId !== undefined ||

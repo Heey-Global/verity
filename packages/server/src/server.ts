@@ -158,7 +158,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     sessionsBeingReaped: () => sessionsBeingReaped,
     modelForApprover: async (session, userId) => {
       const shared = await sharedProject(session.projectId);
-      const selection = shared ? await personSessionModel(session, userId) : undefined;
+      const selection = shared ? await personSessionModel(session, userId) : session.planningModel;
       if (shared && selection === undefined) return null;
       const model = selection ?? session.model;
       if (

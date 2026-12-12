@@ -237,6 +237,7 @@ describe('embedded provider credentials', () => {
   it('keeps the most recent instance projection when an older read finishes late', async () => {
     const secretRoot = await directory();
     const { context, bindings } = fixture(secretRoot);
+    const newer = fixture(secretRoot);
     const settings = (opencodeModels: string) =>
       ({
         opencodeBaseUrl: 'https://provider.example/v1',
@@ -248,10 +249,11 @@ describe('embedded provider credentials', () => {
       resolveOlder = resolve;
     });
     const read = vi.mocked(context.store.getVeritySettings);
-    read.mockReturnValueOnce(first).mockResolvedValueOnce(settings('new-model'));
+    read.mockReturnValueOnce(first);
+    vi.mocked(newer.context.store.getVeritySettings).mockResolvedValueOnce(settings('new-model'));
     const older = bindings.onOpenCodeSettingsChanged!(settings('old-model'));
     await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
-    await bindings.onOpenCodeSettingsChanged!(settings('new-model'));
+    await newer.bindings.onOpenCodeSettingsChanged!(settings('new-model'));
     resolveOlder(settings('old-model'));
     await older;
     const config = await readFile(join(secretRoot, 'opencode', 'opencode.json'), 'utf8');

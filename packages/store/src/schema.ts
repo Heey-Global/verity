@@ -75,7 +75,7 @@ export interface SessionsTable {
   >;
   planning_revision: ColumnType<number, number | undefined, number>;
   planning_plan: ColumnType<string | null, string | null | undefined, string | null>;
-  /** Mockup review (see {@link SessionMockupState}). NULL = no mockups were presented. */
+  planning_model: ColumnType<string | null, string | null | undefined, string | null>;
   mockup_review: ColumnType<
     'pending' | 'revising' | 'approved' | null,
     'pending' | 'revising' | 'approved' | null | undefined,

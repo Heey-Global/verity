@@ -10,7 +10,7 @@ import {
   parsePlanningProposal,
   planningToolName,
 } from '@verity/events';
-import { interactiveTurnUser } from './opencode-access.js';
+import { interactiveTurnUser, parseOpenCodeModel } from './opencode-access.js';
 import { legacyAdministratorId } from './view-state-routes.js';
 import type { DispatchTurnOptions, TurnOptions } from '@verity/session';
 import type { EventStore, PlanningConsent, SessionPlanning, SessionRecord } from '@verity/store';
@@ -134,7 +134,7 @@ export interface SessionPlanningActions {
     initiatedBy?: { userId: string },
     useInstanceOwner?: boolean,
   ): Promise<boolean>;
-  present(sessionId: string, plan: string): Promise<number | undefined>;
+  present(sessionId: string, plan: string, model?: string): Promise<number | undefined>;
   /** Leave planning mode without implementing. False when it was not planning. */
   discard(sessionId: string, planningRevision?: number): Promise<boolean>;
   isPlanning(sessionId: string): Promise<boolean>;
@@ -146,8 +146,14 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
     async start(sessionId) {
       return store.startSessionPlanning(sessionId);
     },
-    async present(sessionId, plan) {
-      return store.presentSessionPlan(sessionId, plan);
+    async present(sessionId, plan, model) {
+      const qualified = parseOpenCodeModel(model)?.connectionId !== undefined;
+      const session = qualified ? await store.getSession(sessionId) : undefined;
+      return store.presentSessionPlan(
+        sessionId,
+        plan,
+        qualified && session?.model !== model ? model : undefined,
+      );
     },
     async implement(sessionId, planningRevision, consent, initiatedBy, useInstanceOwner) {
       const session = await store.getSession(sessionId);

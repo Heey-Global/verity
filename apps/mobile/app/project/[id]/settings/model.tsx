@@ -238,16 +238,31 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
     !partitioned.more.includes(current);
   const row = (model: string) => {
     const account = openCodeAccounts.find(({ prefix }) => model.startsWith(prefix));
-    const subtitle = account?.label ?? (isDefaultAlias(model) ? 'Default OpenCode account' : model);
+    const title = modelDisplayName(model);
+    const duplicate =
+      account &&
+      models?.models.some(
+        (candidate) =>
+          candidate !== model &&
+          candidate.startsWith(account.prefix) &&
+          modelDisplayName(candidate) === title,
+      );
+    const subtitle = account
+      ? duplicate
+        ? `${account.label} · ${model.slice(account.prefix.length)}`
+        : account.label
+      : isDefaultAlias(model)
+        ? 'Default OpenCode account'
+        : model;
     return (
       <SettingsChoiceRow
         key={model}
-        title={modelDisplayName(model)}
+        title={title}
         subtitle={subtitle}
         selected={model === current}
         disabled={!allowed.includes(modelAgent(model))}
         onPress={() => save({ defaultModel: model })}
-        accessibilityLabel={`Use model ${modelDisplayName(model)}, ${subtitle}`}
+        accessibilityLabel={`Use model ${title}, ${subtitle}`}
       />
     );
   };

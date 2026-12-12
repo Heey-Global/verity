@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { legacyAdministratorId } from './view-state-routes.js';
 import { existsSync, readdirSync } from 'node:fs';
 import { SealedError, type EventStore } from '@verity/store';
@@ -29,22 +30,25 @@ interface InstanceProjection {
   done?: Promise<void>;
 }
 
-const instanceProjection = new WeakMap<OpenCodeSettingsStore, InstanceProjection>();
+const instanceProjection = new Map<string, InstanceProjection>();
 
 export function refreshInstanceOpenCodeConfig(
   store: OpenCodeSettingsStore,
   secretRoot: string,
   port: number | undefined,
 ): Promise<void> {
+  const path = resolve(secretRoot);
   const projection: InstanceProjection = {};
-  instanceProjection.set(store, projection);
+  instanceProjection.set(path, projection);
   projection.done = (async () => {
     const accounts = await openCodeProvidersFor(store, legacyAdministratorId);
     const settings = await store.getVeritySettings();
-    const latest = instanceProjection.get(store);
+    const latest = instanceProjection.get(path);
     if (latest !== projection) return latest?.done;
     materializeOpenCodeSettings(settings, secretRoot, port, undefined, accounts);
-  })();
+  })().finally(() => {
+    if (instanceProjection.get(path) === projection) instanceProjection.delete(path);
+  });
   return projection.done;
 }
 
