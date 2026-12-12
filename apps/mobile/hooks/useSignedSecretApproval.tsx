@@ -93,12 +93,9 @@ export function useSignedSecretApproval(
         try {
           const deviceApproval = await signSecretUse(client, card.projectId, card, use());
           await submit(deviceApproval, options);
-          // Decided: stays latched, so a further tap signs nothing more.
-          return;
-        } catch (cause) {
+        } finally {
           busy.current = false;
           setDeciding(false);
-          throw cause;
         }
       };
       const fail = (cause: unknown) =>

@@ -42,6 +42,9 @@ export function requestDevServerApproval(
   request: Omit<DevServerApprovalRequest, 'resolve'>,
 ): Promise<ManagedDevServer[] | null> {
   if (current !== undefined) return Promise.resolve(null);
+  // Without the host nobody could answer, and the caller would wait forever.
+  if (listeners.size === 0)
+    return Promise.reject(new Error('Approving this server is not available here.'));
   return new Promise((resolve) => {
     current = {
       ...request,
