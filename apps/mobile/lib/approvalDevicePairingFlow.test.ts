@@ -70,14 +70,19 @@ afterEach(() => jest.useRealTimers());
 describe('waiting for the other device', () => {
   const signal = () => new AbortController().signal;
 
-  it('reads until the step arrived, through a relay that was briefly away', async () => {
-    const { client, get } = relay([waiting, new VerityApiError(503, 'away'), answered]);
+  it('reads until the step arrived, through a relay that was briefly away or busy', async () => {
+    const { client, get } = relay([
+      waiting,
+      new VerityApiError(503, 'away'),
+      new VerityApiError(429, 'slow down'),
+      answered,
+    ]);
     await expect(
       settle(
         waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal(), pairingDeadline()),
       ),
     ).resolves.toBe(answered);
-    expect(get).toHaveBeenCalledTimes(3);
+    expect(get).toHaveBeenCalledTimes(4);
   });
 
   // Denied, cancelled and expired requests are all gone from the relay.

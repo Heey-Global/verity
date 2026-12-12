@@ -104,14 +104,18 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
     try {
       // The Safe and its import key serve the whole server; any visible project reaches them.
       const projectId = (await client.listProjects())[0]?.id;
+      if (!mounted.current) return;
       if (projectId === undefined) {
         setError('Secret approvals are available once you have a project.');
         return;
       }
-      setLoaded({ ...(await loadApprovalDevices(client, projectId)), projectId });
+      const state = await loadApprovalDevices(client, projectId);
+      if (!mounted.current) return;
+      setLoaded({ ...state, projectId });
       setError(undefined);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not load the devices.');
+      if (mounted.current)
+        setError(cause instanceof Error ? cause.message : 'Could not load the devices.');
     }
   }, [client]);
 

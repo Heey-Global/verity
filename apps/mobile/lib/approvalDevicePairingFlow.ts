@@ -74,8 +74,11 @@ export async function waitForPairing(
       if (error instanceof VerityApiError && error.status === 404) return 'expired';
       // `fetch` reports an unreachable relay as a TypeError; a reply it got is parsed
       // into a VerityApiError or fails its schema, and the latter would fail again.
+      // Both devices read often; a relay that asks to slow down is still there.
       const transient =
-        error instanceof VerityApiError ? error.status >= 500 : error instanceof TypeError;
+        error instanceof VerityApiError
+          ? error.status >= 500 || error.status === 408 || error.status === 429
+          : error instanceof TypeError;
       if (!transient) throw error;
     }
     if (pairing !== undefined && ready(pairing)) return pairing;

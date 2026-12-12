@@ -170,8 +170,9 @@ describe('Secret approvals', () => {
     });
     await render(<SecretApprovalsScreen />);
     await fireEvent.press(await screen.findByText('Deny'));
-    expect(cancel).toHaveBeenCalledWith('p1');
     await waitFor(() => expect(screen.queryByText('Let iPad approve secrets?')).toBeNull());
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledWith('p1');
   });
 
   // Withdrawing it there would end the request another device is confirming.

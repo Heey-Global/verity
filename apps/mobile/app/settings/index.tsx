@@ -179,7 +179,7 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
           ({ devices, personId }) =>
             active && setApprovalDeviceCount(devices.filter((d) => d.personId === personId).length),
         )
-        .catch(() => undefined);
+        .catch(() => active && setApprovalDeviceCount(null));
       return () => {
         active = false;
       };

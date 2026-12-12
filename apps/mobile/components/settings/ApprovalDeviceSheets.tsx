@@ -207,8 +207,6 @@ export function ConfirmDeviceSheet({
   // this device should not do that for someone else just because this screen is open.
   const foreign = request.personId !== ownPersonId;
   const [taken, setTaken] = useState(!foreign);
-  // Whether the request is this device's: before that, another device may be confirming it.
-  const [ours, setOurs] = useState(false);
 
   // Once this device answered, no other device can take the request up. Leaving it
   // unconfirmed, however the sheet or screen closes, withdraws it, so the new device
@@ -223,7 +221,6 @@ export function ConfirmDeviceSheet({
     answerAndCompare(client, projectId, request.id, controller.signal, () => {
       answered = true;
       if (closed) release();
-      else setOurs(true);
     })
       .then((result) => {
         if (controller.signal.aborted) return;
@@ -242,13 +239,9 @@ export function ConfirmDeviceSheet({
     };
   }, [client, projectId, request.id, taken]);
 
-  // Withdraws the request once it is this device's; before, it only closes the sheet, and
-  // an answer still arriving is withdrawn as the sheet goes.
-  const deny = () => {
-    if (ours)
-      void client.safeSecrets.approvalDevices.pairings.cancel(request.id).catch(() => undefined);
-    onClose();
-  };
+  // Closing withdraws the request once it is this device's (see above); before, another
+  // device may be confirming it, so Deny then only closes the sheet.
+  const deny = onClose;
   const comparison = state.phase === 'expired' ? undefined : state.comparison;
   const confirm = () => {
     if (comparison === undefined) return;
