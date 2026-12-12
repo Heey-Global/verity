@@ -273,7 +273,8 @@ export function OpenCodeModelList({ intro, models }: { intro: string; models: re
 export function useModelChoice(
   saved: readonly string[],
   save: (disabled: string[]) => Promise<void>,
-  onError: (message: string) => void,
+  /** Reports a failed save; `undefined` clears an earlier one. */
+  onError: (message: string | undefined) => void,
 ) {
   const [pending, setPending] = useState<Set<string> | null>(null);
   const queued = useRef<Set<string> | null>(null);
@@ -287,6 +288,7 @@ export function useModelChoice(
         const next = queued.current;
         queued.current = null;
         try {
+          onError(undefined);
           await save([...next].sort());
         } catch (caught) {
           onError(caught instanceof Error ? caught.message : 'Could not save the model choice');

@@ -47,13 +47,15 @@ export default function OpenCodeAccountScreen() {
  */
 function NamedOpenCodeAccount({ client, account }: { client: VerityClient; account: string }) {
   const [connection, setConnection] = useState<ProviderConnection>();
+  const [named, setNamed] = useState(false);
   const [error, setError] = useState<string>();
   useEffect(() => {
     if (account === 'add') return;
     let active = true;
     void client.listProviderConnections().then(
-      ({ connections }) => {
+      ({ connections, openCodeNamedAccounts }) => {
         if (!active) return;
+        setNamed(openCodeNamedAccounts === true);
         const found = connections.find(
           (item) => item.id === account && item.provider === 'opencode' && !item.managed,
         );
@@ -71,7 +73,8 @@ function NamedOpenCodeAccount({ client, account }: { client: VerityClient; accou
   }, [account, client]);
 
   if (account === 'add') return <OpenCodeAccountView client={client} account="add" />;
-  if (connection?.catalogModels !== undefined)
+  // Edited in place only where the account screen offers it.
+  if (named && connection?.catalogModels !== undefined)
     return (
       <Redirect href={{ pathname: '/settings/ai-accounts/account', params: { id: account } }} />
     );

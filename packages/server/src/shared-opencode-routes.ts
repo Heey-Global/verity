@@ -216,6 +216,8 @@ export function installSharedOpenCode(
       return reply
         .code(409)
         .send({ error: 'the shared OpenCode access changed; reload and retry' });
+    // Removed between reading it and writing the choice.
+    if (!changed) return reply.code(404).send({ error: 'no shared access' });
     return reply.code(204).send();
   });
 
