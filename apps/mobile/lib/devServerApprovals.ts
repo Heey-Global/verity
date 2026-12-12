@@ -33,11 +33,15 @@ export function currentDevServerApproval(): DevServerApprovalRequest | undefined
   return current;
 }
 
-/** Shows the card for `server`; a request still open is answered as not approved. */
+/**
+ * Shows the card for `server`. While another card is open, which may already be signing,
+ * this one is answered as not approved: replacing it could hide an approval that the
+ * Server still records.
+ */
 export function requestDevServerApproval(
   request: Omit<DevServerApprovalRequest, 'resolve'>,
 ): Promise<ManagedDevServer[] | null> {
-  current?.resolve(null);
+  if (current !== undefined) return Promise.resolve(null);
   return new Promise((resolve) => {
     current = {
       ...request,

@@ -378,7 +378,9 @@ export function SecretApprovalCard({
               <Button
                 label={`${
                   plaintext
-                    ? 'Allow plaintext once'
+                    ? actions.signed && actions.allowLabel !== undefined
+                      ? `${actions.allowLabel} plaintext`
+                      : 'Allow plaintext once'
                     : remembering
                       ? 'Allow and remember'
                       : (actions.allowLabel ?? 'Allow once')
