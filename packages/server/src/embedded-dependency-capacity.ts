@@ -30,6 +30,8 @@ export function createEmbeddedDependencyCapacity(
       );
     },
     undefined,
+    // Same runtime, daemon and Docker environment as the lease bridge above: an
+    // empty generation inventory is only evidence on the daemon that ran it.
     (lease) =>
       runtime.capacityOwnerEnded({
         projectId: lease.projectId,
