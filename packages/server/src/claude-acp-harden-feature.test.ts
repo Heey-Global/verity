@@ -632,6 +632,31 @@ console.log(JSON.stringify({exec, reload, supported, results,
     expect(await readFile(plugin, 'utf8')).toBe(once);
   });
 
+  it('blocks plugin advertising in the 0.115.1 combined-command filter', async () => {
+    const dir = await pluginPackage();
+    const slash = path.join(dir, 'dist/slash-commands.js');
+    const source = `export function getAvailableSlashCommands(commands) {
+    return [
+        ...commands,
+    ].filter((command) => {
+        return !/\\s/.test(command.name);
+    });
+}`;
+    await writeFile(slash, source);
+    const result = await harden(dir);
+    expect(result.code, result.out).toBe(0);
+    const once = await readFile(slash, 'utf8');
+    expect((await harden(dir)).code).toBe(0);
+    expect(await readFile(slash, 'utf8')).toBe(once);
+    await writeFile(
+      slash,
+      source.replace('    ].filter((command) => {', '    ].filter((entry) => {'),
+    );
+    const drift = await harden(dir);
+    expect(drift.code).toBe(1);
+    expect(drift.out).toContain('plugin hardening anchor');
+  });
+
   it.each([
     ['plugin-command.js', 'const [, ...words] = text.split(/\\s+/);'],
     ['adapter-command.js', 'entries.push(PLUGIN_AVAILABLE_COMMAND);'],

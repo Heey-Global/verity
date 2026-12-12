@@ -374,13 +374,26 @@ async function hardenPlugins(packageDir) {
   let slash = await readOptional(slashFile);
   if (slash === undefined) fail('plugin-command.js exists without slash-commands.js');
   if (!slash.includes(PLUGIN_MARKER)) {
-    slash = replaceRequired(
-      slash,
-      '    const UNSUPPORTED_COMMANDS = [',
-      `    /* ${PLUGIN_MARKER}: also hide commands advertised by Claude Code. */
+    if (slash.includes('    const UNSUPPORTED_COMMANDS = [')) {
+      slash = replaceRequired(
+        slash,
+        '    const UNSUPPORTED_COMMANDS = [',
+        `    /* ${PLUGIN_MARKER}: also hide commands advertised by Claude Code. */
     const UNSUPPORTED_COMMANDS = ["plugin", "plugins", "marketplace",`,
-      slashFile,
-    );
+        slashFile,
+      );
+    } else {
+      // 0.115.1 filters the combined CLI and adapter entries at the return seam.
+      slash = replaceRequired(
+        slash,
+        '    ].filter((command) => {',
+        `    ].filter((command) => {
+        /* ${PLUGIN_MARKER}: also hide commands advertised by Claude Code. */
+        if (["plugin", "plugins", "marketplace"].includes(command.name))
+            return false;`,
+        slashFile,
+      );
+    }
   }
   await writeFile(slashFile, slash);
   await writeFile(file, plugin);
