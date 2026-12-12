@@ -183,6 +183,22 @@ describe('a request with several secrets', () => {
     ).resolves.toMatchObject({ status: 409, code: 'device_approval_mixed' });
   });
 
+  it('does not blame a Doppler secret for a stored secret that is no longer available', async () => {
+    await expect(
+      checkSignedDecision(
+        { ...protectedIssuer, store: deps('none', [issuer]).store },
+        {
+          projectId: 'shop',
+          toolName: 'verity_http_request',
+          request: jwt,
+          approval: undefined,
+          scope: undefined,
+          edited: false,
+        },
+      ),
+    ).resolves.toMatchObject({ code: 'device_approval_required' });
+  });
+
   it('still describes the other secrets when one is no longer available', async () => {
     const card = await secretApprovalCard(
       { ...protectedIssuer, store: deps('none', [issuer]).store },
@@ -285,6 +301,10 @@ describe('deciding a card with a protected secret (ADR 0038)', () => {
     await expect(decide(undefined, { scope: 'once' }, unreadable)).resolves.toEqual({ ok: true });
     await expect(decide(undefined, { scope: 'session' }, unreadable)).resolves.toMatchObject({
       status: 409,
+      code: 'secret_protection_unknown',
+    });
+    // A statement the Server cannot compare is refused for the reason that applies.
+    await expect(decide(await signed(), {}, unreadable)).resolves.toMatchObject({
       code: 'secret_protection_unknown',
     });
     // A reference no built-in secret serves is not an unknown protection state.

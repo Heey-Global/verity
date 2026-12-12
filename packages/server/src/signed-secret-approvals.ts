@@ -140,7 +140,10 @@ export async function checkSignedDecision(
     // request no built-in secret can serve; the run reports it as it always did.
     unknown = error instanceof SecretProtectionUnknownError;
   }
-  if (unknown && input.scope !== undefined && input.scope !== 'once')
+  if (
+    unknown &&
+    (input.approval !== undefined || (input.scope !== undefined && input.scope !== 'once'))
+  )
     return refused(
       409,
       'secret_protection_unknown',
@@ -157,11 +160,7 @@ export async function checkSignedDecision(
       'This request cannot use a protected secret yet. Nothing ran.',
     );
   // The Safe signs and serves a protected request only when it holds every secret.
-  if (
-    needed &&
-    card !== undefined &&
-    card.secrets.length !== new Set(aliasesOf(input.toolName, input.request)).size
-  )
+  if (needed && (await namesDoppler(deps, input.projectId, input.toolName, input.request)))
     return refused(
       409,
       'device_approval_mixed',
@@ -193,6 +192,23 @@ export async function checkSignedDecision(
       'The request or its secrets changed. Open the request again. Nothing ran.',
     );
   return { ok: true };
+}
+
+/** Whether a request names a secret that is not stored in Verity. */
+async function namesDoppler(
+  deps: SignedSecretApprovalDeps,
+  projectId: string,
+  toolName: string,
+  request: unknown,
+): Promise<boolean> {
+  const sources = await deps.getProjectBindings(projectId);
+  return (aliasesOf(toolName, request) ?? []).some((alias) => {
+    try {
+      return resolveSecretReference(sources, alias).builtin === undefined;
+    } catch {
+      return true;
+    }
+  });
 }
 
 function statementMatches(

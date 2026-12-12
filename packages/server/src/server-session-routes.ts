@@ -462,8 +462,18 @@ export function installSessionRoutes(
                         tool: saved.toolName,
                         input: cardRequest(parseSavedInput(saved.canonicalInput)),
                       };
-              // Not a card this Server wrote; the conductor answers it as it always did.
-              if (session?.projectId == null || card === undefined) return { ok: true };
+              // Not a card this Server wrote (every secret card has its event or saved
+              // record); the conductor answers it as it always did. A statement for it
+              // cannot be checked, so it is not taken.
+              if (session?.projectId == null || card === undefined)
+                return decision.approval === undefined
+                  ? { ok: true }
+                  : {
+                      ok: false,
+                      status: 409,
+                      code: 'device_approval_stale',
+                      error: 'This request is no longer open. Nothing ran.',
+                    };
               return checkSignedDecision(deps.signedSecretApprovals!, {
                 projectId: session.projectId,
                 toolName: card.tool,

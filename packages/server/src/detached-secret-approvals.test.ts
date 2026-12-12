@@ -485,3 +485,24 @@ it.each([
     }
   },
 );
+
+// One gateway serves live and saved cards alike (server-mcp-routes spreads these hooks
+// into it); without the hook every signed use would reach the Safe unsigned (ADR 0038).
+it('gives the gateway the held device approvals of live and saved cards', async () => {
+  const { installDetachedSecretApprovals } = await import('./detached-secret-approvals.js');
+  const { createSignedApprovalHold } = await import('./signed-secret-approvals.js');
+  const hold = createSignedApprovalHold(() => Date.parse('2026-12-12T10:01:00Z'));
+  const approval = { statement: { expiresAt: '2026-12-12T10:05:00Z' } } as never;
+  hold.hold('s', 'tool-1', approval);
+  const gateway = installDetachedSecretApprovals(
+    {} as Parameters<typeof installDetachedSecretApprovals>[0],
+    {
+      eventStore: {},
+      mcpGateway: {},
+      signedApprovalHold: hold,
+    } as unknown as Parameters<typeof installDetachedSecretApprovals>[1],
+    {} as Conductor,
+    async () => true,
+  );
+  expect(gateway.takeDeviceApproval?.('s', 'tool-1')).toBe(approval);
+});
