@@ -222,9 +222,10 @@ describe('settings index — destinations', () => {
     expect(mockPush).toHaveBeenCalledWith('/settings/secret-approvals');
     await unmount();
 
-    list.mockRejectedValue(new Error('not found'));
+    list.mockClear().mockRejectedValue(new Error('not found'));
     await render(<SettingsIndexScreen />);
-    await screen.findByText('3 connected').catch(() => undefined);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await act(async () => undefined);
     expect(screen.queryByText('Secret approvals')).toBeNull();
   });
 

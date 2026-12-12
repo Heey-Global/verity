@@ -238,6 +238,19 @@ describe('handlePushResponse', () => {
     expect(openApprovals).toHaveBeenCalledTimes(1);
     expect(navigate).not.toHaveBeenCalled();
     expect(outbox.enqueue).not.toHaveBeenCalled();
+    // Dismissing the notification is no request to open anything.
+    await handlePushResponse(
+      response('com.apple.UNNotificationDismissActionIdentifier', { kind }),
+      outbox,
+      navigate,
+      'device-1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      openApprovals,
+    );
+    expect(openApprovals).toHaveBeenCalledTimes(1);
   });
 
   it('enqueues a permission allow into the outbox', async () => {

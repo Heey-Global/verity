@@ -4,6 +4,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
   DEVICE_APPROVAL_MAX_SECONDS,
+  DEVICE_PAIRING_MAX_SECONDS,
   approvalDeviceEnrollmentSchema,
   deviceApprovalSigningText,
   devicePairingCommitmentPreimage,
@@ -26,6 +27,7 @@ import { z } from 'zod';
 import type { TransportRequestInit } from './api.js';
 
 export {
+  DEVICE_PAIRING_MAX_SECONDS,
   approvalDeviceEnrollmentSchema,
   deviceApprovalSigningText,
   type ApprovalDevice,

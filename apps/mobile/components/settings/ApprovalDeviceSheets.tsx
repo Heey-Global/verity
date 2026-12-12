@@ -236,9 +236,13 @@ export function ConfirmDeviceSheet({
     <Sheet
       visible
       title={`Let ${request.label} approve secrets?`}
-      onClose={deny}
+      // Swiping the sheet away only closes it: another device may be confirming this
+      // request, and withdrawing it takes the explicit Deny.
+      onClose={onClose}
       footer={
-        state.phase === 'expired' ? (
+        // Without an answer of its own (another device answered first) this device has
+        // nothing to confirm or deny.
+        state.phase === 'expired' || (state.phase === 'failed' && comparison === undefined) ? (
           <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
         ) : (
           <View style={styles.actions}>
@@ -249,7 +253,13 @@ export function ConfirmDeviceSheet({
               loading={state.phase === 'confirming'}
               onPress={confirm}
             />
-            <Button label="Deny" variant="secondary" fullWidth onPress={deny} />
+            <Button
+              label="Deny"
+              variant="secondary"
+              fullWidth
+              disabled={state.phase === 'confirming'}
+              onPress={deny}
+            />
           </View>
         )
       }

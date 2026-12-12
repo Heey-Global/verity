@@ -87,10 +87,30 @@ describe('waiting for the other device', () => {
 
   it('ends as expired after five minutes even if the relay still lists it', async () => {
     const { client } = relay([waiting]);
+    await expectExpiredAfterFiveMinutes(client);
+  });
+
+  // Otherwise the sheet spins on "Waiting" and never offers new numbers.
+  it('ends as expired after five minutes while the relay stays out of reach', async () => {
+    const { client } = relay([new VerityApiError(503, 'away')]);
+    await expectExpiredAfterFiveMinutes(client);
+  });
+
+  async function expectExpiredAfterFiveMinutes(client: VerityClient) {
     const result = waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal());
     for (let i = 0; i < 5 * 60_000; i += PAIRING_POLL_MS * 20)
       await jest.advanceTimersByTimeAsync(PAIRING_POLL_MS * 20);
     await expect(result).resolves.toBe('expired');
+  }
+
+  // A device whose clock runs ahead of the Server's would otherwise see every request
+  // as expired the moment it starts.
+  it("keeps waiting on a request whose expiry this device's clock has already passed", async () => {
+    const skewed = { ...waiting, expiresAt: new Date(NOW - 60_000).toISOString() };
+    const { client } = relay([skewed, answered]);
+    await expect(
+      settle(waitForPairing(client, 'p1', (p) => p.state !== 'waiting', signal())),
+    ).resolves.toBe(answered);
   });
 
   it('stops at a refusal rather than asking again', async () => {

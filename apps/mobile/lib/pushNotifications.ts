@@ -10,6 +10,7 @@ import type { MeetingPrompt } from './meetingPrompts';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import {
+  DEFAULT_ACTION_IDENTIFIER,
   VerityApiError,
   PUSH_NOTIFICATION_CATEGORIES,
   createPushOutbox,
@@ -264,7 +265,7 @@ export async function handlePushResponse(
   // Carries no ids at all: the screen reads the registry and open requests from the
   // current server, so a push left over from another server shows nothing of its own.
   if (isSafeDevicePush(data)) {
-    navigateToSecretApprovals?.();
+    if (response.actionIdentifier === DEFAULT_ACTION_IDENTIFIER) navigateToSecretApprovals?.();
     return;
   }
   // Calendar meetings carry no `sessionId` either. The pairing check matters more here:

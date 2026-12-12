@@ -170,4 +170,26 @@ describe('Secret approvals', () => {
     expect(cancel).toHaveBeenCalledWith('p1');
     await waitFor(() => expect(screen.queryByText('Let iPad approve secrets?')).toBeNull());
   });
+
+  // Withdrawing it there would end the request another device is confirming.
+  it('only closes when another device answered first', async () => {
+    const { cancel } = setup({ devices: [iphone, ipad], thisDevice: iphone }, [request]);
+    mockCompare.mockRejectedValue(new Error('Another device already answered this request.'));
+    await render(<SecretApprovalsScreen />);
+    expect(await screen.findByText('Another device already answered this request.')).toBeTruthy();
+    expect(screen.queryByText('Deny')).toBeNull();
+    await fireEvent.press(screen.getAllByText('Close').at(-1)!);
+    expect(cancel).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText('Let iPad approve secrets?')).toBeNull());
+  });
+
+  // Another device may be confirming it; only the explicit Deny withdraws a request.
+  it('keeps the request when the sheet is dismissed', async () => {
+    const { cancel } = setup({ devices: [iphone], thisDevice: iphone }, [request]);
+    mockCompare.mockReturnValue(new Promise(() => undefined));
+    await render(<SecretApprovalsScreen />);
+    await screen.findByText('Let iPad approve secrets?');
+    await fireEvent.press(screen.getAllByLabelText('Close').at(0)!);
+    expect(cancel).not.toHaveBeenCalled();
+  });
 });

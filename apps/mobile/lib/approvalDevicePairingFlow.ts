@@ -2,6 +2,7 @@
 // as the screens drive them: the relay is polled until the other device took its step,
 // and a request that is gone or past its five minutes ends as expired.
 import {
+  DEVICE_PAIRING_MAX_SECONDS,
   VerityApiError,
   type DevicePairing,
   type DevicePairingAnswer,
@@ -47,6 +48,9 @@ const sleep = (ms: number, signal: AbortSignal) =>
  * Reads the request until `ready` holds. A request the relay no longer has was denied,
  * cancelled or expired; to the person all three mean the same: these numbers are over.
  * A failed read is retried, as the relay may just be briefly out of reach.
+ *
+ * The deadline is this device's own, from when it started waiting: it holds while the
+ * relay is unreachable, and does not depend on this device's clock matching the Server's.
  */
 export async function waitForPairing(
   client: VerityClient,
@@ -55,17 +59,18 @@ export async function waitForPairing(
   signal: AbortSignal,
   now: () => number = Date.now,
 ): Promise<DevicePairing | 'expired'> {
+  const deadline = now() + DEVICE_PAIRING_MAX_SECONDS * 1000;
   for (;;) {
     if (signal.aborted) throw new PairingAbortedError();
     try {
       const pairing = await client.safeSecrets.approvalDevices.pairings.get(id);
       if (ready(pairing)) return pairing;
-      if (Date.parse(pairing.expiresAt) <= now()) return 'expired';
     } catch (error) {
       if (error instanceof VerityApiError && error.status === 404) return 'expired';
       // Refused for good: retrying the same read cannot help.
       if (error instanceof VerityApiError && error.status >= 400 && error.status < 500) throw error;
     }
+    if (now() >= deadline) return 'expired';
     await sleep(PAIRING_POLL_MS, signal);
   }
 }

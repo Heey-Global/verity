@@ -2,7 +2,7 @@
 // (docs/adr/0038-device-signed-approvals.md). It lists the person's own devices, removes
 // one, adds this device by comparing digits, and confirms another device's request.
 import type { DevicePairing, RegisteredApprovalDevice, VerityClient } from '@verity/mobile';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import {
@@ -90,6 +90,8 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
   const [request, setRequest] = useState<DevicePairing | undefined>(undefined);
   // Requests this device denied or finished; the relay may list them a moment longer.
   const [handled] = useState(() => new Set<string>());
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(reloadTimer.current), []);
 
   const load = useCallback(async () => {
     try {
@@ -114,7 +116,8 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
   // A device that approves picks up requests to confirm, such as the one a push announced.
   const approves = loaded?.thisDevice !== undefined;
   useEffect(() => {
-    if (!approves || request !== undefined || adding) return;
+    // Not over another dialog: a request would otherwise open on top of a removal.
+    if (!approves || request !== undefined || adding || removing !== undefined || busy) return;
     let stopped = false;
     const look = async () => {
       const pairings: DevicePairing[] = await client.safeSecrets.approvalDevices.pairings
@@ -129,7 +132,7 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
       stopped = true;
       clearInterval(timer);
     };
-  }, [approves, request, adding, client, handled]);
+  }, [approves, request, adding, removing, busy, client, handled]);
 
   const own =
     loaded === undefined
@@ -262,7 +265,8 @@ function SecretApprovalsView({ client }: { client: VerityClient }) {
             handled.add(request.id);
             setRequest(undefined);
             // The new device registers itself next; show it once it did.
-            setTimeout(() => void load(), REQUEST_POLL_MS);
+            clearTimeout(reloadTimer.current);
+            reloadTimer.current = setTimeout(() => void load(), REQUEST_POLL_MS);
           }}
         />
       ) : null}
