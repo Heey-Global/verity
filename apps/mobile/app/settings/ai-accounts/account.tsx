@@ -231,6 +231,8 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
           </Group>
           {ownOpenCode === undefined ? null : (
             <OwnOpenCodeAccount
+              // Its fields start from one account; another account starts afresh.
+              key={id}
               client={client}
               account={ownOpenCode}
               refresh={refresh}
