@@ -15,6 +15,7 @@ import {
 import type { EventStore } from '@verity/store';
 
 import { resolveSecretReference, type ProjectSecretSource } from './doppler-secret-reference.js';
+import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 
 /**
  * Device-signed approvals of protected secrets (ADR 0038) on the Server's side: what a
@@ -134,11 +135,11 @@ export async function checkSignedDecision(
   try {
     card = await secretApprovalCard(deps, input.projectId, input.toolName, input.request);
   } catch (error) {
-    // Without the Safe's answer the Server cannot tell. Once is still fine: the Safe
-    // refuses an unsigned use of a protected secret when the run reaches it. A standing
-    // grant is not, since a protected secret could never use it. Any other failure is a
-    // request no built-in secret can serve; the run reports it as it always did.
-    unknown = error instanceof SecretProtectionUnknownError;
+    // Without the Safe's or the store's answer the Server cannot tell. Once is still
+    // fine: the Safe refuses an unsigned use of a protected secret when the run reaches
+    // it. A standing grant is not, since a protected secret could never use it. Only a
+    // reference that resolves to nothing is known to need no device; its run fails.
+    unknown = !(error instanceof DopplerSecretResolutionError);
   }
   if (
     unknown &&

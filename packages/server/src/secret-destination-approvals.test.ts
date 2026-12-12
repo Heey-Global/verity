@@ -128,6 +128,7 @@ describe('protected secrets on the approval card (ADR 0038)', () => {
     ['verity_http_request', request('https://api.stripe.com/v1/charges')],
     ['verity_http_request', request('https://10.0.0.1/v1')],
     ['verity_secret_run', { command: ['/usr/bin/true'], secrets: [] }],
+    ['verity_docker', { action: 'ps' }],
   ])('always sets the field on a %s card, even when it has nothing to say', async (tool, input) => {
     const failing = createSecretDestinationApprovals({
       store,

@@ -95,7 +95,8 @@ export function createSecretDestinationApprovals(deps: {
           secretDelivery: await delivery(projectId, request),
           secretApproval: await secretApproval(projectId, toolName, request),
         };
-      if (toolName !== 'verity_http_request') return { secretDestination: undefined };
+      if (toolName !== 'verity_http_request')
+        return { secretDestination: undefined, secretApproval: undefined };
       const approval = { secretApproval: await secretApproval(projectId, toolName, request) };
       const parsed = brokeredHttpRequestSchema.safeParse(request);
       if (!parsed.success) return { secretDestination: undefined, ...approval };

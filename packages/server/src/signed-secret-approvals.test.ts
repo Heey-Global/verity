@@ -307,6 +307,18 @@ describe('deciding a card with a protected secret (ADR 0038)', () => {
     await expect(decide(await signed(), {}, unreadable)).resolves.toMatchObject({
       code: 'secret_protection_unknown',
     });
+    // Nor can it tell when the store fails.
+    const storeDown = { ...deps(), getProjectBindings: () => Promise.reject(new Error('db down')) };
+    await expect(
+      checkSignedDecision(storeDown, {
+        projectId: 'shop',
+        toolName: 'verity_http_request',
+        request,
+        approval: undefined,
+        scope: 'project',
+        edited: false,
+      }),
+    ).resolves.toMatchObject({ code: 'secret_protection_unknown' });
     // A reference no built-in secret serves is not an unknown protection state.
     await expect(
       decide(undefined, {
