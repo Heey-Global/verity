@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { positiveVersionSchema, secretContractIdSchema, sha256HexSchema } from './common.js';
 import { MAX_MANAGED_DEV_SERVER_SECRETS, secretProtectionSchema } from './device-approval.js';
-import { brokeredHttpRequestAliases, type BrokeredHttpRequest } from './tool.js';
+import {
+  brokeredHttpRequestAliases,
+  type BrokeredHttpRequest,
+  type TrustedCliRequest,
+} from './tool.js';
 
 /**
  * What the Server writes onto an approval card about the built-in secrets a request names
@@ -67,5 +71,40 @@ export function httpApprovalSecrets(card: SecretApprovalCard, request: BrokeredH
     // Only what the statement signs: the protection mark is not part of it.
     const { alias: name, secretId, version, ownerProjectId, valueSha256 } = entry;
     return { alias: name, secretId, version, ownerProjectId, valueSha256 };
+  });
+}
+
+/** How the card says one secret of a command reaches it (the card's `secretDelivery`). */
+export type SecretApprovalDelivery =
+  | { reference: string; delivery: 'placeholder'; destinations: readonly string[] }
+  | { reference: string; delivery: 'plaintext' };
+
+/**
+ * The `secrets` of a `cli` statement for `request`: one entry per environment variable,
+ * in request order, with the delivery the card names for its secret. Throws when the
+ * card or the delivery lacks a secret, since the Safe refuses a statement that leaves
+ * one out. Destinations are sorted, as the Safe compares them.
+ */
+export function cliApprovalSecrets(
+  card: SecretApprovalCard,
+  request: Pick<TrustedCliRequest, 'secrets'>,
+  delivery: readonly SecretApprovalDelivery[],
+) {
+  const byAlias = new Map(card.secrets.map((entry) => [entry.alias, entry]));
+  const deliveryOf = new Map(delivery.map((entry) => [entry.reference, entry]));
+  return request.secrets.map(({ secretAlias, env }) => {
+    const entry = byAlias.get(secretAlias);
+    const how = deliveryOf.get(secretAlias);
+    if (entry === undefined) throw new TypeError(`the card does not describe ${secretAlias}`);
+    if (how === undefined) throw new TypeError(`the card names no delivery for ${secretAlias}`);
+    const { alias, secretId, version, ownerProjectId, valueSha256 } = entry;
+    const signed = { alias, secretId, version, ownerProjectId, valueSha256, env };
+    return how.delivery === 'placeholder'
+      ? {
+          ...signed,
+          delivery: 'placeholder' as const,
+          destinations: [...how.destinations].sort(),
+        }
+      : { ...signed, delivery: 'plaintext' as const };
   });
 }

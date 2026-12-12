@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  cliApprovalSecrets,
   deviceApprovalStatementSchema,
   httpApprovalSecrets,
   secretApprovalCardSchema,
@@ -69,5 +70,53 @@ describe('secret approval card (ADR 0038)', () => {
       secretApprovalCardSchema.safeParse({ ...card, secrets: [{ ...entry('A'), extra: 1 }] })
         .success,
     ).toBe(false);
+  });
+
+  const cli = {
+    secrets: [
+      { secretAlias: 'ATTENDEE_API_KEY', env: 'API_KEY' },
+      { secretAlias: 'ATTENDEE_API_KEY', env: 'BACKUP_KEY' },
+      { secretAlias: 'UNUSED', env: 'OTHER' },
+    ],
+  };
+  const delivery = [
+    {
+      reference: 'ATTENDEE_API_KEY',
+      delivery: 'placeholder' as const,
+      destinations: ['z.example.com', 'api.example.com'],
+    },
+    { reference: 'UNUSED', delivery: 'plaintext' as const },
+  ];
+
+  it('yields one cli entry per variable that a cli statement accepts', () => {
+    const secrets = cliApprovalSecrets(card, cli, delivery);
+    expect(secrets.map(({ env, delivery: how }) => [env, how])).toEqual([
+      ['API_KEY', 'placeholder'],
+      ['BACKUP_KEY', 'placeholder'],
+      ['OTHER', 'plaintext'],
+    ]);
+    // Sorted as the Safe compares them; an unsorted list would fail its comparison.
+    expect(secrets[0]).toMatchObject({ destinations: ['api.example.com', 'z.example.com'] });
+    expect(
+      deviceApprovalStatementSchema.safeParse({
+        v: 1,
+        kind: 'cli',
+        safe: 'a'.repeat(64),
+        approvalId: 'AAECAwQFBgcICQoLDA0ODw',
+        deviceKeyId: 'c'.repeat(64),
+        issuedAt: '2026-12-12T10:00:00Z',
+        expiresAt: '2026-12-12T10:05:00Z',
+        projectId: card.projectId,
+        secrets,
+        requestSha256: 'd'.repeat(64),
+      }).success,
+    ).toBe(true);
+  });
+
+  it('refuses a cli request whose secret the card or its delivery lacks', () => {
+    expect(() =>
+      cliApprovalSecrets(card, { secrets: [{ secretAlias: 'OTHER_KEY', env: 'X' }] }, delivery),
+    ).toThrow(/OTHER_KEY/u);
+    expect(() => cliApprovalSecrets(card, cli, delivery.slice(0, 1))).toThrow(/UNUSED/u);
   });
 });
