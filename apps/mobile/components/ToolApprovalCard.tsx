@@ -84,6 +84,8 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
                 onceOnly: true,
                 allowUnavailable: signed.unavailable !== undefined,
                 deciding: actions.deciding || signed.deciding,
+                // Signed and on its way: a Deny now would race the approval.
+                disabled: actions.disabled || signed.deciding,
                 allow: () => signed.allow(),
                 allowPlaintext: () => signed.allow({ plaintext: true }),
                 allowAndRemember: undefined,

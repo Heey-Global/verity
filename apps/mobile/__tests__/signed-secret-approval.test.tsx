@@ -151,6 +151,9 @@ it('signs once while an approval is under way', async () => {
   await fireEvent.press(button);
   await act(async () => undefined);
   expect(sign).toHaveBeenCalledTimes(1);
+  // Nor can Deny race the approval that is being signed.
+  await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
+  expect(decide).not.toHaveBeenCalledWith({ behavior: 'deny' });
   await act(async () => finish(signature));
   expect(decide).toHaveBeenCalledTimes(1);
 });
