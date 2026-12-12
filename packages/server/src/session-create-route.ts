@@ -131,6 +131,13 @@ export function registerSessionCreateRoute(
     //     for the transition to 'active', then re-issues this POST).
     // A malformed `project` (parseOwnerRepo returns undefined) was already
     // rejected by the Zod refine above → 400 before this branch.
+    if (
+      (body.projectId !== undefined || body.project !== undefined) &&
+      !deps.isProjectSessionModel(body.model)
+    ) {
+      reply.code(400);
+      return { error: deps.PROJECT_MODEL_ERROR };
+    }
     let projectId: string | undefined;
     let projectWorktree: string | undefined;
     let projectSettings: ProjectSettingsRecord | undefined;

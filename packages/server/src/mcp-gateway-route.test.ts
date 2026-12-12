@@ -21,6 +21,7 @@ import {
 
 import {
   SANDBOX_USER,
+  addExecutingMemberWithClaude,
   TEST_GID,
   TEST_UID,
   build,
@@ -56,10 +57,7 @@ async function implementByChatInstruction(plan: string) {
     worktree: '/tmp/verity-planning-s1',
     model: 'claude-opus-5',
   });
-  await sql`insert into users (id, role, status) values ('u1', 'member', 'active')`.execute(ctx.db);
-  await sql`insert into project_memberships (project_id, user_id, can_read, can_execute, can_manage) values ('p1', 'u1', true, true, false)`.execute(
-    ctx.db,
-  );
+  await addExecutingMemberWithClaude(harness);
   const prompt = await harness.store.appendEvent('s1', {
     t: 'prompt',
     text: 'Passt, leg los',
@@ -155,10 +153,7 @@ it('runs an approved plan for the approving user and still refuses them once rev
     worktree: '/tmp/verity-planning-s1',
     model: 'claude-opus-5',
   });
-  await sql`insert into users (id, role, status) values ('u1', 'member', 'active')`.execute(ctx.db);
-  await sql`insert into project_memberships (project_id, user_id, can_read, can_execute, can_manage) values ('p1', 'u1', true, true, false)`.execute(
-    ctx.db,
-  );
+  await addExecutingMemberWithClaude(harness);
   const planning = await harness.store.appendEvent('s1', {
     t: 'prompt',
     text: 'Plan it first',
@@ -570,7 +565,7 @@ it.each(['discard', 'implement'] as const)(
 );
 
 it('does not open an extra approval even when another card would have revised the plan', async () => {
-  const harness = build({ planningTools: true, revisePlanOnApproval: true });
+  const harness = build({ planningTools: true, revisePlanOnApproval: true, unlocked: true });
   await harness.store.createProject({
     id: 'p1',
     kind: 'local',
@@ -609,10 +604,7 @@ it('does not open an extra approval even when another card would have revised th
       ],
     },
   });
-  await sql`insert into users (id, role, status) values ('u1', 'member', 'active')`.execute(ctx.db);
-  await sql`insert into project_memberships (project_id, user_id, can_read, can_execute, can_manage) values ('p1', 'u1', true, true, false)`.execute(
-    ctx.db,
-  );
+  await addExecutingMemberWithClaude(harness);
   const prompt = await harness.store.appendEvent('s1', {
     t: 'prompt',
     text: 'So umsetzen',

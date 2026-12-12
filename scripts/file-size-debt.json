@@ -18,7 +18,7 @@
   "packages/server/src/docker.test.ts": 3287,
   "packages/server/src/docker.ts": 2674,
   "packages/server/src/github.test.ts": 1651,
-  "packages/server/src/mcp-gateway-route.test.ts": 2719,
+  "packages/server/src/mcp-gateway-route.test.ts": 2711,
   "packages/server/src/preview-share-manager.test.ts": 2966,
   "packages/server/src/preview-share-manager.ts": 2105,
   "packages/server/src/provisioner.test.ts": 13768,
