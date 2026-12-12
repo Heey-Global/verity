@@ -19,6 +19,7 @@ it('creates exactly the tables and columns the runtime store declares', async ()
     new URL('./schema-network-shares.ts', import.meta.url),
     new URL('./schema-google-workspace.ts', import.meta.url),
     new URL('./schema-project-qa.ts', import.meta.url),
+    new URL('./schema-managed-dev-servers.ts', import.meta.url),
     new URL('./schema-project-inquiries.ts', import.meta.url),
     new URL('./schema-project-repositories.ts', import.meta.url),
     new URL('./schema-sandbox.ts', import.meta.url),

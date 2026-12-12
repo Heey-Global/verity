@@ -12,7 +12,8 @@ import type { SandboxDatabase, SandboxRepairIntentsTable } from './schema-sandbo
 export type { SandboxRepairIntentsTable } from './schema-sandbox.js';
 import type { CapacityLeaseDatabase } from './schema-capacity-leases.js';
 import type { ProjectQADatabase } from './schema-project-qa.js';
-import type { ManagedDevServerApprovalColumns } from './schema-managed-dev-servers.js';
+import type { ManagedDevServersTable } from './schema-managed-dev-servers.js';
+export type { ManagedDevServersTable } from './schema-managed-dev-servers.js';
 import type { WikiDatabase } from './schema-wiki.js';
 import type { ServerMonitoringDatabase } from './schema-server-monitoring.js';
 import type { PersonalOverviewDatabase } from './schema-personal-overview.js';
@@ -1120,28 +1121,6 @@ export interface SessionAutomationsTable {
   next_run_at: ColumnType<Date | null, string | null | undefined, string | null>;
   /** The local user who confirmed it; its turns run for and notify that user. */
   sponsor_user_id: ColumnType<string | null, string | null | undefined, string | null>;
-  created_at: ColumnType<Date, string | undefined, never>;
-  updated_at: ColumnType<Date, string | undefined, string | undefined>;
-}
-
-/** A dev server the agent set up for a project (concept 2.6). `name_key` is the
- *  name normalized to upper-case letters, digits and underscores; it is unique per
- *  project because it also names the sibling URL variable. No column holds a credential. */
-export interface ManagedDevServersTable extends ManagedDevServerApprovalColumns {
-  secret_bindings: ColumnType<
-    import('./managed-dev-servers.js').ManagedDevServerSecretBinding[],
-    string | undefined,
-    string
-  >;
-  id: string;
-  project_id: ColumnType<string, string, never>;
-  name: string;
-  name_key: string;
-  command: string;
-  workdir: ColumnType<string, string | undefined, string>;
-  /** Command template and subdirectory the operator approved for local publishing. */
-  approved_command: ColumnType<string | null, string | null | undefined, string | null>;
-  approved_workdir: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string | undefined>;
 }
