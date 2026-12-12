@@ -23,11 +23,14 @@ const people = [
   { id: 'sam', name: 'Sam Rivera' },
   { id: 'kim', name: null },
 ];
+const MODELS = ['openrouter/deepseek-v3.2', 'openrouter/gemini-3-flash'];
 const access = (patch: Record<string, unknown> = {}) => ({
   id: 'shared-1',
   label: null,
   baseUrl: 'https://openrouter.ai/api/v1',
-  models: ['openrouter/deepseek-v3.2', 'openrouter/gemini-3-flash'],
+  models: MODELS,
+  catalogModels: MODELS,
+  disabledModels: [],
   allMembers: false,
   grantees: ['alex', 'sam'],
   updatedAt: '2026-12-05T10:00:00.000Z',
@@ -191,6 +194,20 @@ describe('the administrator', () => {
     expect(await screen.findByText('1 of 2 enabled')).toBeOnTheScreen();
     await fireEvent.press(screen.getByLabelText('Enable all models'));
     await waitFor(() => expect(api.setSharedOpenCodeModels).toHaveBeenLastCalledWith([]));
+  });
+
+  // An older server has no model choice: its toggles would move and then fail.
+  it('lists the models without switches on a server that cannot choose them', async () => {
+    const { catalogModels: _catalog, disabledModels: _disabled, ...older } = access();
+    const api = {
+      getSharedOpenCode: jest.fn().mockResolvedValue({ access: older, people }),
+    };
+    await render(
+      <SharedOpenCodeView client={{ providerAccounts: api } as unknown as VerityClient} />,
+    );
+    expect(await screen.findByText('openrouter/deepseek-v3.2')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Enable all models')).toBeNull();
+    expect(screen.queryByLabelText('Disable all models')).toBeNull();
   });
 
   it('lists the older instance provider only while it is set up', async () => {

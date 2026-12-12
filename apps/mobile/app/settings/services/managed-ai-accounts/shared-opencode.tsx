@@ -11,6 +11,7 @@ import { SettingsMessage, SettingsScaffold } from '../../../../components/settin
 import {
   OpenCodeConnectionSection,
   OpenCodeModelChoice,
+  OpenCodeModelList,
   OpenCodeModelsPending,
   OpenCodeSection,
   useModelChoice,
@@ -181,12 +182,20 @@ export function SharedOpenCodeView({ client }: { client: VerityClient }) {
         <OpenCodeModelsPending />
       ) : (
         <>
-          <OpenCodeModelChoice
-            intro="Members see only the models you enable. Models the provider adds later are enabled automatically."
-            catalog={access.catalogModels ?? access.models}
-            disabled={disabled}
-            onChange={choose}
-          />
+          {access.catalogModels === undefined ? (
+            // An older server lists the models without a way to choose them.
+            <OpenCodeModelList
+              intro="Update the Verity server to choose which of these models members may use."
+              models={access.models}
+            />
+          ) : (
+            <OpenCodeModelChoice
+              intro="Members see only the models you enable. Models the provider adds later are enabled automatically."
+              catalog={access.catalogModels}
+              disabled={disabled}
+              onChange={choose}
+            />
+          )}
           <OpenCodeSection title="Who may use it">
             <Group>
               <ToggleRow
