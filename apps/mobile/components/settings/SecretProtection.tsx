@@ -57,8 +57,12 @@ export function SecretProtection({
     };
   }, [client, projectId, secret.id, secret.version]);
 
-  // Also cleared when a further attempt starts, so a stale message does not stay.
+  // Also cleared when a further attempt starts, so a stale message does not stay; an
+  // error of the page is left alone until this section has reported one.
+  const reported = useRef(false);
   useEffect(() => {
+    if (signature.error === undefined && !reported.current) return;
+    reported.current = true;
     report.current.onError(signature.error);
   }, [signature.error]);
 

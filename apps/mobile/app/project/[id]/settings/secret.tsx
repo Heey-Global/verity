@@ -12,7 +12,7 @@ import {
 } from '../../../../components/settings/SafeSecretParts';
 import { SecretDestinations } from '../../../../components/settings/SecretDestinations';
 import { SecretProtection } from '../../../../components/settings/SecretProtection';
-import { signWithThisDevice } from '../../../../lib/approvalDevices';
+import { secretSigningReadiness, signWithThisDevice } from '../../../../lib/approvalDevices';
 import {
   SettingsGroup,
   SettingsListPanel,
@@ -267,11 +267,21 @@ export function ProjectSecretView({
         viewerId={list.viewerId}
         replacing={secret}
         offerUsage={false}
-        signValue={(binding, envelope) =>
-          signWithThisDevice(client, projectId, (context) =>
+        signValue={async (binding, envelope) => {
+          // Says where to confirm it rather than what the local signer lacks.
+          const readiness = await secretSigningReadiness(client, projectId);
+          if (readiness.state === 'unavailable')
+            throw new Error(
+              'This secret is protected. Replace its value in the Verity app on a device that approves secrets.',
+            );
+          if (readiness.state !== 'ready')
+            throw new Error(
+              'This secret is protected. Set up this device in Settings › App & Server › Secret approvals first.',
+            );
+          return signWithThisDevice(client, projectId, (context) =>
             secretValueStatement(binding, envelope, context),
-          )
-        }
+          );
+        }}
         valueProtected={protectedOn}
         visible={replacing}
         onClose={() => setReplacing(false)}

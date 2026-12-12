@@ -57,7 +57,11 @@ export function createPendingImports(deps: {
         return;
       }
       const ownerKey = await safeSecrets.ownerKey(current.owner);
-      if (ownerKey === undefined) return;
+      // Without the owner's key nothing can be stored; the change cannot be finished.
+      if (ownerKey === undefined) {
+        await safeSecrets.clearPendingImport(projectId, secretId, current.version);
+        return;
+      }
       const { version, importKeyId, envelope, approval, updatedBy } = pending.data;
       let imported;
       try {
