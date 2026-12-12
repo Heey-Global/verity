@@ -360,6 +360,7 @@ export {
 } from './device-pairing.js';
 export {
   cliApprovalSecrets,
+  devServerApprovalSecrets,
   httpApprovalSecrets,
   secretApprovalCardSchema,
   secretApprovalEntrySchema,
