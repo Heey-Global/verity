@@ -178,7 +178,15 @@ export function createManagedDevServerDeviceApproval(
         throw new ManagedDevServerApprovalNeededError(
           'Approve this server in the Verity app on your approval device. No server was started.',
         );
-      const result = await decide(projectId, request, approval);
+      let result: Awaited<ReturnType<typeof decide>>;
+      try {
+        result = await decide(projectId, request, approval);
+      } catch {
+        throw new ManagedDevServerApprovalNeededError(
+          'Could not check the approval for its protected secrets right now. Try again. No ' +
+            'server was started.',
+        );
+      }
       if (result.ok) return approval;
       if (Date.parse(approval.statement.expiresAt) <= now()) {
         await deps.store.managedDevServers.clearDeviceApproval(

@@ -461,6 +461,13 @@ Delivered in separate pull requests:
    protection, approval devices, emergency stop and alert screens.
 6. Security review of the rollout, recorded in this ADR.
 
+Reusable dev-server approvals add an optional `reuse` record to consumed
+approval IDs in the Safe's state file. A Safe build from before that change
+cannot read the file while such a record is live, at most 12 hours after its
+statement was signed. Rolling the Safe back across that change therefore
+waits until those approvals have expired, or accepts that approvals fail
+until then.
+
 ## References
 
 - [ADR 0017 — Docker Policy Gateway](0017-docker-policy-gateway.md)
