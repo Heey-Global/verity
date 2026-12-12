@@ -926,6 +926,27 @@ it('replaces a protected value only when signed, and finishes one the Server did
     });
     replace.mockRestore();
 
+    // While the Safe is busy, a fresh attempt must not replace the import it committed.
+    let busy = true;
+    const committed = safe.importValue;
+    safe.importValue = async (input) => {
+      if (busy) throw new SafeApprovalRefusedError('busy');
+      return committed(input);
+    };
+    const retried = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+      approval: {
+        ...approval,
+        statement: { ...approval.statement, approvalId: `${'B'.repeat(21)}A` },
+      },
+    });
+    expect(retried.statusCode).toBe(409);
+    expect(retried.json()).toMatchObject({ code: 'secret_change_pending' });
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toMatchObject({ approval });
+    busy = false;
+
     // The next access to the secret finishes it with the same statement.
     await call(app, 'manager', 'GET', `${url}/protection`);
     expect((await store.safeSecrets.get('p1', 's-token'))?.version).toBe(2);

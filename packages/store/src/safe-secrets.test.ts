@@ -209,6 +209,8 @@ describe('SafeSecretStore', () => {
     const pending = { version: 2, envelope: 'sealed-for-safe' };
     expect(await secrets.setPendingImport('p1', 'secret-1', 2, pending)).toBe(false);
     expect(await secrets.setPendingImport('p1', 'secret-1', 1, pending)).toBe(true);
+    // It may be the only copy of a value the Safe committed: never replaced by another.
+    expect(await secrets.setPendingImport('p1', 'secret-1', 1, { version: 2 })).toBe(false);
     expect(await secrets.pendingImport('p1', 'secret-1')).toEqual(pending);
     expect(await secrets.withPendingImports()).toEqual([{ projectId: 'p1', id: 'secret-1' }]);
     await secrets.clearPendingImport('p1', 'secret-1', 2);

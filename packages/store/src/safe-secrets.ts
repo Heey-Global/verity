@@ -543,7 +543,8 @@ export class SafeSecretStore {
 
   /**
    * Keeps an import of a protected secret's next value until it is stored (ADR 0038), only
-   * while the secret is still at `expectedVersion`. False when it changed meanwhile.
+   * while the secret is still at `expectedVersion` and no other import waits. False
+   * otherwise: a waiting import may be the only copy of a value the Safe committed.
    */
   async setPendingImport(
     projectId: string,
@@ -557,6 +558,7 @@ export class SafeSecretStore {
       .where('project_id', '=', projectId)
       .where('id', '=', id)
       .where('version', '=', expectedVersion)
+      .where('pending_import', 'is', null)
       .executeTakeFirst();
     return (result.numUpdatedRows ?? 0n) > 0n;
   }

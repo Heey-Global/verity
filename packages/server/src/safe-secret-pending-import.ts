@@ -90,8 +90,17 @@ export function createPendingImports(deps: {
       });
     },
 
-    /** Resumes every waiting import, as after a Server restart. Never throws. */
-    async sweep(): Promise<void> {
+    /**
+     * Resumes every waiting import, as after a Server restart, each inside `lock` so it
+     * never runs beside a request for the same secret. Never throws.
+     */
+    async sweep(
+      lock: (projectId: string, secretId: string, step: () => Promise<void>) => Promise<void> = (
+        _projectId,
+        _secretId,
+        step,
+      ) => step(),
+    ): Promise<void> {
       let waiting: { projectId: string; id: string }[];
       try {
         waiting = await safeSecrets.withPendingImports();
@@ -99,7 +108,7 @@ export function createPendingImports(deps: {
         return;
       }
       for (const { projectId, id } of waiting)
-        await this.resume(projectId, id).catch(() => undefined);
+        await lock(projectId, id, () => this.resume(projectId, id)).catch(() => undefined);
     },
   };
 }

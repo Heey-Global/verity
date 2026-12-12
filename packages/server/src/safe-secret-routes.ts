@@ -266,34 +266,45 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     safe: ctx.safe,
     record: (userId) => recorder(userId, { action: 'replaced' }),
   });
-  // After a restart, a protected value the Safe committed but the Server did not store.
-  void pendingImports.sweep();
-
   type SecretHandler = (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   const tails = new Map<string, Promise<void>>();
+  /** Runs `step` after every earlier step on the same secret, one at a time. */
+  const lockedSecret = async <T>(
+    projectId: string,
+    secretId: string,
+    step: () => Promise<T>,
+  ): Promise<T> => {
+    const key = JSON.stringify([projectId, secretId]);
+    const predecessor = tails.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = predecessor.then(() => pending);
+    tails.set(key, tail);
+    await predecessor;
+    try {
+      return await step();
+    } finally {
+      release();
+      if (tails.get(key) === tail) tails.delete(key);
+    }
+  };
   const withSecretLock =
     (handler: SecretHandler): SecretHandler =>
     async (request, reply) => {
       const params = secretParams.safeParse(request.params);
       if (!params.success) return reply.code(400).send({ error: 'invalid secret' });
-      const key = JSON.stringify([params.data.id, params.data.secretId]);
-      const predecessor = tails.get(key) ?? Promise.resolve();
-      let release!: () => void;
-      const pending = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const tail = predecessor.then(() => pending);
-      tails.set(key, tail);
-      await predecessor;
-      try {
+      const { id, secretId } = params.data;
+      return lockedSecret(id, secretId, async () => {
         // Before anything reads the secret's version: finish what an earlier change left.
-        await pendingImports.resume(params.data.id, params.data.secretId).catch(() => undefined);
-        return await handler(request, reply);
-      } finally {
-        release();
-        if (tails.get(key) === tail) tails.delete(key);
-      }
+        await pendingImports.resume(id, secretId).catch(() => undefined);
+        return handler(request, reply);
+      });
     };
+  // After a restart, a protected value the Safe committed but the Server did not store;
+  // each under its secret's lock, like a request.
+  void pendingImports.sweep((projectId, secretId, step) => lockedSecret(projectId, secretId, step));
 
   const protection: SecretHandler = async (request, reply) => {
     const params = secretParams.parse(request.params);
@@ -619,7 +630,15 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         updatedBy: userId,
       } satisfies PendingImport))
     )
-      return changed();
+      // Another value may wait to be stored; it is the only copy the Safe will accept.
+      return (await ctx.store.safeSecrets.pendingImport(projectId, current.id)) === undefined
+        ? changed()
+        : refuse(
+            reply,
+            409,
+            'secret_change_pending',
+            'An earlier change to this secret is still being finished. Try again shortly.',
+          );
     let imported;
     try {
       imported = await ctx.safe.importValue({
