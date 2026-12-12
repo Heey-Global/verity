@@ -43,6 +43,7 @@ import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audi
 import { viewerId } from './view-state-routes.js';
 import { placeholderSecretKey, type SecretPlaceholderLeases } from './secret-placeholder-leases.js';
 import { storedValueSha256 } from './signed-secret-approvals.js';
+import { createPendingImports, type PendingImport } from './safe-secret-pending-import.js';
 
 const projectParams = z.object({ id: z.string().min(1).max(200) }).strict();
 const secretParams = z
@@ -64,6 +65,8 @@ const replaceBody = z
     version: positiveVersionSchema,
     importKeyId: secretContractIdSchema,
     envelope: safeImportEnvelopeSchema,
+    /** A protected secret's new value, signed on a registered device (ADR 0038). */
+    approval: deviceSignedApprovalSchema.optional(),
   })
   .strict();
 const deleteBody = z.object({ version: positiveVersionSchema }).strict();
@@ -258,6 +261,14 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
   const recorder = (userId: string, action: SecretChangeAction) =>
     recordSafeSecretChange(ctx.audit, userId, action);
 
+  const pendingImports = createPendingImports({
+    store: ctx.store,
+    safe: ctx.safe,
+    record: (userId) => recorder(userId, { action: 'replaced' }),
+  });
+  // After a restart, a protected value the Safe committed but the Server did not store.
+  void pendingImports.sweep();
+
   type SecretHandler = (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>;
   const tails = new Map<string, Promise<void>>();
   const withSecretLock =
@@ -275,6 +286,8 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
       tails.set(key, tail);
       await predecessor;
       try {
+        // Before anything reads the secret's version: finish what an earlier change left.
+        await pendingImports.resume(params.data.id, params.data.secretId).catch(() => undefined);
         return await handler(request, reply);
       } finally {
         release();
@@ -330,12 +343,13 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         'Open the secret again before changing its protection.',
       );
 
-    if (statement?.kind === 'protection' && statement.protection !== 'none') {
+    // Canaries need their own stop handling in the app first.
+    if (statement?.kind === 'protection' && statement.protection === 'canary') {
       return refuse(
         reply,
         409,
         'safe_protection_activation_unavailable',
-        'Secret protection activation requires signed use and value rotation support.',
+        'Marking a secret as a canary is not available yet.',
       );
     }
 
@@ -593,6 +607,19 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     const ownerKey = await ctx.store.safeSecrets.ownerKey(current.owner);
     // A stored secret's key owner always has a key; without one nothing can be replaced.
     if (ownerKey === undefined) return changed();
+    const { version, importKeyId, envelope, approval } = input.data;
+    // Kept before the Safe commits a signed value, so a failure below can be resumed.
+    if (
+      approval !== undefined &&
+      !(await ctx.store.safeSecrets.setPendingImport(projectId, current.id, current.version, {
+        version,
+        importKeyId,
+        envelope,
+        approval,
+        updatedBy: userId,
+      } satisfies PendingImport))
+    )
+      return changed();
     let imported;
     try {
       imported = await ctx.safe.importValue({
@@ -601,13 +628,31 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
           secretId: current.id,
           name: current.name,
           owner: current.owner,
-          version: input.data.version,
-          importKeyId: input.data.importKeyId,
+          version,
+          importKeyId,
         },
-        envelope: input.data.envelope,
+        envelope,
         ownerKey,
+        ...(approval === undefined ? {} : { approval }),
       });
     } catch (error) {
+      if (approval !== undefined) {
+        // Refused, the Safe committed nothing; unreachable, it may have: resume decides.
+        await pendingImports.resume(projectId, current.id).catch(() => undefined);
+        const stored = await ctx.store.safeSecrets.get(projectId, current.id);
+        if (stored?.version === version) return view(stored, userId);
+      }
+      if (
+        approval === undefined &&
+        error instanceof SafeApprovalRefusedError &&
+        error.reason === 'approval-required'
+      )
+        return refuse(
+          reply,
+          409,
+          'secret_value_approval_required',
+          'This secret is protected. Confirm the new value with Face ID in the Verity app.',
+        );
       return safeFailure(reply, error);
     }
     try {

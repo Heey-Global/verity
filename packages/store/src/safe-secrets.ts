@@ -541,6 +541,58 @@ export class SafeSecretStore {
     return this.update(input);
   }
 
+  /**
+   * Keeps an import of a protected secret's next value until it is stored (ADR 0038), only
+   * while the secret is still at `expectedVersion`. False when it changed meanwhile.
+   */
+  async setPendingImport(
+    projectId: string,
+    id: string,
+    expectedVersion: number,
+    pending: unknown,
+  ): Promise<boolean> {
+    const result = await this.db
+      .updateTable('safe_secrets')
+      .set({ pending_import: JSON.stringify(pending) })
+      .where('project_id', '=', projectId)
+      .where('id', '=', id)
+      .where('version', '=', expectedVersion)
+      .executeTakeFirst();
+    return (result.numUpdatedRows ?? 0n) > 0n;
+  }
+
+  /** The import still waiting to be stored, unparsed; undefined without one. */
+  async pendingImport(projectId: string, id: string): Promise<unknown> {
+    const row = await this.db
+      .selectFrom('safe_secrets')
+      .select('pending_import')
+      .where('project_id', '=', projectId)
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return row?.pending_import ?? undefined;
+  }
+
+  /** Secrets with an import still waiting to be stored, for a sweep at start. */
+  async withPendingImports(): Promise<{ projectId: string; id: string }[]> {
+    const rows = await this.db
+      .selectFrom('safe_secrets')
+      .select(['project_id', 'id'])
+      .where('pending_import', 'is not', null)
+      .execute();
+    return rows.map((row) => ({ projectId: row.project_id, id: row.id }));
+  }
+
+  /** Drops an import the Safe will never commit, only while the secret is at `version`. */
+  async clearPendingImport(projectId: string, id: string, version: number): Promise<void> {
+    await this.db
+      .updateTable('safe_secrets')
+      .set({ pending_import: null })
+      .where('project_id', '=', projectId)
+      .where('id', '=', id)
+      .where('version', '=', version)
+      .execute();
+  }
+
   /** Commits the rule and resealed value together using the version the caller saw. */
   async changeUsage(input: {
     projectId: string;
@@ -617,6 +669,8 @@ export class SafeSecretStore {
           ciphertext: input.sealed.ciphertext,
           updated_at: new Date().toISOString(),
           updated_by: input.updatedBy,
+          // A new version is stored; an import still waiting is done or superseded.
+          pending_import: null,
         })
         .where('id', '=', input.id)
         .returning(SECRET_COLUMNS)

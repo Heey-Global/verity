@@ -1,0 +1,107 @@
+import {
+  deviceSignedApprovalSchema,
+  positiveVersionSchema,
+  safeImportEnvelopeSchema,
+  secretContractIdSchema,
+} from '@verity/secret-contracts';
+import type { EventStore, SafeSecretChangeRecorder } from '@verity/store';
+import { SafeApprovalRefusedError } from '@verity/vault';
+import { z } from 'zod';
+
+import type { SafeStorageClient } from './secret-access.js';
+
+/**
+ * A protected secret's new value (ADR 0038) passes two commits: the Safe records the
+ * signed version first, then the Server stores the sealed value. Should the second fail,
+ * the Safe already refuses the older stored value, and a fresh attempt is refused as
+ * stale. The Server therefore keeps the import, which holds no plaintext, until the value
+ * is stored, and replays it with the same statement: the Safe recognises its receipt and
+ * returns the same sealed value.
+ */
+export const pendingImportSchema = z
+  .object({
+    version: positiveVersionSchema,
+    importKeyId: secretContractIdSchema,
+    envelope: safeImportEnvelopeSchema,
+    approval: deviceSignedApprovalSchema,
+    /** The person whose change it is, recorded when it is stored. */
+    updatedBy: z.string().min(1),
+  })
+  .strict();
+export type PendingImport = z.infer<typeof pendingImportSchema>;
+
+/** Refusals after which a busy or damaged Safe may still accept the import later. */
+const RETRYABLE = new Set(['busy', 'damaged', 'unavailable', 'project-stopped']);
+
+export function createPendingImports(deps: {
+  store: Pick<EventStore, 'safeSecrets'>;
+  safe: Pick<SafeStorageClient, 'importValue'>;
+  record: (userId: string) => SafeSecretChangeRecorder;
+}) {
+  const { safeSecrets } = deps.store;
+  return {
+    /**
+     * Stores an import the Safe may have committed but the Server has not, or drops one
+     * the Safe will never commit. Throws when the Safe is not reachable or busy; the
+     * import then stays for the next attempt.
+     */
+    async resume(projectId: string, secretId: string): Promise<void> {
+      const raw = await safeSecrets.pendingImport(projectId, secretId);
+      if (raw === undefined) return;
+      const current = await safeSecrets.get(projectId, secretId);
+      if (current === undefined) return;
+      const pending = pendingImportSchema.safeParse(raw);
+      // Not for the next version: stored meanwhile, or never committed under this one.
+      if (!pending.success || pending.data.version !== current.version + 1) {
+        await safeSecrets.clearPendingImport(projectId, secretId, current.version);
+        return;
+      }
+      const ownerKey = await safeSecrets.ownerKey(current.owner);
+      if (ownerKey === undefined) return;
+      const { version, importKeyId, envelope, approval, updatedBy } = pending.data;
+      let imported;
+      try {
+        imported = await deps.safe.importValue({
+          binding: {
+            projectId,
+            secretId,
+            name: current.name,
+            owner: current.owner,
+            version,
+            importKeyId,
+          },
+          envelope,
+          ownerKey,
+          approval,
+        });
+      } catch (error) {
+        // Refused for good: the Safe never committed this value, so nothing waits.
+        if (error instanceof SafeApprovalRefusedError && !RETRYABLE.has(error.reason))
+          await safeSecrets.clearPendingImport(projectId, secretId, current.version);
+        throw error;
+      }
+      await safeSecrets.replace({
+        projectId,
+        id: secretId,
+        expectedVersion: current.version,
+        updatedBy,
+        sealed: imported.sealed,
+        record: deps.record(updatedBy),
+      });
+    },
+
+    /** Resumes every waiting import, as after a Server restart. Never throws. */
+    async sweep(): Promise<void> {
+      let waiting: { projectId: string; id: string }[];
+      try {
+        waiting = await safeSecrets.withPendingImports();
+      } catch {
+        return;
+      }
+      for (const { projectId, id } of waiting)
+        await this.resume(projectId, id).catch(() => undefined);
+    },
+  };
+}
+
+export type PendingImports = ReturnType<typeof createPendingImports>;

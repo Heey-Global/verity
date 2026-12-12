@@ -202,6 +202,31 @@ describe('SafeSecretStore', () => {
     ).rejects.toBeInstanceOf(SafeSecretChangedError);
   });
 
+  // ADR 0038: the Safe may commit a protected secret's new value before the Server stores
+  // it. The import is kept until then, so a later attempt can replay it unchanged.
+  it('keeps a pending import until a new version is stored', async () => {
+    await secrets.create(newSecret());
+    const pending = { version: 2, envelope: 'sealed-for-safe' };
+    expect(await secrets.setPendingImport('p1', 'secret-1', 2, pending)).toBe(false);
+    expect(await secrets.setPendingImport('p1', 'secret-1', 1, pending)).toBe(true);
+    expect(await secrets.pendingImport('p1', 'secret-1')).toEqual(pending);
+    expect(await secrets.withPendingImports()).toEqual([{ projectId: 'p1', id: 'secret-1' }]);
+    await secrets.clearPendingImport('p1', 'secret-1', 2);
+    expect(await secrets.pendingImport('p1', 'secret-1')).toEqual(pending);
+    await secrets.replace({
+      projectId: 'p1',
+      id: 'secret-1',
+      expectedVersion: 1,
+      updatedBy: 'lena',
+      sealed: sealed('key-p1', 'b'),
+    });
+    expect(await secrets.pendingImport('p1', 'secret-1')).toBeUndefined();
+    expect(await secrets.withPendingImports()).toEqual([]);
+    await secrets.setPendingImport('p1', 'secret-1', 2, pending);
+    await secrets.clearPendingImport('p1', 'secret-1', 2);
+    expect(await secrets.pendingImport('p1', 'secret-1')).toBeUndefined();
+  });
+
   it('deletes a secret only in its own project and at the version read', async () => {
     await secrets.create(newSecret());
     await expect(

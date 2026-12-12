@@ -406,6 +406,8 @@ export interface SafeStorageClient {
     binding: SafeImportBinding;
     envelope: SafeImportEnvelope;
     ownerKey?: WrappedOwnerKey | undefined;
+    /** A protected secret's new value, signed on a registered device (ADR 0038). */
+    approval?: DeviceSignedApproval | undefined;
   }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }>;
   reseal(input: {
     secret: BuiltinSecretSource['secret'];
