@@ -5,12 +5,12 @@
     {
       "major": 18,
       "support": "supported",
-      "image": "postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411"
+      "image": "postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58"
     },
     {
       "major": 19,
       "support": "supported",
-      "image": "postgres:19-alpine@sha256:5486f5ec5895b1865a92723024e364ed90d09f3def5380251a0523df50608baa"
+      "image": "postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89"
     }
   ],
   "upgrades": [{ "from": 18, "to": 19 }]

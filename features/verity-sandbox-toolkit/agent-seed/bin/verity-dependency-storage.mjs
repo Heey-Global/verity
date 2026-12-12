@@ -857,11 +857,19 @@ export async function beginCapacityLease(kind, growth, options = {}) {
       throw new Error('Dependency capacity lease was not admitted by the current broker.');
     return reply;
   };
+  // Set only when the broker refused to create this reservation at all.
+  let refused = false;
   const transition = async (action, body, states) => {
     let reply;
     try {
       reply = await request({ version: 1, id, action, ...body });
     } catch (error) {
+      // This error type only carries the admission check's refusal, which the
+      // broker raises before persisting a fresh reservation; nothing to settle.
+      if (action === 'reserve' && error instanceof DependencyStorageReserveError) {
+        refused = true;
+        throw error;
+      }
       // Lost replies must consult the same id, never reserve a second allowance.
       // When that cannot prove admission either, a Server refusal stays the
       // reason; after a lost reply, the status answer explains more.
@@ -884,11 +892,12 @@ export async function beginCapacityLease(kind, growth, options = {}) {
   let holder;
   const settle = async () => {
     try {
-      await request({ version: 1, id, action: 'settle' });
+      const reply = await request({ version: 1, id, action: 'settle' });
+      if (reply?.version === 1 && reply.id === id && reply.state === 'settled') return;
     } catch {
-      // A hint cannot prove retirement. The broker keeps uncertain holders charged.
-      console.warn('Dependency capacity settlement is pending broker reconciliation.');
+      // A failed request cannot prove retirement.
     }
+    console.warn('Dependency capacity settlement is pending broker reconciliation.');
   };
   try {
     await transition('reserve', { kind, bytes: growth.bytes, inodes: growth.inodes }, ['reserved']);
@@ -907,7 +916,7 @@ export async function beginCapacityLease(kind, growth, options = {}) {
     };
   } catch (error) {
     holder?.close();
-    await settle();
+    if (!refused) await settle();
     const reason = admissionFailureReason(error);
     // No cause: Node prints it for uncaught errors, and an unrecognized failure
     // may carry broker text or credentials that the reason deliberately omits.

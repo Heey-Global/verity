@@ -214,6 +214,45 @@ describe('handlePushResponse', () => {
     } as unknown as import('expo-notifications').NotificationResponse;
   }
 
+  // A new device waits up to five minutes for its numbers to be compared; a tap that
+  // landed nowhere would let them run out unnoticed.
+  it.each([
+    'safe-approval-device-pairing',
+    'safe-approval-device-first-use',
+    'safe-approval-device-reset',
+  ])('opens Secret approvals on a tap on %s', async (kind) => {
+    const outbox = fakeOutbox();
+    const navigate = jest.fn();
+    const openApprovals = jest.fn();
+    await handlePushResponse(
+      response('expo.modules.notifications.actions.DEFAULT', { kind }),
+      outbox,
+      navigate,
+      'device-1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      openApprovals,
+    );
+    expect(openApprovals).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+    // Dismissing the notification is no request to open anything.
+    await handlePushResponse(
+      response('com.apple.UNNotificationDismissActionIdentifier', { kind }),
+      outbox,
+      navigate,
+      'device-1',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      openApprovals,
+    );
+    expect(openApprovals).toHaveBeenCalledTimes(1);
+  });
+
   it('enqueues a permission allow into the outbox', async () => {
     const outbox = fakeOutbox();
     const navigate = jest.fn();
@@ -390,16 +429,17 @@ describe('foregroundPushBehavior', () => {
     expect(surfaced({ sessionId: 's1', kind: 'question' })).toBe(true);
   });
 
-  it.each(['safe-approval-device-first-use', 'safe-approval-device-reset'])(
-    'surfaces the %s security alert in the foreground',
-    (kind) => {
-      expect(foregroundPushBehavior({ kind })).toMatchObject({
-        shouldShowBanner: true,
-        shouldShowList: true,
-        shouldPlaySound: true,
-      });
-    },
-  );
+  it.each([
+    'safe-approval-device-first-use',
+    'safe-approval-device-reset',
+    'safe-approval-device-pairing',
+  ])('surfaces the %s security alert in the foreground', (kind) => {
+    expect(foregroundPushBehavior({ kind })).toMatchObject({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+    });
+  });
 
   it('keeps informational and unrecognised pushes quiet in the foreground', () => {
     expect(surfaced({ sessionId: 's1', kind: 'completed' })).toBe(false);

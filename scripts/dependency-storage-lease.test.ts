@@ -220,6 +220,53 @@ it('reports the original refusal when the status follow-up cannot prove admissio
   );
 });
 
+it('does not request settlement for a fresh reservation refused by the capacity check', async () => {
+  expect(
+    await probe(`
+      const actions=[];
+      console.warn=message=>actions.push(message);
+      try {
+        await s.beginCapacityLease('dependency-prepare',{bytes:0,inodes:0},{
+          environment:{VERITY_SESSION_ID:'session'},
+          request:async ({action})=>{
+            actions.push(action);
+            throw new s.DependencyStorageReserveError('Dependency capacity check rejected the request.');
+          },
+        });
+      } catch(error) {
+        console.log(actions.join(',')+':'+(error instanceof s.DependencyStorageReserveError));
+      }
+    `),
+  ).toBe('reserve:true');
+});
+
+it.each(['settled', 'uncertain', 'unreachable'])(
+  'reports pending settlement only when the broker has no settlement proof (%s)',
+  async (state) => {
+    expect(
+      await probe(`
+        const warnings=[];
+        console.warn=message=>warnings.push(message);
+        const state=${JSON.stringify(state)};
+        const lease=await s.beginCapacityLease('dependency-copy',{bytes:8192,inodes:3},{
+          environment:{VERITY_SESSION_ID:'session'},
+          hold:async()=>({fd:7,close(){}}),
+          request:async ({action,id})=>{
+            if(action==='settle'&&state==='unreachable') throw Error('lost response');
+            return {version:1,id,lockPath:'/run/verity-capacity-leases/'+id+'.lock',
+              admitted:action!=='settle',
+              state:action==='reserve'?'reserved':action==='start'?'started':state};
+          },
+        });
+        await lease.release();
+        console.log(warnings.join(','));
+      `),
+    ).toBe(
+      state === 'settled' ? '' : 'Dependency capacity settlement is pending broker reconciliation.',
+    );
+  },
+);
+
 it('explains a lost reply by the status answer rather than the transport failure', async () => {
   expect(
     await probe(`

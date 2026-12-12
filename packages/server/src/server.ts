@@ -69,6 +69,7 @@ import { installProjects } from './server-projects.js';
 import { installPeople, peopleDirectQueries, sharedProjectPeople } from './server-people.js';
 import { installSafeSecretShares } from './safe-secret-share-routes.js';
 import { installSafeApprovalDeviceRoutes } from './safe-approval-device-routes.js';
+import { installSafeDevicePairing } from './safe-device-pairing.js';
 import { installSafeEmergencyRoutes } from './safe-emergency-routes.js';
 import { installSafeSecrets } from './safe-secret-routes.js';
 import { installSecretDestinations } from './secret-destination-routes.js';
@@ -377,8 +378,15 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     if (safeSecrets.emergency !== undefined) {
       installSafeEmergencyRoutes(app, { store: deps.eventStore, emergency: safeSecrets.emergency });
     }
-    if (safeSecrets.approvalDevices !== undefined)
+    if (safeSecrets.approvalDevices !== undefined) {
       installSafeApprovalDeviceRoutes(app, safeSecrets.approvalDevices);
+      installSafeDevicePairing(app, {
+        registry: safeSecrets.approvalDevices,
+        store: deps.eventStore,
+        sender: pushSender,
+        onPushError: (error) => app.log.warn({ err: error }, 'device pairing push failed'),
+      });
+    }
     installSafeSecretShares(app, safeSecrets);
     installSecretDestinations(app, safeSecrets);
   }

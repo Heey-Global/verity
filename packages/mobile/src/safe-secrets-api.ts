@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import type { TransportRequestInit } from './api.js';
 import { VerityApiError } from './api-error.js';
+import { safeApprovalDevicesClient } from './safe-approval-devices-api.js';
 
 // Secrets stored in Verity (docs/adr/0035-built-in-safe-storage.md). The app encrypts
 // a value on the device for the Safe's import key; the Server forwards only the
@@ -272,6 +273,8 @@ const secret = (projectId: string, secretId: string) =>
 /** The calls behind Project settings › Secrets, bound to the client's `request`. */
 export function safeSecretsClient(request: Request) {
   return {
+    /** The Safe's approval devices and requests to add one (ADR 0038). */
+    approvalDevices: safeApprovalDevicesClient(request),
     /** The project's own secrets and those shared into it; never a value. */
     list: async (projectId: string): Promise<SafeSecretList> => {
       const res = await request(`${project(projectId)}/safe-secrets`, { method: 'GET' });

@@ -10,6 +10,7 @@ import type { MeetingPrompt } from './meetingPrompts';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import {
+  DEFAULT_ACTION_IDENTIFIER,
   VerityApiError,
   PUSH_NOTIFICATION_CATEGORIES,
   createPushOutbox,
@@ -204,10 +205,21 @@ export function createPushOutboxForClient(
 /** The push kinds that block the agent on the operator. */
 const REACTION_PUSH_KINDS: ReadonlySet<string> = new Set(['permission', 'question']);
 
+/** Secret Safe device pushes: security alerts, and a new device asking to be confirmed. */
 const SAFE_DEVICE_ALERT_KINDS: ReadonlySet<unknown> = new Set([
   'safe-approval-device-first-use',
   'safe-approval-device-reset',
+  'safe-approval-device-pairing',
 ]);
+
+function isSafeDevicePush(data: unknown): boolean {
+  return (
+    data !== null &&
+    typeof data === 'object' &&
+    'kind' in data &&
+    SAFE_DEVICE_ALERT_KINDS.has(data.kind)
+  );
+}
 
 /**
  * How a push that arrives while the app is in the foreground is presented. Without
@@ -219,11 +231,7 @@ const SAFE_DEVICE_ALERT_KINDS: ReadonlySet<unknown> = new Set([
 export function foregroundPushBehavior(data: unknown): Notifications.NotificationBehavior {
   const payload = parsePushPayload(data);
   // A meeting about to start is as time-bound as a prompt: shown in the foreground too.
-  const safeDeviceAlert =
-    data !== null &&
-    typeof data === 'object' &&
-    'kind' in data &&
-    SAFE_DEVICE_ALERT_KINDS.has(data.kind);
+  const safeDeviceAlert = isSafeDevicePush(data);
   const surface =
     safeDeviceAlert ||
     (payload !== null && REACTION_PUSH_KINDS.has(payload.kind)) ||
@@ -251,8 +259,15 @@ export async function handlePushResponse(
   navigateToVulnerabilities?: (projectId: string | null) => void,
   openMeetingPrompt?: (prompt: MeetingPrompt) => void,
   navigateToProjectQA?: (projectId: string | null, issueId?: string) => void,
+  navigateToSecretApprovals?: () => void,
 ): Promise<void> {
   const data: unknown = response.notification.request.content.data;
+  // Carries no ids at all: the screen reads the registry and open requests from the
+  // current server, so a push left over from another server shows nothing of its own.
+  if (isSafeDevicePush(data)) {
+    if (response.actionIdentifier === DEFAULT_ACTION_IDENTIFIER) navigateToSecretApprovals?.();
+    return;
+  }
   // Calendar meetings carry no `sessionId` either. The pairing check matters more here:
   // a Join left in the tray from a former server would send a bot through the current one.
   const meeting = parseMeetingPush(data);

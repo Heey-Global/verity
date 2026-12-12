@@ -159,8 +159,15 @@ function fixture() {
   const check = vi.fn((bytes: number, inodes: number) =>
     build.checkDependencyCapacity(bytes, inodes),
   );
+  const ended = vi.fn<(lease: CapacityLease) => Promise<boolean>>().mockResolvedValue(false);
   const make = () =>
-    new DependencyCapacity(store, check, (lease, action) => broker.control(lease, action), policy);
+    new DependencyCapacity(
+      store,
+      check,
+      (lease, action) => broker.control(lease, action),
+      policy,
+      (lease) => ended(lease),
+    );
   let manager = make();
   build.setDependencyReservations(() => manager.pressure());
   return {
@@ -168,6 +175,7 @@ function fixture() {
     broker,
     build,
     check,
+    ended,
     local,
     writeReport,
     get manager() {
@@ -503,4 +511,114 @@ it('retries an unavailable never-started broker after restart and never reopens 
   await other.manager.reconcile();
   expect(other.broker.calls.map((value) => value.action)).toEqual(['retire']);
   expect(other.manager.pressure()).toEqual({ bytes: writing.bytes, inodes: writing.inodes });
+});
+
+// A stopped, restarted or replaced Sandbox takes the broker record under /run with
+// it; without host evidence such a reservation blocked every later install forever.
+it.each(['reserved', 'started', 'uncertain'] as const)(
+  'releases a %s reservation once the host proves its container generation ended',
+  async (state) => {
+    const f = fixture();
+    const lease = persisted({ state });
+    f.store.rows.set(lease.id, lease);
+    f.broker.override = (value) => f.broker.reply(value, 'unknown');
+    f.ended.mockImplementation(async (value) => value.id === lease.id);
+    await f.manager.initialize();
+    await f.manager.reconcile();
+    expect(f.manager.pressure()).toEqual({ bytes: 0, inodes: 0 });
+    expect(f.store.rows.get(lease.id)?.state).toBe('settled');
+  },
+);
+
+it('never releases a lock the broker reports as held, whatever the generation evidence', async () => {
+  const f = fixture();
+  const lease = persisted({ state: 'started' });
+  f.store.rows.set(lease.id, lease);
+  f.broker.states.set(lease.id, 'held');
+  f.ended.mockResolvedValue(true);
+  await f.manager.initialize();
+  await f.manager.reconcile();
+  expect(f.store.rows.get(lease.id)?.state).toBe('started');
+  expect(f.manager.pressure()).toEqual({ bytes: lease.bytes, inodes: lease.inodes });
+});
+
+it('retains the reservation when generation evidence fails', async () => {
+  const f = fixture();
+  const lease = persisted();
+  f.store.rows.set(lease.id, lease);
+  f.ended.mockRejectedValue(new Error('docker unavailable'));
+  await f.manager.initialize();
+  await f.manager.reconcile();
+  expect(f.manager.pressure()).toEqual({ bytes: lease.bytes, inodes: lease.inodes });
+  expect(f.store.rows.get(lease.id)?.state).toBe('uncertain');
+});
+
+it('keeps Docker evidence out of recently created leases', async () => {
+  const f = fixture();
+  const lease = persisted({ createdAt: new Date(), updatedAt: new Date() });
+  f.store.rows.set(lease.id, lease);
+  f.broker.override = (value) => f.broker.reply(value, 'unknown');
+  f.ended.mockResolvedValue(true);
+  await f.manager.initialize();
+  await f.manager.reconcile();
+  expect(f.ended).not.toHaveBeenCalled();
+  expect(f.store.rows.get(lease.id)?.state).toBe('uncertain');
+});
+
+// Each unresolved pass rewrites updatedAt; gating on it would never release.
+it('releases a stuck lease on a later pass although each pass rewrites updatedAt', async () => {
+  const f = fixture();
+  const lease = persisted({ state: 'started' });
+  f.store.rows.set(lease.id, lease);
+  f.broker.override = (value) => f.broker.reply(value, 'unknown');
+  await f.manager.initialize();
+  await f.manager.reconcile();
+  expect(f.store.rows.get(lease.id)?.state).toBe('uncertain');
+  f.ended.mockResolvedValue(true);
+  await f.manager.reconcile();
+  expect(f.store.rows.get(lease.id)?.state).toBe('settled');
+});
+
+it('never asks Docker while serving a settle request', async () => {
+  const f = fixture();
+  const lease = persisted();
+  f.store.rows.set(lease.id, lease);
+  f.broker.override = (value) => f.broker.reply(value, 'unknown');
+  f.ended.mockResolvedValue(true);
+  await f.manager.initialize();
+  await f.manager.request(owner, { action: 'settle', id: lease.id });
+  expect(f.ended).not.toHaveBeenCalled();
+  expect(f.store.rows.get(lease.id)?.state).toBe('uncertain');
+});
+
+it('asks Docker outside the request queue so admissions never wait for it', async () => {
+  const f = fixture();
+  const lease = persisted();
+  f.store.rows.set(lease.id, lease);
+  delete f.broker.override;
+  const gate = deferred();
+  f.ended.mockImplementation(async () => {
+    await gate.promise;
+    return false;
+  });
+  await f.manager.initialize();
+  const pass = f.manager.reconcile();
+  await vi.waitFor(() => expect(f.ended).toHaveBeenCalled());
+  const admitted = await f.manager.request(owner, copy(10, 1));
+  expect(admitted.admitted).toBe(true);
+  gate.resolve();
+  await pass;
+});
+
+// The sandbox client skips settlement after this refusal; a row persisted first
+// would stay charged with nobody left to settle it.
+it('refuses a fresh reservation before persisting or creating anything', async () => {
+  const f = fixture();
+  await f.manager.initialize();
+  await expect(f.manager.request(owner, copy(95, 1))).rejects.toThrow(
+    /^Build storage admission rejected/,
+  );
+  expect(f.store.reserveCalls).toBe(0);
+  expect(f.broker.calls).toEqual([]);
+  expect(f.manager.pressure()).toEqual({ bytes: 0, inodes: 0 });
 });

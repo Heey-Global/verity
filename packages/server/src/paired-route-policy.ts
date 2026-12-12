@@ -922,6 +922,15 @@ const activeUserRoutes = new Set([
   routeScopeKey('GET', '/safe/approval-devices'),
   routeScopeKey('POST', '/safe/approval-devices'),
   routeScopeKey('POST', '/safe/approval-devices/remove'),
+  // Pairing requests are bound to the requesting account or to the people asked to
+  // confirm them inside the handlers; the Safe decides by the signatures that follow.
+  routeScopeKey('POST', '/safe/approval-device-pairings'),
+  routeScopeKey('GET', '/safe/approval-device-pairings'),
+  routeScopeKey('GET', '/safe/approval-device-pairings/:id'),
+  routeScopeKey('POST', '/safe/approval-device-pairings/:id/response'),
+  routeScopeKey('POST', '/safe/approval-device-pairings/:id/reveal'),
+  routeScopeKey('POST', '/safe/approval-device-pairings/:id/approval'),
+  routeScopeKey('DELETE', '/safe/approval-device-pairings/:id'),
   // A device registers only its own push token: the handler refuses any id but
   // the authenticated device's. What it is then sent is targeted per user.
   routeScopeKey('POST', '/devices/:id/push-token'),

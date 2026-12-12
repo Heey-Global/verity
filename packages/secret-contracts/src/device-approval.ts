@@ -57,7 +57,7 @@ export const DEVICE_APPROVAL_MAX_SECONDS = {
 
 /** Unpadded base64url of exactly `bytes` bytes; the last character carries no stray bits.
  *  `prefix` replaces the first characters, one class per character. */
-function exactBase64Url(bytes: number, prefix: readonly string[] = []) {
+export function exactBase64Url(bytes: number, prefix: readonly string[] = []) {
   const chars = Math.ceil((bytes * 8) / 6);
   const spare = chars * 6 - bytes * 8;
   const last = spare === 0 ? '[A-Za-z0-9_-]' : spare === 2 ? '[AEIMQUYcgkosw048]' : '[AQgw]';

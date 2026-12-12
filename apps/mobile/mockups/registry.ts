@@ -35,6 +35,7 @@ import { projectStatusSpec } from './project-status';
 import { repositoriesSpec } from './repositories';
 import { replacedRepositorySpec } from './replaced-repository';
 import { secretSafeSpec } from './secret-safe';
+import { safeApprovalDevicesSpec } from './safe-approval-devices';
 import { sourceActionsSpec } from './source-actions';
 import { teamInvitationsSpec } from './team-invitations';
 import type { MockupScreen, MockupSpec } from './types';
@@ -47,6 +48,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   accountSignInSpec,
   managedAiAccountsSpec,
   secretSafeSpec,
+  safeApprovalDevicesSpec,
   deviceSignedApprovalsSpec,
   dockerToolSpec,
   homeServerWidgetSpec,
