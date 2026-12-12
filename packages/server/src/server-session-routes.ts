@@ -814,6 +814,9 @@ export function installSessionRoutes(
   });
 
   const { mergeLocalSession } = registerSessionMergeRoutes(app, {
+    authEnabled: () => deps.authRegistry?.isEnabled() === true,
+    personSessionModel,
+    sharedProject,
     eventStore: deps.eventStore,
     mergePr: deps.mergePr,
     projectPullRequests: deps.projectPullRequests,
@@ -913,7 +916,13 @@ export function installSessionRoutes(
       `Only after all checks pass and the work is ready to add, run git update-ref ${approvalRef} HEAD as your final command. Do not create that ref when declining to save.`;
     void (async () => {
       try {
-        const result = await conductor.sendTurn(id, prompt, turnOpts, 'Save to project', origin);
+        const result = await conductor.sendTurn(
+          id,
+          prompt,
+          turnOpts ?? {},
+          'Save to project',
+          origin,
+        );
         if (result.aborted || result.exitCode !== 0) return;
         let approvedTip: string;
         try {
@@ -936,7 +945,13 @@ export function installSessionRoutes(
           );
           return;
         }
-        const merged = await mergeLocalSession(id, () => undefined, approvedTip, initiatedBy);
+        const merged = await mergeLocalSession(
+          id,
+          () => undefined,
+          approvedTip,
+          initiatedBy,
+          model,
+        );
         if ('error' in merged) {
           await conductor.dispatchTurn(
             id,

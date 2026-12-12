@@ -1,3 +1,5 @@
+import { interactiveTurnUser } from './opencode-access.js';
+import { legacyAdministratorId } from './view-state-routes.js';
 import { ForgeMergePermissionError } from './forge-provider.js';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -23,6 +25,9 @@ import { sessionParams } from './session-route-schemas.js';
 type PrSummary = Pick<PullRequestStatus, 'phase' | 'pipeline' | 'mergeable'>;
 export interface SessionMergeRouteDeps {
   eventStore: ServerDeps['eventStore'];
+  authEnabled?: () => boolean;
+  personSessionModel?: (session: SessionRecord, userId: string) => Promise<string | undefined>;
+  sharedProject?: (projectId: string | null) => Promise<boolean>;
   mergePr: ServerDeps['mergePr'];
   projectPullRequests?: ServerDeps['projectPullRequests'];
   resolvePullRequests?: ReturnType<typeof createSessionRepositoryPullRequests>;
@@ -91,6 +96,7 @@ export function registerSessionMergeRoutes(
     setStatus: (status: number) => void,
     approvedTip?: string,
     initiatedBy?: { userId: string },
+    model?: string | null,
   ) => Promise<{ merged: true; base: string; branch: string } | { error: string }>;
 } {
   const {
@@ -527,6 +533,7 @@ export function registerSessionMergeRoutes(
     approvedTip?: string,
     // The user who asked for the merge; the follow-up turn runs for them.
     initiatedBy?: { userId: string },
+    model?: string | null,
   ): Promise<{ merged: true; base: string; branch: string } | { error: string }> => {
     const session = await deps.eventStore.getSession(id);
     if (!session) {
@@ -675,11 +682,17 @@ export function registerSessionMergeRoutes(
         }
         // Dispatched while the lock is still held, so it enqueues and drains the
         // moment the reset releases it — never before the worktree is settled.
+        if (model === null) return;
         await conductor
-          .dispatchTurn(id, buildLocalMergedPrompt(branch, base, note), undefined, {
-            displayPrompt: buildLocalMergeDisplayPrompt(),
-            ...(initiatedBy ? { initiatedBy } : {}),
-          })
+          .dispatchTurn(
+            id,
+            buildLocalMergedPrompt(branch, base, note),
+            model === undefined ? undefined : { model },
+            {
+              displayPrompt: buildLocalMergeDisplayPrompt(),
+              ...(initiatedBy ? { initiatedBy } : {}),
+            },
+          )
           .catch(() => undefined);
       })
       .catch(() => undefined);
@@ -688,13 +701,24 @@ export function registerSessionMergeRoutes(
 
   app.post('/sessions/:id/merge', async (request, reply) => {
     const { id } = sessionParams.parse(request.params);
+    const session = await deps.eventStore.getSession(id);
+    const viewer = request.localUserId ?? legacyAdministratorId;
+    const selection = session && (await deps.personSessionModel?.(session, viewer));
+    const model =
+      selection ?? (session && (await deps.sharedProject?.(session.projectId)) ? null : undefined);
+    const initiator = interactiveTurnUser(
+      request.localUserId,
+      model ?? session?.model,
+      deps.authEnabled?.() !== false,
+    );
     return mergeLocalSession(
       id,
       (status) => {
         reply.code(status);
       },
       undefined,
-      request.localUserId ? { userId: request.localUserId } : undefined,
+      initiator ? { userId: initiator } : undefined,
+      model,
     );
   });
 

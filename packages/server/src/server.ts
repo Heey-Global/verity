@@ -1,3 +1,5 @@
+import { controlOpenCodeModelRefusal, parseOpenCodeModel } from './opencode-access.js';
+import { personModelRefusal } from './turn-sandbox.js';
 import { installOverviewEvents } from './live/overview-events.js';
 import { installSessionProjectAudit } from './session-project-audit.js';
 import { installProjectEvents } from './live/project-events.js';
@@ -155,8 +157,20 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     conductor,
     sessionsBeingReaped: () => sessionsBeingReaped,
     modelForApprover: async (session, userId) => {
-      if (!(await sharedProject(session.projectId))) return undefined;
-      return (await personSessionModel(session, userId)) ?? null;
+      const shared = await sharedProject(session.projectId);
+      const selection = shared ? await personSessionModel(session, userId) : undefined;
+      if (shared && selection === undefined) return null;
+      const model = selection ?? session.model;
+      if (
+        parseOpenCodeModel(model)?.connectionId !== undefined &&
+        ((await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId)) !==
+          undefined ||
+          (session.projectId !== null &&
+            (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
+              undefined))
+      )
+        return null;
+      return selection;
     },
   });
   const { sessionPlanning, sessionMockups } = sessionDesign;

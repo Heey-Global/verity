@@ -590,6 +590,14 @@ it('adds and edits named OpenCode accounts without overwriting the instance logi
     ).toEqual(['Second']);
     expect((await save('lena', add)).statusCode).toBe(200);
     expect((await save('lena', { ...add, label: 'Second' })).statusCode).toBe(200);
+    const ambiguous = await save('lena', {
+      baseUrl: 'https://other.example/v1',
+      apiKey: 'replacement',
+    });
+    expect(ambiguous.statusCode).toBe(409);
+    expect(
+      (await db.store.userProviderConnections.status('lena')).map(({ baseUrl }) => baseUrl),
+    ).toEqual([baseUrl, baseUrl]);
     for (let attempt = 0; attempt < 2; attempt++)
       expect(
         (await as(app, 'lena', 'DELETE', '/me/provider-connections/opencode')).statusCode,

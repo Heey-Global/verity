@@ -269,12 +269,18 @@ export function registerProviderConnectionRoutes(
           } else if (ownsInstance) {
             await deps.administratorAccounts.set('opencode', config);
           } else {
+            const personal = (await connections.status(userId)).filter(
+              (item) => item.provider === 'opencode' && item.kind === 'personal',
+            );
+            if (personal.length > 1) throw new OpenCodeAccountRequired();
             await connections.set(userId, 'opencode', config);
           }
         },
         id,
       );
     } catch (error) {
+      if (error instanceof OpenCodeAccountRequired)
+        return reply.code(409).send({ error: 'Choose the OpenCode account to update.' });
       if (error instanceof AccountNotFound)
         return reply.code(409).send({ error: 'account changed; reload and retry' });
       throw error;
@@ -384,3 +390,5 @@ export function registerProviderConnectionRoutes(
 }
 
 class AccountNotFound extends Error {}
+
+class OpenCodeAccountRequired extends Error {}

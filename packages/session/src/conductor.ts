@@ -4275,6 +4275,7 @@ export class Conductor {
               .then(async () => {
                 // Scoped to the person whose account and sandbox minted the thread.
                 const bound = await this.deps.store.getSession(publicSessionId);
+                handle.model ??= bound?.model;
                 return this.persistBackendSessionState(
                   publicSessionId,
                   bound === undefined
@@ -4283,8 +4284,7 @@ export class Conductor {
                   sessionId,
                 );
               })
-              // Name from the prompt now — concurrently with the still-running spawn —
-              // once it's on record, rather than waiting for the reply or the settle.
+              // Name from the durable prompt while the first turn runs.
               .then(() => this.maybeAutoTitle(publicSessionId))
               .catch((error: unknown) => {
                 this.reportTurnError(publicSessionId, error);

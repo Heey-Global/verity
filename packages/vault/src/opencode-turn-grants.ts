@@ -15,8 +15,8 @@ export function deriveOpenCodeTurnBadge(turnCapability: string): string {
 }
 
 export function openCodeTurnGrantSocketPath(controlSocket: string): string {
-  const name = createHash('sha256').update(basename(controlSocket)).digest('hex').slice(0, 16);
-  return join(dirname(controlSocket), `oc-${name}.sock`);
+  const name = createHash('sha256').update(basename(controlSocket)).digest('hex').slice(0, 12);
+  return join(dirname(controlSocket), `oc-${name}`);
 }
 
 export interface OpenCodeTurnGrant {

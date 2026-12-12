@@ -11,6 +11,7 @@ import {
   planningToolName,
 } from '@verity/events';
 import { interactiveTurnUser } from './opencode-access.js';
+import { legacyAdministratorId } from './view-state-routes.js';
 import type { DispatchTurnOptions, TurnOptions } from '@verity/session';
 import type { EventStore, PlanningConsent, SessionPlanning, SessionRecord } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
@@ -131,6 +132,7 @@ export interface SessionPlanningActions {
     planningRevision: number,
     consent?: PlanningConsent,
     initiatedBy?: { userId: string },
+    useInstanceOwner?: boolean,
   ): Promise<boolean>;
   present(sessionId: string, plan: string): Promise<number | undefined>;
   /** Leave planning mode without implementing. False when it was not planning. */
@@ -147,13 +149,23 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
     async present(sessionId, plan) {
       return store.presentSessionPlan(sessionId, plan);
     },
-    async implement(sessionId, planningRevision, consent, initiatedBy) {
+    async implement(sessionId, planningRevision, consent, initiatedBy, useInstanceOwner) {
       const session = await store.getSession(sessionId);
       if (session?.planningRevision !== planningRevision || session.planningPlan == null)
         return false;
       if (openPlanDecisions(session.planningPlan) > 0) return false;
-      const model = initiatedBy && (await deps.modelForApprover?.(session, initiatedBy.userId));
-      if (model === null) return false;
+      const viewer = initiatedBy?.userId ?? (useInstanceOwner ? legacyAdministratorId : undefined);
+      const model =
+        viewer === undefined ? undefined : await deps.modelForApprover?.(session, viewer);
+      if (model === null)
+        throw Object.assign(new Error('Choose an available model before implementing this plan.'), {
+          statusCode: 409,
+        });
+      const turnUser = interactiveTurnUser(
+        initiatedBy?.userId,
+        model ?? session.model,
+        !useInstanceOwner,
+      );
       // Acceptance and the implementation backlog entry share one transaction;
       // recovery can resume it even if the server exits before updating its queue.
       // A plan listing mockups is built in two halves: the mockups, then, once the
@@ -171,7 +183,7 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
           queueBehindActiveTurn: true,
           planningRevision,
           ...(consent !== undefined ? { planningConsent: consent } : {}),
-          ...(initiatedBy !== undefined ? { initiatedBy } : {}),
+          ...(turnUser === undefined ? {} : { initiatedBy: { userId: turnUser } }),
         },
       );
       if (result.accepted === false) return false;
@@ -213,18 +225,14 @@ export function registerPlanningRoutes(
       reply.code(404);
       return { error: `session ${id} not found` };
     }
-    const userId = interactiveTurnUser(
-      request.localUserId,
-      existing.model,
-      deps.authEnabled?.() !== false,
-    );
     const ended =
       body.action === 'implement'
         ? await deps.planning.implement(
             id,
             body.planningRevision,
             undefined,
-            userId ? { userId } : undefined,
+            request.localUserId ? { userId: request.localUserId } : undefined,
+            deps.authEnabled?.() === false,
           )
         : await deps.planning.discard(id, body.planningRevision);
     if (!ended) {

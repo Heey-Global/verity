@@ -132,7 +132,7 @@ describe('planning routes', () => {
   });
 
   it.each([false, true])(
-    'uses the instance owner for a named account only when pairing is disabled (%s)',
+    'resolves a named override for the instance owner only when pairing is disabled (%s)',
     async (authEnabled) => {
       const local = Fastify();
       const model = 'verity-00000000-0000-4000-8000-000000000002/test-model';
@@ -147,7 +147,7 @@ describe('planning routes', () => {
         await store.createSession({
           sessionId,
           worktree: '/wt/named',
-          model: 'verity-00000000-0000-4000-8000-000000000001/test-model',
+          model: 'verity/test-model',
         });
         await store.setSessionPlanning(sessionId, 'active');
         await store.presentSessionPlan(sessionId, '1. Do it');
@@ -166,6 +166,33 @@ describe('planning routes', () => {
       }
     },
   );
+
+  it('leaves the plan active when its selected account has been revoked', async () => {
+    const local = Fastify();
+    registerPlanningRoutes(local, {
+      eventStore: store,
+      planning: createSessionPlanning({
+        eventStore: store,
+        dispatchTurn,
+        modelForApprover: async () => null,
+      }),
+      authEnabled: () => false,
+    });
+    try {
+      await store.startSessionPlanning('s1');
+      const planningRevision = await store.presentSessionPlan('s1', 'Approved work');
+      const response = await local.inject({
+        method: 'POST',
+        url: '/sessions/s1/planning',
+        payload: { action: 'implement', planningRevision },
+      });
+      expect(response.statusCode).toBe(409);
+      expect((await store.getSession('s1'))?.planning).toBe('active');
+      expect(dispatchTurn).not.toHaveBeenCalled();
+    } finally {
+      await local.close();
+    }
+  });
 
   it('recovers an accepted implementation if dispatch is interrupted before the live queue update', async () => {
     await store.startSessionPlanning('s1');
