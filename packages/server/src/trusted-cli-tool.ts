@@ -174,11 +174,11 @@ export function createTrustedCliTool(options: {
       // Resolve every alias before spawning anything. A run that would die on its
       // third secret must not have already started the command with the first two
       // in its environment.
-      for (const entry of request.secrets) {
+      for (const [index, entry] of request.secrets.entries()) {
         const placeholder = delivery.placeholders.get(entry.secretAlias);
         let raw: Uint8Array;
         if (signed !== undefined) {
-          raw = signed[request.secrets.indexOf(entry)]!.raw;
+          raw = signed[index]!.raw;
         } else if (placeholder !== undefined) {
           raw = Buffer.from(placeholder, 'utf8');
         } else {
