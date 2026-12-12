@@ -124,6 +124,50 @@ describe('secret approval card (ADR 0038)', () => {
   });
 });
 
+describe('a request with several secrets', () => {
+  const issuer = { ...row, id: 'sec-2', name: 'ASC_ISSUER_ID' };
+  const jwt = {
+    method: 'GET' as const,
+    url: 'https://api.appstoreconnect.apple.com/v1/apps',
+    secretAlias: 'ATTENDEE_API_KEY',
+    auth: {
+      kind: 'jwt' as const,
+      algorithm: 'ES256' as const,
+      issuer: { alias: 'ASC_ISSUER_ID' },
+      audience: 'appstoreconnect-v1',
+      expiresInSeconds: 600,
+    },
+  };
+  // Only the claim's secret is protected: a card describing the signing key alone would
+  // let an unsigned allow through, and the app could not sign the request at all.
+  const protectedIssuer: SignedSecretApprovalDeps = {
+    ...deps('none', [row, issuer]),
+    protectionOf: async (_project, id) => (id === 'sec-2' ? 'device' : 'none'),
+  };
+
+  it('describes every secret the request uses', async () => {
+    const card = await secretApprovalCard(protectedIssuer, 'shop', 'verity_http_request', jwt);
+    expect(card?.secrets.map((secret) => [secret.alias, secret.protection])).toEqual([
+      ['ATTENDEE_API_KEY', 'none'],
+      ['ASC_ISSUER_ID', 'device'],
+    ]);
+    expect(httpApprovalSecrets(card!, jwt)).toHaveLength(2);
+  });
+
+  it('needs a signature when any of them is protected', async () => {
+    await expect(
+      checkSignedDecision(protectedIssuer, {
+        projectId: 'shop',
+        toolName: 'verity_http_request',
+        request: jwt,
+        approval: undefined,
+        scope: undefined,
+        edited: false,
+      }),
+    ).resolves.toMatchObject({ code: 'device_approval_required' });
+  });
+});
+
 describe('deciding a card with a protected secret (ADR 0038)', () => {
   it('lets an unprotected secret be allowed as before, for any scope', async () => {
     await expect(decide(undefined, { scope: 'project' }, 'none')).resolves.toEqual({ ok: true });
@@ -180,9 +224,13 @@ describe('deciding a card with a protected secret (ADR 0038)', () => {
     ).resolves.toMatchObject({ status: 409, code: 'device_approval_unavailable' });
   });
 
-  it('leaves an unreadable protection state to the Safe rather than blocking the card', async () => {
-    await expect(decide(undefined, {}, new Error('Safe unreachable'))).resolves.toEqual({
-      ok: true,
+  it('leaves an unreadable protection state to the Safe for one use, but grants nothing', async () => {
+    const unreadable = new Error('Safe unreachable');
+    await expect(decide(undefined, {}, unreadable)).resolves.toEqual({ ok: true });
+    await expect(decide(undefined, { scope: 'once' }, unreadable)).resolves.toEqual({ ok: true });
+    await expect(decide(undefined, { scope: 'session' }, unreadable)).resolves.toMatchObject({
+      status: 409,
+      code: 'secret_protection_unknown',
     });
   });
 });
@@ -195,6 +243,13 @@ describe('held statements', () => {
     hold.hold('s1', 'card', approval);
     expect(hold.take('s1', 'other')).toBeUndefined();
     expect(hold.take('s1', 'card')).toBe(approval);
+    expect(hold.take('s1', 'card')).toBeUndefined();
+    hold.hold('s1', 'card', approval);
+    // A losing allow of the same card drops its own statement, never the winner's.
+    hold.drop('s1', 'card', await signed());
+    expect(hold.take('s1', 'card')).toBe(approval);
+    hold.hold('s1', 'card', approval);
+    hold.drop('s1', 'card', approval);
     expect(hold.take('s1', 'card')).toBeUndefined();
     hold.hold('s1', 'card', approval);
     now = Date.parse('2026-12-12T10:05:00Z');

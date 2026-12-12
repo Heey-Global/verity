@@ -458,7 +458,7 @@ export function installSessionRoutes(
                   ? { tool: event.tool, input: cardRequest(event.input) }
                   : saved === undefined
                     ? undefined
-                    : { tool: saved.toolName, input: JSON.parse(saved.canonicalInput) as unknown };
+                    : { tool: saved.toolName, input: parseSavedInput(saved.canonicalInput) };
               // Not a card this Server wrote; the conductor answers it as it always did.
               if (session?.projectId == null || card === undefined) return { ok: true };
               return checkSignedDecision(deps.signedSecretApprovals!, {
@@ -1038,4 +1038,13 @@ export function installSessionRoutes(
       }
     },
   });
+}
+
+/** A saved card's request, or undefined when its record cannot be read. */
+function parseSavedInput(canonicalInput: string): unknown {
+  try {
+    return JSON.parse(canonicalInput) as unknown;
+  } catch {
+    return undefined;
+  }
 }

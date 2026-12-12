@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  brokeredHttpRequestAliases,
   brokeredHttpRequestSchema,
   canonicalJson,
   deviceApprovalRequestPreimage,
@@ -37,7 +38,7 @@ export function cardRequest(input: unknown): Record<string, unknown> {
 function aliasesOf(toolName: string, request: unknown): string[] | undefined {
   if (toolName === 'verity_http_request') {
     const parsed = brokeredHttpRequestSchema.safeParse(request);
-    return parsed.success ? [parsed.data.secretAlias] : undefined;
+    return parsed.success ? [...brokeredHttpRequestAliases(parsed.data)] : undefined;
   }
   if (toolName === 'verity_secret_run') {
     const parsed = trustedCliRequestSchema.safeParse(request);
@@ -118,13 +119,21 @@ export async function checkSignedDecision(
   },
 ): Promise<SignedDecisionCheck> {
   let card: SecretApprovalCard | undefined;
+  let unknown = false;
   try {
     card = await secretApprovalCard(deps, input.projectId, input.toolName, input.request);
   } catch {
-    // Without the Safe's answer the Server cannot tell; the Safe still refuses an
-    // unsigned use of a protected secret when the run reaches it.
-    card = undefined;
+    // Without the Safe's answer the Server cannot tell. Once is still fine: the Safe
+    // refuses an unsigned use of a protected secret when the run reaches it. A standing
+    // grant is not, since a protected secret could never use it.
+    unknown = true;
   }
+  if (unknown && input.scope !== undefined && input.scope !== 'once')
+    return refused(
+      409,
+      'secret_protection_unknown',
+      'Could not read whether this secret is protected. Allow it once, or try again.',
+    );
   const needed = card !== undefined && secretApprovalNeedsDevice(card);
   if (!needed && input.approval === undefined) return { ok: true };
   if (input.scope !== undefined && input.scope !== 'once')
@@ -143,7 +152,16 @@ export async function checkSignedDecision(
       'device_approval_required',
       'Approve this request in the Verity app on your approval device. Nothing ran.',
     );
-  if (card === undefined || !statementMatches(card, input.toolName, input.request, input.approval))
+  if (
+    card === undefined ||
+    !(() => {
+      try {
+        return statementMatches(card, input.toolName, input.request, input.approval);
+      } catch {
+        return false;
+      }
+    })()
+  )
     return refused(
       409,
       'device_approval_stale',
@@ -193,8 +211,10 @@ export function createSignedApprovalHold(now: () => number = Date.now) {
       held.delete(key(sessionId, cardId));
       return approval !== undefined && live(approval) ? approval : undefined;
     },
-    drop(this: void, sessionId: string, cardId: string): void {
-      held.delete(key(sessionId, cardId));
+    /** Drops `approval` only if it is still the one held: a concurrent allow that won
+     *  the card keeps its own statement. */
+    drop(this: void, sessionId: string, cardId: string, approval: DeviceSignedApproval): void {
+      if (held.get(key(sessionId, cardId)) === approval) held.delete(key(sessionId, cardId));
     },
   };
 }

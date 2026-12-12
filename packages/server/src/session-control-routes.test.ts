@@ -322,6 +322,11 @@ describe('Session control routes', () => {
       );
       expect((await allow({ deviceApproval: approval })).statusCode).toBe(409);
       expect(signedApprovals.hold.drop).toHaveBeenCalledTimes(2);
+      expect(signedApprovals.hold.drop).toHaveBeenCalledWith('s1', 'tool-1', approval);
+      // An allow that held nothing has nothing of its own to drop.
+      vi.mocked(deps.conductor.decidePermission).mockResolvedValueOnce(false);
+      expect((await allow()).statusCode).toBe(404);
+      expect(signedApprovals.hold.drop).toHaveBeenCalledTimes(2);
     });
 
     it('refuses a statement a server without the Safe cannot check, and a malformed one', async () => {

@@ -215,7 +215,8 @@ export function registerSessionControlRoutes(
               decidedByUser: viewerId(request),
             });
     } catch (error) {
-      deps.signedApprovals?.hold.drop(id, toolUseId);
+      if (deviceApproval !== undefined)
+        deps.signedApprovals?.hold.drop(id, toolUseId, deviceApproval);
       if (error instanceof PermissionDecisionInProgressError) {
         reply.code(409);
         return { error: error.message };
@@ -239,7 +240,8 @@ export function registerSessionControlRoutes(
       }
     }
     if (!decided) {
-      deps.signedApprovals?.hold.drop(id, toolUseId);
+      if (deviceApproval !== undefined)
+        deps.signedApprovals?.hold.drop(id, toolUseId, deviceApproval);
       reply.code(404);
       return { error: `no pending permission ${toolUseId} for session ${id}` };
     }
