@@ -168,9 +168,9 @@ export class DependencyCapacity {
   private async generationEnded(lease: CapacityLease): Promise<boolean> {
     // Recent leases belong to installs that are still running or settling on
     // their own. createdAt, because every unresolved pass rewrites updatedAt.
-    if (!this.ownerEnded || Date.now() - lease.createdAt.getTime() < EVIDENCE_AFTER_MS)
-      return false;
+    if (!this.ownerEnded) return false;
     try {
+      if (!(Date.now() - lease.createdAt.getTime() >= EVIDENCE_AFTER_MS)) return false;
       return (await this.ownerEnded(lease)) === true;
     } catch {
       return false;

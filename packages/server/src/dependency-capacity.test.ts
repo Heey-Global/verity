@@ -595,7 +595,7 @@ it('asks Docker outside the request queue so admissions never wait for it', asyn
   const f = fixture();
   const lease = persisted();
   f.store.rows.set(lease.id, lease);
-  f.broker.override = undefined;
+  delete f.broker.override;
   const gate = deferred();
   f.ended.mockImplementation(async () => {
     await gate.promise;
