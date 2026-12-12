@@ -60,6 +60,9 @@ export interface SignedSecretApprovalDeps {
   protectionOf: (ownerProjectId: string, secretId: string) => Promise<SecretProtection>;
 }
 
+/** The Safe did not say whether a secret is protected. */
+export class SecretProtectionUnknownError extends Error {}
+
 /**
  * The card's `secretApproval` for a request, or undefined when it names no built-in
  * secret or cannot be read. Doppler references are left out: they cannot be protected.
@@ -79,14 +82,21 @@ export async function secretApprovalCard(
     if (builtin === undefined) continue;
     // A shared secret is owned, fingerprinted and protected in its home project.
     const secret = await deps.store.safeSecrets.getAvailable(projectId, builtin.secretId);
-    if (secret === undefined) return undefined;
+    // Gone or no longer shared: its use fails anyway, and the others still count.
+    if (secret === undefined) continue;
+    let protection: SecretProtection;
+    try {
+      protection = await deps.protectionOf(secret.projectId, secret.id);
+    } catch (cause) {
+      throw new SecretProtectionUnknownError('secret protection unknown', { cause });
+    }
     secrets.push({
       alias,
       secretId: secret.id,
       version: secret.version,
       ownerProjectId: secret.projectId,
       valueSha256: storedValueSha256(secret),
-      protection: await deps.protectionOf(secret.projectId, secret.id),
+      protection,
     });
   }
   return secrets.length === 0 ? undefined : { projectId, secrets };
@@ -122,11 +132,12 @@ export async function checkSignedDecision(
   let unknown = false;
   try {
     card = await secretApprovalCard(deps, input.projectId, input.toolName, input.request);
-  } catch {
+  } catch (error) {
     // Without the Safe's answer the Server cannot tell. Once is still fine: the Safe
     // refuses an unsigned use of a protected secret when the run reaches it. A standing
-    // grant is not, since a protected secret could never use it.
-    unknown = true;
+    // grant is not, since a protected secret could never use it. Any other failure is a
+    // request no built-in secret can serve; the run reports it as it always did.
+    unknown = error instanceof SecretProtectionUnknownError;
   }
   if (unknown && input.scope !== undefined && input.scope !== 'once')
     return refused(
@@ -143,6 +154,17 @@ export async function checkSignedDecision(
       409,
       'device_approval_unavailable',
       'This request cannot use a protected secret yet. Nothing ran.',
+    );
+  // The Safe signs and serves a protected request only when it holds every secret.
+  if (
+    needed &&
+    card !== undefined &&
+    card.secrets.length !== new Set(aliasesOf(input.toolName, input.request)).size
+  )
+    return refused(
+      409,
+      'device_approval_mixed',
+      'A protected secret cannot share a request with a Doppler secret. Nothing ran.',
     );
   if (input.edited)
     return refused(400, 'device_approval_edited', 'A signed approval covers the shown request.');
@@ -201,9 +223,12 @@ export function createSignedApprovalHold(now: () => number = Date.now) {
   const key = (sessionId: string, cardId: string) => JSON.stringify([sessionId, cardId]);
   const live = (approval: DeviceSignedApproval) => Date.parse(approval.statement.expiresAt) > now();
   return {
-    hold(this: void, sessionId: string, cardId: string, approval: DeviceSignedApproval): void {
+    /** False when another allow of this card holds a statement still: it decides. */
+    hold(this: void, sessionId: string, cardId: string, approval: DeviceSignedApproval): boolean {
       for (const [entry, value] of held) if (!live(value)) held.delete(entry);
+      if (held.has(key(sessionId, cardId))) return false;
       held.set(key(sessionId, cardId), approval);
+      return true;
     },
     /** The statement for this card, once: a second run of the same card gets none. */
     take(this: void, sessionId: string, cardId: string): DeviceSignedApproval | undefined {

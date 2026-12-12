@@ -154,6 +154,43 @@ describe('a request with several secrets', () => {
     expect(httpApprovalSecrets(card!, jwt)).toHaveLength(2);
   });
 
+  it('refuses a protected secret together with a Doppler secret, which the Safe cannot sign', async () => {
+    const mixed = { ...jwt, auth: { ...jwt.auth, issuer: { alias: 'acme/prd/ISSUER' } } };
+    const withDoppler: SignedSecretApprovalDeps = {
+      ...deps('device'),
+      getProjectBindings: async () => [
+        ...builtinSecretSources([row]),
+        {
+          id: 'binding',
+          connectionId: 'conn',
+          isDefault: false,
+          dopplerProject: 'acme',
+          dopplerConfig: 'prd',
+        },
+      ],
+    };
+    await expect(
+      checkSignedDecision(withDoppler, {
+        projectId: 'shop',
+        toolName: 'verity_http_request',
+        request: mixed,
+        approval: undefined,
+        scope: undefined,
+        edited: false,
+      }),
+    ).resolves.toMatchObject({ status: 409, code: 'device_approval_mixed' });
+  });
+
+  it('still describes the other secrets when one is no longer available', async () => {
+    const card = await secretApprovalCard(
+      { ...protectedIssuer, store: deps('none', [issuer]).store },
+      'shop',
+      'verity_http_request',
+      jwt,
+    );
+    expect(card?.secrets.map((secret) => secret.alias)).toEqual(['ASC_ISSUER_ID']);
+  });
+
   it('needs a signature when any of them is protected', async () => {
     await expect(
       checkSignedDecision(protectedIssuer, {
@@ -232,6 +269,13 @@ describe('deciding a card with a protected secret (ADR 0038)', () => {
       status: 409,
       code: 'secret_protection_unknown',
     });
+    // A reference no built-in secret serves is not an unknown protection state.
+    await expect(
+      decide(undefined, {
+        scope: 'session',
+        request: { ...request, secretAlias: 'gone/prd/ATTENDEE_API_KEY' },
+      }),
+    ).resolves.toEqual({ ok: true });
   });
 });
 
@@ -244,7 +288,9 @@ describe('held statements', () => {
     expect(hold.take('s1', 'other')).toBeUndefined();
     expect(hold.take('s1', 'card')).toBe(approval);
     expect(hold.take('s1', 'card')).toBeUndefined();
-    hold.hold('s1', 'card', approval);
+    expect(hold.hold('s1', 'card', approval)).toBe(true);
+    // A second allow of the same card does not replace the statement already held.
+    expect(hold.hold('s1', 'card', await signed())).toBe(false);
     // A losing allow of the same card drops its own statement, never the winner's.
     hold.drop('s1', 'card', await signed());
     expect(hold.take('s1', 'card')).toBe(approval);

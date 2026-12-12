@@ -197,8 +197,13 @@ export function registerSessionControlRoutes(
       body.updatedInput === undefined &&
       deps.dockerSessionGrants?.offered(id, toolUseId) === true;
     // Held before deciding: the run can start as soon as the card is allowed.
-    if (deviceApproval !== undefined)
-      deps.signedApprovals?.hold.hold(id, toolUseId, deviceApproval);
+    if (
+      deviceApproval !== undefined &&
+      deps.signedApprovals?.hold.hold(id, toolUseId, deviceApproval) === false
+    ) {
+      reply.code(409);
+      return { error: `permission '${toolUseId}' for session '${id}' is already being decided` };
+    }
     let decided: boolean;
     try {
       decided =
