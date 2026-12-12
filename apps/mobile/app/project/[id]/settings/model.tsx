@@ -33,6 +33,7 @@ import {
 } from '../../../../components/settings/SettingsChrome';
 import { settingsStyles as styles } from '../../../../components/settings/settingsStyles';
 import { createVerityClient } from '../../../../lib/client';
+import { openCodeConnectionLabels } from '../../../../lib/openCodeConnectionLabels';
 import { projectAccess } from '../../../../lib/projectAccess';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 
@@ -91,6 +92,9 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
   const [connected, setConnected] = useState<ModelList | undefined>(undefined);
   const [models, setModels] = useState<ModelList | undefined>(undefined);
   const [modelsError, setModelsError] = useState<string | undefined>(undefined);
+  const [openCodeAccounts, setOpenCodeAccounts] = useState<
+    ReturnType<typeof openCodeConnectionLabels>
+  >([]);
   // The change being saved, shown at once so a toggle or check mark flips on tap
   // instead of after the round trip; a failed save drops it again.
   const [pending, setPending] = useState<ProjectSettingsChange | undefined>(undefined);
@@ -105,6 +109,15 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
         setConnected(all);
         setModels(project);
         setModelsError(undefined);
+        if (project.models.some((model) => model.startsWith('verity-')))
+          void client
+            .listProviderConnections()
+            .then(({ connections }) => {
+              if (fresh()) setOpenCodeAccounts(openCodeConnectionLabels(connections));
+            })
+            .catch(() => {
+              if (fresh()) setOpenCodeAccounts([]);
+            });
       })
       .catch(() => {
         if (fresh()) setModelsError('Could not load the available models.');
@@ -202,10 +215,20 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
     pending?.defaultModel !== undefined
       ? pending.defaultModel
       : (detail.settings?.defaultModel ?? null);
+  const defaultOpenCode = openCodeAccounts.find(({ isDefault }) => isDefault);
+  const isDefaultAlias = (model: string) =>
+    model.startsWith('verity/') &&
+    defaultOpenCode !== undefined &&
+    defaultOpenCode.prefix !== 'verity/' &&
+    models?.models.includes(defaultOpenCode.prefix + model.slice('verity/'.length)) === true;
   const partitioned =
     models === undefined
       ? undefined
-      : partitionModels(models.models, models.moreModels ?? [], models.modelOrder);
+      : partitionModels(
+          models.models.filter((model) => model === current || !isDefaultAlias(model)),
+          models.moreModels ?? [],
+          models.modelOrder,
+        );
   // A stored model the server no longer offers still has to be visible, or the
   // screen would show nothing selected while the project keeps using it.
   const orphaned =
@@ -213,17 +236,21 @@ function ProjectAgentsView({ client, projectId }: { client: VerityClient; projec
     partitioned !== undefined &&
     !partitioned.primary.includes(current) &&
     !partitioned.more.includes(current);
-  const row = (model: string) => (
-    <SettingsChoiceRow
-      key={model}
-      title={modelDisplayName(model)}
-      subtitle={model}
-      selected={model === current}
-      disabled={!allowed.includes(modelAgent(model))}
-      onPress={() => save({ defaultModel: model })}
-      accessibilityLabel={`Use model ${modelDisplayName(model)}, ${model}`}
-    />
-  );
+  const row = (model: string) => {
+    const account = openCodeAccounts.find(({ prefix }) => model.startsWith(prefix));
+    const subtitle = account?.label ?? (isDefaultAlias(model) ? 'Default OpenCode account' : model);
+    return (
+      <SettingsChoiceRow
+        key={model}
+        title={modelDisplayName(model)}
+        subtitle={subtitle}
+        selected={model === current}
+        disabled={!allowed.includes(modelAgent(model))}
+        onPress={() => save({ defaultModel: model })}
+        accessibilityLabel={`Use model ${modelDisplayName(model)}, ${subtitle}`}
+      />
+    );
+  };
 
   // Allowed agents are instance settings, Assistant and QA project rules; a
   // member keeps their own default model (ADR 0023 §1).

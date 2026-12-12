@@ -218,6 +218,24 @@ it('offers a new personal OpenCode account alongside existing and managed entrie
   });
 });
 
+it('offers instance OpenCode settings and named account creation to a new instance owner', async () => {
+  const client = {
+    listProviderConnections: jest.fn().mockResolvedValue({
+      connections: [],
+      usesInstanceLogins: true,
+      openCodeNamedAccounts: true,
+    }),
+  } as unknown as VerityClient;
+  await render(<AiAccountsView client={client} />);
+  await fireEvent.press(await screen.findByText('Instance OpenCode settings'));
+  expect(mockPush).toHaveBeenLastCalledWith('/settings/ai-accounts/opencode');
+  await fireEvent.press(screen.getAllByLabelText('Add').at(-1)!);
+  expect(mockPush).toHaveBeenLastCalledWith({
+    pathname: '/settings/ai-accounts/opencode',
+    params: { account: 'add' },
+  });
+});
+
 it('edits the named OpenCode entry while retaining its key', async () => {
   const done = jest.fn();
   const client = {

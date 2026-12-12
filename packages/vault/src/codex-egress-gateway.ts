@@ -344,9 +344,12 @@ async function handleRequest(
       ...(unavailable ? { 'retry-after': '2' } : {}),
     });
     sentStatus = status;
+    const openCode = (request.url ?? '').startsWith('/opencode/');
     response.end(
       unavailable
-        ? 'Codex egress denied: credential unavailable'
+        ? openCode
+          ? 'OpenCode account unavailable. Update the project Sandbox toolkit and retry, or select an account available to this turn.'
+          : 'Codex egress denied: credential unavailable'
         : peerUnbound
           ? 'Codex egress denied: Sandbox has no Agent Gateway identity — repair the project'
           : denied

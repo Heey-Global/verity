@@ -286,8 +286,16 @@ describe('the session’s AI accounts', () => {
     const api = {
       listProviderConnections: jest.fn().mockResolvedValue({
         connections: [
-          account('personal', 'Personal Gateway', { provider: 'opencode', isDefault: true }),
-          account('shared', 'Shared Gateway', { provider: 'opencode', managed: true }),
+          account('personal', null, {
+            provider: 'opencode',
+            baseUrl: 'https://gateway.test',
+            isDefault: true,
+          }),
+          account('shared', null, {
+            provider: 'opencode',
+            baseUrl: 'https://gateway.test',
+            managed: true,
+          }),
         ],
         openCodeNamedAccounts: true,
       }),
@@ -329,7 +337,9 @@ describe('the session’s AI accounts', () => {
     );
     expect(screen.getAllByText('common')).toHaveLength(2);
     expect(screen.getAllByText('shared-only')).toHaveLength(1);
-    await fireEvent.press(screen.getByLabelText(/Use model common, .* on Shared Gateway/));
+    expect(screen.getByText('OpenCode · gateway.test (1) · Personal')).toBeOnTheScreen();
+    expect(screen.getByText('OpenCode · gateway.test (2) · Managed')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText(/Use model common, .* on gateway\.test \(2\)/));
     expect(switchModel).toHaveBeenCalledWith('verity-shared/common');
   });
 });

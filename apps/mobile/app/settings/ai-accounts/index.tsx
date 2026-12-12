@@ -154,6 +154,17 @@ export function AiAccountsView({ client }: { client: VerityClient }) {
                       onPress={() => open(connection, title)}
                     />
                   ))}
+                  {provider === 'opencode' &&
+                  namedAccounts &&
+                  accounts.usesInstanceLogins &&
+                  own.every((connection) => connection.id !== undefined) ? (
+                    <Row
+                      leading={{ icon: 'settings', quiet: true }}
+                      title="Instance OpenCode settings"
+                      navigates
+                      onPress={() => router.push('/settings/ai-accounts/opencode')}
+                    />
+                  ) : null}
                   {canAdd ? (
                     <Row
                       leading={{ icon: 'plus', quiet: true }}

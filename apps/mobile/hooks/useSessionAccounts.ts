@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 
 import type { EngineAccounts } from '../components/session/SessionSwitchers';
+import { openCodeConnectionLabels } from '../lib/openCodeConnectionLabels';
 
 type Connection = ProviderConnections['connections'][number];
 type ProviderLimitSummary = Awaited<ReturnType<VerityClient['listProviderLimits']>>[number];
@@ -154,11 +155,7 @@ export function useSessionAccounts({
   // The model id already names the OpenCode account. These groups may appear
   // while the running session is using any engine.
   const openCodeGroups = openCodeNamedAccounts
-    ? openCodeConnections.map((connection) => ({
-        prefix: connection.id === undefined ? 'verity/' : `verity-${connection.id}/`,
-        label: accountName(connection, 'OpenCode'),
-        isDefault: connection.isDefault,
-      }))
+    ? openCodeConnectionLabels(openCodeConnections)
     : undefined;
   if (own.length < 2 || model === undefined)
     return {
