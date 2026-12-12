@@ -1,7 +1,7 @@
 // Project settings › Secrets › one secret (docs/adr/0035-built-in-safe-storage.md).
 // The value is never shown, only replaced. The rule applies at each use; changing it
 // ends earlier approvals. A secret shared from another project is managed there.
-import { type SafeSecretUsage, type VerityClient } from '@verity/mobile';
+import { secretValueStatement, type SafeSecretUsage, type VerityClient } from '@verity/mobile';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 
@@ -11,6 +11,8 @@ import {
   useSafeSecretList,
 } from '../../../../components/settings/SafeSecretParts';
 import { SecretDestinations } from '../../../../components/settings/SecretDestinations';
+import { SecretProtection } from '../../../../components/settings/SecretProtection';
+import { signWithThisDevice } from '../../../../lib/approvalDevices';
 import {
   SettingsGroup,
   SettingsListPanel,
@@ -57,6 +59,7 @@ export function ProjectSecretView({
     projectId,
   );
   const [replacing, setReplacing] = useState(false);
+  const [protectedOn, setProtectedOn] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirm, confirmSheet] = useConfirm();
   const access = useProjectAccess(client, projectId);
@@ -192,11 +195,23 @@ export function ProjectSecretView({
             <SettingsNavRow
               icon="edit-2"
               title="Replace value"
+              {...(protectedOn ? { subtitle: 'Confirm the new version with Face ID' } : {})}
               onPress={() => setReplacing(true)}
             />
           )}
         </SettingsListPanel>
       </SettingsGroup>
+      {/* The Safe's protection, which only someone who manages the secret changes. */}
+      {fromElsewhere || ownersOnly || access?.manage !== true ? null : (
+        <SecretProtection
+          client={client}
+          projectId={projectId}
+          secret={secret}
+          confirm={confirm}
+          onProtection={setProtectedOn}
+          onError={setError}
+        />
+      )}
       <SecretDestinations
         client={client}
         projectId={projectId}
@@ -252,6 +267,14 @@ export function ProjectSecretView({
         viewerId={list.viewerId}
         replacing={secret}
         offerUsage={false}
+        {...(protectedOn
+          ? {
+              signValue: (binding, envelope) =>
+                signWithThisDevice(client, projectId, (context) =>
+                  secretValueStatement(binding, envelope, context),
+                ),
+            }
+          : {})}
         visible={replacing}
         onClose={() => setReplacing(false)}
         onSaved={(saved) => {

@@ -1,10 +1,17 @@
-import { deviceApprovalStatementSchema } from '@verity/secret-contracts';
+import { createHash } from 'node:crypto';
+import {
+  canonicalJson,
+  deviceApprovalStatementSchema,
+  safeImportBindingText,
+} from '@verity/secret-contracts';
 import { describe, expect, it } from 'vitest';
 
 import {
   devServerApprovalRequest,
   secretApprovalOf,
+  secretProtectionStatement,
   secretUseStatement,
+  secretValueStatement,
   shownRequest,
   type SecretApprovalCard,
 } from './secret-use-approval.js';
@@ -159,5 +166,68 @@ describe('statements for one use of protected secrets (ADR 0038)', () => {
         context,
       ),
     ).toThrow(/STRIPE_SECRET_KEY/u);
+  });
+});
+
+describe('statements for a protected secret’s value and protection (ADR 0038)', () => {
+  const binding = {
+    projectId: 'shop',
+    secretId: 'secret-1',
+    name: 'STRIPE_SECRET_KEY',
+    owner: { kind: 'project' as const, projectId: 'shop' },
+    version: 4,
+    importKeyId: 'imp_1',
+  };
+  const envelope = {
+    version: 1 as const,
+    suite: 'X25519-HKDF-SHA256-AES256GCM' as const,
+    enc: 'A'.repeat(43) + '=',
+    ciphertext: 'B'.repeat(24),
+  };
+  // Computed here with Node's hash over the contract encodings, as the Safe does.
+  const nodeSha256 = (text: string) =>
+    createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');
+
+  it('signs exactly the binding and envelope the Safe will import', () => {
+    const statement = secretValueStatement(binding, envelope, context);
+    expect(deviceApprovalStatementSchema.parse(statement)).toEqual(statement);
+    expect(statement).toMatchObject({
+      kind: 'value',
+      projectId: 'shop',
+      secretId: 'secret-1',
+      version: 4,
+      bindingSha256: nodeSha256(safeImportBindingText(binding)),
+      envelopeSha256: nodeSha256(canonicalJson(envelope)),
+      expiresAt: '2026-12-12T10:04:00Z',
+    });
+  });
+
+  it('names the value it protects, and the activation a removal ends', () => {
+    const current = { version: 4, valueSha256: 'e'.repeat(64) };
+    const on = secretProtectionStatement(
+      { projectId: 'shop', secretId: 'secret-1', protection: 'device', current },
+      context,
+    );
+    expect(deviceApprovalStatementSchema.parse(on)).toEqual(on);
+    const off = secretProtectionStatement(
+      {
+        projectId: 'shop',
+        secretId: 'secret-1',
+        protection: 'none',
+        current,
+        revision: 'AAECAwQFBgcICQoLDA0ODw',
+      },
+      context,
+    );
+    expect(deviceApprovalStatementSchema.parse(off)).toEqual(off);
+    // A removal that names no activation could end one the person never saw.
+    expect(() =>
+      deviceApprovalStatementSchema.parse(
+        secretProtectionStatement(
+          { projectId: 'shop', secretId: 'secret-1', protection: 'none', current },
+          context,
+        ),
+      ),
+    ).toThrow();
   });
 });

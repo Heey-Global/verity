@@ -2,14 +2,18 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import {
   DEVICE_APPROVAL_MAX_SECONDS,
   brokeredHttpRequestSchema,
+  canonicalJson,
   cliApprovalSecrets,
   devServerApprovalSecrets,
   deviceApprovalRequestPreimage,
   httpApprovalSecrets,
+  safeImportBindingText,
   secretApprovalCardSchema,
   secretApprovalNeedsDevice,
   trustedCliRequestSchema,
   type DeviceApprovalStatement,
+  type SafeImportBinding,
+  type SafeImportEnvelope,
   type SecretApprovalCard,
   type SecretApprovalDelivery,
 } from '@verity/secret-contracts';
@@ -166,5 +170,64 @@ export function secretUseStatement(
     kind: 'dev-server',
     secrets: devServerApprovalSecrets(card, request),
     requestSha256: sha256Hex(deviceApprovalRequestPreimage('dev-server', request)),
+  };
+}
+
+/** What every statement of this device carries, valid as long as `kind` allows minus a minute. */
+function statementBase(kind: keyof typeof DEVICE_APPROVAL_MAX_SECONDS, context: StatementContext) {
+  const lifetime = (DEVICE_APPROVAL_MAX_SECONDS[kind] - 60) * 1000;
+  return {
+    v: 1 as const,
+    safe: context.safe,
+    approvalId: base64Url(context.random(16)),
+    deviceKeyId: context.signerKeyId,
+    issuedAt: isoSeconds(context.now),
+    expiresAt: isoSeconds(context.now + lifetime),
+  };
+}
+
+/**
+ * The `value` statement for a protected secret's new value (ADR 0038): it names the
+ * secret, the new version and the digests of the binding and the envelope exactly as the
+ * Safe computes them, so the Safe stores only this ciphertext for this version.
+ */
+export function secretValueStatement(
+  binding: SafeImportBinding,
+  envelope: SafeImportEnvelope,
+  context: StatementContext,
+): DeviceApprovalStatement {
+  return {
+    ...statementBase('value', context),
+    kind: 'value',
+    projectId: binding.projectId,
+    secretId: binding.secretId,
+    version: binding.version,
+    bindingSha256: sha256Hex(safeImportBindingText(binding)),
+    envelopeSha256: sha256Hex(canonicalJson(envelope)),
+  };
+}
+
+/**
+ * The `protection` statement that switches a secret's protection (ADR 0038). It names
+ * the stored value the person saw; removing protection also names the activation it ends.
+ */
+export function secretProtectionStatement(
+  change: {
+    projectId: string;
+    secretId: string;
+    protection: 'none' | 'device';
+    current: { version: number; valueSha256: string };
+    revision?: string | undefined;
+  },
+  context: StatementContext,
+): DeviceApprovalStatement {
+  return {
+    ...statementBase('protection', context),
+    kind: 'protection',
+    projectId: change.projectId,
+    secretId: change.secretId,
+    protection: change.protection,
+    current: change.current,
+    ...(change.revision === undefined ? {} : { revision: change.revision }),
   };
 }

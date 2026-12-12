@@ -8,6 +8,7 @@ import {
   sealForSafeHybrid,
   verifySafeImportUpgrade,
   VerityApiError,
+  type DeviceSignedApproval,
   type SafeImportBinding,
   type SafeImportEnvelope,
   type SafeSecret,
@@ -213,28 +214,38 @@ export async function createSafeSecret(
 /** Replaces the value with the next version, bound to the secret as it was opened. */
 export async function replaceSafeSecretValue(
   client: VerityClient,
-  input: { projectId: string; viewerId: string; secret: SafeSecret; value: string },
+  input: {
+    projectId: string;
+    viewerId: string;
+    secret: SafeSecret;
+    value: string;
+    /** For a protected secret: signs the new value on this device (ADR 0038). */
+    sign?: (
+      binding: SafeImportBinding,
+      envelope: SafeImportEnvelope,
+    ) => Promise<DeviceSignedApproval>;
+  },
 ): Promise<SafeSecret> {
   const key = await pinnedImportKey(client, input.projectId);
   const version = input.secret.version + 1;
-  const envelope = key.seal(
-    {
-      projectId: input.projectId,
-      secretId: input.secret.id,
-      name: input.secret.name,
-      owner:
-        input.secret.owner === 'person'
-          ? { kind: 'person', personId: input.viewerId }
-          : { kind: 'project', projectId: input.projectId },
-      version,
-      importKeyId: key.keyId,
-    },
-    input.value,
-  );
+  const binding: SafeImportBinding = {
+    projectId: input.projectId,
+    secretId: input.secret.id,
+    name: input.secret.name,
+    owner:
+      input.secret.owner === 'person'
+        ? { kind: 'person', personId: input.viewerId }
+        : { kind: 'project', projectId: input.projectId },
+    version,
+    importKeyId: key.keyId,
+  };
+  const envelope = key.seal(binding, input.value);
+  const approval = await input.sign?.(binding, envelope);
   return client.safeSecrets.replace(input.projectId, input.secret.id, {
     version,
     importKeyId: key.keyId,
     envelope,
+    ...(approval === undefined ? {} : { approval }),
   });
 }
 

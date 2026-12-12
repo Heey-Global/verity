@@ -20,6 +20,7 @@ import {
   type RegisteredApprovalDevice,
   type SecretApprovalCard,
   type SecretUse,
+  type StatementContext,
   type VerityClient,
 } from '@verity/mobile';
 import { CryptoDigestAlgorithm, digestStringAsync, getRandomBytes } from 'expo-crypto';
@@ -234,18 +235,25 @@ export async function signSecretUse(
   card: SecretApprovalCard,
   use: SecretUse,
 ): Promise<DeviceSignedApproval> {
+  return signWithThisDevice(client, projectId, (context) => secretUseStatement(card, use, context));
+}
+
+/**
+ * Signs a statement `build` makes for this device and its pinned Safe, after the
+ * biometric check. Throws when this device does not approve secrets yet.
+ */
+export async function signWithThisDevice(
+  client: VerityClient,
+  projectId: string,
+  build: (context: StatementContext) => DeviceApprovalStatement,
+): Promise<DeviceSignedApproval> {
   const state = await loadApprovalDevices(client, projectId);
   const local = await thisDeviceKey(client, state);
   if (state.thisDevice === undefined || local === undefined)
     throw new Error('This device does not approve secrets yet.');
   return signed(
     local.handle,
-    secretUseStatement(card, use, {
-      safe: state.safe,
-      signerKeyId: local.keyId,
-      now: Date.now(),
-      random: getRandomBytes,
-    }),
+    build({ safe: state.safe, signerKeyId: local.keyId, now: Date.now(), random: getRandomBytes }),
   );
 }
 
