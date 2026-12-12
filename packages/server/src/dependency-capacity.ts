@@ -16,8 +16,12 @@ type Control = (
   lease: CapacityLease,
   action: 'create' | 'status' | 'retire',
 ) => Promise<CapacityLeaseReply>;
+/** Host evidence that every process of the lease's container generation ended. */
+type OwnerEnded = (lease: CapacityLease) => Promise<boolean>;
 const ownership = ['projectId', 'userId', 'sessionId', 'containerGeneration'] as const;
 const LIMIT = 10_000;
+/** Host evidence is only consulted for leases unchanged for this long. */
+const EVIDENCE_AFTER_MS = 5 * 60_000;
 const lockPath = (id: string) => `/run/verity-capacity-leases/${id}.lock`;
 
 /** The Server is the single admission owner. Provisional amounts are visible to
@@ -38,6 +42,7 @@ export class DependencyCapacity {
     private readonly check: (bytes: number, inodes: number) => void,
     private readonly control: Control,
     private readonly policy: BuildStoragePolicy = buildStoragePolicy(),
+    private readonly ownerEnded?: OwnerEnded,
   ) {}
 
   initialize(): Promise<void> {
@@ -139,7 +144,7 @@ export class DependencyCapacity {
     }
   }
 
-  private async retire(lease: CapacityLease): Promise<CapacityLease> {
+  private async retire(lease: CapacityLease, generationEnded = false): Promise<CapacityLease> {
     // The broker tombstones the original inode while holding it exclusively.
     // A missing file or a client-reported exit never counts as retirement.
     let state = await this.broker(lease, 'retire');
@@ -151,8 +156,25 @@ export class DependencyCapacity {
       if (created === 'idle' || created === 'held' || created === 'retired')
         state = await this.broker(lease, 'retire');
     }
+    // A stopped, restarted or replaced Sandbox loses the broker record under /run
+    // together with every writer, so the broker can only answer `unknown` from then
+    // on. Without host evidence of that end the reservation would never be released.
+    if (generationEnded && state !== 'retired' && state !== 'held')
+      return this.move(lease, 'settled');
     if (state === 'held' || (state === 'unknown' && lease.state === 'reserved')) return lease;
     return this.move(lease, state === 'retired' ? 'settled' : 'uncertain');
+  }
+
+  private async generationEnded(lease: CapacityLease): Promise<boolean> {
+    // Recent leases belong to installs that are still running or settling on
+    // their own. createdAt, because every unresolved pass rewrites updatedAt.
+    if (!this.ownerEnded) return false;
+    try {
+      if (!(Date.now() - lease.createdAt.getTime() >= EVIDENCE_AFTER_MS)) return false;
+      return (await this.ownerEnded(lease)) === true;
+    } catch {
+      return false;
+    }
   }
 
   async request(owner: Owner, input: DependencyCapacityRequest) {
@@ -246,16 +268,21 @@ export class DependencyCapacity {
     });
   }
 
-  /** Small rotating passes never clear an uncertain owner merely because time passed. */
+  /** Small rotating passes never clear an uncertain owner merely because time passed;
+   * only broker retirement or host evidence that its generation ended does. */
   async reconcile(): Promise<void> {
     await this.initialize();
     const ids = [...this.leases.keys()].sort();
     const until = Date.now() + 10_000;
     for (let count = 0; count < Math.min(8, ids.length) && Date.now() < until; count++) {
       const id = ids[this.cursor++ % ids.length]!;
+      // Docker is asked outside the request queue, so a slow daemon never delays
+      // admissions; the answer is applied to the lease's state at that point.
+      const candidate = this.leases.get(id);
+      const ended = candidate ? await this.generationEnded(candidate) : false;
       await this.serial(async () => {
         const lease = this.leases.get(id);
-        if (lease) await this.retire(lease);
+        if (lease) await this.retire(lease, ended);
       });
     }
   }

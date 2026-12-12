@@ -1,4 +1,5 @@
 import {
+  projectCapacityOwnerEnded,
   requestProjectCapacityLease,
   type CapacityLeaseInput,
   type CapacityLeaseReply,
@@ -82,6 +83,11 @@ export interface ProjectRuntimeHealth {
 
 export interface ProjectRuntime {
   capacityLease?(project: ProjectRecord, input: CapacityLeaseInput): Promise<CapacityLeaseReply>;
+  capacityOwnerEnded?(owner: {
+    projectId: string;
+    generation: string;
+    leaseCreatedAt: Date;
+  }): Promise<boolean>;
   runAutomationScript?(
     project: ProjectRecord,
     settings: ProjectEnvironmentSettings,
@@ -232,6 +238,18 @@ export class DockerProjectRuntime implements ProjectRuntime {
     input: CapacityLeaseInput,
   ): Promise<CapacityLeaseReply> {
     return requestProjectCapacityLease(project, input, {
+      runner: this.runner,
+      dockerCommand: this.opts.dockerCommand ?? 'docker',
+      env: this.dockerEnv(),
+    });
+  }
+
+  async capacityOwnerEnded(owner: {
+    projectId: string;
+    generation: string;
+    leaseCreatedAt: Date;
+  }): Promise<boolean> {
+    return projectCapacityOwnerEnded(owner, {
       runner: this.runner,
       dockerCommand: this.opts.dockerCommand ?? 'docker',
       env: this.dockerEnv(),
