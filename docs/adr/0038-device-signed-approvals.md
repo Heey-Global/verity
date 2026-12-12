@@ -299,10 +299,13 @@ A managed dev server's approval carries `deviceApproval` too. The Server
 checks it against the server's current command, directory, secrets and their
 delivery, and keeps it with the approval in its database, since it has to
 outlast a Server restart. Editing the command, directory or secrets clears it.
-Each start hands it to the Safe in one signed release. When it has expired,
-no longer matches or is refused, the Server drops it and the start reports
-that it needs a new approval. The view tells the app until when the stored
-approval covers starts.
+Each start hands it to the Safe in one signed release. A start the statement
+does not cover asks for a new approval but keeps the statement: a recovery runs
+what last ran, and the statement may already approve the edited server. The
+Server drops it once it has expired or the Safe refuses it for good, such as a
+replayed, unknown or malformed statement, and the start reports that it needs a
+new approval; a busy Safe or a skewed clock leaves it in place. The view tells
+the app until when the stored approval covers starts.
 
 The signed bytes are the domain `verity-device-approval-v1`, a line feed and
 the canonical JSON of the statement: object keys sorted, no whitespace. The
