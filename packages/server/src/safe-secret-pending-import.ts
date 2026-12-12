@@ -33,6 +33,14 @@ export type PendingImport = z.infer<typeof pendingImportSchema>;
 /** Refusals after which a busy or damaged Safe may still accept the import later. */
 const RETRYABLE = new Set(['busy', 'damaged', 'unavailable', 'project-stopped']);
 
+/** The Safe refused for good, or could not even open the value: it committed nothing. */
+export function importNeverCommitted(error: unknown): boolean {
+  return (
+    (error instanceof SafeApprovalRefusedError && !RETRYABLE.has(error.reason)) ||
+    error instanceof SafeKeyringError
+  );
+}
+
 export function createPendingImports(deps: {
   store: Pick<EventStore, 'safeSecrets'>;
   safe: Pick<SafeStorageClient, 'importValue'>;
@@ -79,11 +87,7 @@ export function createPendingImports(deps: {
           approval,
         });
       } catch (error) {
-        // Refused for good, or not even opened: the Safe never committed this value.
-        if (
-          (error instanceof SafeApprovalRefusedError && !RETRYABLE.has(error.reason)) ||
-          error instanceof SafeKeyringError
-        )
+        if (importNeverCommitted(error))
           await safeSecrets.clearPendingImport(projectId, secretId, current.version);
         throw error;
       }

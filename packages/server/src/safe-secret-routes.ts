@@ -43,7 +43,11 @@ import { createPostgresSecretAuditLog, type SecretAuditLog } from './secret-audi
 import { viewerId } from './view-state-routes.js';
 import { placeholderSecretKey, type SecretPlaceholderLeases } from './secret-placeholder-leases.js';
 import { storedValueSha256 } from './signed-secret-approvals.js';
-import { createPendingImports, type PendingImport } from './safe-secret-pending-import.js';
+import {
+  createPendingImports,
+  importNeverCommitted,
+  type PendingImport,
+} from './safe-secret-pending-import.js';
 
 const projectParams = z.object({ id: z.string().min(1).max(200) }).strict();
 const secretParams = z
@@ -686,7 +690,9 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     } catch (error) {
       if (approval !== undefined) {
         // Refused, the Safe committed nothing; unreachable, it may have: resume decides.
-        await pendingImports.resume(projectId, current.id).catch(() => undefined);
+        if (importNeverCommitted(error))
+          await ctx.store.safeSecrets.clearPendingImport(projectId, current.id, current.version);
+        else await pendingImports.resume(projectId, current.id).catch(() => undefined);
         const stored = await ctx.store.safeSecrets.get(projectId, current.id);
         if (stored?.version === version) return view(stored, userId);
       }
