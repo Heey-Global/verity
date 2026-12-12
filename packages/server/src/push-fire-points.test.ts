@@ -150,9 +150,10 @@ describe('PushFirePoints', () => {
       ownerProjectId: 'shop',
       valueSha256: 'b'.repeat(64),
     };
-    for (const [id, protection] of [
-      ['protected-1', 'device'],
-      ['open-1', 'none'],
+    for (const [id, secretApproval] of [
+      ['protected-1', { projectId: 'shop', secrets: [{ ...secret, protection: 'device' }] }],
+      ['open-1', { projectId: 'shop', secrets: [{ ...secret, protection: 'none' }] }],
+      ['unreadable-1', { projectId: 'shop', secrets: 'newer shape' }],
     ] as const)
       firePoints.observe(
         'session-1',
@@ -160,7 +161,7 @@ describe('PushFirePoints', () => {
           t: 'permission',
           id,
           tool: 'verity_http_request',
-          input: { secretApproval: { projectId: 'shop', secrets: [{ ...secret, protection }] } },
+          input: { secretApproval },
           riskClass: 'ask',
         }),
       );
@@ -171,7 +172,11 @@ describe('PushFirePoints', () => {
         notification.categoryId,
       ]),
     );
-    expect(categories).toEqual({ 'protected-1': 'SESSION_STATUS', 'open-1': 'PERMISSION_PROMPT' });
+    expect(categories).toEqual({
+      'protected-1': 'SESSION_STATUS',
+      'open-1': 'PERMISSION_PROMPT',
+      'unreadable-1': 'SESSION_STATUS',
+    });
     await firePoints.close();
   });
 

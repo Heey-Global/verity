@@ -142,7 +142,7 @@ export function secretUseStatement(
   };
   if (use.kind === 'http') {
     // Parsed as the Safe parses it, so defaults such as the method are part of the digest.
-    const request = brokeredHttpRequestSchema.parse(use.request);
+    const request = brokeredHttpRequestSchema.parse(shownRequest(use.request));
     return {
       ...common,
       kind: 'http',
@@ -152,7 +152,7 @@ export function secretUseStatement(
     };
   }
   if (use.kind === 'cli') {
-    const request = trustedCliRequestSchema.parse(use.request);
+    const request = trustedCliRequestSchema.parse(shownRequest(use.request));
     return {
       ...common,
       kind: 'cli',

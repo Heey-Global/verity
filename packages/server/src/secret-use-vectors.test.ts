@@ -15,7 +15,7 @@ import { cardRequest } from './signed-secret-approvals.js';
 const VECTORS = {
   http: '8e79eb8b781cdf2685d4db602b853fdb6cb495d47c039a5fd8e54eb9741086be',
   cli: '0b46a6176ddc26f7fa1b9e9d0fefec9db3783e26b7f5da25a5d1dd995818a519',
-  devServer: '06808dc6e34bb3650f1e7c65dda967d7d2bf1da34d4521ec6ac59ba025368a8c',
+  devServer: '86aec3c02822cae1133727441eb2b3b41cec3d973af2eac0a3693ea55178db64',
 };
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 // What a card carries besides the request; the Server strips it before hashing.
@@ -52,7 +52,11 @@ it('hashes a dev server start the way the app signs it', () => {
       { secretAlias: 'ATTENDEE_API_KEY', env: 'ATTENDEE_KEY' },
     ],
     [
-      { reference: 'STRIPE_SECRET_KEY', delivery: 'placeholder', destinations: ['api.stripe.com'] },
+      {
+        reference: 'STRIPE_SECRET_KEY',
+        delivery: 'placeholder',
+        destinations: ['z.stripe.com', 'api.stripe.com'],
+      },
       { reference: 'ATTENDEE_API_KEY', delivery: 'plaintext', reason: 'no_destinations' },
     ],
   );

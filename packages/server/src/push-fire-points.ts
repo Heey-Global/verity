@@ -160,12 +160,12 @@ class DefaultPushFirePoints implements PushFirePoints {
         // Setup choices need the session card's explicit action; generic Allow loses it. A
         // protected secret is approved on the card with Face ID (ADR 0038); an unsigned
         // Allow from the notification would only be refused.
-        const card = secretApprovalCardSchema.safeParse(
-          (event.input as { secretApproval?: unknown } | null)?.secretApproval,
-        );
+        // A card the contracts cannot read may hide one, as the app also assumes.
+        const marked = (event.input as { secretApproval?: unknown } | null)?.secretApproval;
+        const card = secretApprovalCardSchema.safeParse(marked);
         const categoryId =
           event.tool === 'verity_package_install' ||
-          (card.success && secretApprovalNeedsDevice(card.data))
+          (marked != null && (!card.success || secretApprovalNeedsDevice(card.data)))
             ? 'SESSION_STATUS'
             : 'PERMISSION_PROMPT';
         return this.options.router.notify({

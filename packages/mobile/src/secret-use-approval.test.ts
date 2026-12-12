@@ -36,7 +36,7 @@ const context = {
 const VECTORS = {
   http: '8e79eb8b781cdf2685d4db602b853fdb6cb495d47c039a5fd8e54eb9741086be',
   cli: '0b46a6176ddc26f7fa1b9e9d0fefec9db3783e26b7f5da25a5d1dd995818a519',
-  devServer: '06808dc6e34bb3650f1e7c65dda967d7d2bf1da34d4521ec6ac59ba025368a8c',
+  devServer: '86aec3c02822cae1133727441eb2b3b41cec3d973af2eac0a3693ea55178db64',
 };
 
 describe('statements for one use of protected secrets (ADR 0038)', () => {
@@ -58,6 +58,9 @@ describe('statements for one use of protected secrets (ADR 0038)', () => {
           url: 'https://api.stripe.com/v1/customers',
           secretAlias: 'STRIPE_SECRET_KEY',
           auth: { header: 'Authorization', scheme: 'Bearer' },
+          // The card's input as it arrives; none of this is part of the signed request.
+          secretApproval: card,
+          secretDestination: { host: 'api.stripe.com' },
         },
       },
       context,
@@ -83,6 +86,8 @@ describe('statements for one use of protected secrets (ADR 0038)', () => {
         request: {
           command: ['/usr/local/bin/stripe', 'customers', 'list'],
           secrets: [{ secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_API_KEY' }],
+          secretApproval: card,
+          secretDelivery: [],
         },
         delivery: [
           {
@@ -123,7 +128,8 @@ describe('statements for one use of protected secrets (ADR 0038)', () => {
         {
           reference: 'STRIPE_SECRET_KEY',
           delivery: 'placeholder' as const,
-          destinations: ['api.stripe.com'],
+          // Unsorted, as a view may list them; both sides must hash the same order.
+          destinations: ['z.stripe.com', 'api.stripe.com'],
         },
         { reference: 'ATTENDEE_API_KEY', delivery: 'plaintext' as const },
       ],
