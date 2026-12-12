@@ -3624,8 +3624,8 @@ var require_schemas = __commonJS({
         });
       };
     });
-    function getDiscriminatedOption(union2, value) {
-      const internals = union2._zod;
+    function getDiscriminatedOption(union3, value) {
+      const internals = union3._zod;
       let map = internals.bag.optionsMap;
       if (!map) {
         map = discriminatorMap(internals.def);
@@ -18451,12 +18451,12 @@ Set the \`cycles\` parameter to \`"ref"\` to resolve cyclical schemas with defs.
       if (!unions.length) {
         folded = foldObjects(allOf);
       } else {
-        const union2 = unions[0];
-        const keyword = UNION_KEYS.find((k) => Array.isArray(union2[k]));
-        if (Object.keys(union2).length !== 1)
+        const union3 = unions[0];
+        const keyword = UNION_KEYS.find((k) => Array.isArray(union3[k]));
+        if (Object.keys(union3).length !== 1)
           return;
-        const rest = allOf.filter((m) => m !== union2);
-        const branches = union2[keyword].map((branch) => foldObjects([...rest, branch]));
+        const rest = allOf.filter((m) => m !== union3);
+        const branches = union3[keyword].map((branch) => foldObjects([...rest, branch]));
         if (branches.some((b) => !b))
           return;
         folded = { [keyword]: branches };
@@ -20145,7 +20145,7 @@ var require_schemas2 = __commonJS({
     exports.object = object2;
     exports.strictObject = strictObject;
     exports.looseObject = looseObject2;
-    exports.union = union2;
+    exports.union = union3;
     exports.xor = xor;
     exports.discriminatedUnion = discriminatedUnion;
     exports.intersection = intersection2;
@@ -20261,7 +20261,7 @@ var require_schemas2 = __commonJS({
         return array3(this);
       },
       or(arg) {
-        return union2([this, arg]);
+        return union3([this, arg]);
       },
       and(arg) {
         return intersection2(this, arg);
@@ -21087,7 +21087,7 @@ var require_schemas2 = __commonJS({
       inst._zod.processJSONSchema = (ctx, json2, params) => processors.unionProcessor(inst, ctx, json2, params);
       inst.options = def.options;
     });
-    function union2(options, params) {
+    function union3(options, params) {
       return new exports.ZodUnion({
         type: "union",
         options,
@@ -21649,7 +21649,7 @@ var require_schemas2 = __commonJS({
     exports.stringbool = stringbool;
     function json(params) {
       const jsonSchema = lazy(() => {
-        return union2([string2(params), number3(), boolean2(), _null(), array3(jsonSchema), record3(string2(), jsonSchema)]);
+        return union3([string2(params), number3(), boolean2(), _null(), array3(jsonSchema), record3(string2(), jsonSchema)]);
       });
       return jsonSchema;
     }
@@ -27414,7 +27414,8 @@ var AGENT_METHODS = {
   session_resume: "session/resume",
   session_close: "session/close",
   logout: "logout",
-  auth_status: "auth/status"
+  auth_status: "auth/status",
+  quota_status: "quota/status"
 };
 var CLIENT_METHODS = {
   session_request_permission: "session/request_permission",
@@ -27429,7 +27430,8 @@ var CLIENT_METHODS = {
   mcp_message: "mcp/message",
   elicitation_create: "elicitation/create",
   elicitation_complete: "elicitation/complete",
-  auth_status_update: "auth/status_update"
+  auth_status_update: "auth/status_update",
+  quota_status_update: "quota/status_update"
 };
 var PROTOCOL_METHODS = {
   cancel_request: "$/cancel_request"
@@ -27439,6 +27441,20 @@ var PROTOCOL_VERSION = 1;
 // node_modules/@agentclientprotocol/sdk/dist/core/schema-deserialize.js
 var z22 = __toESM(require_v4(), 1);
 var skippedItem = /* @__PURE__ */ Symbol("skippedItem");
+function parseNested(schema, value, context) {
+  const result3 = schema["~standard"].validate(value);
+  if (result3 instanceof Promise) {
+    result3.catch(() => {
+    });
+    return schema.parse(value);
+  }
+  if (!result3.issues)
+    return result3.value;
+  for (const issue of result3.issues) {
+    context.addIssue({ ...issue, input: value });
+  }
+  return z22.NEVER;
+}
 function defaultOnError(schema, fallback) {
   return schema.catch(fallback);
 }
@@ -27473,17 +27489,39 @@ function excludeKnownTags(schema, key, knownTags) {
     }
   });
 }
+function literalTag(option, key) {
+  if (option instanceof z22.ZodIntersection) {
+    return literalTag(option.def.left, key) ?? literalTag(option.def.right, key);
+  }
+  if (option instanceof z22.ZodObject) {
+    const field = option.shape[key];
+    if (field instanceof z22.ZodLiteral)
+      return field.value;
+  }
+  return void 0;
+}
+function selectOptionsByTag(schema, key) {
+  if (!(schema instanceof z22.ZodUnion))
+    return () => schema;
+  const { options } = schema;
+  const tags = options.map((option) => literalTag(option, key));
+  const optionsFor = (tag) => z22.union(options.filter((_, index) => tags[index] === void 0 || tags[index] === tag));
+  const byTag = /* @__PURE__ */ new Map();
+  for (const tag of tags) {
+    if (tag !== void 0)
+      byTag.set(tag, optionsFor(tag));
+  }
+  const untagged = optionsFor(void 0);
+  return (tag) => tag === void 0 ? schema : byTag.get(tag) ?? untagged;
+}
 function preserveCustomPayload(schema, key, knownTags) {
+  const selectOptions = selectOptionsByTag(schema, key);
   return z22.unknown().transform((value, context) => {
-    const result3 = schema.safeParse(value);
-    if (!result3.success) {
-      for (const issue of result3.error.issues) {
-        context.addIssue({ ...issue, input: value });
-      }
-      return z22.NEVER;
-    }
-    const output = result3.data;
     const tag = stringTag(value, key);
+    const parsed = parseNested(selectOptions(tag), value, context);
+    if (parsed === z22.NEVER)
+      return z22.NEVER;
+    const output = parsed;
     if (tag !== void 0 && !knownTags.includes(tag)) {
       const raw = value;
       for (const [property, rawValue] of Object.entries(raw)) {
@@ -27536,14 +27574,7 @@ function untaggedFallback(schema, key, rule) {
         return z22.NEVER;
       }
     }
-    const result3 = schema.safeParse(value);
-    if (!result3.success) {
-      for (const issue of result3.error.issues) {
-        context.addIssue({ ...issue, input: value });
-      }
-      return z22.NEVER;
-    }
-    return result3.data;
+    return parseNested(schema, value, context);
   });
 }
 function requireCompanionKey(schema, key, companion) {
@@ -28023,6 +28054,9 @@ var zAgentAuthCapabilities = z23.object({
 var zProvidersCapabilities = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
+var zQuotaCapabilities = z23.object({
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
 var zAgentCapabilities = z23.object({
   loadSession: defaultOnError(z23.boolean().optional().default(false), () => false),
   promptCapabilities: defaultOnError(zPromptCapabilities.optional().default({
@@ -28046,6 +28080,7 @@ var zAgentCapabilities = z23.object({
   sessionCapabilities: defaultOnError(zSessionCapabilities.optional().default({}), () => ({})),
   auth: defaultOnError(zAgentAuthCapabilities.optional().default({}), () => ({})),
   providers: defaultOnError(zProvidersCapabilities.nullish(), () => void 0),
+  quota: defaultOnError(zQuotaCapabilities.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zAuthMethodId = z23.string();
@@ -28166,6 +28201,45 @@ var zAuthAccount = z23.object({
 var zAuthStatusResponse = z23.object({
   state: zAuthState,
   accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
+var zQuotaPoolId = z23.string();
+var zQuotaPoolState = z23.union([
+  z23.literal("available"),
+  z23.literal("exhausted"),
+  z23.literal("unavailable"),
+  z23.string()
+]);
+var zQuotaMeterId = z23.string();
+var zQuotaMeterStatus = z23.union([
+  z23.literal("ok"),
+  z23.literal("warning"),
+  z23.literal("exceeded"),
+  z23.string()
+]);
+var zQuotaMeter = z23.object({
+  meterId: zQuotaMeterId,
+  label: defaultOnError(z23.string().nullish(), () => void 0),
+  usedPercent: defaultOnError(z23.number().nullish(), () => void 0),
+  used: defaultOnError(z23.number().nullish(), () => void 0),
+  limit: defaultOnError(z23.number().nullish(), () => void 0),
+  remaining: defaultOnError(z23.number().nullish(), () => void 0),
+  unit: defaultOnError(z23.string().nullish(), () => void 0),
+  window: defaultOnError(z23.string().nullish(), () => void 0),
+  resetsAt: defaultOnError(z23.iso.datetime({ offset: true }).nullish(), () => void 0),
+  status: defaultOnError(zQuotaMeterStatus.nullish(), () => void 0),
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
+var zQuotaPool = z23.object({
+  poolId: zQuotaPoolId,
+  label: defaultOnError(z23.string().nullish(), () => void 0),
+  description: defaultOnError(z23.string().nullish(), () => void 0),
+  state: defaultOnError(zQuotaPoolState.nullish(), () => void 0),
+  meters: requiredDefaultOnError(vecSkipError(zQuotaMeter), () => []),
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
+var zQuotaStatusResponse = z23.object({
+  pools: requiredDefaultOnError(vecSkipError(zQuotaPool), () => []),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSessionModeId = z23.string();
@@ -28332,6 +28406,7 @@ var zErrorCode = z23.union([
   z23.literal(-32800),
   z23.literal(-32e3),
   z23.literal(-32002),
+  z23.literal(-32003),
   z23.int().min(-2147483648, {
     error: "Invalid value: Expected int32 to be >= -2147483648"
   }).max(2147483647, {
@@ -28354,6 +28429,7 @@ var zAgentResponse = z23.union([
       zDisableProviderResponse,
       zLogoutResponse,
       zAuthStatusResponse,
+      zQuotaStatusResponse,
       zNewSessionResponse,
       zLoadSessionResponse,
       zListSessionsResponse,
@@ -28776,6 +28852,10 @@ var zAuthStatusUpdateNotification = z23.object({
   accounts: defaultOnError(vecSkipError(zAuthAccount).optional(), () => []),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
+var zQuotaStatusUpdateNotification = z23.object({
+  pools: requiredDefaultOnError(vecSkipError(zQuotaPool), () => []),
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
 var zExtNotification = z23.unknown();
 var zAgentNotification = z23.object({
   method: z23.string(),
@@ -28783,6 +28863,7 @@ var zAgentNotification = z23.object({
     zSessionNotification,
     zCompleteElicitationNotification,
     zAuthStatusUpdateNotification,
+    zQuotaStatusUpdateNotification,
     zExtNotification
   ]).nullish()
 });
@@ -28891,6 +28972,9 @@ var zLogoutRequest = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zAuthStatusRequest = z23.object({
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
+var zQuotaStatusRequest = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zHttpHeader = z23.object({
@@ -29069,6 +29153,7 @@ var zClientRequest = z23.object({
     zDisableProviderRequest,
     zLogoutRequest,
     zAuthStatusRequest,
+    zQuotaStatusRequest,
     zNewSessionRequest,
     zLoadSessionRequest,
     zListSessionsRequest,
@@ -29268,6 +29353,24 @@ function parseParams(parser, params) {
     return parser(params);
   }
   return parser.parse(params);
+}
+function sharedParamsParser(parser) {
+  const results = /* @__PURE__ */ new WeakMap();
+  return {
+    /** Parses the params and shares the result with `parse`. */
+    parseAndShare(params) {
+      const result3 = parser.parse(params);
+      results.set(params, result3);
+      return result3;
+    },
+    /**
+     * Returns the result shared for the params, or parses them when there is
+     * none.
+     */
+    parse(params) {
+      return results.get(params) ?? parser.parse(params);
+    }
+  };
 }
 function registerAppRequest(builder, spec, context, handler, serializeResponse, lifecycle) {
   const handle = async (params, responder, cx, method) => {
@@ -29820,7 +29923,8 @@ var agentRequestSpecs = {
   unstable_setProvider: requestSpec(AGENT_METHODS.providers_set, zSetProviderRequest, emptyObjectResponse),
   unstable_disableProvider: requestSpec(AGENT_METHODS.providers_disable, zDisableProviderRequest, emptyObjectResponse),
   logout: requestSpec(AGENT_METHODS.logout, zLogoutRequest, emptyObjectResponse),
-  unstable_authStatus: requestSpec(AGENT_METHODS.auth_status, zAuthStatusRequest, (response) => zAuthStatusResponse.parse(response)),
+  authStatus: requestSpec(AGENT_METHODS.auth_status, zAuthStatusRequest, (response) => zAuthStatusResponse.parse(response)),
+  unstable_quotaStatus: requestSpec(AGENT_METHODS.quota_status, zQuotaStatusRequest, (response) => zQuotaStatusResponse.parse(response)),
   prompt: requestSpec(AGENT_METHODS.session_prompt, zPromptRequest)
 };
 var agentNotificationSpecs = {
@@ -29839,10 +29943,12 @@ var clientRequestSpecs = {
   createElicitation: requestSpec(CLIENT_METHODS.elicitation_create, zCreateElicitationRequest),
   unstable_messageMcp: requestSpec(CLIENT_METHODS.mcp_message, zMessageMcpRequest)
 };
+var sessionUpdateParser = sharedParamsParser(zSessionNotification);
 var clientNotificationSpecs = {
-  sessionUpdate: notificationSpec(CLIENT_METHODS.session_update, zSessionNotification),
+  sessionUpdate: notificationSpec(CLIENT_METHODS.session_update, sessionUpdateParser),
   completeElicitation: notificationSpec(CLIENT_METHODS.elicitation_complete, zCompleteElicitationNotification),
-  unstable_authStatusUpdate: notificationSpec(CLIENT_METHODS.auth_status_update, zAuthStatusUpdateNotification)
+  authStatusUpdate: notificationSpec(CLIENT_METHODS.auth_status_update, zAuthStatusUpdateNotification),
+  unstable_quotaStatusUpdate: notificationSpec(CLIENT_METHODS.quota_status_update, zQuotaStatusUpdateNotification)
 };
 var agentRequestSpecsByMethod = specsByMethod(agentRequestSpecs);
 var agentNotificationSpecsByMethod = specsByMethod(agentNotificationSpecs);
@@ -29888,7 +29994,7 @@ var SessionUpdateRouter = class {
     if (message.kind !== "notification" || message.method !== CLIENT_METHODS.session_update) {
       return Handled.no(message);
     }
-    const notification = zSessionNotification.parse(message.params);
+    const notification = sessionUpdateParser.parseAndShare(message.params);
     const update = {
       kind: "session_update",
       notification,
@@ -30281,6 +30387,9 @@ var methods = {
     auth: {
       status: AGENT_METHODS.auth_status
     },
+    quota: {
+      status: AGENT_METHODS.quota_status
+    },
     providers: {
       list: AGENT_METHODS.providers_list,
       set: AGENT_METHODS.providers_set,
@@ -30333,6 +30442,9 @@ var methods = {
     },
     auth: {
       statusUpdate: CLIENT_METHODS.auth_status_update
+    },
+    quota: {
+      statusUpdate: CLIENT_METHODS.quota_status_update
     }
   },
   protocol: {
