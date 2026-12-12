@@ -297,12 +297,12 @@ export function createManagedDevServerSecretResolver(options: {
               await options.deviceApproval!.refused(request.serverId, signed);
             if (error instanceof SafeApprovalRefusedError)
               throw new ManagedDevServerApprovalNeededError(
-                ['busy', 'not-yet-valid', 'unavailable'].includes(error.reason)
-                  ? // The approval still holds; only this start could not be checked.
-                    `The Secret Safe could not check the approval right now (${error.reason}). ` +
-                      'Try again. No server was started.'
-                  : `The Secret Safe refused the approval for this start (${error.reason}). ` +
-                      'Approve again. No server was started.',
+                approvalSpent(error.reason)
+                  ? `The Secret Safe refused the approval for this start (${error.reason}). ` +
+                      'Approve again. No server was started.'
+                  : // The approval still holds, such as during a stop; this start could not use it.
+                    `The Secret Safe could not use the approval right now (${error.reason}). ` +
+                      'Try again. No server was started.',
               );
             throw error;
           });

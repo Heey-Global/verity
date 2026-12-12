@@ -112,7 +112,18 @@ describe('starting a managed dev server with protected secrets (ADR 0038)', () =
         throw new SafeApprovalRefusedError('busy');
       },
     });
-    await expect(start()).rejects.toThrow('could not check the approval right now (busy)');
+    await expect(start()).rejects.toThrow('could not use the approval right now (busy)');
+    expect(refused).not.toHaveBeenCalled();
+  });
+
+  // An emergency stop ends with a resume; the approval is still good afterwards.
+  it('keeps the statement through an emergency stop', async () => {
+    const { start, refused } = setup({
+      release: async () => {
+        throw new SafeApprovalRefusedError('project-stopped');
+      },
+    });
+    await expect(start()).rejects.toThrow('right now (project-stopped). Try again.');
     expect(refused).not.toHaveBeenCalled();
   });
 
