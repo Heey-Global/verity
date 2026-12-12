@@ -42,8 +42,8 @@ function fixture(secretRoot = '/unused') {
     store: {
       userProviderConnections: { status: async () => [] },
       sharedOpenCode: { providerFor: async () => undefined },
-      getVeritySettings: vi.fn(),
-    } as Bindings['store'],
+      getVeritySettings: vi.fn<Bindings['store']['getVeritySettings']>(),
+    },
     config: { claudeConnectorPort: 9444 },
     claudeCredentialSync: {
       persistCredentials: vi.fn<Bindings['claudeCredentialSync']['persistCredentials']>(

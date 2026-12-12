@@ -83,7 +83,10 @@ export function openCodeModelIds(provider: { id?: string; models: string | null 
 
 /** Assigned accounts, ordered with the person's default first and shared access last. */
 export async function openCodeProvidersFor(
-  store: Store,
+  store: {
+    userProviderConnections: Pick<Store['userProviderConnections'], 'status'>;
+    sharedOpenCode: Pick<Store['sharedOpenCode'], 'providerFor'>;
+  },
   userId: string,
 ): Promise<OpenCodeProvider[]> {
   const connections = await store.userProviderConnections.status(userId);
