@@ -51,7 +51,7 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
         serverId: server.id,
         command: seen.command,
         workdir: seen.workdir,
-        secretBindings: seen.secretBindings ?? [],
+        secretBindings: seen.secretBindings ?? server.secretBindings,
         delivery,
       },
     };
@@ -105,7 +105,7 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
             allowLabel: 'Approve',
             allowUnavailable: signed.unavailable !== undefined,
             disabled: false,
-            deciding: false,
+            deciding: signed.deciding,
             allow: () => signed.allow(),
             allowPlaintext: () => signed.allow({ plaintext: true }),
             deny,

@@ -11,6 +11,7 @@ import {
   secretUseOf,
   useSignedSecretApproval,
 } from '../hooks/useSignedSecretApproval';
+import { unreadableSecretApproval } from '../lib/protectedSecrets';
 import { DockerApprovalCard } from './DockerApprovalCard';
 import { SecretApprovalCard } from './SecretApprovalCard';
 import { HintBox } from './ui';
@@ -57,6 +58,7 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
     [decide],
   );
   const signed = useSignedSecretApproval(card, use, submit);
+  const unreadable = useMemo(() => unreadableSecretApproval(input), [input]);
   const docker = request.tool === 'verity_docker' ? dockerRequestSummary(request.input) : null;
   const cardActions: CardActions | undefined =
     actions === undefined
@@ -70,6 +72,8 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
                 allowAndRemember: () => decide({ behavior: 'allow', rememberDestination: true }),
                 allowPlaintext: () => decide({ behavior: 'allow', plaintextAcknowledged: true }),
               }),
+          // A card this app cannot read may hide a protected secret: Deny only.
+          ...(unreadable ? { onceOnly: true, allowUnavailable: true } : {}),
           // A protected secret is allowed once, signed on this device (ADR 0038).
           ...(signed.card === undefined
             ? {}
@@ -77,6 +81,7 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
                 signed: true,
                 onceOnly: true,
                 allowUnavailable: signed.unavailable !== undefined,
+                deciding: actions.deciding || signed.deciding,
                 allow: () => signed.allow(),
                 allowPlaintext: () => signed.allow({ plaintext: true }),
                 allowAndRemember: undefined,
@@ -91,7 +96,12 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
         actions={cardActions}
         onDismiss={onDismiss}
         pendingDetails={
-          signed.card === undefined ? undefined : signed.unavailable !== undefined ? (
+          unreadable ? (
+            <HintBox
+              title="Update the app"
+              message="This version cannot read how this request's secrets are protected, so it cannot allow it."
+            />
+          ) : signed.card === undefined ? undefined : signed.unavailable !== undefined ? (
             <HintBox
               title="Approve in the Verity app"
               message="This secret is protected. Open this request in the Verity app on a device that approves secrets."

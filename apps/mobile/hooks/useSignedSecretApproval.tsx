@@ -6,7 +6,7 @@ import {
   type SecretApprovalCard,
   type SecretUse,
 } from '@verity/mobile';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useConfirm } from '../components/ui';
 import {
@@ -39,6 +39,8 @@ export interface SignedSecretApproval {
   unavailable: string | undefined;
   /** The last attempt's failure, shown on the card. */
   error: string | undefined;
+  /** Signing or sending is under way; a second tap would sign a second statement. */
+  deciding: boolean;
   /** Signs, after the biometric check, and decides; sets up this device first if needed. */
   allow: (options?: { plaintext?: boolean }) => void;
   /** The confirmation for setting up this device; render it once. */
@@ -62,6 +64,8 @@ export function useSignedSecretApproval(
   const client = useMemo(() => createVerityClient(), []);
   const [readiness, setReadiness] = useState<SecretSigningReadiness>();
   const [error, setError] = useState<string>();
+  const [deciding, setDeciding] = useState(false);
+  const busy = useRef(false);
   const [confirm, sheet] = useConfirm();
   const projectId = card?.projectId;
 
@@ -79,11 +83,19 @@ export function useSignedSecretApproval(
 
   const allow = useCallback(
     (options: { plaintext?: boolean } = {}) => {
-      if (card === undefined || submit === undefined || client === null) return;
+      if (card === undefined || submit === undefined || client === null || busy.current) return;
       setError(undefined);
       const signAndDecide = async () => {
-        const deviceApproval = await signSecretUse(client, card.projectId, card, use());
-        await submit(deviceApproval, options);
+        if (busy.current) return;
+        busy.current = true;
+        setDeciding(true);
+        try {
+          const deviceApproval = await signSecretUse(client, card.projectId, card, use());
+          await submit(deviceApproval, options);
+        } finally {
+          busy.current = false;
+          setDeciding(false);
+        }
       };
       const fail = (cause: unknown) =>
         setError(cause instanceof Error ? cause.message : 'Could not approve. Nothing ran.');
@@ -119,8 +131,14 @@ export function useSignedSecretApproval(
 
   return {
     card,
-    unavailable: readiness?.state === 'unavailable' ? readiness.message : undefined,
+    unavailable:
+      submit === undefined
+        ? 'This request cannot be approved here.'
+        : readiness?.state === 'unavailable'
+          ? readiness.message
+          : undefined,
     error,
+    deciding,
     allow,
     sheet,
   };

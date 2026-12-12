@@ -126,6 +126,34 @@ it('sends a device another one must add to Secret approvals', async () => {
   expect(decide).not.toHaveBeenCalled();
 });
 
+it('offers only Deny for a card this app cannot read', async () => {
+  readiness.mockResolvedValue({ state: 'ready' });
+  const { decide } = await renderCard({
+    ...httpCard('none'),
+    input: { ...httpRequest, secretApproval: { projectId: 'shop', secrets: 'newer' } },
+  });
+  expect(screen.queryByRole('button', { name: /^Allow/u })).toBeNull();
+  expect(screen.getByText('Update the app')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
+  expect(decide).toHaveBeenCalledWith({ behavior: 'deny' });
+});
+
+// Each tap would ask for Face ID and sign a statement of its own.
+it('signs once while an approval is under way', async () => {
+  readiness.mockResolvedValue({ state: 'ready' });
+  let finish: (value: never) => void = () => undefined;
+  sign.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+  const { decide } = await renderCard();
+  const button = screen.getByRole('button', { name: 'Allow once with Face ID' });
+  await fireEvent.press(button);
+  await act(async () => undefined);
+  await fireEvent.press(button);
+  await act(async () => undefined);
+  expect(sign).toHaveBeenCalledTimes(1);
+  await act(async () => finish(signature));
+  expect(decide).toHaveBeenCalledTimes(1);
+});
+
 const devServer = (extra: Partial<ManagedDevServer> = {}): ManagedDevServer => ({
   id: 'shop-preview',
   name: 'Shop Preview',

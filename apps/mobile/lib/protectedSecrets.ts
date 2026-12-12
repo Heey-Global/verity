@@ -13,6 +13,12 @@ export function protectedSecretCard(input: unknown): SecretApprovalCard | undefi
     : undefined;
 }
 
+/** The Server sent a card this app cannot read; it may hide a protected secret, so
+ *  nothing unsigned is offered for it (ADR 0038). */
+export function unreadableSecretApproval(input: unknown): boolean {
+  return secretApprovalOf(input) === 'unreadable';
+}
+
 /** The protected secrets of a managed dev server, when it has any. */
 export function devServerProtectedCard(server: ManagedDevServer): SecretApprovalCard | undefined {
   return protectedSecretCard({ secretApproval: server.secretApproval });
