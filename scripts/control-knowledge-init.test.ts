@@ -6,10 +6,10 @@ import { promisify } from 'node:util';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { CONTROL_PLANE_PROJECT_ID } from '../packages/server/src/control-plane-project.js';
 import { projectKnowledgeDir } from '../packages/server/src/knowledge-folder.js';
 
 const exec = promisify(execFile);
-const CONTROL_PLANE_PROJECT_ID = 'verity-control';
 
 // Exercise the shipped initializer against real Knowledge code without requiring a prior build.
 it('prepares only Control and Shared Knowledge with the existing layout and permissions', async () => {
