@@ -92,6 +92,12 @@ export interface AddThisDeviceSteps {
   waiting: () => void;
   /** The digits this device shows until the other device confirmed. */
   digits: (digits: string) => void;
+  /**
+   * Registering failed after the other device approved, such as a cancelled biometric
+   * check. Resolves true to try that last step again with the same approval, false to
+   * give the request up.
+   */
+  retryFinish: (error: unknown) => Promise<boolean>;
 }
 
 /**
@@ -128,9 +134,17 @@ export async function addThisDevice(
       deadline,
     );
     if (approved === 'expired') return 'expired';
-    const device = await finishAddingThisDevice(client, projectId, started, approved);
-    finished = true;
-    return device;
+    // The approval stays good for a while; comparing digits again would ask the other
+    // device for the same confirmation it already gave.
+    for (;;) {
+      try {
+        const device = await finishAddingThisDevice(client, projectId, started, approved);
+        finished = true;
+        return device;
+      } catch (error) {
+        if (signal.aborted || !(await steps.retryFinish(error))) throw error;
+      }
+    }
   } finally {
     if (!finished)
       await client.safeSecrets.approvalDevices.pairings.cancel(id).catch(() => undefined);

@@ -169,7 +169,7 @@ describe('adding this device', () => {
     mockStart.mockResolvedValue(started);
     mockReveal.mockResolvedValue({ pairing: revealed, digits: '482913' });
     mockFinish.mockResolvedValue({ keyId: 'new' });
-    const steps = { waiting: jest.fn(), digits: jest.fn() };
+    const steps = { waiting: jest.fn(), digits: jest.fn(), retryFinish: jest.fn() };
     await expect(
       settle(addThisDevice(client, 'shop', steps, new AbortController().signal)),
     ).resolves.toEqual({ keyId: 'new' });
@@ -189,7 +189,7 @@ describe('adding this device', () => {
         addThisDevice(
           gone.client,
           'shop',
-          { waiting() {}, digits() {} },
+          { waiting() {}, digits() {}, retryFinish: async () => false },
           new AbortController().signal,
         ),
       ),
@@ -203,7 +203,7 @@ describe('adding this device', () => {
         addThisDevice(
           failing.client,
           'shop',
-          { waiting() {}, digits() {} },
+          { waiting() {}, digits() {}, retryFinish: async () => false },
           new AbortController().signal,
         ),
       ),
@@ -215,7 +215,7 @@ describe('adding this device', () => {
     const result = addThisDevice(
       closed.client,
       'shop',
-      { waiting() {}, digits() {} },
+      { waiting() {}, digits() {}, retryFinish: async () => false },
       controller.signal,
     );
     result.catch(() => undefined);
@@ -242,6 +242,7 @@ it('gives the new device five minutes in all, not five per step', async () => {
         jest.setSystemTime(NOW + 4 * 60_000);
       },
       digits() {},
+      retryFinish: async () => false,
     },
     new AbortController().signal,
   ).then((result) => (outcome = result));
@@ -249,6 +250,32 @@ it('gives the new device five minutes in all, not five per step', async () => {
     await jest.advanceTimersByTimeAsync(PAIRING_POLL_MS * 4);
   expect(outcome).toBe('expired');
   expect(Date.now() - NOW).toBeLessThan(5 * 60_000 + 60_000);
+});
+
+// The other device already confirmed; asking it again would be for nothing.
+it('retries only the registration after the other device approved', async () => {
+  const started = { pairing: waiting, reveal, label: 'iPad', personId: 'holger' };
+  mockStart.mockResolvedValue(started);
+  mockReveal.mockResolvedValue({ pairing: revealed, digits: '482913' });
+  mockFinish
+    .mockRejectedValueOnce(new Error('Authentication was cancelled.'))
+    .mockResolvedValueOnce({ keyId: 'new' });
+  const { client, cancel } = relay([answered, approved]);
+  const retryFinish = jest.fn(async () => true);
+  await expect(
+    settle(
+      addThisDevice(
+        client,
+        'shop',
+        { waiting() {}, digits() {}, retryFinish },
+        new AbortController().signal,
+      ),
+    ),
+  ).resolves.toEqual({ keyId: 'new' });
+  expect(retryFinish).toHaveBeenCalledWith(new Error('Authentication was cancelled.'));
+  expect(mockStart).toHaveBeenCalledTimes(1);
+  expect(mockFinish).toHaveBeenCalledTimes(2);
+  expect(cancel).not.toHaveBeenCalled();
 });
 
 describe('confirming another device', () => {

@@ -337,4 +337,18 @@ describe('Secret approvals', () => {
     await fireEvent.press(screen.getByText('Deny'));
     await waitFor(() => expect(cancel).toHaveBeenCalledWith('p1'));
   });
+
+  it('tries the registration again without new numbers once the other device approved', async () => {
+    setup({ devices: [ipad] });
+    mockAdd.mockImplementation(
+      async (_client, _project, steps: { retryFinish(error: unknown): Promise<boolean> }) =>
+        (await steps.retryFinish(new Error('Authentication was cancelled.'))) ? iphone : 'expired',
+    );
+    await render(<SecretApprovalsScreen />);
+    await fireEvent.press(await screen.findByText('Add this iPhone'));
+    expect(await screen.findByText('Authentication was cancelled.')).toBeTruthy();
+    await act(async () => fireEvent.press(screen.getByText('Try again')));
+    expect(await screen.findByText('This iPhone approves secrets')).toBeTruthy();
+    expect(mockAdd).toHaveBeenCalledTimes(1);
+  });
 });

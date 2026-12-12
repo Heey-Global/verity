@@ -64,7 +64,7 @@ type AddState =
   | { phase: 'waiting'; digits?: string }
   | { phase: 'done' }
   | { phase: 'expired' }
-  | { phase: 'failed'; message: string };
+  | { phase: 'failed'; message: string; retryFinish?: () => void };
 
 /**
  * The new device: asks a registered device to confirm it. Closing the sheet withdraws
@@ -100,6 +100,22 @@ export function AddThisDeviceSheet({
       {
         waiting: () => setState({ phase: 'waiting' }),
         digits: (digits) => setState({ phase: 'waiting', digits }),
+        retryFinish: (error) =>
+          new Promise<boolean>((resolve) => {
+            if (controller.signal.aborted) {
+              resolve(false);
+              return;
+            }
+            controller.signal.addEventListener('abort', () => resolve(false), { once: true });
+            setState({
+              phase: 'failed',
+              message: errorText(error),
+              retryFinish: () => {
+                setState({ phase: 'waiting' });
+                resolve(true);
+              },
+            });
+          }),
       },
       controller.signal,
     )
@@ -155,7 +171,11 @@ export function AddThisDeviceSheet({
         </HintBox>
       ) : state.phase === 'failed' ? (
         <HintBox title={`Could not add this ${thisDevice}`} message={state.message}>
-          <Button label="Try again" size="compact" onPress={() => setAttempt((n) => n + 1)} />
+          <Button
+            label="Try again"
+            size="compact"
+            onPress={state.retryFinish ?? (() => setAttempt((n) => n + 1))}
+          />
         </HintBox>
       ) : (
         <>
