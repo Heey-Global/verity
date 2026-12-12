@@ -626,7 +626,7 @@ jobs:
           (((github.event_name == 'push' || inputs.reconcile) && steps.selected-trains.outputs.backend == 'true' && steps.lifecycle.outputs.mode != 'skip') ||
           (inputs.backend-replan && steps.lifecycle.outputs.mode == 'plan'))
         # renovate: datasource=github-actions depName=googleapis/release-please-action
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.backend.json
@@ -641,7 +641,7 @@ jobs:
           (((github.event_name == 'push' || inputs.reconcile) && steps.selected-trains.outputs.mobile == 'true' && steps.lifecycle.outputs.mode != 'skip') ||
           (inputs.mobile-replan && steps.lifecycle.outputs.mode == 'plan'))
         # renovate: datasource=github-actions depName=googleapis/release-please-action
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.mobile.json
@@ -655,7 +655,7 @@ jobs:
           ((github.event_name == 'push' || inputs.reconcile) && inputs.train == 'website' && steps.selected-trains.outputs.website == 'true' && steps.lifecycle.outputs.mode != 'skip') ||
           (inputs.website-replan && inputs.train == 'website' && steps.lifecycle.outputs.mode == 'plan')
         # renovate: datasource=github-actions depName=googleapis/release-please-action
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.website.json
