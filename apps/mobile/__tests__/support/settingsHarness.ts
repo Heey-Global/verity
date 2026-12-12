@@ -269,6 +269,8 @@ export type ClientOverrides = {
   stopReturnPathDiagnostics?: VerityClient['stopReturnPathDiagnostics'];
   settings?: VeritySettings;
   listPairedDevices?: jest.Mock;
+  /** `client.safeSecrets.approvalDevices.list`; by default the Server has no device registry. */
+  approvalDevices?: jest.Mock;
   auditHealth?: jest.Mock;
   getBackupStatus?: jest.Mock;
   auditEvents?: jest.Mock;
@@ -379,6 +381,11 @@ export function makeClient(status: SecretStatus, opts: ClientOverrides = {}): Ve
       opts.listIntegrations ?? jest.fn().mockResolvedValue({ accounts: [], sources: [] }),
     listProviderLimits: opts.listProviderLimits ?? jest.fn().mockResolvedValue([]),
     listPairedDevices: opts.listPairedDevices ?? jest.fn().mockResolvedValue([]),
+    safeSecrets: {
+      approvalDevices: {
+        list: opts.approvalDevices ?? jest.fn().mockRejectedValue(new Error('not found')),
+      },
+    },
     // Audit logs are administrator-only; by default this device is not one.
     auditHealth: opts.auditHealth ?? jest.fn().mockResolvedValue(null),
     // An administrator can discover Backup before host preparation is complete.

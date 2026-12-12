@@ -317,6 +317,8 @@ export async function confirmPairing(
   projectId: string,
   answer: DevicePairingAnswer,
   pairing: DevicePairing,
+  /** Called once signed, just before the approval is sent: from here it may arrive. */
+  signedApproval: () => void = () => undefined,
 ): Promise<DevicePairing> {
   confirmingPairingDigits(pairing, answer);
   // Approved already, by this answer: a retry after a lost reply has nothing left to sign.
@@ -347,6 +349,7 @@ export async function confirmPairing(
       { safe: state.safe, signerKeyId: local.keyId, now: Date.now(), random: getRandomBytes },
     ),
   );
+  signedApproval();
   return client.safeSecrets.approvalDevices.pairings.approve(pairing.id, approval);
 }
 
