@@ -263,14 +263,16 @@ or a trusted CLI command carries `secretApproval`: the card's project and, for
 every built-in secret the request names, its alias, secret ID, version,
 owning project, ciphertext fingerprint and protection state, read from the
 Safe. The Server always sets the field, so an agent's input of that name never
-reaches the app. A wrong entry only makes the Safe refuse the use. An allow on
-a card with a protected secret carries `deviceApproval`, the signed statement.
-The Server refuses an unsigned allow, any scope other than once, and an edited
-request (the gateway never runs an edited secret request in any case), and it compares the statement with the card it derives again from the
-request. It holds the statement in memory under the card's ID until the run
-collects it, at most until the statement expires; after a restart the Safe
-refuses the run and the person approves again. The Safe remains the only check
-of the signature.
+reaches the app. A wrong entry only makes the Safe refuse the use.
+An allow on a card with a protected secret carries `deviceApproval`, the
+signed statement. Where the Server can read the card, it refuses an unsigned
+allow, any scope other than once, and an edited request, and it compares the
+statement with the card it derives again from the request. The gateway never
+runs an edited secret request in any case. A secret card the Server cannot
+read is allowed once at most. The Server holds the statement in memory under
+the card's ID until the run collects it, at most until the statement expires;
+after a restart the Safe refuses the run and the person approves again. The
+Safe remains the only check of the signature.
 
 The signed bytes are the domain `verity-device-approval-v1`, a line feed and
 the canonical JSON of the statement: object keys sorted, no whitespace. The
