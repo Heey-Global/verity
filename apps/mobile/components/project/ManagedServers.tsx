@@ -174,7 +174,7 @@ export function ManagedServerBlock({
                 {localOn
                   ? (server.instance?.detail ?? 'Starting on your network…')
                   : faceId
-                    ? server.instance !== null || approvalExpired
+                    ? server.instance != null || approvalExpired
                       ? 'Approval expired. Turn on to approve with Face ID.'
                       : 'Turn on to approve with Face ID.'
                     : 'Starts the server on your network'}

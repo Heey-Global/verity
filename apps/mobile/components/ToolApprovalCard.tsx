@@ -5,6 +5,7 @@ import {
   type PermissionDecision,
 } from '@verity/mobile';
 import { useCallback, useMemo, type ComponentProps } from 'react';
+import { Platform } from 'react-native';
 
 import {
   protectedSecretCard,
@@ -22,10 +23,11 @@ type Props = Pick<ComponentProps<typeof SecretApprovalCard>, 'onDismiss'> & {
   request: Request;
   /** `decide` answers the card directly; with it, the card builds the other answers. */
   actions?:
-    | (Omit<CardActions, 'deny'> & {
-        deny?: () => void;
-        decide?: (decision: PermissionDecision) => void;
-      })
+    | (Omit<CardActions, 'deny'> &
+        (
+          | { deny: () => void; decide?: (decision: PermissionDecision) => void }
+          | { deny?: undefined; decide: (decision: PermissionDecision) => void }
+        ))
     | undefined;
 };
 
@@ -103,8 +105,12 @@ export function ToolApprovalCard({ request, actions, onDismiss }: Props) {
             />
           ) : signed.card === undefined ? undefined : signed.unavailable !== undefined ? (
             <HintBox
-              title="Approve in the Verity app"
-              message="This secret is protected. Open this request in the Verity app on a device that approves secrets."
+              title={Platform.OS === 'web' ? 'Approve in the Verity app' : 'Cannot approve here'}
+              message={`This secret is protected. ${
+                Platform.OS === 'web'
+                  ? 'Open this request in the Verity app on a device that approves secrets.'
+                  : signed.unavailable
+              }`}
             />
           ) : signed.error !== undefined ? (
             <HintBox title="Not approved" message={signed.error} />

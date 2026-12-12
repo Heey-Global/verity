@@ -5,7 +5,7 @@ import {
   type SecretUse,
 } from '@verity/mobile';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { Modal, View } from 'react-native';
+import { Modal, Platform, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useSignedSecretApproval } from '../../hooks/useSignedSecretApproval';
@@ -68,7 +68,9 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
     [approve, client, resolve, seen, server.id, sessionId],
   );
   const signed = useSignedSecretApproval(card, use, submit);
-  const deny = () => resolve(null);
+  const deny = () => {
+    if (!signed.deciding) resolve(null);
+  };
   return (
     <Modal transparent animationType="fade" onRequestClose={deny}>
       <View style={styles.backdrop} accessibilityViewIsModal onAccessibilityEscape={deny}>
@@ -78,7 +80,7 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
             tool: 'verity_secret_run',
             input: {
               command: seen.command.split(/\s+/u),
-              secrets: seen.secretBindings ?? [],
+              secrets: seen.secretBindings ?? server.secretBindings,
               secretDelivery: server.secretDelivery,
             },
             secretSource: { project: '', config: '', builtin: true },
@@ -86,8 +88,12 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
           pendingDetails={
             signed.unavailable !== undefined ? (
               <HintBox
-                title="Approve in the Verity app"
-                message="This server uses a protected secret. Start it from the Verity app on a device that approves secrets."
+                title={Platform.OS === 'web' ? 'Approve in the Verity app' : 'Cannot approve here'}
+                message={`This server uses a protected secret. ${
+                  Platform.OS === 'web'
+                    ? 'Start it from the Verity app on a device that approves secrets.'
+                    : signed.unavailable
+                }`}
               />
             ) : signed.error !== undefined ? (
               <HintBox title="Not approved" message={signed.error} />
@@ -104,7 +110,8 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
             onceOnly: true,
             allowLabel: 'Approve',
             allowUnavailable: signed.unavailable !== undefined,
-            disabled: false,
+            // Signed and on its way: a Deny now would not stop the approval.
+            disabled: signed.deciding,
             deciding: signed.deciding,
             allow: () => signed.allow(),
             allowPlaintext: () => signed.allow({ plaintext: true }),

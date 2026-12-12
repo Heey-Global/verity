@@ -134,9 +134,11 @@ export function useSignedSecretApproval(
     unavailable:
       submit === undefined
         ? 'This request cannot be approved here.'
-        : readiness?.state === 'unavailable'
-          ? readiness.message
-          : undefined,
+        : client === null
+          ? 'Connect to a server first.'
+          : readiness?.state === 'unavailable'
+            ? readiness.message
+            : undefined,
     error,
     deciding,
     allow,

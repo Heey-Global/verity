@@ -97,7 +97,8 @@ it('offers only Deny where this device cannot approve, such as a browser', async
   readiness.mockResolvedValue({ state: 'unavailable', message: 'Not in a browser.' });
   const { decide } = await renderCard();
   expect(screen.queryByRole('button', { name: 'Allow once with Face ID' })).toBeNull();
-  expect(screen.getByText('Approve in the Verity app')).toBeTruthy();
+  expect(screen.getByText('Cannot approve here')).toBeTruthy();
+  expect(screen.getByText(/Not in a browser\./u)).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
   expect(decide).toHaveBeenCalledWith({ behavior: 'deny' });
 });
@@ -130,7 +131,7 @@ it('offers only Deny for a card this app cannot read', async () => {
   readiness.mockResolvedValue({ state: 'ready' });
   const { decide } = await renderCard({
     ...httpCard('none'),
-    input: { ...httpRequest, secretApproval: { projectId: 'shop', secrets: 'newer' } },
+    input: { ...httpRequest, secretApproval: { projectId: 'shop', secrets: 'newer' } } as never,
   });
   expect(screen.queryByRole('button', { name: /^Allow/u })).toBeNull();
   expect(screen.getByText('Update the app')).toBeTruthy();
