@@ -4,6 +4,7 @@ import type { BrokeredHttpProjectBinding } from './brokered-http-tool.js';
 import type { ManagedDevServerRuntime } from './managed-dev-server-options.js';
 import type { SecretDestinationPolicy } from './secret-destination-policy.js';
 import type { SecretPlaceholderIssue } from '@verity/secret-contracts';
+import { ManagedDevServerApprovalNeededError } from './managed-dev-server-device-approval.js';
 import type {
   createSecretPlaceholders,
   SecretPlaceholderDelivery,
@@ -141,7 +142,10 @@ export function createManagedDevServerPlaceholders(deps: {
       ) => Promise<readonly (readonly [reference: string, placeholder: string])[]>,
     ): Promise<SecretPlaceholderDelivery> {
       const prepare = deps.placeholders.prepare;
-      if (prepare === undefined) throw new Error('placeholders cannot be prepared');
+      if (prepare === undefined)
+        throw new ManagedDevServerApprovalNeededError(
+          'This server cannot start dev servers with protected secrets. No server was started.',
+        );
       const { placeholderInput, adopt } = await begin(input);
       const prepared = await prepare(placeholderInput);
       try {
