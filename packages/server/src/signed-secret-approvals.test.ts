@@ -196,7 +196,7 @@ describe('a request with several secrets', () => {
           edited: false,
         },
       ),
-    ).resolves.toMatchObject({ code: 'device_approval_required' });
+    ).resolves.toMatchObject({ code: 'secret_unavailable' });
   });
 
   it('still describes the other secrets when one is no longer available', async () => {
@@ -225,7 +225,7 @@ describe('a request with several secrets', () => {
         edited: false,
       }),
     ).resolves.toMatchObject({ code: 'device_approval_once_only' });
-    // Nor is it called a Doppler secret when the protected one is signed for.
+    // Nor is it called a Doppler secret, or a stale request, when signing is asked for.
     await expect(
       checkSignedDecision(onlyKey, {
         projectId: 'shop',
@@ -235,7 +235,7 @@ describe('a request with several secrets', () => {
         scope: undefined,
         edited: false,
       }),
-    ).resolves.toMatchObject({ code: 'device_approval_required' });
+    ).resolves.toMatchObject({ code: 'secret_unavailable' });
   });
 
   it('needs a signature when any of them is protected', async () => {

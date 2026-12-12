@@ -187,6 +187,14 @@ export async function checkSignedDecision(
       'device_approval_mixed',
       'A protected secret can only share a request with other secrets stored in Verity. Nothing ran.',
     );
+  // A reference to nothing, or a stored secret no longer available: nothing to sign for.
+  const described = new Set(card?.secrets.map((secret) => secret.alias));
+  if (needed && (aliasesOf(input.toolName, input.request) ?? []).some((a) => !described.has(a)))
+    return refused(
+      409,
+      'secret_unavailable',
+      'A secret this request names is not available. Nothing ran.',
+    );
   if (input.edited)
     return refused(400, 'device_approval_edited', 'A signed approval covers the shown request.');
   if (input.approval === undefined)
