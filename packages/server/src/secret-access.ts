@@ -10,6 +10,7 @@ import {
   type SecretPlaceholderIssued,
   type SecretPlaceholderRenew,
   type SecretPlaceholderRevoke,
+  type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 import {
   accessSafeSecretProtection,
@@ -165,6 +166,8 @@ export interface UseHttpInput {
   /** Local delivery only (tests and the canary); the Safe service owns its transport. */
   transport?: RestrictedHttpJsonTransport;
   consumeApproval: (requestHash: string) => Promise<boolean>;
+  /** Signed on a device for a protected secret (ADR 0038); only the Safe can check it. */
+  deviceApproval?: DeviceSignedApproval;
 }
 
 function useHttpSecret({
@@ -284,6 +287,7 @@ async function useHttpViaSafe(
       request: input.request,
       secrets,
       requireProtection: secrets.some((source) => 'storage' in source),
+      ...(input.deviceApproval === undefined ? {} : { approval: input.deviceApproval }),
       authorize: async (requestHash) => {
         // Commit only the fence of the request this Server sent.
         if (requestHash !== expectedHash) return false;

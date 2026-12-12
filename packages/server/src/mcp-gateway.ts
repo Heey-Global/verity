@@ -46,6 +46,7 @@ import {
   type GatewayCallDecision,
   type GatewayCallRejection,
   type GatewayToolName,
+  type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 import {
   LIST_SESSIONS_TOOL_DESCRIPTION,
@@ -277,11 +278,15 @@ export interface McpGatewayDeps {
       /** Content the operator edited on that card, as returned by {@link approvedEdits}. */
       approvedEdits?: unknown;
       authorizationSnapshot?: string;
+      /** Signed on a device for this card's protected secrets (ADR 0038). */
+      deviceApproval?: DeviceSignedApproval;
       signal?: AbortSignal;
       toolName: GatewayToolName;
       request: unknown;
     },
   ): Promise<unknown>;
+  /** The card's signed statement, once; keyed by a saved card's ID or the live call's. */
+  takeDeviceApproval?(sessionId: string, cardId: string): DeviceSignedApproval | undefined;
   /** Append one gateway audit record. Fail-closed on `gateway_call_received`: a throw
    *  refuses the call before any secret is resolved. */
   recordCall(record: McpGatewayAuditRecord): Promise<void>;
@@ -1253,7 +1258,14 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         }
         signal?.throwIfAborted();
         transport?.signal.throwIfAborted();
+        // The decision route holds it under the card's ID: a live card's toolUseId is this
+        // callId, and a saved card's is its record's ID (detached-secret-approvals.ts).
+        const deviceApproval =
+          secretTool && !standingAuthorization
+            ? deps.takeDeviceApproval?.(sessionId, detachedApproval?.id ?? callId)
+            : undefined;
         return deps.invokeTool({
+          ...(deviceApproval === undefined ? {} : { deviceApproval }),
           projectId,
           sessionId,
           turnId,

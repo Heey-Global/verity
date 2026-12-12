@@ -3,6 +3,7 @@ import {
   brokeredHttpRequestAliases,
   brokeredHttpRequestSchema,
   trustedCliRequestSchema,
+  type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 
 import {
@@ -49,6 +50,8 @@ export type BrokeredToolCall = {
   input: unknown;
   /** Trusted gateway authority; never read from tool arguments. */
   approvedBinding?: BrokeredDopplerBinding;
+  /** Signed on a device for a protected secret (ADR 0038); the Safe checks it. */
+  deviceApproval?: DeviceSignedApproval;
 };
 
 export type BrokeredHttpToolResult = {
@@ -121,6 +124,7 @@ export function createBrokeredHttpTool(options: {
       turnId,
       bindings,
       ...(options.transport === undefined ? {} : { transport: options.transport }),
+      ...(call.deviceApproval === undefined ? {} : { deviceApproval: call.deviceApproval }),
       consumeApproval: async (requestHash) => {
         assertBrokeredDopplerBinding(await current(), binding);
         // A destination removed after the card was shown still stops the request.

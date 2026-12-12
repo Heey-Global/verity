@@ -20,6 +20,7 @@ import { createSafeEmergencyClient } from './safe-emergency-routes.js';
 import { createDefaultDopplerNames, type SafeSecretRouteDeps } from './safe-secret-routes.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createBrokeredHttpConsumptionStore } from './brokered-http-consumption.js';
+import { createSignedApprovalHold } from './signed-secret-approvals.js';
 import { createBrokeredHttpGrantStore } from './brokered-http-grants.js';
 import {
   brokeredDopplerBindingId,
@@ -195,8 +196,16 @@ export function createEmbeddedBrokeredHttp(
     },
   });
   const alertRoot = config.dataVolumeRoot || config.dataDir || config.workspacesDir;
+  const safeStorage = createSafeStorageClient(safeSocketPath);
+  // Read from the Safe for each card: the Server keeps no copy it could misreport.
+  const protectionOf =
+    safeSocketPath === undefined || safeStorage.protection === undefined
+      ? undefined
+      : async (projectId: string, secretId: string) =>
+          (await safeStorage.protection!({ projectId, secretId })).protection;
+  const signedApprovalHold = createSignedApprovalHold();
   const safeSecrets: SafeSecretRouteDeps = {
-    safe: createSafeStorageClient(safeSocketPath),
+    safe: safeStorage,
     ...(safeSocketPath === undefined
       ? {}
       : {
@@ -275,7 +284,18 @@ export function createEmbeddedBrokeredHttp(
         store: eventStore,
         getProjectBindings: getBrokeredProjectBindings,
         audit: secretAudit,
+        ...(protectionOf === undefined ? {} : { protectionOf }),
       }),
+      ...(protectionOf === undefined
+        ? {}
+        : {
+            signedSecretApprovals: {
+              store: eventStore,
+              getProjectBindings: getBrokeredProjectBindings,
+              protectionOf,
+            },
+          }),
+      signedApprovalHold,
     },
   };
 }

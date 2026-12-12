@@ -1,6 +1,6 @@
 import { EventStore, createSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ProjectSecretSource } from './doppler-secret-reference.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
@@ -98,6 +98,52 @@ async function cardEvent(input: Record<string, unknown>) {
     riskClass: 'ask',
   });
 }
+
+describe('protected secrets on the approval card (ADR 0038)', () => {
+  it('describes each built-in secret with the Safe’s protection state', async () => {
+    const protectionOf = vi.fn(async () => 'device' as const);
+    const card = await createSecretDestinationApprovals({
+      store,
+      getProjectBindings: async () => sources,
+      protectionOf,
+    }).presentation('p1', 'verity_http_request', request('https://api.stripe.com/v1/charges'));
+    expect(card.secretApproval).toEqual({
+      projectId: 'p1',
+      secrets: [
+        expect.objectContaining({
+          alias: 'STRIPE_SECRET_KEY',
+          secretId: 'secret-1',
+          version: 1,
+          ownerProjectId: 'p1',
+          protection: 'device',
+        }),
+      ],
+    });
+    expect(protectionOf).toHaveBeenCalledWith('p1', 'secret-1');
+  });
+
+  // The card's input is the agent's input with these fields spread over it; a key left
+  // out would let an agent's own `secretApproval` reach the app.
+  it.each([
+    ['verity_http_request', request('https://api.stripe.com/v1/charges')],
+    ['verity_http_request', request('https://10.0.0.1/v1')],
+    ['verity_secret_run', { command: ['/usr/bin/true'], secrets: [] }],
+    ['verity_docker', { action: 'ps' }],
+  ])('always sets the field on a %s card, even when it has nothing to say', async (tool, input) => {
+    const failing = createSecretDestinationApprovals({
+      store,
+      getProjectBindings: async () => sources,
+      protectionOf: async () => {
+        throw new Error('Safe unreachable');
+      },
+    });
+    for (const presented of [
+      await approvals().presentation('p1', tool, input),
+      await failing.presentation('p1', tool, input),
+    ])
+      expect(Object.hasOwn(presented, 'secretApproval')).toBe(true);
+  });
+});
 
 describe('remembering a destination from the approval card (ADR 0036)', () => {
   it('offers the host only while the secret has no destination, and never for an IP', async () => {

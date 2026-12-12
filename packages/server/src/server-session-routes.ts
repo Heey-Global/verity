@@ -5,7 +5,7 @@ import {
 } from './opencode-access.js';
 import { sessionPullRequestBarStatuses } from './session-repository-pull-requests.js';
 import type { PullRequestStatus } from './forge-provider.js';
-import { mayAllowPermission } from './permission-decision-authority.js';
+import { mayAllowPermission, permissionEvent } from './permission-decision-authority.js';
 import { NO_PERSONAL_MODEL, personModelRefusal } from './turn-sandbox.js';
 import { isVulnerabilityWorkspace } from './vulnerability-project.js';
 import { buildVulnerabilityFixPrompt } from './vulnerability-fix.js';
@@ -70,6 +70,7 @@ import type { registerServerMcpRoutes } from './server-mcp-routes.js';
 import type { PrRepairTurns } from './server-pr-repair.js';
 import type { SessionIssueLinks } from './session-issue-links.js';
 import { rememberCardDestination } from './secret-destination-approvals.js';
+import { checkCardDecision } from './signed-secret-approvals.js';
 import { viewerId } from './view-state-routes.js';
 
 type SessionOverview = ReturnType<typeof createServerSessionOverview>;
@@ -467,6 +468,28 @@ export function installSessionRoutes(
             ),
         }),
     ...(decidePendingLinkedMessage === undefined ? {} : { decidePendingLinkedMessage }),
+    ...(deps.signedSecretApprovals === undefined || deps.signedApprovalHold === undefined
+      ? {}
+      : {
+          signedApprovals: {
+            check: (sessionId, toolUseId, decision) =>
+              checkCardDecision(
+                deps.signedSecretApprovals!,
+                {
+                  projectOf: async (id) => (await deps.eventStore.getSession(id))?.projectId,
+                  liveCard: (id, callId) => permissionEvent({ store: deps.eventStore }, id, callId),
+                  // A saved card is answered by its record's ID and carries its own request;
+                  // the store looks records up as (id, sessionId).
+                  savedCard: async (id, callId) =>
+                    await deps.mcpGateway?.detachedApprovals?.get(callId, id),
+                },
+                sessionId,
+                toolUseId,
+                decision,
+              ),
+            hold: deps.signedApprovalHold,
+          },
+        }),
     dockerSessionGrants: ctx.dockerSessionGrants,
   });
   registerSessionLinkRoutes(app, deps.eventStore);

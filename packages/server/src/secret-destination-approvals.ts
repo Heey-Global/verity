@@ -3,6 +3,7 @@ import {
   brokeredHttpRequestSchema,
   secretDestinationSchema,
   trustedCliRequestSchema,
+  type SecretApprovalCard,
 } from '@verity/secret-contracts';
 import { secretRunDelivery, type SecretDeliveryEntry } from './secret-run-delivery.js';
 import {
@@ -15,6 +16,11 @@ import {
 import { z } from 'zod';
 
 import { resolveSecretReference, type ProjectSecretSource } from './doppler-secret-reference.js';
+import {
+  cardRequest,
+  secretApprovalCard,
+  type SignedSecretApprovalDeps,
+} from './signed-secret-approvals.js';
 import type { SecretAuditLog } from './secret-audit-log.js';
 import { permissionEvent } from './permission-decision-authority.js';
 import { recordSecretDestinationChange } from './secret-destination-routes.js';
@@ -40,8 +46,18 @@ export function createSecretDestinationApprovals(deps: {
   store: Pick<EventStore, 'secretDestinations' | 'safeSecrets'>;
   getProjectBindings: (projectId: string) => Promise<readonly ProjectSecretSource[]>;
   audit?: Pick<SecretAuditLog, 'append'>;
+  /** The Safe's protection state; without it, cards describe no protection (ADR 0038). */
+  protectionOf?: SignedSecretApprovalDeps['protectionOf'];
 }) {
   const policy = createSecretDestinationPolicy(deps.store);
+  const { protectionOf } = deps;
+  /** Always a value, even undefined, so an agent's field of that name never stays. */
+  const secretApproval = async (projectId: string, toolName: string, request: unknown) =>
+    protectionOf === undefined
+      ? undefined
+      : await secretApprovalCard({ ...deps, protectionOf }, projectId, toolName, request).catch(
+          () => undefined,
+        );
 
   /** A command's delivery as its approval binds it; undefined when it cannot be read,
    *  in which case the gateway could not bind an approval either. */
@@ -70,19 +86,23 @@ export function createSecretDestinationApprovals(deps: {
     ): Promise<{
       secretDestination: SecretDestinationPresentation | undefined;
       secretDelivery?: SecretDeliveryEntry[] | undefined;
+      secretApproval?: SecretApprovalCard | undefined;
     }> {
       // Always set, so a field of that name in the agent's input never reaches the card.
       if (toolName === 'verity_secret_run')
         return {
           secretDestination: undefined,
           secretDelivery: await delivery(projectId, request),
+          secretApproval: await secretApproval(projectId, toolName, request),
         };
-      if (toolName !== 'verity_http_request') return { secretDestination: undefined };
+      if (toolName !== 'verity_http_request')
+        return { secretDestination: undefined, secretApproval: undefined };
+      const approval = { secretApproval: await secretApproval(projectId, toolName, request) };
       const parsed = brokeredHttpRequestSchema.safeParse(request);
-      if (!parsed.success) return { secretDestination: undefined };
+      if (!parsed.success) return { secretDestination: undefined, ...approval };
       const host = secretDestinationSchema.safeParse(new URL(parsed.data.url).hostname);
       // An IP address or a single-label host can never become a destination.
-      if (!host.success) return { secretDestination: undefined };
+      if (!host.success) return { secretDestination: undefined, ...approval };
       const references = brokeredHttpRequestAliases(parsed.data);
       let destinations;
       try {
@@ -92,14 +112,17 @@ export function createSecretDestinationApprovals(deps: {
         );
       } catch {
         // The card still appears, only without the offer; use is checked again at the gateway.
-        return { secretDestination: undefined };
+        return { secretDestination: undefined, ...approval };
       }
       const open = references.filter(
         (reference) => (destinations.get(reference) ?? []).length === 0,
       );
       return open.length === 0
-        ? { secretDestination: undefined }
-        : { secretDestination: { projectId, host: host.data, references: [...new Set(open)] } };
+        ? { secretDestination: undefined, ...approval }
+        : {
+            secretDestination: { projectId, host: host.data, references: [...new Set(open)] },
+            ...approval,
+          };
     },
 
     delivery,
@@ -201,8 +224,7 @@ export async function rememberCardDestination(
     return 'unavailable';
   // Derived again from the request the card stands for, which is what runs; a stored
   // offer that does not match it is never remembered.
-  const request = { ...(event.input as Record<string, unknown>) };
-  delete request.secretDestination;
+  const request = cardRequest(event.input);
   const current = await deps.approvals.presentation(session.projectId, event.tool, request);
   if (canonicalOffer(current.secretDestination) !== canonicalOffer(presentation))
     return 'unavailable';

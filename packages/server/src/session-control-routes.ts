@@ -4,9 +4,11 @@ import type { DockerSessionGrants } from './docker-session-grants.js';
 import { snapshotHasPlaintext } from './brokered-doppler-binding.js';
 import type { EventStore } from '@verity/store';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { deviceSignedApprovalSchema, type DeviceSignedApproval } from '@verity/secret-contracts';
 import { z } from 'zod';
 
 import { sessionParams } from './session-route-schemas.js';
+import type { SignedApprovalHold, SignedDecisionCheck } from './signed-secret-approvals.js';
 
 const cancelBody = z.object({ force: z.boolean().optional() }).optional();
 const permissionParams = sessionParams.extend({ toolUseId: z.string().min(1) });
@@ -20,6 +22,8 @@ const permissionDecisionBody = z.discriminatedUnion('behavior', [
     rememberDestination: z.literal(true).optional(),
     /** The app showed the card's plaintext warning (ADR 0036). */
     plaintextAcknowledged: z.literal(true).optional(),
+    /** Signed on a registered device for a protected secret (ADR 0038). */
+    deviceApproval: deviceSignedApprovalSchema.optional(),
   }),
   z.object({ behavior: z.literal('deny'), message: z.string().min(1).optional() }),
 ]);
@@ -52,6 +56,18 @@ export interface SessionControlRouteDeps {
   mayAllowPermission?:
     | ((request: FastifyRequest, sessionId: string, toolUseId: string) => Promise<boolean>)
     | undefined;
+  /**
+   * Protected secrets (ADR 0038): whether an allow may decide the card, and where its
+   * signed statement waits for the run. Absent → no Safe, so no secret is protected.
+   */
+  signedApprovals?: {
+    check(
+      sessionId: string,
+      toolUseId: string,
+      decision: { approval: DeviceSignedApproval | undefined; scope?: string; edited: boolean },
+    ): Promise<SignedDecisionCheck>;
+    hold: Pick<SignedApprovalHold, 'hold' | 'drop'>;
+  };
   /** Where "Allow read-only Docker this session" is recorded (ADR 0006 Amendment 2). */
   dockerSessionGrants?: Pick<DockerSessionGrants, 'offered' | 'grant'> | undefined;
   decidePendingLinkedMessage?: (
@@ -126,6 +142,24 @@ export function registerSessionControlRoutes(
         return { code: 'plaintext_once_only', error: 'Plaintext can only be allowed once.' };
       }
     }
+    const deviceApproval = body.behavior === 'allow' ? body.deviceApproval : undefined;
+    if (body.behavior === 'allow' && deps.signedApprovals !== undefined) {
+      const checked = await deps.signedApprovals.check(id, toolUseId, {
+        approval: deviceApproval,
+        ...(body.scope === undefined ? {} : { scope: body.scope }),
+        edited: body.updatedInput !== undefined,
+      });
+      if (!checked.ok) {
+        reply.code(checked.status);
+        return { code: checked.code, error: checked.error };
+      }
+    } else if (deviceApproval !== undefined) {
+      reply.code(409);
+      return {
+        code: 'device_approval_unavailable',
+        error: 'This server cannot check device approvals. Nothing ran.',
+      };
+    }
     if (body.behavior === 'allow' && body.rememberDestination === true) {
       // The remembered host is the card's; an edited request could go elsewhere.
       if (body.updatedInput !== undefined) {
@@ -162,6 +196,25 @@ export function registerSessionControlRoutes(
       body.scope === 'session' &&
       body.updatedInput === undefined &&
       deps.dockerSessionGrants?.offered(id, toolUseId) === true;
+    // Held before deciding: the run can start as soon as the card is allowed.
+    const held =
+      deviceApproval === undefined
+        ? undefined
+        : deps.signedApprovals?.hold.hold(id, toolUseId, deviceApproval);
+    if (held === 'busy') {
+      reply.code(409);
+      return {
+        code: 'permission_decision_in_progress',
+        error: `permission '${toolUseId}' for session '${id}' is already being decided`,
+      };
+    }
+    if (held === 'full') {
+      reply.code(503);
+      return {
+        code: 'device_approval_capacity',
+        error: 'Too many approvals are waiting to run. Try again in a few minutes. Nothing ran.',
+      };
+    }
     let decided: boolean;
     try {
       decided =
@@ -178,6 +231,8 @@ export function registerSessionControlRoutes(
               decidedByUser: viewerId(request),
             });
     } catch (error) {
+      if (deviceApproval !== undefined)
+        deps.signedApprovals?.hold.drop(id, toolUseId, deviceApproval);
       if (error instanceof PermissionDecisionInProgressError) {
         reply.code(409);
         return { error: error.message };
@@ -201,6 +256,8 @@ export function registerSessionControlRoutes(
       }
     }
     if (!decided) {
+      if (deviceApproval !== undefined)
+        deps.signedApprovals?.hold.drop(id, toolUseId, deviceApproval);
       reply.code(404);
       return { error: `no pending permission ${toolUseId} for session ${id}` };
     }

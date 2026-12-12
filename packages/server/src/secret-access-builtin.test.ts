@@ -123,6 +123,22 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
     );
   });
 
+  it('hands the Safe the statement signed on a device, which only the Safe can check', async () => {
+    const { access } = setup();
+    const deviceApproval = { signature: 'signed' } as never;
+    await access.useHttp({
+      request,
+      projectId: 'p1',
+      ...person,
+      bindings: [builtin],
+      consumeApproval: async () => true,
+      deviceApproval,
+    });
+    expect(safe.useSecretHttp).toHaveBeenCalledWith(
+      expect.objectContaining({ approval: deviceApproval }),
+    );
+  });
+
   it('releases a built-in value for the trusted CLI and records its version', async () => {
     const { access, dopplerToken, audit } = setup();
     const value = await access.release([doppler, builtin], {
