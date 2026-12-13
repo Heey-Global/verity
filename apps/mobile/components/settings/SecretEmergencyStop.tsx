@@ -26,7 +26,8 @@ import { SettingsGroup } from './SettingsChrome';
 /**
  * The project's stop as the Safe reports it, read whenever the screen gains focus.
  * `undefined` while unread, for people without Manage, and when the Server or its
- * Safe offers no stop: then nothing about it is shown.
+ * Safe offers no stop: then nothing about it is shown. A later failed read keeps the
+ * last state.
  */
 export function useEmergencyStop(client: VerityClient, projectId: string, enabled: boolean) {
   const [state, setState] = useState<EmergencyStopState>();
@@ -37,9 +38,10 @@ export function useEmergencyStop(client: VerityClient, projectId: string, enable
         return undefined;
       }
       let active = true;
+      // A failed read keeps what was shown: a stop must not vanish on a network blip.
       client.safeSecrets.emergencyStop.get(projectId).then(
         (next) => active && setState(next),
-        () => active && setState(undefined),
+        () => undefined,
       );
       return () => {
         active = false;
