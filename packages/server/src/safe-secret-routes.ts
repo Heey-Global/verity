@@ -389,15 +389,18 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         'Open the secret again before changing its protection.',
       );
 
-    // Canaries need their own stop handling in the app first.
+    // Verity sets up the only canary of a project itself (ADR 0038).
     if (statement?.kind === 'protection' && statement.protection === 'canary') {
       return refuse(
         reply,
         409,
         'safe_protection_activation_unavailable',
-        'Marking a secret as a canary is not available yet.',
+        'Marking a secret as a canary is not available.',
       );
     }
+    // The trap is turned off as a whole, so it is not left behind as an ordinary secret.
+    if (signed !== undefined && (await ctx.store.safeDecoys.get(projectId))?.secretId === secretId)
+      return refuse(reply, 409, 'secret_is_trap', 'Turn the trap off to remove this secret.');
 
     const ownerKey =
       signed === undefined ? undefined : await ctx.store.safeSecrets.ownerKeyById(keyId);

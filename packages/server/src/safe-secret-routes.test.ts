@@ -542,6 +542,21 @@ describe('secrets stored in Verity', () => {
     });
   });
 
+  // A trap deleted like any secret would leave the project without one and still count
+  // as set up, so Verity would not set up another (ADR 0038).
+  it('marks the trap for people and keeps it until it is turned off', async () => {
+    const app = await server();
+    await add(app, 'GITHUB_ADMIN_TOKEN', 'trap');
+    await ctx.db.transaction().execute((tx) => store.safeDecoys.recordCreated(tx, 'p1', 'trap'));
+    const listed = await call(app, 'coder', 'GET', '/projects/p1/safe-secrets');
+    expect(listed.json()).toMatchObject({ secrets: [{ id: 'trap', decoy: true }] });
+    const removed = await call(app, 'manager', 'DELETE', '/projects/p1/safe-secrets/trap', {
+      version: 1,
+    });
+    expect(removed.json()).toMatchObject({ code: 'secret_is_trap' });
+    expect(await store.safeSecrets.get('p1', 'trap')).toBeDefined();
+  });
+
   // Otherwise a deleted secret keeps working through a live placeholder until its next
   // renewal, up to five minutes later (ADR 0036).
   it('ends the live placeholders of a deleted secret at once, and only after it is gone', async () => {

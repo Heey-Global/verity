@@ -15,6 +15,7 @@ import {
   EmergencyStopNotice,
   useEmergencyStop,
 } from '../../../../components/settings/SecretEmergencyStop';
+import { SecretTrapGroup } from '../../../../components/settings/SecretTrap';
 import {
   SettingsGroup,
   SettingsListPanel,
@@ -177,7 +178,15 @@ export function ProjectSecretsView({
             <Row title={list === null ? 'Loading…' : 'No secrets yet'} leading={{ icon: 'key' }} />
           ) : (
             own.map((secret) =>
-              manage ? (
+              secret.decoy === true ? (
+                // Not opened: replaced, shared or unprotected, it would stop being a trap.
+                <Row
+                  key={secret.id}
+                  leading={{ icon: 'key' }}
+                  title={secret.name}
+                  subtitle="Trap · set up by Verity"
+                />
+              ) : manage ? (
                 <SettingsNavRow
                   key={secret.id}
                   icon="key"
@@ -249,6 +258,13 @@ export function ProjectSecretsView({
         projectId={projectId}
         state={stop}
         onState={setStop}
+        onError={setError}
+      />
+      <SecretTrapGroup
+        client={client}
+        projectId={projectId}
+        manage={manage}
+        onChanged={load}
         onError={setError}
       />
       {list !== null ? (
