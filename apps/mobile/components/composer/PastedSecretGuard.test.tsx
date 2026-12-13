@@ -369,3 +369,17 @@ it('sends without asking once the person chose Ignore on the hint', async () => 
   expect(p.onSend).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button', { name: 'Send anyway' })).toBeNull();
 });
+
+it('asks about each credential before Send anyway sends them all', async () => {
+  mockClient.getProject.mockResolvedValue(code);
+  const githubToken = 'gh' + 'p_' + 'aZ3kQ9mW2xR7tY5uP8vB4nC6dE1fG0hJ2kL4';
+  const p = props({ value: `${message} and ${githubToken}` });
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Send anyway' }));
+  expect(p.onSend).not.toHaveBeenCalled();
+  expect((await screen.findAllByText('GitHub token in your message')).length).toBeGreaterThan(1);
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Send anyway' }));
+  expect(p.onSend).toHaveBeenCalledTimes(1);
+});

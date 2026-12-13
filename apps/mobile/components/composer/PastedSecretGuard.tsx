@@ -209,11 +209,14 @@ export function usePastedSecretGuard({
             setAsking(null);
           }}
           onSendAnyway={() => {
-            // Every credential in the message was seen: a second one must not ask twice.
-            setIgnored(
-              (current) =>
-                new Set([...current, ...findPastedSecrets(value).map((found) => found.value)]),
-            );
+            // Consent covers the credential the sheet named; another one is asked about next.
+            const seen = new Set([...ignored, asking.value]);
+            setIgnored(seen);
+            const next = heldPastedSecret(value, seen);
+            if (next !== undefined) {
+              setAsking(next);
+              return;
+            }
             setAsking(null);
             // The same gate as Send: a message still on its way, or a locked
             // conversation, leaves Send to be pressed again.
