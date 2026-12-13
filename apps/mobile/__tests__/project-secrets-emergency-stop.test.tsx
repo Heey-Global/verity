@@ -147,6 +147,24 @@ it('names the canary and resumes only the stop the person saw', async () => {
   expect(screen.getByText('Stop all secrets')).toBeTruthy();
 });
 
+it('shows the stop that is current when the Safe refuses a resume for an older one', async () => {
+  const { client, emergencyStop } = fakeClient(canary);
+  const later: EmergencyStopState = {
+    ...canary,
+    sequence: 8,
+    cause: { kind: 'manual', personId: 'sam' },
+  };
+  emergencyStop.resume.mockRejectedValueOnce(new Error('The Secret Safe refused this operation.'));
+  await render(<ProjectSecretsView client={client} projectId="shop" doppler={false} />);
+  await fireEvent.press(await screen.findByText('Resume with Face ID'));
+  emergencyStop.get.mockResolvedValue(later);
+  await fireEvent.press(await screen.findByText('Resume'));
+  expect(await screen.findByText('The Secret Safe refused this operation.')).toBeTruthy();
+  // The notice now names the newer stop, which a fresh resume must sign for.
+  expect(await screen.findByText('Secrets stopped')).toBeTruthy();
+  expect(screen.queryByText('Canary triggered')).toBeNull();
+});
+
 it('sends a device that does not approve secrets yet to Secret approvals', async () => {
   mockReadiness.mockResolvedValue({ state: 'add-device' });
   const { client, emergencyStop } = fakeClient(canary);

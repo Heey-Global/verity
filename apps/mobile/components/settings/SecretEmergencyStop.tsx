@@ -75,10 +75,17 @@ export function EmergencyStopNotice({
       confirmLabel: 'Resume',
       onConfirm: () =>
         signature.run(async () => {
-          const approval = await signWithThisDevice(client, projectId, (context) =>
-            emergencyResumeStatement(stop, context),
-          );
-          onState(await client.safeSecrets.emergencyStop.resume(projectId, approval));
+          try {
+            const approval = await signWithThisDevice(client, projectId, (context) =>
+              emergencyResumeStatement(stop, context),
+            );
+            onState(await client.safeSecrets.emergencyStop.resume(projectId, approval));
+          } catch (caught) {
+            // The Safe refuses a resume for a stop that is no longer current, such as after
+            // another canary fired: read the stop again so the notice names that one.
+            client.safeSecrets.emergencyStop.get(projectId).then(onState, () => undefined);
+            throw caught;
+          }
         }),
     });
   // A browser holds no approval key; the app on a device that approves secrets does.
