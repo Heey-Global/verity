@@ -6,6 +6,31 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.131.0](https://github.com/Heey-Global/verity/compare/v4.130.0...v4.131.0) (2026-12-13)
+
+
+### Features
+
+* **mobile:** approve protected secrets with Face ID ([#3459](https://github.com/Heey-Global/verity/issues/3459)) ([a81921e](https://github.com/Heey-Global/verity/commit/a81921e70922cfe511f7e8202ed1e6d3d7021c25))
+* **mobile:** catch tokens pasted into a meeting's notes and questions ([#3474](https://github.com/Heey-Global/verity/issues/3474)) ([3e2e8b0](https://github.com/Heey-Global/verity/commit/3e2e8b045979fd746e5d4a1304ef35ee92cc0586))
+* **mobile:** catch tokens pasted into the chat before the agent sees them ([#3472](https://github.com/Heey-Global/verity/issues/3472)) ([fb9a411](https://github.com/Heey-Global/verity/commit/fb9a4111fa219471616327d46c7d0fffd9456681))
+* **opencode:** choose models per provider in one unified OpenCode flow ([#3461](https://github.com/Heey-Global/verity/issues/3461)) ([1c7ab79](https://github.com/Heey-Global/verity/commit/1c7ab794bc7ac216c63861bae8822560f5c88a8c))
+* **safe:** set up a trap secret per project and trip it on the attempt ([#3471](https://github.com/Heey-Global/verity/issues/3471)) ([5db8fd5](https://github.com/Heey-Global/verity/commit/5db8fd51c0f77f2f0c897f8a450cfc7a331d2850))
+* **server:** carry device-signed approvals for protected secrets ([#3453](https://github.com/Heey-Global/verity/issues/3453)) ([1b974e3](https://github.com/Heey-Global/verity/commit/1b974e3df5351b1670e1e229f1b9d6c971c8f698))
+* **server:** one device-signed approval covers a dev server's restarts for 12 hours ([#3458](https://github.com/Heey-Global/verity/issues/3458)) ([2b8407a](https://github.com/Heey-Global/verity/commit/2b8407a02c4f86e3ca37a16a2cd00b3cc1859847))
+* **server:** run trusted CLI commands with device-signed approvals ([#3457](https://github.com/Heey-Global/verity/issues/3457)) ([9c8906f](https://github.com/Heey-Global/verity/commit/9c8906f08c39d907d5b1bb27e63b0400b0a5ca3c))
+* switch on secret protection and replace protected values with Face ID ([#3462](https://github.com/Heey-Global/verity/issues/3462)) ([b39dcd8](https://github.com/Heey-Global/verity/commit/b39dcd84b35f47856af33ed3613df4f20512c28d))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3469](https://github.com/Heey-Global/verity/issues/3469)) ([4337fa7](https://github.com/Heey-Global/verity/commit/4337fa71dc4917c5a1e07df77d8fb31680fa5bf3))
+* **deps:** update dependency @expo-google-fonts/inter to v0.4.3 ([#3465](https://github.com/Heey-Global/verity/issues/3465)) ([6b9b66f](https://github.com/Heey-Global/verity/commit/6b9b66f5d0182599160c2421a83782b4025d2590))
+* **deps:** update dependency sigstore to v5.0.2 ([#3466](https://github.com/Heey-Global/verity/issues/3466)) ([0f46b8a](https://github.com/Heey-Global/verity/commit/0f46b8ab9e20f19c5b7dc007496603f9f37bfb1e))
+* **deps:** update dependency ws to v8.23.2 ([#3467](https://github.com/Heey-Global/verity/issues/3467)) ([fe3f24a](https://github.com/Heey-Global/verity/commit/fe3f24a2cc0d644554c7c25af9c53669f08f42d0))
+* **deps:** update gvisor runtime to v20261207 ([#3448](https://github.com/Heey-Global/verity/issues/3448)) ([df527c5](https://github.com/Heey-Global/verity/commit/df527c52ba35687ae93fe664ebac1eab12d52f9d))
+* **egress:** correlate host refusals and tolerate slow network cleanup ([#3473](https://github.com/Heey-Global/verity/issues/3473)) ([738225c](https://github.com/Heey-Global/verity/commit/738225cb7b7e16a197511682661978c950533841))
+
 ## [4.130.0](https://github.com/Heey-Global/verity/compare/v4.129.1...v4.130.0) (2026-12-12)
 
 
