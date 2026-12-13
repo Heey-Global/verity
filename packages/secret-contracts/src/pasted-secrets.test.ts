@@ -80,6 +80,7 @@ describe('pasted secrets', () => {
 
   it.each([
     ['a password', (v: string) => `The DB password=${v}. It rotates monthly.`],
+    ['a Doppler token', (v: string) => `Use ${'dp.' + 'st.'}${v + random(30)}.`],
     [
       'a URL',
       (v: string) => `Connect to postgres://app:${v}@db.example.com:5432/app, then migrate.`,

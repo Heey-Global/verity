@@ -431,3 +431,21 @@ it('restores a failed automatic send after recognition ends without an edit', as
   expect(change).toHaveBeenLastCalledWith('Retain this outcome');
   jest.useRealTimers();
 });
+
+it('never sends hands-free a key dictated in the last words', async () => {
+  // Checked on the text that would go out, so a key in the final segment is held too.
+  jest.useFakeTimers();
+  const onChangeText = jest.fn();
+  const onAutoSend = jest.fn().mockResolvedValue(true);
+  const { result } = await renderHook(() => useVoiceInput('', onChangeText, onAutoSend));
+  const key = 'sk_' + 'live_' + 'aZ3kQ9mW2xR7tY5uP8vB4nC6';
+
+  await act(() => result.current.startAuto());
+  await waitFor(() => expect(result.current.state).toBe('recording'));
+  await act(() => handlers.result({ results: [{ transcript: 'Use this' }], isFinal: true }));
+  await act(() => handlers.result({ results: [{ transcript: key }], isFinal: true }));
+  await act(() => jest.advanceTimersByTime(6000));
+  expect(onAutoSend).not.toHaveBeenCalled();
+  expect(onChangeText).toHaveBeenLastCalledWith(`Use this ${key}`);
+  jest.useRealTimers();
+});

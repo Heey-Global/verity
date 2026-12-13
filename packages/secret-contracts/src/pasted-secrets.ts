@@ -177,9 +177,6 @@ function mixesClasses(value: string): boolean {
   );
 }
 
-/** Kinds whose value may run into the sentence around it. */
-const OPEN_ENDED = new Set(['assignment', 'url-credentials']);
-
 /**
  * An assignment's right side that reads as code, not as a literal: a call, an
  * index, a template or variable, or a dotted reference such as `config.apiKey`.
@@ -234,8 +231,8 @@ export function findPastedSecrets(text: string): PastedSecret[] {
   for (const format of PASTED_SECRET_FORMATS) {
     for (const match of text.matchAll(format.pattern)) {
       let value = match.groups?.value ?? match[0];
-      // A sentence's period or a list's comma is not part of the value.
-      if (OPEN_ENDED.has(format.kind)) value = value.replace(/[.,;]+$/u, '');
+      // A sentence's period or a list's comma is not part of the value; no format ends in one.
+      value = value.replace(/[.,;]+$/u, '');
       const start = match.index + match[0].lastIndexOf(value);
       const end = start + value.length;
       if (overlaps(start, end)) continue;
