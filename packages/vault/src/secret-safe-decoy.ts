@@ -76,6 +76,7 @@ export async function serveDecoy(
   }
   await approvalTransaction(context, () => ({
     result: undefined,
+    unsignedDecoy: true as const,
     protection: {
       projectId: frame.projectId,
       secretId,

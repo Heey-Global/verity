@@ -80,10 +80,25 @@ it('never turns an existing secret into a canary or replaces its protection unsi
   // Unsigned, a canary over an existing entry would reset its revision, the one thing
   // that keeps a signed "turn off" from being replayed; any other unsigned change
   // would take protection away.
+  // Nor may any other caller store a new canary unsigned, even for a secret without one.
+  await expect(
+    approvalTransaction(context, () => ({
+      result: undefined,
+      protection: {
+        projectId: 'shop',
+        secretId: 'real',
+        protection: 'canary',
+        version: 1,
+        valueSha256: 'a'.repeat(64),
+        revision: 'A'.repeat(22),
+      },
+    })),
+  ).rejects.toMatchObject({ reason: 'approval-required' });
   for (const protection of ['canary', 'none', 'device'] as const)
     await expect(
       approvalTransaction(context, () => ({
         result: undefined,
+        unsignedDecoy: true as const,
         protection: {
           projectId: 'shop',
           secretId,

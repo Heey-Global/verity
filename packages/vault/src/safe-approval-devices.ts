@@ -842,6 +842,8 @@ interface SafeApprovalTransaction<T> {
   beforeCommit?: () => void | Promise<void>;
   /** A `dev-server` approval may start again: the protection revisions of its secrets. */
   reuse?: readonly (string | null)[];
+  /** Only for a decoy the Safe created itself: a new canary may be stored unsigned. */
+  unsignedDecoy?: true;
 }
 
 export function transactSafeApproval<T>(
@@ -865,13 +867,15 @@ export function transactSafeApproval<T>(
       afterCommit,
       stopCommit,
       reuse,
+      unsignedDecoy,
     } = await prepare(state);
     if (approval === undefined && emergency === undefined && protection === undefined)
       return result;
     if (
       approval === undefined &&
       protection !== undefined &&
-      (protection.protection !== 'canary' ||
+      (unsignedDecoy !== true ||
+        protection.protection !== 'canary' ||
         (state.protections ?? []).some(
           (entry) =>
             entry.projectId === protection.projectId && entry.secretId === protection.secretId,
