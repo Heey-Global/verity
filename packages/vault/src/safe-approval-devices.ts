@@ -866,7 +866,21 @@ export function transactSafeApproval<T>(
       stopCommit,
       reuse,
     } = await prepare(state);
-    if (approval === undefined && emergency === undefined) return result;
+    if (approval === undefined && emergency === undefined && protection === undefined)
+      return result;
+    if (
+      approval === undefined &&
+      protection !== undefined &&
+      (protection.protection !== 'canary' ||
+        (state.protections ?? []).some(
+          (entry) =>
+            entry.projectId === protection.projectId && entry.secretId === protection.secretId,
+        ))
+    ) {
+      // Unsigned, the Safe only marks a decoy it created itself (ADR 0038): that takes no
+      // capability away from any real secret. Every other change needs a device.
+      throw new SafeApprovalRefusedError('approval-required');
+    }
     const now = new Date();
     if (approval !== undefined && retry === true) {
       // Only a matching stored import receipt can request this path. The device,

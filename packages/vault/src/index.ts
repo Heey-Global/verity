@@ -68,3 +68,4 @@ export {
 export { PLACEHOLDER_UNCOVERED_HEADER } from './secret-placeholder-gateway.js';
 export { BACKUP_RECIPIENT_REQUEST_MAX_BYTES, isBackupRecipient } from './backup-recipient.js';
 export * from './secret-safe-emergency-client.js';
+export * from './secret-safe-decoy-client.js';
