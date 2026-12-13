@@ -235,12 +235,14 @@ function withoutTrailingPunctuation(value: string): string {
   return value.slice(0, end);
 }
 
-const SENTENCE_GOES_ON = /[ \t]+\S/uy;
-
-/** Whether text follows on the same line from `index`, read in place without copying. */
+/**
+ * Whether spaces and then more text follow on the same line from `index`. A loop,
+ * read in place: no copy of the rest of the text, and no pattern to backtrack.
+ */
 function sentenceGoesOn(text: string, index: number): boolean {
-  SENTENCE_GOES_ON.lastIndex = index;
-  return SENTENCE_GOES_ON.test(text);
+  let at = index;
+  while (at < text.length && (text[at] === ' ' || text[at] === '\t')) at += 1;
+  return at > index && at < text.length && !/\s/u.test(text[at]!);
 }
 
 /** Credentials in `text`, ordered by position, never overlapping. */
