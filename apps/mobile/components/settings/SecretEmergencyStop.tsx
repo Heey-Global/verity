@@ -30,7 +30,9 @@ import { SettingsGroup } from './SettingsChrome';
  * last state.
  */
 export function useEmergencyStop(client: VerityClient, projectId: string, enabled: boolean) {
-  const [state, setState] = useState<EmergencyStopState>();
+  const [held, setState] = useState<EmergencyStopState>();
+  // Every state names its project; one kept from another project is never shown here.
+  const state = held?.projectId === projectId ? held : undefined;
   useFocusEffect(
     useCallback(() => {
       if (!enabled) {
