@@ -86,7 +86,8 @@ function fakeClient(trap: SafeDecoyState, manage = true) {
     viewerId: 'anna',
     secrets: [
       secret('stripe', 'STRIPE_SECRET_KEY'),
-      ...(trap.state === 'on' ? [secret('trap', 'GITHUB_ADMIN_TOKEN', true)] : []),
+      // The Server marks the trap only for people with Manage.
+      ...(trap.state === 'on' ? [secret('trap', 'GITHUB_ADMIN_TOKEN', manage)] : []),
     ],
   }));
   const client = {
@@ -185,7 +186,8 @@ it('leaves turning it off to the app in a browser', async () => {
 it('shows nothing of the trap to people without Manage', async () => {
   const { client, decoy } = fakeClient(on, false);
   await view(client);
-  expect(await screen.findByText('Trap · set up by Verity')).toBeTruthy();
+  expect(await screen.findByText('GITHUB_ADMIN_TOKEN')).toBeTruthy();
+  expect(screen.queryByText('Trap · set up by Verity')).toBeNull();
   expect(screen.queryByText('Advanced')).toBeNull();
   expect(decoy.get).not.toHaveBeenCalled();
 });

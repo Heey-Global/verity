@@ -49,7 +49,8 @@ export function SecretTrapGroup({
   onError: (message: string | undefined) => void;
 }) {
   const [trap, setTrap] = useTrap(client, projectId, manage);
-  const signature = useDeviceSignature(projectId);
+  // Only someone who manages the project can turn the trap off.
+  const signature = useDeviceSignature(manage ? projectId : undefined);
   const [confirm, sheet] = useConfirm();
   // A failed signature is reported like the page's other errors; kept current without
   // reloading, as a caller may pass a new callback on every render.

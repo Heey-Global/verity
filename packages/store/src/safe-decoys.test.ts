@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
-import { SafeDecoyStore } from './safe-decoys.js';
+import { SafeDecoyNotDueError, SafeDecoyStore } from './safe-decoys.js';
 import { SafeSecretStore } from './safe-secrets.js';
 import { createTestDb, truncateAll, type TestDb } from './testing.js';
 
@@ -48,6 +48,11 @@ it('lists projects with secrets of their own until they have a trap', async () =
   await create('trap', 'p1', 'GITHUB_ADMIN_TOKEN', true);
   expect(await decoys.projectsWithoutDecoy()).toEqual([]);
   expect(await decoys.get('p1')).toEqual({ projectId: 'p1', secretId: 'trap', turnedOff: null });
+  // A second trap set up at the same time would leave the first one untracked.
+  await expect(create('second', 'p1', 'OPENAI_ADMIN_KEY', true)).rejects.toBeInstanceOf(
+    SafeDecoyNotDueError,
+  );
+  expect(await decoys.get('p1')).toMatchObject({ secretId: 'trap' });
 });
 
 it('sets up a trap again when its secret is gone, but never after it was turned off', async () => {
@@ -61,8 +66,12 @@ it('sets up a trap again when its secret is gone, but never after it was turned 
   await ctx.db.transaction().execute((tx) => decoys.turnOff(tx, 'p1', 'lena'));
   expect(await decoys.projectsWithoutDecoy()).toEqual([]);
   expect((await decoys.get('p1'))?.turnedOff?.by).toBe('lena');
-  // A trap recorded after it was turned off must not turn it back on.
-  await create('late', 'p1', 'OPENAI_ADMIN_KEY', true);
+  // A trap set up while it was being turned off is not stored at all: kept, it would be
+  // a canary nobody sees as a trap, and it would turn the trap back on.
+  await expect(create('late', 'p1', 'OPENAI_ADMIN_KEY', true)).rejects.toBeInstanceOf(
+    SafeDecoyNotDueError,
+  );
+  expect(await secrets.get('p1', 'late')).toBeUndefined();
   expect(await decoys.get('p1')).toMatchObject({ secretId: null, turnedOff: { by: 'lena' } });
 
   expect(await decoys.turnOn('p1')).toBe(true);

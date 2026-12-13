@@ -228,10 +228,12 @@ export function configureDetachedSecretApprovals(input: {
         const bindings = () => listProjectSecretSources(store, record.projectId);
         // A card waiting since before its secret became a trap is not shown: the attempt
         // trips the trap now, as a new request would (ADR 0038).
-        if (
-          request &&
-          (await input.tripCanary?.(record.projectId, record.toolName, request.input))
-        ) {
+        const trapped =
+          request !== undefined &&
+          (await input
+            .tripCanary?.(record.projectId, record.toolName, request.input)
+            .catch(() => false));
+        if (request && trapped === true) {
           await approvals.retirePending(record.id, sessionId);
           continue;
         }

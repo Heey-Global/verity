@@ -4,6 +4,14 @@ import type { Database } from './schema.js';
 
 type Tx = Kysely<Database>;
 
+/** The project's trap was turned off, or it has one, while another was being set up. */
+export class SafeDecoyNotDueError extends Error {
+  constructor() {
+    super('The project has a trap secret already, or it was turned off.');
+    this.name = 'SafeDecoyNotDueError';
+  }
+}
+
 export interface SafeDecoyRow {
   projectId: string;
   /** The project's current trap secret; null while it has none. */
@@ -60,18 +68,25 @@ export class SafeDecoyStore {
     return rows.map(({ project_id }) => project_id);
   }
 
-  /** Records a new trap; inside the transaction that stores its secret. */
+  /**
+   * Records a new trap; inside the transaction that stores its secret. Throws when the
+   * trap was turned off or another one was set up meanwhile, which rolls the secret back:
+   * kept, it would be a canary nobody sees as a trap.
+   */
   async recordCreated(tx: Tx, projectId: string, secretId: string): Promise<void> {
-    await tx
+    const recorded = await tx
       .insertInto('safe_decoys')
       .values({ project_id: projectId, secret_id: secretId })
       .onConflict((conflict) =>
         conflict
           .column('project_id')
           .doUpdateSet({ secret_id: secretId })
-          .where('safe_decoys.turned_off_at', 'is', null),
+          .where('safe_decoys.turned_off_at', 'is', null)
+          .where('safe_decoys.secret_id', 'is', null),
       )
-      .execute();
+      .returning('project_id')
+      .executeTakeFirst();
+    if (recorded === undefined) throw new SafeDecoyNotDueError();
   }
 
   /** Turns the trap off: Verity sets up none until it is turned on again. */

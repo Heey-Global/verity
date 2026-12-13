@@ -19,7 +19,6 @@ export function assertSafeDecoyCapability(socketPath: string) {
 export async function createSafeDecoy(options: {
   socketPath: string;
   projectId: string;
-  secretId: string;
   name: SafeDecoyName;
   ownerKey?: WrappedOwnerKey | undefined;
 }): Promise<SafeDecoy> {
@@ -27,13 +26,12 @@ export async function createSafeDecoy(options: {
     type: 'decoy',
     version: 1,
     projectId: options.projectId,
-    secretId: options.secretId,
     name: options.name,
     ...(options.ownerKey === undefined ? {} : { ownerKey: options.ownerKey }),
   });
   const frame = decoyedFrameSchema.safeParse(answer);
   if (!frame.success) return throwApprovalFailure(answer);
-  const { ownerKey, keyId, nonce, ciphertext } = frame.data;
+  const { secretId, ownerKey, keyId, nonce, ciphertext } = frame.data;
   // A Safe that kept a given owner key must hand back that very key.
   if (
     keyId !== ownerKey.keyId ||
@@ -41,5 +39,9 @@ export async function createSafeDecoy(options: {
   ) {
     throw new SafeKeyringError();
   }
-  return { ownerKey: options.ownerKey ?? ownerKey, sealed: { keyId, nonce, ciphertext } };
+  return {
+    secretId,
+    ownerKey: options.ownerKey ?? ownerKey,
+    sealed: { keyId, nonce, ciphertext },
+  };
 }

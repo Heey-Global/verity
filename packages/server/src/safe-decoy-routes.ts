@@ -1,11 +1,10 @@
-import { randomUUID } from 'node:crypto';
-
 import {
   deviceSignedApprovalSchema,
   pickSafeDecoyName,
   secretContractIdSchema,
 } from '@verity/secret-contracts';
 import {
+  SafeDecoyNotDueError,
   SafeSecretChangedError,
   type EventStore,
   type SafeSecretChangeRecorder,
@@ -67,16 +66,14 @@ export function createSafeDecoyKeeper(deps: SafeDecoyDeps) {
     const name = pickSafeDecoyName([...available.map((secret) => secret.name), ...doppler]);
     if (name === undefined) return false;
     const owner = { kind: 'project', projectId } as const;
-    const secretId = randomUUID();
     const decoy = await deps.safe.decoy!({
       projectId,
-      secretId,
       name,
       ownerKey: await deps.store.safeSecrets.ownerKey(owner),
     });
     const audit = deps.record(SAFE_DECOY_CREATOR, 'created');
     await deps.store.safeSecrets.create({
-      id: secretId,
+      id: decoy.secretId,
       projectId,
       name,
       usage: 'code',
@@ -100,7 +97,9 @@ export function createSafeDecoyKeeper(deps: SafeDecoyDeps) {
       try {
         return (await ready()) && (await create(projectId, personId));
       } catch (error) {
-        console.error('verity-server: could not set up a trap secret', error);
+        // Turned off or set up meanwhile: the store rolled this one back.
+        if (!(error instanceof SafeDecoyNotDueError))
+          console.error('verity-server: could not set up a trap secret', error);
         return false;
       } finally {
         running.delete(projectId);
@@ -124,7 +123,11 @@ export function createSafeDecoyKeeper(deps: SafeDecoyDeps) {
 }
 
 function refused(reply: FastifyReply, error: unknown) {
-  if (error instanceof SafeApprovalRefusedError || error instanceof SafeSecretChangedError)
+  if (
+    (error instanceof SafeApprovalRefusedError &&
+      !['unavailable', 'damaged', 'busy'].includes(error.reason)) ||
+    error instanceof SafeSecretChangedError
+  )
     return reply
       .code(409)
       .send({ error: 'Open the trap again before turning it off.', code: 'secret_changed' });
@@ -138,12 +141,20 @@ function refused(reply: FastifyReply, error: unknown) {
  */
 export function installSafeDecoys(app: FastifyInstance, deps: SafeDecoyDeps) {
   const keeper = createSafeDecoyKeeper(deps);
-  void keeper.sweep();
-  const sweeping = setInterval(() => void keeper.sweep(), DECOY_SWEEP_MS);
-  sweeping.unref();
-  app.addHook('onClose', (_instance, done) => {
-    clearInterval(sweeping);
+  let sweeping: NodeJS.Timeout | undefined;
+  let last: Promise<void> = Promise.resolve();
+  const sweep = () => {
+    last = last.then(keeper.sweep);
+  };
+  app.addHook('onReady', (done) => {
+    sweep();
+    sweeping = setInterval(sweep, DECOY_SWEEP_MS);
+    sweeping.unref();
     done();
+  });
+  app.addHook('onClose', async () => {
+    clearInterval(sweeping);
+    await last;
   });
   // A project's first secret: its trap follows right away rather than with the next sweep.
   app.addHook('onResponse', (request, reply, done) => {
@@ -232,12 +243,20 @@ export function installSafeDecoys(app: FastifyInstance, deps: SafeDecoyDeps) {
       // After a lost reply the canary may already be gone in the Safe; a second signed
       // "none" would be refused there, and the secret is no trap anymore either way.
       const { protection } = await deps.safe.protection!({ projectId, secretId: secret.id });
-      if (protection !== 'none')
-        await deps.safe.protection!({
+      if (protection === 'none') {
+        // No canary to remove, so the Safe cannot check this signature: after a lost reply
+        // or a reset Safe. The leftover is no trap anymore and goes, but the trap counts as
+        // off only with a signature the Safe checked; Verity sets up a new one instead.
+        await deps.store.safeSecrets.delete({
           projectId,
-          secretId: secret.id,
-          approval: body.data.approval,
+          id: secret.id,
+          expectedVersion: secret.version,
+          managedBy: personId,
+          record: deps.record(personId, 'deleted'),
         });
+        return refused(reply, new SafeSecretChangedError());
+      }
+      await deps.safe.protection!({ projectId, secretId: secret.id, approval: body.data.approval });
       const audit = deps.record(personId, 'deleted');
       await deps.store.safeSecrets.delete({
         projectId,

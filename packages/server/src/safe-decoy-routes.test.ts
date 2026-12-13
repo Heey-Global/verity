@@ -38,7 +38,10 @@ function fakeStore() {
         record: (tx: unknown, row: Row) => Promise<void>;
       }) => {
         const index = secrets.findIndex((row) => row.id === input.id);
+        if (index < 0) throw new Error(`no secret ${input.id}`);
         const [row] = secrets.splice(index, 1);
+        // As the foreign key does: a deleted trap leaves the project without one.
+        for (const decoy of decoys.values()) if (decoy.secretId === input.id) decoy.secretId = null;
         await input.record(undefined, row!);
         return row;
       },
@@ -67,12 +70,17 @@ function fakeStore() {
   return { store, secrets, decoys };
 }
 
-function setup(options: { devices?: number; doppler?: readonly string[] | undefined } = {}) {
+function setup(
+  options: { devices?: number; doppler?: readonly string[] | undefined; disarmed?: boolean } = {},
+) {
   const fake = fakeStore();
   const protection = vi.fn(async (input: { approval?: unknown }) => ({
-    protection: input.approval === undefined ? ('canary' as const) : ('none' as const),
+    protection:
+      input.approval === undefined && !options.disarmed ? ('canary' as const) : ('none' as const),
   }));
+  let traps = 0;
   const decoy = vi.fn(async () => ({
+    secretId: `trap-${(traps += 1)}`,
     ownerKey: { keyId: 'key-shop', wrapped: 'wrapped' },
     sealed: { keyId: 'key-shop', nonce: 'AAAAAAAAAAAAAAAAAAAAAA', ciphertext: 'YWJj' },
   }));
@@ -146,6 +154,30 @@ describe('turning the trap off and on', () => {
       },
       signature: 'A'.repeat(86),
     },
+  });
+
+  it('never counts the trap as off on a signature the Safe could not check', async () => {
+    // The Safe holds no canary for it anymore (a lost reply, a reset Safe), so it has
+    // nothing to check this signature against.
+    const { deps, protection, secrets, decoys } = setup({ disarmed: true });
+    installSafeDecoys(app, deps);
+    const url = '/projects/shop/safe-secrets/decoy';
+    const as = { 'x-test-user': 'manager' };
+    const { secretId } = (await app.inject({ method: 'GET', url, headers: as })).json<{
+      secretId: string;
+    }>();
+    const off = await app.inject({
+      method: 'DELETE',
+      url,
+      headers: as,
+      payload: signedOff(secretId),
+    });
+    expect(off.statusCode).toBe(409);
+    expect(protection).not.toHaveBeenCalledWith(
+      expect.objectContaining({ approval: expect.anything() }),
+    );
+    expect(secrets.some((row) => row.id === secretId)).toBe(false);
+    expect(decoys.get('shop')?.turnedOff ?? null).toBeNull();
   });
 
   it('removes the trap only with a signed off for it, and sets none up again until on', async () => {

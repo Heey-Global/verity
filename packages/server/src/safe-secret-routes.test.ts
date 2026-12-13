@@ -548,8 +548,11 @@ describe('secrets stored in Verity', () => {
     const app = await server();
     await add(app, 'GITHUB_ADMIN_TOKEN', 'trap');
     await ctx.db.transaction().execute((tx) => store.safeDecoys.recordCreated(tx, 'p1', 'trap'));
-    const listed = await call(app, 'coder', 'GET', '/projects/p1/safe-secrets');
+    const listed = await call(app, 'manager', 'GET', '/projects/p1/safe-secrets');
     expect(listed.json()).toMatchObject({ secrets: [{ id: 'trap', decoy: true }] });
+    // Only those who turn it off learn which secret it is.
+    const coder = await call(app, 'coder', 'GET', '/projects/p1/safe-secrets');
+    expect(coder.json<{ secrets: object[] }>().secrets[0]).not.toHaveProperty('decoy');
     const removed = await call(app, 'manager', 'DELETE', '/projects/p1/safe-secrets/trap', {
       version: 1,
     });

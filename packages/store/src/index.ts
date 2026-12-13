@@ -383,7 +383,7 @@ export {
   type SafeSecretRow,
   type SafeSecretUsageRule,
 } from './safe-secrets.js';
-export { SafeDecoyStore, type SafeDecoyRow } from './safe-decoys.js';
+export { SafeDecoyNotDueError, SafeDecoyStore, type SafeDecoyRow } from './safe-decoys.js';
 export {
   SECRET_DESTINATION_LIMIT,
   SecretDestinationLimitError,

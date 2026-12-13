@@ -8,9 +8,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSafeKeyring } from './safe-keyring.js';
 import { startSecretHttpServer } from './secret-http-service.js';
 import { assertSafeDecoyCapability, createSafeDecoy } from './secret-safe-decoy-client.js';
-import { serveDecoy } from './secret-safe-decoy.js';
+import { decoyFrameSchema, serveDecoy } from './secret-safe-decoy.js';
 import { accessSafeEmergency } from './secret-safe-emergency-client.js';
-import { answerEmergencyFrame } from './secret-safe-emergency.js';
+import { answerEmergencyFrame, approvalTransaction } from './secret-safe-emergency.js';
 import { answerSecretProtection, sealedValueFingerprint } from './secret-safe-protection.js';
 
 const keyring = createSafeKeyring(new Uint8Array(32).fill(7));
@@ -23,8 +23,8 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-const decoy = (secretId: string, name: (typeof SAFE_DECOY_CATALOG)[number]['name']) =>
-  serveDecoy({ type: 'decoy', version: 1, projectId: 'shop', secretId, name }, keyring, context);
+const decoy = (name: (typeof SAFE_DECOY_CATALOG)[number]['name']) =>
+  serveDecoy({ type: 'decoy', version: 1, projectId: 'shop', name }, keyring, context);
 
 const protectionOf = (projectId: string, secretId: string) =>
   answerSecretProtection({ type: 'secret-protection', projectId, secretId }, context);
@@ -42,9 +42,9 @@ const attempt = (projectId: string, secrets: { id: string; projectId: string }[]
   );
 
 it('creates a canary without a device, pinned to the value only the Safe holds', async () => {
-  const answer = await decoy('trap', 'STRIPE_BACKUP_KEY');
+  const answer = await decoy('STRIPE_BACKUP_KEY');
   const sealed = { keyId: answer.keyId, nonce: answer.nonce, ciphertext: answer.ciphertext };
-  expect(await protectionOf('shop', 'trap')).toMatchObject({
+  expect(await protectionOf('shop', answer.secretId)).toMatchObject({
     protection: 'canary',
     version: 1,
     valueSha256: sealedValueFingerprint(sealed),
@@ -52,7 +52,7 @@ it('creates a canary without a device, pinned to the value only the Safe holds',
   // Sealed like any stored secret of the project, so the Server keeps it like one.
   const value = keyring.openValue(
     {
-      id: 'trap',
+      id: answer.secretId,
       projectId: 'shop',
       name: 'STRIPE_BACKUP_KEY',
       owner: { kind: 'project', projectId: 'shop' },
@@ -65,28 +65,50 @@ it('creates a canary without a device, pinned to the value only the Safe holds',
 });
 
 it('never turns an existing secret into a canary or replaces its protection unsigned', async () => {
-  await decoy('trap', 'STRIPE_BACKUP_KEY');
-  const before = await protectionOf('shop', 'trap');
-  // Unsigned, a second decoy over the same id would reset the canary's revision, the one
-  // thing that keeps a signed "turn off" from being replayed.
-  await expect(decoy('trap', 'GITHUB_ADMIN_TOKEN')).rejects.toMatchObject({
-    reason: 'approval-required',
-  });
-  expect(await protectionOf('shop', 'trap')).toEqual(before);
+  // The frame cannot name a secret: the Safe picks a fresh one for every decoy.
+  expect(
+    decoyFrameSchema.safeParse({
+      type: 'decoy',
+      version: 1,
+      projectId: 'shop',
+      secretId: 'real',
+      name: 'STRIPE_BACKUP_KEY',
+    }).success,
+  ).toBe(false);
+  const { secretId } = await decoy('STRIPE_BACKUP_KEY');
+  const before = await protectionOf('shop', secretId);
+  // Unsigned, a canary over an existing entry would reset its revision, the one thing
+  // that keeps a signed "turn off" from being replayed; any other unsigned change
+  // would take protection away.
+  for (const protection of ['canary', 'none', 'device'] as const)
+    await expect(
+      approvalTransaction(context, () => ({
+        result: undefined,
+        protection: {
+          projectId: 'shop',
+          secretId,
+          protection,
+          version: 1,
+          valueSha256: 'a'.repeat(64),
+          revision: 'A'.repeat(22),
+        },
+      })),
+    ).rejects.toMatchObject({ reason: 'approval-required' });
+  expect(await protectionOf('shop', secretId)).toEqual(before);
 });
 
 it('trips a canary on the attempt, before anyone approves, and stops both projects', async () => {
-  await decoy('trap', 'STRIPE_BACKUP_KEY');
+  const { secretId } = await decoy('STRIPE_BACKUP_KEY');
   expect(
     await attempt('app', [
       { id: 'real', projectId: 'app' },
-      { id: 'trap', projectId: 'shop' },
+      { id: secretId, projectId: 'shop' },
     ]),
   ).toEqual({ type: 'emergency-stop', triggered: true });
   for (const projectId of ['app', 'shop']) {
     expect((await status(projectId))?.state).toMatchObject({
       stopped: true,
-      cause: { kind: 'canary', secretId: 'trap' },
+      cause: { kind: 'canary', secretId },
     });
   }
 });
@@ -123,23 +145,22 @@ it('offers decoys and attempts over the socket', async () => {
     const created = await createSafeDecoy({
       socketPath,
       projectId: 'shop',
-      secretId: 'trap',
       name: 'DATABASE_ADMIN_PASSWORD',
     });
     expect(created.sealed.keyId).toBe(created.ownerKey.keyId);
     const again = await createSafeDecoy({
       socketPath,
       projectId: 'shop',
-      secretId: 'trap-2',
       name: 'GITHUB_ADMIN_TOKEN',
       ownerKey: created.ownerKey,
     });
     expect(again.ownerKey).toBe(created.ownerKey);
+    expect(again.secretId).not.toBe(created.secretId);
     expect(
       await accessSafeEmergency(socketPath, {
         action: 'attempt',
         projectId: 'shop',
-        secrets: [{ id: 'trap-2', projectId: 'shop' }],
+        secrets: [{ id: again.secretId, projectId: 'shop' }],
       }),
     ).toMatchObject({ triggered: true });
   } finally {
