@@ -826,9 +826,11 @@ it('carries sanitized inventory errors through the authenticated real listener w
       throw new Error('Expected inventory refusal');
     expect(refused.reason).toBe('inventory_dns_failed');
     expect(refused.correlationId).toMatch(/^[0-9a-f-]{36}$/u);
-    expect(log).toHaveBeenCalledWith('verity: inventory command refused', {
+    expect(refused.httpStatus).toBe(409);
+    expect(log).toHaveBeenCalledWith('verity: host control refused', {
       operation: 'inventory-commit',
       reason: 'inventory_dns_failed',
+      status: 409,
       correlationId: refused.correlationId,
     });
     expect(JSON.stringify(log.mock.calls)).not.toContain('private.example.org');
@@ -897,10 +899,13 @@ it('retries retired cleanup after failure while retaining deny fences and perman
   const f = fixture({ version: 1, records: [{ binding, retired: true, containers: {} }] });
   const cleanupNetwork = vi
     .fn()
-    .mockRejectedValueOnce(new Error('Docker offline'))
+    .mockRejectedValueOnce(
+      new DockerError({ kind: 'network', message: 'Docker request timed out' }),
+    )
     .mockResolvedValue(true);
   const host = new ProjectEgressHost(f.saved(), { ...f.deps, cleanupNetwork });
   await expect(host.cleanupNetworks()).rejects.toThrow('cleanup deferred');
+  await expect(host.execute({ operation: 'health' })).resolves.toMatchObject({ state: 'health' });
   await host.cleanupNetworks();
   expect(cleanupNetwork).toHaveBeenCalledTimes(2);
   expect(f.deps.apply).toHaveBeenCalledTimes(2);
@@ -984,6 +989,8 @@ it('returns only a fixed address-pool diagnostic through authenticated network a
   expect(error).toMatchObject({
     kind: 'address_pool_exhausted',
     message: expect.stringContaining('default-address-pools'),
+    httpStatus: 409,
+    correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
   });
   expect(String(error)).not.toContain('private daemon details');
 });
@@ -1408,4 +1415,74 @@ it('reports uncertainty when Docker start times out even if containment commands
   deps.startContainer.mockRejectedValueOnce(new ProjectEgressHealthError('timeout'));
   await expect(host.execute(start)).rejects.toMatchObject({ containmentConfirmed: false });
   expect(deps.stopContainer).toHaveBeenCalledWith(id);
+});
+
+it('correlates a refresh refusal across the host journal and client', async () => {
+  const root = await directory();
+  const { host } = fixture({ version: 1, records: [{ binding, retired: false, containers: {} }] });
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    servers.push(
+      await listenProjectEgressHost({ directory: root, token: 'a'.repeat(64), controller: host }),
+    );
+    const command = createProjectEgressHostClient({
+      socketPath: join(root, 'control.sock'),
+      token: 'a'.repeat(64),
+    });
+    const error: unknown = await command({
+      operation: 'refresh-direct',
+      projectId: binding.projectId,
+      generation: binding.generation,
+    }).catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(ProjectEgressHealthError);
+    if (!(error instanceof ProjectEgressHealthError)) throw new Error('Expected host refusal');
+    expect(error).toMatchObject({
+      httpStatus: 409,
+      hostReason: 'direct_enforcement_not_ready',
+      correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+    });
+    expect(error.message).toContain(error.correlationId);
+    expect(log).toHaveBeenCalledWith('verity: host control refused', {
+      operation: 'refresh-direct',
+      status: 409,
+      reason: 'direct_enforcement_not_ready',
+      correlationId: error.correlationId,
+    });
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it('reports a failed transport recheck after refresh fails and revokes the relay', async () => {
+  const f = transportFixture();
+  const enforcement = {
+    directAuthority: () => true,
+    invalidate: vi.fn(),
+    connect: vi.fn(),
+    deny: vi.fn(async () => undefined),
+    refresh: vi.fn(async () => {
+      throw new Error('Refresh failed');
+    }),
+    revoke: vi.fn(async () => undefined),
+    admitted: () => undefined,
+  };
+  const host = new ProjectEgressHost(f.saved(), {
+    ...f.deps,
+    enforcement,
+    inspectTransport: f.inspectTransport,
+    inspectDirectTransport: vi
+      .fn()
+      .mockResolvedValueOnce(transport)
+      .mockRejectedValueOnce(
+        new DockerError({ kind: 'network', message: 'Docker request timed out' }),
+      ),
+  });
+  const identity = { projectId: binding.projectId, generation: binding.generation };
+  await expect(host.execute({ ...identity, operation: 'connect' })).resolves.toMatchObject({
+    state: 'connected',
+  });
+  await expect(host.execute({ ...identity, operation: 'refresh-direct' })).rejects.toMatchObject({
+    reason: 'direct_transport_inspection_failed',
+  });
+  expect(enforcement.deny).toHaveBeenCalledWith(binding);
 });

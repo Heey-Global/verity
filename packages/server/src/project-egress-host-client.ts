@@ -6,6 +6,7 @@ import {
 import { request } from 'node:http';
 import {
   ProjectEgressHealthError,
+  hostRefusalReason,
   type ProjectEgressHealthReason,
   type ProjectEgressOperationContext,
 } from './project-egress-health.js';
@@ -16,6 +17,13 @@ import {
   type ProjectEgressHostRequest,
   type ProjectEgressHostResponse,
 } from './project-egress-host.js';
+
+function hostReference(value: unknown): string | undefined {
+  return typeof value === 'string' &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value)
+    ? value
+    : undefined;
+}
 
 /** Trusted Server transport only. A timeout has an unknown execution outcome:
  * never replay a command or fall back to direct Docker start after a failure.
@@ -67,7 +75,7 @@ export function createProjectEgressHostClient(options: {
       const timer = setTimeout(() => fail('timeout'), timeoutMs);
       const fail = (
         reason: ProjectEgressHealthReason,
-        outcome: Pick<ProjectEgressOperationContext, 'completed' | 'rejectedBeforeDispatch'> = {},
+        outcome: Omit<ProjectEgressOperationContext, 'operation' | 'projectId'> = {},
       ) => {
         clearTimeout(timer);
         abort.abort();
@@ -90,7 +98,14 @@ export function createProjectEgressHostClient(options: {
         (response) => {
           if (response.statusCode !== 200 && response.statusCode !== 409) {
             fail(response.statusCode === 401 ? 'authentication_failed' : 'host_not_ready', {
-              rejectedBeforeDispatch: response.statusCode === 401 || response.statusCode === 503,
+              httpStatus: response.statusCode,
+              hostReason: hostRefusalReason(response.headers['verity-host-reason']),
+              correlationId: hostReference(response.headers['verity-host-reference']),
+              rejectedBeforeDispatch:
+                response.statusCode === 401 ||
+                response.statusCode === 404 ||
+                response.statusCode === 413 ||
+                response.statusCode === 503,
             });
             return;
           }
@@ -130,6 +145,11 @@ export function createProjectEgressHostClient(options: {
                   typeof refused === 'object' && refused !== null && 'reason' in refused
                     ? refused.reason
                     : undefined;
+                const correlationId = hostReference(
+                  typeof refused === 'object' && refused !== null && 'correlationId' in refused
+                    ? refused.correlationId
+                    : undefined,
+                );
                 if (
                   command.operation === 'allocate-network' &&
                   reason === 'address_pool_exhausted'
@@ -137,10 +157,13 @@ export function createProjectEgressHostClient(options: {
                   clearTimeout(timer);
                   abort.abort();
                   reject(
-                    new DockerError({
-                      kind: 'address_pool_exhausted',
-                      message: DOCKER_ADDRESS_POOL_EXHAUSTED,
-                    }),
+                    Object.assign(
+                      new DockerError({
+                        kind: 'address_pool_exhausted',
+                        message: DOCKER_ADDRESS_POOL_EXHAUSTED,
+                      }),
+                      { ...context, httpStatus: response.statusCode, correlationId },
+                    ),
                   );
                   return;
                 }
@@ -148,24 +171,25 @@ export function createProjectEgressHostClient(options: {
                 if (command.operation.startsWith('inventory-') && inventoryReason) {
                   clearTimeout(timer);
                   abort.abort();
-                  const correlationId =
-                    typeof refused === 'object' &&
-                    refused !== null &&
-                    'correlationId' in refused &&
-                    typeof refused.correlationId === 'string' &&
-                    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(
-                      refused.correlationId,
-                    )
-                      ? refused.correlationId
-                      : undefined;
-                  reject(new ProjectEgressInventoryError(inventoryReason, correlationId));
+                  reject(
+                    new ProjectEgressInventoryError(
+                      inventoryReason,
+                      correlationId,
+                      response.statusCode,
+                    ),
+                  );
                   return;
                 }
                 fail(
                   command.operation === 'health' && reason === 'mandatory_inventory_incomplete'
                     ? reason
                     : 'host_not_ready',
-                  { completed },
+                  {
+                    completed,
+                    httpStatus: response.statusCode,
+                    correlationId,
+                    hostReason: hostRefusalReason(reason),
+                  },
                 );
                 return;
               }

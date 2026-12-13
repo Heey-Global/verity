@@ -29,6 +29,38 @@ export const projectEgressHealthReasons = [
   'packet_enforcement_unavailable',
 ] as const;
 export type ProjectEgressHealthReason = (typeof projectEgressHealthReasons)[number];
+const hostRefusalReasons = [
+  ...projectEgressHealthReasons,
+  'operation_failed',
+  'invalid_request',
+  'host_busy',
+  'address_pool_exhausted',
+  'registry_restart_required',
+  'generation_unknown',
+  'generation_retired',
+  'allocation_expired',
+  'direct_enforcement_not_ready',
+  'direct_transport_inspection_failed',
+  'direct_transport_changed',
+  'direct_refresh_failed',
+  'direct_containment_failed',
+] as const;
+type HostRefusalReason = (typeof hostRefusalReasons)[number];
+
+export function hostRefusalReason(value: unknown): HostRefusalReason | undefined {
+  return hostRefusalReasons.find((reason) => reason === value);
+}
+
+export class ProjectEgressHostRefusal extends Error {
+  constructor(
+    readonly reason: HostRefusalReason,
+    message: string,
+    cause?: unknown,
+  ) {
+    super(message, { cause });
+  }
+}
+
 export interface ProjectEgressHealth {
   available: boolean;
   reason: ProjectEgressHealthReason;
@@ -38,6 +70,9 @@ export interface ProjectEgressHealth {
 export interface ProjectEgressOperationContext {
   operation?: string | undefined;
   projectId?: string | undefined;
+  httpStatus?: number | undefined;
+  hostReason?: HostRefusalReason | undefined;
+  correlationId?: string | undefined;
   completed?: boolean;
   rejectedBeforeDispatch?: boolean;
 }
@@ -46,6 +81,9 @@ export class ProjectEgressHealthError extends Error {
    *  without them a timed-out start cannot be told apart from inventory upkeep. */
   declare readonly operation?: string;
   declare readonly projectId?: string;
+  declare readonly httpStatus?: number;
+  declare readonly hostReason?: HostRefusalReason;
+  declare readonly correlationId?: string;
   #completed: boolean;
   #rejectedBeforeDispatch: boolean;
   get rejectedBeforeDispatch(): boolean {
@@ -68,11 +106,14 @@ export class ProjectEgressHealthError extends Error {
     super(
       context.operation === undefined
         ? 'Host control operation failed; execution outcome may be unknown'
-        : `Host control ${context.operation} failed (${reason}); execution outcome may be unknown`,
+        : `Host control ${context.operation} failed (${context.hostReason ?? reason}${context.httpStatus === undefined ? '' : `, HTTP ${context.httpStatus}`}${context.correlationId === undefined ? '' : `, reference ${context.correlationId}`}); execution outcome may be unknown`,
     );
     this.#completed = context.completed === true;
     this.#rejectedBeforeDispatch = context.rejectedBeforeDispatch === true;
     if (context.operation !== undefined) this.operation = context.operation;
+    if (context.httpStatus !== undefined) this.httpStatus = context.httpStatus;
+    if (context.hostReason !== undefined) this.hostReason = context.hostReason;
+    if (context.correlationId !== undefined) this.correlationId = context.correlationId;
     if (context.projectId !== undefined) this.projectId = context.projectId;
   }
 }
