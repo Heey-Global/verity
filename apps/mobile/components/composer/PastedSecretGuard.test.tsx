@@ -274,3 +274,13 @@ it('reads again after a failed read instead of settling for a warning', async ()
   await screen.rerender(<Composer {...p} />);
   expect(await screen.findByRole('button', { name: 'Save as secret' })).toBeTruthy();
 });
+
+it('tries a failed read again when Send asks, and offers to store once it answers', async () => {
+  mockClient.getProject.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(manage);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await waitFor(() => expect(mockClient.getProject).toHaveBeenCalledTimes(1));
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await waitFor(() => expect(screen.getAllByText('Save as secret').length).toBeGreaterThan(1));
+  expect(mockClient.getProject).toHaveBeenCalledTimes(2);
+});

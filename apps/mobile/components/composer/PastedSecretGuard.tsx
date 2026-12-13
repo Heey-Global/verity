@@ -125,6 +125,8 @@ export function usePastedSecretGuard({
   // The project it was read for, whatever the answer: "may not store" is an answer
   // too, and is not read again. A failed read is not, and is tried again.
   const [readFor, setReadFor] = useState<string | null>(null);
+  // Bumped by Send while no answer is in, so a failed read is tried again then.
+  const [readAttempt, setReadAttempt] = useState(0);
   const targetRead = readFor === projectId;
   useEffect(() => {
     if (!looking || !projectId || targetRead) return;
@@ -139,7 +141,7 @@ export function usePastedSecretGuard({
     return () => {
       active = false;
     };
-  }, [loadTarget, looking, projectId, targetRead]);
+  }, [loadTarget, looking, projectId, targetRead, readAttempt]);
 
   // Without a target, or in a locked conversation, the add sheet closes; it must not
   // come back on its own, with the person's edits gone, once another target loads.
@@ -154,8 +156,11 @@ export function usePastedSecretGuard({
   const send = useCallback(() => {
     const held = heldPastedSecret(value, ignored);
     if (held === undefined) onSend();
-    else setAsking(held);
-  }, [ignored, onSend, value]);
+    else {
+      if (!targetRead) setReadAttempt((attempt) => attempt + 1);
+      setAsking(held);
+    }
+  }, [ignored, onSend, targetRead, value]);
 
   useEffect(() => {
     if (sendWhen === null) return;
