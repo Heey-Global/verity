@@ -264,10 +264,7 @@ const hostNetworkDocker = createDockerClient({
   timeoutMs: 3000,
 });
 const controller = new ProjectEgressHost(await store.load(), {
-  ...createHostProjectNetworks(
-    createDockerClient({ baseUrl: 'unix:///var/run/docker.sock:/v1.47', timeoutMs: 250 }),
-    hostNetworkDocker,
-  ),
+  ...createHostProjectNetworks(hostNetworkDocker),
   ...(managedInventory ? { systemInventory } : {}),
   verifyHealth: async () => {
     if (inventoryPersistenceFailed)

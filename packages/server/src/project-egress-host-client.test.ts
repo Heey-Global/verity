@@ -316,7 +316,12 @@ it('retains only bounded correlation IDs from inventory refusals', async () => {
 it('sets longer lifecycle deadlines while keeping health probes short', async () => {
   const command = await fixture((req, res) => {
     req.resume();
-    res.writeHead(503).end();
+    res
+      .writeHead(503, {
+        'verity-host-reason': 'host_busy',
+        'verity-host-reference': '12345678-1234-4234-8234-123456789012',
+      })
+      .end();
   });
   const timer = vi.spyOn(globalThis, 'setTimeout');
   try {
@@ -332,6 +337,9 @@ it('sets longer lifecycle deadlines while keeping health probes short', async ()
       await expect(command(input)).rejects.toMatchObject({
         reason: 'host_not_ready',
         outcomeUnknown: false,
+        httpStatus: 503,
+        hostReason: 'host_busy',
+        correlationId: '12345678-1234-4234-8234-123456789012',
       });
       expect(timer).toHaveBeenCalledWith(expect.any(Function), 30_000);
     }
@@ -362,5 +370,17 @@ it('does not interpret a malformed refusal as a settled start', async () => {
   await expect(command(start)).rejects.toMatchObject({
     reason: 'protocol_mismatch',
     outcomeUnknown: true,
+  });
+});
+
+it.each([404, 413])('reports HTTP %s as a refusal before dispatch', async (status) => {
+  const command = await fixture((req, res) => {
+    req.resume();
+    res.writeHead(status).end();
+  });
+  await expect(command(start)).rejects.toMatchObject({
+    httpStatus: status,
+    rejectedBeforeDispatch: true,
+    outcomeUnknown: false,
   });
 });

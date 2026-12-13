@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { lstat, chmod } from 'node:fs/promises';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
-import { ProjectEgressHealthError } from './project-egress-health.js';
+import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import type { ProtectedBuildHost } from './project-egress-build.js';
 import {
   projectEgressHostRequest,
@@ -40,9 +40,24 @@ export async function listenProjectEgressHost(options: {
   const server = createServer(
     { maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 5000 },
     (request, response) => {
+      const correlationId = randomUUID();
+      const rejectRequest = (status: number, reason: string) => {
+        console.warn('verity: host control refused', {
+          operation: 'undispatched',
+          reason,
+          status,
+          correlationId,
+        });
+        response
+          .writeHead(status, {
+            'verity-host-reason': reason,
+            'verity-host-reference': correlationId,
+          })
+          .end();
+      };
       const provided = Buffer.from(request.headers.authorization ?? '');
       if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
-        response.writeHead(401).end();
+        rejectRequest(401, 'authentication_failed');
         request.resume();
         return;
       }
@@ -50,17 +65,16 @@ export async function listenProjectEgressHost(options: {
         request.method !== 'POST' ||
         !(request.url === '/v1/command' || (request.url === '/v1/build' && options.builds))
       ) {
-        response.writeHead(404).end();
+        rejectRequest(404, 'invalid_request');
         request.resume();
         return;
       }
       if (pending >= 16) {
-        response.writeHead(503).end();
+        rejectRequest(503, 'host_busy');
         request.resume();
         return;
       }
       pending++;
-      const correlationId = randomUUID();
       let operation = 'invalid';
       void (async () => {
         const chunks: Buffer[] = [];
@@ -69,7 +83,7 @@ export async function listenProjectEgressHost(options: {
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
           size += buffer.length;
           if (size > 32768) {
-            response.writeHead(413).end();
+            rejectRequest(413, 'invalid_request');
             request.destroy();
             return;
           }
@@ -104,14 +118,24 @@ export async function listenProjectEgressHost(options: {
               operation,
               ...buildFailure,
             });
-          if (error instanceof ProjectEgressInventoryError) {
-            console.warn('verity: inventory command refused', {
+          const reason =
+            buildFailure?.reason ??
+            (error instanceof ProjectEgressHostRefusal ||
+            error instanceof ProjectEgressHealthError ||
+            error instanceof ProjectEgressInventoryError
+              ? error.reason
+              : poolExhausted
+                ? 'address_pool_exhausted'
+                : operation === 'invalid'
+                  ? 'invalid_request'
+                  : 'operation_failed');
+          if (!buildFailure)
+            console.warn('verity: host control refused', {
               operation,
-              reason: error.reason,
+              reason,
+              status: 409,
               correlationId,
             });
-          }
-          // Do not disclose commands, paths or daemon inspection data to the client.
           if (!response.headersSent) response.writeHead(409);
           const outcomeUnknown =
             (operation === 'start' || operation === 'connect') &&
@@ -122,12 +146,9 @@ export async function listenProjectEgressHost(options: {
             JSON.stringify({
               error: 'host operation refused',
               ...(operation === 'start' || operation === 'connect' ? { outcomeUnknown } : {}),
-              ...(buildFailure ?? (poolExhausted ? { reason: 'address_pool_exhausted' } : {})),
-              ...(error instanceof ProjectEgressInventoryError ? { correlationId } : {}),
-              ...(error instanceof ProjectEgressHealthError ||
-              error instanceof ProjectEgressInventoryError
-                ? { reason: error.reason }
-                : {}),
+              ...buildFailure,
+              reason,
+              correlationId,
             }),
           );
         })

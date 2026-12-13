@@ -1,4 +1,4 @@
-import { ProjectEgressHealthError } from './project-egress-health.js';
+import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import { ProjectEgressInventoryError } from './project-egress-inventory-error.js';
 import {
   transportRules,
@@ -308,17 +308,25 @@ export class ProjectEgressHost {
   }
   private serialize<T>(action: () => T | Promise<T>): Promise<T> {
     const pending = this.queue.then(async () => {
-      if (!this.healthy) throw new Error('Host registry requires restart');
+      if (!this.healthy)
+        throw new ProjectEgressHostRefusal(
+          'registry_restart_required',
+          'Host registry requires restart',
+        );
       return action();
     });
     this.queue = pending.catch(() => undefined);
     return pending;
   }
+  private requireRestart(step: string): void {
+    if (this.healthy) console.error('verity: host registry requires restart', { step });
+    this.healthy = false;
+  }
   private async save(): Promise<void> {
     try {
       await this.deps.save(structuredClone(this.state));
     } catch (error) {
-      this.healthy = false;
+      this.requireRestart('save_registry');
       throw error;
     }
   }
@@ -366,7 +374,7 @@ export class ProjectEgressHost {
         }
         if (changed) await this.save();
       } catch (error) {
-        this.healthy = false;
+        this.requireRestart('restore_rules');
         const stopped = await Promise.allSettled(
           this.state.records.flatMap(containerIds).map((id) => this.deps.stopContainer(id)),
         );
@@ -433,7 +441,7 @@ export class ProjectEgressHost {
         }
       }
       if (failures.length) {
-        this.healthy = false;
+        this.requireRestart('revalidate_bindings');
         throw new AggregateError(
           failures,
           'Restored container binding mismatch; containment attempted',
@@ -721,7 +729,7 @@ export class ProjectEgressHost {
         // serialized lookup proves there is no container authority to retire.
         if (request.operation === 'retire')
           return { state: 'retired', generation: request.generation };
-        throw new Error('Unknown generation');
+        throw new ProjectEgressHostRefusal('generation_unknown', 'Unknown generation');
       }
       if (request.operation === 'retire') {
         await this.deny(record);
@@ -744,9 +752,13 @@ export class ProjectEgressHost {
           throw new AggregateError(failures, 'Generation retired; container stop failed');
         return { state: 'retired', generation: record.binding.generation };
       }
-      if (record.retired) throw new Error('Retired generation');
+      if (record.retired)
+        throw new ProjectEgressHostRefusal('generation_retired', 'Retired generation');
       if (record.allocationExpiresAt !== undefined && record.allocationExpiresAt <= Date.now())
-        throw new Error('Network allocation expired; provision a fresh generation');
+        throw new ProjectEgressHostRefusal(
+          'allocation_expired',
+          'Network allocation expired; provision a fresh generation',
+        );
       if (request.operation === 'inspect-start') {
         const { sandbox, relay } = record.containers;
         const admission = this.transports.get(key(record.binding));
@@ -772,7 +784,10 @@ export class ProjectEgressHost {
       }
       if (request.operation === 'refresh-direct' || request.operation === 'revoke-direct') {
         if (!this.deps.enforcement || !this.transports.has(key(record.binding)))
-          throw new Error('Direct enforcement is not ready');
+          throw new ProjectEgressHostRefusal(
+            'direct_enforcement_not_ready',
+            'Direct enforcement is not ready',
+          );
         const verifyTransport = async () => {
           const ids = { sandbox: record.containers.sandbox!, relay: record.containers.relay! };
           const transport = this.deps.inspectDirectTransport
@@ -794,27 +809,53 @@ export class ProjectEgressHost {
             JSON.stringify(transport) !==
             JSON.stringify(this.transports.get(key(record.binding))!.transport)
           )
-            throw new Error('Direct transport changed');
+            throw new ProjectEgressHostRefusal(
+              'direct_transport_changed',
+              'Direct transport changed',
+            );
         };
+        const verifyDirectTransport = () =>
+          verifyTransport().catch((error: unknown) => {
+            if (error instanceof ProjectEgressHostRefusal) throw error;
+            throw new ProjectEgressHostRefusal(
+              'direct_transport_inspection_failed',
+              'Direct transport inspection failed',
+              error,
+            );
+          });
         let directContained = false;
         try {
           if (request.operation === 'revoke-direct')
             await this.deps.enforcement.revoke(record.binding);
           else {
-            await verifyTransport();
+            await verifyDirectTransport();
             try {
               await this.deps.enforcement.refresh(record.binding);
             } catch (error) {
               // Authority failures close direct access while preserving the checked relay.
               // A topology change or failed containment still closes both paths below.
-              await verifyTransport();
+              await verifyDirectTransport();
               await this.deps.enforcement.revoke(record.binding);
               directContained = true;
-              throw error;
+              throw new ProjectEgressHostRefusal(
+                'direct_refresh_failed',
+                'Direct refresh failed',
+                error,
+              );
             }
           }
         } catch (error) {
-          if (!directContained) await this.deny(record);
+          if (!directContained) {
+            try {
+              await this.deny(record);
+            } catch (containmentError) {
+              throw new ProjectEgressHostRefusal(
+                'direct_containment_failed',
+                'Direct containment failed',
+                new AggregateError([error, containmentError]),
+              );
+            }
+          }
           throw error;
         }
         return {
@@ -924,7 +965,7 @@ export class ProjectEgressHost {
       );
       await this.deps.enforcement?.deny(record.binding);
     } catch (error) {
-      this.healthy = false;
+      this.requireRestart('deny_transport');
       const stopped = await Promise.allSettled(
         containerIds(record).map((id) => this.deps.stopContainer(id)),
       );

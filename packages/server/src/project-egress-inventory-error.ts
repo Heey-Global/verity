@@ -14,6 +14,7 @@ export class ProjectEgressInventoryError extends Error {
   constructor(
     readonly reason: InventoryFailureReason,
     readonly correlationId?: string,
+    readonly httpStatus?: number,
   ) {
     super(reason);
   }
