@@ -1,0 +1,144 @@
+const mockClient = {
+  getProject: jest.fn(),
+  getProjectTeam: jest.fn(async () => ({ members: [{ userId: 'u1' }, { userId: 'u2' }] })),
+  safeSecrets: {
+    list: jest.fn(async () => ({ viewerId: 'u1', secrets: [] as { name: string }[] })),
+  },
+};
+jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
+jest.mock('../../lib/client', () => ({ createVerityClient: () => mockClient }));
+jest.mock('../../lib/safeSecrets', () => ({
+  ...jest.requireActual('../../lib/safeSecrets'),
+  safeKeyChanged: jest.fn(async () => false),
+  createSafeSecret: jest.fn(async (_client: unknown, input: { name: string }) => ({
+    id: 's1',
+    name: input.name,
+  })),
+}));
+jest.mock('../../hooks/useAttachmentImageSource', () => ({ useAttachmentImageSource: () => null }));
+jest.mock('../../hooks/useAttachmentMenuAnchor', () => ({
+  useAttachmentMenuAnchor: () => () => undefined,
+}));
+
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+
+import { createSafeSecret } from '../../lib/safeSecrets';
+import { Composer, type ComposerProps } from './Composer';
+
+// Assembled at run time, so no key-shaped literal sits in the sources.
+const stripeKey = 'sk_' + 'live_' + 'aZ3kQ9mW2xR7tY5uP8vB4nC6';
+const message = `Use ${stripeKey} for checkout`;
+
+function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
+  return {
+    value: message,
+    onChangeText: jest.fn(),
+    onSend: jest.fn(),
+    canSend: true,
+    placeholder: 'Message this agent…',
+    voiceState: 'idle',
+    onMic: jest.fn(),
+    secretProjectId: 'shop',
+    ...overrides,
+  };
+}
+
+const manage = { viewer: { canManage: true, isAdministrator: false } };
+const code = { viewer: { canManage: false, isAdministrator: false, canCode: true } };
+
+beforeEach(() => jest.clearAllMocks());
+
+it('stores a pasted key as a secret and leaves only its name in the message', async () => {
+  mockClient.getProject.mockResolvedValue(manage);
+  mockClient.safeSecrets.list.mockResolvedValue({
+    viewerId: 'u1',
+    secrets: [{ name: 'STRIPE_SECRET_KEY' }],
+  });
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  expect(screen.getAllByText('Stripe live key in your message').length).toBeGreaterThan(0);
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  expect(p.onSend).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getAllByText('Save as secret').length).toBeGreaterThan(1));
+
+  const [sheetSave] = screen.getAllByRole('button', { name: 'Save as secret' }).slice(-1);
+  await fireEvent.press(sheetSave!);
+  // The name is free: the project already has one of the suggested name.
+  expect(await screen.findByDisplayValue('STRIPE_SECRET_KEY_2')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Save secret' }));
+
+  await waitFor(() =>
+    expect(createSafeSecret).toHaveBeenCalledWith(
+      mockClient,
+      expect.objectContaining({ projectId: 'shop', name: 'STRIPE_SECRET_KEY_2', value: stripeKey }),
+    ),
+  );
+  const named = 'Use secret `STRIPE_SECRET_KEY_2` for checkout';
+  expect(p.onChangeText).toHaveBeenCalledWith(named);
+  // The caller's send reads its own draft: sending before it holds the name
+  // would send the value after all.
+  expect(p.onSend).not.toHaveBeenCalled();
+  await screen.rerender(<Composer {...p} value={named} />);
+  // Send was already pressed, so the message goes out once it names the secret.
+  await waitFor(() => expect(p.onSend).toHaveBeenCalledTimes(1));
+});
+
+it('only replaces the value when stored from the hint, while the message is still written', async () => {
+  mockClient.getProject.mockResolvedValue(manage);
+  mockClient.safeSecrets.list.mockResolvedValue({ viewerId: 'u1', secrets: [] });
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save as secret' }));
+  expect(await screen.findByDisplayValue('STRIPE_SECRET_KEY')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Save secret' }));
+
+  const named = 'Use secret `STRIPE_SECRET_KEY` for checkout';
+  await waitFor(() => expect(p.onChangeText).toHaveBeenCalledWith(named));
+  await screen.rerender(<Composer {...p} value={named} />);
+  expect(p.onSend).not.toHaveBeenCalled();
+});
+
+it('only warns a person who may not add project secrets, and sends when they insist', async () => {
+  mockClient.getProject.mockResolvedValue(code);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Remove value' })).toBeTruthy());
+  expect(screen.queryByRole('button', { name: 'Save as secret' })).toBeNull();
+  expect(mockClient.safeSecrets.list).not.toHaveBeenCalled();
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Send anyway' }));
+  expect(p.onSend).toHaveBeenCalledTimes(1);
+  // Seen once, the same value does not ask again.
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  expect(p.onSend).toHaveBeenCalledTimes(2);
+});
+
+it('removes the value on request', async () => {
+  mockClient.getProject.mockResolvedValue(code);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Remove value' }));
+  expect(p.onChangeText).toHaveBeenCalledWith('Use for checkout');
+  expect(p.onSend).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['ordinary text', 'Revert 9f0214614333156630629d00604ca2217fa76c28 please'],
+  ['a value that only might be a key', 'Store aZ3kQ9mW2xR7tY5uP8vB4nC6dE1fG0hJ in the cache'],
+])('sends %s without asking', async (_label, value) => {
+  const p = props({ value });
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  expect(p.onSend).toHaveBeenCalledTimes(1);
+});
+
+it('warns without a project, where nothing can be stored', async () => {
+  const p = props({ secretProjectId: null });
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  expect(await screen.findByRole('button', { name: 'Remove value' })).toBeTruthy();
+  expect(mockClient.getProject).not.toHaveBeenCalled();
+});

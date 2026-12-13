@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 import { voiceRecognition, useVoiceRecognitionEvent } from '../lib/voiceRecognition';
 import { isDemoMode } from '../lib/demoMode';
+import { heldPastedSecret } from '../lib/pastedSecrets';
 
 let recognitionOwner: symbol | null = null;
 let abandonedRecognition = false;
@@ -207,6 +208,8 @@ export function useVoiceInput(
       if (disposedRef.current || !autoModeRef.current || sendingRef.current) return;
       const send = autoSendRef.current;
       if (!send) return;
+      // A dictated credential stays in the field, where the composer asks about it.
+      if (heldPastedSecret(baseRef.current) !== undefined) return;
       sendingRef.current = true;
       editedDuringSendRef.current = false;
       finalReadyRef.current = false;

@@ -515,7 +515,7 @@ const BROKERED_APPROVAL_WAIT_DESCRIPTION =
   'A result with `status: "awaiting_approval"` means the request is saved and waiting for the user, not that it failed or ran. Unanswered requests survive closing the app. Explain which approval is pending, continue independent work, and do not poll or request duplicate approval. After the user approves, Verity resumes this workflow; retry the exact original request only then, if still relevant. A once-only receipt must be redeemed within five minutes after approval; session and project grants keep their selected lifetimes. ';
 
 export const BROKERED_HTTP_TOOL_DESCRIPTION =
-  'Make an HTTPS request using a named Doppler secret. Prefer this over `verity_secret_run` whenever the target speaks HTTP — including APIs that would otherwise require a local CLI — because the secret then never enters the Sandbox at all. ' +
+  'Make an HTTPS request using a named project secret, stored in Verity or in Doppler. A person who writes secret `NAME` in a message means such a name. Prefer this over `verity_secret_run` whenever the target speaks HTTP — including APIs that would otherwise require a local CLI — because the secret then never enters the Sandbox at all. ' +
   'Verity shows the exact destination, request, and secret name for approval. The approved host receives the secret; you receive the HTTP status and the response body with the secret value redacted. ' +
   BROKERED_APPROVAL_WAIT_DESCRIPTION +
   'Non-2xx statuses are returned as results, not errors. ' +
@@ -523,7 +523,7 @@ export const BROKERED_HTTP_TOOL_DESCRIPTION =
   'Claims the agent cannot know, such as an App Store Connect key id or issuer id, are named as `{"alias": "..."}` and resolved server-side too.';
 
 export const TRUSTED_CLI_TOOL_DESCRIPTION =
-  'Run one trusted CLI command with named Doppler secrets injected into environment variables — or into files whose paths those variables hold, via `injection: "file"`. ' +
+  'Run one trusted CLI command with named project secrets, stored in Verity or in Doppler, injected into environment variables — or into files whose paths those variables hold, via `injection: "file"`. ' +
   'This is the only way to give a program a project secret: reading it yourself through Bash or the Doppler CLI is not available to you. ' +
   'List every secret the command needs in `secrets`; a CLI that wants a key id, an issuer id and a private key gets all three from one call. Do not ask for a combined JSON alias and do not try to split one. ' +
   'There is no implicit shell. The executable and each argument are separate tokens, and the executable must be an installed root-owned program. A worktree entry script is allowed only when `entryScript` names its absolute path, SHA-256, and loading mode; Verity shows and verifies them. Put the script path directly after the interpreter: other interpreter options are refused, except the Python isolation options -I, -E, -s, -S, -P, -B and -u, which may precede inline code or the script. Use `loading: "isolated"` only when the script needs no mutable worktree files; Verity denies those reads and may reuse approval. Use `loading: "dynamic"` for imports, sourced files, and other worktree reads; scoped approval accepts that those files may change. Ordinary CLIs, inline eval, stdin, and modules also support once, session, and 30-day project approval bound to the exact invocation and execution directory, as long as every secret goes out as a placeholder; a run with a plaintext secret is approved once. ' +

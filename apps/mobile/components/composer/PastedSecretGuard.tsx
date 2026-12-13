@@ -1,0 +1,285 @@
+// A credential pasted into a message is caught before it reaches the agent: the
+// composer says what it looks like and, for a person who may add project secrets,
+// offers to store it in the Safe so the message carries only its name. Checked on
+// this device only; the Server does not look (decided 2026-12-13).
+import {
+  findPastedSecrets,
+  replacePastedSecret,
+  uniqueSecretName,
+  type PastedSecret,
+  type VerityClient,
+} from '@verity/mobile';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import { View } from 'react-native';
+import { StyleSheet } from 'react-native-unistyles';
+
+import { createVerityClient } from '../../lib/client';
+import { heldPastedSecret } from '../../lib/pastedSecrets';
+import { projectAccess } from '../../lib/projectAccess';
+import { SecretValueSheet } from '../settings/SafeSecretParts';
+import { Button, HintBox, Sheet } from '../ui';
+
+/** What storing a secret in this project needs; `null` when this person may not. */
+export interface StoreTarget {
+  client: VerityClient;
+  projectId: string;
+  viewerId: string;
+  names: string[];
+  offerUsage: boolean;
+}
+
+async function loadStoreTarget(
+  client: VerityClient,
+  projectId: string,
+): Promise<StoreTarget | null> {
+  const detail = await client.getProject(projectId);
+  const access = projectAccess(detail.viewer);
+  // Adding a project secret is Manage's (ADR 0035); others are only warned.
+  if (!access.manage && !access.administrator) return null;
+  const [list, team] = await Promise.all([
+    client.safeSecrets.list(projectId),
+    client.getProjectTeam(projectId).catch(() => null),
+  ]);
+  return {
+    client,
+    projectId,
+    viewerId: list.viewerId,
+    names: list.secrets.map((secret) => secret.name),
+    offerUsage: team === null || team.members.length > 1,
+  };
+}
+
+/**
+ * Where a project's store target comes from. The app reads the server; mockups,
+ * which have none, provide a fixed answer.
+ */
+export const PastedSecretTargetSource = createContext<
+  (projectId: string) => Promise<StoreTarget | null>
+>(async (projectId) => {
+  const client = createVerityClient();
+  return client === null ? null : loadStoreTarget(client, projectId);
+});
+
+export function usePastedSecretGuard({
+  value,
+  onChangeText,
+  onSend,
+  projectId,
+  disabled = false,
+}: {
+  value: string;
+  onChangeText: (text: string) => void;
+  onSend: () => void;
+  /** The conversation's project; without one a pasted value is only warned about. */
+  projectId?: string | null | undefined;
+  disabled?: boolean;
+}): { send: () => void; hint: ReactNode; sheets: ReactNode } {
+  const [ignored, setIgnored] = useState<ReadonlySet<string>>(new Set());
+  const [asking, setAsking] = useState<PastedSecret | null>(null);
+  // `send`: stored from the question Send raised, so the message goes out once saved.
+  const [storing, setStoring] = useState<{ secret: PastedSecret; send: boolean } | null>(null);
+  // The draft that names the stored secret; sent once the caller's draft reads it,
+  // since the caller's send reads its own state, not the text handed to it.
+  const [sendWhen, setSendWhen] = useState<string | null>(null);
+  const [target, setTarget] = useState<StoreTarget | null>(null);
+  const loadTarget = useContext(PastedSecretTargetSource);
+
+  const hit = useMemo(
+    () => findPastedSecrets(value).find((candidate) => !ignored.has(candidate.value)),
+    [value, ignored],
+  );
+  const looking = hit !== undefined && !disabled;
+
+  // Read only once something was pasted: most messages never need the project's rights.
+  useEffect(() => {
+    if (!looking || !projectId) return;
+    let active = true;
+    loadTarget(projectId)
+      .then((next) => active && setTarget(next))
+      .catch(() => active && setTarget(null));
+    return () => {
+      active = false;
+    };
+  }, [loadTarget, looking, projectId]);
+
+  const ignore = useCallback((secret: PastedSecret) => {
+    setIgnored((current) => new Set([...current, secret.value]));
+  }, []);
+
+  const send = useCallback(() => {
+    const held = heldPastedSecret(value, ignored);
+    if (held === undefined) onSend();
+    else setAsking(held);
+  }, [ignored, onSend, value]);
+
+  useEffect(() => {
+    if (sendWhen === null || value !== sendWhen) return;
+    setSendWhen(null);
+    // Through the guard: another credential in the same message still asks.
+    send();
+  }, [send, sendWhen, value]);
+
+  const remove = (secret: PastedSecret) =>
+    onChangeText(value.split(secret.value).join('').replace(/ {2,}/gu, ' ').trim());
+
+  const canStore = target !== null;
+  const hint = looking ? (
+    <PastedSecretHint
+      secret={hit}
+      canStore={canStore}
+      onStore={() => setStoring({ secret: hit, send: false })}
+      onRemove={() => remove(hit)}
+      onIgnore={() => ignore(hit)}
+    />
+  ) : null;
+
+  const sheets = (
+    <>
+      {asking !== null ? (
+        <PastedSecretSendSheet
+          secret={asking}
+          canStore={canStore}
+          onStore={() => {
+            setStoring({ secret: asking, send: true });
+            setAsking(null);
+          }}
+          onRemove={() => {
+            remove(asking);
+            setAsking(null);
+          }}
+          onSendAnyway={() => {
+            // Every credential in the message was seen: a second one must not ask twice.
+            setIgnored(
+              (current) =>
+                new Set([...current, ...findPastedSecrets(value).map((found) => found.value)]),
+            );
+            setAsking(null);
+            onSend();
+          }}
+          onEdit={() => setAsking(null)}
+        />
+      ) : null}
+      {target !== null && storing !== null ? (
+        <SecretValueSheet
+          client={target.client}
+          projectId={target.projectId}
+          viewerId={target.viewerId}
+          offerUsage={target.offerUsage}
+          visible
+          initialName={uniqueSecretName(storing.secret.suggestedName, target.names)}
+          initialValue={storing.secret.value}
+          onClose={() => setStoring(null)}
+          onSaved={(secret) => {
+            setTarget({ ...target, names: [...target.names, secret.name] });
+            const next = replacePastedSecret(value, storing.secret.value, secret.name);
+            onChangeText(next);
+            if (storing.send) setSendWhen(next);
+            setStoring(null);
+          }}
+        />
+      ) : null}
+    </>
+  );
+
+  return { send, hint, sheets };
+}
+
+/** Above the field while the message holds a credential. */
+export function PastedSecretHint({
+  secret,
+  canStore,
+  onStore,
+  onRemove,
+  onIgnore,
+}: {
+  secret: PastedSecret;
+  /** The person may add secrets to the conversation's project. */
+  canStore: boolean;
+  onStore: () => void;
+  onRemove: () => void;
+  onIgnore: () => void;
+}) {
+  return (
+    <View style={styles.hint}>
+      <HintBox
+        icon="key"
+        title={`${secret.confidence === 'certain' ? secret.label : 'Possible key'} in your message`}
+        message={
+          canStore
+            ? 'The agent would see this value. Store it as a secret, and the message names it instead.'
+            : 'The agent would see this value. Remove it unless the agent must read it.'
+        }
+      >
+        <View style={styles.actions}>
+          {canStore ? (
+            <Button label="Save as secret" size="small" variant="secondary" onPress={onStore} />
+          ) : (
+            <Button label="Remove" size="small" variant="secondary" onPress={onRemove} />
+          )}
+          <Button label="Ignore" size="small" variant="text" onPress={onIgnore} />
+        </View>
+      </HintBox>
+    </View>
+  );
+}
+
+/** Asks before a message with a credential goes out. */
+export function PastedSecretSendSheet({
+  secret,
+  canStore,
+  onStore,
+  onRemove,
+  onSendAnyway,
+  onEdit,
+}: {
+  secret: PastedSecret;
+  canStore: boolean;
+  onStore: () => void;
+  onRemove: () => void;
+  onSendAnyway: () => void;
+  onEdit: () => void;
+}) {
+  return (
+    <Sheet
+      visible
+      title="Before you send"
+      onClose={onEdit}
+      footer={
+        <View style={styles.footer}>
+          {canStore ? (
+            <Button label="Save as secret" fullWidth onPress={onStore} />
+          ) : (
+            <Button label="Remove value" fullWidth onPress={onRemove} />
+          )}
+          <Button label="Send anyway" variant="secondary" fullWidth onPress={onSendAnyway} />
+          <Button label="Edit message" variant="text" fullWidth onPress={onEdit} />
+        </View>
+      }
+    >
+      {/* The same red box as above the field: one warning, one look. */}
+      <HintBox
+        icon="key"
+        title={`${secret.label} in your message`}
+        message={
+          canStore
+            ? 'The agent would see this value and keep it in the conversation. Store it as a project secret instead: the message then names the secret, and the agent can use it without reading it.'
+            : 'The agent would see this value and keep it in the conversation. Remove it unless the agent must read it.'
+        }
+      />
+    </Sheet>
+  );
+}
+
+const styles = StyleSheet.create((theme) => ({
+  hint: { paddingHorizontal: theme.spacing.md, paddingBottom: theme.spacing.sm },
+  actions: { flexDirection: 'row', gap: theme.spacing.sm },
+  footer: { gap: theme.spacing.sm },
+}));

@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import {
+  PASTED_SECRET_FORMATS,
+  findPastedSecrets,
+  replacePastedSecret,
+  uniqueSecretName,
+} from './pasted-secrets.js';
+import { safeSecretNameSchema } from './safe-storage.js';
+
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+let seed = 7;
+/** Deterministic, and mixes upper, lower and digits like a real key. */
+function random(length: number): string {
+  let out = 'aZ3';
+  while (out.length < length) {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    out += ALPHABET[seed % ALPHABET.length];
+  }
+  return out.slice(0, length);
+}
+
+describe('pasted secrets', () => {
+  // Derived from the format list: a format added without a working pattern fails here.
+  it.each(PASTED_SECRET_FORMATS.map((format) => [format.kind, format] as const))(
+    'recognises a %s inside a sentence',
+    (_kind, format) => {
+      const value = format.example(random);
+      const text = `Please use ${value} for the deploy.`;
+      const [hit, ...rest] = findPastedSecrets(text);
+      expect(rest).toEqual([]);
+      expect(hit).toMatchObject({ kind: format.kind, confidence: 'certain' });
+      expect(text.slice(hit!.start, hit!.end)).toBe(hit!.value);
+      expect(value.endsWith(hit!.value)).toBe(true);
+      expect(safeSecretNameSchema.safeParse(hit!.suggestedName).success).toBe(true);
+    },
+  );
+
+  it.each([
+    ['a git SHA', 'Revert 9f0214614333156630629d00604ca2217fa76c28 please'],
+    ['a UUID', 'Session 1dd995a3-f783-4f35-a0d9-bc1c5ac6c018 is stuck'],
+    [
+      'a sha256 digest',
+      'sha256:' + 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    ],
+    ['a path', 'See packages/secret-contracts/src/pasted-secrets.test.ts for details'],
+    [
+      'a long identifier',
+      'Rename createSafeDecoyKeeperWithoutApprovalDevices to something shorter',
+    ],
+    ['a type annotation', 'The field is `token: string | undefined` in the schema'],
+    ['a stored secret mention', 'Use secret `STRIPE_SECRET_KEY` for the request'],
+    ['prose', 'Can you set up the password reset page and check the token expiry?'],
+  ])('ignores %s', (_label, text) => {
+    expect(findPastedSecrets(text)).toEqual([]);
+  });
+
+  it('only hints at a random-looking value it cannot name', () => {
+    const value = random(40);
+    expect(findPastedSecrets(`key ${value}`)).toEqual([
+      expect.objectContaining({ value, confidence: 'possible', kind: 'random' }),
+    ]);
+  });
+
+  it('names a password by the word in front of it and keeps only the value', () => {
+    const value = random(12) + '#';
+    const [hit] = findPastedSecrets(`client_secret: "${value}"`);
+    expect(hit).toMatchObject({ value, suggestedName: 'CLIENT_SECRET', label: 'Client secret' });
+  });
+
+  it('reports overlapping shapes once, under the more specific format', () => {
+    const value = 'sk-' + 'ant-api03-' + random(40);
+    expect(findPastedSecrets(value).map((hit) => hit.kind)).toEqual(['anthropic']);
+  });
+
+  it('replaces every copy of the value with the name', () => {
+    const value = 'gh' + 'p_' + random(36);
+    expect(replacePastedSecret(`${value} and again ${value}`, value, 'GITHUB_TOKEN')).toBe(
+      'secret `GITHUB_TOKEN` and again secret `GITHUB_TOKEN`',
+    );
+  });
+
+  it('suggests a free name', () => {
+    expect(uniqueSecretName('GITHUB_TOKEN', [])).toBe('GITHUB_TOKEN');
+    expect(uniqueSecretName('GITHUB_TOKEN', ['GITHUB_TOKEN', 'GITHUB_TOKEN_2'])).toBe(
+      'GITHUB_TOKEN_3',
+    );
+  });
+});

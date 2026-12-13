@@ -2,7 +2,7 @@ import { Children, useState, type ReactNode } from 'react';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
-import { Icon } from '../Icon';
+import { Icon, type IconName } from '../Icon';
 import { tint } from './tint';
 
 const MAX_LINES = 6;
@@ -182,14 +182,19 @@ export function TextField({
  * separately focusable, so the box is then not collapsed into one element —
  * a button inside a single accessible view cannot be activated by a screen
  * reader.
+ *
+ * `icon` names what the problem is about where that reads faster than the
+ * generic alert mark, e.g. `key` for a credential.
  */
 export function HintBox({
   title,
   message,
+  icon = 'alert-circle',
   children,
 }: {
   title: string;
   message: string;
+  icon?: IconName;
   children?: ReactNode;
 }) {
   const { theme } = useUnistyles();
@@ -202,7 +207,7 @@ export function HintBox({
       {...(actionable ? {} : { accessibilityLabel: `${title}. ${message}` })}
       accessibilityLiveRegion="polite"
     >
-      <Icon name="alert-circle" size={18} color={theme.colors.attention} />
+      <Icon name={icon} size={18} color={theme.colors.attention} />
       <View style={styles.hintBody}>
         <Text style={styles.hintTitle}>{title}</Text>
         <Text style={styles.hintMessage}>{message}</Text>

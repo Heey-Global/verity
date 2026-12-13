@@ -35,6 +35,7 @@ import { WEB_NO_FOCUS_RING } from '../../lib/webFocusRing';
 import { DropZone } from '../DropZone';
 import { Icon } from '../Icon';
 import { PromptComposerInput } from '../PromptComposerInput';
+import { usePastedSecretGuard } from './PastedSecretGuard';
 import { Image as ExpoImage } from '../ui/Image';
 import { tint } from '../ui/tint';
 
@@ -126,6 +127,9 @@ export interface ComposerProps {
   onRemoveAttachment?: (index: number) => void;
   onFocus?: () => void;
   onBlur?: () => void;
+  /** The conversation's project: a pasted credential can be stored there as a secret.
+   *  Without one, a pasted credential is still caught, and the person only warned. */
+  secretProjectId?: string | null;
 }
 
 /**
@@ -170,8 +174,18 @@ export function Composer({
   onRemoveAttachment,
   onFocus,
   onBlur,
+  secretProjectId,
 }: ComposerProps) {
   const { theme } = useUnistyles();
+  // Every way to send from this field goes through the guard, Return included.
+  const secretGuard = usePastedSecretGuard({
+    value,
+    onChangeText,
+    onSend,
+    projectId: secretProjectId,
+    disabled,
+  });
+  const send = secretGuard.send;
   const [dropActive, setDropActive] = useState(false);
   // The browser's own focus ring is removed (WEB_NO_FOCUS_RING); the card
   // shows focus in the action color instead, so keyboard users keep a cue.
@@ -198,10 +212,10 @@ export function Composer({
         event.preventDefault();
         // The same gate as the send button: Return never sends an empty field or
         // a message still on its way.
-        if (canSend) onSend();
+        if (canSend) send();
       }
     },
-    [canSend, disabled, onSend],
+    [canSend, disabled, send],
   );
   const stoppable = onStop !== undefined && running && !disabled;
   // Auto-grow: let the native multiline TextInput size to its content (it grows up
@@ -251,6 +265,7 @@ export function Composer({
           ) : null}
         </>
       ) : null}
+      {secretGuard.hint}
       {/* Two-tier layout (like the Claude app): the text field spans the FULL width
         on top, and the action buttons sit in a row UNDERNEATH it — so the field is
         never squeezed between inline buttons. Padding lives on this card (not the
@@ -272,7 +287,7 @@ export function Composer({
           onChangeText={onChangeText}
           containerStyle={compact ? styles.inputContainerCompact : undefined}
           submitOnReturn={keyboardHeight !== undefined && shouldSubmitOnReturn(keyboardHeight)}
-          onSend={onSend}
+          onSend={send}
           onKeyPress={onComposerKeyPress}
           onFocus={onComposerFocus}
           onBlur={onComposerBlur}
@@ -321,7 +336,7 @@ export function Composer({
             ) : (
               <Pressable
                 style={[styles.sendButton, canSend ? null : styles.sendButtonDisabled]}
-                onPress={onSend}
+                onPress={send}
                 disabled={!canSend}
                 hitSlop={8}
                 accessibilityRole="button"
@@ -338,6 +353,7 @@ export function Composer({
           </View>
         </View>
       </View>
+      {secretGuard.sheets}
     </DropZone>
   );
 }
