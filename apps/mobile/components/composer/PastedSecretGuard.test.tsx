@@ -253,3 +253,24 @@ it('names the secret in the draft as it is when the save completes', async () =>
     'Use secret `STRIPE_SECRET_KEY` for checkout today',
   );
 });
+
+it('reads once that a person may not store, however often the key comes and goes', async () => {
+  mockClient.getProject.mockResolvedValue(code);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  expect(await screen.findByRole('button', { name: 'Remove' })).toBeTruthy();
+  await screen.rerender(<Composer {...p} value="Use" />);
+  await screen.rerender(<Composer {...p} />);
+  await screen.findByRole('button', { name: 'Remove' });
+  expect(mockClient.getProject).toHaveBeenCalledTimes(1);
+});
+
+it('reads again after a failed read instead of settling for a warning', async () => {
+  mockClient.getProject.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(manage);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await waitFor(() => expect(mockClient.getProject).toHaveBeenCalledTimes(1));
+  await screen.rerender(<Composer {...p} value="Use" />);
+  await screen.rerender(<Composer {...p} />);
+  expect(await screen.findByRole('button', { name: 'Save as secret' })).toBeTruthy();
+});

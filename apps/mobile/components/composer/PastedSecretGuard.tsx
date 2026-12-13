@@ -122,12 +122,19 @@ export function usePastedSecretGuard({
 
   // A target is read once per project and kept while the draft changes, so an open
   // add sheet survives a dictated word or a synced draft behind it.
-  const targetRead = target !== null;
+  // The project it was read for, whatever the answer: "may not store" is an answer
+  // too, and is not read again. A failed read is not, and is tried again.
+  const [readFor, setReadFor] = useState<string | null>(null);
+  const targetRead = readFor === projectId;
   useEffect(() => {
     if (!looking || !projectId || targetRead) return;
     let active = true;
     loadTarget(projectId)
-      .then((next) => active && setTarget(next))
+      .then((next) => {
+        if (!active) return;
+        setTarget(next);
+        setReadFor(projectId);
+      })
       .catch(() => active && setTarget(null));
     return () => {
       active = false;
