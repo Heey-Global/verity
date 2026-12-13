@@ -189,6 +189,8 @@ function looksLikeCode(value: string): boolean {
   return (
     /[()[\]{}<>]/u.test(value) ||
     /^[$%@]/u.test(value) ||
+    // A path, as in `PWD=/home/alice/proj2` from an environment dump.
+    /^(?:~|\.{0,2})\//u.test(value) ||
     /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+[;,]?$/u.test(value)
   );
 }
@@ -238,7 +240,7 @@ export function findPastedSecrets(text: string): PastedSecret[] {
       if (overlaps(start, end)) continue;
       // A real key mixes cases and digits; a kebab-case slug after `sk-` does not.
       if (
-        format.kind === 'openai' &&
+        (format.kind === 'openai' || format.kind === 'anthropic') &&
         !(/[0-9]/u.test(value) && /[a-z]/u.test(value) && /[A-Z]/u.test(value))
       )
         continue;
