@@ -72,12 +72,15 @@ export function usePastedSecretGuard({
   value,
   onChangeText,
   onSend,
+  canSend = true,
   projectId,
   disabled = false,
 }: {
   value: string;
   onChangeText: (text: string) => void;
   onSend: () => void;
+  /** The caller's own gate (a message still on its way): a deferred send waits for it. */
+  canSend?: boolean;
   /** The conversation's project; without one a pasted value is only warned about. */
   projectId?: string | null | undefined;
   disabled?: boolean;
@@ -88,8 +91,12 @@ export function usePastedSecretGuard({
   const [storing, setStoring] = useState<{ secret: PastedSecret; send: boolean } | null>(null);
   // The draft that names the stored secret; sent once the caller's draft reads it,
   // since the caller's send reads its own state, not the text handed to it.
-  const [sendWhen, setSendWhen] = useState<string | null>(null);
-  const [target, setTarget] = useState<StoreTarget | null>(null);
+  // `from` is the draft before; a draft that is neither has moved on, and nothing is sent.
+  const [sendWhen, setSendWhen] = useState<{ text: string; from: string } | null>(null);
+  const [loadedTarget, setTarget] = useState<StoreTarget | null>(null);
+  // A target read for another conversation's project never stores into this one.
+  const target =
+    loadedTarget !== null && loadedTarget.projectId === projectId ? loadedTarget : null;
   const loadTarget = useContext(PastedSecretTargetSource);
 
   const hit = useMemo(
@@ -100,6 +107,7 @@ export function usePastedSecretGuard({
 
   // Read only once something was pasted: most messages never need the project's rights.
   useEffect(() => {
+    setTarget(null);
     if (!looking || !projectId) return;
     let active = true;
     loadTarget(projectId)
@@ -121,14 +129,16 @@ export function usePastedSecretGuard({
   }, [ignored, onSend, value]);
 
   useEffect(() => {
-    if (sendWhen === null || value !== sendWhen) return;
-    setSendWhen(null);
-    // Through the guard: another credential in the same message still asks.
-    send();
-  }, [send, sendWhen, value]);
+    if (sendWhen === null) return;
+    if (value === sendWhen.text) {
+      setSendWhen(null);
+      // Through the guard, so another credential in the same message still asks; and
+      // only when the caller could send now, else Send stays the person's to press.
+      if (canSend && !disabled) send();
+    } else if (value !== sendWhen.from) setSendWhen(null);
+  }, [canSend, disabled, send, sendWhen, value]);
 
-  const remove = (secret: PastedSecret) =>
-    onChangeText(value.split(secret.value).join('').replace(/ {2,}/gu, ' ').trim());
+  const remove = (secret: PastedSecret) => onChangeText(withoutValue(value, secret.value));
 
   const canStore = target !== null;
   const hint = looking ? (
@@ -181,7 +191,7 @@ export function usePastedSecretGuard({
             setTarget({ ...target, names: [...target.names, secret.name] });
             const next = replacePastedSecret(value, storing.secret.value, secret.name);
             onChangeText(next);
-            if (storing.send) setSendWhen(next);
+            if (storing.send) setSendWhen({ text: next, from: value });
             setStoring(null);
           }}
         />
@@ -190,6 +200,18 @@ export function usePastedSecretGuard({
   );
 
   return { send, hint, sheets };
+}
+
+/**
+ * The text without `secret`, joining the space on either side into one. Everything
+ * else stays as written: indentation in pasted code is not the guard's to change.
+ */
+export function withoutValue(text: string, secret: string): string {
+  return text
+    .split(secret)
+    .reduce((joined, part) =>
+      joined.endsWith(' ') && part.startsWith(' ') ? joined + part.slice(1) : joined + part,
+    );
 }
 
 /** Above the field while the message holds a credential. */

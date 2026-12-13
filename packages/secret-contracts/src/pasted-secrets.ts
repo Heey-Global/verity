@@ -163,6 +163,20 @@ function mixesClasses(value: string): boolean {
   return classes.length >= 2 && /[0-9]|[^A-Za-z0-9_]/u.test(value);
 }
 
+/**
+ * An assignment's right side that reads as code, not as a literal: a call, an
+ * index, a template or variable, or a dotted reference such as `config.apiKey`.
+ * Coding chats are full of these, and holding them would teach people to ignore
+ * the question.
+ */
+function looksLikeCode(value: string): boolean {
+  return (
+    /[()[\]{}<>]/u.test(value) ||
+    /^[$%@]/u.test(value) ||
+    /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+[;,]?$/u.test(value)
+  );
+}
+
 function entropyPerCharacter(value: string): number {
   const counts = new Map<string, number>();
   for (const character of value) counts.set(character, (counts.get(character) ?? 0) + 1);
@@ -206,7 +220,7 @@ export function findPastedSecrets(text: string): PastedSecret[] {
       if (overlaps(start, end)) continue;
       let { label, suggestedName } = format;
       if (format.kind === 'assignment') {
-        if (!mixesClasses(value)) continue;
+        if (!mixesClasses(value) || looksLikeCode(value)) continue;
         const key = /^[A-Za-z_-]+/u.exec(match[0])?.[0] ?? '';
         const named = ASSIGNMENT_NAMES.find(([pattern]) => pattern.test(key));
         if (named) [, suggestedName, label] = named;

@@ -49,6 +49,12 @@ describe('pasted secrets', () => {
     ],
     ['a type annotation', 'The field is `token: string | undefined` in the schema'],
     ['a stored secret mention', 'Use secret `STRIPE_SECRET_KEY` for the request'],
+    ['a reference to config', 'const client = new Stripe({ apiKey: config.apiKey });'],
+    ['an environment lookup', 'token = os.environ["GITHUB_TOKEN"]'],
+    ['an environment variable', 'token: process.env.GITHUB_TOKEN2'],
+    ['a template', 'password=${DB_PASSWORD} in the compose file'],
+    ['a shell variable', 'export API_KEY=$STRIPE_KEY_2'],
+    ['a call', 'secret = getSecret(user1)'],
     ['prose', 'Can you set up the password reset page and check the token expiry?'],
   ])('ignores %s', (_label, text) => {
     expect(findPastedSecrets(text)).toEqual([]);

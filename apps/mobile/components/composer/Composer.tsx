@@ -182,6 +182,7 @@ export function Composer({
     value,
     onChangeText,
     onSend,
+    canSend: canSend && !sending,
     projectId: secretProjectId,
     disabled,
   });

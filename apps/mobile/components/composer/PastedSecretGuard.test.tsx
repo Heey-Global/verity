@@ -24,6 +24,7 @@ import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { createSafeSecret } from '../../lib/safeSecrets';
 import { Composer, type ComposerProps } from './Composer';
+import { withoutValue } from './PastedSecretGuard';
 
 // Assembled at run time, so no key-shaped literal sits in the sources.
 const stripeKey = 'sk_' + 'live_' + 'aZ3kQ9mW2xR7tY5uP8vB4nC6';
@@ -141,4 +142,45 @@ it('warns without a project, where nothing can be stored', async () => {
   await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
   expect(await screen.findByRole('button', { name: 'Remove value' })).toBeTruthy();
   expect(mockClient.getProject).not.toHaveBeenCalled();
+});
+
+it('keeps the rest of the message as written when it removes a value', () => {
+  const code = `config:\n    token: ${stripeKey}\n    retries:  3\n`;
+  expect(withoutValue(code, stripeKey)).toBe('config:\n    token: \n    retries:  3\n');
+  expect(withoutValue(`Use ${stripeKey} now`, stripeKey)).toBe('Use now');
+});
+
+it('never stores into the project of a conversation the composer showed before', async () => {
+  // The next project's rights are still being read: until they are, nothing is stored.
+  mockClient.getProject
+    .mockResolvedValueOnce(manage)
+    .mockReturnValueOnce(new Promise(() => undefined));
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  expect(await screen.findByRole('button', { name: 'Save as secret' })).toBeTruthy();
+
+  await screen.rerender(<Composer {...p} secretProjectId="other" />);
+  expect(screen.queryByRole('button', { name: 'Save as secret' })).toBeNull();
+  await waitFor(() => expect(mockClient.getProject).toHaveBeenLastCalledWith('other'));
+  expect(screen.queryByRole('button', { name: 'Save as secret' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Remove' })).toBeTruthy();
+});
+
+it('leaves Send to the person when the message cannot go out once the secret is saved', async () => {
+  mockClient.getProject.mockResolvedValue(manage);
+  mockClient.safeSecrets.list.mockResolvedValue({ viewerId: 'u1', secrets: [] });
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await waitFor(() => expect(screen.getAllByText('Save as secret').length).toBeGreaterThan(1));
+  const [sheetSave] = screen.getAllByRole('button', { name: 'Save as secret' }).slice(-1);
+  await fireEvent.press(sheetSave!);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save secret' }));
+
+  const named = 'Use secret `STRIPE_SECRET_KEY` for checkout';
+  await waitFor(() => expect(p.onChangeText).toHaveBeenCalledWith(named));
+  // An earlier message is still on its way.
+  await screen.rerender(<Composer {...p} value={named} sending />);
+  await screen.rerender(<Composer {...p} value={named} />);
+  expect(p.onSend).not.toHaveBeenCalled();
 });
