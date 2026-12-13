@@ -18,6 +18,8 @@ export interface DeviceSignature {
   client: ReturnType<typeof createVerityClient>;
   /** Why this device cannot sign, such as in a browser. */
   unavailable: string | undefined;
+  /** Another device that approves secrets has to add this one first. */
+  needsAdding: boolean;
   /** The last attempt's failure. */
   error: string | undefined;
   /** Signing or sending is under way; a second tap would sign a second statement. */
@@ -123,6 +125,7 @@ export function useDeviceSignature(projectId: string | undefined): DeviceSignatu
         : readiness?.state === 'unavailable'
           ? readiness.message
           : undefined,
+    needsAdding: readiness?.state === 'add-device',
     error,
     deciding,
     run,

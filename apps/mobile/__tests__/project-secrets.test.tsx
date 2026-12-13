@@ -78,6 +78,9 @@ function fakeClient(options: { manage: boolean; administrator?: boolean; backup?
     },
     remove: jest.fn(async () => undefined),
     leave: jest.fn(async () => undefined),
+    emergencyStop: {
+      get: jest.fn(async () => ({ projectId: 'shop', stopped: false, lastSequence: 0 })),
+    },
   };
   const client = {
     safeSecrets,

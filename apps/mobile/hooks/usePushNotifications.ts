@@ -83,6 +83,8 @@ export function usePushNotifications(client: VerityClient | null, baseUrl: strin
           else router.push({ pathname: '/project/[id]/qa', params: { id: projectId } });
         },
         () => router.push('/settings/secret-approvals' as Href),
+        (projectId) =>
+          router.push({ pathname: '/project/[id]/settings/secrets', params: { id: projectId } }),
       );
     };
 
