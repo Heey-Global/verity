@@ -218,7 +218,9 @@ it('offers a new personal OpenCode account alongside existing and managed entrie
   });
 });
 
-it('offers instance OpenCode settings and named account creation to a new instance owner', async () => {
+// The instance provider moved to Managed AI accounts; AI Account lists accounts
+// only, and the whole add row adds, not just its button.
+it('offers named account creation without instance settings to a new instance owner', async () => {
   const client = {
     listProviderConnections: jest.fn().mockResolvedValue({
       connections: [],
@@ -227,13 +229,12 @@ it('offers instance OpenCode settings and named account creation to a new instan
     }),
   } as unknown as VerityClient;
   await render(<AiAccountsView client={client} />);
-  await fireEvent.press(await screen.findByText('Instance OpenCode settings'));
-  expect(mockPush).toHaveBeenLastCalledWith('/settings/ai-accounts/opencode');
-  await fireEvent.press(screen.getAllByLabelText('Add').at(-1)!);
+  await fireEvent.press(await screen.findByText('Add OpenCode account'));
   expect(mockPush).toHaveBeenLastCalledWith({
     pathname: '/settings/ai-accounts/opencode',
     params: { account: 'add' },
   });
+  expect(screen.queryByText('Instance OpenCode settings')).toBeNull();
 });
 
 it('edits the named OpenCode entry while retaining its key', async () => {

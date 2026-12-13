@@ -2,13 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { sql, type Kysely } from 'kysely';
 import { SealedError, type SecretCipher } from './crypto.js';
 import type { Database } from './schema.js';
+import { disabledModelsValue, enabledOpenCodeModels } from './opencode-enabled-models.js';
 
 /** The shared OpenCode access as its administrators see it; never the key. */
 export interface SharedOpenCodeStatus {
   id: string;
   label: string | null;
   baseUrl: string;
+  /** The models members may use: the catalog without the disabled ones. */
   models: string | null;
+  /** Everything the provider listed when it was last checked. */
+  catalogModels: string | null;
+  /** The models the administrator switched off. */
+  disabledModels: string | null;
   /** Serves every active member, granted or not. */
   allMembers: boolean;
   /** The people granted it one by one; kept while `allMembers` holds. */
@@ -68,7 +74,16 @@ export class SharedOpenCodeStore {
   async status(): Promise<SharedOpenCodeStatus | undefined> {
     const row = await this.db
       .selectFrom('shared_opencode_access')
-      .select(['id', 'label', 'base_url', 'models', 'all_members', 'managed_by', 'updated_at'])
+      .select([
+        'id',
+        'label',
+        'base_url',
+        'models',
+        'disabled_models',
+        'all_members',
+        'managed_by',
+        'updated_at',
+      ])
       .executeTakeFirst();
     if (row === undefined) return undefined;
     const grants = await this.db
@@ -82,7 +97,9 @@ export class SharedOpenCodeStore {
       id: row.id,
       label: row.label,
       baseUrl: row.base_url,
-      models: row.models,
+      models: enabledOpenCodeModels(row.models, row.disabled_models),
+      catalogModels: row.models,
+      disabledModels: row.disabled_models,
       allMembers: row.all_members,
       grantees: grants.map((grant) => grant.user_id),
       managedBy: row.managed_by,
@@ -93,7 +110,7 @@ export class SharedOpenCodeStore {
   async credential(): Promise<SharedOpenCodeCredential | undefined> {
     const row = await this.db
       .selectFrom('shared_opencode_access')
-      .select(['id', 'credential', 'base_url', 'models'])
+      .select(['id', 'credential', 'base_url', 'models', 'disabled_models'])
       .executeTakeFirst();
     return row === undefined ? undefined : this.decryptCredential(row);
   }
@@ -103,6 +120,7 @@ export class SharedOpenCodeStore {
     base_url: string;
     credential: string;
     models: string | null;
+    disabled_models: string | null;
   }): SharedOpenCodeCredential {
     let apiKey: string;
     try {
@@ -117,28 +135,45 @@ export class SharedOpenCodeStore {
       id: row.id,
       baseUrl: row.base_url,
       apiKey,
-      models: row.models,
+      models: enabledOpenCodeModels(row.models, row.disabled_models),
     };
   }
 
   async providerFor(userId: string) {
-    return this.grantedAccess()
+    const row = await this.grantedAccess()
       .where('u.id', '=', userId)
-      .select(['a.id', 'a.base_url as baseUrl', 'a.models', 'a.label', 'a.updated_at as updatedAt'])
+      .select([
+        'a.id',
+        'a.base_url as baseUrl',
+        'a.models',
+        'a.disabled_models',
+        'a.label',
+        'a.updated_at as updatedAt',
+      ])
       .executeTakeFirst();
+    if (row === undefined) return undefined;
+    const { disabled_models: disabled, ...provider } = row;
+    return { ...provider, models: enabledOpenCodeModels(provider.models, disabled) };
   }
 
   async credentialFor(userId: string): Promise<SharedOpenCodeCredential | undefined> {
     const row = await this.grantedAccess()
       .where('u.id', '=', userId)
-      .select(['a.id', 'a.credential', 'a.base_url', 'a.models'])
+      .select(['a.id', 'a.credential', 'a.base_url', 'a.models', 'a.disabled_models'])
       .executeTakeFirst();
     return row === undefined ? undefined : this.decryptCredential(row);
   }
 
   async credentialWithGrants() {
     const rows = await this.grantedAccess()
-      .select(['a.id', 'a.credential', 'a.base_url', 'a.models', 'u.id as userId'])
+      .select([
+        'a.id',
+        'a.credential',
+        'a.base_url',
+        'a.models',
+        'a.disabled_models',
+        'u.id as userId',
+      ])
       .orderBy('u.id')
       .execute();
     const [access] = rows;
@@ -216,6 +251,16 @@ export class SharedOpenCodeStore {
         .execute();
       return { id: current.id, created: false };
     });
+  }
+
+  /** Switch models of the access off for everyone it serves. Returns whether it still exists. */
+  async setDisabledModels(accessId: string, disabled: readonly string[]): Promise<boolean> {
+    const result = await this.db
+      .updateTable('shared_opencode_access')
+      .set({ disabled_models: disabledModelsValue(disabled), updated_at: sql`now()` })
+      .where('id', '=', accessId)
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
   }
 
   /** Remove the access, its grants and its recorded use. Returns its id when there was one. */

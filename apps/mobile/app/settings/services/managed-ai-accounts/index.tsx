@@ -5,6 +5,7 @@
 import type {
   AgentLoginProvider,
   ManagedProviderAccounts,
+  ProviderConnection,
   SharedOpenCode,
   VerityClient,
 } from '@verity/mobile';
@@ -41,6 +42,8 @@ function ManagedAiAccountsContent() {
   );
 }
 
+const models = (count: number) => (count === 1 ? '1 model' : `${String(count)} models`);
+
 function ProviderMark({ provider }: { provider: AgentLoginProvider | 'opencode' }) {
   const { theme } = useUnistyles();
   return <AgentProviderIcon provider={provider} color={theme.colors.action} size={18} />;
@@ -49,6 +52,7 @@ function ProviderMark({ provider }: { provider: AgentLoginProvider | 'opencode' 
 export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
   const [list, setList] = useState<ManagedProviderAccounts | null>(null);
   const [shared, setShared] = useState<SharedOpenCode | null>(null);
+  const [instanceOpenCode, setInstanceOpenCode] = useState<ProviderConnection | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [choosing, setChoosing] = useState(false);
 
@@ -65,6 +69,20 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
       .then(setShared)
       // An older server has no shared access; the managed accounts still show.
       .catch(() => setShared(null));
+    // The older instance-wide OpenCode provider, listed only while it is set up.
+    Promise.resolve()
+      .then(() => client.listProviderConnections())
+      .then((accounts) =>
+        setInstanceOpenCode(
+          // Only the instance owner is listed the instance logins, without an id.
+          accounts.usesInstanceLogins
+            ? accounts.connections.find(
+                (connection) => connection.id === undefined && connection.provider === 'opencode',
+              )
+            : undefined,
+        ),
+      )
+      .catch(() => setInstanceOpenCode(undefined));
   }, [client]);
   useFocusEffect(load);
 
@@ -155,14 +173,28 @@ export function ManagedAiAccountsView({ client }: { client: VerityClient }) {
           <Group>
             <Row
               leading={{ element: <ProviderMark provider="opencode" /> }}
-              title="OpenCode"
-              subtitle={sharedMembers === 1 ? '1 member' : `${sharedMembers} members`}
+              title={sharedAccess.label === null ? 'OpenCode' : `OpenCode · ${sharedAccess.label}`}
+              subtitle={`${sharedMembers === 1 ? '1 member' : `${sharedMembers} members`} · ${models(sharedAccess.models.length)}`}
               navigates
               onPress={openShared}
             />
           </Group>
         </>
       ) : null}
+      {instanceOpenCode === undefined ? null : (
+        <>
+          <SectionHeader title="Instance" />
+          <Group>
+            <Row
+              leading={{ element: <ProviderMark provider="opencode" /> }}
+              title="OpenCode · Instance"
+              subtitle={`Older setup for the whole server · ${models(instanceOpenCode.models.length)}`}
+              navigates
+              onPress={() => router.push('/settings/ai-accounts/opencode')}
+            />
+          </Group>
+        </>
+      )}
       <Sheet visible={choosing} title="Add account" onClose={() => setChoosing(false)}>
         <Group>
           <Row

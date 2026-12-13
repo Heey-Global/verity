@@ -256,6 +256,9 @@ title; a log list keeps them dense and scannable.
 - Label above the field in `Subtitle` style (13, muted).
 - Field: height 48, radius 12, `surfaceAlt` fill, 1 px `border`, value in `Body`.
 - Focus: `action` border plus a 3 px `action` ring at 20 %.
+- Help: an optional sentence below the field in `Footnote` style (muted) saying what the field
+  is for ("Shown in the model picker, so you can tell providers apart"). Screen readers hear it
+  as the field's hint; an error replaces it.
 - Error: subtle `attention` border and a **hint box** below the field — red tint, a short
   bold title ("Key not recognized") and one explanatory sentence. The entered text stays in the
   field so it can be corrected, but nothing is saved until it is valid (see

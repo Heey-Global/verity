@@ -36,6 +36,7 @@ export function TextField({
   accessibilityLabel,
   labelAccessory,
   inline = false,
+  help,
 }: {
   label: string;
   value: string;
@@ -64,6 +65,8 @@ export function TextField({
    *  label and no field chrome, so the text reads like the card's other
    *  content. `label` still names the field for VoiceOver. */
   inline?: boolean;
+  /** One quiet sentence under the field on what it is for; an error replaces it. */
+  help?: string;
 }) {
   const { theme } = useUnistyles();
   const [focused, setFocused] = useState(false);
@@ -141,7 +144,7 @@ export function TextField({
               }
             : {})}
           accessibilityLabel={accessibilityLabel ?? label}
-          accessibilityHint={error !== undefined ? error.message : undefined}
+          accessibilityHint={error !== undefined ? error.message : help}
           accessibilityState={{ disabled }}
         />
         {secret ? (
@@ -160,7 +163,13 @@ export function TextField({
           </Pressable>
         ) : null}
       </View>
-      {error !== undefined ? <HintBox title={error.title} message={error.message} /> : null}
+      {error !== undefined ? (
+        <HintBox title={error.title} message={error.message} />
+      ) : help !== undefined ? (
+        <Text style={styles.help} importantForAccessibility="no" accessibilityElementsHidden>
+          {help}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -282,4 +291,5 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.text,
   },
   hintMessage: { ...theme.typography.subtitle, color: theme.colors.textMuted },
+  help: { ...theme.typography.footnote, color: theme.colors.textMuted },
 }));
