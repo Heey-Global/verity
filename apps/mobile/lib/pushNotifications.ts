@@ -212,6 +212,19 @@ const SAFE_DEVICE_ALERT_KINDS: ReadonlySet<unknown> = new Set([
   'safe-approval-device-pairing',
 ]);
 
+/**
+ * A canary of the Secret Safe fired and stopped a project's secrets. It names only the
+ * project; the secrets page reads the stop from the current server, under the viewer's
+ * own rights, so a push left over from another server shows nothing of its own.
+ */
+export function parseSecretSafeCanaryPush(data: unknown): { projectId: string } | null {
+  if (data === null || typeof data !== 'object') return null;
+  const { kind, projectId } = data as { kind?: unknown; projectId?: unknown };
+  return kind === 'secret-safe-canary' && typeof projectId === 'string' && projectId !== ''
+    ? { projectId }
+    : null;
+}
+
 function isSafeDevicePush(data: unknown): boolean {
   return (
     data !== null &&
@@ -231,7 +244,7 @@ function isSafeDevicePush(data: unknown): boolean {
 export function foregroundPushBehavior(data: unknown): Notifications.NotificationBehavior {
   const payload = parsePushPayload(data);
   // A meeting about to start is as time-bound as a prompt: shown in the foreground too.
-  const safeDeviceAlert = isSafeDevicePush(data);
+  const safeDeviceAlert = isSafeDevicePush(data) || parseSecretSafeCanaryPush(data) !== null;
   const surface =
     safeDeviceAlert ||
     (payload !== null && REACTION_PUSH_KINDS.has(payload.kind)) ||
@@ -260,8 +273,15 @@ export async function handlePushResponse(
   openMeetingPrompt?: (prompt: MeetingPrompt) => void,
   navigateToProjectQA?: (projectId: string | null, issueId?: string) => void,
   navigateToSecretApprovals?: () => void,
+  navigateToProjectSecrets?: (projectId: string) => void,
 ): Promise<void> {
   const data: unknown = response.notification.request.content.data;
+  const canary = parseSecretSafeCanaryPush(data);
+  if (canary !== null) {
+    if (response.actionIdentifier === DEFAULT_ACTION_IDENTIFIER)
+      navigateToProjectSecrets?.(canary.projectId);
+    return;
+  }
   // Carries no ids at all: the screen reads the registry and open requests from the
   // current server, so a push left over from another server shows nothing of its own.
   if (isSafeDevicePush(data)) {

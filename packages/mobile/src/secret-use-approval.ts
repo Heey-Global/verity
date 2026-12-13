@@ -12,6 +12,7 @@ import {
   secretApprovalNeedsDevice,
   trustedCliRequestSchema,
   type DeviceApprovalStatement,
+  type EmergencyStopState,
   type SafeImportBinding,
   type SafeImportEnvelope,
   type SecretApprovalCard,
@@ -229,5 +230,23 @@ export function secretProtectionStatement(
     protection: change.protection,
     current: change.current,
     ...(change.revision === undefined ? {} : { revision: change.revision }),
+  };
+}
+
+/**
+ * The `resume` statement that ends a project's emergency stop (ADR 0038). It names the
+ * number and cause of the stop the person saw: a canary that fires meanwhile starts a
+ * stop with another number, which this statement then cannot end.
+ */
+export function emergencyResumeStatement(
+  stop: Extract<EmergencyStopState, { stopped: true }>,
+  context: StatementContext,
+): DeviceApprovalStatement {
+  return {
+    ...statementBase('resume', context),
+    kind: 'resume',
+    projectId: stop.projectId,
+    stopSequence: stop.sequence,
+    cause: stop.cause,
   };
 }
