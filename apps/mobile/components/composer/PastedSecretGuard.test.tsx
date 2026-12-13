@@ -204,3 +204,14 @@ it('does not reopen the add sheet by itself after it closed with the project', a
   expect(await screen.findByRole('button', { name: 'Save as secret' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Save secret' })).toBeNull();
 });
+
+it("leaves Send anyway to the caller's gate while an earlier message is on its way", async () => {
+  mockClient.getProject.mockResolvedValue(code);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await screen.findByRole('button', { name: 'Send anyway' });
+  await screen.rerender(<Composer {...p} sending />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send anyway' }));
+  expect(p.onSend).not.toHaveBeenCalled();
+});

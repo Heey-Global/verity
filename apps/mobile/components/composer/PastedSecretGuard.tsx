@@ -34,6 +34,8 @@ export interface StoreTarget {
   viewerId: string;
   names: string[];
   offerUsage: boolean;
+  /** Whether the Safe's key changed; mockups, which have no device key store, answer themselves. */
+  checkKey?: (client: VerityClient, projectId: string) => Promise<boolean>;
 }
 
 async function loadStoreTarget(
@@ -106,6 +108,12 @@ export function usePastedSecretGuard({
   const looking = hit !== undefined && !disabled;
 
   // Read only once something was pasted: most messages never need the project's rights.
+  // Another conversation starts with nothing ignored and nothing asked.
+  useEffect(() => {
+    setIgnored(new Set());
+    setAsking(null);
+  }, [projectId]);
+
   useEffect(() => {
     setTarget(null);
     if (!looking || !projectId) return;
@@ -178,7 +186,9 @@ export function usePastedSecretGuard({
                 new Set([...current, ...findPastedSecrets(value).map((found) => found.value)]),
             );
             setAsking(null);
-            onSend();
+            // The same gate as Send: a message still on its way, or a locked
+            // conversation, leaves Send to be pressed again.
+            if (canSend && !disabled) onSend();
           }}
           onEdit={() => setAsking(null)}
         />
@@ -189,6 +199,7 @@ export function usePastedSecretGuard({
           projectId={target.projectId}
           viewerId={target.viewerId}
           offerUsage={target.offerUsage}
+          {...(target.checkKey === undefined ? {} : { checkKey: target.checkKey })}
           visible
           initialName={uniqueSecretName(storing.secret.suggestedName, target.names)}
           initialValue={storing.secret.value}

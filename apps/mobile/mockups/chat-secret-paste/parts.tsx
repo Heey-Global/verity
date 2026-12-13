@@ -33,7 +33,13 @@ export const TARGET: StoreTarget = {
   viewerId: 'mockup-viewer',
   names: ['OPENAI_API_KEY'],
   offerUsage: true,
+  // No device key store in a mockup: the Safe's key counts as unchanged.
+  checkKey: async () => false,
 };
+
+// Stable, so the guard does not read the target again on every render.
+const canStore = async () => TARGET;
+const cannotStore = async () => null;
 
 /**
  * A session chat as app/session/[id].tsx draws it: the transcript, then the app's
@@ -54,7 +60,7 @@ export function SessionScreen({
 }) {
   const { theme } = useUnistyles();
   return (
-    <PastedSecretTargetSource.Provider value={async () => (manage ? TARGET : null)}>
+    <PastedSecretTargetSource.Provider value={manage ? canStore : cannotStore}>
       <View style={styles.root}>
         <ScrollView contentContainerStyle={styles.transcript}>
           <UserMessage>The Stripe webhook returns 401 on staging. Can you look?</UserMessage>

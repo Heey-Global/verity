@@ -3,9 +3,6 @@ import { uniqueSecretName } from '@verity/mobile';
 import { SecretValueSheet } from '../../components/settings/SafeSecretParts';
 import { ignore, PASTED, SessionScreen, TARGET } from './parts';
 
-// No device key store in a mockup: the Safe's key counts as unchanged.
-const keyUnchanged = async () => false;
-
 /** "Save as secret": the existing add sheet, filled with the suggested name and the value. */
 export default function AddSecretMockup() {
   return (
@@ -21,7 +18,7 @@ export default function AddSecretMockup() {
           initialValue={PASTED.value}
           onClose={ignore}
           onSaved={ignore}
-          checkKey={keyUnchanged}
+          checkKey={TARGET.checkKey}
         />
       }
     />
