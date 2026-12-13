@@ -298,3 +298,28 @@ it('reads a project again after the composer showed another one in between', asy
   await screen.rerender(<Composer {...p} />);
   expect(await screen.findByRole('button', { name: 'Save as secret' })).toBeTruthy();
 });
+
+it('does not send a draft that lost the value while the secret was being saved', async () => {
+  mockClient.getProject.mockResolvedValue(manage);
+  let finish: (() => void) | undefined;
+  jest.mocked(createSafeSecret).mockImplementationOnce(
+    (_client, input) =>
+      new Promise((resolve) => {
+        finish = () => resolve({ id: 's1', name: input.name } as never);
+      }),
+  );
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await waitFor(() => expect(screen.getAllByText('Save as secret').length).toBeGreaterThan(1));
+  const [sheetSave] = screen.getAllByRole('button', { name: 'Save as secret' }).slice(-1);
+  await fireEvent.press(sheetSave!);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save secret' }));
+  await waitFor(() => expect(finish).toBeDefined());
+
+  // The person rewrote the message meanwhile; the value is gone from it.
+  await screen.rerender(<Composer {...p} value="Never mind" />);
+  await act(async () => finish?.());
+  await screen.rerender(<Composer {...p} value="Never mind" />);
+  expect(p.onSend).not.toHaveBeenCalled();
+});

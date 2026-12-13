@@ -111,7 +111,11 @@ export function usePastedSecretGuard({
   );
   const looking = hit !== undefined && !disabled;
 
-  // Read only once something was pasted: most messages never need the project's rights.
+  // The project it was read for, whatever the answer: "may not store" is an answer
+  // too, and is not read again. A failed read is not, and is tried again.
+  const [readFor, setReadFor] = useState<string | null>(null);
+  // Bumped by Send while no answer is in, so a failed read is tried again then.
+  const [readAttempt, setReadAttempt] = useState(0);
   // Another conversation starts with nothing ignored and nothing asked.
   useEffect(() => {
     setIgnored(new Set());
@@ -121,13 +125,9 @@ export function usePastedSecretGuard({
     setReadFor(null);
   }, [projectId]);
 
+  // Read only once something was pasted: most messages never need the project's rights.
   // A target is read once per project and kept while the draft changes, so an open
   // add sheet survives a dictated word or a synced draft behind it.
-  // The project it was read for, whatever the answer: "may not store" is an answer
-  // too, and is not read again. A failed read is not, and is tried again.
-  const [readFor, setReadFor] = useState<string | null>(null);
-  // Bumped by Send while no answer is in, so a failed read is tried again then.
-  const [readAttempt, setReadAttempt] = useState(0);
   const targetRead = readFor === projectId;
   useEffect(() => {
     if (!looking || !projectId || targetRead) return;
@@ -230,7 +230,9 @@ export function usePastedSecretGuard({
             const current = latestValue.current;
             const next = replacePastedSecret(current, storing.secret.value, secret.name);
             onChangeText(next);
-            if (storing.send) setSendWhen({ text: next, from: current });
+            // Only a draft that now names the secret goes out; one the person changed
+            // meanwhile, so the value is gone, waits for Send.
+            if (storing.send && next !== current) setSendWhen({ text: next, from: current });
             setStoring(null);
           }}
         />
