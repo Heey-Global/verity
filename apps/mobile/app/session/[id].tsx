@@ -4495,12 +4495,10 @@ export const SessionChat = memo(function SessionChat({
         canSend={canSend}
         sending={sending}
         attachingRecent={attachingRecent}
-        // "Working" = the reconciled model signal (`state.working`): server-authoritative
-        // `busy` (which already counts open background tasks) OR the reducer's eager
-        // `session.running` while it's running AHEAD of the poll on a fresh turn. Unlike
-        // a raw `busy || session.running`, it can't stick ON after the turn truly ended
-        // (a reducer that missed a `task ended`), so the Stop button + activity line
-        // agree with the overview's server `status` dot instead of diverging.
+        // "Working" = the reconciled `state.working`: server `busy` (background tasks too)
+        // OR the reducer's eager `session.running` AHEAD of the poll. Unlike a raw `busy ||
+        // session.running`, it can't stick ON after the turn ended (a missed `task ended`),
+        // so Stop and the activity line agree with the overview's server `status` dot.
         running={working}
         activityAnimating={activityAnimating}
         onStop={onStop}
@@ -4535,6 +4533,8 @@ export const SessionChat = memo(function SessionChat({
         onRemoveAttachment={picker.onRemoveAttachment}
         onFocus={isIpadFocusTarget ? onComposerFocus : undefined}
         onBlur={isIpadFocusTarget ? onComposerBlur : undefined}
+        secretProjectId={projectId}
+        secretConversationId={sessionId}
       />
       <AttachMenu
         visible={attachMenuOpen}

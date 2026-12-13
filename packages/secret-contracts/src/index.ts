@@ -377,3 +377,13 @@ export {
   safeDecoyNameSchema,
   type SafeDecoyName,
 } from './safe-decoy.js';
+export {
+  PASTED_SECRET_FORMATS,
+  findPastedSecrets,
+  replacePastedSecret,
+  secretMention,
+  uniqueSecretName,
+  type PastedSecret,
+  type PastedSecretConfidence,
+  type PastedSecretFormat,
+} from './pasted-secrets.js';

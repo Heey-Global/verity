@@ -676,6 +676,13 @@ export type { SafeDecoyState } from './safe-decoy-api.js';
 export * from './safe-approval-devices-api.js';
 export * from './secret-use-approval.js';
 export {
+  findPastedSecrets,
+  replacePastedSecret,
+  secretMention,
+  uniqueSecretName,
+  type PastedSecret,
+} from '@verity/secret-contracts';
+export {
   networkShareConnectionSchema,
   projectNetworkShareFolderSchema,
   type NetworkShareAccessMode,

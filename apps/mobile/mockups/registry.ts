@@ -35,6 +35,7 @@ import { projectQASpec } from './project-qa';
 import { projectStatusSpec } from './project-status';
 import { repositoriesSpec } from './repositories';
 import { replacedRepositorySpec } from './replaced-repository';
+import { chatSecretPasteSpec } from './chat-secret-paste';
 import { secretSafeSpec } from './secret-safe';
 import { safeApprovalDevicesSpec } from './safe-approval-devices';
 import { safeAutoCanarySpec } from './safe-auto-canary';
@@ -47,6 +48,7 @@ import { wikiMaintenanceSpec } from './wiki-maintenance';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
+  chatSecretPasteSpec,
   replacedRepositorySpec,
   accountSignInSpec,
   managedAiAccountsSpec,

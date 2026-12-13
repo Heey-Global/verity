@@ -105,7 +105,7 @@ describe('MCP gateway — handshake and discovery (ADR 0014 D1)', () => {
       response.body as { result: { tools: { name: string; description: string }[] } }
     ).result;
     expect(tools.map((tool) => tool.name)).toEqual(['verity_http_request', 'verity_secret_run']);
-    expect(tools[0]?.description).toContain('named Doppler secret');
+    expect(tools[0]?.description).toContain('named project secret');
     expect(tools[1]?.description).toContain('root-owned program');
   });
 
