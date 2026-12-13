@@ -143,10 +143,14 @@ export const PASTED_SECRET_FORMATS: readonly PastedSecretFormat[] = [
     label: 'Password',
     suggestedName: 'PASSWORD',
     pattern:
-      /\b(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[:=]\s*["']?(?<value>[^\s"'`]{8,})/giu,
+      // A prefix is part of the key, so `.env` lines such as DB_PASSWORD=… match too.
+      /(?<![A-Za-z0-9_-])(?<key>[A-Za-z0-9_-]*?(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret))\s*[:=]\s*["']?(?<value>[^\s"'`]{8,})/giu,
     example: (r) => 'password=' + r(8) + '7!',
   },
 ];
+
+const ASSIGNMENT_KEYWORD =
+  /(?:client[_-]?secret|api[_-]?key|access[_-]?key|password|passwd|pwd|passphrase|secret|token)$/iu;
 
 const ASSIGNMENT_NAMES: readonly [RegExp, string, string][] = [
   [/^(?:password|passwd|pwd|passphrase)$/iu, 'PASSWORD', 'Password'],
@@ -221,9 +225,13 @@ export function findPastedSecrets(text: string): PastedSecret[] {
       let { label, suggestedName } = format;
       if (format.kind === 'assignment') {
         if (!mixesClasses(value) || looksLikeCode(value)) continue;
-        const key = /^[A-Za-z_-]+/u.exec(match[0])?.[0] ?? '';
-        const named = ASSIGNMENT_NAMES.find(([pattern]) => pattern.test(key));
+        const key = match.groups?.key ?? '';
+        const keyword = ASSIGNMENT_KEYWORD.exec(key)?.[0] ?? '';
+        const named = ASSIGNMENT_NAMES.find(([pattern]) => pattern.test(keyword));
         if (named) [, suggestedName, label] = named;
+        // The key a `.env` line gives the value is the best name for the secret.
+        if (/^[A-Za-z][A-Za-z0-9_-]*$/u.test(key))
+          suggestedName = key.toUpperCase().replace(/-/gu, '_');
       }
       found.push({
         start,

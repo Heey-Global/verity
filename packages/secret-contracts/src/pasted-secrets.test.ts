@@ -73,6 +73,21 @@ describe('pasted secrets', () => {
     expect(hit).toMatchObject({ value, suggestedName: 'CLIENT_SECRET', label: 'Client secret' });
   });
 
+  // Pasting a `.env` file is the usual way a password reaches a chat.
+  it.each([
+    ['DB_PASSWORD', 'Password'],
+    ['STRIPE_API_KEY', 'API key'],
+    ['access_token', 'Token'],
+    ['smtp-pass-token', 'Token'],
+  ])('holds a .env line for %s and names the secret after it', (key, label) => {
+    const value = random(16) + '9';
+    const [hit, ...rest] = findPastedSecrets(`HOST=db.internal\n${key}=${value}\nPORT=5432`);
+    expect(rest).toEqual([]);
+    expect(hit).toMatchObject({ value, kind: 'assignment', confidence: 'certain', label });
+    expect(hit!.suggestedName).toBe(key.toUpperCase().replace(/-/gu, '_'));
+    expect(safeSecretNameSchema.safeParse(hit!.suggestedName).success).toBe(true);
+  });
+
   it('reports overlapping shapes once, under the more specific format', () => {
     const value = 'sk-' + 'ant-api03-' + random(40);
     expect(findPastedSecrets(value).map((hit) => hit.kind)).toEqual(['anthropic']);

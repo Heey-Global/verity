@@ -47,7 +47,12 @@ function props(overrides: Partial<ComposerProps> = {}): ComposerProps {
 const manage = { viewer: { canManage: true, isAdministrator: false } };
 const code = { viewer: { canManage: false, isAdministrator: false, canCode: true } };
 
-beforeEach(() => jest.clearAllMocks());
+// Each test starts from the same answers: a resolution set by one must not leak into the next.
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockClient.getProject.mockReset();
+  mockClient.safeSecrets.list.mockReset().mockResolvedValue({ viewerId: 'u1', secrets: [] });
+});
 
 it('stores a pasted key as a secret and leaves only its name in the message', async () => {
   mockClient.getProject.mockResolvedValue(manage);
@@ -183,4 +188,19 @@ it('leaves Send to the person when the message cannot go out once the secret is 
   await screen.rerender(<Composer {...p} value={named} sending />);
   await screen.rerender(<Composer {...p} value={named} />);
   expect(p.onSend).not.toHaveBeenCalled();
+});
+
+it('does not reopen the add sheet by itself after it closed with the project', async () => {
+  mockClient.getProject.mockResolvedValue(manage);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save as secret' }));
+  expect(await screen.findByRole('button', { name: 'Save secret' })).toBeTruthy();
+
+  // The conversation locks, then opens again, with the value still in it.
+  await screen.rerender(<Composer {...p} disabled />);
+  expect(screen.queryByRole('button', { name: 'Save secret' })).toBeNull();
+  await screen.rerender(<Composer {...p} />);
+  expect(await screen.findByRole('button', { name: 'Save as secret' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Save secret' })).toBeNull();
 });

@@ -118,6 +118,12 @@ export function usePastedSecretGuard({
     };
   }, [loadTarget, looking, projectId]);
 
+  // Without a target the add sheet closes; it must not come back on its own, with the
+  // person's edits gone, once another target loads.
+  useEffect(() => {
+    if (target === null) setStoring(null);
+  }, [target]);
+
   const ignore = useCallback((secret: PastedSecret) => {
     setIgnored((current) => new Set([...current, secret.value]));
   }, []);
