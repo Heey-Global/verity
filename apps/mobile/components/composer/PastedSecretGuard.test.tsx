@@ -284,3 +284,17 @@ it('tries a failed read again when Send asks, and offers to store once it answer
   await waitFor(() => expect(screen.getAllByText('Save as secret').length).toBeGreaterThan(1));
   expect(mockClient.getProject).toHaveBeenCalledTimes(2);
 });
+
+it('reads a project again after the composer showed another one in between', async () => {
+  mockClient.getProject
+    .mockResolvedValueOnce(manage)
+    .mockReturnValueOnce(new Promise(() => undefined))
+    .mockResolvedValue(manage);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  expect(await screen.findByRole('button', { name: 'Save as secret' })).toBeTruthy();
+  await screen.rerender(<Composer {...p} secretProjectId="other" />);
+  await waitFor(() => expect(mockClient.getProject).toHaveBeenLastCalledWith('other'));
+  await screen.rerender(<Composer {...p} />);
+  expect(await screen.findByRole('button', { name: 'Save as secret' })).toBeTruthy();
+});

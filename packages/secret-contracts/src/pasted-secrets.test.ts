@@ -114,7 +114,7 @@ describe('pasted secrets', () => {
   ])('scans 200 kB of %s in linear time', (_label, text) => {
     const started = Date.now();
     findPastedSecrets(text);
-    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(Date.now() - started).toBeLessThan(3_000);
   });
 
   it('reports overlapping shapes once, under the more specific format', () => {

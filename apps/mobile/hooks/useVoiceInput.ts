@@ -209,6 +209,8 @@ export function useVoiceInput(
       const send = autoSendRef.current;
       if (!send) return;
       // A dictated credential stays in the field, where the composer asks about it.
+      // Deliberately also one the person chose to keep: hands-free never sends a
+      // credential; Send pressed by hand does.
       if (heldPastedSecret(baseRef.current) !== undefined) return;
       sendingRef.current = true;
       editedDuringSendRef.current = false;

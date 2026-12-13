@@ -118,6 +118,7 @@ export function usePastedSecretGuard({
     setAsking(null);
     setSendWhen(null);
     setTarget(null);
+    setReadFor(null);
   }, [projectId]);
 
   // A target is read once per project and kept while the draft changes, so an open
