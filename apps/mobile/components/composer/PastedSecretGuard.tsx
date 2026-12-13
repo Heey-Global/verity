@@ -112,6 +112,7 @@ export function usePastedSecretGuard({
   useEffect(() => {
     setIgnored(new Set());
     setAsking(null);
+    setSendWhen(null);
   }, [projectId]);
 
   useEffect(() => {

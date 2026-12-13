@@ -55,6 +55,7 @@ describe('pasted secrets', () => {
     ['a template', 'password=${DB_PASSWORD} in the compose file'],
     ['a shell variable', 'export API_KEY=$STRIPE_KEY_2'],
     ['a call', 'secret = getSecret(user1)'],
+    ['a slug after sk-', 'Rename sk-onboarding-checklist-banner to something shorter'],
     ['a hyphenated name', 'Set token: my-auth-header on the proxy'],
     ['a dotted name', 'secret: app.db.creds is mounted read-only'],
     ['prose', 'Can you set up the password reset page and check the token expiry?'],

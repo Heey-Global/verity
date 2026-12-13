@@ -236,6 +236,12 @@ export function findPastedSecrets(text: string): PastedSecret[] {
       const start = match.index + match[0].lastIndexOf(value);
       const end = start + value.length;
       if (overlaps(start, end)) continue;
+      // A real key mixes cases and digits; a kebab-case slug after `sk-` does not.
+      if (
+        format.kind === 'openai' &&
+        !(/[0-9]/u.test(value) && /[a-z]/u.test(value) && /[A-Z]/u.test(value))
+      )
+        continue;
       let { label, suggestedName } = format;
       if (format.kind === 'assignment') {
         if (!mixesClasses(value) || looksLikeCode(value)) continue;
