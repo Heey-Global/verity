@@ -222,6 +222,16 @@ function looksRandom(value: string): boolean {
   return entropyPerCharacter(value) >= 4;
 }
 
+/**
+ * `value` without the periods, commas and semicolons it ends in. A loop, not
+ * `/[.,;]+$/`: that pattern retries from every punctuation mark of a long run.
+ */
+function withoutTrailingPunctuation(value: string): string {
+  let end = value.length;
+  while (end > 0 && '.,;'.includes(value[end - 1]!)) end -= 1;
+  return value.slice(0, end);
+}
+
 /** Credentials in `text`, ordered by position, never overlapping. */
 export function findPastedSecrets(text: string): PastedSecret[] {
   const found: PastedSecret[] = [];
@@ -233,10 +243,10 @@ export function findPastedSecrets(text: string): PastedSecret[] {
       let value = match.groups?.value ?? match[0];
       // A sentence's period or a list's comma is not part of the value. No token format
       // ends in one; a password may, so there only when the sentence goes on after it.
-      const trailing = /[.,;]+$/u.exec(value)?.[0];
+      const kept = withoutTrailingPunctuation(value);
       const sentenceGoesOn = /^[ \t]+\S/u.test(text.slice(match.index + match[0].length));
-      if (trailing && (format.kind !== 'assignment' || sentenceGoesOn))
-        value = value.slice(0, -trailing.length);
+      if (kept.length < value.length && (format.kind !== 'assignment' || sentenceGoesOn))
+        value = kept;
       const start = match.index + match[0].lastIndexOf(value);
       const end = start + value.length;
       if (overlaps(start, end)) continue;

@@ -118,6 +118,7 @@ describe('pasted secrets', () => {
   it.each([
     ['dotted text', 'a.b-c.d-e.'.repeat(20_000)],
     ['hyphenated text', 'a-b_c-'.repeat(33_000)],
+    ['a run of commas inside a value', 'token=' + 'Ab1' + ','.repeat(200_000) + 'Z9'],
   ])('scans 200 kB of %s in linear time', (_label, text) => {
     const started = Date.now();
     findPastedSecrets(text);
