@@ -95,10 +95,12 @@ export function EmergencyStopNotice({
       <HintBox
         title={notice.title}
         message={
-          signature.error ??
-          (browser || signature.unavailable === undefined
-            ? notice.message
-            : `${notice.message} ${signature.unavailable}`)
+          // A refusal is shown with the cause of the stop that is current now.
+          signature.error !== undefined
+            ? `${signature.error} ${notice.message}`
+            : browser || signature.unavailable === undefined
+              ? notice.message
+              : `${notice.message} ${signature.unavailable}`
         }
       >
         {browser ? (

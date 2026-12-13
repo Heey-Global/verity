@@ -159,9 +159,11 @@ it('shows the stop that is current when the Safe refuses a resume for an older o
   await fireEvent.press(await screen.findByText('Resume with Face ID'));
   emergencyStop.get.mockResolvedValue(later);
   await fireEvent.press(await screen.findByText('Resume'));
-  expect(await screen.findByText('The Secret Safe refused this operation.')).toBeTruthy();
-  // The notice now names the newer stop, which a fresh resume must sign for.
-  expect(await screen.findByText('Secrets stopped')).toBeTruthy();
+  // The refusal, and the newer stop a fresh resume must sign for, with its cause.
+  expect(
+    await screen.findByText(/^The Secret Safe refused this operation\. Sam Weber stopped /),
+  ).toBeTruthy();
+  expect(screen.getByText('Secrets stopped')).toBeTruthy();
   expect(screen.queryByText('Canary triggered')).toBeNull();
 });
 
