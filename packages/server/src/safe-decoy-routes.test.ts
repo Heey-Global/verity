@@ -111,6 +111,24 @@ describe('the trap secret Verity sets up (ADR 0038)', () => {
     expect(decoy).toHaveBeenCalledOnce();
   });
 
+  it('waits a day after a failed setup, which may have left a canary in the Safe', async () => {
+    const { deps, decoy, store } = setup();
+    const create = vi
+      .spyOn(store.safeSecrets, 'create')
+      .mockRejectedValueOnce(new Error('database unavailable'));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let clock = 0;
+    const keeper = createSafeDecoyKeeper(deps, () => clock);
+    expect(await keeper.ensure('shop')).toBe(false);
+    clock += 60 * 60_000;
+    expect(await keeper.ensure('shop')).toBe(false);
+    expect(decoy).toHaveBeenCalledOnce();
+    clock += 24 * 60 * 60_000;
+    expect(await keeper.ensure('shop')).toBe(true);
+    expect(logged).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
   it('sets none up without an approval device, which a stop needs to be lifted', async () => {
     const { deps, decoy } = setup({ devices: 0 });
     await createSafeDecoyKeeper(deps).sweep();

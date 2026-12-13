@@ -21,6 +21,8 @@ import { viewerId } from './view-state-routes.js';
 const SAFE_DECOY_CREATOR = 'verity';
 /** How often projects without a trap get one; also right after a secret is added. */
 const DECOY_SWEEP_MS = 10 * 60_000;
+/** How long a project waits after a failed setup, which can leave a canary behind. */
+const DECOY_RETRY_AFTER_FAILURE_MS = 24 * 60 * 60_000;
 
 const params = z.object({ id: secretContractIdSchema }).strict();
 const turnOffBody = z.object({ approval: deviceSignedApprovalSchema }).strict();
@@ -48,8 +50,11 @@ export interface SafeDecoyDeps {
  * trap is listed to agents like every other secret; a hijacked agent that grabs every
  * secret it sees trips it, and the project's secrets stop.
  */
-export function createSafeDecoyKeeper(deps: SafeDecoyDeps) {
+export function createSafeDecoyKeeper(deps: SafeDecoyDeps, now: () => number = Date.now) {
   const running = new Map<string, Promise<boolean>>();
+  // Each failed attempt may leave a canary in the Safe that no stored secret names, and
+  // only a device can remove one; so a project that failed waits before the next.
+  const failedAt = new Map<string, number>();
   const ready = async () =>
     deps.safe.decoy !== undefined &&
     deps.approvalDevices !== undefined &&
@@ -93,10 +98,16 @@ export function createSafeDecoyKeeper(deps: SafeDecoyDeps) {
   const ensure = (projectId: string, personId?: string): Promise<boolean> => {
     const pending = running.get(projectId);
     if (pending !== undefined) return pending;
+    const failed = failedAt.get(projectId);
+    if (failed !== undefined && now() - failed < DECOY_RETRY_AFTER_FAILURE_MS)
+      return Promise.resolve(false);
     const step = (async () => {
+      // Settles only after `running` holds it, so `finally` cannot run before the entry exists.
+      await Promise.resolve();
       try {
         return (await ready()) && (await create(projectId, personId));
       } catch (error) {
+        failedAt.set(projectId, now());
         // Turned off or set up meanwhile: the store rolled this one back.
         if (!(error instanceof SafeDecoyNotDueError))
           console.error('verity-server: could not set up a trap secret', error);

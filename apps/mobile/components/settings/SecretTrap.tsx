@@ -9,6 +9,7 @@ import { Platform } from 'react-native';
 
 import { useDeviceSignature } from '../../hooks/useDeviceSignature';
 import { signWithThisDevice } from '../../lib/approvalDevices';
+import { deviceLabel } from '../../lib/deviceLabel';
 import { safeSecretErrorMessage } from '../../lib/safeSecrets';
 import { ToggleRow, useConfirm } from '../ui';
 import { SettingsGroup, SettingsListPanel } from './SettingsChrome';
@@ -62,7 +63,7 @@ export function SecretTrapGroup({
   if (trap === undefined || trap.state === 'none') return null;
 
   const on = trap.state === 'on';
-  const unsignable = signature.unavailable !== undefined;
+  const unsignable = signature.unavailable !== undefined || signature.needsAdding;
   const turnOn = async () => {
     try {
       setTrap(await client.safeSecrets.decoy.turnOn(projectId));
@@ -110,7 +111,8 @@ export function SecretTrapGroup({
         on && unsignable
           ? Platform.OS === 'web'
             ? 'Turn the trap off in the Verity app.'
-            : signature.unavailable
+            : (signature.unavailable ??
+              `Set up this ${deviceLabel()} under Secret approvals to turn the trap off.`)
           : 'A fake secret that catches hijacked agents. A normal agent never touches it. If one does, Verity stops all secrets.'
       }
     >

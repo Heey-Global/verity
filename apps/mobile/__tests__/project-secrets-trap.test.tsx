@@ -183,6 +183,15 @@ it('leaves turning it off to the app in a browser', async () => {
   }
 });
 
+it('does not offer turning it off on a device that is not set up to sign', async () => {
+  mockReadiness.mockResolvedValue({ state: 'add-device' });
+  const { client, decoy } = fakeClient(on);
+  await view(client);
+  expect(await screen.findByText(/under Secret approvals to turn the trap off/)).toBeTruthy();
+  expect(screen.getByRole('switch', { name: /Trap secret/ })).toBeDisabled();
+  expect(decoy.turnOff).not.toHaveBeenCalled();
+});
+
 it('shows nothing of the trap to people without Manage', async () => {
   const { client, decoy } = fakeClient(on, false);
   await view(client);
