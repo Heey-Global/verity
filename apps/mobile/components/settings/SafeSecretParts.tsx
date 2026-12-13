@@ -106,7 +106,13 @@ export function SecretValueSheet({
   visible,
   onClose,
   onSaved,
+  signValue,
+  valueProtected = false,
 }: {
+  /** A protected secret's new value is signed on this device (ADR 0038). */
+  signValue?: Parameters<typeof replaceSafeSecretValue>[1]['sign'];
+  /** The secret is known to be protected: sign before sending. */
+  valueProtected?: boolean;
   client: VerityClient;
   projectId: string;
   viewerId: string;
@@ -164,6 +170,7 @@ export function SecretValueSheet({
               viewerId,
               secret: replacing,
               value,
+              ...(signValue === undefined ? {} : { sign: signValue, protected: valueProtected }),
             });
       setValue('');
       onSaved(saved);

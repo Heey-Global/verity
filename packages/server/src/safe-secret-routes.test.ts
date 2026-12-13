@@ -5,6 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import { EventStore, createSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import {
+  SafeApprovalRefusedError,
   SafeKeyringError,
   secretHttpSocketPath,
   startSecretHttpServer,
@@ -661,7 +662,10 @@ it('serializes protection activation with replacement and refuses a stale value 
       },
       signature: 'A'.repeat(86),
     };
-    const unavailable = await call(app, 'manager', 'PUT', `${url}/protection`, { approval });
+    // Canaries wait for their stop handling in the app; device protection is offered.
+    const unavailable = await call(app, 'manager', 'PUT', `${url}/protection`, {
+      approval: { ...approval, statement: { ...approval.statement, protection: 'canary' } },
+    });
     expect(unavailable.statusCode).toBe(409);
     expect(unavailable.json()).toMatchObject({ code: 'safe_protection_activation_unavailable' });
     expect(protection).not.toHaveBeenCalled();
@@ -860,4 +864,156 @@ describe('createDefaultDopplerNames', () => {
     });
     await expect(faulty('p1', 'lena')).rejects.toThrow('lister bug');
   });
+});
+
+// ADR 0038: a protected value is replaced only with a statement signed on a device. The
+// Safe commits it before the Server stores it; a failure in between must not leave the
+// secret unusable, so the Server finishes the change with the same statement.
+it('replaces a protected value only when signed, and finishes one the Server did not store', async () => {
+  const { safe } = fakeSafe();
+  const original = safe.importValue.bind(safe);
+  const signed: unknown[] = [];
+  safe.importValue = async (input) => {
+    if (input.binding.version > 1 && input.approval === undefined)
+      throw new SafeApprovalRefusedError('approval-required');
+    signed.push(input.approval);
+    return original(input);
+  };
+  const app = await server({ safe });
+  try {
+    expect((await add(app, 'TOKEN')).statusCode).toBe(201);
+    const url = '/projects/p1/safe-secrets/s-token';
+    const unsigned = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+    });
+    expect(unsigned.statusCode).toBe(409);
+    expect(unsigned.json()).toMatchObject({ code: 'secret_value_approval_required' });
+
+    const approval = {
+      statement: {
+        v: 1,
+        kind: 'value',
+        projectId: 'p1',
+        secretId: 's-token',
+        version: 2,
+        bindingSha256: 'c'.repeat(64),
+        envelopeSha256: 'd'.repeat(64),
+        safe: 'a'.repeat(64),
+        approvalId: 'A'.repeat(22),
+        deviceKeyId: 'b'.repeat(64),
+        issuedAt: '2026-12-11T08:00:00Z',
+        expiresAt: '2026-12-11T08:04:00Z',
+      },
+      signature: 'A'.repeat(86),
+    };
+    // A statement for another secret never takes the one pending slot.
+    const elsewhere = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+      approval: { ...approval, statement: { ...approval.statement, secretId: 's-other' } },
+    });
+    expect(elsewhere.statusCode).toBe(400);
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toBeUndefined();
+
+    // The Safe commits; storing the value then fails.
+    const replace = vi
+      .spyOn(Object.getPrototypeOf(store.safeSecrets) as typeof store.safeSecrets, 'replace')
+      .mockRejectedValueOnce(new Error('database unavailable'));
+    const interrupted = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+      approval,
+    });
+    expect(interrupted.statusCode).toBe(500);
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toMatchObject({
+      version: 2,
+      approval,
+      updatedBy: 'manager',
+    });
+    replace.mockRestore();
+
+    // While the Safe is busy, a fresh attempt must not replace the import it committed.
+    let busy = true;
+    const committed = safe.importValue.bind(safe);
+    safe.importValue = async (input) => {
+      if (busy) throw new SafeApprovalRefusedError('busy');
+      return committed(input);
+    };
+    const retried = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+      approval: {
+        ...approval,
+        statement: { ...approval.statement, approvalId: `${'B'.repeat(21)}A` },
+      },
+    });
+    expect(retried.statusCode).toBe(409);
+    expect(retried.json()).toMatchObject({ code: 'secret_change_pending' });
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toMatchObject({ approval });
+    // Nor does any other change of the secret run while that import waits.
+    const removal = await call(app, 'manager', 'DELETE', url, { version: 1 });
+    expect(removal.json()).toMatchObject({ code: 'secret_change_pending' });
+    busy = false;
+
+    // The next access to the secret finishes it with the same statement.
+    await call(app, 'manager', 'GET', `${url}/protection`);
+    expect((await store.safeSecrets.get('p1', 's-token'))?.version).toBe(2);
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toBeUndefined();
+    expect(signed.slice(-2)).toEqual([approval, approval]);
+  } finally {
+    await app.close();
+  }
+});
+
+// ADR 0038: device protection is switched on with a statement for the value the Safe holds.
+it('switches device protection on through the Safe', async () => {
+  const { safe } = fakeSafe();
+  const protection = vi.fn<NonNullable<SafeStorageClient['protection']>>(async (input) => ({
+    type: 'secret-protection',
+    protection: input.approval === undefined ? 'none' : 'device',
+    ...(input.approval === undefined
+      ? {}
+      : {
+          revision: 'A'.repeat(22),
+          version: input.current!.secret.version,
+          valueSha256: (input.approval.statement as { current: { valueSha256: string } }).current
+            .valueSha256,
+        }),
+  }));
+  safe.protection = protection;
+  const app = await server({ safe });
+  try {
+    expect((await add(app, 'TOKEN')).statusCode).toBe(201);
+    const url = '/projects/p1/safe-secrets/s-token';
+    const { current } = (await call(app, 'manager', 'GET', `${url}/protection`)).json<{
+      current: { version: number; valueSha256: string };
+    }>();
+    const approval = {
+      statement: {
+        v: 1,
+        kind: 'protection',
+        projectId: 'p1',
+        secretId: 's-token',
+        protection: 'device',
+        safe: 'a'.repeat(64),
+        approvalId: 'A'.repeat(22),
+        deviceKeyId: 'b'.repeat(64),
+        issuedAt: '2026-12-11T08:00:00Z',
+        expiresAt: '2026-12-11T08:04:00Z',
+        current,
+      },
+      signature: 'A'.repeat(86),
+    };
+    const on = await call(app, 'manager', 'PUT', `${url}/protection`, { approval });
+    expect(on.statusCode).toBe(200);
+    expect(on.json()).toMatchObject({ protection: 'device', current });
+    expect(protection).toHaveBeenLastCalledWith(expect.objectContaining({ approval }));
+  } finally {
+    await app.close();
+  }
 });

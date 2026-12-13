@@ -344,6 +344,51 @@ describe('saving', () => {
       expect.objectContaining({ version: 5, importKeyId: 'imp_1' }),
     );
   });
+
+  // ADR 0038: the signature covers exactly the binding and envelope that are sent.
+  it('sends a protected value with the signature over what it sends', async () => {
+    const key = safePublicKey();
+    const { client: verity, replace } = client(() => key);
+    const approval = { statement: { approvalId: 'signed' }, signature: 'sig' } as never;
+    const sign = jest.fn(async () => approval);
+    await replaceSafeSecretValue(verity, {
+      projectId: 'shop',
+      viewerId: 'anna',
+      secret: stored({ version: 4 }),
+      value: 'new',
+      sign,
+      protected: true,
+    });
+    const sent = (replace.mock.calls[0] as unknown[])[2] as { envelope: unknown };
+    expect(sign).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'shop', secretId: 'secret-1', version: 5 }),
+      sent.envelope,
+    );
+    expect(sent).toMatchObject({ version: 5, approval });
+  });
+
+  // Its protection may not be known yet when the sheet saves; the Server then says so.
+  it('signs the same envelope when the Server asks for a signature', async () => {
+    const key = safePublicKey();
+    const { client: verity, replace } = client(() => key);
+    replace.mockRejectedValueOnce(
+      new VerityApiError(409, 'protected', { code: 'secret_value_approval_required' }),
+    );
+    const approval = { statement: { approvalId: 'signed' }, signature: 'sig' } as never;
+    const sign = jest.fn(async () => approval);
+    await replaceSafeSecretValue(verity, {
+      projectId: 'shop',
+      viewerId: 'anna',
+      secret: stored({ version: 4 }),
+      value: 'new',
+      sign,
+    });
+    const [first, second] = replace.mock.calls.map(
+      (call) => (call as unknown[])[2] as { envelope: unknown; approval?: unknown },
+    );
+    expect(first?.approval).toBeUndefined();
+    expect(second).toMatchObject({ envelope: first?.envelope, approval });
+  });
 });
 
 it('counts the secrets an invited person could use, never "Only me" ones', () => {

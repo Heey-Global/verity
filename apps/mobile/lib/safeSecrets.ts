@@ -8,6 +8,7 @@ import {
   sealForSafeHybrid,
   verifySafeImportUpgrade,
   VerityApiError,
+  type DeviceSignedApproval,
   type SafeImportBinding,
   type SafeImportEnvelope,
   type SafeSecret,
@@ -213,29 +214,51 @@ export async function createSafeSecret(
 /** Replaces the value with the next version, bound to the secret as it was opened. */
 export async function replaceSafeSecretValue(
   client: VerityClient,
-  input: { projectId: string; viewerId: string; secret: SafeSecret; value: string },
+  input: {
+    projectId: string;
+    viewerId: string;
+    secret: SafeSecret;
+    value: string;
+    /** Signs the new value on this device (ADR 0038); used when the secret is protected. */
+    sign?: (
+      binding: SafeImportBinding,
+      envelope: SafeImportEnvelope,
+    ) => Promise<DeviceSignedApproval>;
+    /** Known to be protected: sign right away rather than after the Server asks. */
+    protected?: boolean;
+  },
 ): Promise<SafeSecret> {
   const key = await pinnedImportKey(client, input.projectId);
   const version = input.secret.version + 1;
-  const envelope = key.seal(
-    {
-      projectId: input.projectId,
-      secretId: input.secret.id,
-      name: input.secret.name,
-      owner:
-        input.secret.owner === 'person'
-          ? { kind: 'person', personId: input.viewerId }
-          : { kind: 'project', projectId: input.projectId },
-      version,
-      importKeyId: key.keyId,
-    },
-    input.value,
-  );
-  return client.safeSecrets.replace(input.projectId, input.secret.id, {
+  const binding: SafeImportBinding = {
+    projectId: input.projectId,
+    secretId: input.secret.id,
+    name: input.secret.name,
+    owner:
+      input.secret.owner === 'person'
+        ? { kind: 'person', personId: input.viewerId }
+        : { kind: 'project', projectId: input.projectId },
     version,
     importKeyId: key.keyId,
-    envelope,
-  });
+  };
+  const envelope = key.seal(binding, input.value);
+  const send = (approval?: DeviceSignedApproval) =>
+    client.safeSecrets.replace(input.projectId, input.secret.id, {
+      version,
+      importKeyId: key.keyId,
+      envelope,
+      ...(approval === undefined ? {} : { approval }),
+    });
+  if (input.sign === undefined) return send();
+  if (input.protected === true) return send(await input.sign(binding, envelope));
+  try {
+    return await send();
+  } catch (error) {
+    // Protected after all, as when its state was not read yet: sign the same envelope.
+    if (!(error instanceof VerityApiError) || error.code !== 'secret_value_approval_required')
+      throw error;
+    return send(await input.sign(binding, envelope));
+  }
 }
 
 const usageLabel: Record<SafeSecretUsage, string> = {

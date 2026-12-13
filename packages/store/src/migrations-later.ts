@@ -848,3 +848,15 @@ migrations['0270_opencode_disabled_models'] = {
     await sql`alter table provider_connections drop column disabled_models`.execute(db);
   },
 };
+
+migrations['0271_safe_secret_pending_import'] = {
+  // A new value of a protected secret that the Safe may have committed before the Server
+  // stored it (ADR 0038): the import is kept until the Server has stored the value, so it
+  // can be replayed with the same signed statement. It holds no plaintext.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table safe_secrets add column pending_import jsonb`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table safe_secrets drop column pending_import`.execute(db);
+  },
+};

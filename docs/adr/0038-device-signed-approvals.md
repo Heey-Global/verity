@@ -3,7 +3,8 @@
 - Status: accepted
 - Date: 2026-12-09
 - Amended: 2026-12-11, adding a device by comparing six digits; 2026-12-12,
-  one approval covers a managed dev server's restarts
+  one approval covers a managed dev server's restarts; 2026-12-12, protection
+  can be switched on and a replaced value is resumed
 - Builds on: [ADR 0034](0034-secret-safe-service.md) step 5,
   [ADR 0035](0035-built-in-safe-storage.md),
   [ADR 0036](0036-destination-bound-secret-placeholders.md)
@@ -76,6 +77,17 @@ For a protected secret:
   older or different ciphertext, so a
   compromised Server can neither plant its own value nor restore an earlier
   one.
+- The Safe commits a signed value before the Server stores the sealed result.
+  Should storing fail, the Safe already refuses the older stored value and a
+  new attempt for the same version. The Server therefore keeps the import,
+  which holds no plaintext, until the value is stored, and replays it with the
+  same statement on the next access to the secret, every minute and after a
+  restart; the Safe
+  recognises its receipt and returns the same ciphertext.
+- A person who manages the secret switches device protection on or off on the
+  secret's page in the app, each time with a signed `protection` statement. The
+  browser shows the state but cannot change it. Marking a secret as a canary
+  is not offered yet.
 
 ### Device keys
 

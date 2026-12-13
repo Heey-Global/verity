@@ -6,6 +6,8 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { ml_kem768_x25519 as XWing } from '@noble/post-quantum/hybrid.js';
 import { z } from 'zod';
 
+import type { DeviceSignedApproval } from '@verity/secret-contracts';
+
 import type { TransportRequestInit } from './api.js';
 import { VerityApiError } from './api-error.js';
 import { safeApprovalDevicesClient } from './safe-approval-devices-api.js';
@@ -267,6 +269,15 @@ const json = (method: string, body: unknown): TransportRequestInit => ({
   body: JSON.stringify(body),
 });
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
+const safeSecretProtectionSchema = z.object({
+  protection: z.enum(['none', 'device', 'canary']),
+  /** The activation a removal names; absent while unprotected. */
+  revision: z.string().optional(),
+  /** The stored value the next protection statement names. */
+  current: z.object({ version: z.number().int().positive(), valueSha256: z.string() }),
+});
+export type SafeSecretProtection = z.infer<typeof safeSecretProtectionSchema>;
+
 const secret = (projectId: string, secretId: string) =>
   `${project(projectId)}/safe-secrets/${encodeURIComponent(secretId)}`;
 
@@ -327,10 +338,35 @@ export function safeSecretsClient(request: Request) {
     replace: async (
       projectId: string,
       secretId: string,
-      input: { version: number; importKeyId: string; envelope: SafeImportEnvelope },
+      input: {
+        version: number;
+        importKeyId: string;
+        envelope: SafeImportEnvelope;
+        /** For a protected secret: the new value signed on this device (ADR 0038). */
+        approval?: DeviceSignedApproval;
+      },
     ): Promise<SafeSecret> => {
       const res = await request(`${secret(projectId, secretId)}/value`, json('PUT', input));
       return safeSecretSchema.parse(await res.json());
+    },
+    /** Whether each use needs a device signature (ADR 0038), read from the Safe. */
+    protection: {
+      get: async (projectId: string, secretId: string): Promise<SafeSecretProtection> => {
+        const res = await request(`${secret(projectId, secretId)}/protection`, { method: 'GET' });
+        return safeSecretProtectionSchema.parse(await res.json());
+      },
+      /** Applies a signed `protection` statement; returns the Safe's resulting state. */
+      set: async (
+        projectId: string,
+        secretId: string,
+        approval: DeviceSignedApproval,
+      ): Promise<SafeSecretProtection> => {
+        const res = await request(
+          `${secret(projectId, secretId)}/protection`,
+          json('PUT', { approval }),
+        );
+        return safeSecretProtectionSchema.parse(await res.json());
+      },
     },
     /** `version` is the one the person saw. */
     changeUsage: async (
