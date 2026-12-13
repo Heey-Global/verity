@@ -55,6 +55,10 @@ describe('pasted secrets', () => {
     ['a template', 'password=${DB_PASSWORD} in the compose file'],
     ['a shell variable', 'export API_KEY=$STRIPE_KEY_2'],
     ['a call', 'secret = getSecret(user1)'],
+    ['an identifier', 'const client = connect({ token: accessToken })'],
+    ['a longer identifier', 'apiKey = apiKeyFromEnv'],
+    ['a statement', 'password = newPassword1;'],
+    ['a declaration', 'const token = userToken2;'],
     ['a slug after sk-ant-', 'Rename sk-ant-onboarding-checklist-banner to something shorter'],
     ['a working directory', 'PWD=/home/alice/proj2\nSHELL=/bin/zsh'],
     ['a slug after sk-', 'Rename sk-onboarding-checklist-banner to something shorter'],
@@ -123,6 +127,15 @@ describe('pasted secrets', () => {
     const started = Date.now();
     findPastedSecrets(text);
     expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
+  it.each([
+    ['a .env line', 'DB_PASSWORD=CorrectHorse'],
+    ['a quoted value', 'password: "CorrectHorse"'],
+  ])('holds a letters-only password in %s', (_label, text) => {
+    expect(findPastedSecrets(text)).toEqual([
+      expect.objectContaining({ value: 'CorrectHorse', kind: 'assignment' }),
+    ]);
   });
 
   it('holds a password in pasted JSON and keeps only the value', () => {

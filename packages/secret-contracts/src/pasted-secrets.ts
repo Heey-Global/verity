@@ -183,10 +183,13 @@ function mixesClasses(value: string): boolean {
  * Coding chats are full of these, and holding them would teach people to ignore
  * the question.
  */
-function looksLikeCode(value: string): boolean {
+function looksLikeCode(value: string, literal: boolean): boolean {
   return (
     /[()[\]{}<>]/u.test(value) ||
     /^[$%@]/u.test(value) ||
+    // A bare identifier, letters only (`accessToken`) or ending a statement
+    // (`newPassword1;`). Not where the value is a literal: quoted, or in a `.env` line.
+    (!literal && (/^[A-Za-z_]+$/u.test(value) || /^[A-Za-z_]\w*[;,]$/u.test(value))) ||
     // A path, as in `PWD=/home/alice/proj2` from an environment dump.
     /^(?:~|\.{0,2})\//u.test(value) ||
     /^[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+[;,]?$/u.test(value)
@@ -258,8 +261,11 @@ export function findPastedSecrets(text: string): PastedSecret[] {
         continue;
       let { label, suggestedName } = format;
       if (format.kind === 'assignment') {
-        if (!mixesClasses(value) || looksLikeCode(value)) continue;
         const key = match.groups?.key ?? '';
+        const raw = match.groups?.value ?? '';
+        const quoted = /["']$/u.test(match[0].slice(0, match[0].length - raw.length));
+        const literal = quoted || /^[A-Z0-9_]+$/u.test(key);
+        if (!mixesClasses(value) || looksLikeCode(value, literal)) continue;
         const keyword = ASSIGNMENT_KEYWORD.exec(key)?.[0] ?? '';
         const named = ASSIGNMENT_NAMES.find(([pattern]) => pattern.test(keyword));
         if (named) [, suggestedName, label] = named;
