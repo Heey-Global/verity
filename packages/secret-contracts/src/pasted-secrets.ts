@@ -161,11 +161,23 @@ const ASSIGNMENT_NAMES: readonly [RegExp, string, string][] = [
   [/^secret$/iu, 'SECRET', 'Secret'],
 ];
 
-/** Characters of more than one class, so words and identifiers are not passwords. */
+/**
+ * Characters of more than one class, so words and identifiers are not passwords. A
+ * word joined by `-`, `_` or `.` (`my-auth-header`, `app.db.creds`) is a name, not
+ * a password: it needs a digit, both cases, or another symbol.
+ */
 function mixesClasses(value: string): boolean {
   const classes = [/[a-z]/u, /[A-Z]/u, /[0-9]/u, /[^A-Za-z0-9]/u].filter((c) => c.test(value));
-  return classes.length >= 2 && /[0-9]|[^A-Za-z0-9_]/u.test(value);
+  return (
+    classes.length >= 2 &&
+    (/[0-9]/u.test(value) ||
+      (/[a-z]/u.test(value) && /[A-Z]/u.test(value)) ||
+      /[^A-Za-z0-9_.-]/u.test(value))
+  );
 }
+
+/** Kinds whose value may run into the sentence around it. */
+const OPEN_ENDED = new Set(['assignment', 'url-credentials']);
 
 /**
  * An assignment's right side that reads as code, not as a literal: a call, an
@@ -218,7 +230,9 @@ export function findPastedSecrets(text: string): PastedSecret[] {
 
   for (const format of PASTED_SECRET_FORMATS) {
     for (const match of text.matchAll(format.pattern)) {
-      const value = match.groups?.value ?? match[0];
+      let value = match.groups?.value ?? match[0];
+      // A sentence's period or a list's comma is not part of the value.
+      if (OPEN_ENDED.has(format.kind)) value = value.replace(/[.,;]+$/u, '');
       const start = match.index + match[0].lastIndexOf(value);
       const end = start + value.length;
       if (overlaps(start, end)) continue;

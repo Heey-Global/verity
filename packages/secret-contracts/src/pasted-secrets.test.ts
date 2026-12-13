@@ -55,6 +55,8 @@ describe('pasted secrets', () => {
     ['a template', 'password=${DB_PASSWORD} in the compose file'],
     ['a shell variable', 'export API_KEY=$STRIPE_KEY_2'],
     ['a call', 'secret = getSecret(user1)'],
+    ['a hyphenated name', 'Set token: my-auth-header on the proxy'],
+    ['a dotted name', 'secret: app.db.creds is mounted read-only'],
     ['prose', 'Can you set up the password reset page and check the token expiry?'],
   ])('ignores %s', (_label, text) => {
     expect(findPastedSecrets(text)).toEqual([]);
@@ -71,6 +73,19 @@ describe('pasted secrets', () => {
     const value = random(12) + '#';
     const [hit] = findPastedSecrets(`client_secret: "${value}"`);
     expect(hit).toMatchObject({ value, suggestedName: 'CLIENT_SECRET', label: 'Client secret' });
+  });
+
+  it.each([
+    ['a password', (v: string) => `The DB password=${v}. It rotates monthly.`],
+    [
+      'a URL',
+      (v: string) => `Connect to postgres://app:${v}@db.example.com:5432/app, then migrate.`,
+    ],
+  ])('leaves the punctuation after %s in the sentence', (_label, sentence) => {
+    const secret = random(12) + '7';
+    const [hit] = findPastedSecrets(sentence(secret));
+    expect(hit!.value.endsWith('.') || hit!.value.endsWith(',')).toBe(false);
+    expect(hit!.value).toContain(secret);
   });
 
   // Pasting a `.env` file is the usual way a password reaches a chat.
