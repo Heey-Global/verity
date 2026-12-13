@@ -15,7 +15,6 @@ import {
   type ScrollViewInstance,
   ActivityIndicator,
   Alert,
-  Animated,
   FlatList,
   Image,
   Modal,
@@ -135,6 +134,9 @@ import {
   useMeetingCalendar,
 } from '../../components/meeting/OnlineMeetingStart';
 import { tint } from '../../components/ui/tint';
+import { PastedSecretGate } from '../../components/composer/PastedSecretGuard';
+import { elapsed, noteClockTime, timeOfDay } from '../../lib/meetingTime';
+import { BreathingDot } from '../../components/meeting/BreathingDot';
 
 type TranscriptRow = SpeakerLine | { text: string; pending?: boolean };
 
@@ -152,18 +154,6 @@ function publishPendingNote(meetingId: string) {
 
 /** How long a failed online join keeps its own screen before it opens as a finished meeting. */
 const JOIN_FAILURE_SHOWN_MS = 10 * 60_000;
-
-function elapsed(startedAt: number, now: number) {
-  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-}
-
-function noteClockTime(startedAt: number, atSeconds: number) {
-  return new Date(startedAt + atSeconds * 1000).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
 
 export default function MeetingScreen() {
   const { sessionId, meetingId, prepare, request, source, eventKey } = useLocalSearchParams<{
@@ -1859,43 +1849,47 @@ export default function MeetingScreen() {
   const noteComposer = (autoFocus: boolean, onClose?: () => void) => (
     <View style={styles.composerPanel}>
       {composerMode('note', onClose)}
-      <View style={styles.composer}>
-        <View style={styles.composerChip}>
-          <Text style={styles.composerTime}>
-            {meeting
-              ? noteClockTime(
-                  meeting.startedAt,
-                  draft?.atSeconds ?? (Date.now() - meeting.startedAt) / 1000,
-                )
-              : ''}
-          </Text>
-        </View>
-        <TextInput
-          accessibilityLabel="Add a meeting note"
-          autoFocus={autoFocus}
-          maxLength={10_000}
-          placeholder="Add a note…"
-          placeholderTextColor={colors.textFaint}
-          multiline
-          submitBehavior="submit"
-          value={draft?.text ?? ''}
-          onChangeText={editNote}
-          onSubmitEditing={submitNote}
-          style={styles.composerInput}
-        />
-        <Pressable
-          onPress={submitNote}
-          accessibilityRole="button"
-          accessibilityLabel={noteUnsaved ? 'Retry saving note' : 'Add note'}
-          style={[styles.composerSend, noteUnsaved && styles.composerSendRetry]}
-        >
-          <Icon
-            name={noteUnsaved ? 'rotate-cw' : 'arrow-up'}
-            size={18}
-            color={noteUnsaved ? colors.attention : colors.actionLabel}
-          />
-        </Pressable>
-      </View>
+      <PastedSecretGate value={draft?.text ?? ''} onChangeText={editNote} onSend={submitNote}>
+        {(send) => (
+          <View style={styles.composer}>
+            <View style={styles.composerChip}>
+              <Text style={styles.composerTime}>
+                {meeting
+                  ? noteClockTime(
+                      meeting.startedAt,
+                      draft?.atSeconds ?? (Date.now() - meeting.startedAt) / 1000,
+                    )
+                  : ''}
+              </Text>
+            </View>
+            <TextInput
+              accessibilityLabel="Add a meeting note"
+              autoFocus={autoFocus}
+              maxLength={10_000}
+              placeholder="Add a note…"
+              placeholderTextColor={colors.textFaint}
+              multiline
+              submitBehavior="submit"
+              value={draft?.text ?? ''}
+              onChangeText={editNote}
+              onSubmitEditing={send}
+              style={styles.composerInput}
+            />
+            <Pressable
+              onPress={send}
+              accessibilityRole="button"
+              accessibilityLabel={noteUnsaved ? 'Retry saving note' : 'Add note'}
+              style={[styles.composerSend, noteUnsaved && styles.composerSendRetry]}
+            >
+              <Icon
+                name={noteUnsaved ? 'rotate-cw' : 'arrow-up'}
+                size={18}
+                color={noteUnsaved ? colors.attention : colors.actionLabel}
+              />
+            </Pressable>
+          </View>
+        )}
+      </PastedSecretGate>
     </View>
   );
 
@@ -1903,45 +1897,53 @@ export default function MeetingScreen() {
   const askComposer = (autoFocus: boolean, onClose?: () => void) => (
     <View style={styles.composerPanel}>
       {composerMode('ask', onClose)}
-      <View style={styles.composer}>
-        <View style={styles.composerChip}>
-          <Image
-            source={VERITY_MARK}
-            accessibilityIgnoresInvertColors
-            style={styles.composerMark}
-          />
-        </View>
-        <TextInput
-          accessibilityLabel="Ask Verity about this meeting"
-          autoFocus={autoFocus}
-          placeholder="Ask Verity about this meeting…"
-          placeholderTextColor={colors.textFaint}
-          multiline
-          submitBehavior="submit"
-          returnKeyType="send"
-          value={insightQuestion}
-          onChangeText={(text) => {
-            askClearedAfterSend.current = false;
-            setInsightQuestion(text);
-          }}
-          onSubmitEditing={() => void openResearch(insightQuestion, 'request')}
-          style={styles.composerInput}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Ask Verity in meeting"
-          accessibilityState={{ disabled: askDisabled }}
-          disabled={askDisabled}
-          onPress={() => void openResearch(insightQuestion, 'request')}
-          style={[styles.composerSend, styles.composerSendVerity, askDisabled && styles.dimmed]}
-        >
-          {sendingInsight ? (
-            <ActivityIndicator size="small" color={colors.signature} />
-          ) : (
-            <Icon name="arrow-up" size={18} color={colors.signature} />
-          )}
-        </Pressable>
-      </View>
+      <PastedSecretGate
+        value={insightQuestion}
+        onChangeText={setInsightQuestion}
+        onSend={() => void openResearch(insightQuestion, 'request')}
+      >
+        {(send) => (
+          <View style={styles.composer}>
+            <View style={styles.composerChip}>
+              <Image
+                source={VERITY_MARK}
+                accessibilityIgnoresInvertColors
+                style={styles.composerMark}
+              />
+            </View>
+            <TextInput
+              accessibilityLabel="Ask Verity about this meeting"
+              autoFocus={autoFocus}
+              placeholder="Ask Verity about this meeting…"
+              placeholderTextColor={colors.textFaint}
+              multiline
+              submitBehavior="submit"
+              returnKeyType="send"
+              value={insightQuestion}
+              onChangeText={(text) => {
+                askClearedAfterSend.current = false;
+                setInsightQuestion(text);
+              }}
+              onSubmitEditing={send}
+              style={styles.composerInput}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Ask Verity in meeting"
+              accessibilityState={{ disabled: askDisabled }}
+              disabled={askDisabled}
+              onPress={send}
+              style={[styles.composerSend, styles.composerSendVerity, askDisabled && styles.dimmed]}
+            >
+              {sendingInsight ? (
+                <ActivityIndicator size="small" color={colors.signature} />
+              ) : (
+                <Icon name="arrow-up" size={18} color={colors.signature} />
+              )}
+            </Pressable>
+          </View>
+        )}
+      </PastedSecretGate>
     </View>
   );
 
@@ -2139,16 +2141,26 @@ export default function MeetingScreen() {
                     ? ` (${noteSaveError.message.replace(/^Note could not be saved: /, '')})`
                     : ''}
                 </UiText>
-                <View style={styles.setupInline}>
-                  <Button
-                    label={noteUnsaved ? 'Retry save' : 'Save note'}
-                    accessibilityLabel={noteUnsaved ? 'Retry saving note' : 'Save recovered note'}
-                    icon="rotate-cw"
-                    variant="secondary"
-                    size="compact"
-                    onPress={submitNote}
-                  />
-                </View>
+                <PastedSecretGate
+                  value={draft?.text ?? ''}
+                  onChangeText={editNote}
+                  onSend={submitNote}
+                >
+                  {(send) => (
+                    <View style={styles.setupInline}>
+                      <Button
+                        label={noteUnsaved ? 'Retry save' : 'Save note'}
+                        accessibilityLabel={
+                          noteUnsaved ? 'Retry saving note' : 'Save recovered note'
+                        }
+                        icon="rotate-cw"
+                        variant="secondary"
+                        size="compact"
+                        onPress={send}
+                      />
+                    </View>
+                  )}
+                </PastedSecretGate>
               </View>
             </Card>
           ) : null}
@@ -2836,48 +2848,64 @@ export default function MeetingScreen() {
                     </View>
                   ))}
                 </ScrollView>
-                <View style={styles.noteField}>
-                  <TextInput
-                    accessibilityLabel="Add a meeting note"
-                    maxLength={10_000}
-                    placeholder="Add a note…"
-                    placeholderTextColor={colors.textFaint}
-                    multiline
-                    submitBehavior="submit"
-                    value={draft?.text ?? ''}
-                    onChangeText={editNote}
-                    onSubmitEditing={submitNote}
-                    style={styles.noteInput}
-                  />
-                  <Pressable
-                    onPress={submitNote}
-                    accessibilityRole="button"
-                    accessibilityLabel={noteUnsaved ? 'Retry saving note' : 'Add note'}
-                    style={styles.noteAdd}
-                  >
-                    <Icon
-                      name={noteUnsaved ? 'rotate-cw' : 'plus'}
-                      size={18}
-                      color={noteUnsaved ? colors.attention : colors.action}
-                    />
-                  </Pressable>
-                </View>
+                <PastedSecretGate
+                  value={draft?.text ?? ''}
+                  onChangeText={editNote}
+                  onSend={submitNote}
+                >
+                  {(send) => (
+                    <View style={styles.noteField}>
+                      <TextInput
+                        accessibilityLabel="Add a meeting note"
+                        maxLength={10_000}
+                        placeholder="Add a note…"
+                        placeholderTextColor={colors.textFaint}
+                        multiline
+                        submitBehavior="submit"
+                        value={draft?.text ?? ''}
+                        onChangeText={editNote}
+                        onSubmitEditing={send}
+                        style={styles.noteInput}
+                      />
+                      <Pressable
+                        onPress={send}
+                        accessibilityRole="button"
+                        accessibilityLabel={noteUnsaved ? 'Retry saving note' : 'Add note'}
+                        style={styles.noteAdd}
+                      >
+                        <Icon
+                          name={noteUnsaved ? 'rotate-cw' : 'plus'}
+                          size={18}
+                          color={noteUnsaved ? colors.attention : colors.action}
+                        />
+                      </Pressable>
+                    </View>
+                  )}
+                </PastedSecretGate>
               </View>
             </View>
             <View style={styles.column}>
               <VerityPane
                 footer={
-                  <AskVerityField
+                  <PastedSecretGate
                     value={insightQuestion}
-                    onChangeText={(text) => {
-                      askClearedAfterSend.current = false;
-                      setInsightQuestion(text);
-                    }}
-                    onSubmit={() => void openResearch(insightQuestion, 'request')}
-                    sending={sendingInsight}
-                    model={modelChoice?.effective}
-                    onPickModel={() => setModelSheetOpen(true)}
-                  />
+                    onChangeText={setInsightQuestion}
+                    onSend={() => void openResearch(insightQuestion, 'request')}
+                  >
+                    {(send) => (
+                      <AskVerityField
+                        value={insightQuestion}
+                        onChangeText={(text) => {
+                          askClearedAfterSend.current = false;
+                          setInsightQuestion(text);
+                        }}
+                        onSubmit={send}
+                        sending={sendingInsight}
+                        model={modelChoice?.effective}
+                        onPickModel={() => setModelSheetOpen(true)}
+                      />
+                    )}
+                  </PastedSecretGate>
                 }
               >
                 {cards}
@@ -2973,33 +3001,6 @@ export default function MeetingScreen() {
   );
 }
 
-function BreathingDot({ color, breathing }: { color: string; breathing: boolean }) {
-  const opacity = useRef(new Animated.Value(1)).current;
-  useEffect(() => {
-    if (!breathing) {
-      opacity.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(opacity, { toValue: 0.35, duration: 1100, useNativeDriver: true }),
-        Animated.timing(opacity, { toValue: 1, duration: 1100, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [breathing, opacity]);
-  return (
-    <View style={[styles.dotRing, { borderColor: color }]}>
-      <Animated.View style={[styles.dot, { backgroundColor: color, opacity }]} />
-    </View>
-  );
-}
-
-function timeOfDay(at: number) {
-  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
-
 const styles = StyleSheet.create((theme) => {
   const colors = theme.colors;
   return {
@@ -3017,15 +3018,6 @@ const styles = StyleSheet.create((theme) => {
     narrow: { width: '100%', maxWidth: 640, alignSelf: 'center' },
     block: { gap: theme.spacing.md },
     header: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
-    dotRing: {
-      width: 18,
-      height: 18,
-      borderRadius: 9,
-      borderWidth: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    dot: { width: 10, height: 10, borderRadius: 5 },
     endButton: {
       minHeight: 40,
       paddingHorizontal: theme.spacing.lg,

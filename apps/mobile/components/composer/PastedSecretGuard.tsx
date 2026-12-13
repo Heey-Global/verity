@@ -257,6 +257,26 @@ export function usePastedSecretGuard({
 }
 
 /**
+ * The guard around a field that is not a `Composer`, such as a meeting's note and
+ * question: the hint above, `children` given the guarded send, the question below.
+ */
+export function PastedSecretGate({
+  children,
+  ...field
+}: Pick<Parameters<typeof usePastedSecretGuard>[0], 'value' | 'onChangeText' | 'onSend'> & {
+  children: (send: () => void) => ReactNode;
+}) {
+  const guard = usePastedSecretGuard(field);
+  return (
+    <>
+      {guard.hint}
+      {children(guard.send)}
+      {guard.sheets}
+    </>
+  );
+}
+
+/**
  * The text without `secret`, joining the space on either side into one. Everything
  * else stays as written: indentation in pasted code is not the guard's to change.
  */

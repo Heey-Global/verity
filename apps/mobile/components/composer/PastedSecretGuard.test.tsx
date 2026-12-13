@@ -21,10 +21,13 @@ jest.mock('../../hooks/useAttachmentMenuAnchor', () => ({
 }));
 
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Pressable } from 'react-native';
 
 import { createSafeSecret } from '../../lib/safeSecrets';
 import { Composer, type ComposerProps } from './Composer';
-import { withoutValue } from './PastedSecretGuard';
+import { PastedSecretGate, withoutValue } from './PastedSecretGuard';
 
 // Assembled at run time, so no key-shaped literal sits in the sources.
 const stripeKey = 'sk_' + 'live_' + 'aZ3kQ9mW2xR7tY5uP8vB4nC6';
@@ -390,4 +393,63 @@ it('names a known key in the hint before a value that only might be one', async 
   const screen = await render(<Composer {...p} />);
   expect(screen.getByText('Stripe live key in your message')).toBeTruthy();
   expect(screen.queryByText('Possible key in your message')).toBeNull();
+});
+
+describe('a field outside the composer, as on the meeting screen', () => {
+  function Field({ value, onSend }: { value: string; onSend: () => void }) {
+    return (
+      <PastedSecretGate value={value} onChangeText={jest.fn()} onSend={onSend}>
+        {(send) => (
+          <Pressable accessibilityRole="button" accessibilityLabel="Add note" onPress={send} />
+        )}
+      </PastedSecretGate>
+    );
+  }
+
+  it('warns, asks before sending a key, and sends when the person insists', async () => {
+    const onSend = jest.fn();
+    const screen = await render(<Field value={message} onSend={onSend} />);
+    expect(screen.getByText('Stripe live key in your message')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Add note' }));
+    expect(onSend).not.toHaveBeenCalled();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Send anyway' }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    // No project: nothing is read, and nothing offers to store.
+    expect(mockClient.getProject).not.toHaveBeenCalled();
+  });
+
+  it('sends ordinary text straight away', async () => {
+    const onSend = jest.fn();
+    const screen = await render(<Field value="Decide on the launch date" onSend={onSend} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Add note' }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  // No test renders the meeting screen with a key in it, so this reads the screen's
+  // source: a field that submits around the gate would send a pasted key unasked.
+  it('sends every meeting note and question through the gate', () => {
+    const source = readFileSync(
+      join(__dirname, '..', '..', 'app', 'meeting', '[sessionId].tsx'),
+      'utf8',
+    );
+    const gates = source.match(/<PastedSecretGate\b[\s\S]*?<\/PastedSecretGate>/gu) ?? [];
+    // The note and question in the narrow and the wide layout, and the recovered note.
+    expect(
+      gates.map(
+        (gate) =>
+          /Add a meeting note|AskVerityField|Ask Verity about this meeting|Save recovered note/u.exec(
+            gate,
+          )?.[0],
+      ),
+    ).toEqual([
+      'Add a meeting note',
+      'Ask Verity about this meeting',
+      'Save recovered note',
+      'Add a meeting note',
+      'AskVerityField',
+    ]);
+    for (const gate of gates) expect(gate).toMatch(/(?:onPress|onSubmit)=\{send\}/u);
+    const outside = gates.reduce((rest, gate) => rest.replace(gate, ''), source);
+    expect(outside).not.toMatch(/=\{submitNote\}|=\{\(\) => void openResearch\(insightQuestion/u);
+  });
 });
