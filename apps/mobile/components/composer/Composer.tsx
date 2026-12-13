@@ -130,6 +130,9 @@ export interface ComposerProps {
   /** The conversation's project: a pasted credential can be stored there as a secret.
    *  Without one, a pasted credential is still caught, and the person only warned. */
   secretProjectId?: string | null;
+  /** The conversation this field writes to, where one view shows several in turn:
+   *  what was ignored or asked in one never carries over to the next. */
+  secretConversationId?: string;
 }
 
 /**
@@ -175,6 +178,7 @@ export function Composer({
   onFocus,
   onBlur,
   secretProjectId,
+  secretConversationId,
 }: ComposerProps) {
   const { theme } = useUnistyles();
   // Every way to send from this field goes through the guard, Return included.
@@ -184,6 +188,7 @@ export function Composer({
     onSend,
     canSend: canSend && !sending,
     projectId: secretProjectId,
+    conversationId: secretConversationId,
     disabled,
   });
   const send = secretGuard.send;

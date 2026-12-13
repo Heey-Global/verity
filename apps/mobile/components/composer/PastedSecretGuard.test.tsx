@@ -323,3 +323,38 @@ it('does not send a draft that lost the value while the secret was being saved',
   await screen.rerender(<Composer {...p} value="Never mind" />);
   expect(p.onSend).not.toHaveBeenCalled();
 });
+
+it('asks again in the next conversation of the same project', async () => {
+  mockClient.getProject.mockResolvedValue(code);
+  const p = props({ secretConversationId: 'a' });
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Send anyway' }));
+  expect(p.onSend).toHaveBeenCalledTimes(1);
+
+  // The split view shows the next session in the same field.
+  await screen.rerender(<Composer {...p} secretConversationId="b" />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  expect(await screen.findByRole('button', { name: 'Send anyway' })).toBeTruthy();
+  expect(p.onSend).toHaveBeenCalledTimes(1);
+});
+
+it('does not write a save that ends after the conversation changed', async () => {
+  mockClient.getProject.mockResolvedValue(manage);
+  let finish: (() => void) | undefined;
+  jest.mocked(createSafeSecret).mockImplementationOnce(
+    (_client, input) =>
+      new Promise((resolve) => {
+        finish = () => resolve({ id: 's1', name: input.name } as never);
+      }),
+  );
+  const p = props({ secretConversationId: 'a' });
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save as secret' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save secret' }));
+  await waitFor(() => expect(finish).toBeDefined());
+
+  await screen.rerender(<Composer {...p} secretConversationId="b" />);
+  await act(async () => finish?.());
+  expect(p.onChangeText).not.toHaveBeenCalled();
+});

@@ -77,6 +77,7 @@ export function usePastedSecretGuard({
   onSend,
   canSend = true,
   projectId,
+  conversationId,
   disabled = false,
 }: {
   value: string;
@@ -86,6 +87,8 @@ export function usePastedSecretGuard({
   canSend?: boolean;
   /** The conversation's project; without one a pasted value is only warned about. */
   projectId?: string | null | undefined;
+  /** Resets what was ignored or asked when the field moves to another conversation. */
+  conversationId?: string | undefined;
   disabled?: boolean;
 }): { send: () => void; hint: ReactNode; sheets: ReactNode } {
   const [ignored, setIgnored] = useState<ReadonlySet<string>>(new Set());
@@ -104,6 +107,10 @@ export function usePastedSecretGuard({
   // The draft now, for a save that resolves after dictation or a sync changed it.
   const latestValue = useRef(value);
   latestValue.current = value;
+  // The store in progress: a save that ends after its sheet closed (another
+  // conversation, a locked one) must not write into the draft shown now.
+  const currentStoring = useRef(storing);
+  currentStoring.current = storing;
 
   const hit = useMemo(
     () => findPastedSecrets(value).find((candidate) => !ignored.has(candidate.value)),
@@ -116,14 +123,15 @@ export function usePastedSecretGuard({
   const [readFor, setReadFor] = useState<string | null>(null);
   // Bumped by Send while no answer is in, so a failed read is tried again then.
   const [readAttempt, setReadAttempt] = useState(0);
-  // Another conversation starts with nothing ignored and nothing asked.
+  // Another conversation starts with nothing ignored, asked or being stored.
   useEffect(() => {
     setIgnored(new Set());
     setAsking(null);
+    setStoring(null);
     setSendWhen(null);
     setTarget(null);
     setReadFor(null);
-  }, [projectId]);
+  }, [projectId, conversationId]);
 
   // Read only once something was pasted: most messages never need the project's rights.
   // A target is read once per project and kept while the draft changes, so an open
@@ -226,6 +234,7 @@ export function usePastedSecretGuard({
           initialValue={storing.secret.value}
           onClose={() => setStoring(null)}
           onSaved={(secret) => {
+            if (currentStoring.current !== storing) return;
             setTarget({ ...target, names: [...target.names, secret.name] });
             const current = latestValue.current;
             const next = replacePastedSecret(current, storing.secret.value, secret.name);
