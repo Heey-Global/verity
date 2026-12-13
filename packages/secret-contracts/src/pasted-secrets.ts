@@ -235,6 +235,14 @@ function withoutTrailingPunctuation(value: string): string {
   return value.slice(0, end);
 }
 
+const SENTENCE_GOES_ON = /[ \t]+\S/uy;
+
+/** Whether text follows on the same line from `index`, read in place without copying. */
+function sentenceGoesOn(text: string, index: number): boolean {
+  SENTENCE_GOES_ON.lastIndex = index;
+  return SENTENCE_GOES_ON.test(text);
+}
+
 /** Credentials in `text`, ordered by position, never overlapping. */
 export function findPastedSecrets(text: string): PastedSecret[] {
   const found: PastedSecret[] = [];
@@ -247,8 +255,10 @@ export function findPastedSecrets(text: string): PastedSecret[] {
       // A sentence's period or a list's comma is not part of the value. No token format
       // ends in one; a password may, so there only when the sentence goes on after it.
       const kept = withoutTrailingPunctuation(value);
-      const sentenceGoesOn = /^[ \t]+\S/u.test(text.slice(match.index + match[0].length));
-      if (kept.length < value.length && (format.kind !== 'assignment' || sentenceGoesOn))
+      if (
+        kept.length < value.length &&
+        (format.kind !== 'assignment' || sentenceGoesOn(text, match.index + match[0].length))
+      )
         value = kept;
       const start = match.index + match[0].lastIndexOf(value);
       const end = start + value.length;
