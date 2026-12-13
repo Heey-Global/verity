@@ -900,7 +900,7 @@ it('retries retired cleanup after failure while retaining deny fences and perman
   const cleanupNetwork = vi
     .fn()
     .mockRejectedValueOnce(
-      new DockerError({ kind: 'network', message: 'Docker request timed out' }),
+      new DockerError({ kind: 'network', cause: new Error('Docker request timed out') }),
     )
     .mockResolvedValue(true);
   const host = new ProjectEgressHost(f.saved(), { ...f.deps, cleanupNetwork });
@@ -1474,7 +1474,7 @@ it('reports a failed transport recheck after refresh fails and revokes the relay
       .fn()
       .mockResolvedValueOnce(transport)
       .mockRejectedValueOnce(
-        new DockerError({ kind: 'network', message: 'Docker request timed out' }),
+        new DockerError({ kind: 'network', cause: new Error('Docker request timed out') }),
       ),
   });
   const identity = { projectId: binding.projectId, generation: binding.generation };
