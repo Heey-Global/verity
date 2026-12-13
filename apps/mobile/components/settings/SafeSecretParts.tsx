@@ -113,7 +113,10 @@ export function SecretValueSheet({
   initialValue = '',
   checkKey = safeKeyChanged,
 }: {
-  /** Prefills a new secret, as when a value pasted into a chat is stored instead. */
+  /**
+   * Prefills a new secret, as when a value pasted into a chat is stored instead.
+   * These and `checkKey` reset the form when they change: pass stable values.
+   */
   initialName?: string;
   initialValue?: string;
   /** Whether the Safe's key changed; mockups, which have no device key store, answer themselves. */

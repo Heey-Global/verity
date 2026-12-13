@@ -153,6 +153,8 @@ it('keeps the rest of the message as written when it removes a value', () => {
   const code = `config:\n    token: ${stripeKey}\n    retries:  3\n`;
   expect(withoutValue(code, stripeKey)).toBe('config:\n    token: \n    retries:  3\n');
   expect(withoutValue(`Use ${stripeKey} now`, stripeKey)).toBe('Use now');
+  expect(withoutValue(`${stripeKey} now`, stripeKey)).toBe('now');
+  expect(withoutValue(`Use ${stripeKey}`, stripeKey)).toBe('Use');
 });
 
 it('never stores into the project of a conversation the composer showed before', async () => {
@@ -214,4 +216,17 @@ it("leaves Send anyway to the caller's gate while an earlier message is on its w
   await screen.rerender(<Composer {...p} sending />);
   await fireEvent.press(screen.getByRole('button', { name: 'Send anyway' }));
   expect(p.onSend).not.toHaveBeenCalled();
+});
+
+it('keeps the add sheet open while the draft changes behind it', async () => {
+  mockClient.getProject.mockResolvedValue(manage);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save as secret' }));
+  expect(await screen.findByRole('button', { name: 'Save secret' })).toBeTruthy();
+  // A dictated word lands while the sheet is open, and for a moment the key is gone.
+  await screen.rerender(<Composer {...p} value="Use" />);
+  await screen.rerender(<Composer {...p} />);
+  expect(screen.getByRole('button', { name: 'Save secret' })).toBeTruthy();
+  expect(mockClient.getProject).toHaveBeenCalledTimes(1);
 });

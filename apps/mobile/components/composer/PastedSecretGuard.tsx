@@ -113,11 +113,14 @@ export function usePastedSecretGuard({
     setIgnored(new Set());
     setAsking(null);
     setSendWhen(null);
+    setTarget(null);
   }, [projectId]);
 
+  // A target is read once per project and kept while the draft changes, so an open
+  // add sheet survives a dictated word or a synced draft behind it.
+  const targetRead = target !== null;
   useEffect(() => {
-    setTarget(null);
-    if (!looking || !projectId) return;
+    if (!looking || !projectId || targetRead) return;
     let active = true;
     loadTarget(projectId)
       .then((next) => active && setTarget(next))
@@ -125,13 +128,13 @@ export function usePastedSecretGuard({
     return () => {
       active = false;
     };
-  }, [loadTarget, looking, projectId]);
+  }, [loadTarget, looking, projectId, targetRead]);
 
-  // Without a target the add sheet closes; it must not come back on its own, with the
-  // person's edits gone, once another target loads.
+  // Without a target, or in a locked conversation, the add sheet closes; it must not
+  // come back on its own, with the person's edits gone, once another target loads.
   useEffect(() => {
-    if (target === null) setStoring(null);
-  }, [target]);
+    if (target === null || disabled) setStoring(null);
+  }, [disabled, target]);
 
   const ignore = useCallback((secret: PastedSecret) => {
     setIgnored((current) => new Set([...current, secret.value]));
@@ -225,11 +228,15 @@ export function usePastedSecretGuard({
  * else stays as written: indentation in pasted code is not the guard's to change.
  */
 export function withoutValue(text: string, secret: string): string {
-  return text
+  const joined = text
     .split(secret)
-    .reduce((joined, part) =>
-      joined.endsWith(' ') && part.startsWith(' ') ? joined + part.slice(1) : joined + part,
+    .reduce((left, part) =>
+      left.endsWith(' ') && part.startsWith(' ') ? left + part.slice(1) : left + part,
     );
+  // At either edge there is no second space to join, only the one left behind.
+  const start = text.startsWith(secret) && joined.startsWith(' ') ? 1 : 0;
+  const end = text.endsWith(secret) && joined.endsWith(' ') ? joined.length - 1 : joined.length;
+  return joined.slice(start, end);
 }
 
 /** Above the field while the message holds a credential. */
