@@ -385,6 +385,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     this.projectInquiries = new ProjectInquiryStore(rootDb);
     this.sessionCoordination = new SessionCoordinationStore(rootDb);
     this.wikiOccasions = new WikiOccasionStore(rootDb);
+    this.safeDecoys = new SafeDecoyStore(rootDb);
     this.wikiMaintenance = new WikiMaintenanceStore(rootDb);
     this.sandboxUpdateState = new SandboxUpdateStateStore(rootDb);
     this.sandboxRepairIntents = new SandboxRepairIntentStore(rootDb);
@@ -433,6 +434,8 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   readonly sessionCoordination: SessionCoordinationStore;
   /** What a project's Wiki may need to reflect, until a maintenance run read it. */
   readonly wikiOccasions: WikiOccasionStore;
+  /** The trap secret Verity sets up in each project (ADR 0038). */
+  readonly safeDecoys: SafeDecoyStore;
   readonly wikiMaintenance: WikiMaintenanceStore;
   /** Automatic Sandbox repairs still owed after a failed recreate. */
   readonly sandboxUpdateState: SandboxUpdateStateStore;
@@ -618,11 +621,6 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   /** Built-in secrets (ADR 0035): metadata, ciphertext and wrapped owner keys. */
   get safeSecrets(): SafeSecretStore {
     return new SafeSecretStore(this.db);
-  }
-
-  /** The trap secret Verity sets up in each project (ADR 0038). */
-  get safeDecoys(): SafeDecoyStore {
-    return new SafeDecoyStore(this.db);
   }
 
   /** The Safe master key's escrow for the backup recovery key (ADR 0035). */
