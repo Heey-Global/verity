@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { View } from 'react-native';
@@ -100,6 +101,9 @@ export function usePastedSecretGuard({
   const target =
     loadedTarget !== null && loadedTarget.projectId === projectId ? loadedTarget : null;
   const loadTarget = useContext(PastedSecretTargetSource);
+  // The draft now, for a save that resolves after dictation or a sync changed it.
+  const latestValue = useRef(value);
+  latestValue.current = value;
 
   const hit = useMemo(
     () => findPastedSecrets(value).find((candidate) => !ignored.has(candidate.value)),
@@ -210,9 +214,10 @@ export function usePastedSecretGuard({
           onClose={() => setStoring(null)}
           onSaved={(secret) => {
             setTarget({ ...target, names: [...target.names, secret.name] });
-            const next = replacePastedSecret(value, storing.secret.value, secret.name);
+            const current = latestValue.current;
+            const next = replacePastedSecret(current, storing.secret.value, secret.name);
             onChangeText(next);
-            if (storing.send) setSendWhen({ text: next, from: value });
+            if (storing.send) setSendWhen({ text: next, from: current });
             setStoring(null);
           }}
         />

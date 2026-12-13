@@ -20,7 +20,7 @@ jest.mock('../../hooks/useAttachmentMenuAnchor', () => ({
   useAttachmentMenuAnchor: () => () => undefined,
 }));
 
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { createSafeSecret } from '../../lib/safeSecrets';
 import { Composer, type ComposerProps } from './Composer';
@@ -229,4 +229,27 @@ it('keeps the add sheet open while the draft changes behind it', async () => {
   await screen.rerender(<Composer {...p} />);
   expect(screen.getByRole('button', { name: 'Save secret' })).toBeTruthy();
   expect(mockClient.getProject).toHaveBeenCalledTimes(1);
+});
+
+it('names the secret in the draft as it is when the save completes', async () => {
+  mockClient.getProject.mockResolvedValue(manage);
+  let finish: (() => void) | undefined;
+  jest.mocked(createSafeSecret).mockImplementationOnce(
+    (_client, input) =>
+      new Promise((resolve) => {
+        finish = () => resolve({ id: 's1', name: input.name } as never);
+      }),
+  );
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save as secret' }));
+  await fireEvent.press(await screen.findByRole('button', { name: 'Save secret' }));
+  await waitFor(() => expect(finish).toBeDefined());
+
+  // A dictated word lands while the secret is being saved.
+  await screen.rerender(<Composer {...p} value={`${message} today`} />);
+  await act(async () => finish?.());
+  expect(p.onChangeText).toHaveBeenLastCalledWith(
+    'Use secret `STRIPE_SECRET_KEY` for checkout today',
+  );
 });

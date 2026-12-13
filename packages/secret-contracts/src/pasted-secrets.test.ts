@@ -112,9 +112,9 @@ describe('pasted secrets', () => {
     ['dotted text', 'a.b-c.d-e.'.repeat(20_000)],
     ['hyphenated text', 'a-b_c-'.repeat(33_000)],
   ])('scans 200 kB of %s in linear time', (_label, text) => {
-    const started = performance.now();
+    const started = Date.now();
     findPastedSecrets(text);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 
   it('reports overlapping shapes once, under the more specific format', () => {
