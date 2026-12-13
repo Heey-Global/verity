@@ -112,10 +112,11 @@ export function usePastedSecretGuard({
   const currentStoring = useRef(storing);
   currentStoring.current = storing;
 
-  const hit = useMemo(
-    () => findPastedSecrets(value).find((candidate) => !ignored.has(candidate.value)),
-    [value, ignored],
-  );
+  // A known format first, so the hint names the value Send would ask about.
+  const hit = useMemo(() => {
+    const open = findPastedSecrets(value).filter((candidate) => !ignored.has(candidate.value));
+    return open.find((candidate) => candidate.confidence === 'certain') ?? open[0];
+  }, [value, ignored]);
   const looking = hit !== undefined && !disabled;
 
   // The project it was read for, whatever the answer: "may not store" is an answer

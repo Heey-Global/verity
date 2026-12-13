@@ -383,3 +383,11 @@ it('asks about each credential before Send anyway sends them all', async () => {
   await fireEvent.press(screen.getByRole('button', { name: 'Send anyway' }));
   expect(p.onSend).toHaveBeenCalledTimes(1);
 });
+
+it('names a known key in the hint before a value that only might be one', async () => {
+  mockClient.getProject.mockResolvedValue(code);
+  const p = props({ value: `Cache aZ3kQ9mW2xR7tY5uP8vB4nC6dE1fG0hJ then ${message}` });
+  const screen = await render(<Composer {...p} />);
+  expect(screen.getByText('Stripe live key in your message')).toBeTruthy();
+  expect(screen.queryByText('Possible key in your message')).toBeNull();
+});
