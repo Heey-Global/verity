@@ -217,7 +217,7 @@ const SAFE_DEVICE_ALERT_KINDS: ReadonlySet<unknown> = new Set([
  * project; the secrets page reads the stop from the current server, under the viewer's
  * own rights, so a push left over from another server shows nothing of its own.
  */
-export function parseSecretSafeCanaryPush(data: unknown): { projectId: string } | null {
+function parseSecretSafeCanaryPush(data: unknown): { projectId: string } | null {
   if (data === null || typeof data !== 'object') return null;
   const { kind, projectId } = data as { kind?: unknown; projectId?: unknown };
   return kind === 'secret-safe-canary' && typeof projectId === 'string' && projectId !== ''
