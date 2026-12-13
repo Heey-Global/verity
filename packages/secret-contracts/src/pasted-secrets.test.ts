@@ -92,6 +92,12 @@ describe('pasted secrets', () => {
     expect(hit!.value).toContain(secret);
   });
 
+  it.each([';', '.'])('keeps a .env password that ends in %s whole', (mark) => {
+    const value = random(12) + '7' + mark;
+    const [hit] = findPastedSecrets(`DB_PASSWORD=${value}\nPORT=5432`);
+    expect(hit!.value).toBe(value);
+  });
+
   // Pasting a `.env` file is the usual way a password reaches a chat.
   it.each([
     ['DB_PASSWORD', 'Password'],

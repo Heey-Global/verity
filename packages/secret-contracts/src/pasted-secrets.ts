@@ -43,7 +43,7 @@ export const PASTED_SECRET_FORMATS: readonly PastedSecretFormat[] = [
     label: 'Private key',
     suggestedName: 'PRIVATE_KEY',
     pattern:
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/gu,
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,16384}?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/gu,
     example: (r) =>
       ['-----BEGIN ', 'PRIVATE KEY-----\n', r(64), '\n-----END ', 'PRIVATE KEY-----'].join(''),
   },
@@ -231,8 +231,12 @@ export function findPastedSecrets(text: string): PastedSecret[] {
   for (const format of PASTED_SECRET_FORMATS) {
     for (const match of text.matchAll(format.pattern)) {
       let value = match.groups?.value ?? match[0];
-      // A sentence's period or a list's comma is not part of the value; no format ends in one.
-      value = value.replace(/[.,;]+$/u, '');
+      // A sentence's period or a list's comma is not part of the value. No token format
+      // ends in one; a password may, so there only when the sentence goes on after it.
+      const trailing = /[.,;]+$/u.exec(value)?.[0];
+      const sentenceGoesOn = /^[ \t]+\S/u.test(text.slice(match.index + match[0].length));
+      if (trailing && (format.kind !== 'assignment' || sentenceGoesOn))
+        value = value.slice(0, -trailing.length);
       const start = match.index + match[0].lastIndexOf(value);
       const end = start + value.length;
       if (overlaps(start, end)) continue;
