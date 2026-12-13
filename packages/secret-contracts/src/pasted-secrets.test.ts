@@ -117,6 +117,13 @@ describe('pasted secrets', () => {
     expect(Date.now() - started).toBeLessThan(3_000);
   });
 
+  it('holds a password in pasted JSON and keeps only the value', () => {
+    const value = random(10) + '7!';
+    const [hit, ...rest] = findPastedSecrets(`{"user": "app", "password": "${value}"}`);
+    expect(rest).toEqual([]);
+    expect(hit).toMatchObject({ value, kind: 'assignment', suggestedName: 'PASSWORD' });
+  });
+
   it('reports overlapping shapes once, under the more specific format', () => {
     const value = 'sk-' + 'ant-api03-' + random(40);
     expect(findPastedSecrets(value).map((hit) => hit.kind)).toEqual(['anthropic']);

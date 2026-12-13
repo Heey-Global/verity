@@ -358,3 +358,14 @@ it('does not write a save that ends after the conversation changed', async () =>
   await act(async () => finish?.());
   expect(p.onChangeText).not.toHaveBeenCalled();
 });
+
+it('sends without asking once the person chose Ignore on the hint', async () => {
+  // As agreed: the question is for a value the person has not looked at yet.
+  mockClient.getProject.mockResolvedValue(code);
+  const p = props();
+  const screen = await render(<Composer {...p} />);
+  await fireEvent.press(await screen.findByRole('button', { name: 'Ignore' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Send message' }));
+  expect(p.onSend).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button', { name: 'Send anyway' })).toBeNull();
+});
