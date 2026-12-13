@@ -94,7 +94,12 @@ export function EmergencyStopNotice({
     <>
       <HintBox
         title={notice.title}
-        message={signature.error === undefined ? notice.message : signature.error}
+        message={
+          signature.error ??
+          (browser || signature.unavailable === undefined
+            ? notice.message
+            : `${notice.message} ${signature.unavailable}`)
+        }
       >
         {browser ? (
           <Button
@@ -116,6 +121,7 @@ export function EmergencyStopNotice({
             label="Resume with Face ID"
             size="small"
             loading={signature.deciding}
+            disabled={signature.unavailable !== undefined}
             onPress={resume}
           />
         )}

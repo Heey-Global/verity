@@ -174,6 +174,19 @@ it('sends a device that does not approve secrets yet to Secret approvals', async
   expect(emergencyStop.resume).not.toHaveBeenCalled();
 });
 
+it('says up front why this device cannot resume', async () => {
+  mockReadiness.mockResolvedValue({
+    state: 'unavailable',
+    message: 'This device has no secure hardware for approvals.',
+  });
+  const { client, emergencyStop } = fakeClient(canary);
+  await render(<ProjectSecretsView client={client} projectId="shop" doppler={false} />);
+  expect(await screen.findByText(/no secure hardware for approvals\.$/)).toBeTruthy();
+  await fireEvent.press(screen.getByText('Resume with Face ID'));
+  expect(screen.queryByText('Resume')).toBeNull();
+  expect(emergencyStop.resume).not.toHaveBeenCalled();
+});
+
 it('shows nothing of the stop to members without Manage', async () => {
   const { client, emergencyStop } = fakeClient(canary, false);
   await render(<ProjectSecretsView client={client} projectId="shop" doppler={false} />);
