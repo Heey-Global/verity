@@ -17,13 +17,13 @@ export const ignore = () => undefined;
 // Assembled at runtime so no scanner mistakes the sample for a leaked key.
 const SAMPLE_KEY = 'sk_' + 'live_' + 'aZ3kQ9mW2xR7tY5uP8vB4nC6';
 
-export const MESSAGE = `Use this key for the webhook test: ${SAMPLE_KEY}`;
+const MESSAGE = `Use this key for the webhook test: ${SAMPLE_KEY}`;
 export const PASTED = findPastedSecrets(MESSAGE)[0]!;
 export const REPLACED = replacePastedSecret(MESSAGE, SAMPLE_KEY, 'STRIPE_SECRET_KEY');
 
 // Every Safe call stays pending, so the add sheet shows as it opens.
 const pending = () => new Promise<never>(() => undefined);
-export const MOCK_CLIENT = {
+const MOCK_CLIENT = {
   safeSecrets: { hybridImportKey: pending, importKey: pending, list: pending },
 } as unknown as VerityClient;
 

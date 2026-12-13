@@ -269,7 +269,7 @@ export function withoutValue(text: string, secret: string): string {
 }
 
 /** Above the field while the message holds a credential. */
-export function PastedSecretHint({
+function PastedSecretHint({
   secret,
   canStore,
   onStore,
