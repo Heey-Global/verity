@@ -1893,15 +1893,17 @@ export default function MeetingScreen() {
     </View>
   );
 
+  // One handler for every question field, and for the guard that may edit it.
+  const editQuestion = (text: string) => {
+    askClearedAfterSend.current = false;
+    setInsightQuestion(text);
+  };
+  const askQuestion = () => void openResearch(insightQuestion, 'request');
   const askDisabled = !insightQuestion.trim() || sendingInsight;
   const askComposer = (autoFocus: boolean, onClose?: () => void) => (
     <View style={styles.composerPanel}>
       {composerMode('ask', onClose)}
-      <PastedSecretGate
-        value={insightQuestion}
-        onChangeText={setInsightQuestion}
-        onSend={() => void openResearch(insightQuestion, 'request')}
-      >
+      <PastedSecretGate value={insightQuestion} onChangeText={editQuestion} onSend={askQuestion}>
         {(send) => (
           <View style={styles.composer}>
             <View style={styles.composerChip}>
@@ -1920,10 +1922,7 @@ export default function MeetingScreen() {
               submitBehavior="submit"
               returnKeyType="send"
               value={insightQuestion}
-              onChangeText={(text) => {
-                askClearedAfterSend.current = false;
-                setInsightQuestion(text);
-              }}
+              onChangeText={editQuestion}
               onSubmitEditing={send}
               style={styles.composerInput}
             />
@@ -2889,16 +2888,13 @@ export default function MeetingScreen() {
                 footer={
                   <PastedSecretGate
                     value={insightQuestion}
-                    onChangeText={setInsightQuestion}
-                    onSend={() => void openResearch(insightQuestion, 'request')}
+                    onChangeText={editQuestion}
+                    onSend={askQuestion}
                   >
                     {(send) => (
                       <AskVerityField
                         value={insightQuestion}
-                        onChangeText={(text) => {
-                          askClearedAfterSend.current = false;
-                          setInsightQuestion(text);
-                        }}
+                        onChangeText={editQuestion}
                         onSubmit={send}
                         sending={sendingInsight}
                         model={modelChoice?.effective}

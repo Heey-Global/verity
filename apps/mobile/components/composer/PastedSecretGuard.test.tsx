@@ -448,8 +448,17 @@ describe('a field outside the composer, as on the meeting screen', () => {
       'Add a meeting note',
       'AskVerityField',
     ]);
-    for (const gate of gates) expect(gate).toMatch(/(?:onPress|onSubmit)=\{send\}/u);
+    for (const gate of gates) {
+      expect(gate).toMatch(/(?:onPress|onSubmit)=\{send\}/u);
+      // Inside, the sender is only the gate's `onSend`; the field itself sends `send`.
+      expect(gate.match(/\b(?:submitNote|askQuestion|openResearch)\b/gu)).toHaveLength(1);
+    }
+    // Outside the gates the note and question senders are only defined, never used.
     const outside = gates.reduce((rest, gate) => rest.replace(gate, ''), source);
-    expect(outside).not.toMatch(/=\{submitNote\}|=\{\(\) => void openResearch\(insightQuestion/u);
+    expect(outside.match(/\bsubmitNote\b/gu)).toEqual(['submitNote']);
+    expect(outside.match(/\baskQuestion\b/gu)).toEqual(['askQuestion']);
+    expect(outside.match(/openResearch\(insightQuestion\b/gu)).toEqual([
+      'openResearch(insightQuestion',
+    ]);
   });
 });
