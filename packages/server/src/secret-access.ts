@@ -17,6 +17,8 @@ import {
 } from '@verity/secret-contracts';
 import {
   accessSafeSecretProtection,
+  assertSafeDecoyCapability,
+  createSafeDecoy,
   assertSecretSafeOperation,
   importSafeSecret,
   issueSecretPlaceholder,
@@ -356,6 +358,7 @@ const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   'protected-delivery': 'deliver built-in secrets with protection enforced on the connection',
   'secret-protection': 'enforce device-signed approvals for protected secrets',
   'emergency-stop': 'enforce project secret emergency stops',
+  'secret-decoy': 'set up trap secrets that stop a project when an agent reaches for one',
 };
 
 /** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
@@ -373,6 +376,7 @@ const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   'secret-protection',
   'protected-delivery',
   'emergency-stop',
+  'secret-decoy',
 ]);
 
 function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {
@@ -415,6 +419,12 @@ export interface SafeStorageClient {
     nextOwner: SafeKeyOwner;
     nextOwnerKey?: WrappedOwnerKey | undefined;
   }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }>;
+  /** Whether the Safe sets up trap secrets; asked quietly, as Verity does so on its own. */
+  decoyAvailable?(): Promise<boolean>;
+  /** Has the Safe create a trap secret and mark it as a canary (ADR 0038). */
+  decoy?(
+    input: Omit<Parameters<typeof createSafeDecoy>[0], 'socketPath'>,
+  ): ReturnType<typeof createSafeDecoy>;
 }
 
 /**
@@ -455,6 +465,19 @@ export function createSafeStorageClient(socketPath: string | undefined): SafeSto
         throw error;
       }
     },
+    ...(socketPath === undefined
+      ? {}
+      : {
+          decoyAvailable: () =>
+            assertSafeDecoyCapability(socketPath).then(
+              () => true,
+              () => false,
+            ),
+          decoy: async (input) => {
+            const path = await requireSafe(socketPath, 'secret-decoy');
+            return createSafeDecoy({ socketPath: path, ...input });
+          },
+        }),
     reseal: async (input) => {
       const path = await requireSafe(socketPath, 'reseal');
       try {

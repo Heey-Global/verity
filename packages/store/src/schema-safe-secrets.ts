@@ -89,6 +89,15 @@ interface SecretDestinationsTable {
   created_at: ColumnType<Date, string | undefined, never>;
 }
 
+/** The trap secret Verity set up in a project, or that the trap is off (ADR 0038). */
+interface SafeDecoysTable {
+  project_id: string;
+  /** The current trap; null once it is gone. */
+  secret_id: string | null;
+  turned_off_by: string | null;
+  turned_off_at: ColumnType<Date | null, string | null | undefined, string | null>;
+}
+
 export interface SafeSecretsDatabase {
   safe_owner_keys: SafeOwnerKeysTable;
   safe_secrets: SafeSecretsTable;
@@ -97,4 +106,5 @@ export interface SafeSecretsDatabase {
   safe_key_escrow: SafeKeyEscrowTable;
   safe_key_escrow_events: SafeKeyEscrowEventsTable;
   secret_destinations: SecretDestinationsTable;
+  safe_decoys: SafeDecoysTable;
 }

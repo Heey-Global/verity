@@ -515,6 +515,19 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('POST', '/projects/:id/safe-secrets/emergency-stop/resume'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
+  // The trap secret Verity sets up (ADR 0038): seen, turned off and on with Manage.
+  [
+    routeScopeKey('GET', '/projects/:id/safe-secrets/decoy'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/safe-secrets/decoy'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('DELETE', '/projects/:id/safe-secrets/decoy'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
   [
     routeScopeKey('GET', '/projects/:id/safe-secrets/import-key'),
     { kind: 'project', parameter: 'id', permission: 'manage' },

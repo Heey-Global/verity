@@ -5,7 +5,7 @@ import {
   type DeviceSignedApproval,
   type SecretProtection,
 } from '@verity/secret-contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   ManagedDevServerApprovalNeededError,
@@ -13,6 +13,7 @@ import {
   managedDevServerApprovalRequest,
 } from './managed-dev-server-device-approval.js';
 import { ManagedDevServerError } from './managed-dev-server-error.js';
+import type { TripCanaries } from './safe-canary-trip.js';
 import { builtinSecretSources } from './project-secret-sources.js';
 import {
   MANAGED_DEV_SERVER_APPROVAL,
@@ -52,7 +53,9 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const ISSUED = Date.parse('2026-12-12T10:00:00Z');
 const HOUR = 60 * 60 * 1000;
 
-function setup(options: { protection?: SecretProtection; now?: number } = {}) {
+function setup(
+  options: { protection?: SecretProtection; now?: number; tripCanaries?: TripCanaries } = {},
+) {
   const stored = new Map<string, unknown>();
   const cleared: string[] = [];
   const deps: SignedSecretApprovalDeps = {
@@ -71,6 +74,7 @@ function setup(options: { protection?: SecretProtection; now?: number } = {}) {
   };
   const approvals = createManagedDevServerDeviceApproval({
     ...deps,
+    tripCanaries: options.tripCanaries,
     store: {
       ...deps.store,
       managedDevServers: {
@@ -110,6 +114,16 @@ async function signed(
 }
 
 describe('device-signed approvals of managed dev servers (ADR 0038)', () => {
+  it('never starts a server bound to a trap secret and trips it, approved or not', async () => {
+    const tripCanaries = vi.fn<TripCanaries>(async () => undefined);
+    const { approvals, deps, stored } = setup({ protection: 'canary', tripCanaries });
+    stored.set('shop-preview', await signed(deps));
+    await expect(approvals.forStart('shop', request)).rejects.toBeInstanceOf(
+      ManagedDevServerApprovalNeededError,
+    );
+    expect(tripCanaries).toHaveBeenCalledWith('shop', [{ id: 'sec-1', projectId: 'shop' }]);
+  });
+
   it('stores an approval of protected secrets only with a statement for the shown server', async () => {
     const { approvals, deps } = setup();
     const approval = await signed(deps);

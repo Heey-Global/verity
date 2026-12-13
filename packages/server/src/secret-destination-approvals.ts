@@ -22,6 +22,7 @@ import {
   type SignedSecretApprovalDeps,
 } from './signed-secret-approvals.js';
 import type { SecretAuditLog } from './secret-audit-log.js';
+import { tripCardCanaries, type TripCanaries } from './safe-canary-trip.js';
 import { permissionEvent } from './permission-decision-authority.js';
 import { recordSecretDestinationChange } from './secret-destination-routes.js';
 import { createSecretDestinationPolicy } from './secret-destination-policy.js';
@@ -48,6 +49,8 @@ export function createSecretDestinationApprovals(deps: {
   audit?: Pick<SecretAuditLog, 'append'>;
   /** The Safe's protection state; without it, cards describe no protection (ADR 0038). */
   protectionOf?: SignedSecretApprovalDeps['protectionOf'];
+  /** Trips trap secrets in the Safe; without it, a trap is still refused, unrecorded. */
+  tripCanaries?: TripCanaries;
 }) {
   const policy = createSecretDestinationPolicy(deps.store);
   const { protectionOf } = deps;
@@ -75,6 +78,17 @@ export function createSecretDestinationApprovals(deps: {
   };
 
   return {
+    /**
+     * Whether the request reaches for a trap secret, which is then tripped instead of
+     * shown on a card (ADR 0038). The caller refuses it with `CANARY_TRIPPED_MESSAGE`.
+     */
+    tripCanary: async (projectId: string, toolName: string, request: unknown) =>
+      tripCardCanaries(
+        deps.tripCanaries,
+        projectId,
+        await secretApproval(projectId, toolName, request),
+      ),
+
     /**
      * The card's destination field, or nothing when every secret already has destinations;
      * for a command, how each of its secrets reaches the program (ADR 0036).

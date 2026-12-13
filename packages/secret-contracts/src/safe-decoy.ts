@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 import { safeSecretNameSchema } from './safe-storage.js';
 
 /**

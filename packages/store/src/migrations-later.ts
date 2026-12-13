@@ -860,3 +860,20 @@ migrations['0271_safe_secret_pending_import'] = {
     await sql`alter table safe_secrets drop column pending_import`.execute(db);
   },
 };
+migrations['0272_safe_decoys'] = {
+  // The trap secret Verity sets up in a project (ADR 0038), and whether someone turned
+  // the trap off there, so it is not set up again.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table safe_decoys (
+      project_id text primary key references projects(id) on delete cascade,
+      secret_id text unique references safe_secrets(id) on delete set null,
+      turned_off_by text,
+      turned_off_at timestamptz,
+      check ((turned_off_by is null) = (turned_off_at is null)),
+      check (secret_id is null or turned_off_at is null)
+    )`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table safe_decoys`.execute(db);
+  },
+};
