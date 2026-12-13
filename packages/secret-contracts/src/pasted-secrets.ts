@@ -51,7 +51,8 @@ export const PASTED_SECRET_FORMATS: readonly PastedSecretFormat[] = [
     kind: 'url-credentials',
     label: 'URL with a password',
     suggestedName: 'DATABASE_URL',
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s/@]+@[^\s'"`<>)]+/giu,
+    // Bounded scheme: an unbounded one rescans long dotted text from every word.
+    pattern: /\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@]+:[^\s/@]+@[^\s'"`<>)]+/giu,
     example: (r) => 'postgres://app:' + r(16) + '@db.example.com:5432/app',
   },
   {
@@ -144,7 +145,7 @@ export const PASTED_SECRET_FORMATS: readonly PastedSecretFormat[] = [
     suggestedName: 'PASSWORD',
     pattern:
       // A prefix is part of the key, so `.env` lines such as DB_PASSWORD=… match too.
-      /(?<![A-Za-z0-9_-])(?<key>[A-Za-z0-9_-]*?(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret))\s*[:=]\s*["']?(?<value>[^\s"'`]{8,})/giu,
+      /(?<![A-Za-z0-9_-])(?<key>[A-Za-z0-9_-]{0,64}?(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret))\s*[:=]\s*["']?(?<value>[^\s"'`]{8,})/giu,
     example: (r) => 'password=' + r(8) + '7!',
   },
 ];

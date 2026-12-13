@@ -106,6 +106,17 @@ describe('pasted secrets', () => {
     expect(safeSecretNameSchema.safeParse(hit!.suggestedName).success).toBe(true);
   });
 
+  // Checked on every keystroke: a pattern that rescans from each word turns a long
+  // pasted log into seconds of frozen typing (12 s for this text before the bounds).
+  it.each([
+    ['dotted text', 'a.b-c.d-e.'.repeat(20_000)],
+    ['hyphenated text', 'a-b_c-'.repeat(33_000)],
+  ])('scans 200 kB of %s in linear time', (_label, text) => {
+    const started = performance.now();
+    findPastedSecrets(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it('reports overlapping shapes once, under the more specific format', () => {
     const value = 'sk-' + 'ant-api03-' + random(40);
     expect(findPastedSecrets(value).map((hit) => hit.kind)).toEqual(['anthropic']);
