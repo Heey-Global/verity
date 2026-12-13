@@ -81,6 +81,8 @@ function fakeClient(options: { manage: boolean; administrator?: boolean; backup?
     emergencyStop: {
       get: jest.fn(async () => ({ projectId: 'shop', stopped: false, lastSequence: 0 })),
     },
+    // No trap yet, so the Advanced group stays hidden (ADR 0038).
+    decoy: { get: jest.fn(async () => ({ state: 'none' as const })) },
   };
   const client = {
     safeSecrets,

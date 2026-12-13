@@ -370,3 +370,10 @@ export {
   type SecretApprovalDelivery,
   type SecretApprovalEntry,
 } from './secret-approval-card.js';
+export {
+  SAFE_DECOY_CATALOG,
+  SAFE_DECOY_OPERATION,
+  pickSafeDecoyName,
+  safeDecoyNameSchema,
+  type SafeDecoyName,
+} from './safe-decoy.js';

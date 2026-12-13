@@ -26,7 +26,8 @@ export async function accessSafeEmergency(socketPath: string, request: SafeEmerg
   if (
     (request.action === 'incidents' && (incidents === undefined || through === undefined)) ||
     (request.action === 'delivery-status' && delivered === undefined) ||
-    (request.action === 'delivered' && checkpointed === undefined)
+    (request.action === 'delivered' && checkpointed === undefined) ||
+    (request.action === 'attempt' && result.data.triggered === undefined)
   )
     return throwApprovalFailure(answer);
   return result.data;

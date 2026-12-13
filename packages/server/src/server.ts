@@ -71,7 +71,8 @@ import { installSafeSecretShares } from './safe-secret-share-routes.js';
 import { installSafeApprovalDeviceRoutes } from './safe-approval-device-routes.js';
 import { installSafeDevicePairing } from './safe-device-pairing.js';
 import { installSafeEmergencyRoutes } from './safe-emergency-routes.js';
-import { installSafeSecrets } from './safe-secret-routes.js';
+import { installSafeDecoys } from './safe-decoy-routes.js';
+import { installSafeSecrets, recordSafeSecretChange } from './safe-secret-routes.js';
 import { installSecretDestinations } from './secret-destination-routes.js';
 import { installProjectPullRequests } from './server-project-pull-requests.js';
 import { createPrRepairTurns } from './server-pr-repair.js';
@@ -389,6 +390,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     }
     installSafeSecretShares(app, safeSecrets);
     installSecretDestinations(app, safeSecrets);
+    installSafeDecoys(app, {
+      ...safeSecrets,
+      dopplerNames: async (projectId, personId) =>
+        personId !== undefined
+          ? safeSecrets.defaultDopplerNames(projectId, personId)
+          : (await safeSecrets.hasDefaultDoppler?.(projectId)) === false
+            ? []
+            : undefined,
+      record: (userId, action) => recordSafeSecretChange(safeSecrets.audit, userId, { action }),
+    });
   }
   installProjectContext(app, ctx);
   const { wikiProposals, installWikiFiles } = createServerWikiProposals(app, ctx);

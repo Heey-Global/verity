@@ -86,8 +86,9 @@ For a protected secret:
   recognises its receipt and returns the same ciphertext.
 - A person who manages the secret switches device protection on or off on the
   secret's page in the app, each time with a signed `protection` statement. The
-  browser shows the state but cannot change it. Marking a secret as a canary
-  is not offered yet.
+  browser shows the state but cannot change it. A person cannot mark a secret
+  as a canary; Verity sets up the one trap secret of a project itself (see
+  Canaries).
 
 ### Device keys
 
@@ -350,6 +351,32 @@ protection change to a canary must name its active revision. Remove the
 canary protection with that signed change before replacing the decoy. Any
 attempt to use it, signed or not, starts the emergency stop for the
 project it was used in and, if the canary is shared, for its own project too.
+
+Few people would set up a decoy by hand, so Verity sets up one trap secret per
+project on its own: once the project keeps secrets of its own and the Safe has
+at least one approval device, without which a stop could not be lifted again.
+The Server picks a name from a fixed list of credentials an agent would reach
+for but no task needs, skipping names the project already uses, including those
+of its default Doppler config that a bare name would also reach. When it cannot
+read those Doppler names, it waits for a person with access to open the
+project's secrets. The Safe's `secret-decoy` operation generates the value,
+seals it like any stored secret and marks it as a canary in one step. This needs
+no device: unsigned, the Safe only adds a canary to a secret without a
+protection entry, which takes no capability away from a real secret. The trap
+is listed to agents like every other secret; the app marks it for people.
+
+The trap trips on the attempt, not on an approval. Before a card for a command,
+an HTTP request or a dev-server start appears, the Server asks the Safe to
+`attempt` the named secrets. When one is a canary, the Safe stops the projects
+and the Server refuses the call without a card, telling the agent only that
+the project's secrets are stopped. A card waiting from before is retired the
+same way. The Safe still trips the canary on any later use, so a Server that
+skipped the attempt changes nothing.
+
+A person with Manage turns the trap off on a device with a signed `protection`
+statement of `none`; the Server then deletes the trap secret and remembers that
+the trap is off, so Verity sets up none until it is turned on again. A trap
+cannot be deleted while it is still a canary.
 The Safe commits the stop and its audit entry together. An alert stays queued
 until the Server has submitted it to the push provider for every registered
 device of the affected project's members. The queue survives either service
@@ -468,7 +495,8 @@ Delivered in separate pull requests:
    the log, and the `device-approval` operation.
 3. Safe: protection states, signature checks for brokered HTTP, release,
    placeholders and imports, consumed approval IDs.
-4. Safe and Server: emergency stop, canaries and the security alert.
+4. Safe and Server: emergency stop, canaries and the security alert; the
+   trap secret Verity sets up and trips on the attempt.
 5. Server and app: device key in secure hardware, approval card, secret
    protection, approval devices, emergency stop and alert screens.
 6. Security review of the rollout, recorded in this ADR.

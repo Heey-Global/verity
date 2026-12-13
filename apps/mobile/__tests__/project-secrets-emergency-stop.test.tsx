@@ -86,6 +86,7 @@ function fakeClient(state: EmergencyStopState, manage = true) {
         secrets: [secret('stripe', 'STRIPE_SECRET_KEY'), secret('backup', 'STRIPE_BACKUP_KEY')],
       })),
       emergencyStop,
+      decoy: { get: jest.fn(async () => ({ state: 'none' })) },
     },
     getProject: async () => ({
       project: { id: 'shop', name: 'Shop', owner: 'local', repo: 'shop', kind: 'local' },

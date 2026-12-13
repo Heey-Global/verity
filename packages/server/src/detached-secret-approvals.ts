@@ -131,6 +131,8 @@ export function configureDetachedSecretApprovals(input: {
     toolName: string,
     request: unknown,
   ) => Promise<Record<string, unknown>>;
+  /** Trips a trap secret a waiting card names, instead of showing it (ADR 0038). */
+  tripCanary?: (projectId: string, toolName: string, request: unknown) => Promise<boolean>;
 }): void {
   const { conductor, store, approvals, gateway } = input;
   const requestFor = (record: BrokeredToolApprovalRecord, historic = false) => {
@@ -224,6 +226,17 @@ export function configureDetachedSecretApprovals(input: {
       for (const record of pending) {
         const request = requestFor(record);
         const bindings = () => listProjectSecretSources(store, record.projectId);
+        // A card waiting since before its secret became a trap is not shown: the attempt
+        // trips the trap now, as a new request would (ADR 0038).
+        const trapped =
+          request !== undefined &&
+          (await input
+            .tripCanary?.(record.projectId, record.toolName, request.input)
+            .catch(() => false));
+        if (request && trapped === true) {
+          await approvals.retirePending(record.id, sessionId);
+          continue;
+        }
         if (request && (await matchesCurrentSnapshot(record))) {
           // One card that cannot be presented must not hide the others; the decision
           // route still checks its snapshot.
@@ -315,6 +328,7 @@ export function installDetachedSecretApprovals(
         : {
             presentation: (projectId: string, toolName: string, request: unknown) =>
               deps.secretDestinationApprovals!.presentation(projectId, toolName, request),
+            tripCanary: deps.secretDestinationApprovals.tripCanary,
           }),
       canExecute: (userId, projectId) =>
         canExecuteAs(
@@ -360,5 +374,8 @@ export function installDetachedSecretApprovals(
     ...(deps.signedApprovalHold === undefined
       ? {}
       : { takeDeviceApproval: deps.signedApprovalHold.take }),
+    ...(deps.secretDestinationApprovals === undefined
+      ? {}
+      : { tripCanary: deps.secretDestinationApprovals.tripCanary }),
   };
 }

@@ -37,6 +37,7 @@ import { repositoriesSpec } from './repositories';
 import { replacedRepositorySpec } from './replaced-repository';
 import { secretSafeSpec } from './secret-safe';
 import { safeApprovalDevicesSpec } from './safe-approval-devices';
+import { safeAutoCanarySpec } from './safe-auto-canary';
 import { safeEmergencyStopSpec } from './safe-emergency-stop';
 import { sourceActionsSpec } from './source-actions';
 import { teamInvitationsSpec } from './team-invitations';
@@ -52,6 +53,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   secretSafeSpec,
   safeApprovalDevicesSpec,
   safeEmergencyStopSpec,
+  safeAutoCanarySpec,
   deviceSignedApprovalsSpec,
   secretProtectionSpec,
   dockerToolSpec,

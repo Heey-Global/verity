@@ -88,6 +88,8 @@ export interface SafeSecretRouteDeps {
    * empty without a default binding, undefined when they cannot be read.
    */
   defaultDopplerNames(projectId: string, userId: string): Promise<readonly string[] | undefined>;
+  /** Whether bare names also reach a default Doppler config, readable only with a person's access. */
+  hasDefaultDoppler?(projectId: string): Promise<boolean>;
   audit: Pick<SecretAuditLog, 'append'>;
   /** Live placeholders, renewed at once when a secret loses a destination (ADR 0036). */
   placeholderLeases?: Pick<SecretPlaceholderLeases, 'refresh'>;
@@ -98,6 +100,7 @@ export interface SafeSecretRouteContext extends SafeSecretRouteDeps {
     EventStore,
     | 'getProject'
     | 'safeSecrets'
+    | 'safeDecoys'
     | 'secretDestinations'
     | 'hasProjectPermission'
     | 'isActiveAdministrator'
@@ -386,15 +389,18 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
         'Open the secret again before changing its protection.',
       );
 
-    // Canaries need their own stop handling in the app first.
+    // Verity sets up the only canary of a project itself (ADR 0038).
     if (statement?.kind === 'protection' && statement.protection === 'canary') {
       return refuse(
         reply,
         409,
         'safe_protection_activation_unavailable',
-        'Marking a secret as a canary is not available yet.',
+        'Marking a secret as a canary is not available.',
       );
     }
+    // The trap is turned off as a whole, so it is not left behind as an ordinary secret.
+    if (signed !== undefined && (await ctx.store.safeDecoys.get(projectId))?.secretId === secretId)
+      return refuse(reply, 409, 'secret_is_trap', 'Turn the trap off to remove this secret.');
 
     const ownerKey =
       signed === undefined ? undefined : await ctx.store.safeSecrets.ownerKeyById(keyId);
@@ -483,6 +489,9 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     );
     // Destinations (ADR 0036) are managed where the secret lives and apply wherever it is used.
     const destinations = await ctx.store.secretDestinations.ofBuiltin(visible.map(({ id }) => id));
+    // The trap Verity set up (ADR 0038) is marked only for those who manage the project,
+    // who also turn it off; everyone else sees it like any other secret.
+    const decoy = manages ? (await ctx.store.safeDecoys.get(projectId))?.secretId : undefined;
     // Shared secrets are listed where they are used, but managed in their own project.
     return {
       // The app binds "Only me" values to the person saving them.
@@ -493,6 +502,7 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
               ...view(secret, viewer),
               destinations: destinations.get(secret.id) ?? [],
               sharedWith: shares.get(secret.id) ?? [],
+              ...(secret.id === decoy ? { decoy: true } : {}),
             }
           : {
               ...view(secret, viewer),
@@ -852,6 +862,9 @@ export function installSafeSecrets(app: FastifyInstance, ctx: SafeSecretRouteCon
     const userId = viewerId(request);
     if ((await ctx.store.safeSecrets.get(projectId, params.data.secretId)) === undefined)
       return reply.code(404).send({ error: 'secret not found' });
+    // A trap goes only with its canary, signed off on a device (ADR 0038).
+    if ((await ctx.store.safeDecoys.get(projectId))?.secretId === params.data.secretId)
+      return refuse(reply, 409, 'secret_is_trap', 'Turn the trap off to remove this secret.');
     try {
       await ctx.store.safeSecrets.delete({
         projectId,

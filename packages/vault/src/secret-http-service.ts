@@ -29,6 +29,7 @@ import {
   SAFE_DEVICE_APPROVAL_OPERATION,
   SAFE_SECRET_PROTECTION_OPERATION,
   SAFE_EMERGENCY_STOP_OPERATION,
+  SAFE_DECOY_OPERATION,
   type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 import { z } from 'zod';
@@ -42,6 +43,7 @@ import {
   assertResealAllowed,
   authorizeHttp,
 } from './secret-safe-protection.js';
+import { decoyFrameSchema, serveDecoy } from './secret-safe-decoy.js';
 import { deliveryFrame, protectionRequiredFrameSchema } from './secret-safe-delivery-frame.js';
 import {
   builtinSecretSchema,
@@ -190,7 +192,8 @@ export type SecretSafeOperation =
   | 'device-security-alerts'
   | 'protected-delivery'
   | typeof SAFE_SECRET_PROTECTION_OPERATION
-  | typeof SAFE_EMERGENCY_STOP_OPERATION;
+  | typeof SAFE_EMERGENCY_STOP_OPERATION
+  | typeof SAFE_DECOY_OPERATION;
 
 /** The Safe's fixed limits; the Server cannot widen them. */
 const PROFILE = {
@@ -769,6 +772,7 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
               'device-security-alerts',
               'protected-delivery',
               SAFE_EMERGENCY_STOP_OPERATION,
+              SAFE_DECOY_OPERATION,
             ]),
       ];
       writeFrame(socket, { type: 'status', operations }, true);
@@ -866,6 +870,11 @@ async function serveConnection(socket: Socket, context: ConnectionContext): Prom
     if (imported.success) {
       if (keyring === undefined) throw new RestrictedHttpJsonRejectedError();
       await serveImport(socket, imported.data, keyring, context);
+      return;
+    }
+    const decoy = decoyFrameSchema.safeParse(first);
+    if (decoy.success && keyring !== undefined && context.approvalStatePath !== undefined) {
+      writeFrame(socket, await serveDecoy(decoy.data, keyring, context), true);
       return;
     }
     const reseal = resealFrameSchema.safeParse(first);

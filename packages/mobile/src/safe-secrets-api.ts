@@ -11,6 +11,7 @@ import type { DeviceSignedApproval } from '@verity/secret-contracts';
 import type { TransportRequestInit } from './api.js';
 import { VerityApiError } from './api-error.js';
 import { safeApprovalDevicesClient } from './safe-approval-devices-api.js';
+import { safeDecoyClient } from './safe-decoy-api.js';
 import { safeEmergencyStopClient } from './safe-emergency-api.js';
 
 // Secrets stored in Verity (docs/adr/0035-built-in-safe-storage.md). The app encrypts
@@ -39,6 +40,8 @@ export const safeSecretSchema = z.object({
   sharedFrom: z.string().optional(),
   /** Hosts the secret may reach over HTTPS (ADR 0036); absent from older servers. */
   destinations: z.array(z.string()).optional(),
+  /** The trap secret Verity set up in the project (ADR 0038). */
+  decoy: z.literal(true).optional(),
 });
 export type SafeSecret = z.infer<typeof safeSecretSchema>;
 
@@ -289,6 +292,8 @@ export function safeSecretsClient(request: Request) {
     approvalDevices: safeApprovalDevicesClient(request),
     /** The project's emergency stop: state, a manual stop, a signed resume. */
     emergencyStop: safeEmergencyStopClient(request),
+    /** The trap secret Verity sets up in the project. */
+    decoy: safeDecoyClient(request),
     /** The project's own secrets and those shared into it; never a value. */
     list: async (projectId: string): Promise<SafeSecretList> => {
       const res = await request(`${project(projectId)}/safe-secrets`, { method: 'GET' });

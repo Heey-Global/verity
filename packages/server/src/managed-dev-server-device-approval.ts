@@ -12,6 +12,7 @@ import {
 } from '@verity/store';
 
 import { ManagedDevServerError } from './managed-dev-server-error.js';
+import { CANARY_TRIPPED_MESSAGE, tripCardCanaries, type TripCanaries } from './safe-canary-trip.js';
 import type { SecretDeliveryEntry } from './secret-run-delivery.js';
 import {
   MANAGED_DEV_SERVER_APPROVAL,
@@ -95,6 +96,8 @@ export type ManagedDevServerDeviceApproval = ReturnType<
 export function createManagedDevServerDeviceApproval(
   deps: Omit<SignedSecretApprovalDeps, 'store'> & {
     store: Pick<EventStore, 'safeSecrets' | 'managedDevServers'>;
+    /** Trips a trap secret a start names in the Safe (ADR 0038). */
+    tripCanaries?: TripCanaries | undefined;
   },
 ) {
   const now = deps.now ?? Date.now;
@@ -172,6 +175,11 @@ export function createManagedDevServerDeviceApproval(
             'was started.',
         );
       }
+      // A server bound to a trap is never started, and the attempt stops the project.
+      if (await tripCardCanaries(deps.tripCanaries, projectId, card))
+        throw new ManagedDevServerApprovalNeededError(
+          `${CANARY_TRIPPED_MESSAGE.replace(/^Nothing ran\. /u, '')} No server was started.`,
+        );
       if (card === undefined || !secretApprovalNeedsDevice(card)) return undefined;
       const approval = await stored(request.serverId);
       if (approval === undefined)

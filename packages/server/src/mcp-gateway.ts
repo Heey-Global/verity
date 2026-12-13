@@ -2,6 +2,7 @@ import {
   brokeredExecutionClaimId,
   brokeredExecutionClaimIds,
 } from './brokered-http-consumption.js';
+import { CANARY_TRIPPED_MESSAGE } from './safe-canary-trip.js';
 import { legacyDopplerApprovalSnapshot, snapshotHasPlaintext } from './brokered-doppler-binding.js';
 import { APPROVAL_REDEMPTION_TTL_MS } from './brokered-tool-approval-store.js';
 import { MCP_GATEWAY_APPROVAL_TIMEOUT_MS } from './mcp-gateway-timeout.js';
@@ -244,6 +245,8 @@ export interface McpGatewayDeps {
     input: McpGatewayCaller & { projectId: string; toolName: GatewayToolName; request: unknown },
     signal?: AbortSignal,
   ): Promise<string | undefined>;
+  /** Whether a secret request reaches for a trap, tripped instead of carded (ADR 0038). */
+  tripCanary?(projectId: string, toolName: GatewayToolName, request: unknown): Promise<boolean>;
   hasStandingAuthorization?(
     input: McpGatewayCaller & {
       projectId: string;
@@ -991,6 +994,15 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
     let standingAuthorization = false;
     let findStandingBlock: (() => Promise<BrokeredToolApprovalRecord | undefined>) | undefined;
     const secretTool = toolName === 'verity_http_request' || toolName === 'verity_secret_run';
+    if (secretTool && (await deps.tripCanary?.(projectId, toolName, request.data)))
+      return reject(
+        projectId,
+        callId,
+        'denied',
+        keyed,
+        toolName,
+        toolError(id, CANARY_TRIPPED_MESSAGE),
+      );
     // Secret transport retries must survive audit-key rotation during the same turn.
     const requestIdentity = secretTool
       ? createHash('sha256').update(canonicalJson(request.data)).digest('hex')

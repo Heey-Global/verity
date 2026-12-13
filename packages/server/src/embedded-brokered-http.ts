@@ -5,6 +5,7 @@ import type {
   ManagedDevServerSecretBinding,
   ProjectRecord,
 } from '@verity/store';
+import { createTripCanaries } from './safe-canary-trip.js';
 import type { ManagedDevServerRuntime } from './managed-dev-server-options.js';
 import type { Kysely } from 'kysely';
 import type { createStoreDopplerCredentials, DopplerPerson } from './doppler-credential.js';
@@ -14,7 +15,7 @@ import {
   createBuiltinSecretReader,
   listProjectSecretSources,
 } from './project-secret-sources.js';
-import { isBuiltinSource } from './doppler-secret-reference.js';
+import { dopplerBindingsOf, isBuiltinSource } from './doppler-secret-reference.js';
 import { createSafeApprovalDeviceClient } from './safe-approval-device-routes.js';
 import { createSafeEmergencyClient } from './safe-emergency-routes.js';
 import { createDefaultDopplerNames, type SafeSecretRouteDeps } from './safe-secret-routes.js';
@@ -205,6 +206,9 @@ export function createEmbeddedBrokeredHttp(
       : async (projectId: string, secretId: string) =>
           (await safeStorage.protection!({ projectId, secretId })).protection;
   const signedApprovalHold = createSignedApprovalHold();
+  const emergency =
+    safeSocketPath === undefined ? undefined : createSafeEmergencyClient(safeSocketPath);
+  const tripCanaries = emergency === undefined ? undefined : createTripCanaries(emergency);
   const devServerDeviceApproval =
     protectionOf === undefined
       ? undefined
@@ -213,13 +217,14 @@ export function createEmbeddedBrokeredHttp(
           getProjectBindings: getBrokeredProjectBindings,
           protectionOf,
           destinations: secretDestinationPolicy,
+          tripCanaries,
         });
   const safeSecrets: SafeSecretRouteDeps = {
     safe: safeStorage,
-    ...(safeSocketPath === undefined
+    ...(safeSocketPath === undefined || emergency === undefined
       ? {}
       : {
-          emergency: createSafeEmergencyClient(safeSocketPath),
+          emergency,
           approvalDevices: createSafeApprovalDeviceClient(safeSocketPath),
           ...(alertRoot
             ? {
@@ -232,6 +237,10 @@ export function createEmbeddedBrokeredHttp(
             : {}),
         }),
     placeholderLeases,
+    hasDefaultDoppler: async (projectId: string) =>
+      dopplerBindingsOf(await getBrokeredProjectBindings(projectId)).some(
+        (binding) => binding.isDefault,
+      ),
     defaultDopplerNames: createDefaultDopplerNames({
       getProjectBindings: getBrokeredProjectBindings,
       credentialFor: dopplerCredentialFor,
@@ -299,6 +308,7 @@ export function createEmbeddedBrokeredHttp(
         getProjectBindings: getBrokeredProjectBindings,
         audit: secretAudit,
         ...(protectionOf === undefined ? {} : { protectionOf }),
+        ...(tripCanaries === undefined ? {} : { tripCanaries }),
       }),
       ...(protectionOf === undefined
         ? {}
