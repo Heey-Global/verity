@@ -1,3 +1,4 @@
+import { ProjectEgressHostRefusal } from './project-egress-health.js';
 import { EgressDockerReadTimeoutError } from './project-egress-docker-read.js';
 import { expect, it } from 'vitest';
 import { DockerError } from './docker.js';
@@ -12,7 +13,11 @@ it('classifies a failed Docker attachment read without projecting daemon output'
     throw internal;
   }).catch((error: unknown) => error);
 
-  expect(refreshDiagnostic(failure)).toEqual({
+  expect(
+    refreshDiagnostic(
+      new ProjectEgressHostRefusal('direct_refresh_failed', 'Refresh failed', failure),
+    ),
+  ).toEqual({
     step: 'docker-attachment-inspection',
     failure: 'docker',
     detail: 'network',
@@ -24,9 +29,31 @@ it('distinguishes a Docker inspection deadline from an HTTP refusal', async () =
     throw new EgressDockerReadTimeoutError();
   }).catch((error: unknown) => error);
 
-  expect(refreshDiagnostic(failure)).toEqual({
+  expect(
+    refreshDiagnostic(
+      new ProjectEgressHostRefusal('direct_refresh_failed', 'Refresh failed', failure),
+    ),
+  ).toEqual({
     step: 'docker-attachment-inspection',
     failure: 'docker',
     detail: 'inspection-timeout',
+  });
+});
+
+it('preserves the stage of a transport error nested inside a containment refusal', () => {
+  const transport = new ProjectEgressHostRefusal(
+    'direct_transport_inspection_failed',
+    'Transport inspection failed',
+    new EgressDockerReadTimeoutError(),
+  );
+  const refusal = new ProjectEgressHostRefusal(
+    'direct_containment_failed',
+    'Containment failed',
+    new AggregateError([transport, new Error('Deny failed')]),
+  );
+  expect(refreshDiagnostic(refusal)).toMatchObject({
+    step: 'transport-inspection',
+    detail: 'inspection-timeout',
+    recovery: [{ step: 'packet-admission', failure: 'error' }],
   });
 });

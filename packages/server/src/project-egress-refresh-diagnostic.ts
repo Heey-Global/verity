@@ -32,23 +32,28 @@ export async function refreshStep<T>(step: RefreshStep, run: () => T | Promise<T
 
 // Subprocess failures can include full commands, stdout and stderr. Journal only fixed
 // classifications derived from the error and keep the original cause in memory.
-export function refreshDiagnostic(
-  cause: unknown,
-  stage: 'packet-admission' | 'transport-inspection' = 'packet-admission',
-) {
-  const pending = [cause];
+export function refreshDiagnostic(refusal: ProjectEgressHostRefusal) {
+  const pending: unknown[] = [refusal];
   const failures = [];
   for (let visited = 0; pending.length && visited < 16; visited++) {
     const error = pending.shift();
     if (error instanceof AggregateError) {
       pending.unshift(...error.errors.slice(0, 4));
     } else if (error instanceof ProjectEgressHostRefusal && error.cause !== undefined) {
-      pending.unshift(
-        error.cause,
-        new ProjectEgressHostRefusal(error.reason, 'Host recovery failed'),
-      );
+      if (error.cause instanceof AggregateError) {
+        pending.unshift(error.cause);
+      } else {
+        failures.push(
+          classifyRefreshFailure(
+            error.cause,
+            error.reason === 'direct_transport_inspection_failed'
+              ? 'transport-inspection'
+              : 'packet-admission',
+          ),
+        );
+      }
     } else {
-      failures.push(classifyRefreshFailure(error, stage));
+      failures.push(classifyRefreshFailure(error, 'packet-admission'));
     }
   }
   const [primary, ...recovery] = failures;

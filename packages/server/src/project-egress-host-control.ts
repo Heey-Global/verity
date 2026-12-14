@@ -140,13 +140,7 @@ export async function listenProjectEgressHost(options: {
               error instanceof ProjectEgressHostRefusal &&
               error.cause !== undefined
                 ? {
-                    diagnostic: refreshDiagnostic(
-                      error.cause,
-                      reason === 'direct_transport_inspection_failed' &&
-                        !(error.cause instanceof AggregateError)
-                        ? 'transport-inspection'
-                        : 'packet-admission',
-                    ),
+                    diagnostic: refreshDiagnostic(error),
                   }
                 : {}),
             });
