@@ -1,4 +1,5 @@
 import { type ProjectEgressPolicy, type VerityClient, VerityApiError } from '@verity/mobile';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { portLabel } from '../../lib/networkEgressTarget';
@@ -68,6 +69,21 @@ export function ProjectDestinations({
       clearInterval(timer);
     };
   }, [load]);
+
+  // Requests arrive while the screen is in the background. Re-read on return, skipping
+  // the first focus (the mount already loads) and never racing a decision in flight.
+  const latestLoad = useRef(load);
+  latestLoad.current = load;
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!focused.current) {
+        focused.current = true;
+        return;
+      }
+      if (!busy.current) void latestLoad.current();
+    }, []),
+  );
 
   const change = async (operation: () => Promise<void>) => {
     if (busy.current || loading || forbidden) return;

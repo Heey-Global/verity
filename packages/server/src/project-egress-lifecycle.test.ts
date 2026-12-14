@@ -62,6 +62,26 @@ it('creates an isolated generation and recovers its authority across Server reco
   await expect(h.reconstruct().prepare(identity)).rejects.toThrow('Unknown or stale');
   await expect(h.lifecycle.start(identity, 'sandbox', 'b'.repeat(64))).rejects.toThrow('Retired');
 });
+it('completes a host-acknowledged retirement even when expiring temporary rules fails', async () => {
+  // The host has already retired the generation. Surfacing the rule cleanup failure
+  // would make a finished stop or restart look failed and leave the caller retrying it.
+  const h = fixture();
+  const onRetired = vi.fn(async () => {
+    throw new Error('audit unavailable');
+  });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const lifecycle = new ProjectEgressLifecycle(
+    (command) => h.host.execute(command),
+    { createEgressNetwork: h.createEgressNetwork },
+    true,
+    onRetired,
+  );
+  await lifecycle.create(identity);
+  await expect(lifecycle.retire(identity)).resolves.toBeUndefined();
+  expect(onRetired).toHaveBeenCalledWith(identity);
+  await expect(h.reconstruct().prepare(identity)).rejects.toThrow('Unknown or stale');
+  warn.mockRestore();
+});
 it('never adopts another generation or starts after a failed fence', async () => {
   const h = fixture();
   await h.lifecycle.create(identity);

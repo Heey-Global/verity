@@ -291,3 +291,21 @@ it('ends temporary access on retirement without changing an unrelated generation
   const retry = await store.requestFromSandbox('temporary-rules', temporary, 'generation-new');
   expect(retry).toMatchObject({ status: 'pending', sandboxGeneration: 'generation-new' });
 });
+
+it('never lets a full audit outbox block a write that changes no rule', async () => {
+  // Session deletion and moves expire temporary rules inside their own transaction. A
+  // capacity refusal there would make an unrelated session impossible to delete.
+  const queued = Array.from({ length: 10_001 }, (_, index) => ({
+    kind: 'requested',
+    userId: null,
+    recordedAt: index,
+    target: { host: 'queued.example.com', protocol: 'tcp', port: 443 },
+  }));
+  const state = { revision: 0, requests: {}, grants: [], auditOutbox: queued };
+  await sql`insert into project_egress_policy(project_id, state) values ('b', ${JSON.stringify(state)}::jsonb)
+    on conflict (project_id) do update set state = excluded.state`.execute(ctx.db);
+  await expect(
+    ctx.db.transaction().execute((tx) => store.expireSession(tx, 'b', 'unrelated-session')),
+  ).resolves.toBeUndefined();
+  await expect(store.request('b', admin, target)).rejects.toMatchObject({ code: 'capacity' });
+});

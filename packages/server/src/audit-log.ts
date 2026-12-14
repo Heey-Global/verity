@@ -139,7 +139,6 @@ const payloads = {
   'account.shared.all_members': z
     .object({ accessId: z.string().uuid(), allMembers: z.boolean() })
     .strict(),
-  /** Best-effort writes of this process that failed; counted on the process clock. */
   'network.requested': networkTargetPayload.strict(),
   'network.allowed': networkTargetPayload
     .extend({ expiresAt: z.number().int().nullable(), duration: z.literal('for_now').optional() })
@@ -152,6 +151,7 @@ const payloads = {
   'network.host_blocked': networkHostPayload.strict(),
   'network.host_unblocked': networkHostPayload.strict(),
   'network.lookup_blocked': networkHostPayload.strict(),
+  /** Best-effort writes of this process that failed; counted on the process clock. */
   'audit.write_gap': z
     .object({
       failedWrites: z.number().int().positive(),

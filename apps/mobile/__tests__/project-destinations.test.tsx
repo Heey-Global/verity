@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { type VerityClient, VerityApiError } from '@verity/mobile';
 
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
+import { refocus } from './support/settingsHarness';
 import { ProjectDestinations } from '../components/settings/ProjectDestinations';
 
 const target = { host: 'example.com', protocol: 'tcp' as const, port: 443 };
@@ -257,4 +258,24 @@ it('shows the rules to someone without manage, with nothing to decide', async ()
   expect(
     screen.queryByLabelText(/^(Always allow|Allow|Deny|Revoke|Request approval again)/),
   ).toBeNull();
+});
+
+it('shows requests that arrived while the screen was in the background on return', async () => {
+  const { client } = await setup();
+  await screen.findByText('Port 443 (HTTPS) · TCP');
+  expect(client.getProjectEgress).toHaveBeenCalledTimes(1);
+  client.getProjectEgress.mockResolvedValueOnce({
+    ...policy,
+    requests: {
+      ...policy.requests,
+      later: {
+        ...request,
+        id: '33333333-3333-4333-8333-333333333333',
+        target: { ...target, host: 'later.example.com' },
+      },
+    },
+  });
+  await act(() => refocus());
+  expect(await screen.findByText('later.example.com')).toBeTruthy();
+  expect(client.getProjectEgress).toHaveBeenCalledTimes(2);
 });

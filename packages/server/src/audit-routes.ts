@@ -237,7 +237,10 @@ export function registerAuditRoutes(app: FastifyInstance, deps: AuditRouteDeps):
     }
     void reply.header('cache-control', 'no-store');
     if (query.data.domain === undefined || query.data.domain === 'network')
-      await deps.flushNetworkAudit?.(query.data.projectId);
+      // Pending network events show up on a later read; a failed flush never hides the log.
+      await deps.flushNetworkAudit?.(query.data.projectId).catch((err: unknown) => {
+        request.log.warn({ err }, 'Could not record pending network audit events');
+      });
     const page = await deps.log.listEvents({
       ...query.data,
       domain: query.data.domain as AuditEvent['domain'] | undefined,

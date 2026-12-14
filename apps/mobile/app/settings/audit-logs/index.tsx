@@ -28,6 +28,7 @@ import { auditDate } from '../../../lib/auditLabels';
 import { NetworkEventRow } from '../../../components/logs/NetworkEventRow';
 import { AuditEventRow } from '../../../components/logs/EventRow';
 import { createVerityClient } from '../../../lib/client';
+import { projectIdParam } from '../../../lib/useProjectDetail';
 
 type Filter = 'all' | AuditDomain | 'system';
 type Logs = Awaited<ReturnType<VerityClient['systemLogs']>>;
@@ -65,11 +66,13 @@ export default function AuditLogsScreen() {
   );
 }
 export function AuditLogsView({ client }: { client: VerityClient }) {
-  const params = useLocalSearchParams<{ category?: string; projectId?: string }>();
+  const params = useLocalSearchParams<{ category?: string; projectId?: string | string[] }>();
   const [filter, setFilter] = useState<Filter>(
     params.category === 'system' || params.category === 'network' ? params.category : 'all',
   );
-  const [projectId, setProjectId] = useState<string | undefined>(params.projectId);
+  const [projectId, setProjectId] = useState<string | undefined>(
+    projectIdParam(params.projectId) || undefined,
+  );
   const [projects, setProjects] = useState<ProjectRecord[]>();
   const [projectPicker, setProjectPicker] = useState(false);
   const displayedProjects = projects?.map(({ id, name, repo }) => ({ id, name: name ?? repo }));

@@ -34,7 +34,7 @@ type Input = { projectId: string; sessionId: string; turnId: string; request: un
 const NOTES: Record<NetworkDestinationStatus, string> = {
   allowed: 'This destination is approved for the project.',
   allowed_for_now:
-    'This destination is approved for this session until it ends or the sandbox restarts.',
+    'This destination is approved until the session it was approved in ends or the sandbox restarts.',
   pending:
     'A person must approve this destination in the Verity app. Tell the user and retry only after approval.',
   denied: 'A person denied this destination. Do not retry it; ask the user how to proceed.',
@@ -43,12 +43,12 @@ const NOTES: Record<NetworkDestinationStatus, string> = {
     'No current request or approval exists. A protected sandbox requests approval when it looks up the host; tell the user if the connection keeps failing.',
 };
 
-/** Classify one destination against the stored policy. Lifetime grants of other
- *  sessions are invisible here: they do not let this session connect. */
+/** Classify one destination against the stored policy. A temporary grant lasts until
+ *  the session it was approved in ends or the sandbox restarts, but while it lasts the
+ *  whole project sandbox may connect: the network belongs to the sandbox, not a session. */
 export function networkDestinationStatus(
   policy: EgressPolicy,
   target: { host: string; protocol: 'tcp' | 'udp'; port: number },
-  sessionId: string,
   now: number,
 ): NetworkDestinationStatus {
   if (policy.blockedHosts?.[target.host]) return 'blocked';
@@ -57,9 +57,8 @@ export function networkDestinationStatus(
   for (const grant of policy.grants) {
     if (grant.revokedAt !== undefined || grant.expiredAt !== undefined) continue;
     if (egressTargetKey(grant.target) !== key) continue;
-    if (grant.lifetime === undefined) {
-      if (grant.expiresAt === null || grant.expiresAt > now) return 'allowed';
-    } else if (grant.lifetime.sessionId === sessionId) lifetime = true;
+    if (grant.lifetime !== undefined) lifetime = true;
+    else if (grant.expiresAt === null || grant.expiresAt > now) return 'allowed';
   }
   if (lifetime) return 'allowed_for_now';
   const latest = Object.values(policy.requests)
@@ -100,19 +99,14 @@ export function createNetworkStatusTool(deps: {
       } catch (error) {
         if (error instanceof ProjectEgressError)
           throw new ControlPlaneSessionAuthorityError(
-            'Use one exact host name or IP address, without a scheme, path or wildcard.',
+            'Use one exact public host name or IP address, without a scheme, path or wildcard.',
           );
         throw error;
       }
       // The session's own project, read without a user's management rights: the
       // agent only learns the state of a destination it already tried to reach.
       const policy = await deps.store.projectEgress.readForAdmission(input.projectId);
-      const status = networkDestinationStatus(
-        policy,
-        target,
-        input.sessionId,
-        (deps.now ?? Date.now)(),
-      );
+      const status = networkDestinationStatus(policy, target, (deps.now ?? Date.now)());
       const project = await deps.store.getProject(input.projectId);
       const sandbox =
         project && deps.sandboxProtection

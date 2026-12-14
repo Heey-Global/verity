@@ -242,7 +242,11 @@ export class ProjectEgressLifecycle {
       'retired',
       identity.containerGeneration,
     );
-    await this.onRetired?.(identity);
+    // The host already retired the generation; failing to expire its temporary rules
+    // must not report a completed stop or restart as failed. Admission ignores them anyway.
+    await this.onRetired?.(identity).catch((err: unknown) => {
+      console.warn('verity: could not expire temporary network rules of a retired sandbox', err);
+    });
   }
   private reference(identity: SandboxGenerationRef) {
     return { projectId: identity.projectId, generation: identity.containerGeneration };

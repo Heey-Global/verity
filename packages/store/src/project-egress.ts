@@ -236,7 +236,10 @@ export class ProjectEgressStore {
           if (pending.length) await this.auditWriter(tx, projectId, pending);
         } else {
           const pending = [...queued, ...projectEgressHostAuditChanges(changes)];
-          if (pending.length > MAX_AUDIT_OUTBOX) throw new ProjectEgressError('capacity');
+          // A full outbox refuses new audited changes, never a write that changes nothing:
+          // session deletion and moves pass through here inside their own transactions.
+          if (changes.length && pending.length > MAX_AUDIT_OUTBOX)
+            throw new ProjectEgressError('capacity');
           if (pending.length) stored = { ...state, auditOutbox: pending };
         }
         await sql`update project_egress_policy set state = ${JSON.stringify(stored)}::jsonb where project_id = ${projectId}`.execute(

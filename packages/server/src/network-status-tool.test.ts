@@ -31,8 +31,7 @@ const request = (patch: Partial<EgressPolicy['requests'][string]> = {}) => ({
 });
 
 describe('networkDestinationStatus', () => {
-  const status = (p: EgressPolicy, sessionId = 'session-a') =>
-    networkDestinationStatus(p, target, sessionId, NOW);
+  const status = (p: EgressPolicy) => networkDestinationStatus(p, target, NOW);
 
   it('lets a host block win over a standing grant', () => {
     // A blocked host keeps old grants in some stored states; the agent must still
@@ -55,12 +54,14 @@ describe('networkDestinationStatus', () => {
     expect(status(policy({ grants: [grant({ expiredAt: 5 })] }))).toBe('not_requested');
   });
 
-  it('reports a temporary grant only to the session it was given to', () => {
-    const p = policy({
-      grants: [grant({ lifetime: { sessionId: 'session-a', sandboxGeneration: 'g1' } })],
-    });
-    expect(status(p, 'session-a')).toBe('allowed_for_now');
-    expect(status(p, 'session-b')).toBe('not_requested');
+  it('reports a live temporary grant to every session of the sandbox', () => {
+    // Admission matches temporary grants by sandbox generation, not by session: an
+    // agent in another session can connect and must not be told to wait for approval.
+    const lifetime = { sessionId: 'session-a', sandboxGeneration: 'g1' };
+    expect(status(policy({ grants: [grant({ expiresAt: 0, lifetime })] }))).toBe('allowed_for_now');
+    expect(status(policy({ grants: [grant({ expiresAt: 0, lifetime, expiredAt: 5 })] }))).toBe(
+      'not_requested',
+    );
   });
 
   it('never matches another port or protocol of the same host', () => {
