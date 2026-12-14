@@ -38,6 +38,7 @@ export async function openFileWith(
   filePath: string,
   active: () => boolean = () => true,
 ): Promise<void> {
+  let cacheDir: FsDirectory | undefined;
   try {
     const url = source.downloadUrl(filePath);
     if (Platform.OS === 'web') {
@@ -51,7 +52,7 @@ export async function openFileWith(
       setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
       return;
     }
-    const cacheDir = new FsDirectory(
+    cacheDir = new FsDirectory(
       Paths.cache,
       cacheDirectoryName(source.cacheKey, filePath),
       `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
@@ -104,6 +105,12 @@ export async function openFileWith(
     if (await source.onOpenFailure?.(filePath, active)) return;
     if (active())
       Alert.alert('Could not open file', err instanceof Error ? err.message : String(err));
+  } finally {
+    try {
+      if (cacheDir?.exists) cacheDir.delete();
+    } catch {
+      // The OS can reclaim temporary files still held by another app.
+    }
   }
 }
 

@@ -30,6 +30,32 @@ export function useChatFileLinks(
     setFiles({ root, path });
   }, []);
 
+  const openExtractedPreview = useCallback(
+    async ({ path, root }: ChatFileTarget, active: () => boolean) => {
+      if (root === 'worktree') return false;
+      const preview = await client.getSessionFileContent(sessionId, path, root).catch(() => null);
+      if (preview === null || !active()) return false;
+      if (root === 'shared') {
+        router.push({ pathname: '/settings/shared-knowledge', params: { file: path } });
+      } else {
+        openFiles(root, path);
+      }
+      return true;
+    },
+    [client, openFiles, sessionId],
+  );
+
+  const imageUnavailable = useCallback(() => {
+    if (image === null) return;
+    setImage(null);
+    const request = ++generation.current;
+    const active = () => generation.current === request;
+    void openExtractedPreview(image, active).then((opened) => {
+      if (!opened && active())
+        Alert.alert('Could not open image', 'The file may be missing or unavailable.');
+    });
+  }, [image, openExtractedPreview]);
+
   const openSessionFile = useCallback<OpenLocalFile>(
     (path, root = 'worktree') => {
       const request = ++generation.current;
@@ -46,19 +72,7 @@ export function useChatFileLinks(
               downloadUrl: (file) => client.sessionFileDownloadUrl(sessionId, file, root),
               download: (file) => client.downloadSessionFile(sessionId, file, root),
               readText: (file) => client.getSessionFileContent(sessionId, file, root),
-              onOpenFailure: async (file, stillActive) => {
-                if (root === 'worktree') return false;
-                const preview = await client
-                  .getSessionFileContent(sessionId, file, root)
-                  .catch(() => null);
-                if (preview === null || !stillActive()) return false;
-                if (root === 'shared') {
-                  router.push({ pathname: '/settings/shared-knowledge', params: { file } });
-                } else {
-                  openFiles(root, file);
-                }
-                return true;
-              },
+              onOpenFailure: (file, active) => openExtractedPreview({ path: file, root }, active),
             },
             path,
             active,
@@ -121,7 +135,7 @@ export function useChatFileLinks(
             Alert.alert('Could not look up file', 'Try again or open a link with the full path.');
         });
     },
-    [baseUrl, client, openFiles, projectId, sessionId],
+    [baseUrl, client, openExtractedPreview, openFiles, projectId, sessionId],
   );
-  return { files, image, setFiles, setImage, openFiles, openSessionFile };
+  return { files, image, setFiles, setImage, openFiles, openSessionFile, imageUnavailable };
 }

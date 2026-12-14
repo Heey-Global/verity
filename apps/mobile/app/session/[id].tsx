@@ -2294,12 +2294,8 @@ export const SessionChat = memo(function SessionChat({
     setDraft((current) => appendHelpQuestion(current, question));
   };
   const featureHint = useFeatureHint(askHelp, sessionId);
-  const { files, image, setFiles, setImage, openFiles, openSessionFile } = useChatFileLinks(
-    client,
-    sessionId,
-    projectId,
-    baseUrl,
-  );
+  const { files, image, setFiles, setImage, openFiles, openSessionFile, imageUnavailable } =
+    useChatFileLinks(client, sessionId, projectId, baseUrl);
   // Project settings, the Preview sheet and the knowledge root need the session's
   // project, like the header's Preview button; without one (not loaded yet, or a
   // session outside a project) those targets are not openable.
@@ -4048,10 +4044,7 @@ export const SessionChat = memo(function SessionChat({
           root={image.root}
           sessionFileImageSource={sessionFileImageSource}
           onClose={() => setImage(null)}
-          onUnavailable={() => {
-            setImage(null);
-            Alert.alert('Could not open image', 'The file may be missing or unavailable.');
-          }}
+          onUnavailable={imageUnavailable}
         />
       ) : null}
       {files ? (
