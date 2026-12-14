@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.101.2](https://github.com/Heey-Global/verity/compare/mobile-v1.101.1...mobile-v1.101.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **chat:** open file links directly ([#3489](https://github.com/Heey-Global/verity/issues/3489)) ([63b044b](https://github.com/Heey-Global/verity/commit/63b044ba9d2d14e1aff9575d46f0968f2edc57dd))
+* **deps:** update agent clis ([#3481](https://github.com/Heey-Global/verity/issues/3481)) ([9c0d46f](https://github.com/Heey-Global/verity/commit/9c0d46f18957a34b8d1a2e5cd632b27c11c9d3a7))
+* **egress:** classify direct refresh failures in the host journal ([#3488](https://github.com/Heey-Global/verity/issues/3488)) ([9eef305](https://github.com/Heey-Global/verity/commit/9eef30545defb7dc38d4d0179de4d8fb87b4c01e))
+* **mobile:** render links in bold Markdown text ([#3485](https://github.com/Heey-Global/verity/issues/3485)) ([82cf27d](https://github.com/Heey-Global/verity/commit/82cf27d5e1b88ae74cb98e59072e2e9496d922b4))
+* **mobile:** start project sessions in the split pane on wide screens ([#3487](https://github.com/Heey-Global/verity/issues/3487)) ([7ad617b](https://github.com/Heey-Global/verity/commit/7ad617bd69ef4ab4c26cb6b51261d0b4722b7bac))
+* **mobile:** synchronize pull request merge status ([#3490](https://github.com/Heey-Global/verity/issues/3490)) ([46bc6b0](https://github.com/Heey-Global/verity/commit/46bc6b0bc13f0bc2ff52971a04780e3f3ea56a6f))
+
 ## [1.101.1](https://github.com/Heey-Global/verity/compare/mobile-v1.101.0...mobile-v1.101.1) (2026-12-13)
 
 
