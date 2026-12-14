@@ -38,39 +38,52 @@ export async function refreshStep<T>(step: RefreshStep, run: () => T | Promise<T
 // Subprocess failures can include full commands, stdout and stderr. Journal only fixed
 // classifications derived from the error and keep the original cause in memory.
 export function refreshDiagnostic(refusal: ProjectEgressHostRefusal) {
-  const pending: unknown[] = [refusal];
+  const pending: { error: unknown; step?: string; phase?: string }[] = [{ error: refusal }];
   const failures = [];
   for (let visited = 0; pending.length && visited < 16; visited++) {
-    const error = pending.shift();
+    const { error, step, phase } = pending.shift()!;
     if (error instanceof AggregateError) {
       const members: unknown[] = error.errors;
-      pending.unshift(...members.slice(0, 4));
-    } else if (error instanceof ProjectEgressHostRefusal && error.cause !== undefined) {
-      if (error.cause instanceof AggregateError) {
-        pending.unshift(error.cause);
-      } else {
-        failures.push(
-          classifyRefreshFailure(
-            error.cause,
-            error.reason === 'direct_transport_inspection_failed'
-              ? 'transport-inspection'
-              : 'packet-admission',
-          ),
-        );
-      }
-    } else {
-      failures.push(
-        classifyRefreshFailure(error, failures.length ? 'recovery' : 'packet-admission'),
+      pending.unshift(
+        ...members.slice(0, 4).map((member) => ({
+          error: member,
+          ...(step ? { step } : {}),
+          ...(phase ? { phase } : {}),
+        })),
       );
+    } else if (error instanceof RefreshStepError) {
+      const recovery = error.step === 'direct-revocation' || error.step === 'transport-containment';
+      pending.unshift({
+        error: error.cause,
+        step: error.step,
+        ...(recovery ? { phase: error.step } : phase ? { phase } : {}),
+      });
+    } else if (error instanceof ProjectEgressHostRefusal && error.cause !== undefined) {
+      pending.unshift({
+        error: error.cause,
+        ...(error.reason === 'direct_transport_inspection_failed' &&
+        !(error.cause instanceof AggregateError)
+          ? { step: 'transport-inspection' }
+          : step
+            ? { step }
+            : {}),
+        ...(phase ? { phase } : {}),
+      });
+    } else {
+      failures.push({
+        ...classifyRefreshFailure(
+          error,
+          step ?? (failures.length ? 'recovery' : 'packet-admission'),
+        ),
+        ...(phase ? { phase } : {}),
+      });
     }
   }
   const [primary, ...recovery] = failures;
   return { ...primary, ...(recovery.length ? { recovery } : {}) };
 }
 
-function classifyRefreshFailure(cause: unknown, stage: string) {
-  const step = cause instanceof RefreshStepError ? cause.step : stage;
-  const error: unknown = cause instanceof RefreshStepError ? cause.cause : cause;
+function classifyRefreshFailure(error: unknown, step: string) {
   if (error instanceof ProjectEgressHostRefusal)
     return {
       step: error.reason === 'direct_transport_changed' ? 'transport-inspection' : step,
@@ -84,7 +97,6 @@ function classifyRefreshFailure(cause: unknown, stage: string) {
   if (error instanceof ProjectFenceTransactionError)
     return {
       step: 'netfilter-apply',
-      ...(step === 'direct-revocation' || step === 'transport-containment' ? { phase: step } : {}),
       failure: 'netfilter',
       detail: error.evidence.timedOut ? 'timeout' : 'transaction-failed',
       exitCode: error.evidence.exitCode,
