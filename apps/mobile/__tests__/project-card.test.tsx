@@ -335,18 +335,11 @@ describe('project card', () => {
     expect(screen.queryByTestId('project-card-mark-p1')).toBeNull();
   });
 
-  // Right after a Server deploy every project updates at once; a card that
-  // changes for it lights up the whole list for something nobody has to do.
-  it('keeps a running card unchanged while Verity works on its sandbox', async () => {
-    const busy = {
-      ...project,
-      provisionWarning: PROJECT_IMAGE_REBUILDING_WARNING,
-      sandboxUpdate: { state: 'available', selfRepair: 'converging', turnBlocked: false },
-    } as ProjectRecord;
+  it('shows an image rebuild alongside the session count', async () => {
+    const busy = { ...project, provisionWarning: PROJECT_IMAGE_REBUILDING_WARNING };
     await renderCard(group([session('a')], { project: busy }), jest.fn());
-    expect(screen.getByLabelText(/^website, Running, /)).toBeTruthy();
-    expect(screen.getByTestId('project-card-line-p1')).toHaveTextContent('1 session');
-    expect(screen.queryByLabelText(/in progress$/)).toBeNull();
+    expect(screen.getByLabelText(/^website, Rebuilding, /)).toBeTruthy();
+    expect(screen.getByTestId('project-card-line-p1')).toHaveTextContent('1 session · Rebuilding…');
   });
 
   it('names the state in the spoken label and the line, without a tag', async () => {

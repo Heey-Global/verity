@@ -1,6 +1,7 @@
 import { DEVCONTAINER_ROOT_USER_WARNING, PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
 
 import type { ProjectLifecycleState, ProjectRecord, SessionSummary } from '../api.js';
+import { projectBadge, REBUILDING_PROJECT_BADGE } from './projectBadge.js';
 import { sandboxUpdateNeedsAttention } from './sandboxUpdate.js';
 import { sessionAgentMark, type SessionAgentMark } from './sessionTile.js';
 import { sessionWorkActive } from './sessionWork.js';
@@ -10,15 +11,10 @@ import { sessionWorkActive } from './sessionWork.js';
  * is the project itself, the corner is its agents ({@link projectAgentMark}),
  * and every word lives in the subtitle.
  *
- * Three states and no more, because the card answers one question — can I work
- * in this project right now? `running` yes; `paused` not at the moment, and
- * nothing is wrong (paused, asleep, on the way up); `error` not until someone
- * repairs it. Work Verity does on a running sandbox in the background — an
- * update converging, an image rebuild — does not change that answer, so it does
- * not change the card: right after a Server deploy it is true of every project
- * at once, and a list that lights up for it teaches people to ignore it.
+ * An image rebuild has its own progress state. Automatic sandbox updates
+ * leave the tile alone unless they need attention.
  */
-export type ProjectCardStateKind = 'running' | 'paused' | 'error';
+export type ProjectCardStateKind = 'running' | 'paused' | 'rebuilding' | 'error';
 
 export interface ProjectCardNote {
   label: string;
@@ -33,6 +29,8 @@ export interface ProjectCardState {
   state: ProjectCardStateKind;
   /** A short phrase for the end of the subtitle; the full text stays on the project page. */
   note?: ProjectCardNote;
+  /** A warning shown alongside rebuild progress on the card. */
+  warning?: string;
 }
 
 type CardProject = Pick<
@@ -45,7 +43,7 @@ type CardProject = Pick<
 };
 
 // Exhaustive over the lifecycle union: a new server state stops this compiling
-// until someone decides which of the three it is.
+// until someone maps it to a card state.
 const LIFECYCLE: Record<ProjectLifecycleState, ProjectCardState> = {
   active: { state: 'running' },
   cloning: { state: 'paused', note: { label: 'Preparing…', tone: 'muted', transient: true } },
@@ -92,6 +90,14 @@ export function projectCardState(project: CardProject): ProjectCardState {
       note: { label: reason ? `Needs repair · ${reason}` : 'Needs repair', tone: 'attention' },
     };
   }
+  if (projectBadge(project) === REBUILDING_PROJECT_BADGE) {
+    const warning = base.state === 'running' ? runningWarning(project) : undefined;
+    return {
+      state: 'rebuilding',
+      note: { label: 'Rebuilding…', tone: 'muted', transient: true },
+      ...(warning ? { warning } : {}),
+    };
+  }
   if (base.state !== 'running') return base;
   const warning = runningWarning(project);
   return warning ? { state: 'running', note: { label: warning, tone: 'attention' } } : base;
@@ -104,7 +110,6 @@ function runningWarning(project: CardProject): string | undefined {
   if (sandboxUpdateNeedsAttention(update))
     return update.turnBlocked ? 'Update waiting' : 'Update stuck';
   const warning = project.provisionWarning;
-  // A rebuild in progress is background work, not a finding.
   if (warning && warning !== PROJECT_IMAGE_REBUILDING_WARNING)
     return warning === DEVCONTAINER_ROOT_USER_WARNING ? 'Runs as root' : 'Check workspace';
   if (hasActionableToolkitDrift(project)) return 'Toolkit check';

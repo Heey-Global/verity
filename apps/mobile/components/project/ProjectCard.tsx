@@ -91,7 +91,11 @@ function projectCardLineParts(
   if (facts.running > 0) parts.push(`${String(facts.running)} running`);
   if (facts.fresh > 0) parts.push(`${String(facts.fresh)} new`);
   const count = group.sessions.length;
-  const note = facts.state.note;
+  const { note: stateNote, warning } = facts.state;
+  const note =
+    stateNote && warning
+      ? { label: `${stateNote.label} · ${warning}`, tone: 'attention' as const }
+      : stateNote;
   const rest =
     parts.length > 0 || waiting !== undefined
       ? parts.join(' · ')
