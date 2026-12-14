@@ -16,7 +16,7 @@ export type SandboxNoticeKind =
   | 'verification';
 
 /** One part of the storage a refused operation would have needed. */
-export interface SandboxStoragePart {
+interface SandboxStoragePart {
   label: string;
   gib: number;
 }
