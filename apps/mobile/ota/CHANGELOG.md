@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.101.3](https://github.com/Heey-Global/verity/compare/mobile-v1.101.2...mobile-v1.101.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @agentclientprotocol/sdk to v2.14.0 ([#3482](https://github.com/Heey-Global/verity/issues/3482)) ([89c5d70](https://github.com/Heey-Global/verity/commit/89c5d70ee8486d3907fe31a1f3459d051ec96c6f))
+
 ## [1.101.2](https://github.com/Heey-Global/verity/compare/mobile-v1.101.1...mobile-v1.101.2) (2026-12-14)
 
 
