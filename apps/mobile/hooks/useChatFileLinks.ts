@@ -7,6 +7,8 @@ import type { OpenLocalFile } from '../components/chat/MarkdownText';
 import { openFileWith } from '../components/files/session/useFileExport';
 import { resolveChatFileName, type ChatFileTarget } from '../lib/chatFileReferences';
 
+const ORIGINAL_DOCUMENT = /\.(pdf|docx)$/i;
+
 export function useChatFileLinks(
   client: VerityClient,
   sessionId: string,
@@ -67,7 +69,7 @@ export function useChatFileLinks(
       const open = ({ path, root }: ChatFileTarget) => {
         if (isSessionImageFilePath(path)) {
           setImage({ path, root, request });
-        } else if (/\.(pdf|docx)$/i.test(path)) {
+        } else if (ORIGINAL_DOCUMENT.test(path)) {
           // A document can also have extracted text. Open the original bytes.
           void openFileWith(
             {
@@ -88,7 +90,10 @@ export function useChatFileLinks(
         }
       };
       if (root !== 'by-name') {
-        if (root === 'worktree') {
+        if (
+          root === 'worktree' ||
+          (root === 'shared' && !isSessionImageFilePath(path) && !ORIGINAL_DOCUMENT.test(path))
+        ) {
           open({ path, root });
         } else {
           // Older servers can ignore the root on content and download requests.
