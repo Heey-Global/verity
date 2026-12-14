@@ -48,6 +48,7 @@ export function useChatFileLinks(
               readText: (file) => client.getSessionFileContent(sessionId, file, root),
             },
             path,
+            active,
           );
         } else if (root === 'shared') {
           router.push({ pathname: '/settings/shared-knowledge', params: { file: path } });

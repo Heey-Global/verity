@@ -33,7 +33,14 @@ it('recognizes file labels while leaving ordinary commands and identifiers as co
   for (const name of ['Workshop brief.pdf', 'Agenda.md', 'layout.png', 'draft.docx']) {
     expect(isLegacyFileName(name)).toBe(true);
   }
-  for (const code of ['npm run build', 'process.env.NODE_ENV', 'foo.bar()', '../draft.pdf']) {
+  for (const code of [
+    'npm run build',
+    'cat report.pdf',
+    'git add README.md',
+    'process.env.NODE_ENV',
+    'foo.bar()',
+    '../draft.pdf',
+  ]) {
     expect(isLegacyFileName(code)).toBe(false);
   }
 });

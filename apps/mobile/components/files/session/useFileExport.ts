@@ -32,11 +32,16 @@ function getDirectTlsPin(baseUrl: string) {
   return endpoint?.transport === 'direct' ? endpoint.tlsPin : undefined;
 }
 
-export async function openFileWith(source: FileExportSource, filePath: string): Promise<void> {
+export async function openFileWith(
+  source: FileExportSource,
+  filePath: string,
+  active: () => boolean = () => true,
+): Promise<void> {
   try {
     const url = source.downloadUrl(filePath);
     if (Platform.OS === 'web') {
       const blob = await source.download(filePath);
+      if (!active()) return;
       const objectUrl = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = objectUrl;
@@ -53,7 +58,7 @@ export async function openFileWith(source: FileExportSource, filePath: string): 
       const { content } = await source.readText(filePath);
       destination.write(content);
       const sharing = await loadSharingModule();
-      if (sharing !== undefined && (await sharing.isAvailableAsync())) {
+      if (sharing !== undefined && (await sharing.isAvailableAsync()) && active()) {
         await sharing.shareAsync(destination.uri, {
           mimeType: mimeTypeForFile(filePath),
           dialogTitle: `Open ${fileNameFromPath(filePath)}`,
@@ -79,7 +84,9 @@ export async function openFileWith(source: FileExportSource, filePath: string): 
           ...(headers ? { headers } : {}),
         });
     const sharing = await loadSharingModule();
-    if (sharing !== undefined && (await sharing.isAvailableAsync())) {
+    const available = sharing !== undefined && (await sharing.isAvailableAsync());
+    if (!active()) return;
+    if (available) {
       await sharing.shareAsync(file.uri, {
         mimeType: mimeTypeForFile(filePath),
         dialogTitle: `Open ${fileNameFromPath(filePath)}`,
@@ -88,7 +95,8 @@ export async function openFileWith(source: FileExportSource, filePath: string): 
       throw new Error('No app is available to open or share this file');
     }
   } catch (err) {
-    Alert.alert('Could not open file', err instanceof Error ? err.message : String(err));
+    if (active())
+      Alert.alert('Could not open file', err instanceof Error ? err.message : String(err));
   }
 }
 

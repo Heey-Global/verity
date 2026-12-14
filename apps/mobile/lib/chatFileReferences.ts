@@ -9,6 +9,7 @@ const DOCUMENT_EXTENSION =
 
 export function isLegacyFileName(text: string): boolean {
   return (
+    !/^(?:cat|git|npm|npx|node|python3?|open|cp|mv|rm|ls|grep|rg|sed|curl)\s/i.test(text) &&
     /^[\p{L}\p{N}_][\p{L}\p{N}_. ()-]{0,254}$/u.test(text) &&
     (DOCUMENT_EXTENSION.test(text) || isTextPreviewCandidate(text))
   );

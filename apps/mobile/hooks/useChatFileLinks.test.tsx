@@ -62,7 +62,11 @@ it('hands off the original PDF after verifying the root without opening the file
 it('opens the same hand-off for an old file name once it resolves uniquely', async () => {
   const { result } = await setup();
   await act(async () => result.current.openSessionFile('Brief.pdf', 'by-name'));
-  expect(openFileWith).toHaveBeenCalledWith(expect.anything(), 'insights/Brief.pdf');
+  expect(openFileWith).toHaveBeenCalledWith(
+    expect.anything(),
+    'insights/Brief.pdf',
+    expect.any(Function),
+  );
 });
 
 it('explains ambiguity without opening a chooser or downloading either file', async () => {
@@ -100,4 +104,13 @@ it('does not open a Wiki link when the server does not confirm the requested roo
   } finally {
     alert.mockRestore();
   }
+});
+
+it('invalidates an earlier hand-off when another file is opened', async () => {
+  const { result } = await setup();
+  await act(async () => result.current.openSessionFile('Brief.pdf'));
+  const [, , active] = jest.mocked(openFileWith).mock.calls[0];
+  expect(active?.()).toBe(true);
+  await act(async () => result.current.openSessionFile('Agenda.md'));
+  expect(active?.()).toBe(false);
 });
