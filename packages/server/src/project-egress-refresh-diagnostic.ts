@@ -4,7 +4,7 @@ import {
 } from './project-egress-docker-read.js';
 import { ProjectFenceTransactionError } from './project-egress-fence.js';
 import { DockerError } from './docker.js';
-import { ProjectEgressHealthError } from './project-egress-health.js';
+import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 
 type RefreshStep =
   | 'inventory-verification'
@@ -33,13 +33,21 @@ export async function refreshStep<T>(step: RefreshStep, run: () => T | Promise<T
 // Subprocess failures can include full commands, stdout and stderr. Journal only fixed
 // classifications derived from the error and keep the original cause in memory.
 export function refreshDiagnostic(cause: unknown) {
-  if (cause instanceof AggregateError && cause.cause !== undefined) {
-    return {
-      ...classifyRefreshFailure(cause.cause),
-      revocation: classifyRefreshFailure(cause.errors[1]),
-    };
+  const pending = [cause];
+  const failures = [];
+  for (let visited = 0; pending.length && visited < 16; visited++) {
+    const error = pending.shift();
+    if (error instanceof AggregateError) {
+      pending.unshift(...error.errors.slice(0, 4));
+    } else if (error instanceof ProjectEgressHostRefusal && error.cause !== undefined) {
+      failures.push({ step: 'host-recovery', failure: 'refusal', detail: error.reason });
+      pending.unshift(error.cause);
+    } else {
+      failures.push(classifyRefreshFailure(error));
+    }
   }
-  return classifyRefreshFailure(cause);
+  const [primary, ...recovery] = failures;
+  return { ...primary, ...(recovery.length ? { recovery } : {}) };
 }
 
 function classifyRefreshFailure(cause: unknown) {
