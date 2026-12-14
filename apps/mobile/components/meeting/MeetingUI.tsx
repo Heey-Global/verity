@@ -320,7 +320,7 @@ export function MeetingAnswerText({ text }: { text: string }) {
             {bullet ? <Text style={styles.answerBullet}>•</Text> : null}
             <Text style={styles.answerText}>
               {parseInline(content).map((span, spanIndex) =>
-                span.t === 'bold' ? (
+                span.t === 'bold' || (span.t === 'code' && span.bold) ? (
                   <Text key={spanIndex} style={styles.answerStrong}>
                     {span.text}
                   </Text>
@@ -328,7 +328,7 @@ export function MeetingAnswerText({ text }: { text: string }) {
                   <Text
                     key={spanIndex}
                     accessibilityRole={span.external ? 'link' : undefined}
-                    style={{ color: colors.action }}
+                    style={[{ color: colors.action }, span.bold && styles.answerStrong]}
                     onPress={span.external ? () => void Linking.openURL(span.url) : undefined}
                   >
                     {span.text}

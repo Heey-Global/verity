@@ -36,7 +36,7 @@ function Inline({ text }: { text: string }) {
           );
         if (span.t === 'code')
           return (
-            <Text key={index} style={styles.inlineCode}>
+            <Text key={index} style={[span.bold && styles.inlineCodeBold, styles.inlineCode]}>
               {span.text}
             </Text>
           );
@@ -44,14 +44,19 @@ function Inline({ text }: { text: string }) {
           const open = span.external ? undefined : openLocal?.(span.url);
           if (open)
             return (
-              <Text key={index} style={styles.wikiLink} accessibilityRole="link" onPress={open}>
+              <Text
+                key={index}
+                style={[styles.wikiLink, span.bold && styles.bold]}
+                accessibilityRole="link"
+                onPress={open}
+              >
                 {span.text}
               </Text>
             );
           return (
             <Text
               key={index}
-              style={span.external ? styles.link : styles.reference}
+              style={[span.external ? styles.link : styles.reference, span.bold && styles.bold]}
               {...(span.external
                 ? {
                     accessibilityRole: 'link' as const,
@@ -169,6 +174,7 @@ export function MarkdownItem({
 const styles = StyleSheet.create((theme) => ({
   body: { ...theme.typography.body, color: theme.colors.text },
   bold: { fontFamily: theme.fonts.bold },
+  inlineCodeBold: theme.typography.codeBold,
   inlineCode: {
     ...theme.typography.code,
     color: theme.colors.signature,
