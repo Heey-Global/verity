@@ -68,6 +68,8 @@ export function createProjectEgressClient(request: Request) {
         allow: boolean;
         duration?: 'always' | 'for_now';
         sessionId?: string;
+        /** Continue this idle session after an approval, as the deciding person. */
+        resumeSessionId?: string;
       },
     ): Promise<void> => {
       const res = await request(`/projects/${encodeURIComponent(id)}/egress/decisions`, {

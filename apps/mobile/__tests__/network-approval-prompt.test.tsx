@@ -60,6 +60,8 @@ it('binds a temporary approval to the session on the visible card', async () => 
     allow: true,
     duration: 'for_now',
     sessionId: 'session-a',
+    // The session the card sits in continues once the destination is approved.
+    resumeSessionId: 'session-a',
   });
 });
 

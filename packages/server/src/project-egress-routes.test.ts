@@ -1,15 +1,17 @@
 import Fastify from 'fastify';
 import { sql } from 'kysely';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { EventStore } from '@verity/store';
 import { createTestDb } from '@verity/store/testing';
 import { evaluateProjectEgress } from './project-egress-policy.js';
 import { registerProjectEgressRoutes } from './project-egress-routes.js';
+import type { ProjectEgressResume } from './project-egress-resume.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
 const admin = '00000000-0000-4000-8000-000000000001';
 let ctx: Awaited<ReturnType<typeof createTestDb>>;
 const app = Fastify();
 let userId: string | undefined = admin;
+const resume = vi.fn<ProjectEgressResume>(async () => true);
 beforeAll(async () => {
   ctx = await createTestDb();
   await sql`insert into projects(id, owner, repo, container_name, kind, state, overview_visible)
@@ -18,8 +20,11 @@ beforeAll(async () => {
     request.localUserId = userId ?? null;
     done();
   });
-  registerProjectEgressRoutes(app, new EventStore(ctx.db).projectEgress, () =>
-    Promise.resolve({ protection: 'off', sandboxProtection: 'protected' }),
+  registerProjectEgressRoutes(
+    app,
+    new EventStore(ctx.db).projectEgress,
+    () => Promise.resolve({ protection: 'off', sandboxProtection: 'protected' }),
+    resume,
   );
   await app.ready();
 });
@@ -245,4 +250,42 @@ it('blocks all ports for a host, then unblocks without restoring its grants', as
     (await store.readForAdmission('a')).grants.some((grant) => grant.target.host === host),
   ).toBe(false);
   await expect(store.request('a', admin, ssh)).resolves.toMatchObject({ status: 'pending' });
+});
+
+it('continues the deciding session only after an approval, and keeps the decision if that fails', async () => {
+  const store = new EventStore(ctx.db).projectEgress;
+  const decide = async (host: string, allow: boolean) => {
+    const request = await store.request('a', admin, { host, protocol: 'tcp', port: 443 });
+    if ('covered' in request) throw new Error('unexpected coverage');
+    const response = await app.inject({
+      method: 'POST',
+      url: '/projects/a/egress/decisions',
+      payload: {
+        requestId: request.id,
+        revision: request.revision,
+        allow,
+        ...(allow ? { duration: 'always' } : {}),
+        resumeSessionId: 'session-a',
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json<{ resumed: boolean }>().resumed;
+  };
+  resume.mockClear();
+  expect(await decide('resume.example.com', true)).toBe(true);
+  expect(resume).toHaveBeenCalledWith({
+    projectId: 'a',
+    sessionId: 'session-a',
+    userId: admin,
+    request: expect.objectContaining({ status: 'allowed' }),
+  });
+  // A denial must not wake the agent: it would retry a destination nobody approved.
+  resume.mockClear();
+  expect(await decide('denied-resume.example.com', false)).toBe(false);
+  expect(resume).not.toHaveBeenCalled();
+  resume.mockRejectedValueOnce(new Error('conductor unavailable'));
+  expect(await decide('kept.example.com', true)).toBe(false);
+  expect((await store.read('a', admin)).grants).toContainEqual(
+    expect.objectContaining({ target: expect.objectContaining({ host: 'kept.example.com' }) }),
+  );
 });

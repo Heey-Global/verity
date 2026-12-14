@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ProjectEgressError, type ProjectEgressStore } from '@verity/store';
 import { isPublicEgressTarget } from './project-egress-policy.js';
 import { mandatoryEgressRoute } from './project-egress-classification.js';
+import type { ProjectEgressResume } from './project-egress-resume.js';
 
 const params = z.object({ id: z.string().min(1) });
 const target = z
@@ -19,6 +20,8 @@ const decision = z
     allow: z.boolean(),
     duration: z.union([z.literal('always'), z.literal('for_now')]).optional(),
     sessionId: z.string().min(1).max(128).optional(),
+    /** The session the person decided from; an approval continues it when it is idle. */
+    resumeSessionId: z.string().min(1).max(128).optional(),
   })
   .strict();
 const reopen = z.object({ target, revision: z.number().int().nonnegative() }).strict();
@@ -49,6 +52,7 @@ export function registerProjectEgressRoutes(
     protection: 'on' | 'off' | 'unavailable';
     sandboxProtection: 'protected' | 'open' | 'stopped' | 'unknown';
   }>,
+  resume?: ProjectEgressResume,
 ): void {
   const user = (request: FastifyRequest): string => {
     if (!request.localUserId) throw new ProjectEgressError('forbidden');
@@ -105,17 +109,30 @@ export function registerProjectEgressRoutes(
         if (!pending) throw new ProjectEgressError('missing');
         directEligible(pending.target);
       }
-      return {
-        enforcement: 'unavailable',
-        request: await store.decide(
-          params.parse(request.params).id,
-          user(request),
-          input.requestId,
-          input.revision,
-          input.allow,
-          duration,
-        ),
-      };
+      const projectId = params.parse(request.params).id;
+      const userId = user(request);
+      const decided = await store.decide(
+        projectId,
+        userId,
+        input.requestId,
+        input.revision,
+        input.allow,
+        duration,
+      );
+      // The decision is saved either way; a session that cannot continue is no error.
+      const resumed =
+        input.allow && input.resumeSessionId !== undefined && resume
+          ? await resume({
+              projectId,
+              sessionId: input.resumeSessionId,
+              userId,
+              request: decided,
+            }).catch((err: unknown) => {
+              request.log.warn({ err }, 'Could not continue the session after a network approval');
+              return false;
+            })
+          : false;
+      return { enforcement: 'unavailable', request: decided, resumed };
     });
     app.post('/projects/:id/egress/reopen', async (request) => {
       const input = reopen.parse(request.body);

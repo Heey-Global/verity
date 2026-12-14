@@ -111,6 +111,7 @@ export function NetworkApprovalPrompt({
                 allow: true,
                 duration: choice,
                 ...(choice === 'for_now' && sessionId ? { sessionId } : {}),
+                ...(sessionId ? { resumeSessionId: sessionId } : {}),
               }),
         });
       }
