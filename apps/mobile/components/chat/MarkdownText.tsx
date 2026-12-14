@@ -246,7 +246,7 @@ export function MarkdownLine({
   if (section) {
     return (
       <SelectableMarkdownText textStyle={[styles.agentText, styles.mdSectionHeading]}>
-        <HighlightedSearchText text={section} />
+        <Inline text={section} onOpenLocalFile={onOpenLocalFile} onOpenAppLink={onOpenAppLink} />
       </SelectableMarkdownText>
     );
   }
