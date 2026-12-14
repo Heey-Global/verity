@@ -82,6 +82,7 @@ const PRIMARY_FIELD: Record<string, string> = {
   verity_repairs: 'action',
   verity_tasks: 'action',
   verity_vulnerabilities: 'action',
+  verity_network: 'host',
   // Without this the fallback picks whichever string field comes first in the object, which
   // for a handoff could be the briefing — 80 squashed characters of a document, where the
   // title is the one field written to be read at a glance. The full briefing has its own

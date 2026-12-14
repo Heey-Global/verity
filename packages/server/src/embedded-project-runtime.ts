@@ -1,12 +1,15 @@
 import type { ProjectRecord } from '@verity/store';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import type { ServerDeps } from './server-deps.js';
-import type { DockerClient } from './docker.js';
+import { DockerError, type DockerClient } from './docker.js';
 import { projectClonePath, type DevcontainerFeatureSource } from './provisioner.js';
 import { DockerExecBackend } from './project-backend.js';
 import { createSandboxGit } from './sandbox-git.js';
 import { projectSettingsEnv } from './project-settings-env.js';
 import { DockerProjectRuntime, type DockerProjectRuntimeOptions } from './project-runtime.js';
+import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
+import { containerGenerationOf, PROJECT_ID_LABEL } from './project-relay-migration.js';
+import { projectNetworkName } from './sandbox-identity.js';
 import { createSandboxUpdateChecker } from './sandbox-updates.js';
 
 export function createEmbeddedProjectRuntimeBindings(ctx: {
@@ -19,6 +22,7 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
     | 'enableProjectRuntime'
   >;
   projectDocker: DockerClient | undefined;
+  projectEgress: ProjectEgressLifecycle | undefined;
   defaultProjectImage: Parameters<typeof createSandboxUpdateChecker>[0]['defaultProjectImage'];
   devcontainerFeature: Extract<DevcontainerFeatureSource, () => unknown> | undefined;
   provisioner: ServerDeps['provisioner'];
@@ -26,6 +30,8 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
   resolvePreviewUser: NonNullable<DockerProjectRuntimeOptions['resolveUser']>;
 }): Pick<
   ServerDeps,
+  | 'projectSandboxProtection'
+  | 'projectEgressGeneration'
   | 'sandboxUpdates'
   | 'workspaceDir'
   | 'provisioner'
@@ -46,6 +52,32 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
     resolvePreviewUser,
   } = ctx;
   return {
+    projectEgressGeneration: async (projectId) =>
+      (await ctx.projectEgress?.current(projectId))?.generation,
+    ...(projectDocker !== undefined
+      ? {
+          projectSandboxProtection: async (project: ProjectRecord) => {
+            const inspect = await projectDocker
+              .inspectContainer(project.containerName)
+              .catch((error: unknown) => {
+                if (error instanceof DockerError && error.kind === 'container_not_found')
+                  return null;
+                throw error;
+              });
+            if (!inspect?.running) return 'stopped' as const;
+            if (inspect.labels?.[PROJECT_ID_LABEL] !== project.id) return 'unknown' as const;
+            const networks = Object.keys(inspect.networks ?? {});
+            if (networks.length !== 1) return 'unknown' as const;
+            if (networks[0] === projectNetworkName(project.id)) return 'open' as const;
+            const binding = await ctx.projectEgress?.current(project.id);
+            return binding &&
+              binding.generation === containerGenerationOf(inspect) &&
+              binding.networkName === networks[0]
+              ? ('protected' as const)
+              : ('unknown' as const);
+          },
+        }
+      : {}),
     ...(projectDocker !== undefined
       ? {
           sandboxUpdates: createSandboxUpdateChecker({

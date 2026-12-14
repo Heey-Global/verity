@@ -1,9 +1,11 @@
-import type { AuditDomain, AuditEvent, VerityClient } from '@verity/mobile';
+import type { AuditDomain, AuditEvent, ProjectRecord, VerityClient } from '@verity/mobile';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   SettingsGroup,
+  SettingsListPanel,
   SettingsMessage,
+  SettingsNavRow,
   SettingsScaffold,
 } from '../../../components/settings/SettingsChrome';
 import {
@@ -23,8 +25,10 @@ import {
   type Source,
 } from '../../../components/logs/LogEntries';
 import { auditDate } from '../../../lib/auditLabels';
+import { NetworkEventRow } from '../../../components/logs/NetworkEventRow';
 import { AuditEventRow } from '../../../components/logs/EventRow';
 import { createVerityClient } from '../../../lib/client';
+import { projectIdParam } from '../../../lib/useProjectDetail';
 
 type Filter = 'all' | AuditDomain | 'system';
 type Logs = Awaited<ReturnType<VerityClient['systemLogs']>>;
@@ -38,6 +42,7 @@ const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: 'images', label: 'Images' },
   { value: 'resources', label: 'Projects' },
   { value: 'accounts', label: 'AI accounts' },
+  { value: 'network', label: 'Network' },
   { value: 'system', label: 'System' },
 ];
 function dayLabel(at: string | null) {
@@ -61,8 +66,31 @@ export default function AuditLogsScreen() {
   );
 }
 export function AuditLogsView({ client }: { client: VerityClient }) {
-  const params = useLocalSearchParams<{ category?: string }>();
-  const [filter, setFilter] = useState<Filter>(params.category === 'system' ? 'system' : 'all');
+  const params = useLocalSearchParams<{ category?: string; projectId?: string | string[] }>();
+  const [filter, setFilter] = useState<Filter>(
+    params.category === 'system' || params.category === 'network' ? params.category : 'all',
+  );
+  const [projectId, setProjectId] = useState<string | undefined>(
+    projectIdParam(params.projectId) || undefined,
+  );
+  const [projects, setProjects] = useState<ProjectRecord[]>();
+  const [projectPicker, setProjectPicker] = useState(false);
+  const displayedProjects = projects?.map(({ id, name, repo }) => ({ id, name: name ?? repo }));
+  useEffect(() => {
+    if (!projectPicker) return;
+    let active = true;
+    void client.listProjects().then(
+      (result) => {
+        if (active) setProjects(result);
+      },
+      () => {
+        if (active) setProjects([]);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [client, projectPicker]);
   const [hours, setHours] = useState<'1' | '24'>('24');
   const [source, setSource] = useState<'all' | Source>('all');
   const [level, setLevel] = useState<'all' | 'error' | 'warning' | 'info'>('all');
@@ -101,9 +129,10 @@ export function AuditLogsView({ client }: { client: VerityClient }) {
     () => ({
       ...window,
       ...(filter !== 'all' && filter !== 'system' ? { domain: filter } : {}),
+      ...(filter === 'network' && projectId ? { projectId } : {}),
       ...(query.trim() ? { search: query.trim() } : {}),
     }),
-    [window, filter, query],
+    [window, filter, projectId, query],
   );
   useEffect(() => {
     const request = ++latest.current;
@@ -292,6 +321,40 @@ export function AuditLogsView({ client }: { client: VerityClient }) {
           { value: '24', label: 'Last 24 hours' },
         ]}
       />
+      {filter === 'network' ? (
+        <SettingsListPanel>
+          <SettingsNavRow
+            icon="filter"
+            title="Project"
+            value={
+              displayedProjects?.find((project) => project.id === projectId)?.name ??
+              projectId ??
+              'All projects'
+            }
+            onPress={() => setProjectPicker(true)}
+          />
+        </SettingsListPanel>
+      ) : null}
+      {projectPicker ? (
+        <Sheet visible title="Filter by project" onClose={() => setProjectPicker(false)}>
+          <SettingsListPanel>
+            {[{ id: undefined, name: 'All projects' }, ...(displayedProjects ?? [])].map(
+              (project) => (
+                <SettingsNavRow
+                  key={project.id ?? 'all'}
+                  icon="folder"
+                  title={project.name}
+                  onPress={() => {
+                    setProjectId(project.id);
+                    setProjectPicker(false);
+                  }}
+                />
+              ),
+            )}
+          </SettingsListPanel>
+          {projects === undefined ? <Text tone="muted">Loading projects…</Text> : null}
+        </Sheet>
+      ) : null}
       {filter === 'system' ? (
         <>
           <FilterChips
@@ -385,6 +448,8 @@ export function AuditLogsView({ client }: { client: VerityClient }) {
             {group.items.map((item) => {
               if ('entry' in item)
                 return <SystemEventRow key={item.key} entry={item.entry} source={item.source} />;
+              if (item.event.domain === 'network')
+                return <NetworkEventRow key={item.key} event={item.event} showProject />;
               return <AuditEventRow key={item.key} event={item.event} />;
             })}
           </LogList>

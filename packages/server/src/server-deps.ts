@@ -154,6 +154,13 @@ export interface ServerDeps {
     | undefined;
   /** Whether the host egress service answers; network protection can only be enabled then. */
   projectEgressAvailable?: ((fresh?: boolean) => Promise<boolean>) | undefined;
+  projectSandboxProtection?:
+    | ((
+        project: import('@verity/store').ProjectRecord,
+      ) => Promise<'protected' | 'open' | 'stopped' | 'unknown'>)
+    | undefined;
+  /** The sandbox generation the host egress service currently fences for a project. */
+  projectEgressGeneration?: ((projectId: string) => Promise<string | undefined>) | undefined;
   projectEgressStatus?:
     | ((fresh?: boolean) => Promise<import('./project-egress-health.js').ProjectEgressHealth>)
     | undefined;

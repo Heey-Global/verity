@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { auditEventListSchema } from './audit.js';
 
 const target = z.object({
   host: z.string().min(1),
@@ -15,10 +16,16 @@ export const projectEgressRequestSchema = z.object({
   status: z.enum(['pending', 'allowed', 'denied']),
   decidedBy: z.string().optional(),
   decidedAt: z.number().optional(),
+  sandboxGeneration: z.string().optional(),
 });
 export const projectEgressPolicySchema = z.object({
+  protection: z.enum(['on', 'off', 'unavailable']).optional(),
+  sandboxProtection: z.enum(['protected', 'open', 'stopped', 'unknown']).optional(),
   revision: z.number().int().nonnegative(),
   requests: z.record(z.string(), projectEgressRequestSchema),
+  blockedHosts: z
+    .record(z.string(), z.object({ blockedBy: z.string(), blockedAt: z.number() }))
+    .optional(),
   grants: z.array(
     z.object({
       id: z.string().uuid(),
@@ -27,7 +34,84 @@ export const projectEgressPolicySchema = z.object({
       approvedAt: z.number(),
       expiresAt: z.number().nullable(),
       revokedAt: z.number().optional(),
+      lifetime: z.object({ sessionId: z.string(), sandboxGeneration: z.string() }).optional(),
     }),
   ),
 });
 export type ProjectEgressPolicy = z.infer<typeof projectEgressPolicySchema>;
+
+type Request = (path: string, init: RequestInit) => Promise<Response>;
+
+export function createProjectEgressClient(request: Request) {
+  return {
+    projectNetworkActivity: async (id: string, before?: string) => {
+      const suffix = before === undefined ? '' : `?before=${encodeURIComponent(before)}`;
+      const res = await request(`/projects/${encodeURIComponent(id)}/egress/activity${suffix}`, {
+        method: 'GET',
+      });
+      return auditEventListSchema.parse(await res.json());
+    },
+
+    getProjectEgress: async (id: string, includeStatus = false): Promise<ProjectEgressPolicy> => {
+      const suffix = includeStatus ? '?status=1' : '';
+      const res = await request(`/projects/${encodeURIComponent(id)}/egress${suffix}`, {
+        method: 'GET',
+      });
+      return z.object({ policy: projectEgressPolicySchema }).parse(await res.json()).policy;
+    },
+
+    decideProjectEgress: async (
+      id: string,
+      input: {
+        requestId: string;
+        revision: number;
+        allow: boolean;
+        duration?: 'always' | 'for_now';
+        sessionId?: string;
+        /** Continue this idle session after an approval, as the deciding person. */
+        resumeSessionId?: string;
+      },
+    ): Promise<void> => {
+      const res = await request(`/projects/${encodeURIComponent(id)}/egress/decisions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      z.object({ request: projectEgressRequestSchema }).parse(await res.json());
+    },
+
+    reopenProjectEgress: async (
+      id: string,
+      input: { target: { host: string; protocol: 'tcp' | 'udp'; port: number }; revision: number },
+    ): Promise<void> => {
+      const res = await request(`/projects/${encodeURIComponent(id)}/egress/reopen`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+      z.object({ request: projectEgressRequestSchema }).parse(await res.json());
+    },
+
+    setProjectEgressHostBlocked: async (
+      id: string,
+      input: { host: string; revision: number; blocked: boolean },
+    ): Promise<void> => {
+      await request(`/projects/${encodeURIComponent(id)}/egress/host-block`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+    },
+
+    revokeProjectEgress: async (
+      id: string,
+      input: { grantId: string; revision: number },
+    ): Promise<void> => {
+      await request(`/projects/${encodeURIComponent(id)}/egress/revoke`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      });
+    },
+  };
+}

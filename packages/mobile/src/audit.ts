@@ -67,12 +67,13 @@ export const auditHealthSchema = z.object({
 });
 export type AuditHealth = z.infer<typeof auditHealthSchema>;
 
-export type AuditDomain = 'builds' | 'images' | 'resources' | 'accounts' | 'integrity';
+export type AuditDomain = 'builds' | 'images' | 'resources' | 'accounts' | 'integrity' | 'network';
 
 export interface AuditOperationQuery {
   since?: string;
   until?: string;
   domain?: AuditDomain;
+  projectId?: string;
   search?: string;
   before?: string;
   limit?: number;
@@ -87,6 +88,13 @@ const auditEventSchema = z.object({
   project: z.object({ id: z.string(), label: z.string().nullable() }).nullable(),
   imageId: z.string().nullable(),
   payload: z.record(z.string(), z.unknown()),
+  initiator: z
+    .discriminatedUnion('kind', [
+      z.object({ kind: z.literal('user'), isRequester: z.boolean() }),
+      z.object({ kind: z.literal('system'), trigger: z.string() }),
+    ])
+    .nullable()
+    .optional(),
 });
 export type AuditEvent = z.infer<typeof auditEventSchema>;
 export const auditEventListSchema = z.object({

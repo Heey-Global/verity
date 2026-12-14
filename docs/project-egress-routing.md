@@ -208,16 +208,21 @@ fallback as part of this feature.
 | Decision                                  | Who may decide?                                                                                | Scope / lifetime                                                                                      |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Direct target already covered             | No new person/card                                                                             | Exact existing project rule, until its expiry or revocation                                           |
-| New direct target                         | Current project `manage`; a valid executing user/service may request but cannot self-authorize | Exact target/protocol/port, all project sessions/background processes; default one hour from decision |
+| New direct target                         | Current project `manage`; a valid executing user/service may request but cannot self-authorize | Exact target/protocol/port for all project sessions and background processes; allow permanently, allow for now, or deny |
 | Broker action not covered                 | Person authorized by that adapter, with current account/resource rights                        | Exact action/resource/provider; retain existing once/standing-grant rules                             |
 | Missing connection or insufficient rights | Account owner or authorized administrator through setup; no approval substitution              | No effect until actual setup/rights exist                                                             |
-| Permanent network rule                    | Project `manage`, through explicit project settings                                            | Exact target until explicit revocation; never the default card action                                 |
+| Permanent network rule                    | Project `manage`, through explicit project settings                                            | Exact target until explicit revocation                                 |
 | Hard-blocked target/bypass                | No ordinary approver                                                                           | Denied; any architecture/system-policy change is a separate administrative operation                  |
 
-A default one-hour rule is a target product decision, not an existing TTL. No
-silent renewal occurs. Existing session grants must not migrate to broader project
-grants. Runtime restart must reauthenticate the project/generation and load only
-still-valid policy; it must not resurrect revoked or pending consent.
+Project managers can choose Always allow, Allow for now, or Deny. A temporary
+approval applies project-wide within the identified sandbox generation and ends
+when the selected project session is deleted or moved, or that generation is
+retired. The request names the sandbox but carries no originating session
+identity, so the session card binds the approval to the session where the manager
+chooses it. Denial suppresses new requests for the exact target until a manager
+reopens it. Host blocks withdraw every existing direct grant for the host and
+suppress new ones until lifted. Lifting a block permits fresh requests without
+restoring the withdrawn grants.
 
 Mandatory action and network checks remain distinct even if a UI groups them.
 A broker's configured restricted transport should not prompt for an additional
@@ -234,7 +239,7 @@ the future implementation, not an executed firewall test.
 | ID  | Request and state                                                                    | Route                                     | Decision / approver                                                   | Scope or reason                                                     | Required enforcement                                       |
 | --- | ------------------------------------------------------------------------------------ | ----------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
 | 01  | Public download, exact valid project target rule                                     | Direct                                    | Covered / none                                                        | Rule target/protocol/port and remaining TTL                         | External project fence                                     |
-| 02  | Same download, no target rule                                                        | Direct                                    | Ask / M                                                               | New one-hour project target rule                                    | Hold before payload and uncontrolled DNS                   |
+| 02  | Same download, no target rule                                                        | Direct                                    | Ask / M                                                               | New project target rule                                    | Hold before payload and uncontrolled DNS                   |
 | 03  | Same destination, different port or protocol                                         | Direct                                    | Ask / M                                                               | Old rule does not match                                             | Canonical target matcher                                   |
 | 04  | Public package metadata/search/download in any listed ecosystem; valid install setup | Broker                                    | Covered / none if install policy also covers                          | Default bounded artifact operation; no direct target grant          | Artifact schema, source/redirect checks and external fence |
 | 05  | Install child contacts a new telemetry host                                          | Direct                                    | Ask / M                                                               | No inherited exception from package install                         | Process-independent external fence                         |
@@ -276,11 +281,10 @@ existing operation definitions before enabling that path.
 
 > Allow this project to connect to `downloads.example.invalid` over TCP port 443?
 >
-> Requested by: Build session. This allows all sessions and background processes
-> in this project to send data to this destination. It does not grant access to
-> accounts or secrets. Expires one hour after approval.
+> This allows sessions and background processes in this project to send data to
+> this destination. Allow for now ends when this session or sandbox generation ends.
 >
-> Deny · Allow for 1 hour
+> Always allow · Allow for now · Deny
 
 For an executing user without `manage`, show “Waiting for someone with permission
 to manage this project.” Do not offer an effective approval button. Do not display
@@ -302,7 +306,7 @@ example, not a new approval policy for all document operations.
 Deduplicate pending network requests by trusted project, canonical target,
 protocol/port and policy revision. Record requester contexts without broadening
 the grant. Unanswered requests remain pending until a decision or explicit
-removal. Approval starts the separate one-hour grant lifetime once.
+removal. Approval records either a permanent rule or a temporary rule bound to the session and sandbox generation.
 Persist a denial/suppression record for that target and policy revision until a
 manager explicitly reopens it; repeated attempts or a new session do not create
 new cards. Expiry or revocation never silently renews a rule. Reopening changes
@@ -361,7 +365,7 @@ the server. Existing pending requests with a legacy deadline are treated the sam
 way. The session refreshes the project request list while open and when the app
 returns to the foreground. A running agent receives pending/decision status;
 project attribution does not identify which process made the DNS query.
-Approval grants access for one hour and never replays the blocked operation.
+Approval admits the destination for the selected lifetime. Retry the blocked operation separately.
 Policy changes require explicit review before an old request can be approved.
 
 Primary secret HTTP/CLI approvals use a separate durable receipt bound to the exact
@@ -427,8 +431,9 @@ permission; decisions, reopening, revocation and permanent rules need manage.
 The routes reject missing authenticated user identity even on an unpaired server.
 A denied or obsolete request does not generate another automatic card;
 a manager must reopen it with the current revision. Unanswered requests remain
-pending until decided or explicitly removed. Default grants last one hour
-from approval; permanent rules require the separate settings endpoint.
+pending until decided or explicitly removed. Updated clients send an explicit
+approval duration. The previous request shape retains its one-hour lifetime for
+compatibility with older clients.
 
 These are draft management APIs. They perform no DNS lookup, traffic admission,
 payload buffering or replay. Runtime identity/generation checks, final destination
@@ -440,3 +445,23 @@ Managers may explicitly remove non-denied request records with the current polic
 revision to recover request capacity. This permits a fresh request for that target;
 it does not revoke an existing grant. Denied records cannot be removed until a
 manager explicitly reopens them, preserving persistent denial suppression.
+
+## Network activity
+
+The durable audit trail records submitted requests, approvals, denials, revoked
+rules, host blocks and unblocks, and confirmed grant expiry. Changes made by
+the server and their audit records commit together. The host can write tagged
+observations to its existing project-policy row. The server transfers those
+observations to the audit trail without granting the host database role access
+to audit tables.
+
+When a refused DNS lookup creates a pending request, activity shows the
+refused lookup separately from the request. This observation is about host name
+resolution and carries no transport port. It cannot establish that a TCP or UDP
+packet was dropped. Repeated DNS lookups can reuse the same request and do not
+provide per-attempt counts.
+
+Project activity checks current read membership and filters by the project
+in the route. Global Logs is administrator-only and supports filtering by project.
+Activity follows the existing durable audit retention behavior. The current
+audit implementation has no automatic pruning.

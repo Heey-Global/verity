@@ -169,7 +169,7 @@ export function createProjectEgressHostEnforcement(options: {
       return options.dependencies
         .directTargetAllowed(name)
         .then((allowed) => {
-          const id = `${binding.projectId}|${name}`;
+          const id = `${binding.projectId}|${binding.generation}|${name}`;
           const now = Date.now();
           if (allowed && recording.has(id)) return recording.get(id);
           // Broker and system names never become cards that could not take effect.
@@ -184,11 +184,11 @@ export function createProjectEgressHostEnforcement(options: {
           requested.set(id, now);
           // A DNS query names no port; the card asks for HTTPS, the common provider case.
           const pending = Promise.resolve().then(() =>
-            requests.requestFromSandbox(binding.projectId, {
-              host: name,
-              protocol: 'tcp',
-              port: 443,
-            }),
+            requests.requestFromSandbox(
+              binding.projectId,
+              { host: name, protocol: 'tcp', port: 443 },
+              binding.generation,
+            ),
           );
           recording.set(id, pending);
           return pending.finally(() => {

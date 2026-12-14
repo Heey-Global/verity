@@ -1,18 +1,25 @@
 import { type ProjectEgressPolicy, type VerityClient, VerityApiError } from '@verity/mobile';
 import { useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, View } from 'react-native';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
-import { Button, Card, CardHead, Text } from './ui';
+import { portLabel } from '../lib/networkEgressTarget';
+import { Icon } from './Icon';
+import { FIREWALL_ICON } from './network/firewallLeading';
+import { ApprovalFlow, Button, Card, StatusTag, Text } from './ui';
 import { usePermissionHaptic } from './usePermissionHaptic';
 
 /** DNS is attributed to the project, so these cards deliberately describe project scope. */
 export function NetworkApprovalPrompt({
   client,
   projectId,
+  sessionId,
 }: {
   client: VerityClient;
   projectId: string;
+  sessionId?: string;
 }) {
+  const { theme } = useUnistyles();
   const [snapshot, setSnapshot] = useState<{
     projectId: string;
     policy: ProjectEgressPolicy;
@@ -68,7 +75,7 @@ export function NetworkApprovalPrompt({
       clearTimeout(timer);
       subscription.remove();
     };
-  }, [client, projectId]);
+  }, [client, projectId, sessionId]);
 
   const policy = snapshot?.projectId === projectId ? snapshot.policy : undefined;
   const pending = Object.values(policy?.requests ?? {})
@@ -79,15 +86,16 @@ export function NetworkApprovalPrompt({
   const request = pending.find((entry) => targetKey(entry.target) === selectedTarget) ?? pending[0];
   usePermissionHaptic(true, request?.id);
 
-  const decide = async (allow: boolean | 'review'): Promise<void> => {
+  const decide = async (choice: 'always' | 'for_now' | 'deny' | 'review'): Promise<void> => {
     if (!request || !policy || busy.current) return;
+    if (choice === 'for_now' && (!sessionId || !request.sandboxGeneration)) return;
     const current = generation.current;
     busy.current = true;
     policyVersion.current++;
     setWorking(true);
     setError(undefined);
     try {
-      if (allow === 'review') {
+      if (choice === 'review') {
         setSelectedTarget(targetKey(request.target));
         await client.reopenProjectEgress(projectId, {
           target: request.target,
@@ -97,7 +105,14 @@ export function NetworkApprovalPrompt({
         await client.decideProjectEgress(projectId, {
           requestId: request.id,
           revision: policy.revision,
-          allow,
+          ...(choice === 'deny'
+            ? { allow: false }
+            : {
+                allow: true,
+                duration: choice,
+                ...(choice === 'for_now' && sessionId ? { sessionId } : {}),
+                ...(sessionId ? { resumeSessionId: sessionId } : {}),
+              }),
         });
       }
       if (generation.current === current) setSnapshot(undefined);
@@ -126,15 +141,58 @@ export function NetworkApprovalPrompt({
   const stale = request !== undefined && (request.revision !== policy?.revision || expired);
   return (
     <Card attention stacked>
-      <CardHead title="Network access needs your approval" />
+      <View
+        style={styles.heading}
+        accessibilityRole={request ? 'alert' : undefined}
+        accessibilityLabel={request ? 'Network access needs your approval' : undefined}
+      >
+        <View style={styles.title}>
+          <Icon name={FIREWALL_ICON} color={theme.colors.attention} />
+          <Text variant="bodySmall" style={styles.emphasis}>
+            Network access
+          </Text>
+        </View>
+        {request ? (
+          <View style={styles.status}>
+            <StatusTag intent="needsSetup" label="Approval required" />
+          </View>
+        ) : null}
+      </View>
       {request ? (
         <>
-          <Text>{`${request.target.host} · ${request.target.protocol.toUpperCase()} ${request.target.port}`}</Text>
-          <Text tone="muted">
-            A process in this project requested access. Allowing it lets every session and
-            background process in this project send data to this destination for one hour. This does
-            not grant access to secrets. Retry the blocked action after approval.
-          </Text>
+          <ApprovalFlow
+            from={{
+              icon: 'box',
+              title: (
+                <Text variant="bodySmall" style={styles.emphasis}>
+                  This project’s sandbox
+                </Text>
+              ),
+              detail: (
+                <Text variant="footnote" tone="muted">
+                  Every session and background process
+                </Text>
+              ),
+            }}
+            to={{
+              icon: FIREWALL_ICON,
+              title: (
+                <Text variant="bodySmall" style={styles.emphasis} selectable>
+                  {request.target.host}
+                </Text>
+              ),
+              detail: (
+                <Text variant="footnote" tone="muted">
+                  {portLabel(request.target)}
+                </Text>
+              ),
+            }}
+          />
+          {sessionId ? (
+            <Text variant="subtitle" tone="default">
+              The agent retries automatically after approval.
+            </Text>
+          ) : null}
           {pending.length > 1 ? (
             <Text>{`${pending.length} network requests awaiting a decision`}</Text>
           ) : null}
@@ -155,15 +213,24 @@ export function NetworkApprovalPrompt({
           ) : (
             <>
               <Button
-                label="Allow for one hour"
+                label="Always allow"
                 disabled={working}
-                onPress={() => void decide(true)}
+                onPress={() => void decide('always')}
               />
+              {sessionId && request.sandboxGeneration ? (
+                <Button
+                  variant="secondary"
+                  label="Allow for now"
+                  accessibilityHint="Until this session ends or the sandbox restarts"
+                  disabled={working}
+                  onPress={() => void decide('for_now')}
+                />
+              ) : null}
               <Button
                 label="Deny"
                 variant="secondary"
                 disabled={working}
-                onPress={() => void decide(false)}
+                onPress={() => void decide('deny')}
               />
             </>
           )}
@@ -180,3 +247,15 @@ export function NetworkApprovalPrompt({
     </Card>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  heading: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    gap: theme.spacing.sm,
+  },
+  title: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
+  emphasis: { fontFamily: theme.fonts.semibold },
+  status: { marginLeft: 'auto' },
+}));

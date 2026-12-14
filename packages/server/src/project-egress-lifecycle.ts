@@ -104,6 +104,7 @@ export class ProjectEgressLifecycle {
     // Kept for callers shared with unfenced provisioning; protected creation is host-owned.
     _docker: Pick<DockerClient, 'createEgressNetwork'>,
     private readonly renewDirect = true,
+    private readonly onRetired?: (identity: SandboxGenerationRef) => Promise<void>,
   ) {}
   async current(projectId: string): Promise<ProjectEgressNetworkBinding | undefined> {
     const result = await this.command({ operation: 'current', projectId });
@@ -241,6 +242,11 @@ export class ProjectEgressLifecycle {
       'retired',
       identity.containerGeneration,
     );
+    // The host already retired the generation; failing to expire its temporary rules
+    // must not report a completed stop or restart as failed. Admission ignores them anyway.
+    await this.onRetired?.(identity).catch((err: unknown) => {
+      console.warn('verity: could not expire temporary network rules of a retired sandbox', err);
+    });
   }
   private reference(identity: SandboxGenerationRef) {
     return { projectId: identity.projectId, generation: identity.containerGeneration };
