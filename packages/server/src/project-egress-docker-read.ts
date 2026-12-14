@@ -100,7 +100,10 @@ export async function readEgressDockerObject(
         });
       },
     );
-    const timeout = setTimeout(() => req.destroy(new EgressDockerReadTimeoutError()), 1000);
+    const timeout = setTimeout(() => {
+      reject(new EgressDockerReadTimeoutError());
+      req.destroy();
+    }, 1000);
     req.on('error', reject);
     req.on('close', () => clearTimeout(timeout));
     req.end();

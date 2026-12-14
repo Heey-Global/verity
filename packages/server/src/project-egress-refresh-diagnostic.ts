@@ -64,7 +64,11 @@ function classifyRefreshFailure(cause: unknown, stage: string) {
   const step = cause instanceof RefreshStepError ? cause.step : stage;
   const error: unknown = cause instanceof RefreshStepError ? cause.cause : cause;
   if (error instanceof ProjectEgressHostRefusal)
-    return { step, failure: 'refusal', detail: error.reason };
+    return {
+      step: error.reason === 'direct_transport_changed' ? 'transport-inspection' : step,
+      failure: 'refusal',
+      detail: error.reason,
+    };
   if (error instanceof ProjectEgressHealthError)
     return { step, failure: 'health', detail: error.reason };
   if (error instanceof ProjectFenceTransactionError)
