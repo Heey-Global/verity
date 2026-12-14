@@ -48,7 +48,8 @@ function emphasisHtml(text: string): string {
 }
 
 function inlineHtml(text: string): string {
-  return parseInline(text)
+  // Keep the full bold run together for emphasis that spans its contents.
+  return parseInline(text, { parseBoldContents: false })
     .map((span) => {
       switch (span.t) {
         case 'bold':

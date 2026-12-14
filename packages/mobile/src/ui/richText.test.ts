@@ -99,6 +99,23 @@ describe('splitRichText', () => {
 });
 
 describe('parseInline', () => {
+  it('preserves bold inline code and keeps its URL literal', () => {
+    expect(parseInline('**Run `curl https://example.com` first**')).toEqual([
+      { t: 'bold', text: 'Run ' },
+      { t: 'code', text: 'curl https://example.com', bold: true },
+      { t: 'bold', text: ' first' },
+    ]);
+  });
+
+  it('keeps links tappable within bold prose', () => {
+    const url = 'https://github.com/Heey-Global/verity/pull/3481';
+    expect(parseInline(`**[#3481](${url}) ist lokal repariert.** Weiter.`)).toEqual([
+      { t: 'link', text: '#3481', url, external: true, bold: true },
+      { t: 'bold', text: ' ist lokal repariert.' },
+      { t: 'plain', text: ' Weiter.' },
+    ]);
+  });
+
   it('returns a single plain span for text with no markers', () => {
     expect(parseInline('hello world')).toEqual([{ t: 'plain', text: 'hello world' }]);
   });
@@ -192,6 +209,14 @@ describe('parseInline', () => {
         external: true,
       },
       { t: 'plain', text: '.' },
+    ]);
+  });
+
+  it('keeps punctuation inside a bare URL and strips its full trailing punctuation', () => {
+    const url = 'https://verity.dev/search?q=hello!world';
+    expect(parseInline(`${url}?!).`)).toEqual([
+      { t: 'link', text: url, url, external: true },
+      { t: 'plain', text: '?!).' },
     ]);
   });
 

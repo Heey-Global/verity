@@ -367,6 +367,7 @@ function Inline({
               key={i}
               style={[
                 canOpenFile ? styles.mdLink : styles.mdCode,
+                span.bold && styles.mdCodeBold,
                 { color: canOpenFile ? theme.colors.action : theme.colors.signature },
               ]}
               accessibilityRole={canOpenFile ? 'link' : undefined}
@@ -389,6 +390,7 @@ function Inline({
               key={i}
               style={[
                 asLink ? styles.mdLink : styles.mdReference,
+                span.bold && styles.mdBold,
                 { color: asLink ? theme.colors.action : theme.colors.signature },
               ]}
               // openURL rejects only if no handler can open it (no browser); swallow
@@ -466,6 +468,7 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
     fontSize: theme.typography.bodySmall.fontSize,
   },
+  mdCodeBold: theme.typography.codeBold,
   mdLink: {
     textDecorationLine: 'underline',
   },
