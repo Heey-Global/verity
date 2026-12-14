@@ -1,3 +1,4 @@
+import { ProjectEgressStore } from './project-egress.js';
 import { DeletedProjectError } from './deleted-project-error.js';
 import { sql, type Kysely } from 'kysely';
 import type { Database } from './schema.js';
@@ -17,7 +18,14 @@ export interface SessionRelayoutInput {
  * old workspace, carry a notice to the agent and start the backend from history.
  */
 export class SessionMoveStore {
-  constructor(private readonly db: Kysely<Database>) {}
+  constructor(
+    private readonly db: Kysely<Database>,
+    private readonly expireNetworkRules: ProjectEgressStore['expireSession'] = (
+      tx,
+      projectId,
+      sessionId,
+    ) => new ProjectEgressStore(db).expireSession(tx, projectId, sessionId),
+  ) {}
 
   async listPreparedSessionMoves() {
     return await this.db
@@ -127,12 +135,14 @@ export class SessionMoveStore {
           .where('id', '=', projectId)
           .executeTakeFirst();
         if (project?.hidden_at != null) throw new DeletedProjectError(projectId);
-        await tx
+        const session = await tx
           .selectFrom('sessions')
-          .select('session_id')
+          .select('project_id')
           .where('session_id', '=', sessionId)
           .forUpdate()
           .executeTakeFirst();
+        if (session?.project_id && session.project_id !== projectId)
+          await this.expireNetworkRules(tx, session.project_id, sessionId);
         await tx
           .deleteFrom('session_links')
           .where((eb) => eb.or([eb('session_a', '=', sessionId), eb('session_b', '=', sessionId)]))
@@ -146,12 +156,13 @@ export class SessionMoveStore {
       });
     }
     return this.db.transaction().execute(async (tx) => {
-      await tx
+      const session = await tx
         .selectFrom('sessions')
-        .select('session_id')
+        .select('project_id')
         .where('session_id', '=', sessionId)
         .forUpdate()
         .executeTakeFirst();
+      if (session?.project_id) await this.expireNetworkRules(tx, session.project_id, sessionId);
       await tx
         .deleteFrom('session_links')
         .where((eb) => eb.or([eb('session_a', '=', sessionId), eb('session_b', '=', sessionId)]))
@@ -229,6 +240,7 @@ export class SessionMoveStore {
         session.worktree !== move.source_worktree
       )
         throw new Error('Session workspace changed during move');
+      await this.expireNetworkRules(tx, move.source_project_id, sessionId);
       await tx
         .deleteFrom('session_links')
         .where((eb) => eb.or([eb('session_a', '=', sessionId), eb('session_b', '=', sessionId)]))

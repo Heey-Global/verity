@@ -1,10 +1,12 @@
 import type { VerityClient } from '@verity/mobile';
+import { router } from 'expo-router';
 import { useMemo } from 'react';
 
 import {
   SettingsGroup,
   SettingsListPanel,
   SettingsMessage,
+  SettingsNavRow,
   SettingsScaffold,
   SettingsToggleRow,
 } from '../../components/settings/SettingsChrome';
@@ -81,12 +83,23 @@ function NetworkProtectionView({ client }: { client: VerityClient }) {
           <Text tone="muted">Update your Verity server to manage network protection.</Text>
         ) : null}
       </SettingsGroup>
+      <SettingsGroup title="Activity">
+        <SettingsListPanel>
+          <SettingsNavRow
+            icon="file-text"
+            title="Network logs"
+            onPress={() =>
+              router.push({ pathname: '/settings/audit-logs', params: { category: 'network' } })
+            }
+          />
+        </SettingsListPanel>
+      </SettingsGroup>
       <SettingsGroup title="Before enabling">
         <Text tone="muted">
           Network protection restricts outgoing connections from project containers. Package
           installation is not yet fully verified with protection on. Previews are currently
           unavailable for protected containers. Manage destination approvals in Project → Settings →
-          Sandbox.
+          Network.
         </Text>
       </SettingsGroup>
     </SettingsScaffold>

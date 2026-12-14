@@ -17,6 +17,8 @@ const decision = z
     requestId: z.string().uuid(),
     revision: z.number().int().nonnegative(),
     allow: z.boolean(),
+    duration: z.union([z.literal('always'), z.literal('for_now')]).optional(),
+    sessionId: z.string().min(1).max(128).optional(),
   })
   .strict();
 const reopen = z.object({ target, revision: z.number().int().nonnegative() }).strict();
@@ -40,7 +42,14 @@ const directEligible = (input: z.infer<typeof target>): void => {
 };
 
 /** Draft management only. There is intentionally no protected-mode activation endpoint. */
-export function registerProjectEgressRoutes(app: FastifyInstance, store: ProjectEgressStore): void {
+export function registerProjectEgressRoutes(
+  app: FastifyInstance,
+  store: ProjectEgressStore,
+  status?: (projectId: string) => Promise<{
+    protection: 'on' | 'off' | 'unavailable';
+    sandboxProtection: 'protected' | 'open' | 'stopped' | 'unknown';
+  }>,
+): void {
   const user = (request: FastifyRequest): string => {
     if (!request.localUserId) throw new ProjectEgressError('forbidden');
     return request.localUserId;
@@ -59,10 +68,15 @@ export function registerProjectEgressRoutes(app: FastifyInstance, store: Project
         return reply.code(400).send({ error: 'invalid egress input' });
       throw error;
     });
-    app.get('/projects/:id/egress', async (request) => ({
-      enforcement: 'unavailable',
-      policy: await store.read(params.parse(request.params).id, user(request)),
-    }));
+    app.get('/projects/:id/egress', async (request) => {
+      const { id } = params.parse(request.params);
+      const policy = await store.read(id, user(request));
+      const includeStatus = z.object({ status: z.literal('1').optional() }).parse(request.query);
+      return {
+        enforcement: 'unavailable',
+        policy: status && includeStatus.status ? { ...policy, ...(await status(id)) } : policy,
+      };
+    });
     app.post('/projects/:id/egress/requests', async (request) => {
       const input = target.parse(request.body);
       directEligible(input);
@@ -73,6 +87,17 @@ export function registerProjectEgressRoutes(app: FastifyInstance, store: Project
     });
     app.post('/projects/:id/egress/decisions', async (request) => {
       const input = decision.parse(request.body);
+      if (
+        (input.duration === 'for_now') !== (input.sessionId !== undefined) ||
+        (!input.allow && input.duration !== undefined)
+      )
+        throw new ProjectEgressError('invalid');
+      const duration =
+        input.sessionId === undefined
+          ? input.duration === 'always'
+            ? 'always'
+            : undefined
+          : { sessionId: input.sessionId };
       if (input.allow) {
         // Requests stored before classification existed cannot be approved either.
         const policy = await store.read(params.parse(request.params).id, user(request));
@@ -88,6 +113,7 @@ export function registerProjectEgressRoutes(app: FastifyInstance, store: Project
           input.requestId,
           input.revision,
           input.allow,
+          duration,
         ),
       };
     });
@@ -103,6 +129,24 @@ export function registerProjectEgressRoutes(app: FastifyInstance, store: Project
           input.revision,
         ),
       };
+    });
+    app.post('/projects/:id/egress/host-block', async (request) => {
+      const input = z
+        .object({
+          host: z.string().min(1).max(253),
+          revision: z.number().int().nonnegative(),
+          blocked: z.boolean(),
+        })
+        .strict()
+        .parse(request.body);
+      await store.setHostBlocked(
+        params.parse(request.params).id,
+        user(request),
+        input.host,
+        input.revision,
+        input.blocked,
+      );
+      return { enforcement: 'unavailable' };
     });
     app.post('/projects/:id/egress/revoke', async (request) => {
       const input = revoke.parse(request.body);

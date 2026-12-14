@@ -37,7 +37,13 @@ export function createProjectEgressAdmission(options: {
   // Both admission reads append the same system grants, so currency still compares equal.
   // A persisted grant can never claim a system id and its exemptions.
   const withSystem = (grants: readonly EgressGrant[]) => [
-    ...grants.filter((grant) => !grant.id.startsWith('system:')),
+    ...grants.flatMap((grant) => {
+      if (grant.id.startsWith('system:') || grant.expiredAt !== undefined) return [];
+      if (grant.lifetime === undefined) return [grant];
+      return grant.lifetime.sandboxGeneration === binding.generation
+        ? [{ ...grant, expiresAt: null }]
+        : [];
+    }),
     ...system,
   ];
   let lifecycle = Symbol();

@@ -1,8 +1,11 @@
 import { type ProjectEgressPolicy, type VerityClient, VerityApiError } from '@verity/mobile';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { Button, Text } from '../ui';
-import { SettingsGroup, SettingsPanel } from './SettingsChrome';
+import { portLabel } from '../../lib/networkEgressTarget';
+import { Button, Row, StatusDot, Text, useConfirm } from '../ui';
+import { firewallLeading } from '../network/firewallLeading';
+import { ProjectNetworkActivity } from './ProjectNetworkActivity';
+import { SettingsGroup, SettingsListPanel, SettingsPanel } from './SettingsChrome';
 
 /** Destination rules are project settings; saving one never activates the host fence.
  *  Deciding, reopening and revoking need manage; anyone else sees the rules only. */
@@ -10,11 +13,16 @@ export function ProjectDestinations({
   client,
   projectId,
   canDecide = true,
+  showActivity = false,
+  canReadGlobalLogs = false,
 }: {
   client: VerityClient;
   projectId: string;
   canDecide?: boolean;
+  showActivity?: boolean;
+  canReadGlobalLogs?: boolean;
 }) {
+  const [confirm, confirmation] = useConfirm();
   const [policy, setPolicy] = useState<ProjectEgressPolicy>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
@@ -28,7 +36,7 @@ export function ProjectDestinations({
     const current = ++generation.current;
     setLoading(true);
     try {
-      const next = await client.getProjectEgress(projectId);
+      const next = await client.getProjectEgress(projectId, showActivity);
       if (generation.current !== current) return;
       setPolicy(next);
       setNow(Date.now());
@@ -45,7 +53,7 @@ export function ProjectDestinations({
     } finally {
       if (generation.current === current) setLoading(false);
     }
-  }, [client, projectId]);
+  }, [client, projectId, showActivity]);
 
   useEffect(() => {
     setPolicy(undefined);
@@ -103,10 +111,19 @@ export function ProjectDestinations({
       request.revision === policy?.revision,
   );
   const grants = (policy?.grants ?? []).filter(
-    (grant) => grant.revokedAt === undefined && (grant.expiresAt === null || grant.expiresAt > now),
+    (grant) =>
+      grant.revokedAt === undefined &&
+      (grant.lifetime !== undefined || grant.expiresAt === null || grant.expiresAt > now),
   );
+  const grantsByHost = new Map<string, typeof grants>();
+  for (const grant of grants) {
+    const group = grantsByHost.get(grant.target.host);
+    if (group) group.push(grant);
+    else grantsByHost.set(grant.target.host, [grant]);
+  }
   const previous = Object.values(policy?.requests ?? {}).filter(
     (request) =>
+      !policy?.blockedHosts?.[request.target.host] &&
       !pending.includes(request) &&
       !grants.some(
         (grant) =>
@@ -116,137 +133,201 @@ export function ProjectDestinations({
       ),
   );
   const disabled = loading || working || forbidden;
+  const setHostBlocked = (host: string, blocked: boolean) => {
+    if (!policy || !canDecide) return;
+    const apply = () =>
+      change(() =>
+        client.setProjectEgressHostBlocked(projectId, {
+          host,
+          blocked,
+          revision: policy.revision,
+        }),
+      );
+    if (!blocked) return void apply();
+    confirm({
+      title: `Block ${host}?`,
+      message:
+        'This removes all current port approvals for this host and blocks new direct connections.',
+      confirmLabel: 'Block',
+      destructive: true,
+      onConfirm: apply,
+    });
+  };
+  const retry = () => {
+    setError(undefined);
+    setForbidden(false);
+    void load();
+  };
+  const blocked = Object.keys(policy?.blockedHosts ?? {}).sort();
   return (
-    <SettingsGroup title="Network destinations">
-      <Text tone="muted">
-        Allowing a destination lets every session and background process in this project send data
-        to that exact host, protocol and port. Approval lasts one hour. These rules do not turn on
-        network protection.
-      </Text>
-      {error ? (
-        <Text tone="attention" accessibilityRole="alert">
-          {error}
-        </Text>
+    <>
+      {policy?.protection || policy?.sandboxProtection ? (
+        <SettingsGroup title="Protection">
+          <SettingsListPanel>
+            {policy.protection ? (
+              <Row
+                title="Server protection"
+                subtitle="Applies to the next sandbox generation"
+                leading={{ icon: 'server' }}
+                trailing={
+                  <StatusDot
+                    intent={
+                      policy.protection === 'on'
+                        ? 'ready'
+                        : policy.protection === 'off'
+                          ? 'optional'
+                          : 'needsSetup'
+                    }
+                    label={{ on: 'On', off: 'Off', unavailable: 'Unavailable' }[policy.protection]}
+                  />
+                }
+              />
+            ) : null}
+            {policy.sandboxProtection ? (
+              <Row
+                title="Running sandbox"
+                leading={{ icon: 'box' }}
+                trailing={
+                  <StatusDot
+                    intent={policy.sandboxProtection === 'protected' ? 'ready' : 'optional'}
+                    label={
+                      {
+                        protected: 'Protected',
+                        open: 'Open network',
+                        stopped: 'Stopped',
+                        unknown: 'Unknown',
+                      }[policy.sandboxProtection]
+                    }
+                  />
+                }
+              />
+            ) : null}
+          </SettingsListPanel>
+          <Text variant="subtitle" tone="muted">
+            Sessions in this project reach only the hosts and ports allowed here.
+          </Text>
+        </SettingsGroup>
       ) : null}
-      <Button
-        label={loading ? 'Loading destinations…' : 'Refresh destinations'}
-        variant="secondary"
-        size="compact"
-        disabled={loading || working}
-        onPress={() => {
-          setError(undefined);
-          setForbidden(false);
-          void load();
-        }}
-      />
-      {policy ? (
+      {error ? (
         <>
-          <Text variant="subtitle">Pending requests</Text>
-          {pending.length === 0 ? (
-            <Text tone="muted">No pending destination requests.</Text>
-          ) : (
-            pending.map((request) => {
-              const target = `${request.target.host} · ${request.target.protocol.toUpperCase()} ${request.target.port}`;
-              return (
-                <SettingsPanel key={request.id}>
-                  <Text>{target}</Text>
-                  <Text tone="muted">
-                    {request.expiresAt === null
-                      ? canDecide
-                        ? 'Waiting for your decision'
-                        : 'Waiting for a project manager'
-                      : `Request expires ${new Date(request.expiresAt).toLocaleString()}`}
-                  </Text>
-                  {canDecide ? (
+          <Text tone="attention" accessibilityRole="alert">
+            {error}
+          </Text>
+          <Button
+            label="Try again"
+            variant="secondary"
+            size="compact"
+            disabled={loading || working}
+            onPress={retry}
+          />
+        </>
+      ) : null}
+      {!policy && loading ? <Text tone="muted">Loading network rules…</Text> : null}
+      {policy && pending.length ? (
+        <SettingsGroup title="Waiting for you">
+          {pending.map((request) => {
+            const target = `${request.target.host} · ${portLabel(request.target)}`;
+            return (
+              <SettingsPanel key={request.id}>
+                <Row
+                  title={request.target.host}
+                  subtitle={portLabel(request.target)}
+                  leading={firewallLeading('requested')}
+                />
+                <Text variant="subtitle" tone="muted">
+                  {request.expiresAt !== null
+                    ? `Request expires ${new Date(request.expiresAt).toLocaleString()}`
+                    : !canDecide
+                      ? 'Waiting for a project manager'
+                      : request.sandboxGeneration
+                        ? 'To allow it only for now, answer in the session.'
+                        : 'Waiting for your decision'}
+                </Text>
+                {canDecide ? (
+                  <Button
+                    label="Always allow"
+                    accessibilityLabel={`Always allow ${target}`}
+                    disabled={disabled}
+                    onPress={() =>
+                      void change(() =>
+                        client.decideProjectEgress(projectId, {
+                          requestId: request.id,
+                          revision: policy.revision,
+                          allow: true,
+                          duration: 'always',
+                        }),
+                      )
+                    }
+                  />
+                ) : null}
+                {canDecide ? (
+                  <Button
+                    label="Deny"
+                    accessibilityLabel={`Deny ${target}`}
+                    variant="secondary"
+                    disabled={disabled}
+                    onPress={() =>
+                      void change(() =>
+                        client.decideProjectEgress(projectId, {
+                          requestId: request.id,
+                          revision: policy.revision,
+                          allow: false,
+                        }),
+                      )
+                    }
+                  />
+                ) : null}
+              </SettingsPanel>
+            );
+          })}
+        </SettingsGroup>
+      ) : null}
+      {policy && grants.length === 0 && pending.length === 0 && !previous.length ? (
+        <SettingsListPanel>
+          <Row
+            title="No hosts allowed yet"
+            subtitle="Requests from sessions appear here"
+            leading={firewallLeading()}
+          />
+        </SettingsListPanel>
+      ) : null}
+      {Array.from(grantsByHost, ([host, entries]) => (
+        <SettingsGroup
+          key={host}
+          title={host}
+          trailing={
+            canDecide ? (
+              <Button
+                label="Block"
+                accessibilityLabel={`Block ${host}`}
+                variant="destructive"
+                size="compact"
+                disabled={disabled}
+                onPress={() => setHostBlocked(host, true)}
+              />
+            ) : null
+          }
+        >
+          <SettingsListPanel>
+            {entries.map((grant) => (
+              <Row
+                key={grant.id}
+                title={portLabel(grant.target)}
+                leading={firewallLeading(grant.lifetime ? 'allowed_for_now' : 'allowed')}
+                subtitle={
+                  grant.lifetime
+                    ? 'Until the session ends or the sandbox restarts'
+                    : grant.expiresAt === null
+                      ? 'Always allowed'
+                      : `Expires ${new Date(grant.expiresAt).toLocaleString()}`
+                }
+                trailing={
+                  canDecide && policy ? (
                     <Button
-                      label="Allow for one hour"
-                      accessibilityLabel={`Allow ${target} for one hour`}
-                      disabled={disabled}
-                      onPress={() =>
-                        void change(() =>
-                          client.decideProjectEgress(projectId, {
-                            requestId: request.id,
-                            revision: policy.revision,
-                            allow: true,
-                          }),
-                        )
-                      }
-                    />
-                  ) : null}
-                  {canDecide ? (
-                    <Button
-                      label="Deny"
-                      accessibilityLabel={`Deny ${target}`}
+                      label="Remove"
+                      accessibilityLabel={`Revoke ${host} · ${portLabel(grant.target)}`}
                       variant="secondary"
-                      disabled={disabled}
-                      onPress={() =>
-                        void change(() =>
-                          client.decideProjectEgress(projectId, {
-                            requestId: request.id,
-                            revision: policy.revision,
-                            allow: false,
-                          }),
-                        )
-                      }
-                    />
-                  ) : null}
-                </SettingsPanel>
-              );
-            })
-          )}
-          {previous.length ? (
-            <>
-              <Text variant="subtitle">Requests needing review</Text>
-              {previous.map((request) => {
-                const target = `${request.target.host} · ${request.target.protocol.toUpperCase()} ${request.target.port}`;
-                return (
-                  <SettingsPanel key={request.id}>
-                    <Text>{target}</Text>
-                    <Text tone="muted">
-                      {request.status === 'denied'
-                        ? 'Previously denied'
-                        : 'A fresh request is required before approval.'}
-                    </Text>
-                    {canDecide ? (
-                      <Button
-                        label="Request approval again"
-                        accessibilityLabel={`Request approval again for ${target}`}
-                        variant="secondary"
-                        disabled={disabled}
-                        onPress={() =>
-                          void change(() =>
-                            client.reopenProjectEgress(projectId, {
-                              target: request.target,
-                              revision: policy.revision,
-                            }),
-                          )
-                        }
-                      />
-                    ) : null}
-                  </SettingsPanel>
-                );
-              })}
-            </>
-          ) : null}
-          <Text variant="subtitle">Granted destinations</Text>
-          {grants.length === 0 ? (
-            <Text tone="muted">No active destination grants.</Text>
-          ) : (
-            grants.map((grant) => {
-              const target = `${grant.target.host} · ${grant.target.protocol.toUpperCase()} ${grant.target.port}`;
-              return (
-                <SettingsPanel key={grant.id}>
-                  <Text>{target}</Text>
-                  <Text tone="muted">
-                    {grant.expiresAt === null
-                      ? 'No expiry'
-                      : `Expires ${new Date(grant.expiresAt).toLocaleString()}`}
-                  </Text>
-                  {canDecide ? (
-                    <Button
-                      label="Revoke"
-                      accessibilityLabel={`Revoke ${target}`}
-                      variant="secondary"
+                      size="compact"
                       disabled={disabled}
                       onPress={() =>
                         void change(() =>
@@ -257,13 +338,92 @@ export function ProjectDestinations({
                         )
                       }
                     />
-                  ) : null}
-                </SettingsPanel>
+                  ) : null
+                }
+              />
+            ))}
+          </SettingsListPanel>
+        </SettingsGroup>
+      ))}
+      {policy && previous.length ? (
+        <SettingsGroup
+          title={
+            previous.every((request) => request.status === 'denied') ? 'Denied' : 'Needs review'
+          }
+        >
+          <SettingsListPanel>
+            {previous.map((request) => {
+              const target = `${request.target.host} · ${portLabel(request.target)}`;
+              return (
+                <Row
+                  key={request.id}
+                  title={request.target.host}
+                  subtitle={
+                    request.status === 'denied'
+                      ? portLabel(request.target)
+                      : `${portLabel(request.target)} · Needs a new request`
+                  }
+                  leading={firewallLeading(request.status === 'denied' ? 'denied' : 'expired')}
+                  trailing={
+                    canDecide ? (
+                      <Button
+                        label="Ask again"
+                        accessibilityLabel={`Request approval again for ${target}`}
+                        variant="secondary"
+                        size="compact"
+                        disabled={disabled}
+                        onPress={() =>
+                          void change(() =>
+                            client.reopenProjectEgress(projectId, {
+                              target: request.target,
+                              revision: policy.revision,
+                            }),
+                          )
+                        }
+                      />
+                    ) : null
+                  }
+                />
               );
-            })
-          )}
-        </>
+            })}
+          </SettingsListPanel>
+        </SettingsGroup>
       ) : null}
-    </SettingsGroup>
+      {blocked.length ? (
+        <SettingsGroup title="Blocked hosts">
+          <SettingsListPanel>
+            {blocked.map((host) => (
+              <Row
+                key={host}
+                title={host}
+                subtitle="All ports"
+                leading={firewallLeading('blocked')}
+                trailing={
+                  canDecide ? (
+                    <Button
+                      label="Unblock"
+                      accessibilityLabel={`Unblock ${host}`}
+                      variant="secondary"
+                      size="compact"
+                      disabled={disabled}
+                      onPress={() => setHostBlocked(host, false)}
+                    />
+                  ) : null
+                }
+              />
+            ))}
+          </SettingsListPanel>
+        </SettingsGroup>
+      ) : null}
+      {showActivity ? (
+        <ProjectNetworkActivity
+          client={client}
+          projectId={projectId}
+          revision={policy?.revision}
+          canReadGlobalLogs={canReadGlobalLogs}
+        />
+      ) : null}
+      {confirmation}
+    </>
   );
 }

@@ -225,3 +225,69 @@ it('keeps legacy unanswered requests after their old deadline without extending 
   expect(decided.grants).toHaveLength(1);
   expect(decided.grants[0]).toMatchObject({ approvedAt: now, expiresAt: now + 3_600_000 });
 });
+
+it('anchors temporary access to an existing session and removes it when the session is deleted', async () => {
+  await sql`insert into projects(id, owner, repo, container_name, kind, state, overview_visible)
+    values ('temporary-rules', 'owner', 'temp', 'temp', 'local', 'absent', true)`.execute(ctx.db);
+  const sessionId = 'temporary-egress-session';
+  await ctx.store.createSession({
+    sessionId,
+    worktree: '/temporary-egress',
+    model: 'm',
+    projectId: 'temporary-rules',
+  });
+  const temporary = { ...target, host: 'temporary.example.org' };
+  const request = await store.requestFromSandbox('temporary-rules', temporary, 'generation-a');
+  if ('covered' in request) throw new Error('unexpected coverage');
+  await expect(
+    store.decide('temporary-rules', admin, request.id, request.revision, true, {
+      sessionId: 'unknown-session',
+    }),
+  ).rejects.toMatchObject({ code: 'stale' });
+  await store.decide('temporary-rules', admin, request.id, request.revision, true, { sessionId });
+  const policy = await store.read('temporary-rules', admin);
+  expect(policy.grants).toContainEqual(
+    expect.objectContaining({
+      expiresAt: 0,
+      lifetime: { sessionId, sandboxGeneration: 'generation-a' },
+    }),
+  );
+  expect(egressGrantCovers(policy, temporary, now, 'generation-a')).toBe(true);
+  expect(egressGrantCovers(policy, temporary, now, 'generation-b')).toBe(false);
+  await ctx.store.deleteSession(sessionId);
+  expect(
+    egressGrantCovers(
+      await store.read('temporary-rules', admin),
+      temporary,
+      Date.now(),
+      'generation-a',
+    ),
+  ).toBe(false);
+  const retry = await store.requestFromSandbox('temporary-rules', temporary, 'generation-a');
+  expect(retry).toMatchObject({ status: 'pending', sandboxGeneration: 'generation-a' });
+  expect(retry).not.toMatchObject({ id: request.id });
+});
+
+it('ends temporary access on retirement without changing an unrelated generation', async () => {
+  const sessionId = 'retired-sandbox-session';
+  await ctx.store.createSession({
+    sessionId,
+    worktree: '/retired-sandbox',
+    model: 'm',
+    projectId: 'temporary-rules',
+  });
+  const temporary = { ...target, host: 'generation.example.org' };
+  const request = await store.requestFromSandbox('temporary-rules', temporary, 'generation-old');
+  if ('covered' in request) throw new Error('unexpected coverage');
+  await store.decide('temporary-rules', admin, request.id, request.revision, true, { sessionId });
+  await store.expireSandbox('temporary-rules', 'other');
+  expect(
+    egressGrantCovers(await store.read('temporary-rules', admin), temporary, now, 'generation-old'),
+  ).toBe(true);
+  await store.expireSandbox('temporary-rules', 'generation-old');
+  expect(
+    egressGrantCovers(await store.read('temporary-rules', admin), temporary, now, 'generation-old'),
+  ).toBe(false);
+  const retry = await store.requestFromSandbox('temporary-rules', temporary, 'generation-new');
+  expect(retry).toMatchObject({ status: 'pending', sandboxGeneration: 'generation-new' });
+});

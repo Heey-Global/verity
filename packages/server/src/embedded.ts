@@ -221,9 +221,9 @@ import {
 } from './claude-egress-identity.js';
 import { installEmbeddedProjectRelayRuntime } from './embedded-project-relay-runtime.js';
 import type { ProjectRelayLifecycle } from './project-relay-lifecycle.js';
-import { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
+import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import { projectEgressAvailability } from './project-egress-health.js';
-import { createProjectEgressHostClient } from './project-egress-host-client.js';
+import { createEmbeddedProjectEgress } from './embedded-project-egress.js';
 import { DockerProjectRuntime } from './project-runtime.js';
 import { createEmbeddedMatrix, installEmbeddedMatrix } from './embedded-matrix.js';
 import { SERVER_COMPAT } from './self-update/compat.js';
@@ -676,24 +676,13 @@ export async function buildEmbeddedServer(
     }
     const dockerBaseUrl = config.dockerBaseUrl;
     docker = projectDocker;
-    if (
-      projectEgress === undefined &&
-      config.projectEgressSocketPath !== undefined &&
-      config.projectEgressKeyPath !== undefined
-    ) {
-      try {
-        projectEgress = new ProjectEgressLifecycle(
-          createProjectEgressHostClient({
-            socketPath: config.projectEgressSocketPath,
-            token: () => readFileSync(config.projectEgressKeyPath!, 'utf8').trim(),
-          }),
-          projectDocker,
-        );
-      } catch {
-        // Unavailable protection is reported, never a reason to refuse the Server start.
-        console.warn('verity: host egress service configuration is invalid');
-      }
-    }
+    projectEgress ??= createEmbeddedProjectEgress(
+      config.projectEgressSocketPath,
+      config.projectEgressKeyPath,
+      projectDocker,
+      ({ projectId, containerGeneration }) =>
+        eventStore.projectEgress.expireSandbox(projectId, containerGeneration),
+    );
     // Turn preparation calls this before every message. Reuse the same ~50-minute
     // token as the sandbox broker so a chat does not mint once per turn; authority
     // changes still invalidate the cache immediately.
@@ -1271,6 +1260,7 @@ export async function buildEmbeddedServer(
     ...createEmbeddedProjectRuntimeBindings({
       config,
       projectDocker,
+      projectEgress,
       defaultProjectImage,
       devcontainerFeature,
       provisioner,

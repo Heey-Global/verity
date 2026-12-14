@@ -40,24 +40,25 @@ async function setup(canDecide = true) {
 
 it('renders exact targets and sends current revisions for allow, deny and revoke', async () => {
   const { client } = await setup();
-  await screen.findByText('example.com · TCP 443');
-  expect(screen.getByText(/send data to that exact host/)).toBeTruthy();
-  expect(screen.getByText('No expiry')).toBeTruthy();
-  await fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
+  await screen.findByText('Port 443 (HTTPS) · TCP');
+  expect(screen.getByText('example.com')).toBeTruthy();
+  expect(screen.getByText('Always allowed')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Always allow example.com · Port 443 (HTTPS) · TCP'));
   await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalledTimes(2));
   expect(client.decideProjectEgress).toHaveBeenLastCalledWith('project-a', {
     requestId: request.id,
     revision: 7,
     allow: true,
+    duration: 'always',
   });
-  await fireEvent.press(screen.getByLabelText('Deny example.com · TCP 443'));
+  await fireEvent.press(screen.getByLabelText('Deny example.com · Port 443 (HTTPS) · TCP'));
   await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalledTimes(3));
   expect(client.decideProjectEgress).toHaveBeenLastCalledWith('project-a', {
     requestId: request.id,
     revision: 7,
     allow: false,
   });
-  await fireEvent.press(screen.getByLabelText('Revoke dns.example.com · UDP 53'));
+  await fireEvent.press(screen.getByLabelText('Revoke dns.example.com · Port 53 · UDP'));
   await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalledTimes(4));
   expect(client.revokeProjectEgress).toHaveBeenCalledWith('project-a', {
     grantId: grant.id,
@@ -65,34 +66,109 @@ it('renders exact targets and sends current revisions for allow, deny and revoke
   });
 });
 
+it('groups grants by host and blocks the host with the current policy revision', async () => {
+  const block = jest.fn().mockResolvedValue(undefined);
+  const host = grant.target.host;
+  const second = {
+    ...grant,
+    id: 'alternate',
+    target: { ...grant.target, protocol: 'tcp', port: 22 },
+  };
+  const getProjectEgress = jest
+    .fn()
+    .mockResolvedValueOnce({
+      ...policy,
+      grants: [grant, second],
+      protection: 'off',
+      sandboxProtection: 'protected',
+    })
+    .mockResolvedValue({
+      ...policy,
+      revision: 8,
+      grants: [],
+      blockedHosts: { [host]: { blockedAt: 1, blockedBy: 'user' } },
+    });
+  const client = { getProjectEgress, setProjectEgressHostBlocked: block };
+  await render(
+    <ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />,
+  );
+  expect(await screen.findAllByText(host)).toHaveLength(1);
+  expect(screen.getByText('Port 22 (SSH) · TCP')).toBeTruthy();
+  expect(screen.getByText('Port 53 · UDP')).toBeTruthy();
+  expect(screen.getByText('Off')).toBeTruthy();
+  expect(screen.getByText('Protected')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText(`Block ${host}`));
+  expect(block).not.toHaveBeenCalled();
+  await fireEvent.press(await screen.findByRole('button', { name: 'Block' }));
+  await screen.findByLabelText(`Unblock ${host}`);
+  expect(block).toHaveBeenCalledWith('project-a', { host, revision: 7, blocked: true });
+});
+
+it('reads a member’s activity through the project endpoint', async () => {
+  const projectNetworkActivity = jest.fn().mockResolvedValue({
+    events: [
+      {
+        eventId: 'denial',
+        operationId: 'denial',
+        kind: 'network.denied',
+        domain: 'network',
+        recordedAt: '2026-12-07T08:30:00Z',
+        project: { id: 'project-a', label: 'Shop App' },
+        imageId: null,
+        payload: target,
+      },
+    ],
+    nextBefore: null,
+    oldestRecordedAt: null,
+  });
+  const client = {
+    getProjectEgress: jest.fn().mockResolvedValue(policy),
+    projectNetworkActivity,
+    auditEvents: jest.fn(),
+  };
+  await render(
+    <ProjectDestinations
+      client={client as unknown as VerityClient}
+      projectId="project-a"
+      canDecide={false}
+      showActivity
+    />,
+  );
+  expect(await screen.findByText('Denied example.com')).toBeTruthy();
+  expect(projectNetworkActivity).toHaveBeenCalledWith('project-a');
+  expect(client.auditEvents).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText(/^Block /)).toBeNull();
+});
+
 it('reloads stale rules without replaying the decision', async () => {
   const { client } = await setup();
-  await screen.findByText('example.com · TCP 443');
+  await screen.findByText('Port 443 (HTTPS) · TCP');
   client.decideProjectEgress.mockRejectedValueOnce(new VerityApiError(409, 'stale'));
   client.getProjectEgress.mockResolvedValueOnce({ revision: 8, requests: {}, grants: [] });
-  await fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
+  await fireEvent.press(screen.getByLabelText('Always allow example.com · Port 443 (HTTPS) · TCP'));
   await screen.findByText(/Review the refreshed list before deciding again/);
-  await screen.findByText('No pending destination requests.');
+  await screen.findByText('No hosts allowed yet');
   expect(client.decideProjectEgress).toHaveBeenCalledTimes(1);
 });
 
 it('blocks further actions after management permission is denied', async () => {
   const { client } = await setup();
-  await screen.findByText('example.com · TCP 443');
+  await screen.findByText('Port 443 (HTTPS) · TCP');
   client.decideProjectEgress.mockRejectedValueOnce(new VerityApiError(403, 'forbidden'));
-  await fireEvent.press(screen.getByLabelText('Deny example.com · TCP 443'));
+  await fireEvent.press(screen.getByLabelText('Deny example.com · Port 443 (HTTPS) · TCP'));
   await screen.findByText('Managing destination rules requires project management permission.');
   await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalledTimes(2));
-  expect(screen.getByLabelText('Revoke dns.example.com · UDP 53')).toBeDisabled();
+  expect(screen.getByLabelText('Revoke dns.example.com · Port 53 · UDP')).toBeDisabled();
 });
 
 it('hides stale project rules when a reload loses read permission', async () => {
   const { client } = await setup();
-  await screen.findByText('example.com · TCP 443');
+  await screen.findByText('Port 443 (HTTPS) · TCP');
+  // The reload after a decision is the read that loses permission.
   client.getProjectEgress.mockRejectedValueOnce(new VerityApiError(403, 'forbidden'));
-  await fireEvent.press(screen.getByText('Refresh destinations'));
+  await fireEvent.press(screen.getByLabelText('Deny example.com · Port 443 (HTTPS) · TCP'));
   await screen.findByText('You do not have permission to view destination rules.');
-  expect(screen.queryByText('example.com · TCP 443')).toBeNull();
+  expect(screen.queryByText('example.com')).toBeNull();
 });
 
 it('requires explicit reopening when another policy change made a card stale', async () => {
@@ -104,15 +180,17 @@ it('requires explicit reopening when another policy change made a card stale', a
   await render(
     <ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />,
   );
-  await screen.findByText('Requests needing review');
-  expect(screen.queryByLabelText('Allow example.com · TCP 443 for one hour')).toBeNull();
+  await screen.findByText('Needs review');
+  expect(screen.queryByLabelText('Always allow example.com · Port 443 (HTTPS) · TCP')).toBeNull();
   client.getProjectEgress.mockResolvedValueOnce({
     ...policy,
     revision: 9,
     requests: { example: { ...request, revision: 9 } },
   });
-  await fireEvent.press(screen.getByLabelText('Request approval again for example.com · TCP 443'));
-  await screen.findByLabelText('Allow example.com · TCP 443 for one hour');
+  await fireEvent.press(
+    screen.getByLabelText('Request approval again for example.com · Port 443 (HTTPS) · TCP'),
+  );
+  await screen.findByLabelText('Always allow example.com · Port 443 (HTTPS) · TCP');
   expect(client.reopenProjectEgress).toHaveBeenCalledWith('project-a', { target, revision: 8 });
   expect(client.decideProjectEgress).not.toHaveBeenCalled();
 });
@@ -136,9 +214,9 @@ it('never renders a late response for a different project', async () => {
   await view.rerender(
     <ProjectDestinations client={client as unknown as VerityClient} projectId="project-b" />,
   );
-  await screen.findByText('No pending destination requests.');
+  await screen.findByText('No hosts allowed yet');
   finish?.(policy);
-  await waitFor(() => expect(screen.queryByText('example.com · TCP 443')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('example.com')).toBeNull());
   expect(client.getProjectEgress.mock.calls.map(([projectId]) => projectId)).toEqual([
     'project-a',
     'project-b',
@@ -157,12 +235,13 @@ it('offers unanswered requests without a deadline after returning to settings', 
     <ProjectDestinations client={client as unknown as VerityClient} projectId="project-a" />,
   );
   await screen.findByText('Waiting for your decision');
-  await fireEvent.press(screen.getByLabelText('Allow example.com · TCP 443 for one hour'));
+  await fireEvent.press(screen.getByLabelText('Always allow example.com · Port 443 (HTTPS) · TCP'));
   await waitFor(() =>
     expect(client.decideProjectEgress).toHaveBeenCalledWith('project-a', {
       requestId: request.id,
       revision: 7,
       allow: true,
+      duration: 'always',
     }),
   );
 });
@@ -171,7 +250,11 @@ it('shows the rules to someone without manage, with nothing to decide', async ()
   // Deciding, reopening and revoking need manage; a creator without it reaches
   // this screen to pause the sandbox (ADR 0023 §1).
   await setup(false);
-  expect(await screen.findByText('example.com · TCP 443')).toBeTruthy();
-  expect(screen.getByText('dns.example.com · UDP 53')).toBeTruthy();
-  expect(screen.queryByLabelText(/^(Allow|Deny|Revoke|Request approval again)/)).toBeNull();
+  expect(await screen.findByText('Port 443 (HTTPS) · TCP')).toBeTruthy();
+  expect(screen.getByText('example.com')).toBeTruthy();
+  expect(screen.getByText('dns.example.com')).toBeTruthy();
+  expect(screen.getByText('Port 53 · UDP')).toBeTruthy();
+  expect(
+    screen.queryByLabelText(/^(Always allow|Allow|Deny|Revoke|Request approval again)/),
+  ).toBeNull();
 });

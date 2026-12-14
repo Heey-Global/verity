@@ -18,8 +18,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Icon } from './Icon';
 import { PermissionRequestDetails } from './session/PermissionRequestDetails';
 import type { ReopenableStatus } from '../hooks/useReopenableSecretApprovals';
-import { Button, Card, IconButton, PinnedScroll, StatusTag, Text } from './ui';
-import { tint } from './ui/tint';
+import { ApprovalFlow, Button, Card, IconButton, PinnedScroll, StatusTag, Text } from './ui';
 
 type Request = Pick<PendingPermission, 'tool' | 'input' | 'secretSource'>;
 
@@ -182,36 +181,24 @@ export function SecretApprovalCard({
             <PermissionRequestDetails input={request.input} inline={actions !== undefined} />
           </>
         ) : (
-          // Stacked rather than side by side: a long alias or host wraps over the full
-          // width instead of ending in "…" — the operator approves what they can read.
-          <View style={styles.flow}>
-            <View style={styles.flowNode}>
-              <View style={styles.tile}>
-                <Icon name="key" size={16} color={theme.colors.textMuted} />
-              </View>
-              <View style={styles.nodeText}>
+          <ApprovalFlow
+            from={{
+              icon: 'key',
+              title: (
                 <Text variant="bodySmall" style={styles.emphasis} selectable>
                   {spellOutValue(aliases.join(', '))}
                 </Text>
-                {sourceLabel !== undefined ? (
+              ),
+              detail:
+                sourceLabel !== undefined ? (
                   <Text variant="footnote" tone="muted" selectable>
                     {spellOutValue(sourceLabel)}
                   </Text>
-                ) : null}
-              </View>
-            </View>
-            <View style={styles.connector}>
-              <Icon name="arrow-down" size={14} color={theme.colors.textMuted} />
-            </View>
-            <View style={styles.flowNode}>
-              <View style={styles.tile}>
-                <Icon
-                  name={isHttp ? 'globe' : 'terminal'}
-                  size={16}
-                  color={theme.colors.textMuted}
-                />
-              </View>
-              <View style={styles.nodeText}>
+                ) : undefined,
+            }}
+            to={{
+              icon: isHttp ? 'globe' : 'terminal',
+              title: (
                 <Text
                   variant={isHttp ? 'bodySmall' : 'code'}
                   style={isHttp ? styles.emphasis : styles.compactCode}
@@ -219,14 +206,14 @@ export function SecretApprovalCard({
                 >
                   {isHttp ? spellOutValue(destination) : destination}
                 </Text>
-                {http ? (
-                  <Text variant="footnote" tone="muted" selectable>
-                    {transfer}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-          </View>
+              ),
+              detail: http ? (
+                <Text variant="footnote" tone="muted" selectable>
+                  {transfer}
+                </Text>
+              ) : undefined,
+            }}
+          />
         )}
         {destination !== undefined ? (
           <View style={styles.details}>
@@ -395,31 +382,6 @@ const styles = StyleSheet.create((theme) => ({
     lineHeight: theme.typography.subtitle.lineHeight,
   },
   status: { marginLeft: 'auto' },
-  flow: {
-    paddingVertical: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surfaceAlt,
-  },
-  flowNode: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.spacing.md },
-  // Neutral icon tile of the design system (§ 5.2 row anatomy): 32, radius 10, 6 % tint.
-  tile: {
-    width: 32,
-    height: 32,
-    borderRadius: theme.radius.tile,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: tint(theme.colors.text, 'neutral'),
-  },
-  // Centred under the tiles so the arrow reads as the link between both rows.
-  connector: { width: 32, alignItems: 'center', paddingVertical: theme.spacing.xxs },
-  // Wrapped text starts level with the tile's centre line on a single line.
-  nodeText: {
-    flex: 1,
-    minWidth: 0,
-    gap: theme.spacing.xxs,
-    paddingTop: theme.spacing.xs + theme.spacing.xxs,
-  },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
   details: { alignItems: 'flex-start', gap: theme.spacing.sm },
   detailScroll: { alignSelf: 'stretch', maxHeight: 220 },

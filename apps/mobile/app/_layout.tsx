@@ -312,6 +312,7 @@ function HydratedRoot() {
                 options={{ title: 'Connectors' }}
               />
               <Stack.Screen name="project/[id]/settings/sandbox" options={{ title: 'Sandbox' }} />
+              <Stack.Screen name="project/[id]/settings/network" options={{ title: 'Network' }} />
               <Stack.Screen
                 name="project/[id]/settings/model"
                 options={{ title: 'Default model' }}

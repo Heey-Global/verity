@@ -324,3 +324,23 @@ it('rejects a partial start and retirement fences later commands for its generat
   expect(stopContainer).toHaveBeenCalledWith(id);
   await expect(host.execute({ operation: 'connect', ...ref })).rejects.toThrow('Retired');
 });
+
+it('records generation expiry only after the host acknowledges retirement', async () => {
+  const { host, lifecycle } = fixture();
+  await lifecycle.create(identity);
+  const expire = vi.fn(async () => undefined);
+  const failure = new Error('lost retirement acknowledgment');
+  const client = new ProjectEgressLifecycle(
+    vi
+      .fn<typeof host.execute>()
+      .mockRejectedValueOnce(failure)
+      .mockImplementation((request) => host.execute(request)),
+    {},
+    true,
+    expire,
+  );
+  await expect(client.retire(identity)).rejects.toThrow(failure);
+  expect(expire).not.toHaveBeenCalled();
+  await client.retire(identity);
+  expect(expire).toHaveBeenCalledExactlyOnceWith(identity);
+});

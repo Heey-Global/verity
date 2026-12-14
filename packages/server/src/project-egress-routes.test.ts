@@ -18,13 +18,25 @@ beforeAll(async () => {
     request.localUserId = userId ?? null;
     done();
   });
-  registerProjectEgressRoutes(app, new EventStore(ctx.db).projectEgress);
+  registerProjectEgressRoutes(app, new EventStore(ctx.db).projectEgress, () =>
+    Promise.resolve({ protection: 'off', sandboxProtection: 'protected' }),
+  );
   await app.ready();
 });
 afterAll(async () => {
   await app.close();
   await ctx.close();
 });
+it('includes the server switch and running generation status on request', async () => {
+  const ordinary = await app.inject({ method: 'GET', url: '/projects/a/egress' });
+  expect(ordinary.json().policy).not.toHaveProperty('protection');
+  const settings = await app.inject({ method: 'GET', url: '/projects/a/egress?status=1' });
+  expect(settings.json().policy).toMatchObject({
+    protection: 'off',
+    sandboxProtection: 'protected',
+  });
+});
+
 it('registers management routes with explicit project rights', async () => {
   const permissions: string[] = [];
   const authority = {
@@ -40,13 +52,13 @@ it('registers management routes with explicit project rights', async () => {
       return true;
     },
   };
-  for (const path of ['decisions', 'reopen', 'revoke', 'permanent', 'requests'])
+  for (const path of ['decisions', 'reopen', 'revoke', 'permanent', 'host-block', 'requests'])
     expect(
       await authorizePairedRoute(authority, admin, 'POST', '/projects/:id/egress/' + path, {
         id: 'a',
       }),
     ).toBe('allow');
-  expect(permissions).toEqual(['manage', 'manage', 'manage', 'manage', 'execute']);
+  expect(permissions).toEqual(['manage', 'manage', 'manage', 'manage', 'manage', 'execute']);
 });
 it('rejects missing identity, private targets and client-supplied authority', async () => {
   userId = undefined;
@@ -146,7 +158,23 @@ it('creates and approves a draft rule without advertising enforcement or replay'
   ).toBe(409);
 });
 
-it('requires a distinct settings operation for permanent grants and supports revocation', async () => {
+it('approves a pending request without an expiry when explicitly requested', async () => {
+  const store = new EventStore(ctx.db).projectEgress;
+  const target = { host: 'always.example.com', protocol: 'tcp' as const, port: 443 };
+  const request = await store.request('a', admin, target);
+  if ('covered' in request) throw new Error('unexpected coverage');
+  const response = await app.inject({
+    method: 'POST',
+    url: '/projects/a/egress/decisions',
+    payload: { requestId: request.id, revision: request.revision, allow: true, duration: 'always' },
+  });
+  expect(response.statusCode).toBe(200);
+  expect((await store.read('a', admin)).grants).toContainEqual(
+    expect.objectContaining({ target, expiresAt: null }),
+  );
+});
+
+it('supports permanent grants created directly in settings and revocation', async () => {
   const read = await app.inject({ method: 'GET', url: '/projects/a/egress' });
   const revision = read.json<{ policy: { revision: number } }>().policy.revision;
   const permanent = await app.inject({
@@ -186,4 +214,35 @@ it('retains denial through the real JSONB persistence roundtrip', async () => {
       Date.now(),
     ).decision,
   ).toBe('deny');
+});
+
+it('blocks all ports for a host, then unblocks without restoring its grants', async () => {
+  const store = new EventStore(ctx.db).projectEgress;
+  const host = 'blockable.example.com';
+  const ssh = { host, protocol: 'tcp' as const, port: 22 };
+  const https = { ...ssh, port: 443 };
+  const before = await store.read('a', admin);
+  await store.setPermanent('a', admin, ssh, before.revision);
+  await store.setPermanent('a', admin, https, before.revision + 1);
+  const post = (blocked: boolean, revision: number) =>
+    app.inject({
+      method: 'POST',
+      url: '/projects/a/egress/host-block',
+      payload: { host, blocked, revision },
+    });
+
+  expect((await post(true, before.revision)).statusCode).toBe(409);
+  expect((await post(true, before.revision + 2)).statusCode).toBe(200);
+  const blocked = await store.readForAdmission('a');
+  expect(blocked.blockedHosts?.[host]?.blockedBy).toBe(admin);
+  expect(blocked.grants.filter((grant) => grant.target.host === host)).toEqual([
+    expect.objectContaining({ target: ssh, revokedAt: expect.any(Number) }),
+    expect.objectContaining({ target: https, revokedAt: expect.any(Number) }),
+  ]);
+  await expect(store.request('a', admin, ssh)).rejects.toMatchObject({ code: 'forbidden' });
+  expect((await post(false, blocked.revision)).statusCode).toBe(200);
+  expect(
+    (await store.readForAdmission('a')).grants.some((grant) => grant.target.host === host),
+  ).toBe(false);
+  await expect(store.request('a', admin, ssh)).resolves.toMatchObject({ status: 'pending' });
 });

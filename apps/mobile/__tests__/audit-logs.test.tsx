@@ -82,6 +82,28 @@ describe('audit logs screen', () => {
     imageId: null,
     payload: {},
   });
+  it('scopes network events to the project from the route', async () => {
+    setSearchParams({ category: 'network', projectId: 'p1' });
+    const auditEvents = jest.fn().mockResolvedValue({
+      events: [
+        {
+          ...event('network.denied', 'denied', 1),
+          domain: 'network',
+          payload: { host: 'uploads.example.com', port: 443, protocol: 'tcp' },
+          initiator: { kind: 'user', isRequester: true },
+        },
+      ],
+      nextBefore: null,
+      oldestRecordedAt: null,
+    });
+    mockCreateVerityClient.mockReturnValue(makeClient('unlocked', { auditEvents }));
+    await render(<AuditLogsScreen />);
+    await screen.findByText('Denied uploads.example.com');
+    expect(auditEvents).toHaveBeenCalledWith(
+      expect.objectContaining({ domain: 'network', projectId: 'p1' }),
+    );
+  });
+
   it('shows each event of one build and opens details without collapsing rows', async () => {
     const auditEvents = jest.fn().mockResolvedValue({
       events: [event('build.failed', 'end', 1), event('build.requested', 'start', 5)],

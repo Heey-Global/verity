@@ -105,11 +105,7 @@ import { createSecretApprovalsClient, pendingPermissionRequestSchema } from './s
 import { createSessionCollaborationClient } from './sessionCollaboration.js';
 import { serverMonitoringClient } from './server-monitoring-api.js';
 export type { PendingPermissionRequest } from './secretApprovals.js';
-import {
-  projectEgressPolicySchema,
-  projectEgressRequestSchema,
-  type ProjectEgressPolicy,
-} from './projectEgress.js';
+import { createProjectEgressClient } from './projectEgress.js';
 import {
   assistantConversationSchema,
   assistantDeliverySchema,
@@ -2405,6 +2401,13 @@ export class VerityClient {
   readonly sessionCollaboration = createSessionCollaborationClient(this.send);
   // Team and personal connection calls (people-api.ts); set before the fields below.
   readonly people = peopleClient((path, init) => this.request(path, init));
+  private readonly network = createProjectEgressClient((path, init) => this.request(path, init));
+  readonly projectNetworkActivity = this.network.projectNetworkActivity;
+  readonly getProjectEgress = this.network.getProjectEgress;
+  readonly decideProjectEgress = this.network.decideProjectEgress;
+  readonly reopenProjectEgress = this.network.reopenProjectEgress;
+  readonly setProjectEgressHostBlocked = this.network.setProjectEgressHostBlocked;
+  readonly revokeProjectEgress = this.network.revokeProjectEgress;
   readonly projectQA = projectQAClient((path, init) => this.request(path, init));
   readonly projectMcp = projectMcpClient(this.send);
   readonly doppler = dopplerClient((path, init) => this.request(path, init));
@@ -3558,6 +3561,7 @@ export class VerityClient {
     if (query.since !== undefined) params.push(['since', query.since]);
     if (query.until !== undefined) params.push(['until', query.until]);
     if (query.domain !== undefined) params.push(['domain', query.domain]);
+    if (query.projectId !== undefined) params.push(['projectId', query.projectId]);
     if (query.search !== undefined && query.search.trim().length > 0)
       params.push(['q', query.search.trim()]);
     if (query.before !== undefined) params.push(['before', query.before]);
@@ -4817,46 +4821,6 @@ export class VerityClient {
       body: JSON.stringify(input),
     });
     return z.object({ instructions: z.string(), revision: z.string() }).parse(await res.json());
-  }
-
-  async getProjectEgress(id: string): Promise<ProjectEgressPolicy> {
-    const res = await this.request(`/projects/${encodeURIComponent(id)}/egress`, { method: 'GET' });
-    return z.object({ policy: projectEgressPolicySchema }).parse(await res.json()).policy;
-  }
-
-  async decideProjectEgress(
-    id: string,
-    input: { requestId: string; revision: number; allow: boolean },
-  ): Promise<void> {
-    const res = await this.request(`/projects/${encodeURIComponent(id)}/egress/decisions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-    z.object({ request: projectEgressRequestSchema }).parse(await res.json());
-  }
-
-  async reopenProjectEgress(
-    id: string,
-    input: { target: { host: string; protocol: 'tcp' | 'udp'; port: number }; revision: number },
-  ): Promise<void> {
-    const res = await this.request(`/projects/${encodeURIComponent(id)}/egress/reopen`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-    z.object({ request: projectEgressRequestSchema }).parse(await res.json());
-  }
-
-  async revokeProjectEgress(
-    id: string,
-    input: { grantId: string; revision: number },
-  ): Promise<void> {
-    await this.request(`/projects/${encodeURIComponent(id)}/egress/revoke`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    });
   }
 
   async getProject(id: string): Promise<ProjectDetail> {

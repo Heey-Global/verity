@@ -23,18 +23,46 @@ afterEach(() => jest.useRealTimers());
 it('shows an old unanswered request directly in the session and submits its exact revision', async () => {
   const client = clientMock();
   await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
-  await screen.findByText('example.com · TCP 443');
-  expect(screen.getByText(/every session and background/)).toBeTruthy();
+  await screen.findByText('example.com');
+  expect(screen.getByText('Every session and background process')).toBeTruthy();
+  expect(screen.getByText('The agent retries automatically after approval.')).toBeTruthy();
   client.getProjectEgress.mockResolvedValue({ ...policy, requests: {} });
-  await fireEvent.press(screen.getByText('Allow for one hour'));
+  await fireEvent.press(screen.getByText('Always allow'));
   await waitFor(() =>
     expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
       requestId: request.id,
       revision: 1,
       allow: true,
+      duration: 'always',
     }),
   );
-  await waitFor(() => expect(screen.queryByText('example.com · TCP 443')).toBeNull());
+  await waitFor(() =>
+    expect(screen.queryByText('example.com')).toBeNull(),
+  );
+});
+
+it('binds a temporary approval to the session on the visible card', async () => {
+  const client = clientMock();
+  client.getProjectEgress.mockResolvedValue({
+    ...policy,
+    requests: { target: { ...request, sandboxGeneration: 'generation-a' } },
+  });
+  await render(
+    <NetworkApprovalPrompt
+      client={client as unknown as VerityClient}
+      projectId="p1"
+      sessionId="session-a"
+    />,
+  );
+  expect(screen.queryByText('Allow for one hour')).toBeNull();
+  await fireEvent.press(await screen.findByText('Allow for now'));
+  expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
+    requestId: request.id,
+    revision: 1,
+    allow: true,
+    duration: 'for_now',
+    sessionId: 'session-a',
+  });
 });
 
 it('discovers new requests while the session remains open and allows denial', async () => {
@@ -43,9 +71,9 @@ it('discovers new requests while the session remains open and allows denial', as
   client.getProjectEgress.mockResolvedValueOnce({ ...policy, requests: {} });
   await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
   await act(async () => {});
-  expect(screen.queryByText('example.com · TCP 443')).toBeNull();
+  expect(screen.queryByText('example.com')).toBeNull();
   await act(async () => jest.advanceTimersByTime(5000));
-  expect(screen.getByText('example.com · TCP 443')).toBeTruthy();
+  expect(screen.getByText('example.com')).toBeTruthy();
   await fireEvent.press(screen.getByText('Deny'));
   await waitFor(() =>
     expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
@@ -61,7 +89,7 @@ it('requires an explicit review of changed policy before showing an allow button
   client.getProjectEgress.mockResolvedValue({ ...policy, revision: 2 });
   await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
   await screen.findByText(/Network rules changed/);
-  expect(screen.queryByText('Allow for one hour')).toBeNull();
+  expect(screen.queryByText('Always allow')).toBeNull();
   expect(client.decideProjectEgress).not.toHaveBeenCalled();
   client.getProjectEgress.mockResolvedValue({
     ...policy,
@@ -75,7 +103,7 @@ it('requires an explicit review of changed policy before showing an allow button
       revision: 2,
     }),
   );
-  await screen.findByText('Allow for one hour');
+  await screen.findByText('Always allow');
   expect(client.decideProjectEgress).not.toHaveBeenCalled();
 });
 
@@ -83,8 +111,8 @@ it('refreshes a conflicting decision and never retries the allow automatically',
   const client = clientMock();
   client.decideProjectEgress.mockRejectedValueOnce(new VerityApiError(409, 'stale'));
   await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
-  await screen.findByText('Allow for one hour');
-  await fireEvent.press(screen.getByText('Allow for one hour'));
+  await screen.findByText('Always allow');
+  await fireEvent.press(screen.getByText('Always allow'));
   await screen.findByText(/Network rules changed/);
   expect(client.decideProjectEgress).toHaveBeenCalledTimes(1);
 });
@@ -105,7 +133,7 @@ it('does not carry a request over to a different project after a delayed fetch',
     <NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p2" />,
   );
   await act(async () => finish(policy));
-  expect(screen.queryByText('example.com · TCP 443')).toBeNull();
+  expect(screen.queryByText('example.com')).toBeNull();
 });
 
 it('keeps the reviewed target selected when another stale request becomes oldest', async () => {
@@ -122,7 +150,7 @@ it('keeps the reviewed target selected when another stale request becomes oldest
     requests: { target: request, second },
   });
   await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
-  await screen.findByText('example.com · TCP 443');
+  await screen.findByText('example.com');
   client.getProjectEgress.mockResolvedValue({
     ...policy,
     revision: 3,
@@ -132,14 +160,15 @@ it('keeps the reviewed target selected when another stale request becomes oldest
     },
   });
   await fireEvent.press(screen.getByText('Review current request'));
-  await screen.findByText('Allow for one hour');
-  expect(screen.getByText('example.com · TCP 443')).toBeTruthy();
-  await fireEvent.press(screen.getByText('Allow for one hour'));
+  await screen.findByText('Always allow');
+  expect(screen.getByText('example.com')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Always allow'));
   await waitFor(() =>
     expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
       requestId: 'reviewed',
       revision: 3,
       allow: true,
+      duration: 'always',
     }),
   );
 });
@@ -152,7 +181,7 @@ it('requires explicit reopening of an expired request from an older server', asy
   });
   await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
   await screen.findByText(/This request expired/);
-  expect(screen.queryByText('Allow for one hour')).toBeNull();
+  expect(screen.queryByText('Always allow')).toBeNull();
   expect(screen.queryByText('Deny')).toBeNull();
   client.getProjectEgress.mockResolvedValue({
     ...policy,
@@ -165,6 +194,6 @@ it('requires explicit reopening of an expired request from an older server', asy
       revision: policy.revision,
     }),
   );
-  await screen.findByText('Allow for one hour');
+  await screen.findByText('Always allow');
   expect(client.decideProjectEgress).not.toHaveBeenCalled();
 });

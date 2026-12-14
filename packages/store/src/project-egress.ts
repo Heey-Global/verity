@@ -3,6 +3,15 @@ import { isIP } from 'node:net';
 import { domainToASCII } from 'node:url';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { Database } from './schema.js';
+import {
+  projectEgressAuditChanges,
+  projectEgressHostAuditChanges,
+  type ProjectEgressAuditChange,
+  type ProjectEgressAuditWriter,
+} from './project-egress-audit.js';
+
+type StoredPolicy = EgressPolicy & { auditOutbox?: ProjectEgressAuditChange[] };
+const MAX_AUDIT_OUTBOX = 10_000;
 
 export interface EgressTarget {
   host: string;
@@ -53,6 +62,8 @@ export interface EgressRequest {
   status: 'pending' | 'allowed' | 'denied';
   decidedBy?: string;
   decidedAt?: number;
+  sandboxGeneration?: string;
+  temporary?: boolean;
 }
 export interface EgressGrant {
   id: string;
@@ -61,22 +72,30 @@ export interface EgressGrant {
   approvedAt: number;
   expiresAt: number | null;
   revokedAt?: number;
+  expiredAt?: number;
+  lifetime?: { sessionId: string; sandboxGeneration: string };
 }
 export interface EgressPolicy {
   revision: number;
   requests: Record<string, EgressRequest>;
   grants: EgressGrant[];
+  blockedHosts?: Record<string, { blockedBy: string; blockedAt: number }>;
 }
 export function egressGrantCovers(
   policy: EgressPolicy,
   target: EgressTarget,
   now: number,
+  sandboxGeneration?: string,
 ): boolean {
+  if (policy.blockedHosts?.[canonicalEgressTarget(target).host]) return false;
   const key = egressTargetKey(target);
   return policy.grants.some(
     (g) =>
       g.revokedAt === undefined &&
-      (g.expiresAt === null || g.expiresAt > now) &&
+      g.expiredAt === undefined &&
+      (g.lifetime === undefined
+        ? g.expiresAt === null || g.expiresAt > now
+        : g.lifetime.sandboxGeneration === sandboxGeneration) &&
       egressTargetKey(g.target) === key,
   );
 }
@@ -91,6 +110,50 @@ export class ProjectEgressStore {
     private readonly db: Kysely<Database>,
     private readonly now = Date.now,
   ) {}
+
+  private auditWriter?: ProjectEgressAuditWriter;
+
+  setAuditWriter(writer: ProjectEgressAuditWriter): void {
+    this.auditWriter = writer;
+  }
+
+  /** The host database role can write only this policy table. Move queued changes
+   * into the audit trail under the same row lock as a policy mutation. */
+  async flushAuditOutbox(projectId?: string, txn?: Transaction<Database>): Promise<void> {
+    const writer = this.auditWriter;
+    if (!writer) return;
+    const flush = async (tx: Transaction<Database>) => {
+      let pending = tx
+        .selectFrom('project_egress_policy')
+        .select(['project_id', 'state'])
+        .where(sql<boolean>`state ? 'auditOutbox'`);
+      if (projectId !== undefined) pending = pending.where('project_id', '=', projectId);
+      const rows = await pending.orderBy('project_id').limit(50).forUpdate().skipLocked().execute();
+      for (const row of rows) {
+        const { auditOutbox, ...state } = row.state as StoredPolicy;
+        const changes = projectEgressHostAuditChanges(auditOutbox ?? []);
+        if (changes.length) await writer(tx, row.project_id, changes);
+        await tx
+          .updateTable('project_egress_policy')
+          .set({ state })
+          .where('project_id', '=', row.project_id)
+          .execute();
+      }
+    };
+    if (txn) await flush(txn);
+    else await this.db.transaction().execute(flush);
+  }
+
+  async withReadAccess<T>(
+    projectId: string,
+    userId: string,
+    read: (tx: Transaction<Database>) => Promise<T>,
+  ): Promise<T> {
+    return this.db.transaction().execute(async (tx) => {
+      await this.authorized(tx, projectId, userId, 'read');
+      return read(tx);
+    });
+  }
 
   private async authorized(
     tx: Transaction<Database>,
@@ -133,19 +196,23 @@ export class ProjectEgressStore {
     permission: 'read' | 'execute' | 'manage',
     operation: (state: EgressPolicy, now: number) => T,
     write = true,
+    existingTransaction?: Transaction<Database>,
+    precheck?: (tx: Transaction<Database>) => Promise<void>,
   ): Promise<T> {
-    return this.db.transaction().execute(async (tx) => {
+    const apply = async (tx: Transaction<Database>): Promise<T> => {
       // Membership/user/project locks also serialize permission revocation with decisions.
       if (userId !== undefined) await this.authorized(tx, projectId, userId, permission);
+      await precheck?.(tx);
       await sql`insert into project_egress_policy(project_id, state) values (${projectId}, ${JSON.stringify(emptyPolicy())}::jsonb) on conflict do nothing`.execute(
         tx,
       );
       const result = await sql<{
-        state: EgressPolicy;
+        state: StoredPolicy;
       }>`select state from project_egress_policy where project_id = ${projectId} for update`.execute(
         tx,
       );
-      const state = result.rows[0]!.state;
+      const { auditOutbox, ...state } = result.rows[0]!.state;
+      const before = write ? structuredClone(state) : undefined;
       const now = this.now();
       // Retain unanswered cards created before approval deadlines were removed. Policy
       // revisions and live management rights still have to match before a decision.
@@ -155,15 +222,30 @@ export class ProjectEgressStore {
       if (write)
         state.grants = state.grants.filter(
           (grant) =>
-            grant.revokedAt === undefined && (grant.expiresAt === null || grant.expiresAt > now),
+            grant.revokedAt === undefined &&
+            grant.expiredAt === undefined &&
+            (grant.lifetime !== undefined || grant.expiresAt === null || grant.expiresAt > now),
         );
       const value = operation(state, now);
-      if (write)
-        await sql`update project_egress_policy set state = ${JSON.stringify(state)}::jsonb where project_id = ${projectId}`.execute(
+      if (before) {
+        const changes = projectEgressAuditChanges(before, state, userId, now);
+        const queued = projectEgressHostAuditChanges(auditOutbox ?? []);
+        let stored: StoredPolicy = state;
+        if (this.auditWriter) {
+          const pending = [...queued, ...changes];
+          if (pending.length) await this.auditWriter(tx, projectId, pending);
+        } else {
+          const pending = [...queued, ...projectEgressHostAuditChanges(changes)];
+          if (pending.length > MAX_AUDIT_OUTBOX) throw new ProjectEgressError('capacity');
+          if (pending.length) stored = { ...state, auditOutbox: pending };
+        }
+        await sql`update project_egress_policy set state = ${JSON.stringify(stored)}::jsonb where project_id = ${projectId}`.execute(
           tx,
         );
+      }
       return value;
-    });
+    };
+    return existingTransaction ? apply(existingTransaction) : this.db.transaction().execute(apply);
   }
   read(projectId: string, userId: string): Promise<EgressPolicy> {
     return this.access(projectId, userId, 'read', (state) => state, false);
@@ -201,27 +283,35 @@ export class ProjectEgressStore {
   requestFromSandbox(
     projectId: string,
     input: EgressTarget,
+    sandboxGeneration?: string,
   ): Promise<EgressRequest | { covered: true }> {
-    return this.fileRequest(projectId, undefined, SANDBOX_REQUESTER, input);
+    return this.fileRequest(projectId, undefined, SANDBOX_REQUESTER, input, sandboxGeneration);
   }
   private fileRequest(
     projectId: string,
     userId: string | undefined,
     requester: string,
     input: EgressTarget,
+    sandboxGeneration?: string,
   ): Promise<EgressRequest | { covered: true }> {
     const target = canonicalEgressTarget(input),
       key = egressTargetKey(target);
     return this.access(projectId, userId, 'execute', (state, now) => {
-      if (egressGrantCovers(state, target, now)) return { covered: true };
+      if (state.blockedHosts?.[target.host]) throw new ProjectEgressError('forbidden');
+      if (egressGrantCovers(state, target, now, sandboxGeneration)) return { covered: true };
       const old = state.requests[key];
       // Existing decisions and policy-stale requests never become another automatic card.
-      if (old) {
+      const replace =
+        sandboxGeneration !== undefined &&
+        ((old?.status === 'pending' && old.sandboxGeneration !== sandboxGeneration) ||
+          (old?.status === 'allowed' && old.temporary === true));
+      if (old && !replace) {
         if (!old.requestedBy.includes(requester) && old.requestedBy.length < 100)
           old.requestedBy.push(requester);
         return old;
       }
-      if (Object.keys(state.requests).length >= 1000) throw new ProjectEgressError('capacity');
+      if (!old && Object.keys(state.requests).length >= 1000)
+        throw new ProjectEgressError('capacity');
       const request: EgressRequest = {
         id: randomUUID(),
         target,
@@ -230,6 +320,7 @@ export class ProjectEgressStore {
         createdAt: now,
         expiresAt: null,
         status: 'pending',
+        ...(sandboxGeneration !== undefined ? { sandboxGeneration } : {}),
       };
       state.requests[key] = request;
       return request;
@@ -241,33 +332,126 @@ export class ProjectEgressStore {
     requestId: string,
     revision: number,
     allow: boolean,
+    duration?: 'always' | { sessionId: string },
   ): Promise<EgressRequest> {
-    return this.access(projectId, userId, 'manage', (state, now) => {
-      const request = Object.values(state.requests).find((r) => r.id === requestId);
-      if (!request) throw new ProjectEgressError('missing');
-      if (
-        state.revision !== revision ||
-        request.revision !== revision ||
-        request.status !== 'pending'
-      )
-        throw new ProjectEgressError('stale');
-      request.status = allow ? 'allowed' : 'denied';
-      request.decidedBy = userId;
-      request.decidedAt = now;
-      if (allow) {
-        if (state.grants.length >= 1000) throw new ProjectEgressError('capacity');
-        state.grants.push({
-          id: randomUUID(),
-          target: request.target,
-          approvedBy: userId,
-          approvedAt: now,
-          expiresAt: now + 3_600_000,
-        });
+    const sessionId = typeof duration === 'object' ? duration.sessionId : undefined;
+    return this.access(
+      projectId,
+      userId,
+      'manage',
+      (state, now) => {
+        const request = Object.values(state.requests).find((r) => r.id === requestId);
+        if (!request) throw new ProjectEgressError('missing');
+        if (
+          state.revision !== revision ||
+          request.revision !== revision ||
+          request.status !== 'pending'
+        )
+          throw new ProjectEgressError('stale');
+        if (state.blockedHosts?.[request.target.host]) throw new ProjectEgressError('forbidden');
+        const sandboxGeneration = request.sandboxGeneration;
+        if (sessionId !== undefined && sandboxGeneration === undefined)
+          throw new ProjectEgressError('stale');
+        request.status = allow ? 'allowed' : 'denied';
+        request.decidedBy = userId;
+        request.decidedAt = now;
+        if (allow) {
+          if (state.grants.length >= 1000) throw new ProjectEgressError('capacity');
+          const lifetime =
+            sessionId !== undefined && sandboxGeneration !== undefined
+              ? { sessionId, sandboxGeneration }
+              : undefined;
+          if (lifetime) request.temporary = true;
+          state.grants.push({
+            id: randomUUID(),
+            target: request.target,
+            approvedBy: userId,
+            approvedAt: now,
+            // Older admission hosts only understand absolute expiry and must fail closed.
+            expiresAt: lifetime ? 0 : duration === 'always' ? null : now + 3_600_000,
+            ...(lifetime ? { lifetime } : {}),
+          });
+        }
+        state.revision++;
+        return request;
+      },
+      true,
+      undefined,
+      sessionId === undefined
+        ? undefined
+        : async (tx) => {
+            // Deletion and moves lock the same session row before removing its authority.
+            if (!allow) throw new ProjectEgressError('invalid');
+            const session = await tx
+              .selectFrom('sessions')
+              .select('session_id')
+              .where('session_id', '=', sessionId)
+              .where('project_id', '=', projectId)
+              .forUpdate()
+              .executeTakeFirst();
+            if (!session) throw new ProjectEgressError('stale');
+          },
+    );
+  }
+  /** End temporary rules in the same transaction that removes the owning session. */
+  async expireSession(
+    tx: Transaction<Database>,
+    projectId: string,
+    sessionId: string,
+  ): Promise<void> {
+    if (
+      !(await tx
+        .selectFrom('project_egress_policy')
+        .select('project_id')
+        .where('project_id', '=', projectId)
+        .executeTakeFirst())
+    )
+      return;
+    await this.access(
+      projectId,
+      undefined,
+      'execute',
+      (state, now) => {
+        if (this.expireGrants(state, now, (lifetime) => lifetime.sessionId === sessionId))
+          state.revision++;
+      },
+      true,
+      tx,
+    );
+  }
+
+  /** Called after the host acknowledges retirement of the exact old generation. */
+  async expireSandbox(projectId: string, generation: string): Promise<void> {
+    await this.access(projectId, undefined, 'execute', (state, now) => {
+      let changed = this.expireGrants(
+        state,
+        now,
+        (lifetime) => lifetime.sandboxGeneration === generation,
+      );
+      for (const request of Object.values(state.requests)) {
+        if (request.sandboxGeneration !== generation) continue;
+        delete request.sandboxGeneration;
+        changed = true;
       }
-      state.revision++;
-      return request;
+      if (changed) state.revision++;
     });
   }
+
+  private expireGrants(
+    state: EgressPolicy,
+    now: number,
+    ends: (lifetime: NonNullable<EgressGrant['lifetime']>) => boolean,
+  ): boolean {
+    let expired = false;
+    for (const grant of state.grants) {
+      if (!grant.lifetime || !ends(grant.lifetime)) continue;
+      grant.expiredAt = now;
+      delete grant.lifetime;
+      expired = true;
+    }
+    return expired;
+  }
+
   reopen(
     projectId: string,
     userId: string,
@@ -277,8 +461,10 @@ export class ProjectEgressStore {
     const target = canonicalEgressTarget(input),
       key = egressTargetKey(target);
     return this.access(projectId, userId, 'manage', (state, now) => {
+      if (state.blockedHosts?.[target.host]) throw new ProjectEgressError('forbidden');
       if (state.revision !== revision) throw new ProjectEgressError('stale');
-      if (!state.requests[key]) throw new ProjectEgressError('missing');
+      const previous = state.requests[key];
+      if (!previous) throw new ProjectEgressError('missing');
       const request: EgressRequest = {
         id: randomUUID(),
         target,
@@ -287,6 +473,9 @@ export class ProjectEgressStore {
         createdAt: now,
         expiresAt: null,
         status: 'pending',
+        ...(previous.sandboxGeneration !== undefined
+          ? { sandboxGeneration: previous.sandboxGeneration }
+          : {}),
       };
       state.requests[key] = request;
       return request;
@@ -318,6 +507,7 @@ export class ProjectEgressStore {
   ): Promise<EgressGrant> {
     const target = canonicalEgressTarget(input);
     return this.access(projectId, userId, 'manage', (state, now) => {
+      if (state.blockedHosts?.[target.host]) throw new ProjectEgressError('forbidden');
       if (state.revision !== revision) throw new ProjectEgressError('stale');
       if (state.grants.length >= 1000) throw new ProjectEgressError('capacity');
       const grant: EgressGrant = {
@@ -330,6 +520,37 @@ export class ProjectEgressStore {
       state.grants.push(grant);
       state.revision++;
       return grant;
+    });
+  }
+
+  setHostBlocked(
+    projectId: string,
+    userId: string,
+    host: string,
+    revision: number,
+    blocked: boolean,
+  ): Promise<void> {
+    const canonical = canonicalEgressTarget({ host, protocol: 'tcp', port: 443 }).host;
+    return this.access(projectId, userId, 'manage', (state, now) => {
+      if (state.revision !== revision) throw new ProjectEgressError('stale');
+      const hosts = (state.blockedHosts ??= {});
+      if (Boolean(hosts[canonical]) === blocked) return;
+      if (blocked) {
+        if (Object.keys(hosts).length >= 1000) throw new ProjectEgressError('capacity');
+        hosts[canonical] = { blockedBy: userId, blockedAt: now };
+        for (const grant of state.grants) {
+          if (grant.target.host === canonical) grant.revokedAt = now;
+        }
+        for (const [key, request] of Object.entries(state.requests)) {
+          // A lifted host block permits a fresh request while preserving explicit port denials.
+          if (request.target.host === canonical && request.status !== 'denied') {
+            delete state.requests[key];
+          }
+        }
+      } else {
+        delete hosts[canonical];
+      }
+      state.revision++;
     });
   }
 

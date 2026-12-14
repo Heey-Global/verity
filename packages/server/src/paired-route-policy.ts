@@ -742,12 +742,20 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
+    routeScopeKey('POST', '/projects/:id/egress/host-block'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
     routeScopeKey('POST', '/projects/:id/egress/remove-request'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
     routeScopeKey('POST', '/projects/:id/egress/permanent'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/egress/activity'),
+    { kind: 'project', parameter: 'id', permission: 'read' },
   ],
   [
     routeScopeKey('GET', '/projects/:id/egress'),

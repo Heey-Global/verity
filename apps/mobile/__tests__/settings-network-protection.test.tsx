@@ -9,6 +9,7 @@ import {
   makeClient,
   makeSettings,
   mockCreateVerityClient,
+  mockPush,
   resetSettingsHarness,
 } from './support/settingsHarness';
 
@@ -124,3 +125,12 @@ it.each([
     expect(toggle().props.accessibilityState.disabled).toBe(true);
   },
 );
+
+it('opens Logs with Network selected', async () => {
+  await setup(true, true);
+  await fireEvent.press(await screen.findByLabelText(/^Network logs/));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/settings/audit-logs',
+    params: { category: 'network' },
+  });
+});

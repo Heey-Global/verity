@@ -22,6 +22,7 @@ export {
   type EgressRequest,
   type EgressGrant,
 } from './project-egress.js';
+export type { ProjectEgressAuditWriter } from './project-egress-audit.js';
 export {
   ForgeConnectionStore,
   type ForgeConnection,

@@ -161,6 +161,7 @@ export interface ControlPlaneDeps {
   projectEgressResolve?: ServerDeps['projectEgressResolve'];
   projectEgressAvailable?: ServerDeps['projectEgressAvailable'];
   projectEgressStatus?: ServerDeps['projectEgressStatus'];
+  projectSandboxProtection?: ServerDeps['projectSandboxProtection'];
   previewSharingCapability?: ServerDeps['previewSharingCapability'];
   returnPathActivation?: ServerDeps['returnPathActivation'];
   coordinatedRecording?: ServerDeps['coordinatedRecording'];
@@ -500,6 +501,9 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
       : {}),
     ...(deps.projectEgressResolve !== undefined
       ? { projectEgressResolve: deps.projectEgressResolve }
+      : {}),
+    ...(deps.projectSandboxProtection !== undefined
+      ? { projectSandboxProtection: deps.projectSandboxProtection }
       : {}),
     ...(deps.projectEgressStatus !== undefined
       ? { projectEgressStatus: deps.projectEgressStatus }
