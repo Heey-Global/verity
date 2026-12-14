@@ -7,10 +7,18 @@ const installer = new URL(
   '../features/verity-sandbox-toolkit/bin/verity-cli-install.mjs',
   import.meta.url,
 ).href;
-// The security-sensitive expression from the pinned adapter's createSessionConfig.
-const trustFixture = `projects: Object.fromEntries(sessionRoots.map((root) => [root, {
-        trust_level: "trusted"
-      }]))`;
+// The security-sensitive loop from the pinned adapter's sessionWorkspaceConfig.
+const trustFixture = `for (const root of defaults) {
+    const entry = projects[root];
+    projects[root] = { trust_level: "trusted", ...isRecord2(entry) ? entry : {} };
+  }`;
+// Runs a trust loop for one session root without recorded trust.
+const runTrust = (loop: string, recorded = {}) => `
+  const isRecord2 = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const projects = ${JSON.stringify(recorded)};
+  const defaults = ['/work/project'];
+  ${loop}
+  return { projects };`;
 const initialOptionsFixture = `
 if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions);
 if (request.configOptions?.length) await this.applyInitialConfigOptions(sessionState, request.configOptions, settleTrackerReady);`;
@@ -25,7 +33,7 @@ function patch(source: string) {
       `
     import { hardenCodexAcpSource } from ${JSON.stringify(installer)};
     const source = hardenCodexAcpSource(${JSON.stringify(source)});
-    console.log(JSON.stringify(Function('sessionRoots', 'return ({' + source.split('// initial options')[0] + '})')(['/work/project'])));
+    console.log(JSON.stringify(Function(${JSON.stringify(runTrust('__LOOP__'))}.replace('__LOOP__', source.split('// initial options')[0]))()));
   `,
     ],
     { encoding: 'utf8' },
@@ -42,6 +50,29 @@ it('keeps the thread configuration untrusted even when the adapter creates a new
   expect(source).toMatch(
     /writeFileSync\(entry, hardenCodexAcpSource\(readFileSync\(entry, 'utf8'\)\)\)/,
   );
+});
+
+it.each([
+  [{ other: 1 }, { other: 1, trust_level: 'untrusted' }],
+  [{ trust_level: 'untrusted' }, { trust_level: 'untrusted' }],
+  [{ trust_level: 'trusted' }, { trust_level: 'untrusted' }],
+])('never elevates a session root with a host entry %j', (entry, expected) => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+      import { hardenCodexAcpSource } from ${JSON.stringify(installer)};
+      const loop = hardenCodexAcpSource(${JSON.stringify(fixture)}).split('// initial options')[0];
+      const run = ${JSON.stringify(runTrust('__LOOP__', { '/work/project': entry }))};
+      console.log(JSON.stringify(Function(run.replace('__LOOP__', loop))()));
+    `,
+    ],
+    { encoding: 'utf8' },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual({ projects: { '/work/project': expected } });
 });
 
 it.each(['', fixture + ',' + fixture, fixture.replace('trust_level', 'renamed_trust_level')])(
@@ -64,6 +95,9 @@ it.each([
   '2.12.0',
   '2.12.1',
   '2.12.2',
+  '2.13.0',
+  '2.14.0',
+  '2.14.1',
   '99.0.0',
 ])('requires the pinned adapter to match the audited security version (rejects %s)', (version) => {
   const manifest = JSON.parse(
@@ -173,10 +207,11 @@ it('hardens the installed pinned adapter rather than only a source fixture', () 
       import { hardenCodexAcpSource } from ${JSON.stringify(installer)};
       const source = readFileSync(${JSON.stringify(entry)}, 'utf8');
       const hardened = hardenCodexAcpSource(source);
-      const start = hardened.indexOf('projects: Object.fromEntries(sessionRoots.map(');
-      const end = hardened.indexOf(']))', start) + 3;
-      if (start < 0 || end < 3) throw new Error('Missing project trust configuration');
-      console.log(JSON.stringify(Function('sessionRoots', 'return ({' + hardened.slice(start, end) + '})')(['/work/project'])));
+      const start = hardened.indexOf('for (const root of defaults) {');
+      const end = hardened.indexOf('\\n  }', start) + 4;
+      if (start < 0 || end < 4) throw new Error('Missing project trust configuration');
+      const run = ${JSON.stringify(runTrust('__LOOP__'))}.replace('__LOOP__', hardened.slice(start, end));
+      console.log(JSON.stringify(Function(run)()));
     `,
     ],
     { encoding: 'utf8' },

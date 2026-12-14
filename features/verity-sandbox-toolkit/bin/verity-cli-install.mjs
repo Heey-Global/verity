@@ -57,8 +57,12 @@ function treeDigest(root) {
 
 /** The ACP adapter must not reopen project policy when starting a thread. */
 export function hardenCodexAcpSource(source) {
+  // From 2.15.0 the adapter marks every session root without recorded trust as
+  // trusted, which also enables that root's project-local Codex config layer.
+  // Hardening moves the level after the spread, so no recorded entry can lift
+  // it; a probe-restored copy (level after the spread, "trusted") is accepted.
   const automaticTrust =
-    /projects: Object\.fromEntries\(sessionRoots\.map\(\(root\) => \[root, \{\s*trust_level: "trusted"\s*\}\]\)\)/g;
+    /projects\[root\] = \{ (?:trust_level: "trusted", \.\.\.(isRecord\d*)\(entry\) \? entry : \{\}|\.\.\.(isRecord\d*)\(entry\) \? entry : \{\}, trust_level: "trusted") \};/g;
   const matches = [...source.matchAll(automaticTrust)];
   if (matches.length !== 1)
     throw new Error('Unsupported Codex ACP project-trust code; refusing an unhardened adapter');
@@ -76,7 +80,11 @@ export function hardenCodexAcpSource(source) {
   if (!(discarded === 0 ? unhardened : discarded === 2 && optionMatches.length === 0))
     throw new Error('Unsupported Codex ACP initial-config code; refusing an unhardened adapter');
   return source
-    .replace(automaticTrust, (match) => match.replace('"trusted"', '"untrusted"'))
+    .replace(
+      automaticTrust,
+      (_match, leading, trailing) =>
+        `projects[root] = { ...${leading ?? trailing}(entry) ? entry : {}, trust_level: "untrusted" };`,
+    )
     .replace(initialOptions, DISCARDED_INITIAL_OPTIONS);
 }
 
@@ -159,8 +167,13 @@ function installLocked(id, override, bundleRoot, env) {
   // version metadata and @openai/codex dependency range change (to ^0.172.0).
   // Audited 2.12.1 -> 2.13.0: session config, hook handling and both initial
   // option sites retain their controls. Session reads replay stored history.
-  if (id === 'codex-acp' && version !== '2.13.0')
-    throw new Error('Codex ACP security hardening requires audited adapter version 2.13.0');
+  // Audited 2.13.0 -> 2.15.0: project trust moved into sessionWorkspaceConfig,
+  // which trusts every session root without recorded trust; hardening keeps
+  // those roots untrusted. Hooks and host `projects` now pass as app-server
+  // startup overrides; both initial option sites and INITIAL_AGENT_MODE
+  // precedence are unchanged. Modes are filtered by managed requirements only.
+  if (id === 'codex-acp' && version !== '2.15.0')
+    throw new Error('Codex ACP security hardening requires audited adapter version 2.15.0');
   if (!/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?(?:\+[\da-zA-Z.-]+)?$/.test(version)) {
     throw new Error('CLI version must be exact');
   }
