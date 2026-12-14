@@ -499,7 +499,10 @@ describe('project settings — sandbox', () => {
     ).toBeOnTheScreen();
     // One dated line, with the server's message behind it rather than in place.
     expect(screen.getByText('Retrying after a failed update')).toBeOnTheScreen();
-    expect(screen.getByText(/^10 Nov, \d{2}:\d{2} · not enough storage$/)).toBeOnTheScreen();
+    // The year appears once the failure is from an earlier one than today.
+    expect(
+      screen.getByText(/^10 Nov(?: 2026)?, \d{2}:\d{2} · not enough storage$/),
+    ).toBeOnTheScreen();
     expect(screen.queryByText('Update failed')).toBeNull();
     expect(screen.queryByText(/stuck/)).toBeNull();
   });

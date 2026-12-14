@@ -101,9 +101,13 @@ export class BuildPeakHistory {
 
 /**
  * One build's draw on free space: the level it was admitted at and the lowest
- * sample since. Their difference is recorded as the build's peak only when the
- * build named its inputs and every one of its commands succeeded — a failed or
- * interrupted build stopped short of its peak and would teach a low estimate.
+ * sample since. Their difference is recorded as the build's peak when the build
+ * named its inputs and every one of its commands succeeded. A failed or
+ * interrupted build stopped short of its peak, so it can never lower an
+ * estimate — but it can raise one: a draw beyond every recorded peak shows that
+ * the history reads low. Without that, a build stopped by the reserve check for
+ * an estimate that was too small would be admitted for the same estimate, and
+ * stopped again, until the history expired.
  */
 export class BuildPeakTrace {
   private readonly history: BuildPeakHistory;
@@ -137,12 +141,17 @@ export class BuildPeakTrace {
 
   /** `last` takes one more sample; when it cannot, the earlier ones stand. */
   finish(last: () => void): void {
-    if (!this.clean || this.key === undefined || this.from === undefined) return;
+    if (this.key === undefined || this.from === undefined) return;
     try {
       last();
     } catch {
       /* A refused final sample does not undo a finished build. */
     }
-    this.history.record(this.key, Math.max(0, this.from - this.low));
+    const drawn = Math.max(0, this.from - this.low);
+    const recorded = this.history.peaks(this.key);
+    // A failed build is a lower bound, and only on a history it contradicts: on
+    // its own it would start a history with a peak the build never reached.
+    if (this.clean || (recorded.length > 0 && drawn > Math.max(...recorded)))
+      this.history.record(this.key, drawn);
   }
 }

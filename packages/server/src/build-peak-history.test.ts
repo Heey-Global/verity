@@ -111,6 +111,30 @@ describe('build peak trace', () => {
     expect(new BuildPeakHistory(path).peaks(buildPeakKey('project-a', 'tag')!)).toEqual([]);
   });
 
+  it('lets a failed build raise a history that reads low, and never lower one', () => {
+    const path = file();
+    const key = buildPeakKey('project-a', 'tag')!;
+    new BuildPeakHistory(path).record(key, 5 * GiB);
+    const failing = (drawn: number) => {
+      const trace = new BuildPeakTrace(path);
+      trace.estimate('project-a', 'tag');
+      trace.begin(50 * GiB);
+      trace.sample(50 * GiB - drawn);
+      trace.fail();
+      trace.finish(() => undefined);
+    };
+    // Stopped short of the recorded peak: says nothing about the estimate.
+    failing(3 * GiB);
+    expect(new BuildPeakHistory(path).peaks(key)).toEqual([5 * GiB]);
+    // Stopped by the reserve check after drawing more than any recorded peak:
+    // without this the same too-small estimate would admit and stop every retry.
+    failing(9 * GiB);
+    expect(new BuildPeakHistory(path).peaks(key)).toEqual([5 * GiB, 9 * GiB]);
+    expect(new BuildPeakTrace(path).estimate('project-a', 'tag')).toBe(
+      estimateFromPeaks([9 * GiB]),
+    );
+  });
+
   it('keeps the earlier samples when the final one is refused', () => {
     const path = file();
     const trace = new BuildPeakTrace(path);
