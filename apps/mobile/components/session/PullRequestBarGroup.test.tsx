@@ -70,5 +70,34 @@ it('offers no merge to a member without Code in the project', async () => {
     />,
   );
   expect(screen.queryByRole('button', { name: /^Merge pull request/, disabled: false })).toBeNull();
-  expect(screen.getByText('Maintainer merge')).toBeTruthy();
+  expect(screen.getByText('No merge access')).toBeTruthy();
+});
+
+it('shows check progress while permissions load without offering a merge', async () => {
+  const { rerender } = await render(
+    <PullRequestBarGroup
+      pullRequests={[pull('worker', 'running')]}
+      confirmHint={async () => true}
+      onMerge={null}
+      onRefresh={jest.fn()}
+      onDismiss={jest.fn()}
+      codeHost={undefined}
+    />,
+  );
+  expect(screen.getByText('Running…')).toBeTruthy();
+  expect(screen.queryByText('No merge access')).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Merge pull request/ })).toBeNull();
+  await rerender(
+    <PullRequestBarGroup
+      pullRequests={[pull('worker', 'success')]}
+      confirmHint={async () => true}
+      onMerge={null}
+      onRefresh={jest.fn()}
+      onDismiss={jest.fn()}
+      codeHost={undefined}
+    />,
+  );
+  expect(screen.getByText('Checking…')).toBeTruthy();
+  expect(screen.queryByText('No merge access')).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Merge pull request/ })).toBeNull();
 });

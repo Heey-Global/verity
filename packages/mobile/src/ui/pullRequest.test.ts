@@ -191,12 +191,20 @@ describe('pullRequestMergeButton', () => {
       ).toBe('merge');
   });
 
-  it('lets GitHub merge past a failing check it does not require', () => {
+  it('withholds the in-app merge action while checks are failing', () => {
     const unstable = pr({ pipeline: 'failure', mergeable: true, mergeState: 'unstable' });
-    expect(pullRequestMergeButton(unstable, idle).kind).toBe('merge');
+    expect(pullRequestMergeButton(unstable, idle)).toMatchObject({ reason: 'ci_failed' });
     // A required failure leaves the PR `blocked`, even though `mergeable` stays true.
     const required = pr({ pipeline: 'failure', mergeable: true, mergeState: 'blocked' });
     expect(pullRequestMergeButton(required, idle)).toMatchObject({ reason: 'ci_failed' });
+  });
+
+  it('uses the forge merge status even when the head has no conflicts', () => {
+    for (const mergeState of ['blocked', 'behind', 'draft'] as const) {
+      expect(
+        pullRequestMergeButton(pr({ pipeline: 'success', mergeable: true, mergeState }), idle),
+      ).toMatchObject({ reason: 'blocked' });
+    }
   });
 
   it('treats a merged or closed PR as finished, not blocked', () => {
@@ -220,5 +228,5 @@ it('requires a maintainer when the credential cannot merge, even with green chec
       merging: false,
       mergeRejected: false,
     }),
-  ).toEqual({ kind: 'blocked', reason: 'permission', label: 'Maintainer merge' });
+  ).toEqual({ kind: 'blocked', reason: 'permission', label: 'No merge access' });
 });

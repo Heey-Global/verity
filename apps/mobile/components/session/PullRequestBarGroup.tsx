@@ -140,8 +140,8 @@ function PullRequestBar({
   repositoryName?: string;
   /** Absent for GitHub; the bar names and marks the host it opens. */
   codeHost: UseBranches['codeHost'];
-  /** Absent without Code in the project: the bar then reads as no merge right. */
-  onMerge: UseBranches['mergePullRequest'] | undefined;
+  /** Null while loading permissions, undefined when Code access is denied. */
+  onMerge: UseBranches['mergePullRequest'] | null | undefined;
   onRefresh: () => void;
   onDismiss?: () => void;
 }) {
@@ -180,12 +180,16 @@ function PullRequestBar({
   // PR reads `unknown` with zero checks (GitHub builds no merge ref for it), and
   // `mergeable: null` right after a push means "still computing", not blocked — both
   // are resolved inside `pullRequestMergeButton`.
-  const button = pullRequestMergeButton(
+  const verdict = pullRequestMergeButton(
     (mergeRejected && mergePermissionDenied) || onMerge === undefined
       ? { ...pullRequest, viewerCanMerge: false }
       : pullRequest,
     { merging, mergeRejected, mergeRetryable: mergeRejected && mergeRetryable },
   );
+  const button =
+    onMerge === null && verdict.kind === 'merge'
+      ? ({ kind: 'waiting', label: 'Checking…' } as const)
+      : verdict;
   const mergeButtonEnabled = button.kind === 'merge';
   const statusColor = colorFor(pullRequest, button.kind, theme.colors);
   const provider =
@@ -236,7 +240,7 @@ function PullRequestBar({
   }, [mergeRejectedFor, pending, pullRequestStateKey]);
 
   const merge = (): void => {
-    if (!mergeButtonEnabled || onMerge === undefined) return;
+    if (!mergeButtonEnabled || typeof onMerge !== 'function') return;
     void (async () => {
       setMerging(true);
       setError(undefined);
@@ -379,7 +383,7 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: theme.fonts.semibold,
   },
   prMergeButton: {
-    width: 112,
+    minWidth: 112,
     flexDirection: 'row',
     gap: theme.spacing.xs,
     height: 36,
