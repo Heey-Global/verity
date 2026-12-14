@@ -6,6 +6,17 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.131.1](https://github.com/Heey-Global/verity/compare/v4.131.0...v4.131.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **chat:** open file links directly ([#3489](https://github.com/Heey-Global/verity/issues/3489)) ([63b044b](https://github.com/Heey-Global/verity/commit/63b044ba9d2d14e1aff9575d46f0968f2edc57dd))
+* **deps:** update agent clis ([#3481](https://github.com/Heey-Global/verity/issues/3481)) ([9c0d46f](https://github.com/Heey-Global/verity/commit/9c0d46f18957a34b8d1a2e5cd632b27c11c9d3a7))
+* **deps:** update gvisor runtime to release-20261207.3 ([#3483](https://github.com/Heey-Global/verity/issues/3483)) ([20a454a](https://github.com/Heey-Global/verity/commit/20a454abfee29d7ce48b56194d16a2fb79e5e852))
+* **egress:** classify direct refresh failures in the host journal ([#3488](https://github.com/Heey-Global/verity/issues/3488)) ([9eef305](https://github.com/Heey-Global/verity/commit/9eef30545defb7dc38d4d0179de4d8fb87b4c01e))
+* **mobile:** start project sessions in the split pane on wide screens ([#3487](https://github.com/Heey-Global/verity/issues/3487)) ([7ad617b](https://github.com/Heey-Global/verity/commit/7ad617bd69ef4ab4c26cb6b51261d0b4722b7bac))
+
 ## [4.131.0](https://github.com/Heey-Global/verity/compare/v4.130.0...v4.131.0) (2026-12-13)
 
 
