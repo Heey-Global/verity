@@ -2,6 +2,7 @@
 // here rather than styling their own buttons, rows, fields, statuses or sheets.
 export { Button, IconButton } from './Button';
 export { Card, CardHead, CardInset, Group, Row, ToggleRow } from './Card';
+export { CardHero } from './CardHero';
 export type { Leading } from './Card';
 export { FilterChips } from './FilterChips';
 export { OptionList } from './OptionList';

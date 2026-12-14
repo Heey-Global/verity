@@ -497,11 +497,10 @@ describe('project settings — sandbox', () => {
     expect(
       await screen.findByText('Update pending — Verity is rebuilding this sandbox'),
     ).toBeOnTheScreen();
-    expect(
-      screen.getByText(
-        /^Retrying — the previous automatic rebuild failed 10 Nov 2026, \d{2}:\d{2}: Build storage admission rejected$/,
-      ),
-    ).toBeOnTheScreen();
+    // One dated line, with the server's message behind it rather than in place.
+    expect(screen.getByText('Retrying after a failed update')).toBeOnTheScreen();
+    expect(screen.getByText(/^10 Nov, \d{2}:\d{2} · not enough storage$/)).toBeOnTheScreen();
+    expect(screen.queryByText('Update failed')).toBeNull();
     expect(screen.queryByText(/stuck/)).toBeNull();
   });
 
@@ -589,6 +588,7 @@ describe('project settings — sandbox', () => {
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
     await render(<ProjectSandboxScreen />);
 
+    await fireEvent.press(await screen.findByText('Verification outdated'));
     expect(
       await screen.findByText(/attestation verdict no longer holds and needs re-checking/),
     ).toBeOnTheScreen();
@@ -609,6 +609,7 @@ describe('project settings — sandbox', () => {
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
     await render(<ProjectSandboxScreen />);
 
+    await fireEvent.press(await screen.findByText('Verification outdated'));
     expect(await screen.findByText(/only a rebuilt base image fixes it/)).toBeOnTheScreen();
   });
 
@@ -628,8 +629,8 @@ describe('project settings — sandbox', () => {
     expect(screen.queryByText(/needs re-checking/)).toBeNull();
   });
 
-  // The warning sits beside Start/Repair/Update rather than on a facts list
-  // somewhere else, and appears exactly once on the screen.
+  // The warning sits in the sandbox card rather than on a facts list somewhere
+  // else, appears exactly once, and is not mistaken for a failed rebuild.
   it('surfaces a project provision warning beside the sandbox actions', async () => {
     const base = makeDetail();
     const detail: ProjectDetail = {
@@ -645,6 +646,8 @@ describe('project settings — sandbox', () => {
     expect(
       await screen.findByText('Runner supervisor is disabled after boundary attestation failed.'),
     ).toBeOnTheScreen();
+    expect(screen.getByText('Sandbox warning')).toBeOnTheScreen();
+    expect(screen.queryByText('Rebuild failed')).toBeNull();
     expect(screen.queryByText('Provision warning')).toBeNull();
   });
 

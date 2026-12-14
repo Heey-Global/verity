@@ -169,6 +169,15 @@ Disabled is always 40 % opacity; pressed is always a slight darkening.
   so a block can never be mistaken for a separate item. A card the operator may set
   aside passes `onDismiss`: the head then ends in an X `IconButton` (label "Dismiss")
   after the status, the only icon there, so dismissing never looks like an answer.
+- **Hero head:** a sectioned card that is the whole page's subject may open with
+  `CardHero` instead of `CardHead`: a 64 px round badge with a 28 px icon, the subject's
+  state of being in one word in `Title`, one sentence in `BodySmall` and its `StatusTag`,
+  all centered. The badge is `success` on its 6 % tint while that word holds and
+  `textMuted` when it does not, so the badge never claims more than the status. A page
+  has at most one. The Sandbox page uses it: a lock, "Protected", and the running state,
+  followed by one row per problem, a pending update and the sandbox's actions as
+  equal-width buttons. A problem is one row that opens a sheet with its figures; the
+  server's message sits there under a "Technical details" disclosure, never on the page.
 - **Row anatomy** (minimum height 52):
   - **Leading (optional):** icon tile 32 (radius 10, icon 16) or a status dot. In a row that can be
     tapped the tile is a 14 % `action` fill with the icon in `action`; otherwise a 6 % neutral
