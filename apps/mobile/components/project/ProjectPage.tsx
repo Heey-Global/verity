@@ -84,6 +84,7 @@ export function ProjectPage({
   inline = false,
   onBack,
   onOpenSession,
+  onNewSession,
   onRepairProject,
   onSessionChanged,
   onInboxSaved,
@@ -97,6 +98,8 @@ export function ProjectPage({
   inline?: boolean;
   onBack?: (() => void) | undefined;
   onOpenSession: (sessionId: string) => void;
+  /** Starts a session in this project in place; the `/new` route when omitted. */
+  onNewSession?: ((projectId: string) => void) | undefined;
   /** What Repair on a health item does; the sandbox settings, which offer it, when omitted. */
   onRepairProject?: ((projectId: string) => void) | undefined;
   /**
@@ -326,6 +329,7 @@ export function ProjectPage({
             ...securityRows(security),
           ]}
           onOpenSession={onOpenSession}
+          onNewSession={onNewSession}
           onChanged={sessionChanged}
         />
         <ProjectInquiryCards client={client} projectId={projectId} />

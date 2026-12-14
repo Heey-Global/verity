@@ -72,10 +72,12 @@ export function ImageLightbox({
   source,
   label,
   onClose,
+  onError,
 }: {
   source: ImageSource;
   label?: string;
   onClose: () => void;
+  onError?: () => void;
 }) {
   const { width, height } = useWindowDimensions();
   const scale = useSharedValue(1);
@@ -230,6 +232,7 @@ export function ImageLightbox({
               <Animated.View style={[styles.imageFrame, imageStyle]}>
                 <ExpoImage
                   source={source}
+                  onError={onError}
                   style={styles.image}
                   contentFit="contain"
                   onLoad={onLoad}

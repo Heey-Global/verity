@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { isLegacyFileName } from '../../lib/chatFileReferences';
 import { usePinnedImageSource } from '../../hooks/useAttachmentImageSource';
 import { beginRenderWork } from '../../lib/sessionSwitchTiming';
 import { TranscriptTimingContext } from '../TranscriptRow';
@@ -34,7 +35,7 @@ import { tint } from '../ui/tint';
  * and Verity's panel, so a reply reads the same wherever it appears.
  */
 
-export type OpenLocalFile = (path: string, root?: SessionFileRoot) => void;
+export type OpenLocalFile = (path: string, root?: SessionFileRoot | 'by-name') => void;
 // An agent's `verity://` link resolved by `parseAppLink`. The screen owns the
 // navigation and the sheets, so it answers with the handler for a target, or null
 // when the target cannot be opened here; the renderer then shows the same
@@ -75,7 +76,13 @@ export function MarkdownText({
     <View>
       {blocks.map((block, i) =>
         block.type === 'table' ? (
-          <MarkdownTable key={i} header={block.header} rows={block.rows} />
+          <MarkdownTable
+            key={i}
+            header={block.header}
+            rows={block.rows}
+            onOpenLocalFile={onOpenLocalFile}
+            onOpenAppLink={onOpenAppLink}
+          />
         ) : (
           block.lines.map((line, j) => (
             <MarkdownLine
@@ -99,14 +106,24 @@ export function MarkdownText({
 // rows) → an aligned grid. The block-level parsing (`parseMarkdownBlocks` /
 // `splitTableCells`) lives in @verity/mobile and is unit-tested; this component
 // renders the parsed header + rows.
-export function MarkdownTable({ header, rows }: { header: string[]; rows: string[][] }) {
+export function MarkdownTable({
+  header,
+  rows,
+  onOpenLocalFile = null,
+  onOpenAppLink = null,
+}: {
+  header: string[];
+  rows: string[][];
+  onOpenLocalFile?: OpenLocalFile | null;
+  onOpenAppLink?: OpenAppLink | null;
+}) {
   return (
     <View style={styles.table}>
       <View style={[styles.tableRow, styles.tableHeaderRow]}>
         {header.map((cell, i) => (
           <View key={i} style={styles.tableCell}>
             <SelectableMarkdownText textStyle={[styles.agentText, styles.tableHeaderText]}>
-              <Inline text={cell} onOpenLocalFile={null} onOpenAppLink={null} />
+              <Inline text={cell} onOpenLocalFile={onOpenLocalFile} onOpenAppLink={onOpenAppLink} />
             </SelectableMarkdownText>
           </View>
         ))}
@@ -119,7 +136,11 @@ export function MarkdownTable({ header, rows }: { header: string[]; rows: string
           {row.map((cell, ci) => (
             <View key={ci} style={styles.tableCell}>
               <SelectableMarkdownText textStyle={styles.agentText}>
-                <Inline text={cell} onOpenLocalFile={null} onOpenAppLink={null} />
+                <Inline
+                  text={cell}
+                  onOpenLocalFile={onOpenLocalFile}
+                  onOpenAppLink={onOpenAppLink}
+                />
               </SelectableMarkdownText>
             </View>
           ))}
@@ -225,7 +246,7 @@ export function MarkdownLine({
   if (section) {
     return (
       <SelectableMarkdownText textStyle={[styles.agentText, styles.mdSectionHeading]}>
-        <HighlightedSearchText text={section} />
+        <Inline text={section} onOpenLocalFile={onOpenLocalFile} onOpenAppLink={onOpenAppLink} />
       </SelectableMarkdownText>
     );
   }
@@ -340,8 +361,18 @@ function Inline({
           );
         }
         if (span.t === 'code') {
+          const canOpenFile = onOpenLocalFile !== null && isLegacyFileName(span.text);
           return (
-            <Text key={i} style={[styles.mdCode, { color: theme.colors.signature }]}>
+            <Text
+              key={i}
+              style={[
+                canOpenFile ? styles.mdLink : styles.mdCode,
+                span.bold && styles.mdCodeBold,
+                { color: canOpenFile ? theme.colors.action : theme.colors.signature },
+              ]}
+              accessibilityRole={canOpenFile ? 'link' : undefined}
+              onPress={canOpenFile ? () => onOpenLocalFile(span.text, 'by-name') : undefined}
+            >
               <HighlightedSearchText text={span.text} />
             </Text>
           );
@@ -353,12 +384,13 @@ function Inline({
           const local =
             span.external || appLink !== null ? null : sessionFileTargetFromLocalLink(span.url);
           const canOpenLocal = local !== null && onOpenLocalFile !== null;
-          const asLink = span.external || openApp !== null;
+          const asLink = span.external || openApp !== null || canOpenLocal;
           return (
             <Text
               key={i}
               style={[
                 asLink ? styles.mdLink : styles.mdReference,
+                span.bold && styles.mdBold,
                 { color: asLink ? theme.colors.action : theme.colors.signature },
               ]}
               // openURL rejects only if no handler can open it (no browser); swallow
@@ -372,7 +404,7 @@ function Inline({
                       ? () => onOpenLocalFile(local.path, local.root)
                       : undefined
               }
-              accessibilityRole={asLink || canOpenLocal ? 'link' : undefined}
+              accessibilityRole={asLink ? 'link' : undefined}
             >
               <HighlightedSearchText text={span.text} />
             </Text>
@@ -436,6 +468,7 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
     fontSize: theme.typography.bodySmall.fontSize,
   },
+  mdCodeBold: theme.typography.codeBold,
   mdLink: {
     textDecorationLine: 'underline',
   },

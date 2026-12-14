@@ -294,6 +294,12 @@ chain forward { type filter hook forward priority -200; policy accept; ${relayRu
   return commands.join('\n') + '\n';
 }
 
+export class ProjectFenceAttachmentChangedError extends Error {
+  constructor(message = 'Project fence attachment changed') {
+    super(message);
+  }
+}
+
 /** Host-owned instance only; it is not registered as a sandbox-callable API.
  * Lifecycle integration must install denial before starting workloads and restore
  * denial before daemon restart. This adapter alone does not supply that boot gate.
@@ -329,7 +335,7 @@ export class ProjectEgressFence {
   }
   private async verify(binding: ProjectFenceBinding): Promise<void> {
     if (bindingKey(await this.deps.inspect(binding)) !== bindingKey(binding))
-      throw new Error('Project fence attachment changed');
+      throw new ProjectFenceAttachmentChangedError();
   }
   private async deny(binding: ProjectFenceBinding, next?: ProjectDeadlineLease): Promise<void> {
     const active = this.active.get(binding.projectId);
@@ -342,6 +348,19 @@ export class ProjectEgressFence {
       );
     }
   }
+  private async denyAfterFailure(binding: ProjectFenceBinding, error: unknown): Promise<never> {
+    try {
+      await this.deny(binding);
+    } catch (denialError) {
+      throw new AggregateError(
+        [error, denialError],
+        denialError instanceof Error ? denialError.message : 'Packet denial failed',
+        { cause: denialError },
+      );
+    }
+    throw error;
+  }
+
   prepare(binding: ProjectFenceBinding): Promise<void> {
     binding = { ...binding };
     return this.serialize(async () => {
@@ -446,8 +465,7 @@ export class ProjectEgressFence {
           authority.flatMap((grant) => (grant.expiresAt === null ? [] : [grant.expiresAt])),
         );
       } catch (error) {
-        await this.deny(current.binding);
-        throw error;
+        return this.denyAfterFailure(current.binding, error);
       }
       observe('lease-capture');
       // Close old access before inspecting or resolving. A failing refresh cannot
@@ -578,8 +596,7 @@ export class ProjectEgressFence {
           };
         }
       } catch (error) {
-        await this.deny(snapshot.binding);
-        throw error;
+        return this.denyAfterFailure(snapshot.binding, error);
       }
     });
   }

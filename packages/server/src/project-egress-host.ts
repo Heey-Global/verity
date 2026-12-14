@@ -1,3 +1,4 @@
+import { refreshStep } from './project-egress-refresh-step.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import { ProjectEgressInventoryError } from './project-egress-inventory-error.js';
 import {
@@ -834,8 +835,22 @@ export class ProjectEgressHost {
             } catch (error) {
               // Authority failures close direct access while preserving the checked relay.
               // A topology change or failed containment still closes both paths below.
-              await verifyDirectTransport();
-              await this.deps.enforcement.revoke(record.binding);
+              try {
+                await verifyDirectTransport();
+                await refreshStep('direct-revocation', () =>
+                  this.deps.enforcement!.revoke(record.binding),
+                );
+              } catch (recoveryError) {
+                throw new ProjectEgressHostRefusal(
+                  recoveryError instanceof ProjectEgressHostRefusal
+                    ? recoveryError.reason
+                    : 'direct_revocation_failed',
+                  'Direct refresh recovery failed',
+                  new AggregateError([error, recoveryError], 'Direct refresh recovery failed', {
+                    cause: error,
+                  }),
+                );
+              }
               directContained = true;
               throw new ProjectEgressHostRefusal(
                 'direct_refresh_failed',
@@ -847,7 +862,7 @@ export class ProjectEgressHost {
         } catch (error) {
           if (!directContained) {
             try {
-              await this.deny(record);
+              await refreshStep('transport-containment', () => this.deny(record));
             } catch (containmentError) {
               throw new ProjectEgressHostRefusal(
                 'direct_containment_failed',

@@ -99,6 +99,23 @@ describe('splitRichText', () => {
 });
 
 describe('parseInline', () => {
+  it('preserves bold inline code and keeps its URL literal', () => {
+    expect(parseInline('**Run `curl https://example.com` first**')).toEqual([
+      { t: 'bold', text: 'Run ' },
+      { t: 'code', text: 'curl https://example.com', bold: true },
+      { t: 'bold', text: ' first' },
+    ]);
+  });
+
+  it('keeps links tappable within bold prose', () => {
+    const url = 'https://github.com/Heey-Global/verity/pull/3481';
+    expect(parseInline(`**[#3481](${url}) ist lokal repariert.** Weiter.`)).toEqual([
+      { t: 'link', text: '#3481', url, external: true, bold: true },
+      { t: 'bold', text: ' ist lokal repariert.' },
+      { t: 'plain', text: ' Weiter.' },
+    ]);
+  });
+
   it('returns a single plain span for text with no markers', () => {
     expect(parseInline('hello world')).toEqual([{ t: 'plain', text: 'hello world' }]);
   });
@@ -195,6 +212,14 @@ describe('parseInline', () => {
     ]);
   });
 
+  it('keeps punctuation inside a bare URL and strips its full trailing punctuation', () => {
+    const url = 'https://verity.dev/search?q=hello!world';
+    expect(parseInline(`${url}?!).`)).toEqual([
+      { t: 'link', text: url, url, external: true },
+      { t: 'plain', text: '?!).' },
+    ]);
+  });
+
   it('does not linkify a URL inside inline code', () => {
     expect(parseInline('run `curl https://x.com`')).toEqual([
       { t: 'plain', text: 'run ' },
@@ -249,8 +274,28 @@ describe('sessionFileTargetFromLocalLink', () => {
     expect(sessionFilePathFromLocalLink('/knowledge/sources/meetings/a.md')).toBeNull();
   });
 
+  it('decodes file link targets with spaces, Unicode and literal URL punctuation', () => {
+    expect(
+      sessionFileTargetFromLocalLink('verity-file:/knowledge/insights/%C3%9Cbersicht%20%231.pdf'),
+    ).toEqual({
+      root: 'knowledge',
+      path: 'insights/Übersicht #1.pdf',
+    });
+    expect(sessionFileTargetFromLocalLink('docs/Report%20final.pdf')).toEqual({
+      root: 'worktree',
+      path: 'docs/Report%20final.pdf',
+    });
+    expect(sessionFileTargetFromLocalLink('docs/100% ready.md')).toEqual({
+      root: 'worktree',
+      path: 'docs/100% ready.md',
+    });
+  });
+
   it('rejects traversal out of the knowledge mount', () => {
     expect(sessionFileTargetFromLocalLink('/knowledge/../etc/passwd')).toBeNull();
+    expect(sessionFileTargetFromLocalLink('verity-file:/knowledge/%2e%2e/etc/passwd')).toBeNull();
+    expect(sessionFileTargetFromLocalLink('verity-file:/knowledge/insights/a%2Fb.md')).toBeNull();
+    expect(sessionFileTargetFromLocalLink('verity-file:docs/%2egit/config')).toBeNull();
     expect(sessionFileTargetFromLocalLink('/knowledge/')).toBeNull();
     expect(sessionFileTargetFromLocalLink('/knowledge/shared')).toBeNull();
     expect(sessionFileTargetFromLocalLink('/knowledge/shared/')).toBeNull();

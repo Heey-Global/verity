@@ -18,9 +18,10 @@ jest.mock('../components/ui/SwipeActions', () => {
 // needs Manage; a star is the person's own and needs only read access. A control the server would refuse fails only after
 // the member pressed it.
 import type { ProjectRecord, SessionSummary, VerityClient } from '@verity/mobile';
-import { act, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import { ProjectWork } from '../components/project/ProjectWork';
+import { mockPush } from './support/settingsHarness';
 
 jest.mock('expo-router', () => require('./support/settingsHarness').expoRouterMock());
 jest.mock('../lib/client', () => require('./support/settingsHarness').clientMock());
@@ -114,4 +115,37 @@ it('offers a member no action on a session outside a project', async () => {
   expect(
     screen.queryAllByTestId('swipe-action-props').map(({ props }) => props.buttonProps.label),
   ).toEqual([]);
+});
+
+// In the wide split the plus must start the session in the pane beside the page.
+// Navigating to `/new` there pushes a full-screen placeholder over the split and
+// then bounces back through /session/[id] — the flash this guards against.
+it('starts a new session in place when the host offers it, instead of navigating', async () => {
+  const push = mockPush;
+  push.mockClear();
+  const onNewSession = jest.fn();
+  await render(
+    <ProjectWork
+      client={client}
+      projectId="p/1"
+      viewer={viewer({ execute: true, manage: false })}
+      sessions={[session('blog')]}
+      initialFilter="all"
+      onOpenSession={jest.fn()}
+      onNewSession={onNewSession}
+      onChanged={jest.fn()}
+    />,
+  );
+  await act(async () => undefined);
+  await act(async () => fireEvent.press(screen.getByLabelText('New session')));
+  expect(onNewSession).toHaveBeenCalledWith('p/1');
+  expect(push).not.toHaveBeenCalled();
+});
+
+it('navigates to the new-session route without an in-place host', async () => {
+  const push = mockPush;
+  push.mockClear();
+  await renderWork(viewer({ execute: true, manage: false }));
+  await act(async () => fireEvent.press(screen.getByLabelText('New session')));
+  expect(push).toHaveBeenCalledWith({ pathname: '/new', params: { projectId: 'p/1' } });
 });

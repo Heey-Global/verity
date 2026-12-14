@@ -138,6 +138,7 @@ export function ProjectCard({
   onOpen,
   onToggle,
   onOpenSession,
+  onNewSession,
   onSessionChanged,
   layoutRevision,
 }: {
@@ -164,6 +165,8 @@ export function ProjectCard({
   onToggle: () => void;
   /** `mockups` opens the session with its mockup review in front. */
   onOpenSession: (sessionId: string, options?: { mockups?: boolean }) => void;
+  /** Starts a session in place (the wide layout's pane); the `/new` route when omitted. */
+  onNewSession?: ((projectId: string) => void) | undefined;
   onSessionChanged: (sessionId: string, deleted: boolean) => void;
 }) {
   const { theme } = useUnistyles();
@@ -307,6 +310,7 @@ export function ProjectCard({
               // shows every session rather than a Now without in-place answers.
               initialFilter="all"
               onOpenSession={onOpenSession}
+              onNewSession={onNewSession}
               onChanged={onSessionChanged}
             />
           </View>

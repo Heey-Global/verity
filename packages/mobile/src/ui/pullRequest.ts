@@ -31,7 +31,7 @@ export interface PullRequestStatusView extends SessionPr {
  * whose CI simply hasn't reported yet — which is why it used to render as the
  * dead-end "status unavailable".
  */
-export function isPullRequestConflicted(pr: PullRequestStatusView): boolean {
+export function isPullRequestConflicted(pr: SessionPr): boolean {
   return pr.phase === 'open' && pr.mergeState === 'dirty';
 }
 
@@ -94,7 +94,7 @@ export type PullRequestMergeButton =
   | { kind: 'closed' };
 
 const BLOCK_LABELS: Record<PullRequestBlockReason, string> = {
-  permission: 'Maintainer merge',
+  permission: 'No merge access',
   rejected: 'Blocked',
   conflict: 'Conflict',
   ci_failed: 'CI failed',
@@ -108,30 +108,36 @@ const blocked = (reason: PullRequestBlockReason): PullRequestMergeButton => ({
 });
 
 export function pullRequestMergeButton(
-  pr: PullRequestStatusView,
+  pr: SessionPr & { checks?: PullRequestStatusView['checks'] },
   state: { merging: boolean; mergeRejected: boolean; mergeRetryable?: boolean },
 ): PullRequestMergeButton {
   if (state.merging) return { kind: 'merging' };
   if (pr.phase !== 'open') return { kind: 'closed' };
-  if (pr.viewerCanMerge === false) return blocked('permission');
   if (state.mergeRetryable) return { kind: 'refresh', label: 'Refresh' };
-  if (state.mergeRejected) return blocked('rejected');
+  if (state.mergeRejected) return blocked(pr.viewerCanMerge === false ? 'permission' : 'rejected');
   if (isPullRequestConflicted(pr)) return blocked('conflict');
-  // A failing check that is not required leaves the PR `unstable`, and GitHub still
-  // merges it; only a failure GitHub enforces blocks the button.
-  if (pr.pipeline === 'failure' && !(pr.mergeable === true && pr.mergeState === 'unstable')) {
-    return blocked('ci_failed');
-  }
+  // The app only offers Merge once reported checks pass, including optional checks.
+  if (pr.pipeline === 'failure') return blocked('ci_failed');
   if (pr.pipeline === 'pending' || pr.pipeline === 'running') {
     // The count already sits in the status line beside the button, so the button
     // only names the phase instead of repeating it.
-    return { kind: 'waiting', label: pr.checks.total === 0 ? 'Waiting…' : 'Running…' };
+    return { kind: 'waiting', label: pr.checks?.total === 0 ? 'Waiting…' : 'Running…' };
   }
   // GitHub's own merge verdict outranks a CI status it could not report: a repository
   // without checks still merges. Anything short of that with no status is a status to
   // re-read, not a block to explain.
-  if (pr.mergeable === true) return { kind: 'merge', label: 'Merge' };
-  if (pr.mergeable === false) return blocked('blocked');
+  if (
+    pr.mergeable === false ||
+    pr.mergeState === 'blocked' ||
+    pr.mergeState === 'behind' ||
+    pr.mergeState === 'draft'
+  ) {
+    return blocked('blocked');
+  }
+  if (pr.mergeable === true) {
+    if (pr.viewerCanMerge === false) return blocked('permission');
+    return { kind: 'merge', label: 'Merge' };
+  }
   if (pr.pipeline === 'unknown') return { kind: 'refresh', label: 'Refresh' };
   return { kind: 'waiting', label: 'Checking…' };
 }
