@@ -444,9 +444,7 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
     fontSize: theme.typography.bodySmall.fontSize,
   },
-  mdCodeBold: {
-    fontWeight: '700',
-  },
+  mdCodeBold: theme.typography.codeBold,
   mdLink: {
     textDecorationLine: 'underline',
   },
