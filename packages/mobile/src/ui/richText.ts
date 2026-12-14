@@ -176,7 +176,8 @@ export function sessionFilePathFromLocalLink(url: string): string | null {
 export function sessionFileTargetFromLocalLink(
   url: string,
 ): { root: 'worktree' | 'knowledge' | 'shared'; path: string } | null {
-  const withoutHash = url.split('#')[0] ?? '';
+  const encodedLink = url.startsWith('verity-file:');
+  const withoutHash = (encodedLink ? url.slice('verity-file:'.length) : url).split('#')[0] ?? '';
   const withoutLine = withoutHash.replace(/:\d+(?::\d+)?$/, '');
   const withoutFileScheme = withoutLine.startsWith('file://')
     ? withoutLine.slice('file://'.length)
@@ -189,7 +190,18 @@ export function sessionFileTargetFromLocalLink(
   if (!withoutFileScheme.startsWith('/') && /^[a-z][a-z0-9+.-]*:/i.test(withoutFileScheme)) {
     return null;
   }
-  const candidate = sessionWorktree?.[1] ?? knowledge?.[2] ?? withoutFileScheme;
+  const encoded = sessionWorktree?.[1] ?? knowledge?.[2] ?? withoutFileScheme;
+  let candidate = encoded;
+  if (encodedLink) {
+    // Older links treat percent escapes as literal filename characters.
+    if (/%(?:2f|5c)/i.test(encoded)) return null;
+    try {
+      candidate = decodeURIComponent(encoded);
+    } catch {
+      return null;
+    }
+  }
+  if (candidate.includes('\0') || /[\r\n]/.test(candidate)) return null;
   const normalized = candidate
     .replace(/\\/g, '/')
     .split('/')

@@ -261,6 +261,8 @@ import {
 import { WorkingDot } from '../../components/WorkingDot';
 import { isExternalKeyboardHeight, shouldPreserveComposerFocus } from '../../hardwareKeyboard';
 import { type Bookmarks, useBookmarks } from '../../hooks/useBookmarks';
+import { SessionFileImageViewer } from '../../components/chat/SessionFileImageViewer';
+import { useChatFileLinks } from '../../hooks/useChatFileLinks';
 import { useSessionPreviewReads } from '../../hooks/useSessionPreviewReads';
 import { type BranchPullRequest, type UseBranches, useBranches } from '../../hooks/useBranches';
 import { shouldShowPullRequest } from '../../lib/pullRequestVisibility';
@@ -272,10 +274,7 @@ import {
   MockupReviewBar,
   MockupReviewSheet,
 } from '../../components/session/MockupReview';
-import {
-  useAttachmentImageSource,
-  usePinnedImageSource,
-} from '../../hooks/useAttachmentImageSource';
+import { useAttachmentImageSource } from '../../hooks/useAttachmentImageSource';
 import { useIpadComposerAutofocus } from '../../hooks/useIpadComposerAutofocus';
 import { useSessionKeyboardAvoidance } from '../../hooks/useSessionKeyboardAvoidance';
 import { useTranscriptNavigation } from '../../hooks/useTranscriptNavigation';
@@ -299,7 +298,6 @@ import {
   GOOGLE_SERVICE_NAMES,
   type GoogleService,
 } from '../../lib/sessionGoogleAccess';
-import { fileNameFromPath } from '../../lib/fileSelection';
 import { useIsAdministrator } from '../../lib/useIsAdministrator';
 import { sessionAccess } from '../../lib/sessionAccess';
 import {
@@ -735,11 +733,11 @@ export const SessionChat = memo(function SessionChat({
     Platform.OS === 'ios' && !Platform.isPad && windowWidth > windowHeight && !embedded;
   usePermissionHaptic(loaded, session.pendingPermission?.toolUseId);
   const sessionFileImageSource = useCallback(
-    (path: string): ImageSource | undefined => {
+    (path: string, root: SessionFileRoot = 'worktree'): ImageSource | undefined => {
       if (!isSessionImageFilePath(path)) return undefined;
       const token = getAuthToken(baseUrl);
       return {
-        uri: client.sessionFileDownloadUrl(sessionId, path),
+        uri: client.sessionFileDownloadUrl(sessionId, path, root),
         ...(token !== null && token.length > 0
           ? { headers: { authorization: `Bearer ${token}` } }
           : {}),
@@ -2296,18 +2294,8 @@ export const SessionChat = memo(function SessionChat({
     setDraft((current) => appendHelpQuestion(current, question));
   };
   const featureHint = useFeatureHint(askHelp, sessionId);
-  const [filesOpen, setFilesOpen] = useState(false);
-  const [filesInitialPath, setFilesInitialPath] = useState<string | null>(null);
-  const [filesInitialRoot, setFilesInitialRoot] = useState<SessionFileRoot>('worktree');
-  const openSessionFile = useCallback((path: string, root: SessionFileRoot = 'worktree') => {
-    if (root === 'shared') {
-      router.push({ pathname: '/settings/shared-knowledge', params: { file: path } });
-      return;
-    }
-    setFilesInitialPath(path);
-    setFilesInitialRoot(root);
-    setFilesOpen(true);
-  }, []);
+  const { files, image, setFiles, setImage, openFiles, openSessionFile, imageUnavailable } =
+    useChatFileLinks(client, sessionId, projectId, baseUrl);
   // Project settings, the Preview sheet and the knowledge root need the session's
   // project, like the header's Preview button; without one (not loaded yet, or a
   // session outside a project) those targets are not openable.
@@ -2336,14 +2324,10 @@ export const SessionChat = memo(function SessionChat({
           };
         case 'files':
           if (target.root === 'knowledge' && !projectId) return null;
-          return () => {
-            setFilesInitialPath(null);
-            setFilesInitialRoot(target.root);
-            setFilesOpen(true);
-          };
+          return () => openFiles(target.root);
       }
     },
-    [projectId, refreshStaticPreview],
+    [openFiles, projectId, refreshStaticPreview],
   );
   // Index of a bookmarked message id in the current rows, or -1 if not loaded yet.
   const rowIndexOfMessage = useCallback(
@@ -3685,10 +3669,7 @@ export const SessionChat = memo(function SessionChat({
             label="Files"
             accessibilityLabel="Browse session files"
             onHint={showHeaderHint}
-            onPress={() => {
-              setFilesInitialPath(null);
-              setFilesOpen(true);
-            }}
+            onPress={() => openFiles()}
           />
           {bookmarks.ids.size > 0 ? (
             <HeaderActionButton
@@ -4056,8 +4037,19 @@ export const SessionChat = memo(function SessionChat({
       ) : null}
       {deleteSheet}
       {issueLink.overlays}
-      {filesOpen ? (
+      {image ? (
+        <SessionFileImageViewer
+          key={`${image.root}:${image.path}`}
+          path={image.path}
+          root={image.root}
+          sessionFileImageSource={sessionFileImageSource}
+          onClose={() => setImage(null)}
+          onUnavailable={imageUnavailable}
+        />
+      ) : null}
+      {files ? (
         <SessionFilesSheet
+          key={`${files.root}:${files.path ?? ''}`}
           client={client}
           sessionId={sessionId}
           projectId={projectId ?? null}
@@ -4065,9 +4057,9 @@ export const SessionChat = memo(function SessionChat({
           canWrite={access.run}
           canRestore={access.code}
           drive={access.administrator}
-          initialFilePath={filesInitialPath}
-          initialRoot={filesInitialRoot}
-          onClose={() => setFilesOpen(false)}
+          initialFilePath={files.path}
+          initialRoot={files.root}
+          onClose={() => setFiles(null)}
         />
       ) : null}
       {enginePickerOpen ? (
@@ -4943,19 +4935,6 @@ function AgentMarkdown({
   const openAppLink = useContext(AppLinkOpenContext);
   const sessionFileImageSource = useContext(SessionFileImageSourceContext);
   const [viewer, setViewer] = useState<{ source: ImageSource; label: string } | null>(null);
-  const [imagePathViewer, setImagePathViewer] = useState<string | null>(null);
-  // The files sheet previews text only, so an image link opened there reads as
-  // "file is not a text file"; show the image full screen instead.
-  const openLocalFile = useMemo(() => {
-    if (openSessionFile === null) return null;
-    return (path: string, root: SessionFileRoot = 'worktree') => {
-      if (root === 'worktree' && sessionFileImageSource !== null && isSessionImageFilePath(path)) {
-        setImagePathViewer(path);
-      } else {
-        openSessionFile(path, root);
-      }
-    };
-  }, [openSessionFile, sessionFileImageSource]);
   const [showCopy, setShowCopy] = useState(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toggleCopy = useCallback(() => {
@@ -5047,7 +5026,7 @@ function AgentMarkdown({
               <MarkdownText
                 key={i}
                 content={block.content}
-                onOpenLocalFile={openLocalFile}
+                onOpenLocalFile={openSessionFile}
                 onOpenAppLink={openAppLink}
                 sessionFileImageSource={sessionFileImageSource}
                 onOpenImage={(source, label) => setViewer({ source, label })}
@@ -5059,17 +5038,6 @@ function AgentMarkdown({
               source={viewer.source}
               label={viewer.label}
               onClose={() => setViewer(null)}
-            />
-          ) : null}
-          {imagePathViewer !== null && sessionFileImageSource !== null ? (
-            <SessionFileImageViewer
-              path={imagePathViewer}
-              sessionFileImageSource={sessionFileImageSource}
-              onClose={() => setImagePathViewer(null)}
-              onUnavailable={() => {
-                setImagePathViewer(null);
-                openSessionFile?.(imagePathViewer);
-              }}
             />
           ) : null}
           {/* Persistent dog-ear: shows a bookmarked message is marked even at rest (no
@@ -5231,23 +5199,6 @@ function ImageSourceViewer({
   onClose: () => void;
 }) {
   return <ImageLightbox source={source} label={label} onClose={onClose} />;
-}
-
-function SessionFileImageViewer({
-  path,
-  sessionFileImageSource,
-  onClose,
-  onUnavailable,
-}: {
-  path: string;
-  sessionFileImageSource: (path: string) => ImageSource | undefined;
-  onClose: () => void;
-  onUnavailable: () => void;
-}) {
-  const immediate = useMemo(() => sessionFileImageSource(path), [sessionFileImageSource, path]);
-  const source = usePinnedImageSource(immediate, `session-file-${path}`, onUnavailable);
-  if (source === undefined) return null;
-  return <ImageLightbox source={source} label={fileNameFromPath(path)} onClose={onClose} />;
 }
 
 // The agent's reasoning, collapsed to a subtle one-line chip by default. Only
