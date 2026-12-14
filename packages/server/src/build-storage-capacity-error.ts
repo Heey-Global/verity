@@ -1,4 +1,7 @@
-export class BuildStorageCapacityError extends Error {}
+export class BuildStorageCapacityError extends Error {
+  /** Free space as measured by the check that refused, when it measured any. */
+  availableBytes?: number;
+}
 
 /** A capacity refusal that reclamation could not lift says what reclamation did,
  *  so the operator sees why a retry alone will not help. Other errors pass through. */

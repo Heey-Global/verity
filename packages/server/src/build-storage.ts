@@ -1246,7 +1246,7 @@ export class BuildStorage {
     };
     // Beside the root, not in it: the root must read as empty once no attempt is left.
     const peak = new BuildPeakTrace(`${this.root}-peaks.json`);
-    const sample = () => peak.sample(this.check(0, true).availableBytes);
+    const sample = () => peak.observe(() => this.check(0, true).availableBytes);
     const reserveBuild = (imageBytes?: number, inputs?: string) => {
       if (disposed) throw new Error('Build storage lease was released');
       estimateBytes =

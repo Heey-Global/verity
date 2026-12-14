@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { z } from 'zod';
+import { BuildStorageCapacityError } from './build-storage-capacity-error.js';
 
 const GiB = 1024 ** 3;
 /** Observations kept per project and build inputs; the estimate is their maximum. */
@@ -133,6 +134,21 @@ export class BuildPeakTrace {
 
   sample(availableBytes: number): void {
     this.low = Math.min(this.low, availableBytes);
+  }
+
+  /**
+   * Samples through a capacity check. The check that refuses measured the
+   * deepest draw of all — the one that stopped the build — so its figure is
+   * kept before the refusal goes on to the caller.
+   */
+  observe(check: () => number): void {
+    try {
+      this.sample(check());
+    } catch (refusal) {
+      if (refusal instanceof BuildStorageCapacityError && refusal.availableBytes !== undefined)
+        this.sample(refusal.availableBytes);
+      throw refusal;
+    }
   }
 
   fail(): void {

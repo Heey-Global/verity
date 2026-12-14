@@ -56,17 +56,20 @@ export function admissionRefusal(
       ? [`${up(figures.dependencyBytes)} GiB for dependency operations`]
       : []),
   ];
-  return new BuildStorageCapacityError(
-    `Build storage admission rejected: available ${String(Math.floor(figures.availableBytes / GiB))} GiB and ${String(figures.freeInodes)} free inodes; requires ${up(growth)} GiB estimated growth plus ${up(figures.reserveBytes)} GiB reserve and ${String(figures.requiredInodes)} free inodes.` +
-      (parts.length > 1 ? ` Estimated growth: ${parts.join(', ')}.` : '') +
-      (figures.dependencyBytes || figures.dependencyInodes
-        ? ` Dependency operations hold ${String(figures.dependencyBytes)} bytes and ${String(figures.dependencyInodes)} inodes.`
-        : '') +
-      (figures.unresolvedBytes > 0
-        ? ` ${up(figures.unresolvedBytes)} GiB of that is held by ${String(figures.unresolvedAttempts.length)} earlier build attempt(s) whose end is not yet confirmed (${figures.unresolvedAttempts.join(', ')}); they are released automatically once the builder confirms they ended.`
-        : '') +
-      ' Retry after capacity is available or configure an estimate supported by bounded build measurements.' +
-      advice,
+  return Object.assign(
+    new BuildStorageCapacityError(
+      `Build storage admission rejected: available ${String(Math.floor(figures.availableBytes / GiB))} GiB and ${String(figures.freeInodes)} free inodes; requires ${up(growth)} GiB estimated growth plus ${up(figures.reserveBytes)} GiB reserve and ${String(figures.requiredInodes)} free inodes.` +
+        (parts.length > 1 ? ` Estimated growth: ${parts.join(', ')}.` : '') +
+        (figures.dependencyBytes || figures.dependencyInodes
+          ? ` Dependency operations hold ${String(figures.dependencyBytes)} bytes and ${String(figures.dependencyInodes)} inodes.`
+          : '') +
+        (figures.unresolvedBytes > 0
+          ? ` ${up(figures.unresolvedBytes)} GiB of that is held by ${String(figures.unresolvedAttempts.length)} earlier build attempt(s) whose end is not yet confirmed (${figures.unresolvedAttempts.join(', ')}); they are released automatically once the builder confirms they ended.`
+          : '') +
+        ' Retry after capacity is available or configure an estimate supported by bounded build measurements.' +
+        advice,
+    ),
+    { availableBytes: figures.availableBytes },
   );
 }
 

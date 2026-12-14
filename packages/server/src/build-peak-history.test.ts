@@ -8,6 +8,7 @@ import {
   buildPeakKey,
   estimateFromPeaks,
 } from './build-peak-history.js';
+import { BuildStorageCapacityError } from './build-storage-capacity-error.js';
 
 const GiB = 1024 ** 3;
 const DAY = 24 * 60 * 60_000;
@@ -133,6 +134,43 @@ describe('build peak trace', () => {
     expect(new BuildPeakTrace(path).estimate('project-a', 'tag')).toBe(
       estimateFromPeaks([9 * GiB]),
     );
+  });
+
+  it('keeps the measurement of the check that refused', () => {
+    const trace = new BuildPeakTrace(file());
+    trace.estimate('project-a', 'tag');
+    trace.begin(50 * GiB);
+    const refusal = Object.assign(new BuildStorageCapacityError('refused'), {
+      availableBytes: 38 * GiB,
+    });
+    // The refusal still reaches the caller, which stops the build on it.
+    expect(() =>
+      trace.observe(() => {
+        throw refusal;
+      }),
+    ).toThrow(refusal);
+    expect(() =>
+      trace.observe(() => {
+        throw new Error('unrelated');
+      }),
+    ).toThrow('unrelated');
+    const path = file();
+    new BuildPeakHistory(path).record(buildPeakKey('project-a', 'tag')!, GiB);
+    const failed = new BuildPeakTrace(path);
+    failed.estimate('project-a', 'tag');
+    failed.begin(50 * GiB);
+    expect(() =>
+      failed.observe(() => {
+        throw refusal;
+      }),
+    ).toThrow();
+    failed.fail();
+    failed.finish(() => undefined);
+    // The last passing sample alone would have recorded no draw at all.
+    expect(new BuildPeakHistory(path).peaks(buildPeakKey('project-a', 'tag')!)).toEqual([
+      GiB,
+      12 * GiB,
+    ]);
   });
 
   it('keeps the earlier samples when the final one is refused', () => {

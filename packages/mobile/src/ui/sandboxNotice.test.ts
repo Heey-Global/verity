@@ -103,7 +103,9 @@ describe('sandbox notice', () => {
 
   it('tells a failed image build from any other server warning', () => {
     expect(sandboxWarningKind(LEGACY)).toBe('rebuild');
-    expect(sandboxWarningKind('devcontainer build failed: exit 1')).toBe('rebuild');
+    // Without the stamp it is not the rebuild's failure: offering a rebuild
+    // without cache as its retry would run an action nobody asked for.
+    expect(sandboxWarningKind('devcontainer build failed: exit 1')).toBe('warning');
     // A warning about something else must not read as a rebuild that never ran.
     const warning = 'Runner supervisor is disabled after boundary attestation failed.';
     expect(sandboxWarningKind(warning)).toBe('warning');

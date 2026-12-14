@@ -139,10 +139,14 @@ function firstSentence(message: string, limit = 220): string {
   return sentence.length > limit ? `${sentence.slice(0, limit - 1)}…` : sentence;
 }
 
-/** A server warning is a failed image build when it says so; anything else is
- *  reported as the warning it is rather than as a rebuild that never ran. */
+/** A server warning is a failed rebuild when it carries the time stamp the
+ *  server puts on exactly that failure; the sandbox then still runs its previous
+ *  image. Anything else — a build that failed during a start or an update
+ *  included — is reported as the warning it is, without a rebuild to retry. */
 export function sandboxWarningKind(message: string): SandboxNoticeKind {
-  return /^devcontainer build failed\b/u.test(message) ? 'rebuild' : 'warning';
+  return /^devcontainer build failed at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC:/u.test(message)
+    ? 'rebuild'
+    : 'warning';
 }
 
 /**
