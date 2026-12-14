@@ -212,6 +212,14 @@ describe('parseInline', () => {
     ]);
   });
 
+  it('keeps punctuation inside a bare URL and strips its full trailing punctuation', () => {
+    const url = 'https://verity.dev/search?q=hello!world';
+    expect(parseInline(`${url}?!).`)).toEqual([
+      { t: 'link', text: url, url, external: true },
+      { t: 'plain', text: '?!).' },
+    ]);
+  });
+
   it('does not linkify a URL inside inline code', () => {
     expect(parseInline('run `curl https://x.com`')).toEqual([
       { t: 'plain', text: 'run ' },

@@ -112,7 +112,7 @@ const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|!?\[([^[\]]+)\]\(([^()[\]\s]+)\)|(http
 
 // Trailing sentence punctuation that shouldn't be swallowed into a bare URL (so
 // "see https://x.com." links "https://x.com" and keeps the period as text).
-const TRAILING_PUNCT = /[.,;:!?)]+$/;
+const TRAILING_PUNCT = '.,;:!?)';
 
 /**
  * Split a single line of prose into inline spans, recognizing `**bold**`,
@@ -151,8 +151,11 @@ export function parseInline(
       });
     } else if (match[5] !== undefined) {
       // Bare URL: strip trailing punctuation back out to plain text.
-      const punct = TRAILING_PUNCT.exec(match[5])?.[0] ?? '';
-      const url = punct ? match[5].slice(0, -punct.length) : match[5];
+      const target = match[5];
+      let end = target.length;
+      while (end > 0 && TRAILING_PUNCT.includes(target.charAt(end - 1))) end--;
+      const url = target.slice(0, end);
+      const punct = target.slice(end);
       spans.push({ t: 'link', text: url, url, external: true });
       if (punct) spans.push({ t: 'plain', text: punct });
     }
