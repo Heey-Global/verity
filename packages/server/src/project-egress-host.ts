@@ -1,3 +1,4 @@
+import { refreshStep } from './project-egress-refresh-diagnostic.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import { ProjectEgressInventoryError } from './project-egress-inventory-error.js';
 import {
@@ -836,7 +837,9 @@ export class ProjectEgressHost {
               // A topology change or failed containment still closes both paths below.
               try {
                 await verifyDirectTransport();
-                await this.deps.enforcement.revoke(record.binding);
+                await refreshStep('direct-revocation', () =>
+                  this.deps.enforcement!.revoke(record.binding),
+                );
               } catch (recoveryError) {
                 throw new ProjectEgressHostRefusal(
                   recoveryError instanceof ProjectEgressHostRefusal
@@ -859,7 +862,7 @@ export class ProjectEgressHost {
         } catch (error) {
           if (!directContained) {
             try {
-              await this.deny(record);
+              await refreshStep('transport-containment', () => this.deny(record));
             } catch (containmentError) {
               throw new ProjectEgressHostRefusal(
                 'direct_containment_failed',

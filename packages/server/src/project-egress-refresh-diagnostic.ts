@@ -10,6 +10,8 @@ import { DockerError } from './docker.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 
 type RefreshStep =
+  | 'direct-revocation'
+  | 'transport-containment'
   | 'inventory-verification'
   | 'docker-runtime-registration'
   | 'grant-read'
@@ -82,6 +84,7 @@ function classifyRefreshFailure(cause: unknown, stage: string) {
   if (error instanceof ProjectFenceTransactionError)
     return {
       step: 'netfilter-apply',
+      ...(step === 'direct-revocation' || step === 'transport-containment' ? { phase: step } : {}),
       failure: 'netfilter',
       detail: error.evidence.timedOut ? 'timeout' : 'transaction-failed',
       exitCode: error.evidence.exitCode,
