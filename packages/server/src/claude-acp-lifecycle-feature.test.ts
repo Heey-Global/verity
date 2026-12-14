@@ -81,6 +81,58 @@ async function fixture(source: string = PINNED_ADAPTER): Promise<string> {
 }
 
 describe('Claude ACP structured lifecycle feature patch', () => {
+  it('wakes foreground waiters and ends the autonomous cycle once on Claude ACP 0.117.0', async () => {
+    const source =
+      PINNED_ADAPTER.slice(0, PINNED_ADAPTER.indexOf('    endForeground(')) +
+      `    endForeground(sessionId, owner) {
+        if (this.foregroundWork.get(sessionId) !== owner)
+            return;
+        this.foregroundWork.delete(sessionId);
+        const waiters = this.foregroundEndWaiters.get(sessionId);
+        this.foregroundEndWaiters.delete(sessionId);
+        for (const wake of waiters ?? [])
+            wake();
+    }
+`;
+    const patched = await fixture(source);
+    const start = patched.indexOf('    endForeground(');
+    const end = patched.indexOf('\n    }', start) + '\n    }'.length;
+    const dir = await mkdtemp(path.join(tmpdir(), 'verity-claude-lifecycle-end-'));
+    const modulePath = path.join(dir, 'end.mjs');
+    await writeFile(
+      modulePath,
+      `const AUTONOMOUS_CYCLE = "autonomous-cycle";\nexport default {\n${patched.slice(start, end)}\n}.endForeground;\n`,
+    );
+    const { default: endForeground } = (await import(pathToFileURL(modulePath).href)) as {
+      default: (this: object, sessionId: string, owner: string) => void;
+    };
+    const calls: unknown[] = [];
+    const agent = {
+      foregroundWork: new Map([['session', 'autonomous-cycle']]),
+      foregroundEndWaiters: new Map([['session', [() => calls.push('wake')]]]),
+      client: { sessionUpdate: (event: unknown) => calls.push(event) },
+    };
+    endForeground.call(agent, 'session', 'wrong-owner');
+    expect(calls).toEqual([]);
+    expect(agent.foregroundWork.size).toBe(1);
+    expect(agent.foregroundEndWaiters.size).toBe(1);
+
+    endForeground.call(agent, 'session', 'autonomous-cycle');
+    endForeground.call(agent, 'session', 'autonomous-cycle');
+    expect(agent.foregroundWork.size).toBe(0);
+    expect(agent.foregroundEndWaiters.size).toBe(0);
+    expect(calls).toEqual([
+      'wake',
+      {
+        sessionId: 'session',
+        update: {
+          sessionUpdate: 'session_info_update',
+          _meta: { verity: { lifecycle: { type: 'cycle', phase: 'ended' } } },
+        },
+      },
+    ]);
+  });
+
   it('carries compaction, task phases and synthetic skills through ACP metadata', async () => {
     const patched = await fixture();
     expect(patched).toContain('verity:structured-lifecycle');
