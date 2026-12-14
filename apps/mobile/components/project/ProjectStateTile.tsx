@@ -10,11 +10,17 @@ import { tint } from '../ui/tint';
 export const PROJECT_STATE_WORD: Record<ProjectCardStateKind, string> = {
   running: 'Running',
   paused: 'Not running',
+  rebuilding: 'Rebuilding',
   error: 'Error',
 };
 
 /** The initial's colour role per state: the tile carries the project itself. */
-const INITIAL_TONE = { running: 'action', paused: 'faint', error: 'attention' } as const;
+const INITIAL_TONE = {
+  running: 'action',
+  paused: 'faint',
+  rebuilding: 'signature',
+  error: 'attention',
+} as const;
 
 /**
  * A project's initial on a tile coloured by its state, the same on its card in
@@ -65,7 +71,7 @@ export function ProjectStateTile({
  */
 export function ProjectStateNote({ state }: { state: ProjectCardState }) {
   const note = state.note;
-  if (state.state !== 'paused' || note === undefined || note.tone !== 'muted') return null;
+  if (note === undefined || note.tone !== 'muted') return null;
   return (
     <View style={styles.note} testID="project-state-note">
       {note.transient ? (
@@ -98,5 +104,6 @@ const styles = StyleSheet.create((theme) => ({
   note: { flexShrink: 0 },
   running: { backgroundColor: tint(theme.colors.action, 'fill') },
   paused: { backgroundColor: tint(theme.colors.text, 'neutral') },
+  rebuilding: { backgroundColor: tint(theme.colors.signature, 'fill') },
   error: { backgroundColor: tint(theme.colors.attention, 'fill') },
 }));
