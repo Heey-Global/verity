@@ -311,21 +311,45 @@ source = replaceOnce(
   'startForeground',
 );
 
-source = replaceOnce(
-  source,
-  `    endForeground(sessionId, owner) {
+const endForegroundWithWaiters = `    endForeground(sessionId, owner) {
+        if (this.foregroundWork.get(sessionId) !== owner)
+            return;
+        this.foregroundWork.delete(sessionId);
+        const waiters = this.foregroundEndWaiters.get(sessionId);
+        this.foregroundEndWaiters.delete(sessionId);
+        for (const wake of waiters ?? [])
+            wake();
+    }`;
+
+if (source.includes(endForegroundWithWaiters)) {
+  source = replaceOnce(
+    source,
+    endForegroundWithWaiters,
+    endForegroundWithWaiters.replace(
+      '            wake();',
+      `            wake();
+        if (owner === AUTONOMOUS_CYCLE)
+            ${cycleSignal('ended')}`,
+    ),
+    'endForeground',
+  );
+} else {
+  source = replaceOnce(
+    source,
+    `    endForeground(sessionId, owner) {
         if (this.foregroundWork.get(sessionId) === owner)
             this.foregroundWork.delete(sessionId);
     }`,
-  `    endForeground(sessionId, owner) {
+    `    endForeground(sessionId, owner) {
         if (this.foregroundWork.get(sessionId) === owner) {
             this.foregroundWork.delete(sessionId);
             if (owner === AUTONOMOUS_CYCLE)
                 ${cycleSignal('ended')}
         }
     }`,
-  'endForeground',
-);
+    'endForeground',
+  );
+}
 
 source = replaceOnce(
   source,
