@@ -66,6 +66,7 @@ type TypeStyle = {
   lineHeight: number;
   letterSpacing: number;
   textTransform?: 'uppercase';
+  fontWeight?: '700';
 };
 export type TypeStyles = Record<
   | 'display'
@@ -79,10 +80,11 @@ export type TypeStyles = Record<
   | 'caption'
   | 'eyebrow'
   | 'label'
-  | 'code',
+  | 'code'
+  | 'codeBold',
   TypeStyle
 >;
-// The twelve named styles from docs/design-system.md § 3, unscaled. Colors are not
+// The named styles from docs/design-system.md § 3, unscaled. Colors are not
 // part of a style: each component applies the role its spec names. Display uses
 // ExtraBold, the nearest static weight to the specified 750.
 const baseTypography: TypeStyles = {
@@ -110,6 +112,14 @@ const baseTypography: TypeStyles = {
     textTransform: 'uppercase',
   },
   code: { fontFamily: fonts.mono, fontSize: 14, lineHeight: 20, letterSpacing: 0 },
+  // The system monospace family selects its bold face by weight.
+  codeBold: {
+    fontFamily: fonts.mono,
+    fontSize: 14,
+    lineHeight: 20,
+    letterSpacing: 0,
+    fontWeight: '700',
+  },
 };
 
 // `fontScale` is the ⌘+/⌘−/⌘0 zoom factor (1 = default). It multiplies the type

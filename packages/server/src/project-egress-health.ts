@@ -43,6 +43,7 @@ const hostRefusalReasons = [
   'direct_transport_inspection_failed',
   'direct_transport_changed',
   'direct_refresh_failed',
+  'direct_revocation_failed',
   'direct_containment_failed',
 ] as const;
 type HostRefusalReason = (typeof hostRefusalReasons)[number];

@@ -25,6 +25,113 @@ export interface FileExportSource {
   downloadUrl: (path: string) => string;
   download: (path: string) => Promise<Blob>;
   readText: (path: string) => Promise<{ content: string }>;
+  onOpenFailure?: (path: string, active: () => boolean) => Promise<boolean>;
+}
+
+function getDirectTlsPin(baseUrl: string) {
+  const endpoint = getServerProfile()?.endpoints.find(({ url }) => url === baseUrl);
+  return endpoint?.transport === 'direct' ? endpoint.tlsPin : undefined;
+}
+
+export async function openFileWith(
+  source: FileExportSource,
+  filePath: string,
+  active: () => boolean = () => true,
+): Promise<void> {
+  let cacheDir: FsDirectory | undefined;
+  let handedOff = false;
+  try {
+    const url = source.downloadUrl(filePath);
+    if (Platform.OS === 'web') {
+      const blob = await source.download(filePath);
+      if (!active()) return;
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = fileNameFromPath(filePath);
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      return;
+    }
+    const parent = new FsDirectory(Paths.cache, cacheDirectoryName(source.cacheKey, filePath));
+    const now = Date.now();
+    // Android readers may use the URI after the chooser returns. Reclaim old
+    // copies on a subsequent open while leaving recent shares available.
+    try {
+      if (parent.exists) {
+        for (const copy of parent.list()) {
+          if (!(copy instanceof FsDirectory)) continue;
+          const timestamp = /^([0-9a-z]+)-[0-9a-z]+$/.exec(copy.name)?.[1];
+          if (timestamp && now - Number.parseInt(timestamp, 36) > 24 * 60 * 60 * 1000) {
+            copy.delete();
+          }
+        }
+      }
+    } catch {
+      // Cache housekeeping must not prevent a new handoff.
+    }
+    cacheDir = new FsDirectory(
+      parent,
+      `${now.toString(36)}-${Math.random().toString(36).slice(2)}`,
+    );
+    cacheDir.create({ idempotent: true, intermediates: true });
+    const token = getAuthToken(source.baseUrl);
+    const destination = new FsFile(cacheDir, fileNameFromPath(filePath));
+    if (isDemoMode()) {
+      const { content } = await source.readText(filePath);
+      destination.write(content);
+      const sharing = await loadSharingModule();
+      if (sharing !== undefined && (await sharing.isAvailableAsync()) && active()) {
+        handedOff = true;
+        await sharing.shareAsync(destination.uri, {
+          mimeType: mimeTypeForFile(filePath),
+          dialogTitle: `Open ${fileNameFromPath(filePath)}`,
+        });
+      }
+      return;
+    }
+    const headers =
+      token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : undefined;
+    const pin = getDirectTlsPin(source.baseUrl);
+    const file = pin
+      ? new FsFile(
+          await downloadPinnedFile({
+            url,
+            destination: destination.uri,
+            tlsPin: pin,
+            useRemote: true,
+            ...(headers ? { headers } : {}),
+          }),
+        )
+      : await FsFile.downloadFileAsync(url, destination, {
+          idempotent: true,
+          ...(headers ? { headers } : {}),
+        });
+    const sharing = await loadSharingModule();
+    const available = sharing !== undefined && (await sharing.isAvailableAsync());
+    if (!active()) return;
+    if (available) {
+      // Android recipients can read the URI after the chooser returns.
+      handedOff = true;
+      await sharing.shareAsync(file.uri, {
+        mimeType: mimeTypeForFile(filePath),
+        dialogTitle: `Open ${fileNameFromPath(filePath)}`,
+      });
+    } else {
+      throw new Error('No app is available to open or share this file');
+    }
+  } catch (err) {
+    if (!active()) return;
+    if (await source.onOpenFailure?.(filePath, active)) return;
+    if (active())
+      Alert.alert('Could not open file', err instanceof Error ? err.message : String(err));
+  } finally {
+    try {
+      if (!handedOff && cacheDir?.exists) cacheDir.delete();
+    } catch {
+      // The OS can reclaim temporary files still held by another app.
+    }
+  }
 }
 
 /**
@@ -35,80 +142,10 @@ export interface FileExportSource {
 export function useFileExport(source: FileExportSource) {
   const sourceRef = useRef(source);
   sourceRef.current = source;
-  const directTlsPin = () =>
-    getServerProfile()?.endpoints.find(({ url }) => url === sourceRef.current.baseUrl)
-      ?.transport === 'direct'
-      ? getServerProfile()?.endpoints.find(({ url }) => url === sourceRef.current.baseUrl)?.tlsPin
-      : undefined;
-  const openWith = useCallback(
-    (filePath: string) => {
-      void (async () => {
-        try {
-          const url = sourceRef.current.downloadUrl(filePath);
-          if (Platform.OS === 'web') {
-            const blob = await sourceRef.current.download(filePath);
-            const objectUrl = URL.createObjectURL(blob);
-            const anchor = document.createElement('a');
-            anchor.href = objectUrl;
-            anchor.download = fileNameFromPath(filePath);
-            anchor.click();
-            setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
-            return;
-          }
-          const cacheDir = new FsDirectory(
-            Paths.cache,
-            cacheDirectoryName(sourceRef.current.cacheKey, filePath),
-          );
-          cacheDir.create({ idempotent: true, intermediates: true });
-          const token = getAuthToken(sourceRef.current.baseUrl);
-          const destination = new FsFile(cacheDir, fileNameFromPath(filePath));
-          if (isDemoMode()) {
-            const { content } = await sourceRef.current.readText(filePath);
-            destination.write(content);
-            const sharing = await loadSharingModule();
-            if (sharing !== undefined && (await sharing.isAvailableAsync())) {
-              await sharing.shareAsync(destination.uri, {
-                mimeType: mimeTypeForFile(filePath),
-                dialogTitle: `Open ${fileNameFromPath(filePath)}`,
-              });
-            }
-            return;
-          }
-          const headers =
-            token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : undefined;
-          const pin = directTlsPin();
-          const file = pin
-            ? new FsFile(
-                await downloadPinnedFile({
-                  url,
-                  destination: destination.uri,
-                  tlsPin: pin,
-                  useRemote: true,
-                  ...(headers ? { headers } : {}),
-                }),
-              )
-            : await FsFile.downloadFileAsync(url, destination, {
-                idempotent: true,
-                ...(headers ? { headers } : {}),
-              });
-          const sharing = await loadSharingModule();
-          if (sharing !== undefined && (await sharing.isAvailableAsync())) {
-            await sharing.shareAsync(file.uri, {
-              mimeType: mimeTypeForFile(filePath),
-              dialogTitle: `Open ${fileNameFromPath(filePath)}`,
-            });
-          } else {
-            throw new Error('No app is available to open or share this file');
-          }
-        } catch (err) {
-          Alert.alert('Could not open file', err instanceof Error ? err.message : String(err));
-        }
-      })();
-    },
-    // The source's functions are rebuilt each render; the ref keeps the latest.
-    [],
-  );
-  // Print or export the previewed text file. Sharing the raw file never offers
+  const openWith = useCallback((filePath: string) => {
+    void openFileWith(sourceRef.current, filePath);
+  }, []);
+
   // "Print" on iOS — the system prints only content it renders itself, PDFs and
   // images — so the file goes through HTML instead: straight to the print dialog,
   // or into a PDF that the share sheet can print, mail or save.

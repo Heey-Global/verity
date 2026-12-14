@@ -232,6 +232,7 @@ export function ProjectWork({
   viewer,
   onSectionsChange,
   onOpenSession,
+  onNewSession,
   selectedSessionId,
   onChanged,
 }: {
@@ -264,6 +265,9 @@ export function ProjectWork({
   layoutRevision?: number | undefined;
   /** `mockups` opens the session with its mockup review in front. */
   onOpenSession: (sessionId: string, options?: { mockups?: boolean }) => void;
+  /** Starts a session in `projectId` in place, as the wide layout's pane does;
+   *  without it the plus navigates to the `/new` route. */
+  onNewSession?: ((projectId: string) => void) | undefined;
   /** After a rename, favorite, move, link or delete of `sessionId`, so the page
    *  and its host (the wide layout's list and session pane) catch up. */
   onChanged: (sessionId: string, deleted: boolean) => void;
@@ -887,7 +891,9 @@ export function ProjectWork({
               icon="plus"
               accessibilityLabel="New session"
               onPress={() =>
-                router.push(projectId ? { pathname: '/new', params: { projectId } } : '/new')
+                projectId && onNewSession
+                  ? onNewSession(projectId)
+                  : router.push(projectId ? { pathname: '/new', params: { projectId } } : '/new')
               }
             />
           ) : null}

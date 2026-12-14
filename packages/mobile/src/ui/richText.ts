@@ -95,8 +95,9 @@ export function markdownSectionTitle(line: string): string | null {
  * (a markdown `[label](url)` or a bare `https://…` URL). A `link` carries both its
  * display `text` and the `url` to open on tap. */
 export type InlineSpan =
-  | { t: 'plain' | 'bold' | 'code'; text: string }
-  | { t: 'link'; text: string; url: string; external: boolean };
+  | { t: 'plain' | 'bold'; text: string }
+  | { t: 'code'; text: string; bold?: true }
+  | { t: 'link'; text: string; url: string; external: boolean; bold?: true };
 
 // One pass, in precedence order: `**bold**`, `` `code` ``, a markdown
 // `[label](target)`, then a bare `http(s)://…` URL. Code is matched before bare URLs
@@ -111,7 +112,7 @@ const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|!?\[([^[\]]+)\]\(([^()[\]\s]+)\)|(http
 
 // Trailing sentence punctuation that shouldn't be swallowed into a bare URL (so
 // "see https://x.com." links "https://x.com" and keeps the period as text).
-const TRAILING_PUNCT = /[.,;:!?)]+$/;
+const TRAILING_PUNCT = '.,;:!?)';
 
 /**
  * Split a single line of prose into inline spans, recognizing `**bold**`,
@@ -121,15 +122,24 @@ const TRAILING_PUNCT = /[.,;:!?)]+$/;
  * headings, lists, code fences, tables — are handled by the renderer around this;
  * this is inline-only.)
  */
-export function parseInline(text: string): InlineSpan[] {
+export function parseInline(
+  text: string,
+  { parseBoldContents = true }: { parseBoldContents?: boolean } = {},
+): InlineSpan[] {
   const spans: InlineSpan[] = [];
   let last = 0;
-  let match: RegExpExecArray | null;
-  INLINE.lastIndex = 0;
-  while ((match = INLINE.exec(text)) !== null) {
+  for (const match of text.matchAll(INLINE)) {
     if (match.index > last) spans.push({ t: 'plain', text: text.slice(last, match.index) });
-    if (match[1] !== undefined) {
+    if (match[1] !== undefined && !parseBoldContents) {
       spans.push({ t: 'bold', text: match[1] });
+    } else if (match[1] !== undefined) {
+      for (const span of parseInline(match[1])) {
+        if (span.t === 'link' || span.t === 'code') {
+          spans.push({ ...span, bold: true });
+        } else {
+          spans.push(span.t === 'plain' ? { t: 'bold', text: span.text } : span);
+        }
+      }
     } else if (match[2] !== undefined) {
       spans.push({ t: 'code', text: match[2] });
     } else if (match[3] !== undefined && match[4] !== undefined) {
@@ -141,8 +151,11 @@ export function parseInline(text: string): InlineSpan[] {
       });
     } else if (match[5] !== undefined) {
       // Bare URL: strip trailing punctuation back out to plain text.
-      const punct = TRAILING_PUNCT.exec(match[5])?.[0] ?? '';
-      const url = punct ? match[5].slice(0, -punct.length) : match[5];
+      const target = match[5];
+      let end = target.length;
+      while (end > 0 && TRAILING_PUNCT.includes(target.charAt(end - 1))) end--;
+      const url = target.slice(0, end);
+      const punct = target.slice(end);
       spans.push({ t: 'link', text: url, url, external: true });
       if (punct) spans.push({ t: 'plain', text: punct });
     }
@@ -163,7 +176,8 @@ export function sessionFilePathFromLocalLink(url: string): string | null {
 export function sessionFileTargetFromLocalLink(
   url: string,
 ): { root: 'worktree' | 'knowledge' | 'shared'; path: string } | null {
-  const withoutHash = url.split('#')[0] ?? '';
+  const encodedLink = url.startsWith('verity-file:');
+  const withoutHash = (encodedLink ? url.slice('verity-file:'.length) : url).split('#')[0] ?? '';
   const withoutLine = withoutHash.replace(/:\d+(?::\d+)?$/, '');
   const withoutFileScheme = withoutLine.startsWith('file://')
     ? withoutLine.slice('file://'.length)
@@ -176,7 +190,18 @@ export function sessionFileTargetFromLocalLink(
   if (!withoutFileScheme.startsWith('/') && /^[a-z][a-z0-9+.-]*:/i.test(withoutFileScheme)) {
     return null;
   }
-  const candidate = sessionWorktree?.[1] ?? knowledge?.[2] ?? withoutFileScheme;
+  const encoded = sessionWorktree?.[1] ?? knowledge?.[2] ?? withoutFileScheme;
+  let candidate = encoded;
+  if (encodedLink) {
+    // Older links treat percent escapes as literal filename characters.
+    if (/%(?:2f|5c)/i.test(encoded)) return null;
+    try {
+      candidate = decodeURIComponent(encoded);
+    } catch {
+      return null;
+    }
+  }
+  if (candidate.includes('\0') || /[\r\n]/.test(candidate)) return null;
   const normalized = candidate
     .replace(/\\/g, '/')
     .split('/')
