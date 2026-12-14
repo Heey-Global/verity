@@ -356,20 +356,73 @@ evidence from the same runtime and host before raising them again.
 
 ### Build storage estimates
 
-Build admission reserves an estimate per attempt: by default 24 GiB, or a value
-derived from the base image size. A free-space reserve is kept on top, so the
+Build admission reserves an estimate per attempt. It uses, in this order: the
+measured peak of earlier successful builds of the same project and build inputs,
+a value derived from the project image size, or 24 GiB by default. A free-space
+reserve is kept on top, so the
 estimate covers the build's working space, not what is on disk now. An attempt
 whose end is unconfirmed keeps its estimate reserved until the host confirms the
 end. Diagnostics list `reservedBytes` separately from measured allocation and
 from estimated reclaimable bytes. Never add these figures together, and never
 read a reservation as allocated bytes.
 
-The Server does not yet record peak usage per build. To check an estimate,
-sample the filesystem's used bytes and the BuildKit and Docker allocation before
-a representative protected build, every few seconds during it, and after it.
-Compare the peak increase with the reserved estimate. Change the estimate only
-from repeated measurements like this, not to make admission pass, and keep the
-free-space reserve.
+The Server records how far each successful build drew free space down: the
+level at admission minus the lowest two-second sample until the build ended.
+It keeps the five most recent peaks per project and build inputs (image tag and
+whether the build ran without cache) for 90 days, in `build-storage-peaks.json`
+beside the `build-storage` directory. The next build of the same inputs is
+admitted for the largest of them plus a quarter and 2 GiB, between 4 and 96 GiB.
+A failed or interrupted build records nothing, because it stopped short of its
+peak. Other inputs, another project, and a missing, oversized or malformed
+history all fall back to the image-size heuristic. Deleting the file is safe and
+returns every build to that heuristic.
+
+A recorded peak includes whatever else changed free space during the build.
+Concurrent writes make it read high, which only widens the estimate. Space
+released by other work makes it read low; the margin and the live reserve check
+during the build cover that case. To check an estimate independently, sample the
+filesystem's used bytes and the BuildKit and Docker allocation before a
+representative protected build, every few seconds during it, and after it, and
+compare the peak increase with the reserved estimate. Change the fallback
+settings only from repeated measurements like this, not to make admission pass,
+and keep the free-space reserve.
+
+### Reading a refusal
+
+A refusal states the measured free space and the total it would need, then
+names each part of that total once: the operation itself, an image build in
+progress, earlier build attempts whose end is unconfirmed, and unsettled
+dependency operations. Each is held at its full estimate until it ends, since
+how much of it was already written cannot be established. The host reserve is
+reported separately. For example:
+
+```text
+Build storage admission rejected: available 43 GiB and 51475107 free inodes;
+requires 21 GiB estimated growth plus 10 GiB reserve and 1130000 free inodes.
+Estimated growth: 18 GiB for this operation, 3 GiB for dependency operations.
+```
+
+The Sandbox page of the app shows these figures instead of the message, with the
+message itself under "Technical details".
+
+### Reclamation after a refused build
+
+A build that is refused for lack of space runs one bounded reclamation pass and
+then asks again against fresh measurements. That pass treats the refusal itself
+as disk pressure, whatever the free-space threshold of the periodic pass says: a
+build can need more than that threshold leaves. It therefore keeps one image
+generation per repository instead of two and prunes all unused build cache
+instead of only entries past the age limit.
+
+Under that pressure a project's stopped sandbox or relay is removed after one
+hour instead of 24, and only when every other condition already holds: the
+project is sleeping, paused or failed, has no explicit image override, and a
+newer image in the same managed repository replaces the one the container pins.
+A container that was only created keeps its full wait, since a provision may be
+between create and start. A relay goes only once no sandbox of its generation is
+left. Images a remaining container references are kept, so a wake or rollback
+never loses the image it needs. If the build is still refused, the refusal says
+what the pass removed and what it had to keep.
 
 ### Offline cache policy and reporting
 
@@ -546,7 +599,8 @@ recovery. Collection never force-removes a branch.
 
 Outdated project sandboxes stopped for at least 24 hours and eligible stopped
 relays can be removed under the same project/preview lifecycle barriers used by
-starts. For sleeping projects, the grace starts at the durable sleep transition,
+starts. After a build was refused for lack of space the wait is one hour; see
+[Reclamation after a refused build](#reclamation-after-a-refused-build). For sleeping projects, the grace starts at the durable sleep transition,
 not Docker's latest stop timestamp. A temporary vulnerability-scan wake restores
 the original sleep timestamp only if no other work took over. Explicit image overrides are protected. Stopped containers of deleted
 projects need seven days and Verity identity labels. Unknown containers, including

@@ -16,3 +16,25 @@ export function isBuildStorageCapacityRefusal(error: unknown): boolean {
   }
   return false;
 }
+
+/** Reclamation is bounded: a build waiting for space must get an answer. */
+export async function reclaimWithin(
+  reclamation: Promise<string | void> | undefined,
+  milliseconds: number,
+): Promise<string | void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      reclamation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Storage reclamation timed out; retry after cleanup finishes')),
+          milliseconds,
+        );
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}

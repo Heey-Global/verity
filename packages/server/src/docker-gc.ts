@@ -649,7 +649,10 @@ export async function runDockerGc(
     policy.lowDiskFreeBytes !== undefined &&
     freeBytes !== undefined &&
     freeBytes < policy.lowDiskFreeBytes;
-  const keepPerRepo = lowDisk ? policy.lowDiskKeepImagesPerRepo : policy.keepImagesPerRepo;
+  // A refused build is pressure whatever the probe says: admission compares free
+  // space with what the build needs, which can exceed the periodic threshold.
+  const pressure = lowDisk || capacityOnly;
+  const keepPerRepo = pressure ? policy.lowDiskKeepImagesPerRepo : policy.keepImagesPerRepo;
   // Disk pressure may reduce retained image generations, but never remove the
   // create-to-attach grace window for volumes: a fresh volume is not reclaimable
   // merely because the host is low on space.
@@ -750,7 +753,7 @@ export async function runDockerGc(
           images,
           inUseImageIds,
           keepPerRepo,
-          keepReleaseImagesPerRepo: lowDisk
+          keepReleaseImagesPerRepo: pressure
             ? Math.min(
                 policy.keepReleaseImagesPerRepo,
                 policy.lowDiskKeepReleaseImagesPerRepo ?? policy.keepReleaseImagesPerRepo,
@@ -930,7 +933,7 @@ export async function runDockerGc(
       // filled the disk: a busy day of builds is all younger than three days.
       // Unused cache only costs a slower next build, so drop all of it then.
       report.buildCacheBytes = await docker.pruneBuildCache(
-        lowDisk
+        pressure
           ? {}
           : { untilHours: Math.max(1, Math.round(policy.buildCacheMaxAgeMs / 3_600_000)) },
       );
@@ -968,7 +971,7 @@ export async function runDockerGc(
     },
     'docker gc pass complete',
   );
-  if (lowDisk && report.imagesRemoved.length === 0 && report.stoppedContainerPins.images > 0) {
+  if (pressure && report.imagesRemoved.length === 0 && report.stoppedContainerPins.images > 0) {
     log.warn(
       report.stoppedContainerPins,
       'docker gc kept images pinned by stopped containers under disk pressure',

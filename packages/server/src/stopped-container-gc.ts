@@ -3,6 +3,10 @@ import type { ProjectRecord } from '@verity/store';
 import type { DockerClient, DockerContainerSummary, DockerImageSummary } from './docker.js';
 
 const DAY = 24 * 60 * 60_000;
+/** How long a project's stopped container is kept once a build was refused for
+ *  lack of space. Long enough that a sandbox which just went to sleep is not
+ *  recreated on its next wake for the sake of a build that may not need it. */
+export const CAPACITY_GRACE_MS = 60 * 60_000;
 const projectLabel = 'verity.project-id';
 const componentLabel = 'verity.component';
 const generationLabel = 'verity.container-generation';
@@ -47,6 +51,10 @@ export async function retireStoppedContainers(input: {
   helperProjectOffset?: number;
   maxStoppedContainers?: number;
   stoppedContainerOffset?: number;
+  /** A build was refused for lack of space: shorten the wait for a project's
+   *  stopped container to {@link CAPACITY_GRACE_MS}. Every other condition
+   *  stays, so only a container that a newer image supersedes is removed. */
+  capacityPressure?: boolean;
 }): Promise<{
   removed: string[];
   errors: string[];
@@ -198,13 +206,21 @@ export async function retireStoppedContainers(input: {
             : inspect.status === 'created'
               ? (current.created ?? NaN) * 1000
               : Date.parse(inspect.finishedAt ?? '');
-        const grace = latestProject && !maintenance ? DAY : 7 * DAY;
+        // A container that was only created may belong to a provision between
+        // create and start, so pressure never shortens its wait.
+        const relaxed = input.capacityPressure === true && inspect.status !== 'created';
+        const grace = latestProject && !maintenance ? (relaxed ? CAPACITY_GRACE_MS : DAY) : 7 * DAY;
         if (!Number.isFinite(since) || since <= 0) {
           keep(current, 'Stop time is unknown');
           return;
         }
         if (now - since < grace) {
-          keep(current, `Stopped-container grace period (${grace / DAY} days)`);
+          keep(
+            current,
+            grace < DAY
+              ? `Stopped-container grace period (${grace / 60_000} minutes)`
+              : `Stopped-container grace period (${grace / DAY} days)`,
+          );
           return;
         }
         if (!maintenance && latestProject && !superseded(current, await docker.listImages!())) {
@@ -331,6 +347,7 @@ export async function retireCompletedHostPreparationJobs(
 export function boundedContainerRetirement(cacheHelpersOnly: boolean, offset: number) {
   return {
     cacheHelpersOnly,
+    capacityPressure: !cacheHelpersOnly,
     maxHelperProjects: 8,
     helperProjectOffset: offset,
     maxStoppedContainers: 8,

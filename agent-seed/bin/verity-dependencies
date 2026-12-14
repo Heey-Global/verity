@@ -45,6 +45,8 @@ import {
   admitCopyDestinations,
   recoveryBudget,
   beginCapacityLease,
+  preparationEstimate,
+  recordPreparation,
   capacityChildOptions,
   DependencyStorageReserveError,
 } from './verity-dependency-storage.mjs';
@@ -1474,8 +1476,11 @@ async function main(action, repository, root) {
       // Only this identity owns this staging path. A native npm child inherits the
       // preparation lock, so a killed supervisor cannot race its surviving child.
       rmSync(stage, { recursive: true, force: true });
-      admitCopy(cacheRoot, { bytes: 0, inodes: 0 });
-      storageLease = await beginCapacityLease('dependency-prepare', { bytes: 0, inodes: 0 });
+      // Earlier preparations of this project measured their staging tree; the next
+      // one is admitted for that instead of the broker's cold-start fallback.
+      const expected = preparationEstimate(cacheRoot);
+      admitCopy(cacheRoot, expected);
+      storageLease = await beginCapacityLease('dependency-prepare', expected);
       stageInputs(root, stage, Boolean(packagePath));
       if (identity(root, stage) !== currentIdentity)
         throw new Error(
@@ -1558,6 +1563,11 @@ async function main(action, repository, root) {
       // Verify publication policy against the original session before making the
       // inventory available. The npm wrapper also verifies before downloading.
       await verify();
+      try {
+        recordPreparation(cacheRoot, measureTrees([stage], { phase: 'preparation history' }));
+      } catch {
+        // Without a measurement the next preparation reserves the fallback.
+      }
       checkInputs();
       writeFileSync(
         join(stage, 'node_modules', '.verity-install.json'),

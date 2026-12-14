@@ -22,6 +22,31 @@ const ownership = ['projectId', 'userId', 'sessionId', 'containerGeneration'] as
 const LIMIT = 10_000;
 /** Host evidence is only consulted for leases unchanged for this long. */
 const EVIDENCE_AFTER_MS = 5 * 60_000;
+/** Below these a preparation's own figures are not taken as a measurement. */
+const PREPARE_FLOOR_BYTES = 1024 ** 3;
+const PREPARE_FLOOR_INODES = 10_000;
+
+/**
+ * What a reservation holds. npm's unpacked growth cannot be inferred from
+ * lockfiles, so a preparation either brings what comparable preparations
+ * measured — staging and cache growth included — or is held at the policy's
+ * conservative fallback. A helper that predates measurements sends zeros and
+ * gets that fallback, as before. This is an estimate and a live admission
+ * check, not a physical filesystem quota.
+ */
+export function dependencyReservation(
+  input: { kind: CapacityLeaseInput['kind']; bytes: number; inodes: number },
+  policy: BuildStoragePolicy,
+): { bytes: number; inodes: number } {
+  if (input.kind !== 'dependency-prepare') return { bytes: input.bytes, inodes: input.inodes };
+  if (input.bytes < PREPARE_FLOOR_BYTES || input.inodes < PREPARE_FLOOR_INODES)
+    return {
+      bytes: Math.max(input.bytes, policy.dependencyEstimateBytes ?? policy.estimateBytes),
+      inodes: Math.max(input.inodes, policy.reserveInodes),
+    };
+  return { bytes: input.bytes, inodes: input.inodes };
+}
+
 const lockPath = (id: string) => `/run/verity-capacity-leases/${id}.lock`;
 
 /** The Server is the single admission owner. Provisional amounts are visible to
@@ -186,16 +211,7 @@ export class DependencyCapacity {
       if (existingLease && ownership.some((field) => existingLease[field] !== owner[field]))
         throw new Error('Dependency capacity operation belongs to another owner or generation.');
       if (input.action === 'reserve') {
-        // npm's unpacked growth cannot be inferred from lockfiles. This is an
-        // estimate and live admission check, not a physical filesystem quota.
-        const bytes =
-          input.kind === 'dependency-prepare'
-            ? Math.max(input.bytes, this.policy.estimateBytes)
-            : input.bytes;
-        const inodes =
-          input.kind === 'dependency-prepare'
-            ? Math.max(input.inodes, this.policy.reserveInodes)
-            : input.inodes;
+        const { bytes, inodes } = dependencyReservation(input, this.policy);
         const record: CapacityLeaseInput = {
           ...owner,
           id: input.id,

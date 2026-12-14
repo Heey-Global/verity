@@ -8471,10 +8471,10 @@ describe('ProvisionerImpl resolve-or-build devcontainer image (ADR 0003 R3.1)', 
           buildStorage: storage,
         });
         await expect(provisioner.provision(id)).rejects.toThrow();
-        expect(inspect).toHaveBeenCalled();
         expect(inspect).toHaveBeenCalledTimes(measurement === 'previous' ? 2 : 1);
         expect(admission.mock.results[0]!.value.reserveBuildWithReclamation).toHaveBeenCalledWith(
           measurement === 'measured' || measurement === 'previous' ? 10 * 1024 ** 3 : undefined,
+          expect.stringMatching(/^verity-devc-example-org-example-repo:[a-f0-9]+$/),
         );
         expect(snapshot).not.toBe('');
         expect(existsSync(join(snapshot, '.devcontainer', 'devcontainer.json'))).toBe(true);
