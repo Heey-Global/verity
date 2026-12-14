@@ -56,7 +56,23 @@ export function useChatFileLinks(
         }
       };
       if (root !== 'by-name') {
-        open({ path, root });
+        if (root === 'worktree') {
+          open({ path, root });
+        } else {
+          // Older servers can ignore the root on content and download requests.
+          void client
+            .listSessionFiles(sessionId, '', root)
+            .then(() => {
+              if (active()) open({ path, root });
+            })
+            .catch((error: unknown) => {
+              if (active())
+                Alert.alert(
+                  'Could not open file',
+                  error instanceof Error ? error.message : String(error),
+                );
+            });
+        }
         return;
       }
       void resolveChatFileName({ client, sessionId, hasProject: !!projectId, name: path, active })

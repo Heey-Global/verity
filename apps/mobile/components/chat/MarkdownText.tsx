@@ -365,7 +365,10 @@ function Inline({
           return (
             <Text
               key={i}
-              style={[styles.mdCode, { color: theme.colors.signature }]}
+              style={[
+                canOpenFile ? styles.mdLink : styles.mdCode,
+                { color: canOpenFile ? theme.colors.action : theme.colors.signature },
+              ]}
               accessibilityRole={canOpenFile ? 'link' : undefined}
               onPress={canOpenFile ? () => onOpenLocalFile(span.text, 'by-name') : undefined}
             >
@@ -380,7 +383,7 @@ function Inline({
           const local =
             span.external || appLink !== null ? null : sessionFileTargetFromLocalLink(span.url);
           const canOpenLocal = local !== null && onOpenLocalFile !== null;
-          const asLink = span.external || openApp !== null;
+          const asLink = span.external || openApp !== null || canOpenLocal;
           return (
             <Text
               key={i}
@@ -399,7 +402,7 @@ function Inline({
                       ? () => onOpenLocalFile(local.path, local.root)
                       : undefined
               }
-              accessibilityRole={asLink || canOpenLocal ? 'link' : undefined}
+              accessibilityRole={asLink ? 'link' : undefined}
             >
               <HighlightedSearchText text={span.text} />
             </Text>

@@ -42,11 +42,12 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
-it('hands off the original PDF without looking up its name or opening the file browser', async () => {
+it('hands off the original PDF after verifying the root without opening the file browser', async () => {
   const { client, result } = await setup();
   await act(async () => result.current.openSessionFile('insights/Brief.pdf', 'knowledge'));
 
-  expect(client.listSessionFiles).not.toHaveBeenCalled();
+  expect(client.listSessionFiles).toHaveBeenCalledWith('s1', '', 'knowledge');
+  expect(client.listSessionFiles).toHaveBeenCalledTimes(1);
   expect(client.getSessionFileContent).not.toHaveBeenCalled();
   expect(result.current.files).toBeNull();
   const [[source, path]] = jest.mocked(openFileWith).mock.calls;
@@ -83,4 +84,20 @@ it('uses the existing image and files previews with the resolved root', async ()
   expect(result.current.image).toEqual({ root: 'knowledge', path: 'insights/layout.png' });
   await act(async () => result.current.openSessionFile('docs/agenda.md'));
   expect(result.current.files).toEqual({ root: 'worktree', path: 'docs/agenda.md' });
+});
+
+it('does not open a Wiki link when the server does not confirm the requested root', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  try {
+    const { client, result } = await setup();
+    client.listSessionFiles.mockRejectedValueOnce(
+      new Error('Update the Verity server to browse Knowledge files'),
+    );
+    await act(async () => result.current.openSessionFile('insights/Brief.pdf', 'knowledge'));
+    expect(openFileWith).not.toHaveBeenCalled();
+    expect(result.current.files).toBeNull();
+    expect(alert).toHaveBeenCalledWith('Could not open file', expect.stringContaining('Update'));
+  } finally {
+    alert.mockRestore();
+  }
 });
