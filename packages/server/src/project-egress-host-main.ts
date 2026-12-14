@@ -1,3 +1,4 @@
+import { refreshStep } from './project-egress-refresh-diagnostic.js';
 import { egressDockerObjectAbsent } from './project-egress-docker-read.js';
 import { createDockerClient, DockerError } from './docker.js';
 import { createHostProjectNetworks } from './project-egress-network-cleanup.js';
@@ -101,11 +102,15 @@ const verifyServingRuntimeRegistration = (): Promise<void> => {
 
 const policyStore: Pick<ProjectEgressStore, 'readForAdmission'> = {
   readForAdmission: async (...args) => {
-    if (inventoryPersistenceFailed)
-      throw new ProjectEgressHealthError('mandatory_inventory_incomplete');
-    systemInventory.verify();
-    await verifyServingRuntimeRegistration();
-    return (projectPolicy ?? unavailableEgressAuthority).readForAdmission(...args);
+    await refreshStep('inventory-verification', () => {
+      if (inventoryPersistenceFailed)
+        throw new ProjectEgressHealthError('mandatory_inventory_incomplete');
+      systemInventory.verify();
+    });
+    await refreshStep('docker-runtime-registration', verifyServingRuntimeRegistration);
+    return refreshStep('grant-read', () =>
+      (projectPolicy ?? unavailableEgressAuthority).readForAdmission(...args),
+    );
   },
 };
 const { resolve, resolveProtected } =
@@ -202,8 +207,9 @@ const systemInventory = createManagedSystemInventory({
 });
 const deadline = hostProjectDeadlineEnforcer();
 const fenceDependencies: Omit<ProjectFenceDependencies, 'policyCurrent' | 'deadline'> = {
-  inspect: inspectProjectFenceAttachment,
-  apply: applyProjectFenceRules,
+  inspect: (binding) =>
+    refreshStep('docker-attachment-inspection', () => inspectProjectFenceAttachment(binding)),
+  apply: (rules) => refreshStep('netfilter-apply', () => applyProjectFenceRules(rules)),
   ...(() => {
     const checks = egressHostDirectChecks(authority, {
       allows: (address) => protectedAddresses.allows(address),

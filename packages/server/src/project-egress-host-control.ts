@@ -1,3 +1,4 @@
+import { refreshDiagnostic } from './project-egress-refresh-diagnostic.js';
 import { protectedBuildCommand } from './project-egress-build.js';
 import { protectedBuildFailure } from './project-egress-build-error.js';
 import { DockerError } from './docker.js';
@@ -135,6 +136,9 @@ export async function listenProjectEgressHost(options: {
               reason,
               status: 409,
               correlationId,
+              ...(reason === 'direct_refresh_failed' && error instanceof ProjectEgressHostRefusal
+                ? { diagnostic: refreshDiagnostic(error.cause) }
+                : {}),
             });
           if (!response.headersSent) response.writeHead(409);
           const outcomeUnknown =
