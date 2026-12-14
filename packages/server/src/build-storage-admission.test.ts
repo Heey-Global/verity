@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   admissionCovered,
   admissionRefusal,
   admissionRequiredBytes,
+  reserveBuildStorage,
   type AdmissionFigures,
 } from './build-storage-admission.js';
 import { isBuildStorageCapacityRefusal } from './build-storage-capacity-error.js';
@@ -86,5 +87,26 @@ describe('build storage admission figures', () => {
     expect(message).toContain('requires 18 GiB estimated growth');
     expect(message).not.toContain('Estimated growth:');
     expect(message).not.toContain('Dependency operations hold');
+  });
+});
+
+describe('reserving build storage', () => {
+  it('names its inputs only for a build without cache', async () => {
+    const lease = { reserveBuild: vi.fn(), reserveBuildWithReclamation: vi.fn(async () => {}) };
+    await reserveBuildStorage(lease, 8 * GiB, 'verity-devc-site:1', true);
+    await reserveBuildStorage(lease, 8 * GiB, 'verity-devc-site:1', false);
+    // A cached build's growth depends on the cache, not on its tag: recording
+    // it would admit a later uncached build of the same tag for a cache hit's peak.
+    expect(lease.reserveBuildWithReclamation.mock.calls).toEqual([
+      [8 * GiB, 'verity-devc-site:1 no-cache'],
+      [8 * GiB, undefined],
+    ]);
+    expect(lease.reserveBuild).not.toHaveBeenCalled();
+  });
+
+  it('reserves directly on a lease that cannot reclaim', async () => {
+    const lease = { reserveBuild: vi.fn() };
+    await reserveBuildStorage(lease, undefined, 'tag', true);
+    expect(lease.reserveBuild).toHaveBeenCalledWith(undefined, 'tag no-cache');
   });
 });

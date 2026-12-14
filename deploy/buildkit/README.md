@@ -375,8 +375,8 @@ snapshots and import growth with shared unchanged layers. Only two image referen
 are inspected; missing, invalid or unavailable measurements use the fallback.
 This heuristic **is not an upper bound for arbitrary Dockerfiles** or a measured
 peak allocation. The fallback setting applies only to unmeasured builds.
-Once a build of the same project and inputs has succeeded, admission uses its
-recorded peak instead; see "Build storage estimates" in
+Once a build without cache of the same project and image tag has succeeded,
+the next such build is admitted for its recorded peak instead; see "Build storage estimates" in
 `docs/operations/storage-reclamation.md`.
 The running build's two-second reserve check
 still stops a build that outgrows the estimate before the disk is full. Admission

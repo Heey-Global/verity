@@ -22,29 +22,41 @@ const ownership = ['projectId', 'userId', 'sessionId', 'containerGeneration'] as
 const LIMIT = 10_000;
 /** Host evidence is only consulted for leases unchanged for this long. */
 const EVIDENCE_AFTER_MS = 5 * 60_000;
-/** Below these a preparation's own figures are not taken as a measurement. */
-const PREPARE_FLOOR_BYTES = 1024 ** 3;
-const PREPARE_FLOOR_INODES = 10_000;
+/** The least a measured preparation reserves, however small its history says it is. */
+const PREPARE_FLOOR_BYTES = 2 * 1024 ** 3;
+const PREPARE_FLOOR_INODES = 50_000;
 
 /**
  * What a reservation holds. npm's unpacked growth cannot be inferred from
  * lockfiles, so a preparation either brings what comparable preparations
  * measured — staging and cache growth included — or is held at the policy's
  * conservative fallback. A helper that predates measurements sends zeros and
- * gets that fallback, as before. This is an estimate and a live admission
- * check, not a physical filesystem quota.
+ * gets that fallback, as before. A measurement is raised to a floor, never
+ * past the fallback: the figures come from the sandbox, and a small or
+ * understated one must still leave room for an ordinary installation. This is
+ * an estimate and a live admission check, not a physical filesystem quota —
+ * nothing here limits what a sandbox writes.
  */
 export function dependencyReservation(
   input: { kind: CapacityLeaseInput['kind']; bytes: number; inodes: number },
   policy: BuildStoragePolicy,
 ): { bytes: number; inodes: number } {
   if (input.kind !== 'dependency-prepare') return { bytes: input.bytes, inodes: input.inodes };
-  if (input.bytes < PREPARE_FLOOR_BYTES || input.inodes < PREPARE_FLOOR_INODES)
-    return {
-      bytes: Math.max(input.bytes, policy.dependencyEstimateBytes ?? policy.estimateBytes),
-      inodes: Math.max(input.inodes, policy.reserveInodes),
-    };
-  return { bytes: input.bytes, inodes: input.inodes };
+  const fallback = {
+    bytes: policy.dependencyEstimateBytes ?? policy.estimateBytes,
+    inodes: policy.reserveInodes,
+  };
+  const measured = input.bytes > 0 && input.inodes > 0;
+  const least = measured
+    ? {
+        bytes: Math.min(PREPARE_FLOOR_BYTES, fallback.bytes),
+        inodes: Math.min(PREPARE_FLOOR_INODES, fallback.inodes),
+      }
+    : fallback;
+  return {
+    bytes: Math.max(input.bytes, least.bytes),
+    inodes: Math.max(input.inodes, least.inodes),
+  };
 }
 
 const lockPath = (id: string) => `/run/verity-capacity-leases/${id}.lock`;

@@ -344,10 +344,14 @@ export async function retireCompletedHostPreparationJobs(
 }
 
 /** Each capacity pass leaves time for image reclamation, while rotating later work in. */
-export function boundedContainerRetirement(cacheHelpersOnly: boolean, offset: number) {
+export function boundedContainerRetirement(
+  cacheHelpersOnly: boolean,
+  offset: number,
+  capacityPressure = false,
+) {
   return {
     cacheHelpersOnly,
-    capacityPressure: !cacheHelpersOnly,
+    capacityPressure,
     maxHelperProjects: 8,
     helperProjectOffset: offset,
     maxStoppedContainers: 8,

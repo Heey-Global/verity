@@ -531,7 +531,7 @@ function SandboxSection({
           intent: statusIntent,
           label: statusLabel,
         }}
-        needsRepair={failed}
+        needsRepair={statusIntent === 'needsSetup'}
         notices={notices}
         update={
           updateSummary

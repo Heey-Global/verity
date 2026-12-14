@@ -157,8 +157,8 @@ next preparation asks for the largest of them plus half. Without a valid, recent
 measurement — a project's first preparation, a damaged history, or a helper that
 predates measurements — the Server reserves its conservative fallback of 24 GiB
 and one million inodes instead; `VERITY_DEPENDENCY_ESTIMATE_GIB` sets that
-fallback separately from the build fallback. Figures below 1 GiB or 10,000
-inodes are not accepted as a measurement. These
+fallback separately from the build fallback. A measurement reserves at least
+2 GiB and 50,000 inodes, since its figures come from the sandbox. These
 grants share capacity accounting with other projects and build reservations.
 Each request has a 30-second deadline; missing or stale protocol support blocks
 additional dependency work. Standalone tools without a managed session retain

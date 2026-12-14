@@ -356,9 +356,10 @@ evidence from the same runtime and host before raising them again.
 
 ### Build storage estimates
 
-Build admission reserves an estimate per attempt. It uses, in this order: the
-measured peak of earlier successful builds of the same project and build inputs,
-a value derived from the project image size, or 24 GiB by default. A free-space
+Build admission reserves an estimate per attempt. It uses, in this order: for a
+build without cache, the measured peak of earlier such builds of the same
+project and image tag; a value derived from the project image size; or 24 GiB by
+default. A free-space
 reserve is kept on top, so the
 estimate covers the build's working space, not what is on disk now. An attempt
 whose end is unconfirmed keeps its estimate reserved until the host confirms the
@@ -366,16 +367,18 @@ end. Diagnostics list `reservedBytes` separately from measured allocation and
 from estimated reclaimable bytes. Never add these figures together, and never
 read a reservation as allocated bytes.
 
-The Server records how far each successful build drew free space down: the
-level at admission minus the lowest two-second sample until the build ended.
-It keeps the five most recent peaks per project and build inputs (image tag and
-whether the build ran without cache) for 90 days, in `build-storage-peaks.json`
-beside the `build-storage` directory. The next build of the same inputs is
-admitted for the largest of them plus a quarter and 2 GiB, between 4 and 96 GiB.
-A failed or interrupted build records nothing, because it stopped short of its
-peak. Other inputs, another project, and a missing, oversized or malformed
-history all fall back to the image-size heuristic. Deleting the file is safe and
-returns every build to that heuristic.
+The Server records how far each successful build without cache drew free space
+down: the level at admission minus the lowest two-second sample until the build
+ended. Such a build (the app's "Rebuild") writes every layer again each time, so
+one is comparable with the next. The Server keeps the five most recent peaks per
+project and image tag for 90 days, in `build-storage-peaks.json` beside the
+`build-storage` directory, and admits the next build without cache of the same
+tag for the largest of them plus a quarter and 2 GiB, between 4 and 96 GiB. A
+failed or interrupted build records nothing, because it stopped short of its
+peak. A cached build is never measured or admitted this way: how much it writes
+depends on what the cache still holds, so it keeps the image-size heuristic, as
+do another tag, another project, and a missing, oversized or malformed history.
+Deleting the file is safe and returns every build to that heuristic.
 
 A recorded peak includes whatever else changed free space during the build.
 Concurrent writes make it read high, which only widens the estimate. Space

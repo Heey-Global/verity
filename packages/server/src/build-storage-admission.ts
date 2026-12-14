@@ -79,10 +79,13 @@ export function admissionCovered(figures: AdmissionFigures): boolean {
 }
 
 /**
- * Reserves a build's storage, reclaiming first where the lease can. The image
- * tag and the cache mode are the build's inputs: a build without cache writes
- * every layer again, so its peak says nothing about a cached build of the same
- * tag, and the two are measured apart.
+ * Reserves a build's storage, reclaiming first where the lease can. Only a
+ * build without cache names its inputs, and so only it is admitted for a
+ * measured peak: it writes every layer again each time, which makes one such
+ * build comparable with the next. How much a cached build writes depends on
+ * what the cache still holds, which is not an input anyone records — a pruned
+ * cache would turn a small recorded peak into an under-admitted full build.
+ * Cached builds keep the image-size heuristic.
  */
 export async function reserveBuildStorage(
   lease: Pick<BuildStorageLease, 'reserveBuild' | 'reserveBuildWithReclamation'>,
@@ -90,7 +93,7 @@ export async function reserveBuildStorage(
   imageTag: string,
   noCache: boolean,
 ): Promise<void> {
-  const inputs = `${imageTag}${noCache ? ' no-cache' : ''}`;
+  const inputs = noCache ? `${imageTag} no-cache` : undefined;
   if (lease.reserveBuildWithReclamation)
     await lease.reserveBuildWithReclamation(imageBytes, inputs);
   else lease.reserveBuild(imageBytes, inputs);

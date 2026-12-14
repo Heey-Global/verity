@@ -11,13 +11,12 @@ describe('dependency reservations', () => {
     expect(
       dependencyReservation({ kind: 'dependency-prepare', bytes: 0, inodes: 0 }, policy),
     ).toEqual({ bytes: 24 * GiB, inodes: 1_000_000 });
-    // Figures too small to be a measured installation are not trusted either,
-    // whichever of the two is implausible.
+    // One figure alone is not a measurement.
     expect(
-      dependencyReservation({ kind: 'dependency-prepare', bytes: 3 * GiB, inodes: 12 }, policy),
+      dependencyReservation({ kind: 'dependency-prepare', bytes: 3 * GiB, inodes: 0 }, policy),
     ).toEqual({ bytes: 24 * GiB, inodes: 1_000_000 });
     expect(
-      dependencyReservation({ kind: 'dependency-prepare', bytes: 4096, inodes: 90_000 }, policy),
+      dependencyReservation({ kind: 'dependency-prepare', bytes: 0, inodes: 90_000 }, policy),
     ).toEqual({ bytes: 24 * GiB, inodes: 1_000_000 });
   });
 
@@ -35,6 +34,29 @@ describe('dependency reservations', () => {
         policy,
       ),
     ).toEqual({ bytes: 40 * GiB, inodes: 2_000_000 });
+  });
+
+  it('raises a small measurement to the floor instead of back to the fallback', () => {
+    // Most installations measure well under the floor. Sending them back to
+    // 24 GiB would keep exactly the reservation that refused builds on hosts
+    // with room to spare.
+    expect(
+      dependencyReservation(
+        { kind: 'dependency-prepare', bytes: 300 * 1024 ** 2, inodes: 20_000 },
+        policy,
+      ),
+    ).toEqual({ bytes: 2 * GiB, inodes: 50_000 });
+    // The figures come from the sandbox: an understated one reserves the floor too.
+    expect(
+      dependencyReservation({ kind: 'dependency-prepare', bytes: 1, inodes: 1 }, policy),
+    ).toEqual({ bytes: 2 * GiB, inodes: 50_000 });
+  });
+
+  it('never lets the floor exceed a fallback configured below it', () => {
+    const small = buildStoragePolicy({ VERITY_DEPENDENCY_ESTIMATE_GIB: '1' });
+    expect(
+      dependencyReservation({ kind: 'dependency-prepare', bytes: 1, inodes: 1 }, small).bytes,
+    ).toBe(GiB);
   });
 
   it('leaves measured copies exact', () => {

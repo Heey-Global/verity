@@ -915,8 +915,11 @@ describe('stopped container retirement under capacity pressure', () => {
     }
   });
 
-  it('applies pressure to the capacity pass and not to cache helper retention', () => {
-    expect(boundedContainerRetirement(false, 0).capacityPressure).toBe(true);
+  it('applies pressure only where the caller states it', () => {
+    // A bounded pass is not pressure by itself: only the pass a refused build
+    // asks for may shorten the wait.
+    expect(boundedContainerRetirement(false, 0).capacityPressure).toBe(false);
     expect(boundedContainerRetirement(true, 0).capacityPressure).toBe(false);
+    expect(boundedContainerRetirement(false, 0, true).capacityPressure).toBe(true);
   });
 });
