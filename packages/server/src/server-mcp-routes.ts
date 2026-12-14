@@ -130,6 +130,8 @@ import { type SessionStatus } from './status.js';
 import { executeTasksTool } from './tasks-routes.js';
 import { createVulnerabilityScanService } from './vulnerability-scan.js';
 import { createVulnerabilityTool } from './vulnerability-tool.js';
+import { createNetworkStatusTool } from './network-status-tool.js';
+import { PROJECT_SESSION_STANDING_TOOLS } from './session-standing-tools.js';
 import type { WikiProposals } from './wiki-proposals.js';
 export interface ServerMcpRouteDeps {
   deps: ServerDeps;
@@ -785,6 +787,10 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
       warn: (err) => app.log.warn({ err }, 'Agent vulnerability scan failed'),
     });
     const networkShareTool = createServerNetworkShareTool(deps, app.log);
+    const networkStatusTool = createNetworkStatusTool({
+      store: deps.eventStore,
+      sandboxProtection: deps.projectSandboxProtection,
+    });
     const gateway = createMcpGateway({
       ...gatewayDeps,
       capabilityVersionForCaller: async (caller) => {
@@ -876,6 +882,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           await vulnerabilityTool.authorize(input);
           return;
         }
+        if (toolName === 'verity_network') return void (await networkStatusTool.authorize(input));
         if (
           toolName === START_PLANNING_TOOL ||
           toolName === PRESENT_PLAN_TOOL ||
@@ -1273,16 +1280,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           ['save_report', 'create_followup'].includes((request as { action?: string }).action ?? '')
         )
           return false;
-        if (
-          toolName === 'verity_memory_append' ||
-          toolName === 'verity_secret_output' ||
-          toolName === 'verity_list_linked_sessions' ||
-          toolName === 'verity_repairs' ||
-          toolName === 'verity_qa_analysis' ||
-          toolName === 'verity_project_inquiry' ||
-          toolName === 'verity_tasks' ||
-          toolName === 'verity_app_help'
-        ) {
+        if (PROJECT_SESSION_STANDING_TOOLS.has(toolName)) {
           const session = await deps.eventStore.getSession(sessionId);
           return session?.projectId === projectId;
         }
@@ -1444,6 +1442,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             'Wiki maintenance allows only Wiki operations.',
           );
         if (input.toolName === 'verity_vulnerabilities') return vulnerabilityTool.invoke(input);
+        if (input.toolName === 'verity_network') return networkStatusTool.invoke(input);
         if (input.toolName === 'verity_network_shares') return networkShareTool.invoke(input);
         if (input.toolName === 'verity_scheduling') return schedulingTool.invoke(input);
         if (input.toolName === 'verity_secret_output') {

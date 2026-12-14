@@ -22,6 +22,10 @@ import {
   VULNERABILITY_TOOL_DESCRIPTION,
 } from './vulnerability-tool.js';
 import { SCHEDULING_TOOL_DESCRIPTION, schedulingRequestSchema } from './scheduling-tool.js';
+import {
+  NETWORK_STATUS_TOOL_DESCRIPTION,
+  networkStatusRequestSchema,
+} from './network-status-tool.js';
 import { MATRIX_TOOL_DESCRIPTION, matrixRequestSchema } from './matrix-tool.js';
 import {
   diagnosticsRequestSchema,
@@ -397,6 +401,7 @@ const TOOL_SCHEMAS = {
   verity_tasks: tasksRequestSchema,
   verity_app_help: appHelpRequestSchema,
   verity_vulnerabilities: vulnerabilityRequestSchema,
+  verity_network: networkStatusRequestSchema,
   verity_google_slides: z
     .object({
       action: z.enum(['inspect_deck', 'read_slide', 'edit', 'thumbnail', 'insert_image']),
@@ -572,6 +577,7 @@ const TOOL_DESCRIPTIONS: Record<GatewayToolName, string> = {
   verity_tasks: TASKS_TOOL_DESCRIPTION,
   verity_app_help: APP_HELP_TOOL_DESCRIPTION,
   verity_vulnerabilities: VULNERABILITY_TOOL_DESCRIPTION,
+  verity_network: NETWORK_STATUS_TOOL_DESCRIPTION,
   verity_google_slides:
     'Read or edit the native Google Slides deck currently assigned to this session. Use inspect_deck first; read_slide needs slideId; edit accepts any structurally valid Google Slides batchUpdate request and requires revisionId for offset- or state-dependent writes; thumbnail is returned only when explicitly requested; insert_image accepts a Verity session attachmentId, a public HTTP(S) imageUrl, or an imagePath relative to this session worktree.',
   verity_google_docs:
