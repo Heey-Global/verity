@@ -834,8 +834,20 @@ export class ProjectEgressHost {
             } catch (error) {
               // Authority failures close direct access while preserving the checked relay.
               // A topology change or failed containment still closes both paths below.
-              await verifyDirectTransport();
-              await this.deps.enforcement.revoke(record.binding);
+              try {
+                await verifyDirectTransport();
+                await this.deps.enforcement.revoke(record.binding);
+              } catch (recoveryError) {
+                throw new ProjectEgressHostRefusal(
+                  recoveryError instanceof ProjectEgressHostRefusal
+                    ? recoveryError.reason
+                    : 'direct_containment_failed',
+                  'Direct refresh recovery failed',
+                  new AggregateError([error, recoveryError], 'Direct refresh recovery failed', {
+                    cause: error,
+                  }),
+                );
+              }
               directContained = true;
               throw new ProjectEgressHostRefusal(
                 'direct_refresh_failed',

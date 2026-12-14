@@ -578,7 +578,15 @@ export class ProjectEgressFence {
           };
         }
       } catch (error) {
-        await this.deny(snapshot.binding);
+        try {
+          await this.deny(snapshot.binding);
+        } catch (denialError) {
+          throw new AggregateError(
+            [error, denialError],
+            denialError instanceof Error ? denialError.message : 'Packet denial failed',
+            { cause: error },
+          );
+        }
         throw error;
       }
     });

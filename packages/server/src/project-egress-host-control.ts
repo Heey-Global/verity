@@ -136,7 +136,9 @@ export async function listenProjectEgressHost(options: {
               reason,
               status: 409,
               correlationId,
-              ...(reason === 'direct_refresh_failed' && error instanceof ProjectEgressHostRefusal
+              ...(operation === 'refresh-direct' &&
+              error instanceof ProjectEgressHostRefusal &&
+              error.cause !== undefined
                 ? { diagnostic: refreshDiagnostic(error.cause) }
                 : {}),
             });
