@@ -54,6 +54,6 @@ it('preserves the stage of a transport error nested inside a containment refusal
   expect(refreshDiagnostic(refusal)).toMatchObject({
     step: 'transport-inspection',
     detail: 'inspection-timeout',
-    recovery: [{ step: 'packet-admission', failure: 'error' }],
+    recovery: [{ step: 'recovery', failure: 'error' }],
   });
 });

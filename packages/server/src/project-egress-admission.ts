@@ -93,7 +93,7 @@ export function createProjectEgressAdmission(options: {
             throw new AggregateError(
               [error, revocationError],
               revocationError instanceof Error ? revocationError.message : 'Revocation failed',
-              { cause: error },
+              { cause: revocationError },
             );
           }
           throw error;

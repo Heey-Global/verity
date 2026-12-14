@@ -2,7 +2,10 @@ import {
   EgressDockerReadError,
   EgressDockerReadTimeoutError,
 } from './project-egress-docker-read.js';
-import { ProjectFenceTransactionError } from './project-egress-fence.js';
+import {
+  ProjectFenceAttachmentChangedError,
+  ProjectFenceTransactionError,
+} from './project-egress-fence.js';
 import { DockerError } from './docker.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 
@@ -38,7 +41,8 @@ export function refreshDiagnostic(refusal: ProjectEgressHostRefusal) {
   for (let visited = 0; pending.length && visited < 16; visited++) {
     const error = pending.shift();
     if (error instanceof AggregateError) {
-      pending.unshift(...error.errors.slice(0, 4));
+      const members: unknown[] = error.errors;
+      pending.unshift(...members.slice(0, 4));
     } else if (error instanceof ProjectEgressHostRefusal && error.cause !== undefined) {
       if (error.cause instanceof AggregateError) {
         pending.unshift(error.cause);
@@ -53,7 +57,9 @@ export function refreshDiagnostic(refusal: ProjectEgressHostRefusal) {
         );
       }
     } else {
-      failures.push(classifyRefreshFailure(error, 'packet-admission'));
+      failures.push(
+        classifyRefreshFailure(error, failures.length ? 'recovery' : 'packet-admission'),
+      );
     }
   }
   const [primary, ...recovery] = failures;
@@ -71,6 +77,8 @@ function classifyRefreshFailure(cause: unknown, stage: string) {
     };
   if (error instanceof ProjectEgressHealthError)
     return { step, failure: 'health', detail: error.reason };
+  if (error instanceof ProjectFenceAttachmentChangedError)
+    return { step: 'docker-attachment-inspection', failure: 'attachment-changed' };
   if (error instanceof ProjectFenceTransactionError)
     return {
       step: 'netfilter-apply',

@@ -294,6 +294,12 @@ chain forward { type filter hook forward priority -200; policy accept; ${relayRu
   return commands.join('\n') + '\n';
 }
 
+export class ProjectFenceAttachmentChangedError extends Error {
+  constructor() {
+    super('Project fence attachment changed');
+  }
+}
+
 /** Host-owned instance only; it is not registered as a sandbox-callable API.
  * Lifecycle integration must install denial before starting workloads and restore
  * denial before daemon restart. This adapter alone does not supply that boot gate.
@@ -329,7 +335,7 @@ export class ProjectEgressFence {
   }
   private async verify(binding: ProjectFenceBinding): Promise<void> {
     if (bindingKey(await this.deps.inspect(binding)) !== bindingKey(binding))
-      throw new Error('Project fence attachment changed');
+      throw new ProjectFenceAttachmentChangedError();
   }
   private async deny(binding: ProjectFenceBinding, next?: ProjectDeadlineLease): Promise<void> {
     const active = this.active.get(binding.projectId);
@@ -584,7 +590,7 @@ export class ProjectEgressFence {
           throw new AggregateError(
             [error, denialError],
             denialError instanceof Error ? denialError.message : 'Packet denial failed',
-            { cause: error },
+            { cause: denialError },
           );
         }
         throw error;
