@@ -15,10 +15,12 @@ const mockParams: { spec?: string; mockup?: string } = {};
 
 jest.mock('../lib/demoMode', () => ({ isDemoMode: () => mockDemoMode() }));
 jest.mock('expo-router', () => {
+  const { useEffect } = jest.requireActual<typeof import('react')>('react');
   const { Text: NativeText } = require('react-native');
   return {
     Redirect: ({ href }: { href: string }) => <NativeText>{`redirect:${href}`}</NativeText>,
     Stack: { Screen: () => null },
+    useFocusEffect: (effect: Parameters<typeof useEffect>[0]) => useEffect(effect, [effect]),
     useLocalSearchParams: () => mockParams,
   };
 });
