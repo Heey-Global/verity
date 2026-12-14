@@ -53,10 +53,26 @@ export async function openFileWith(
       setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
       return;
     }
+    const parent = new FsDirectory(Paths.cache, cacheDirectoryName(source.cacheKey, filePath));
+    const now = Date.now();
+    // Android readers may use the URI after the chooser returns. Reclaim old
+    // copies on a subsequent open while leaving recent shares available.
+    try {
+      if (parent.exists) {
+        for (const copy of parent.list()) {
+          if (!(copy instanceof FsDirectory)) continue;
+          const timestamp = /^([0-9a-z]+)-[0-9a-z]+$/.exec(copy.name)?.[1];
+          if (timestamp && now - Number.parseInt(timestamp, 36) > 24 * 60 * 60 * 1000) {
+            copy.delete();
+          }
+        }
+      }
+    } catch {
+      // Cache housekeeping must not prevent a new handoff.
+    }
     cacheDir = new FsDirectory(
-      Paths.cache,
-      cacheDirectoryName(source.cacheKey, filePath),
-      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+      parent,
+      `${now.toString(36)}-${Math.random().toString(36).slice(2)}`,
     );
     cacheDir.create({ idempotent: true, intermediates: true });
     const token = getAuthToken(source.baseUrl);

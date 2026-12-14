@@ -48,6 +48,11 @@ export async function resolveChatFileName({
     incomplete ||=
       directory.truncated || (root === 'worktree' && !!directory.codeWorkspaceUnavailable);
     for (const entry of directory.entries) {
+      const expectedPath = path ? `${path}/${entry.name}` : entry.name;
+      if (entry.name.includes('\\') || entry.path !== expectedPath) {
+        incomplete = true;
+        continue;
+      }
       if (entry.kind === 'directory') {
         // Derived extractions are not independent documents. Shared knowledge
         // has its own scope and is available by explicit link only.
