@@ -320,3 +320,19 @@ it('never lets a full audit outbox keep a temporary rule alive', async () => {
   );
   await expect(store.request('b', admin, target)).rejects.toMatchObject({ code: 'capacity' });
 });
+
+it('keeps a card a person filed when the sandbox later asks for the same destination', async () => {
+  // Replacing it would change its id under a reviewer and drop who asked for it.
+  const filed = await store.request('a', admin, { ...target, host: 'filed.example.org' });
+  if ('covered' in filed) throw new Error('unexpected coverage');
+  const asked = await store.requestFromSandbox(
+    'a',
+    { ...target, host: 'filed.example.org' },
+    'generation-a',
+  );
+  expect(asked).toMatchObject({
+    id: filed.id,
+    sandboxGeneration: 'generation-a',
+    requestedBy: [admin, 'sandbox'],
+  });
+});

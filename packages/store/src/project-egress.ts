@@ -306,6 +306,18 @@ export class ProjectEgressStore {
       if (state.blockedHosts?.[target.host]) throw new ProjectEgressError('forbidden');
       if (egressGrantCovers(state, target, now, sandboxGeneration)) return { covered: true };
       const old = state.requests[key];
+      // A card a person filed, or one from before generations were recorded, stays the same
+      // card: it only learns the asking sandbox, so its reviewers and requesters are kept.
+      if (
+        sandboxGeneration !== undefined &&
+        old?.status === 'pending' &&
+        old.sandboxGeneration === undefined
+      ) {
+        old.sandboxGeneration = sandboxGeneration;
+        if (!old.requestedBy.includes(requester) && old.requestedBy.length < 100)
+          old.requestedBy.push(requester);
+        return old;
+      }
       // Existing decisions and policy-stale requests never become another automatic card.
       const replace =
         sandboxGeneration !== undefined &&

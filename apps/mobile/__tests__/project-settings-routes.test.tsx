@@ -109,6 +109,8 @@ describe('project settings index — destinations', () => {
       await screen.findByLabelText(rowLabel('Sandbox'));
       expect(screen.queryByLabelText(rowLabel('Vulnerability scan'))).toBeNull();
       expect(screen.queryByText('Security')).toBeNull();
+      // A manager keeps destination decisions for every project kind.
+      expect(screen.getByLabelText(rowLabel('Network'))).toBeTruthy();
     },
   );
   // Each row opens its project-specific destination directly.
