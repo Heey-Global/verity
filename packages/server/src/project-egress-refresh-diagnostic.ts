@@ -33,6 +33,16 @@ export async function refreshStep<T>(step: RefreshStep, run: () => T | Promise<T
 // Subprocess failures can include full commands, stdout and stderr. Journal only fixed
 // classifications derived from the error and keep the original cause in memory.
 export function refreshDiagnostic(cause: unknown) {
+  if (cause instanceof AggregateError && cause.cause !== undefined) {
+    return {
+      ...classifyRefreshFailure(cause.cause),
+      revocation: classifyRefreshFailure(cause.errors[1]),
+    };
+  }
+  return classifyRefreshFailure(cause);
+}
+
+function classifyRefreshFailure(cause: unknown) {
   const step = cause instanceof RefreshStepError ? cause.step : 'packet-admission';
   const error: unknown = cause instanceof RefreshStepError ? cause.cause : cause;
   if (error instanceof ProjectEgressHealthError)
