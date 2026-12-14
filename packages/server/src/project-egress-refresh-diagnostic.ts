@@ -32,7 +32,10 @@ export async function refreshStep<T>(step: RefreshStep, run: () => T | Promise<T
 
 // Subprocess failures can include full commands, stdout and stderr. Journal only fixed
 // classifications derived from the error and keep the original cause in memory.
-export function refreshDiagnostic(cause: unknown) {
+export function refreshDiagnostic(
+  cause: unknown,
+  stage: 'packet-admission' | 'transport-inspection' = 'packet-admission',
+) {
   const pending = [cause];
   const failures = [];
   for (let visited = 0; pending.length && visited < 16; visited++) {
@@ -40,19 +43,23 @@ export function refreshDiagnostic(cause: unknown) {
     if (error instanceof AggregateError) {
       pending.unshift(...error.errors.slice(0, 4));
     } else if (error instanceof ProjectEgressHostRefusal && error.cause !== undefined) {
-      failures.push({ step: 'host-recovery', failure: 'refusal', detail: error.reason });
-      pending.unshift(error.cause);
+      pending.unshift(
+        error.cause,
+        new ProjectEgressHostRefusal(error.reason, 'Host recovery failed'),
+      );
     } else {
-      failures.push(classifyRefreshFailure(error));
+      failures.push(classifyRefreshFailure(error, stage));
     }
   }
   const [primary, ...recovery] = failures;
   return { ...primary, ...(recovery.length ? { recovery } : {}) };
 }
 
-function classifyRefreshFailure(cause: unknown) {
-  const step = cause instanceof RefreshStepError ? cause.step : 'packet-admission';
+function classifyRefreshFailure(cause: unknown, stage: string) {
+  const step = cause instanceof RefreshStepError ? cause.step : stage;
   const error: unknown = cause instanceof RefreshStepError ? cause.cause : cause;
+  if (error instanceof ProjectEgressHostRefusal)
+    return { step, failure: 'refusal', detail: error.reason };
   if (error instanceof ProjectEgressHealthError)
     return { step, failure: 'health', detail: error.reason };
   if (error instanceof ProjectFenceTransactionError)

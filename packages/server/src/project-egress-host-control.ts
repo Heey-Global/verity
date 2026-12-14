@@ -139,7 +139,15 @@ export async function listenProjectEgressHost(options: {
               ...(operation === 'refresh-direct' &&
               error instanceof ProjectEgressHostRefusal &&
               error.cause !== undefined
-                ? { diagnostic: refreshDiagnostic(error.cause) }
+                ? {
+                    diagnostic: refreshDiagnostic(
+                      error.cause,
+                      reason === 'direct_transport_inspection_failed' &&
+                        !(error.cause instanceof AggregateError)
+                        ? 'transport-inspection'
+                        : 'packet-admission',
+                    ),
+                  }
                 : {}),
             });
           if (!response.headersSent) response.writeHead(409);
