@@ -24,15 +24,16 @@ export function buildPeakKey(projectId: string | undefined, inputs: string | und
 
 /**
  * Turns measured peaks into an admission estimate: the largest recent peak plus
- * a quarter and 2 GiB, between 4 and 96 GiB. The margin covers what a sample
+ * a quarter and 2 GiB, and at least 4 GiB. The margin covers what a sample
  * every two seconds can miss and space other work released during the build,
- * both of which make a peak read low. Not a guarantee — the live reserve check
- * during the build stays in force.
+ * both of which make a peak read low. There is no upper bound: a ceiling would
+ * admit a build for less than it is known to have needed. Not a guarantee — the
+ * live reserve check during the build stays in force.
  */
 export function estimateFromPeaks(peaks: readonly number[]): number | undefined {
   if (peaks.length === 0 || !peaks.every((peak) => Number.isSafeInteger(peak) && peak >= 0))
     return undefined;
-  return Math.min(96 * GiB, Math.max(4 * GiB, Math.ceil(Math.max(...peaks) * 1.25) + 2 * GiB));
+  return Math.max(4 * GiB, Math.ceil(Math.max(...peaks) * 1.25) + 2 * GiB);
 }
 
 /**

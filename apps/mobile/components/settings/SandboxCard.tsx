@@ -38,6 +38,7 @@ export interface SandboxCardUpdate {
   action?: { label: string; onPress: () => void; loading: boolean; disabled: boolean } | undefined;
 }
 
+const noticeKey = (notice: SandboxNotice) => `${notice.kind}\n${notice.detail}`;
 const gib = (value: number) => `${String(value)} GiB`;
 const value = (text: string) => <Text variant="bodySmall">{text}</Text>;
 const count = (amount: number, noun: string) =>
@@ -131,9 +132,11 @@ export function SandboxCard({
   /** Injectable clock for the "Today" in a notice's line (tests). */
   now?: Date;
 }) {
-  // By position: two notices of one kind would share a title.
-  const [open, setOpen] = useState<number | undefined>(undefined);
-  const opened = open === undefined ? undefined : notices[open];
+  // By kind and message: the list is rebuilt whenever the project is read
+  // again, so a position could come to mean another problem while its sheet is
+  // open — and its "Try again" another action.
+  const [open, setOpen] = useState<string | undefined>(undefined);
+  const opened = notices.find((entry) => noticeKey(entry.notice) === open);
   const sections: ReactNode[] = [
     <CardHero
       key="hero"
@@ -143,14 +146,14 @@ export function SandboxCard({
       detail="Agents work in here. They cannot reach your server or other projects."
       status={<StatusTag intent={status.intent} label={status.label} tag />}
     />,
-    ...notices.map(({ notice }, index) => (
+    ...notices.map(({ notice }) => (
       <Row
-        key={`notice-${String(index)}`}
+        key={`notice-${noticeKey(notice)}`}
         title={notice.title}
         subtitle={sandboxNoticeSubtitle(notice, now)}
         leading={{ dot: 'needsSetup' }}
         navigates
-        onPress={() => setOpen(index)}
+        onPress={() => setOpen(noticeKey(notice))}
       />
     )),
   ];

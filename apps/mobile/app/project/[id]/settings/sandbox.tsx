@@ -459,9 +459,15 @@ function SandboxSection({
   // One line per problem; the server's own message stays behind it. A local
   // failure that only repeats the server's warning is not listed twice.
   const notices: SandboxCardNotice[] = [];
-  if (failed && project.provisionError)
+  // A failed sandbox always says so and what answers it, with or without a
+  // message from the server.
+  if (failed)
     notices.push({
-      notice: sandboxNotice('start', project.provisionError),
+      notice: sandboxNotice(
+        'start',
+        project.provisionError ??
+          'The last provisioning attempt failed. Repair rebuilds the workspace.',
+      ),
       retry: access.manage ? start : undefined,
     });
   const warning =

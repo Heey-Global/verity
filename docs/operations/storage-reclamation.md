@@ -373,7 +373,7 @@ ended. Such a build (the app's "Rebuild") writes every layer again each time, so
 one is comparable with the next. The Server keeps the five most recent peaks per
 project and image tag for 90 days, in `build-storage-peaks.json` beside the
 `build-storage` directory, and admits the next build without cache of the same
-tag for the largest of them plus a quarter and 2 GiB, between 4 and 96 GiB. A
+tag for the largest of them plus a quarter and 2 GiB, and at least 4 GiB. A
 failed or interrupted build records nothing, because it stopped short of its
 peak. A cached build is never measured or admitted this way: how much it writes
 depends on what the cache still holds, so it keeps the image-size heuristic, as

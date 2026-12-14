@@ -23,11 +23,12 @@ function file() {
 }
 
 describe('build peak history', () => {
-  it('estimates from the largest recent peak with a margin, inside fixed bounds', () => {
+  it('estimates from the largest recent peak with a margin and a floor', () => {
     expect(estimateFromPeaks([])).toBeUndefined();
     expect(estimateFromPeaks([0])).toBe(4 * GiB);
     expect(estimateFromPeaks([4 * GiB, 8 * GiB, 6 * GiB])).toBe(12 * GiB);
-    expect(estimateFromPeaks([200 * GiB])).toBe(96 * GiB);
+    // No ceiling: one would admit a build for less than it is known to need.
+    expect(estimateFromPeaks([200 * GiB])).toBe(252 * GiB);
     // An estimate from damaged figures would admit a build for an invented size.
     expect(estimateFromPeaks([8 * GiB, Number.NaN])).toBeUndefined();
     expect(estimateFromPeaks([-1])).toBeUndefined();
@@ -57,7 +58,8 @@ describe('build peak history', () => {
     now += 91 * DAY;
     expect(history.estimate('k')).toBeUndefined();
     history.record('fresh', GiB);
-    expect(Object.keys(JSON.parse(readFileSync(path, 'utf8')).builds)).toEqual(['fresh']);
+    const stored = JSON.parse(readFileSync(path, 'utf8')) as { builds: Record<string, unknown> };
+    expect(Object.keys(stored.builds)).toEqual(['fresh']);
   });
 
   it('treats an unreadable or malformed history as no evidence', () => {

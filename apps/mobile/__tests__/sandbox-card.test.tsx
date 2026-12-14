@@ -114,6 +114,42 @@ describe('sandbox card', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
+  it('keeps the open sheet on its own problem when the list changes under it', async () => {
+    const rebuild = jest.fn();
+    const start = jest.fn();
+    const refused = { notice: sandboxNotice('rebuild', REFUSED), retry: rebuild };
+    const view = await render(
+      <SandboxCard status={running} needsRepair={false} notices={[refused]} actions={[]} />,
+    );
+    await fireEvent.press(screen.getByText('Rebuild failed'));
+    // The project is read again and another problem now comes first.
+    await view.rerender(
+      <SandboxCard
+        status={running}
+        needsRepair={false}
+        notices={[{ notice: sandboxNotice('start', 'pull failed.'), retry: start }, refused]}
+        actions={[]}
+      />,
+    );
+    expect(screen.getByText('Free on the server')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+    // Not the first problem's action: a position would have started the sandbox.
+    expect(rebuild).toHaveBeenCalledTimes(1);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('says that a failed sandbox failed even when the server gave no reason', async () => {
+    const base = makeDetail();
+    const detail: ProjectDetail = {
+      ...base,
+      project: { ...base.project, state: 'failed', provisionError: null },
+    };
+    mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
+    await render(<ProjectSandboxScreen />);
+    expect(await screen.findByText('Start failed')).toBeOnTheScreen();
+    expect(screen.getByText('The last provisioning attempt failed.')).toBeOnTheScreen();
+  });
+
   it('shows the version only while no update is offered', async () => {
     const view = await render(
       <SandboxCard
