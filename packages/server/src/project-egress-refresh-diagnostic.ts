@@ -73,7 +73,7 @@ function classifyRefreshFailure(cause: unknown, stage: string) {
     return { step, failure: 'health', detail: error.reason };
   if (error instanceof ProjectFenceTransactionError)
     return {
-      step,
+      step: 'netfilter-apply',
       failure: 'netfilter',
       detail: error.evidence.timedOut ? 'timeout' : 'transaction-failed',
       exitCode: error.evidence.exitCode,
