@@ -27,7 +27,13 @@ async function setup(duplicate = false) {
       root,
       truncated: false,
       entries:
-        root === 'knowledge' ? [file('insights/Brief.pdf')] : duplicate ? [file('Brief.pdf')] : [],
+        root !== 'knowledge'
+          ? duplicate
+            ? [file('Brief.pdf')]
+            : []
+          : path === 'insights'
+            ? [file('insights/Brief.pdf')]
+            : [{ ...file('insights'), name: 'insights', kind: 'directory' }],
     })),
   };
   return {
