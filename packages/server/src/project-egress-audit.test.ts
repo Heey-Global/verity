@@ -22,6 +22,7 @@ let store: ProjectEgressStore;
 let host: ProjectEgressStore;
 let requester = admin;
 let now = 1_000;
+type Activity = { events: { kind: string }[] };
 
 beforeAll(async () => {
   ctx = await createTestDb();
@@ -145,7 +146,7 @@ it('records expiry only after its deadline and never duplicates expired or denie
   if (!('id' in pending)) throw new Error('expected a request');
   await store.decide('a', admin, pending.id, pending.revision, false);
   await store.request('a', admin, denied);
-  const { events } = (await app.inject('/projects/a/egress/activity')).json();
+  const { events } = (await app.inject('/projects/a/egress/activity')).json<Activity>();
   expect(events.filter((event: { kind: string }) => event.kind === 'network.expired')).toEqual([
     expect.objectContaining({
       initiator: { kind: 'system', trigger: 'network_expiry' },
@@ -199,7 +200,7 @@ it('records scoped expiry on confirmed retirement and skips it during later clea
   await store.expireSandbox('a', 'generation-one');
   await store.expireSandbox('a', 'generation-one');
   const expired = (await app.inject(path))
-    .json()
+    .json<Activity>()
     .events.filter((event: { kind: string }) => event.kind === 'network.expired');
   expect(expired).toEqual([
     expect.objectContaining({

@@ -36,9 +36,7 @@ it('shows an old unanswered request directly in the session and submits its exac
       duration: 'always',
     }),
   );
-  await waitFor(() =>
-    expect(screen.queryByText('example.com')).toBeNull(),
-  );
+  await waitFor(() => expect(screen.queryByText('example.com')).toBeNull());
 });
 
 it('binds a temporary approval to the session on the visible card', async () => {
