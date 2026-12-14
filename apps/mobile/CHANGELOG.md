@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.102.0](https://github.com/Heey-Global/verity/compare/mobile-v1.101.0...mobile-v1.102.0) (2026-12-14)
+
+
+### Features
+
+* **mobile:** approve protected secrets with Face ID ([#3459](https://github.com/Heey-Global/verity/issues/3459)) ([a81921e](https://github.com/Heey-Global/verity/commit/a81921e70922cfe511f7e8202ed1e6d3d7021c25))
+* **mobile:** catch tokens pasted into a meeting's notes and questions ([#3474](https://github.com/Heey-Global/verity/issues/3474)) ([3e2e8b0](https://github.com/Heey-Global/verity/commit/3e2e8b045979fd746e5d4a1304ef35ee92cc0586))
+* **mobile:** catch tokens pasted into the chat before the agent sees them ([#3472](https://github.com/Heey-Global/verity/issues/3472)) ([fb9a411](https://github.com/Heey-Global/verity/commit/fb9a4111fa219471616327d46c7d0fffd9456681))
+* **mobile:** stop and resume a project's secrets from the app ([#3470](https://github.com/Heey-Global/verity/issues/3470)) ([797af9c](https://github.com/Heey-Global/verity/commit/797af9c5d2a09628b6eacc7116ff36202bf116b2))
+* **opencode:** choose models per provider in one unified OpenCode flow ([#3461](https://github.com/Heey-Global/verity/issues/3461)) ([1c7ab79](https://github.com/Heey-Global/verity/commit/1c7ab794bc7ac216c63861bae8822560f5c88a8c))
+* **safe:** set up a trap secret per project and trip it on the attempt ([#3471](https://github.com/Heey-Global/verity/issues/3471)) ([5db8fd5](https://github.com/Heey-Global/verity/commit/5db8fd51c0f77f2f0c897f8a450cfc7a331d2850))
+* switch on secret protection and replace protected values with Face ID ([#3462](https://github.com/Heey-Global/verity/issues/3462)) ([b39dcd8](https://github.com/Heey-Global/verity/commit/b39dcd84b35f47856af33ed3613df4f20512c28d))
+
+
+### Bug Fixes
+
+* **chat:** open file links directly ([#3489](https://github.com/Heey-Global/verity/issues/3489)) ([63b044b](https://github.com/Heey-Global/verity/commit/63b044ba9d2d14e1aff9575d46f0968f2edc57dd))
+* **deps:** update dependency @expo-google-fonts/inter to v0.4.3 ([#3465](https://github.com/Heey-Global/verity/issues/3465)) ([6b9b66f](https://github.com/Heey-Global/verity/commit/6b9b66f5d0182599160c2421a83782b4025d2590))
+* **mobile:** render links in bold Markdown text ([#3485](https://github.com/Heey-Global/verity/issues/3485)) ([82cf27d](https://github.com/Heey-Global/verity/commit/82cf27d5e1b88ae74cb98e59072e2e9496d922b4))
+* **mobile:** show sandbox rebuilds in project views ([#3496](https://github.com/Heey-Global/verity/issues/3496)) ([3959d6a](https://github.com/Heey-Global/verity/commit/3959d6ad216e92ad6d1ec477958b4c9a682ee7ae))
+* **mobile:** start project sessions in the split pane on wide screens ([#3487](https://github.com/Heey-Global/verity/issues/3487)) ([7ad617b](https://github.com/Heey-Global/verity/commit/7ad617bd69ef4ab4c26cb6b51261d0b4722b7bac))
+* **mobile:** synchronize pull request merge status ([#3490](https://github.com/Heey-Global/verity/issues/3490)) ([46bc6b0](https://github.com/Heey-Global/verity/commit/46bc6b0bc13f0bc2ff52971a04780e3f3ea56a6f))
+
 ## [1.101.0](https://github.com/Heey-Global/verity/compare/mobile-v1.100.0...mobile-v1.101.0) (2026-12-12)
 
 
