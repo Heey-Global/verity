@@ -188,9 +188,11 @@ export function NetworkApprovalPrompt({
               ),
             }}
           />
-          <Text variant="subtitle" tone="default">
-            The agent retries automatically after approval.
-          </Text>
+          {sessionId ? (
+            <Text variant="subtitle" tone="default">
+              The agent retries automatically after approval.
+            </Text>
+          ) : null}
           {pending.length > 1 ? (
             <Text>{`${pending.length} network requests awaiting a decision`}</Text>
           ) : null}

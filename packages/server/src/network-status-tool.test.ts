@@ -31,7 +31,8 @@ const request = (patch: Partial<EgressPolicy['requests'][string]> = {}) => ({
 });
 
 describe('networkDestinationStatus', () => {
-  const status = (p: EgressPolicy) => networkDestinationStatus(p, target, NOW);
+  const status = (p: EgressPolicy, generation: string | undefined = 'g1') =>
+    networkDestinationStatus(p, target, NOW, generation);
 
   it('lets a host block win over a standing grant', () => {
     // A blocked host keeps old grants in some stored states; the agent must still
@@ -62,6 +63,15 @@ describe('networkDestinationStatus', () => {
     expect(status(policy({ grants: [grant({ expiresAt: 0, lifetime, expiredAt: 5 })] }))).toBe(
       'not_requested',
     );
+  });
+
+  it('ignores a temporary grant of a retired sandbox that was never expired', () => {
+    // Expiring a retired generation's rules can fail after the host retired it. Admission
+    // then refuses the grant, so the agent must not be told the destination is allowed.
+    const lifetime = { sessionId: 'session-a', sandboxGeneration: 'g1' };
+    const p = policy({ grants: [grant({ expiresAt: 0, lifetime })] });
+    expect(status(p, 'g2')).toBe('not_requested');
+    expect(networkDestinationStatus(p, target, NOW, undefined)).toBe('not_requested');
   });
 
   it('never matches another port or protocol of the same host', () => {
@@ -99,7 +109,12 @@ describe('createNetworkStatusTool', () => {
       projectEgress: { readForAdmission },
     } as unknown as Pick<EventStore, 'getSession' | 'getProject' | 'projectEgress'>;
     const sandboxProtection = vi.fn().mockResolvedValue('protected' as const);
-    const tool = createNetworkStatusTool({ store, sandboxProtection, now: () => NOW });
+    const tool = createNetworkStatusTool({
+      eventStore: store,
+      projectSandboxProtection: sandboxProtection,
+      projectEgressGeneration: async () => 'g1',
+      now: () => NOW,
+    });
     return { tool, readForAdmission, sandboxProtection };
   };
   const input = (requestPatch: Record<string, unknown> = {}) => ({
@@ -123,6 +138,8 @@ describe('createNetworkStatusTool', () => {
   it('refuses a session that no longer belongs to the calling project', async () => {
     const { tool, readForAdmission } = setup('project-b');
     await expect(tool.invoke(input())).rejects.toBeInstanceOf(ControlPlaneSessionAuthorityError);
+    // A project named in the arguments is refused by the schema, never followed.
+    await expect(setup().tool.invoke(input({ projectId: 'project-b' }))).rejects.toThrow();
     expect(readForAdmission).not.toHaveBeenCalled();
   });
 
@@ -134,7 +151,6 @@ describe('createNetworkStatusTool', () => {
     await expect(tool.invoke(input({ host: '*.example.com' }))).rejects.toBeInstanceOf(
       ControlPlaneSessionAuthorityError,
     );
-    await expect(tool.invoke(input({ projectId: 'other' }))).rejects.toThrow();
     expect(readForAdmission).not.toHaveBeenCalled();
   });
 

@@ -787,10 +787,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
       warn: (err) => app.log.warn({ err }, 'Agent vulnerability scan failed'),
     });
     const networkShareTool = createServerNetworkShareTool(deps, app.log);
-    const networkStatusTool = createNetworkStatusTool({
-      store: deps.eventStore,
-      sandboxProtection: deps.projectSandboxProtection,
-    });
+    const networkStatusTool = createNetworkStatusTool(deps);
     const gateway = createMcpGateway({
       ...gatewayDeps,
       capabilityVersionForCaller: async (caller) => {

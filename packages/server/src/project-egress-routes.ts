@@ -121,7 +121,8 @@ export function registerProjectEgressRoutes(
       );
       // The decision is saved either way; a session that cannot continue is no error.
       const resumed =
-        input.allow && input.resumeSessionId !== undefined && resume
+        // Only an explicit duration tells the agent truthfully how long the approval lasts.
+        input.allow && input.duration !== undefined && input.resumeSessionId !== undefined && resume
           ? await resume({
               projectId,
               sessionId: input.resumeSessionId,

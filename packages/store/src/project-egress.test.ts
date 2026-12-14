@@ -292,20 +292,31 @@ it('ends temporary access on retirement without changing an unrelated generation
   expect(retry).toMatchObject({ status: 'pending', sandboxGeneration: 'generation-new' });
 });
 
-it('never lets a full audit outbox block a write that changes no rule', async () => {
+it('never lets a full audit outbox keep a temporary rule alive', async () => {
   // Session deletion and moves expire temporary rules inside their own transaction. A
-  // capacity refusal there would make an unrelated session impossible to delete.
+  // capacity refusal there would block the deletion or leave the session's rule in force.
   const queued = Array.from({ length: 10_001 }, (_, index) => ({
     kind: 'requested',
     userId: null,
     recordedAt: index,
     target: { host: 'queued.example.com', protocol: 'tcp', port: 443 },
   }));
-  const state = { revision: 0, requests: {}, grants: [], auditOutbox: queued };
+  const temporary = {
+    id: '44444444-4444-4444-8444-444444444444',
+    target: { host: 'temporary.example.com', protocol: 'tcp', port: 443 },
+    approvedBy: admin,
+    approvedAt: 1,
+    expiresAt: 0,
+    lifetime: { sessionId: 'owning-session', sandboxGeneration: 'g1' },
+  };
+  const state = { revision: 0, requests: {}, grants: [temporary], auditOutbox: queued };
   await sql`insert into project_egress_policy(project_id, state) values ('b', ${JSON.stringify(state)}::jsonb)
     on conflict (project_id) do update set state = excluded.state`.execute(ctx.db);
-  await expect(
-    ctx.db.transaction().execute((tx) => store.expireSession(tx, 'b', 'unrelated-session')),
-  ).resolves.toBeUndefined();
+  await ctx.db.transaction().execute((tx) => store.expireSession(tx, 'b', 'unrelated-session'));
+  await ctx.db.transaction().execute((tx) => store.expireSession(tx, 'b', 'owning-session'));
+  const after = await store.readForAdmission('b');
+  expect(after.grants).toContainEqual(
+    expect.objectContaining({ id: temporary.id, expiredAt: expect.any(Number) }),
+  );
   await expect(store.request('b', admin, target)).rejects.toMatchObject({ code: 'capacity' });
 });

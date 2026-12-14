@@ -43,13 +43,15 @@ const NOTES: Record<NetworkDestinationStatus, string> = {
     'No current request or approval exists. A protected sandbox requests approval when it looks up the host; tell the user if the connection keeps failing.',
 };
 
-/** Classify one destination against the stored policy. A temporary grant lasts until
- *  the session it was approved in ends or the sandbox restarts, but while it lasts the
- *  whole project sandbox may connect: the network belongs to the sandbox, not a session. */
+/** Classify one destination the way admission does. A temporary grant lasts until the
+ *  session it was approved in ends or the sandbox restarts; while it lasts the whole
+ *  sandbox may connect, because the network belongs to the sandbox, not a session.
+ *  Like admission, it counts only for the sandbox generation it was approved for. */
 export function networkDestinationStatus(
   policy: EgressPolicy,
   target: { host: string; protocol: 'tcp' | 'udp'; port: number },
   now: number,
+  sandboxGeneration: string | undefined,
 ): NetworkDestinationStatus {
   if (policy.blockedHosts?.[target.host]) return 'blocked';
   const key = egressTargetKey(target);
@@ -57,7 +59,8 @@ export function networkDestinationStatus(
   for (const grant of policy.grants) {
     if (grant.revokedAt !== undefined || grant.expiredAt !== undefined) continue;
     if (egressTargetKey(grant.target) !== key) continue;
-    if (grant.lifetime !== undefined) lifetime = true;
+    if (grant.lifetime !== undefined)
+      lifetime ||= grant.lifetime.sandboxGeneration === sandboxGeneration;
     else if (grant.expiresAt === null || grant.expiresAt > now) return 'allowed';
   }
   if (lifetime) return 'allowed_for_now';
@@ -72,13 +75,15 @@ export function networkDestinationStatus(
 /** Read-only destination status for an agent in a project session. It names no
  *  project or session itself: both come from the authenticated gateway call. */
 export function createNetworkStatusTool(deps: {
-  store: Pick<EventStore, 'getSession' | 'getProject' | 'projectEgress'>;
-  sandboxProtection?: ((project: ProjectRecord) => Promise<SandboxProtection>) | undefined;
+  eventStore: Pick<EventStore, 'getSession' | 'getProject' | 'projectEgress'>;
+  projectSandboxProtection?: ((project: ProjectRecord) => Promise<SandboxProtection>) | undefined;
+  /** The generation the host egress service fences; undefined without protection. */
+  projectEgressGeneration?: ((projectId: string) => Promise<string | undefined>) | undefined;
   now?: () => number;
 }) {
   const authorize = async (input: Input) => {
     const request = networkStatusRequestSchema.parse(input.request);
-    const session = await deps.store.getSession(input.sessionId);
+    const session = await deps.eventStore.getSession(input.sessionId);
     if (session?.projectId !== input.projectId)
       throw new ControlPlaneSessionAuthorityError(
         'Network status is restricted to the calling project session.',
@@ -103,14 +108,17 @@ export function createNetworkStatusTool(deps: {
           );
         throw error;
       }
-      // The session's own project, read without a user's management rights: the
-      // agent only learns the state of a destination it already tried to reach.
-      const policy = await deps.store.projectEgress.readForAdmission(input.projectId);
-      const status = networkDestinationStatus(policy, target, (deps.now ?? Date.now)());
-      const project = await deps.store.getProject(input.projectId);
+      // The session's own project, read without a user's management rights. Any agent of
+      // the project may ask about any host: the rules are visible to every project reader.
+      const policy = await deps.eventStore.projectEgress.readForAdmission(input.projectId);
+      const generation = await deps
+        .projectEgressGeneration?.(input.projectId)
+        .catch(() => undefined);
+      const status = networkDestinationStatus(policy, target, (deps.now ?? Date.now)(), generation);
+      const project = await deps.eventStore.getProject(input.projectId);
       const sandbox =
-        project && deps.sandboxProtection
-          ? await deps.sandboxProtection(project).catch(() => 'unknown' as const)
+        project && deps.projectSandboxProtection
+          ? await deps.projectSandboxProtection(project).catch(() => 'unknown' as const)
           : 'unknown';
       return { target, status, sandbox, note: NOTES[status] };
     },

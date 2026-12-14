@@ -1,4 +1,4 @@
-import type { EgressGrant, EgressTarget, ProjectEgressStore } from '@verity/store';
+import type { EgressGrant, EgressPolicy, EgressTarget, ProjectEgressStore } from '@verity/store';
 import {
   ProjectEgressFence,
   type ProjectFenceBinding,
@@ -36,9 +36,11 @@ export function createProjectEgressAdmission(options: {
   }));
   // Both admission reads append the same system grants, so currency still compares equal.
   // A persisted grant can never claim a system id and its exemptions.
-  const withSystem = (grants: readonly EgressGrant[]) => [
+  // A blocked host admits nothing, even if a stored grant for it survived the block.
+  const withSystem = ({ grants, blockedHosts }: Pick<EgressPolicy, 'grants' | 'blockedHosts'>) => [
     ...grants.flatMap((grant) => {
       if (grant.id.startsWith('system:') || grant.expiredAt !== undefined) return [];
+      if (blockedHosts?.[grant.target.host]) return [];
       if (grant.lifetime === undefined) return [grant];
       return grant.lifetime.sandboxGeneration === binding.generation
         ? [{ ...grant, expiresAt: null }]
@@ -66,7 +68,7 @@ export function createProjectEgressAdmission(options: {
       // A revision identifies the complete persisted grant set, not caller authority.
       return (
         refreshing === lifecycle &&
-        JSON.stringify(withSystem(policy.grants)) === JSON.stringify(snapshot.grants)
+        JSON.stringify(withSystem(policy)) === JSON.stringify(snapshot.grants)
       );
     },
   });
@@ -88,7 +90,7 @@ export function createProjectEgressAdmission(options: {
           await fence.refresh({
             binding,
             revision: policy.revision,
-            grants: withSystem(policy.grants),
+            grants: withSystem(policy),
             // An unreachable system target excludes only itself, never the project's grants.
             system: system.map((grant) => grant.id),
           });

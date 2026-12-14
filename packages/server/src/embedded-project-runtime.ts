@@ -31,6 +31,7 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
 }): Pick<
   ServerDeps,
   | 'projectSandboxProtection'
+  | 'projectEgressGeneration'
   | 'sandboxUpdates'
   | 'workspaceDir'
   | 'provisioner'
@@ -51,6 +52,8 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
     resolvePreviewUser,
   } = ctx;
   return {
+    projectEgressGeneration: async (projectId) =>
+      (await ctx.projectEgress?.current(projectId))?.generation,
     ...(projectDocker !== undefined
       ? {
           projectSandboxProtection: async (project: ProjectRecord) => {

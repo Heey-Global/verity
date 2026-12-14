@@ -236,9 +236,12 @@ export class ProjectEgressStore {
           if (pending.length) await this.auditWriter(tx, projectId, pending);
         } else {
           const pending = [...queued, ...projectEgressHostAuditChanges(changes)];
-          // A full outbox refuses new audited changes, never a write that changes nothing:
-          // session deletion and moves pass through here inside their own transactions.
-          if (changes.length && pending.length > MAX_AUDIT_OUTBOX)
+          // A full outbox refuses new decisions, never an expiry: session deletion, moves and
+          // sandbox retirement end temporary rules here, and must not keep them alive.
+          if (
+            changes.some((change) => change.kind !== 'expired') &&
+            pending.length > MAX_AUDIT_OUTBOX
+          )
             throw new ProjectEgressError('capacity');
           if (pending.length) stored = { ...state, auditOutbox: pending };
         }

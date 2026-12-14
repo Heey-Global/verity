@@ -25,7 +25,8 @@ it('shows an old unanswered request directly in the session and submits its exac
   await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
   await screen.findByText('example.com');
   expect(screen.getByText('Every session and background process')).toBeTruthy();
-  expect(screen.getByText('The agent retries automatically after approval.')).toBeTruthy();
+  // Without a session nothing continues after approval, so nothing may promise it.
+  expect(screen.queryByText('The agent retries automatically after approval.')).toBeNull();
   client.getProjectEgress.mockResolvedValue({ ...policy, requests: {} });
   await fireEvent.press(screen.getByText('Always allow'));
   await waitFor(() =>
@@ -53,6 +54,7 @@ it('binds a temporary approval to the session on the visible card', async () => 
     />,
   );
   expect(screen.queryByText('Allow for one hour')).toBeNull();
+  expect(await screen.findByText('The agent retries automatically after approval.')).toBeTruthy();
   await fireEvent.press(await screen.findByText('Allow for now'));
   expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
     requestId: request.id,

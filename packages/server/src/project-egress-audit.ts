@@ -131,11 +131,15 @@ export function registerProjectEgressActivity(
     const projectId = params.data.id;
     const userId = request.localUserId;
     if (!userId) return reply.code(403).send({ error: 'forbidden' });
+    // Flushing only records what already happened and reveals nothing, so it runs in its
+    // own transaction: a failure there must not abort the read or hide the log.
+    await store.flushAuditOutbox(projectId).catch((err: unknown) => {
+      request.log.warn({ err }, 'Could not record pending network audit events');
+    });
     try {
-      const page = await store.withReadAccess(projectId, userId, async (tx) => {
-        await store.flushAuditOutbox(projectId, tx);
-        return log.listEvents({ ...query.data, domain: 'network', projectId }, tx);
-      });
+      const page = await store.withReadAccess(projectId, userId, (tx) =>
+        log.listEvents({ ...query.data, domain: 'network', projectId }, tx),
+      );
       void reply.header('cache-control', 'no-store');
       return {
         events: await Promise.all(page.events.map((event) => auditEventView(event, userId))),
