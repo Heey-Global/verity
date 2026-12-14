@@ -341,7 +341,14 @@ function Inline({
         }
         if (span.t === 'code') {
           return (
-            <Text key={i} style={[styles.mdCode, { color: theme.colors.signature }]}>
+            <Text
+              key={i}
+              style={[
+                styles.mdCode,
+                span.bold && styles.mdCodeBold,
+                { color: theme.colors.signature },
+              ]}
+            >
               <HighlightedSearchText text={span.text} />
             </Text>
           );
@@ -359,6 +366,7 @@ function Inline({
               key={i}
               style={[
                 asLink ? styles.mdLink : styles.mdReference,
+                span.bold && styles.mdBold,
                 { color: asLink ? theme.colors.action : theme.colors.signature },
               ]}
               // openURL rejects only if no handler can open it (no browser); swallow
@@ -435,6 +443,9 @@ const styles = StyleSheet.create((theme) => ({
   mdCode: {
     fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
     fontSize: theme.typography.bodySmall.fontSize,
+  },
+  mdCodeBold: {
+    fontWeight: '700',
   },
   mdLink: {
     textDecorationLine: 'underline',

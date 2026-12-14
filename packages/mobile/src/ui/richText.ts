@@ -95,8 +95,9 @@ export function markdownSectionTitle(line: string): string | null {
  * (a markdown `[label](url)` or a bare `https://…` URL). A `link` carries both its
  * display `text` and the `url` to open on tap. */
 export type InlineSpan =
-  | { t: 'plain' | 'bold' | 'code'; text: string }
-  | { t: 'link'; text: string; url: string; external: boolean };
+  | { t: 'plain' | 'bold'; text: string }
+  | { t: 'code'; text: string; bold?: true }
+  | { t: 'link'; text: string; url: string; external: boolean; bold?: true };
 
 // One pass, in precedence order: `**bold**`, `` `code` ``, a markdown
 // `[label](target)`, then a bare `http(s)://…` URL. Code is matched before bare URLs
@@ -121,15 +122,24 @@ const TRAILING_PUNCT = /[.,;:!?)]+$/;
  * headings, lists, code fences, tables — are handled by the renderer around this;
  * this is inline-only.)
  */
-export function parseInline(text: string): InlineSpan[] {
+export function parseInline(
+  text: string,
+  { parseBoldContents = true }: { parseBoldContents?: boolean } = {},
+): InlineSpan[] {
   const spans: InlineSpan[] = [];
   let last = 0;
-  let match: RegExpExecArray | null;
-  INLINE.lastIndex = 0;
-  while ((match = INLINE.exec(text)) !== null) {
+  for (const match of text.matchAll(INLINE)) {
     if (match.index > last) spans.push({ t: 'plain', text: text.slice(last, match.index) });
-    if (match[1] !== undefined) {
+    if (match[1] !== undefined && !parseBoldContents) {
       spans.push({ t: 'bold', text: match[1] });
+    } else if (match[1] !== undefined) {
+      for (const span of parseInline(match[1])) {
+        if (span.t === 'link' || span.t === 'code') {
+          spans.push({ ...span, bold: true });
+        } else {
+          spans.push(span.t === 'plain' ? { t: 'bold', text: span.text } : span);
+        }
+      }
     } else if (match[2] !== undefined) {
       spans.push({ t: 'code', text: match[2] });
     } else if (match[3] !== undefined && match[4] !== undefined) {
