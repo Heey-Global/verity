@@ -18,17 +18,38 @@ export type ProjectEgressAuditWriter = (
   changes: readonly ProjectEgressAuditChange[],
 ) => Promise<void>;
 
-/** The host-owned queue must never assert a human decision or actor. */
+const finite = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+const hostName = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 253;
+
+/** The host-owned queue must never assert a human decision or actor. Entries are rebuilt
+ *  from checked fields: one malformed entry must not refuse every later policy write,
+ *  session deletion and move included, because the audit schema rejects it. */
 export function projectEgressHostAuditChanges(
   changes: readonly ProjectEgressAuditChange[],
 ): ProjectEgressAuditChange[] {
-  return changes
-    .filter(
-      ({ userId, kind }) =>
-        userId === null &&
-        (kind === 'requested' || kind === 'lookup_blocked' || kind === 'expired'),
-    )
-    .map((change) => ({ ...change, userId: null }));
+  return changes.flatMap((change): ProjectEgressAuditChange[] => {
+    const { kind, recordedAt, target } = change as Partial<ProjectEgressAuditChange>;
+    if (change.userId !== null || !finite(recordedAt) || typeof target !== 'object' || !target)
+      return [];
+    if (!hostName(target.host)) return [];
+    if (kind === 'lookup_blocked')
+      return [{ userId: null, recordedAt, kind, target: { host: target.host } }];
+    if (kind !== 'requested' && kind !== 'expired') return [];
+    const { protocol, port } = target as Partial<EgressTarget>;
+    if ((protocol !== 'tcp' && protocol !== 'udp') || !Number.isInteger(port)) return [];
+    const expiresAt = (change as { expiresAt?: unknown }).expiresAt;
+    return [
+      {
+        userId: null,
+        recordedAt,
+        kind,
+        target: { host: target.host, protocol, port: port! },
+        ...(expiresAt === null || finite(expiresAt) ? { expiresAt } : {}),
+      },
+    ];
+  });
 }
 
 export function projectEgressAuditChanges(

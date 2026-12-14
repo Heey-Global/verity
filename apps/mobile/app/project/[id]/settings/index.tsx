@@ -450,8 +450,8 @@ function ProjectSettingsIndexView({
                 onPress={() => to('/project/[id]/settings/sandbox')}
               />
             ) : null}
-            {/* Managers decide destinations for every project kind, as on the Sandbox page before. */}
-            {access.manage || project.kind !== 'control_plane' ? (
+            {/* Whoever reached destinations on the Sandbox page before still reaches them here. */}
+            {access.manage || access.remove || project.kind !== 'control_plane' ? (
               <SettingsNavRow
                 icon={FIREWALL_ICON}
                 title="Network"
