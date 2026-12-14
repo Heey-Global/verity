@@ -45,13 +45,14 @@ it('resolves a unique exact match inside the project Wiki', async () => {
       entry('insights/Workshop brief.pdf'),
       entry('insights/Workshop brief.pdf.md'),
     ],
-    'worktree:': [entry('workshop brief.pdf')],
+    'worktree:': [entry('workshop brief.pdf'), entry('node_modules', 'directory')],
   });
   await expect(result).resolves.toEqual({
     kind: 'found',
     target: { root: 'knowledge', path: 'insights/Workshop brief.pdf' },
   });
   expect(listSessionFiles).not.toHaveBeenCalledWith('session', '.text', 'knowledge');
+  expect(listSessionFiles).not.toHaveBeenCalledWith('session', 'node_modules', 'worktree');
 });
 
 it('refuses to open either file when session and project have the same name', async () => {

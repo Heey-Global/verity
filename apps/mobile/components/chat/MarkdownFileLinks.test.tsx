@@ -9,7 +9,7 @@ it('opens an explicit target directly and sends legacy file names to lookup', as
   await render(
     <MarkdownText
       content={[
-        '[Brief](/knowledge/insights/Workshop%20brief.pdf)',
+        '[Brief](verity-file:/knowledge/insights/Workshop%20brief.pdf)',
         'File: `Agenda.md`',
         'Command: `npm run build`',
         '| Image |',

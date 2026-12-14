@@ -52,6 +52,8 @@ export async function resolveChatFileName({
         // has its own scope and is available by explicit link only.
         if (root === 'knowledge' && path === '' && ['.text', 'shared'].includes(entry.name))
           continue;
+        // Dependency inventories are only addressable by explicit path.
+        if (root === 'worktree' && entry.name === 'node_modules') continue;
         queue.push({ path: entry.path, root });
       } else if (entry.kind === 'file' && entry.name === name) {
         if (target) return { kind: 'ambiguous' };
