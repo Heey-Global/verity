@@ -1,13 +1,13 @@
 {
   "schema": 2,
   "product": "mobile-native",
-  "version": "1.99.0",
-  "source": "5fbe9a0f15fc170d612b4b0d28f52a1c6a0a866d",
+  "version": "1.100.0",
+  "source": "5e2c651296f7fead619e22f470bd739d747670d5",
   "appId": "6807746931",
-  "buildNumber": "95",
+  "buildNumber": "96",
   "artifact": {
-    "sha256": "e5fb8f99c9d9ab2e6b2bcf9a4493bb39a31c0b10e51eab786a6e1d471f9de23c",
-    "id": 15716585361
+    "sha256": "21f802a4c25feaca6612dccf69ee69d83cd4fedaeba7db61050d95d1c2e2edfd",
+    "id": 15977642891
   },
-  "releasePr": 3213
+  "releasePr": 3323
 }

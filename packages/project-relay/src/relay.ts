@@ -135,6 +135,7 @@ const FORWARDED_RESPONSE_HEADERS = new Set([
   'mcp-session-id',
   'retry-after',
 ]);
+const PROJECT_REPO_PATH = '/internal/project/repo';
 const MCP_PROXY_PATH = '/internal/mcp-proxy';
 const MCP_PROXY_MAX_RESPONSE_BYTES = 256 * 1024 * 1024;
 const MCP_PROXY_TIMEOUT_MS = 8 * 60 * 60_000 + 60_000;
@@ -147,7 +148,9 @@ export interface RelayLimits {
   maxConnections: number;
   /** In-flight budget for {@link BROKER_DECISION_ROUTES}, held apart from `maxConnections`. */
   maxDecisionRequests: number;
+  maxRepositoryCheckouts: number;
   requestTimeoutMs: number;
+  repositoryCheckoutTimeoutMs: number;
   /** Upstream deadline for {@link BROKER_DECISION_ROUTES}. */
   decisionTimeoutMs: number;
   headersTimeoutMs: number;
@@ -161,7 +164,9 @@ export const RELAY_LIMITS: Readonly<RelayLimits> = Object.freeze({
   // A parked call holds its slot for as long as the operator takes to answer, so it gets a
   // budget of its own: pending permission cards can never starve git-sign, nor the reverse.
   maxDecisionRequests: 8,
+  maxRepositoryCheckouts: 2,
   requestTimeoutMs: 15_000,
+  repositoryCheckoutTimeoutMs: 120_000,
   // Turn-sized, on the same scale as CLAUDE_RELAY_LIMITS.idleTimeoutMs: long enough that a
   // card answered at human speed still returns its answer, bounded so a card nobody answers
   // eventually releases the slot. The Server's own park has no deadline, so a call cut off
@@ -208,6 +213,7 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
   const connections = new Set<Socket>();
   let inFlightRequests = 0;
   let inFlightDecisions = 0;
+  let inFlightCheckouts = 0;
   let artifactTransfers = 0;
   const server = createHttpServer(
     { maxHeaderSize: 16 * 1024, requireHostHeader: true },
@@ -232,26 +238,34 @@ export function createBrokerRelayServer(options: BrokerRelayOptions = {}): HttpS
       if (parked) inFlightDecisions += 1;
       else inFlightRequests += 1;
       let released = false;
+      let checkout = false;
+      const reserveCheckout = (): boolean => {
+        if (released || inFlightCheckouts >= limits.maxRepositoryCheckouts) return false;
+        // Hold the ordinary slot while receiving the bounded body, then transfer
+        // the request once its action is known. A clone can call back for credentials.
+        inFlightRequests -= 1;
+        inFlightCheckouts += 1;
+        checkout = true;
+        return true;
+      };
       const release = (): void => {
         if (released) return;
         released = true;
         if (artifact) artifactTransfers--;
-        if (parked) {
-          inFlightDecisions -= 1;
-          request.socket.setTimeout(limits.idleTimeoutMs);
-        } else {
-          inFlightRequests -= 1;
-        }
+        if (parked) inFlightDecisions -= 1;
+        else if (checkout) inFlightCheckouts -= 1;
+        else inFlightRequests -= 1;
+        if (parked || checkout) request.socket.setTimeout(limits.idleTimeoutMs);
       };
       response.once('finish', release);
       response.once('close', release);
-      void relayBrokerRequest(request, response, socketPath, limits, parked);
+      void relayBrokerRequest(request, response, socketPath, limits, parked, reserveCheckout);
     },
   );
   trackedConnections.set(server, connections);
-  // Both budgets can be spent at once: a parked brokered call must not consume the TCP
-  // connection a git-sign needs, or the split above would be undone one layer down.
-  server.maxConnections = limits.maxConnections + limits.maxDecisionRequests;
+  // Reserve TCP capacity for ordinary calls while decisions and checkouts wait.
+  server.maxConnections =
+    limits.maxConnections + limits.maxDecisionRequests + limits.maxRepositoryCheckouts;
   // Bounds only the receipt of a request (the slowloris guard), never the wait for its
   // response, so a parked call is unaffected and this stays on the short profile.
   server.requestTimeout = limits.requestTimeoutMs;
@@ -427,13 +441,27 @@ export async function startRelay(
   };
 }
 
+class BrokerTimeoutError extends Error {}
+
+function isRepositoryOpen(body: Buffer): boolean {
+  try {
+    const payload = JSON.parse(body.toString('utf8')) as { action?: unknown } | null;
+    return payload?.action === 'repository.open';
+  } catch {
+    // Let the upstream route validate malformed requests under the normal deadline.
+    return false;
+  }
+}
+
 async function relayBrokerRequest(
   request: IncomingMessage,
   response: ServerResponse,
   socketPath: string,
   limits: RelayLimits,
   parked: boolean,
+  reserveCheckout: () => boolean,
 ): Promise<void> {
+  let repositoryOpen = false;
   try {
     const method = request.method ?? '';
     const path = request.url ?? '';
@@ -460,16 +488,28 @@ async function relayBrokerRequest(
     }
     const body = await readBounded(request, limits.maxBodyBytes);
     const mcpProxy = path === MCP_PROXY_PATH;
-    // The idle reaper counts silence, and a request waiting on a permission card is silent
-    // by definition. Lift it only now: until the body is in, silence is a stalled sender
-    // rather than a pending decision, and the short profile is the right guard for that.
-    // `server.requestTimeout` bounds receipt either way; both are restored on release.
-    //
-    // The reprieve runs one short broker profile past the upstream deadline, so the two
-    // reapers cannot race: the deadline always fires first and the caller is told 502,
-    // rather than having the connection pulled out from under it at the same instant.
-    if (parked) request.socket.setTimeout(limits.decisionTimeoutMs + limits.requestTimeoutMs);
-    else if (mcpProxy) request.socket.setTimeout(MCP_PROXY_IDLE_TIMEOUT_MS);
+    repositoryOpen = path === PROJECT_REPO_PATH && isRepositoryOpen(body);
+    if (repositoryOpen && !reserveCheckout()) {
+      if (!response.destroyed)
+        drainAndReject(
+          request,
+          response,
+          503,
+          'repository checkout capacity reached; retry repository open',
+        );
+      return;
+    }
+    let upstreamTimeoutMs = limits.requestTimeoutMs;
+    // A checkout or permission decision can be silent while the server works. Extend
+    // the downstream idle limit only after receipt so stalled uploads stay bounded.
+    // Leave room after the upstream deadline to deliver an HTTP error before closing.
+    if (parked || repositoryOpen) {
+      upstreamTimeoutMs = parked ? limits.decisionTimeoutMs : limits.repositoryCheckoutTimeoutMs;
+      request.socket.setTimeout(upstreamTimeoutMs + limits.requestTimeoutMs);
+    } else if (mcpProxy) {
+      upstreamTimeoutMs = MCP_PROXY_TIMEOUT_MS;
+      request.socket.setTimeout(MCP_PROXY_IDLE_TIMEOUT_MS);
+    }
     await forwardBrokerRequest(
       response,
       socketPath,
@@ -482,7 +522,7 @@ async function relayBrokerRequest(
         : path.startsWith('/internal/package-artifacts/')
           ? { ...limits, maxResponseBytes: 32 * 1024 * 1024 }
           : limits,
-      parked ? limits.decisionTimeoutMs : mcpProxy ? MCP_PROXY_TIMEOUT_MS : limits.requestTimeoutMs,
+      upstreamTimeoutMs,
       mcpProxy || path.startsWith('/internal/package-artifacts/'),
     );
   } catch (error) {
@@ -494,11 +534,17 @@ async function relayBrokerRequest(
       return;
     }
     const tooLarge = error instanceof RelayLimitError;
-    response.writeHead(tooLarge ? 413 : 502, {
+    const checkoutTimedOut = repositoryOpen && error instanceof BrokerTimeoutError;
+    response.writeHead(tooLarge ? 413 : checkoutTimedOut ? 504 : 502, {
       connection: 'close',
       'content-type': 'application/json',
     });
-    response.end(tooLarge ? '{"error":"request too large"}' : '{"error":"broker unavailable"}');
+    const message = checkoutTimedOut
+      ? 'repository checkout timed out waiting for the server; run repository open again to rejoin or reuse the checkout'
+      : tooLarge
+        ? 'request too large'
+        : 'broker unavailable';
+    response.end(JSON.stringify({ error: message }));
   }
 }
 
@@ -591,10 +637,10 @@ function forwardBrokerRequest(
     // listener would hold the event loop open for the rest of it. The listening server is
     // what keeps the process alive while a call is genuinely in flight.
     const deadline = setTimeout(
-      () => upstream.destroy(new Error('broker deadline exceeded')),
+      () => upstream.destroy(new BrokerTimeoutError('broker deadline exceeded')),
       upstreamTimeoutMs,
     ).unref();
-    upstream.once('timeout', () => upstream.destroy(new Error('broker idle timeout')));
+    upstream.once('timeout', () => upstream.destroy(new BrokerTimeoutError('broker idle timeout')));
     upstream.once('error', (error) => settle(error));
     response.once('close', onClientGone);
     if (path.startsWith('/internal/package-artifacts/')) {

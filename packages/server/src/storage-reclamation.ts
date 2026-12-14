@@ -121,15 +121,19 @@ export class StorageReclamation {
           runnerCacheBytes: runnerCaches?.removedBytes ?? null,
         },
         filesystemFreeBytesChange: before === null || after === null ? null : after - before,
-        retainedPins: report.keptImageReasons.map((pin) => ({
-          ...pin,
-          reason: pin.containers
-            .map(
-              (name) =>
-                `${name}: ${report.retainedContainers?.find((c) => c.name === name)?.reason ?? 'Container reference retained; state changed or ownership could not be verified'}`,
-            )
-            .join('; '),
-        })),
+        // Only container pins block reclamation; retention reasons are diagnostics.
+        retainedPins: report.keptImageReasons
+          .filter((pin) => pin.containers.length > 0)
+          .map(({ imageId, containers }) => ({
+            imageId,
+            containers,
+            reason: containers
+              .map(
+                (name) =>
+                  `${name}: ${report.retainedContainers?.find((c) => c.name === name)?.reason ?? 'Container reference retained; state changed or ownership could not be verified'}`,
+              )
+              .join('; '),
+          })),
         blockers,
       },
     };

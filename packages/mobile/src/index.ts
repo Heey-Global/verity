@@ -234,6 +234,23 @@ export {
 } from './ui/modelPicker.js';
 export { secretGrantScopes, type StandingSecretGrantScope } from './ui/secretGrantScopes.js';
 export {
+  secretDestinationOffer,
+  type SecretDestinationOffer,
+} from './ui/secretDestinationOffer.js';
+export {
+  plaintextReasonSentence,
+  secretDeliveryOf,
+  secretPlaintextEntries,
+  type SecretDeliveryEntry,
+  type SecretPlaceholderEntry,
+  type SecretPlaintextEntry,
+} from './ui/secretDelivery.js';
+export {
+  SECRET_DESTINATION_LIMIT,
+  suggestDestinations,
+  type DestinationSuggestion,
+} from './ui/destinationCatalog.js';
+export {
   brokeredAuthSentence,
   brokeredHttpSummary,
   brokeredHttpTitle,
@@ -654,6 +671,17 @@ export {
   type ProjectDopplerBinding,
 } from './doppler-api.js';
 export * from './safe-secrets-api.js';
+export * from './safe-emergency-api.js';
+export type { SafeDecoyState } from './safe-decoy-api.js';
+export * from './safe-approval-devices-api.js';
+export * from './secret-use-approval.js';
+export {
+  findPastedSecrets,
+  replacePastedSecret,
+  secretMention,
+  uniqueSecretName,
+  type PastedSecret,
+} from '@verity/secret-contracts';
 export {
   networkShareConnectionSchema,
   projectNetworkShareFolderSchema,
@@ -818,6 +846,12 @@ export type { TransportLane, TransportRequestInit } from './api.js';
 export { sameSnapshotValue, reuseSnapshotRecords } from './snapshotIdentity.js';
 
 export { matrixSendSummary, type MatrixSendSummary } from './ui/matrixSendSummary.js';
+export {
+  dockerRequestSummary,
+  quoteDockerCommand,
+  type DockerRequestOperation,
+  type DockerRequestSummary,
+} from './ui/dockerRequestSummary.js';
 export {
   NETWORK_SHARE_DELETE_WARNING,
   NETWORK_SHARE_FOLDER_DELETE_WARNING,
@@ -1037,3 +1071,4 @@ export {
   type ProjectMcpBinding,
   type ProjectMcpServer,
 } from './project-mcp-api.js';
+export type { ReplacedRepository } from './replaced-repository-client.js';

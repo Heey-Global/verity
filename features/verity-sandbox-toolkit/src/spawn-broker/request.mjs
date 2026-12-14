@@ -22,7 +22,12 @@ import {
 import { constants, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { URL } from 'node:url';
-import { trustedCliSecretPath, validateTrustedCliArguments } from './launch.mjs';
+import { EGRESS_PROXY_ENV_NAMES } from './egress-proxy.mjs';
+import {
+  trustedCliEntryScriptArgIndex,
+  trustedCliSecretPath,
+  validateTrustedCliArguments,
+} from './launch.mjs';
 
 /** Read-only health, using only root-selected paths; requests cannot select files or commands. */
 export async function runnerStackHealth(options = {}) {
@@ -262,7 +267,7 @@ const SPAWNABLE_AGENT_COMMANDS = new Set(['claude-agent-acp', 'codex-acp', 'open
  * route can tell which turn, and so whose turn, is calling. It travels as its own
  * request field rather than in `sessionEnv`, whose key list older brokers enforce.
  */
-const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+export const TURN_CAPABILITY_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
 
 /**
  * The person a turn's commits are authored by (see packages/session/src/git-author.ts,
@@ -721,7 +726,12 @@ export async function validateSpawnRequest(raw, options) {
             secret.injection === 'env' ||
             secret.injection === 'file'),
       ) ||
-      new Set(raw.secrets.map((secret) => secret.name)).size !== raw.secrets.length
+      new Set(raw.secrets.map((secret) => secret.name)).size !== raw.secrets.length ||
+      (raw.egressProxy !== undefined && raw.egressProxy !== true) ||
+      // A placeholder run's proxy and trust store are fixed by this broker; a secret
+      // must not be able to name where its placeholders are sent.
+      (raw.egressProxy === true &&
+        raw.secrets.some((secret) => EGRESS_PROXY_ENV_NAMES.has(secret.name)))
     ) {
       throw new Error('invalid trusted CLI spawn request');
     }
@@ -761,7 +771,7 @@ export async function validateSpawnRequest(raw, options) {
         typeof raw.entryScript.sha256 !== 'string' ||
         !/^[a-f0-9]{64}$/u.test(raw.entryScript.sha256) ||
         (raw.entryScript.loading !== 'isolated' && raw.entryScript.loading !== 'dynamic') ||
-        raw.args[0] !== raw.entryScript.path
+        raw.args[trustedCliEntryScriptArgIndex(raw.command, raw.args)] !== raw.entryScript.path
       ) {
         throw new Error('invalid trusted CLI entry-script attestation');
       }
@@ -824,6 +834,7 @@ export async function validateSpawnRequest(raw, options) {
       ...(raw.correlationId === undefined ? {} : { correlationId: raw.correlationId }),
       secrets: raw.secrets,
       ...(approvedEntryScript === undefined ? {} : { entryScript: approvedEntryScript }),
+      ...(raw.egressProxy === true ? { egressProxy: true } : {}),
     };
   }
   if (
@@ -1095,8 +1106,7 @@ export function childEnvironment(
 
 /**
  * The privilege-reducing half of every brokered `setpriv` argv. The identity
- * half (`--reuid`/`--regid`) is per-launch; this half varies in exactly one
- * sanctioned way, see the end of this comment — and both
+ * half (`--reuid`/`--regid`) is per-launch; this half does not vary — and both
  * {@link agentLaunchSpec} and {@link trustedCliLaunchSpec} spread it verbatim —
  * a trusted CLI is reached THROUGH an agent turn, so anything it may hold, the
  * agent may drive, and the two prefixes have to stay identical.
@@ -1123,25 +1133,9 @@ export function childEnvironment(
  * `broker-spawner.test.ts` pins this list to that script's argv in both
  * directions, and to both launch paths, so no copy can move on its own.
  *
- * Where this argv stops being the boundary. ADR 0006 Amendment 1 (2026-08-18)
- * records the operator's decision to mount the host Docker daemon socket into
- * the CONTROL-PLANE Runner, and this note is here so that nobody reads the
- * paragraphs above as a guarantee that survives it.
- *
- * A `group_add` on that container reaches this child not at all —
- * `--clear-groups` leaves it holding no supplementary group — so the grant is
- * made here instead, by {@link privilegeDropFlags}, which substitutes
- * `--groups=<docker-gid>` for `--clear-groups` (util-linux takes exactly one of
- * the four group flags, and `--groups` SETS the list rather than extending it,
- * so the runtime GID still cannot arrive by accident).
- *
- * Read that substitution for what it is worth and no more. Once the socket is
- * reachable, the agent can start a privileged container and rewrite the same
- * journals as host root, so for that one container the anti-forgery property
- * above is void in practice and this argv is not what protects it — nothing
- * does. What the substitution buys is that the runtime GID is not widened into
- * by mistake. The paragraphs above keep describing PROJECT Sandboxes exactly:
- * no socket, no Docker group, `--clear-groups` intact, denials proven in CI.
+ * The control-plane Runner is held to the same list. It once substituted a
+ * Docker group for `--clear-groups` (ADR 0006 Amendment 1); that grant was
+ * withdrawn when the approval-gated `verity_docker` tool took over diagnostics.
  */
 export const PRIVILEGE_DROP_FLAGS = Object.freeze([
   '--clear-groups',
@@ -1150,77 +1144,6 @@ export const PRIVILEGE_DROP_FLAGS = Object.freeze([
   '--ambient-caps=-all',
   '--bounding-set=-all',
 ]);
-
-/**
- * {@link PRIVILEGE_DROP_FLAGS}, with the one sanctioned substitution applied:
- * ADR 0006 Amendment 1's Docker grant to the control-plane agent. The reasoning
- * — why the grant cannot be made with `group_add`, what the `--groups` form
- * preserves, and what it emphatically does not — is above and in the amendment;
- * it is deliberately not restated here, so that the two cannot drift apart.
- *
- * The mechanics this function is responsible for: substitute rather than append
- * (util-linux accepts exactly one group flag), keep every other flag in place,
- * and fail closed on a value that is not a group id or that is the Runner's own
- * runtime gid. `dockerGid` is absent for every project Sandbox, whose argv is
- * byte-for-byte unchanged.
- */
-export function privilegeDropFlags(dockerGid, runnerGid) {
-  if (dockerGid === undefined || dockerGid === '') return [...PRIVILEGE_DROP_FLAGS];
-  const gid = Number(dockerGid);
-  // Fail closed, and loudly. A bad value must not quietly degrade to
-  // `--clear-groups`: that is the "socket the agent cannot open" failure this
-  // path exists to remove, and it would look identical to success.
-  if (!Number.isSafeInteger(gid) || gid < 1) {
-    throw new Error('agent spawn broker requires a positive docker group id');
-  }
-  // The ADR 0006 invariant, ENFORCED here rather than assumed upstream. The
-  // runtime GID owns every turn's `events.jsonl`, its `control.sock` and
-  // `supervisor.sock`, so it is the one group this substitution must never be
-  // able to hand over — whoever computed the value, and wherever it came from.
-  // `runnerGid` is trustworthy for the comparison because the Server pins it in
-  // the container's own Env (provisioner.ts), which overrides any image ENV.
-  if (runnerGid !== undefined && gid === Number(runnerGid)) {
-    throw new Error('agent spawn broker refuses the Runner runtime gid as a docker grant');
-  }
-  return [`--groups=${String(gid)}`, ...PRIVILEGE_DROP_FLAGS.slice(1)];
-}
-
-/**
- * Resolve the ADR 0006 Amendment 1 grant WITHOUT taking the environment's word
- * for it.
- *
- * `VERITY_AGENT_DOCKER_GID` is set by `verity-control-plane-runner-start` and by
- * nothing else — but "nothing else sets it" is not "nothing else CAN set it". A
- * project Sandbox's image is built from that repository's own `.devcontainer`
- * (`provisioner.ts`), and the Server pins only the env names it lists, so a name
- * it does not list falls through from the image. A repository could therefore
- * ship `ENV VERITY_AGENT_DOCKER_GID=<runtime gid>` and, with the variable
- * trusted, hand its own agent the group that owns the turn journal — precisely
- * the ADR 0006 forgery boundary, defeated by a file in the repo under test.
- *
- * So the variable is a HINT and the mounted inode is the authority: the grant
- * survives only if a real socket is there and really is owned by the group
- * claimed. A project Sandbox has no daemon socket, so it resolves to nothing and
- * that agent's argv is byte-for-byte what it was. (One that DID have the socket
- * is already lost for reasons no argv can fix.)
- */
-export function resolveDockerGid(env, statSocketGid) {
-  const declared = env.VERITY_AGENT_DOCKER_GID;
-  if (declared === undefined || declared === '') return undefined;
-  let socketGid;
-  try {
-    socketGid = statSocketGid('/var/run/docker.sock');
-  } catch {
-    socketGid = undefined;
-  }
-  if (socketGid === undefined || String(socketGid) !== String(declared)) {
-    process.stderr.write(
-      'verity-agent-spawn-broker: ignoring VERITY_AGENT_DOCKER_GID — no /var/run/docker.sock owned by that group\n',
-    );
-    return undefined;
-  }
-  return String(declared);
-}
 
 /** One writer may refresh policy or use native databases for a session at a time. */
 export const activeSessionHomes = new Set();

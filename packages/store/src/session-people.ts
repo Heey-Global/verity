@@ -6,6 +6,15 @@ import type { Database } from './schema.js';
 export class SessionPeopleStore {
   constructor(private readonly db: Kysely<Database>) {}
 
+  async creator(sessionId: string): Promise<string | undefined> {
+    const row = await this.db
+      .selectFrom('session_creators')
+      .select('user_id')
+      .where('session_id', '=', sessionId)
+      .executeTakeFirst();
+    return row?.user_id;
+  }
+
   /**
    * The people each session's requests fall to when no turn names one, in order:
    * the session's creator, then its project's creator. Each is a candidate the

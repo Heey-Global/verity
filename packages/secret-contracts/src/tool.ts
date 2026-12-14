@@ -304,7 +304,7 @@ export function brokeredHttpRequestAliases(request: BrokeredHttpRequest): readon
   return aliases;
 }
 
-const trustedCliEnvNameSchema = z
+export const trustedCliEnvNameSchema = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
   .max(128)
@@ -378,6 +378,13 @@ export const trustedCliSecretSchema = z
       .optional()
       .describe(
         'Default `env`: the variable holds the value. Use `file` when the program wants a file — Verity writes it to /run/verity-runner/secrets/<env> and puts that path in the variable. Do not write such a file yourself: no shell runs here, and a script you wrote is not a valid executable for this tool.',
+      ),
+    /** ADR 0036: the value itself for a secret with destinations, by its own approval. */
+    plaintext: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Only for a secret with destinations, and only when the program cannot work with a placeholder: it checks the key format before sending, or does not use the HTTPS proxy. The program then receives the real value and can read, copy and save it; the user approves that separately, once.',
       ),
   })
   .strict();
@@ -474,7 +481,7 @@ export const trustedCliRequestSchema = z
     entryScript: trustedCliEntryScriptSchema
       .optional()
       .describe(
-        'For a worktree script invoked by a root-owned interpreter, name the exact script, SHA-256, and loading mode approved by the user. Use `isolated` only when the script needs no mutable worktree reads; its approval binds the script content. Use `dynamic` when it imports, sources, or reads worktree files; scoped approval accepts that those files may change. Omit for ordinary installed CLIs and inline/eval/stdin invocations.',
+        'For a worktree script invoked by a root-owned interpreter, name the exact script, SHA-256, and loading mode approved by the user. Use `isolated` only when the script needs no mutable worktree reads; its approval binds the script content. Use `dynamic` when it imports, sources, or reads worktree files; scoped approval accepts that those files may change. The script path must be the first argument after the interpreter; only Python isolation options (-I, -E, -s, -S, -P, -B, -u) may come before it. Omit for ordinary installed CLIs and inline/eval/stdin invocations.',
       ),
   })
   .strict()
@@ -508,7 +515,7 @@ const BROKERED_APPROVAL_WAIT_DESCRIPTION =
   'A result with `status: "awaiting_approval"` means the request is saved and waiting for the user, not that it failed or ran. Unanswered requests survive closing the app. Explain which approval is pending, continue independent work, and do not poll or request duplicate approval. After the user approves, Verity resumes this workflow; retry the exact original request only then, if still relevant. A once-only receipt must be redeemed within five minutes after approval; session and project grants keep their selected lifetimes. ';
 
 export const BROKERED_HTTP_TOOL_DESCRIPTION =
-  'Make an HTTPS request using a named Doppler secret. Prefer this over `verity_secret_run` whenever the target speaks HTTP — including APIs that would otherwise require a local CLI — because the secret then never enters the Sandbox at all. ' +
+  'Make an HTTPS request using a named project secret, stored in Verity or in Doppler. A person who writes secret `NAME` in a message means such a name. Prefer this over `verity_secret_run` whenever the target speaks HTTP — including APIs that would otherwise require a local CLI — because the secret then never enters the Sandbox at all. ' +
   'Verity shows the exact destination, request, and secret name for approval. The approved host receives the secret; you receive the HTTP status and the response body with the secret value redacted. ' +
   BROKERED_APPROVAL_WAIT_DESCRIPTION +
   'Non-2xx statuses are returned as results, not errors. ' +
@@ -516,12 +523,14 @@ export const BROKERED_HTTP_TOOL_DESCRIPTION =
   'Claims the agent cannot know, such as an App Store Connect key id or issuer id, are named as `{"alias": "..."}` and resolved server-side too.';
 
 export const TRUSTED_CLI_TOOL_DESCRIPTION =
-  'Run one trusted CLI command with named Doppler secrets injected into environment variables — or into files whose paths those variables hold, via `injection: "file"`. ' +
+  'Run one trusted CLI command with named project secrets, stored in Verity or in Doppler, injected into environment variables — or into files whose paths those variables hold, via `injection: "file"`. ' +
   'This is the only way to give a program a project secret: reading it yourself through Bash or the Doppler CLI is not available to you. ' +
   'List every secret the command needs in `secrets`; a CLI that wants a key id, an issuer id and a private key gets all three from one call. Do not ask for a combined JSON alias and do not try to split one. ' +
-  'There is no implicit shell. The executable and each argument are separate tokens, and the executable must be an installed root-owned program. A worktree entry script is allowed only when `entryScript` names its absolute path, SHA-256, and loading mode; Verity shows and verifies them. Use `loading: "isolated"` only when the script needs no mutable worktree files; Verity denies those reads and may reuse approval. Use `loading: "dynamic"` for imports, sourced files, and other worktree reads; scoped approval accepts that those files may change. Ordinary CLIs, inline eval, stdin, and modules also support once, session, and 30-day project approval bound to the exact invocation and execution directory. ' +
+  'There is no implicit shell. The executable and each argument are separate tokens, and the executable must be an installed root-owned program. A worktree entry script is allowed only when `entryScript` names its absolute path, SHA-256, and loading mode; Verity shows and verifies them. Put the script path directly after the interpreter: other interpreter options are refused, except the Python isolation options -I, -E, -s, -S, -P, -B and -u, which may precede inline code or the script. Use `loading: "isolated"` only when the script needs no mutable worktree files; Verity denies those reads and may reuse approval. Use `loading: "dynamic"` for imports, sourced files, and other worktree reads; scoped approval accepts that those files may change. Ordinary CLIs, inline eval, stdin, and modules also support once, session, and 30-day project approval bound to the exact invocation and execution directory, as long as every secret goes out as a placeholder; a run with a plaintext secret is approved once. ' +
   'With `injection: "file"` Verity writes the secret to /run/verity-runner/secrets/<env>; because nothing expands `$VAR`, the argument has to spell that path out in full, in whichever form the tool takes. ' +
-  'Verity shows the exact command, every environment variable, and every secret name for approval. The command can read or disclose the secrets; output redaction is hygiene only. ' +
+  'Verity shows the exact command, every environment variable, and every secret name for approval. ' +
+  'A secret with destinations reaches the program as a placeholder that Verity replaces with the value only in HTTPS requests to those destinations. Any other secret, and one with `plaintext: true`, reaches it as the real value: the user has to allow that plaintext separately, for this one call only. ' +
+  'The command can read or disclose plaintext secrets; output redaction is hygiene only. ' +
   BROKERED_APPROVAL_WAIT_DESCRIPTION +
   'If this call is cut off before it returns, do not run the command again: call verity_secret_read_output without invocationId to find the run and read its status and output. A run missing from that list either never started or its record expired or was evicted; tell the user before running it again.';
 

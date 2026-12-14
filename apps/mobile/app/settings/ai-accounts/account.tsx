@@ -29,6 +29,8 @@ import {
   useConfirm,
   useTextPrompt,
 } from '../../../components/ui';
+import { OpenCodeModelList } from '../../../components/settings/OpenCodeProviderSections';
+import { OwnOpenCodeAccount } from '../../../components/settings/OwnOpenCodeAccount';
 import { createVerityClient } from '../../../lib/client';
 
 const TITLES: Record<ProviderConnectionKind, string> = {
@@ -60,15 +62,13 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
   const [confirm, confirmSheet] = useConfirm();
   const { prompt, dialog: promptDialog } = useTextPrompt();
 
+  const refresh = useCallback(() => client.listProviderConnections().then(setAccounts), [client]);
   const load = useCallback(() => {
     setError(undefined);
-    client
-      .listProviderConnections()
-      .then(setAccounts)
-      .catch((caught: unknown) =>
-        setError(caught instanceof Error ? caught.message : 'Could not load the account'),
-      );
-  }, [client]);
+    refresh().catch((caught: unknown) =>
+      setError(caught instanceof Error ? caught.message : 'Could not load the account'),
+    );
+  }, [refresh]);
   useFocusEffect(load);
 
   const run = (action: () => Promise<void>, failure: string) => {
@@ -99,7 +99,11 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
       : accountDisplayName(account, providerTitle, others.length > 0);
   // The administrator's default falls back to the instance sign-in; anyone
   // else always has one of their accounts as the default.
-  const canUnsetDefault = accounts?.usesInstanceLogins === true;
+  const canUnsetDefault = provider !== 'opencode' && accounts?.usesInstanceLogins === true;
+  const instanceOpenCodeDefault =
+    provider === 'opencode' &&
+    accounts?.usesInstanceLogins === true &&
+    others.some((connection) => connection.id === undefined);
 
   const toggleDefault = () => {
     if (account === undefined || busy) return;
@@ -127,9 +131,11 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
     confirm({
       title: `Remove ${name}?`,
       message:
-        others.length > 0
-          ? `Your turns stop using this account. Sessions on it continue on your default ${providerTitle} account.`
-          : `Your turns can no longer use ${providerTitle} until you connect an account again.`,
+        provider === 'opencode' && accounts?.openCodeNamedAccounts === true
+          ? 'Sessions using this account will need another model selected under Switch model.'
+          : others.length > 0
+            ? `Your turns stop using this account. Sessions on it continue on your default ${providerTitle} account.`
+            : `Your turns can no longer use ${providerTitle} until you connect an account again.`,
       confirmLabel: 'Remove',
       destructive: true,
       onConfirm: async () => {
@@ -150,6 +156,16 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
   // An expired account is signed in again first; renaming can wait.
   const expired = account?.signIn === 'expired';
   const renameRow = <Row leading={{ icon: 'edit-2' }} title="Rename" onPress={rename} />;
+  // The person's own OpenCode provider is edited in place, models included;
+  // older servers, and servers without named accounts, keep the separate form.
+  const ownOpenCode =
+    account !== undefined &&
+    !managed &&
+    provider === 'opencode' &&
+    accounts?.openCodeNamedAccounts === true &&
+    account.catalogModels !== undefined
+      ? { ...account, id }
+      : undefined;
   return (
     <SettingsScaffold
       title={providerTitle}
@@ -175,15 +191,28 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
               subtitle={managed ? 'Managed by the server administrator' : 'Personal'}
               trailing={accountSignInTag(account.signIn)}
             />
-            {managed ? null : (
+            {managed || ownOpenCode !== undefined ? null : (
               <>
-                {expired ? null : renameRow}
+                {expired || (provider === 'opencode' && accounts?.openCodeNamedAccounts === true)
+                  ? null
+                  : renameRow}
                 {provider === 'opencode' ? (
-                  <Row
-                    leading={{ icon: 'refresh-cw' }}
-                    title="Change address and key"
-                    onPress={() => router.push('/settings/ai-accounts/opencode')}
-                  />
+                  accounts?.openCodeNamedAccounts === false ? null : (
+                    <Row
+                      leading={{ icon: 'refresh-cw' }}
+                      title="Change address and key"
+                      onPress={() =>
+                        router.push(
+                          accounts?.openCodeNamedAccounts === true
+                            ? {
+                                pathname: '/settings/ai-accounts/opencode',
+                                params: { account: id },
+                              }
+                            : '/settings/ai-accounts/opencode',
+                        )
+                      }
+                    />
+                  )
                 ) : (
                   <Row
                     leading={{ icon: 'refresh-cw' }}
@@ -200,16 +229,29 @@ export function AiAccountView({ client, id }: { client: VerityClient; id: string
               </>
             )}
           </Group>
-          {managed ? (
+          {ownOpenCode === undefined ? null : (
+            <OwnOpenCodeAccount
+              // Its fields start from one account; another account starts afresh.
+              key={id}
+              client={client}
+              account={ownOpenCode}
+              refresh={refresh}
+              onError={setError}
+            />
+          )}
+          {shared ? (
+            <OpenCodeModelList
+              intro="The administrator shares this provider with you and chooses its models. Your use is counted for you."
+              models={account.models}
+            />
+          ) : managed ? (
             <Text variant="bodySmall" tone="muted">
-              {shared
-                ? 'The administrator shares this OpenCode access with you and others. Your use is counted for you. An OpenCode provider of your own takes its place.'
-                : expired
-                  ? 'Its sign-in expired. Ask your administrator to sign it in again; until then your turns cannot use it.'
-                  : 'The administrator signed this account in for you. Signing in again and removing it happen there; you can use it and make it your default.'}
+              {expired
+                ? 'Its sign-in expired. Ask your administrator to sign it in again; until then your turns cannot use it.'
+                : 'The administrator signed this account in for you. Signing in again and removing it happen there; you can use it and make it your default.'}
             </Text>
           ) : null}
-          {shared ? null : (
+          {shared || instanceOpenCodeDefault ? null : (
             <SettingsGroup title="Use">
               <SettingsListPanel>
                 <Row

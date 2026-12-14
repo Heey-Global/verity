@@ -4,13 +4,14 @@ import {
   MIN_SUPPORTED_PROTOCOL_VERSION,
   requestSupervisorTrustedCli,
   SupervisorTrustedCliRequestError,
+  type TrustedCliExecutionInput,
 } from './supervisor-trusted-cli-request.js';
 export {
   MIN_SUPPORTED_PROTOCOL_VERSION,
   SupervisorTrustedCliRequestError,
+  type TrustedCliExecutionInput,
 } from './supervisor-trusted-cli-request.js';
 import { createConnection } from 'node:net';
-import type { TrustedCliEntryScript } from '@verity/secret-contracts';
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -36,6 +37,15 @@ import type {
 import type { RunnerRecovery, RunnerRecoveryOutcome } from './runner-contract.js';
 import type { RunnerTranscriptSink } from './runner-transcript-sink.js';
 import { missingSecurityBoundaryMessage } from './runner-security-boundaries.js';
+import {
+  describeTrustedCliBrokerFailure,
+  parseTrustedCliBrokerFailure,
+  type TrustedCliBrokerFailure,
+} from './trusted-cli-broker-failure.js';
+export type {
+  TrustedCliBrokerFailureCode,
+  TrustedCliBrokerFailurePhase,
+} from './trusted-cli-broker-failure.js';
 
 const PROTOCOL_VERSION = 1;
 
@@ -128,6 +138,7 @@ export interface SupervisorRunnerClientOptions {
   /** Test seam for legacy wire fixtures; production keeps the capability check enabled. */
   securityPreflight?: boolean;
   persistentSessionHomes?: boolean;
+  resolveLaunchModel?: (model: string | undefined) => string | undefined;
   runtimeDir: string;
   store: RunnerFrameStore;
   bus: EventBus;
@@ -219,21 +230,6 @@ export interface SupervisorRunnerClientOptions {
         release: (token: string) => void;
       }
     | undefined;
-}
-
-export interface TrustedCliExecutionInput {
-  turnId: string;
-  /** Gateway call id used to correlate the sanitized failure with its audit record. */
-  correlationId?: string;
-  secrets: readonly {
-    secretAlias: string;
-    env: string;
-    injection?: 'env' | 'file';
-    secret: string;
-    encoding?: 'base64';
-  }[];
-  command: readonly string[];
-  entryScript?: TrustedCliEntryScript;
 }
 
 export type TrustedCliOutputSink = (
@@ -332,44 +328,6 @@ export const START_TURN_MISSING_STATE_MIN_MS = 500;
 
 export type TrustedCliDispatchStage =
   'runner supervisor connection' | 'runner supervisor response' | 'spawn broker dispatch';
-export type TrustedCliBrokerFailurePhase =
-  'validation' | 'materialization' | 'launch-spec' | 'spawn';
-export type TrustedCliBrokerFailureCode =
-  | 'validation_path_missing'
-  | 'validation_path_permissions'
-  | 'validation_path_symlink_loop'
-  | 'validation_failed'
-  | 'validation_invalid_request'
-  | 'validation_argv_too_large'
-  | 'validation_path_not_immutable'
-  | 'validation_command_not_executable'
-  | 'validation_operand_not_regular_file'
-  | 'validation_path_directory_not_immutable'
-  | 'validation_isolated_interpreter_location'
-  | 'validation_cwd_outside_worktree'
-  | 'validation_invalid_entry_attestation'
-  | 'validation_entry_outside_worktree'
-  | 'validation_entry_not_regular_file'
-  | 'validation_entry_hash_changed'
-  | 'validation_entry_missing_worktree'
-  | 'validation_entry_worktree_mismatch'
-  | 'validation_entry_project_path_mismatch'
-  | 'validation_invalid_argv_policy'
-  | 'validation_argv_policy_denied'
-  | 'validation_interpreter_module_mutable'
-  | 'validation_interpreter_option_mutable'
-  | 'validation_env_option_mutable'
-  | 'validation_code_loading_environment_mutable'
-  | 'validation_interpreter_operand_missing'
-  | 'validation_script_isolation_unavailable'
-  | 'materialization_secret_file_exists'
-  | 'materialization_path_permissions'
-  | 'materialization_path_missing'
-  | 'materialization_storage_full'
-  | 'materialization_read_only'
-  | 'materialization_failed'
-  | 'launch_spec_failed'
-  | 'spawn_failed';
 export type TrustedCliSupervisorRefusal =
   | 'trusted CLI is unavailable for this turn'
   | 'trusted CLI turn capability is no longer active'
@@ -382,12 +340,7 @@ export class TrustedCliDispatchError extends Error {
   constructor(
     readonly stage: TrustedCliDispatchStage,
     readonly executionStarted: false | 'unknown',
-    readonly brokerFailure?: {
-      phase: TrustedCliBrokerFailurePhase;
-      cause: string;
-      code?: TrustedCliBrokerFailureCode;
-      correlationId?: string;
-    },
+    readonly brokerFailure?: TrustedCliBrokerFailure,
     readonly supervisorRefusal?: TrustedCliSupervisorRefusal,
   ) {
     super(`trusted CLI dispatch failed during ${stage}`);
@@ -401,15 +354,7 @@ export function trustedCliDispatchMessage(error: TrustedCliDispatchError): strin
       ? 'The command was not started.'
       : 'Whether the command started is unknown; do not retry a mutating command automatically.';
   const detail = error.brokerFailure
-    ? ` Broker phase: ${error.brokerFailure.phase}; cause: ${error.brokerFailure.cause}.${
-        error.brokerFailure.code === undefined
-          ? ''
-          : ` Error code: ${error.brokerFailure.code}.${
-              error.brokerFailure.correlationId === undefined
-                ? ''
-                : ` Correlation ID: ${error.brokerFailure.correlationId}.`
-            }`
-      }`
+    ? describeTrustedCliBrokerFailure(error.brokerFailure)
     : error.supervisorRefusal
       ? ` Supervisor refusal: ${error.supervisorRefusal}.`
       : '';
@@ -449,6 +394,7 @@ export async function runSupervisorTrustedCli(
         })),
         command: [...input.command],
         ...(input.entryScript === undefined ? {} : { entryScript: input.entryScript }),
+        ...(input.egressProxy === true ? { egressProxy: true } : {}),
       },
       {
         startAckTimeoutMs: timeouts.startAckTimeoutMs ?? TRUSTED_CLI_START_ACK_TIMEOUT_MS,
@@ -468,65 +414,7 @@ export async function runSupervisorTrustedCli(
     if (!startAcknowledged && message.includes('trusted CLI broker rejected execution')) {
       const candidate = (transportError as Error & { trustedCliFailure?: unknown })
         .trustedCliFailure;
-      const phases: TrustedCliBrokerFailurePhase[] = [
-        'validation',
-        'materialization',
-        'launch-spec',
-        'spawn',
-      ];
-      const codes: TrustedCliBrokerFailureCode[] = [
-        'validation_path_missing',
-        'validation_path_permissions',
-        'validation_path_symlink_loop',
-        'validation_failed',
-        'validation_invalid_request',
-        'validation_argv_too_large',
-        'validation_path_not_immutable',
-        'validation_command_not_executable',
-        'validation_operand_not_regular_file',
-        'validation_path_directory_not_immutable',
-        'validation_isolated_interpreter_location',
-        'validation_cwd_outside_worktree',
-        'validation_invalid_entry_attestation',
-        'validation_entry_outside_worktree',
-        'validation_entry_not_regular_file',
-        'validation_entry_hash_changed',
-        'validation_entry_missing_worktree',
-        'validation_entry_worktree_mismatch',
-        'validation_entry_project_path_mismatch',
-        'validation_invalid_argv_policy',
-        'validation_argv_policy_denied',
-        'validation_interpreter_module_mutable',
-        'validation_interpreter_option_mutable',
-        'validation_env_option_mutable',
-        'validation_code_loading_environment_mutable',
-        'validation_interpreter_operand_missing',
-        'validation_script_isolation_unavailable',
-        'materialization_secret_file_exists',
-        'materialization_path_permissions',
-        'materialization_path_missing',
-        'materialization_storage_full',
-        'materialization_read_only',
-        'materialization_failed',
-        'launch_spec_failed',
-        'spawn_failed',
-      ];
-      const brokerFailure =
-        isObject(candidate) &&
-        phases.includes(candidate.phase as TrustedCliBrokerFailurePhase) &&
-        candidate.cause === `${String(candidate.phase)} failed`
-          ? {
-              phase: candidate.phase as TrustedCliBrokerFailurePhase,
-              cause: candidate.cause,
-              ...(codes.includes(candidate.code as TrustedCliBrokerFailureCode)
-                ? { code: candidate.code as TrustedCliBrokerFailureCode }
-                : {}),
-              ...(typeof candidate.correlationId === 'string' &&
-              /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(candidate.correlationId)
-                ? { correlationId: candidate.correlationId }
-                : {}),
-            }
-          : undefined;
+      const brokerFailure = parseTrustedCliBrokerFailure(candidate, input.command);
       throw new TrustedCliDispatchError('spawn broker dispatch', false, brokerFailure);
     }
     if (!startAcknowledged && message.startsWith('runner supervisor rejected request')) {
@@ -1131,11 +1019,8 @@ export class SupervisorRunnerClient implements RunnerClient {
     const turnCapability = bearer && this.options.turnCapabilities?.issue(opts.turnId);
     if (turnCapability !== undefined && bearer !== undefined)
       bearer.turnCapability = turnCapability;
-    // Built ONCE and re-sent byte-identical on retry. Idempotence here is not a
-    // nicety: the supervisor keys its claim on `turnId`, so an identical frame can
-    // only ever adopt the existing turn, while a frame carrying a fresh id would
-    // spawn a SECOND worker against the same worktree — which is how the incident's
-    // retry produced `agent exited with code 1 without a terminal event`.
+    // Retry an identical start frame so the supervisor adopts the existing worker.
+    const model = this.options.resolveLaunchModel?.(opts.model) ?? opts.model;
     const request: Record<string, unknown> = {
       kind: 'start-turn',
       turnId: opts.turnId,
@@ -1155,7 +1040,7 @@ export class SupervisorRunnerClient implements RunnerClient {
             })),
           }
         : {}),
-      ...(opts.model !== undefined ? { model: opts.model } : {}),
+      ...(model !== undefined ? { model } : {}),
       steerable: opts.steerable === true,
       permissionControl: opts.permissionControl === true,
       // Execution authority is separate from advertising the native Codex tool. ACP

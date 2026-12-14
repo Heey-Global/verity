@@ -1,3 +1,5 @@
+import { controlOpenCodeModelRefusal, parseOpenCodeModel } from './opencode-access.js';
+import { personModelRefusal } from './turn-sandbox.js';
 import { installOverviewEvents } from './live/overview-events.js';
 import { installSessionProjectAudit } from './session-project-audit.js';
 import { installProjectEvents } from './live/project-events.js';
@@ -62,10 +64,16 @@ import type { ServerDeps } from './server-deps.js';
 import { registerServerMcpRoutes } from './server-mcp-routes.js';
 import { type ServerContext } from './server-context.js';
 import { createSessionDeletion, installSessionDeletion } from './server-session-deletion.js';
+import { createDockerSessionGrants } from './docker-session-grants.js';
 import { installProjects } from './server-projects.js';
 import { installPeople, peopleDirectQueries, sharedProjectPeople } from './server-people.js';
 import { installSafeSecretShares } from './safe-secret-share-routes.js';
-import { installSafeSecrets } from './safe-secret-routes.js';
+import { installSafeApprovalDeviceRoutes } from './safe-approval-device-routes.js';
+import { installSafeDevicePairing } from './safe-device-pairing.js';
+import { installSafeEmergencyRoutes } from './safe-emergency-routes.js';
+import { installSafeDecoys } from './safe-decoy-routes.js';
+import { installSafeSecrets, recordSafeSecretChange } from './safe-secret-routes.js';
+import { installSecretDestinations } from './secret-destination-routes.js';
 import { installProjectPullRequests } from './server-project-pull-requests.js';
 import { createPrRepairTurns } from './server-pr-repair.js';
 import { installRepairSupervision, installRepairRoutes } from './server-repair-supervision.js';
@@ -150,6 +158,29 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const sessionDesign = createServerSessionDesign(deps, {
     conductor,
     sessionsBeingReaped: () => sessionsBeingReaped,
+    modelForApprover: async (session, userId) => {
+      const shared = await sharedProject(session.projectId);
+      const selection =
+        session.planningModel ?? (shared ? await personSessionModel(session, userId) : undefined);
+      if (shared && selection === undefined) return null;
+      const model = selection ?? session.model;
+      if (
+        (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId, userId)) !==
+        undefined
+      )
+        return null;
+      if (parseOpenCodeModel(model)?.connectionId !== undefined) {
+        if (deps.turnCredentials?.namedOpenCodeEnabled === false) return null;
+        if (
+          session.projectId !== null &&
+          ((await projectAgentRejection(model, session.projectId)) !== undefined ||
+            (await personModelRefusal(deps.eventStore, session.projectId, userId, model)) !==
+              undefined)
+        )
+          return null;
+      }
+      return selection;
+    },
   });
   const { sessionPlanning, sessionMockups } = sessionDesign;
   const {
@@ -186,6 +217,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     projectsBeingDeleted,
     sessionsBeingReaped,
     deleteSession: createSessionDeletion({ app, deps }),
+    dockerSessionGrants: createDockerSessionGrants(),
   };
   registerLiveSessionHints(app, ctx);
   installOverviewEvents(app, ctx);
@@ -344,7 +376,30 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   if (deps.safeSecrets !== undefined) {
     const safeSecrets = { store: deps.eventStore, ...deps.safeSecrets };
     installSafeSecrets(app, safeSecrets);
+    if (safeSecrets.emergency !== undefined) {
+      installSafeEmergencyRoutes(app, { store: deps.eventStore, emergency: safeSecrets.emergency });
+    }
+    if (safeSecrets.approvalDevices !== undefined) {
+      installSafeApprovalDeviceRoutes(app, safeSecrets.approvalDevices);
+      installSafeDevicePairing(app, {
+        registry: safeSecrets.approvalDevices,
+        store: deps.eventStore,
+        sender: pushSender,
+        onPushError: (error) => app.log.warn({ err: error }, 'device pairing push failed'),
+      });
+    }
     installSafeSecretShares(app, safeSecrets);
+    installSecretDestinations(app, safeSecrets);
+    installSafeDecoys(app, {
+      ...safeSecrets,
+      dopplerNames: async (projectId, personId) =>
+        personId !== undefined
+          ? safeSecrets.defaultDopplerNames(projectId, personId)
+          : (await safeSecrets.hasDefaultDoppler?.(projectId)) === false
+            ? []
+            : undefined,
+      record: (userId, action) => recordSafeSecretChange(safeSecrets.audit, userId, { action }),
+    });
   }
   installProjectContext(app, ctx);
   const { wikiProposals, installWikiFiles } = createServerWikiProposals(app, ctx);
@@ -355,6 +410,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     deps,
     app,
     conductor,
+    dockerSessionGrants: ctx.dockerSessionGrants,
     assistantToolDeps,
     summarizeSession,
     sessionResumable,

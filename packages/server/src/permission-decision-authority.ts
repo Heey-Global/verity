@@ -60,7 +60,7 @@ export async function pendingPermissionTool(
 }
 
 /** The durable `permission` event of a prompt, or `null` when it cannot be found. */
-async function permissionEvent(
+export async function permissionEvent(
   source: Pick<PendingPermissionSource, 'store'>,
   sessionId: string,
   toolUseId: string,

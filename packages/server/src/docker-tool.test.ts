@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createDockerTool, createServerDockerTool, demultiplexDockerLogs } from './docker-tool.js';
-import { DOCKER_READ_OPERATIONS, dockerToolRequestSchema } from './docker-tool-request.js';
+import { createDockerTool, createServerDockerTool } from './docker-tool.js';
+import { demultiplexDockerLogs } from './docker-tool-output.js';
+import {
+  DOCKER_CHANGE_OPERATIONS,
+  DOCKER_READ_OPERATIONS,
+  dockerToolRequestSchema,
+} from './docker-tool-request.js';
 import { DockerDiagnosticReadError, type DockerRead } from './runtime-diagnostics.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 
@@ -38,7 +43,12 @@ describe('verity_docker', () => {
   // slip under that grant without anyone choosing it.
   it('classifies every operation it offers', () => {
     for (const option of dockerToolRequestSchema.options) {
-      expect(DOCKER_READ_OPERATIONS.has(option.shape.operation.value)).toBe(true);
+      const operation = option.shape.operation.value;
+      // Exactly one class: a change listed as a read would ride the session's read grant.
+      expect([
+        DOCKER_READ_OPERATIONS.has(operation),
+        DOCKER_CHANGE_OPERATIONS.has(operation),
+      ]).toEqual(expect.arrayContaining([true, false]));
     }
   });
 

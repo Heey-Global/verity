@@ -1,3 +1,4 @@
+import { controlOpenCodeSelectionRefusal, parseOpenCodeModel } from './opencode-access.js';
 import { registerAttachmentRoute } from './attachment-route.js';
 import { diskSpaceAt } from './disk-space.js';
 import type { FastifyInstance } from 'fastify';
@@ -294,8 +295,14 @@ export function installSessionReads(
       (await deps.eventStore.isActiveAdministrator(viewer)) ||
       deps.eventStore.hasProjectPermission(viewer, projectId, 'execute'),
     listModels: async (projectId, viewer) => {
-      const available = await availableModels({ viewer });
-      if (projectId === undefined) return available;
+      if (projectId === undefined) {
+        const { default: model, ...catalog } = await availableModels({ viewer });
+        return model !== undefined && parseOpenCodeModel(model) === undefined
+          ? { ...catalog, default: model }
+          : catalog;
+      }
+      const controlPlane = (await deps.eventStore.getProject(projectId))?.kind === 'control_plane';
+      const available = await availableModels({ viewer, instanceControl: controlPlane });
       const settings = await projectSettingsStore(deps.eventStore).getProjectSettings(projectId);
       // The default offered is the person's own for this project, within its agent rule.
       const own =
@@ -304,7 +311,16 @@ export function installSessionReads(
           : await deps.eventStore.userProviderConnections.projectDefaultModel(viewer, projectId);
       return filterModelListForProject(
         available,
-        settings === undefined || settings === null ? settings : { ...settings, defaultModel: own },
+        settings === undefined || settings === null
+          ? settings
+          : {
+              ...settings,
+              defaultModel:
+                controlPlane &&
+                controlOpenCodeSelectionRefusal(own ?? undefined, viewer) !== undefined
+                  ? null
+                  : own,
+            },
         isProjectSessionModel,
       );
     },

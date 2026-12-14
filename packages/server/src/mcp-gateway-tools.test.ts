@@ -1,4 +1,6 @@
 import { createLocalSecretAccess } from './secret-access.js';
+import { NO_SECRET_PLACEHOLDERS } from './trusted-cli-placeholders.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
 import { createHash } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -49,6 +51,8 @@ describe('MCP gateway trusted CLI integration', () => {
 
     const order: string[] = [];
     const trustedCli = createTrustedCliTool({
+      placeholders: NO_SECRET_PLACEHOLDERS,
+      destinations: NO_SECRET_DESTINATIONS,
       getProjectBindings: async () => [
         {
           id: 'default',
@@ -113,6 +117,106 @@ describe('MCP gateway trusted CLI integration', () => {
       ],
       command: ['/usr/bin/kubectl', 'get', 'pods'],
     });
+  });
+
+  // A placeholder run that loses `egressProxy` on its way to the supervisor starts without
+  // the connector and sends the placeholder straight to the provider (ADR 0036).
+  it('sends a placeholder run to the supervisor with egressProxy and no value', async () => {
+    const runtime = join(dir, 'project-1');
+    await mkdir(runtime, { recursive: true });
+    let supervisorRequest: Record<string, unknown> | undefined;
+    const server = createServer((socket) => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+      socket.once('data', (data) => {
+        supervisorRequest = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+        socket.end(`${JSON.stringify({ ok: true, exitCode: 0, stdout: '', stderr: '' })}\n`);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(join(runtime, 'supervisor.sock'), resolve));
+    const placeholder = `verity-ph-${'p'.repeat(43)}`;
+    const release = vi.fn(async () => undefined);
+    const resolveSecret = vi.fn(async () => Buffer.from('never-released'));
+    const invoke = createMcpGatewayToolExecutor({
+      brokeredHttpTool: vi.fn(async () => ({ status: 200, body: null })),
+      trustedCliTool: createTrustedCliTool({
+        placeholders: {
+          deliver: async () => ({
+            placeholders: new Map([['STRIPE_KEY', placeholder]]),
+            delivered: [{ reference: 'STRIPE_KEY', destinations: ['api.stripe.com'] }],
+            release,
+          }),
+        },
+        destinations: {
+          destinationsOf: async () => new Map([['STRIPE_KEY', ['api.stripe.com']]]),
+        },
+        getProjectBindings: async () => [
+          {
+            id: 'default',
+            connectionId: 'conn',
+            isDefault: true,
+            dopplerProject: 'project',
+            dopplerConfig: 'prod',
+          },
+        ],
+        consumeApproval: async () => true,
+        secretAccess: createLocalSecretAccess(resolveSecret),
+      }),
+      runnerRoot: dir,
+    });
+
+    await invoke({
+      projectId: 'project-1',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      callId: 'call-1',
+      invocationId: 'invocation-1',
+      toolName: 'verity_secret_run',
+      request: {
+        command: ['/usr/bin/curl', 'https://api.stripe.com/v1/charges'],
+        secrets: [{ secretAlias: 'STRIPE_KEY', env: 'STRIPE_KEY' }],
+      },
+    });
+
+    expect(supervisorRequest).toMatchObject({
+      kind: 'run-trusted-cli',
+      egressProxy: true,
+      secrets: [{ secretAlias: 'STRIPE_KEY', env: 'STRIPE_KEY', secret: placeholder }],
+    });
+    expect(resolveSecret).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledOnce();
+  });
+});
+
+describe('MCP signed trusted CLI run', () => {
+  // Dropped here, a signed command would reach the Safe unsigned and every protected
+  // secret in it would be refused, with nothing on the Server saying why (ADR 0038).
+  it('hands the device-signed statement to the trusted CLI tool', async () => {
+    const trustedCliTool = vi.fn(async () => ({ exitCode: 0, stdout: '', stderr: '' }));
+    const deviceApproval = { statement: { kind: 'cli' }, signature: 'A' };
+    const invoke = createMcpGatewayToolExecutor({
+      brokeredHttpTool: vi.fn(),
+      trustedCliTool,
+      runnerRoot: '/nonexistent',
+    });
+    await invoke({
+      projectId: 'project-1',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      callId: 'call-1',
+      invocationId: 'invocation-1',
+      toolName: 'verity_secret_run',
+      request: { command: ['/usr/bin/true'], secrets: [{ secretAlias: 'A', env: 'A' }] },
+      deviceApproval: deviceApproval as never,
+    });
+    expect(trustedCliTool).toHaveBeenCalledWith(
+      'project-1',
+      'session-1',
+      'turn-1',
+      expect.objectContaining({ name: 'verity_secret_run', deviceApproval }),
+      expect.any(Function),
+    );
   });
 });
 

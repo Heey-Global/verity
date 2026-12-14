@@ -18,6 +18,7 @@ export class BackupSetup {
     private readonly configured: () => Promise<boolean>,
     private readonly now: () => number = Date.now,
     private readonly replacement = false,
+    private readonly supportsHybrid: () => Promise<boolean> = () => Promise.resolve(false),
   ) {}
   async begin(): Promise<{ id: string; recoveryKey: string; expiresAt: number }> {
     if (this.busy) throw new Error('Backup setup is already in progress');
@@ -27,7 +28,7 @@ export class BackupSetup {
         throw new Error(
           this.replacement ? 'Backups are not configured' : 'Backups are already configured',
         );
-      const { host, recoveryKey } = await generateBackupKeys();
+      const { host, recoveryKey } = await generateBackupKeys(await this.supportsHybrid());
       const candidate = { id: randomUUID(), host, expiresAt: this.now() + SETUP_LIFETIME_MS };
       this.pending = candidate;
       return { id: candidate.id, recoveryKey, expiresAt: candidate.expiresAt };

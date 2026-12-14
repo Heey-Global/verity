@@ -158,16 +158,14 @@ it.each(commands)('requires a prepared filesystem boundary for %s planning', (co
     {
       agentUid: 1000,
       agentGid: 1000,
-      dockerGid: '999',
     },
   );
   expect(spec.args).toContain('--read-only-root');
   expect(spec.args).toContain('--clear-groups');
-  expect(spec.args).not.toContain('--groups=999');
 });
 
 it.each(commands)(
-  'confines normal %s launches while preserving the Control Docker exception',
+  'confines normal %s launches, including a leftover Control Docker grant',
   (command) => {
     const request = {
       command,
@@ -206,10 +204,12 @@ it.each(commands)(
     }
 
     expect(normal.args).not.toContain('--read-only-root');
-    const control = agentLaunchSpec(request, { ...options, dockerGid: '999' });
-    expect(control.args).toContain('--groups=999');
-    expect(control.args).not.toContain('--write-isolated');
-    expect(control.args).not.toContain('--dynamic-root');
+    // The Control Runner once skipped this confinement while its agent held the Docker
+    // group (ADR 0006 Amendment 1). An older caller passing that option now gets the
+    // confinement and no group, like every other Runner.
+    const leftover: typeof options = Object.assign({ dockerGid: '999' }, options);
+    const control = agentLaunchSpec(request, leftover);
+    expect(control.args).toEqual(normal.args);
   },
 );
 

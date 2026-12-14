@@ -2,31 +2,22 @@
 // provider key the administrator shares with the members they choose, or with
 // every member (ADR 0023 §3b). A member's own key takes precedence; the shared
 // key never comes back to the app.
-import {
-  accountDisplayName,
-  modelDisplayName,
-  type SharedOpenCode,
-  type VerityClient,
-} from '@verity/mobile';
+import { type SharedOpenCode, type VerityClient } from '@verity/mobile';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { useUnistyles } from 'react-native-unistyles';
 
-import { AgentProviderIcon } from '../../../../components/AgentProviderIcon';
 import { AdministratorOnly } from '../../../../components/settings/AdministratorOnly';
 import { SettingsMessage, SettingsScaffold } from '../../../../components/settings/SettingsChrome';
 import {
-  Button,
-  Card,
-  Group,
-  Row,
-  SectionHeader,
-  Sheet,
-  Text,
-  TextField,
-  ToggleRow,
-  useConfirm,
-} from '../../../../components/ui';
+  OpenCodeConnectionSection,
+  OpenCodeModelChoice,
+  OpenCodeModelList,
+  OpenCodeModelsPending,
+  OpenCodeSection,
+  useModelChoice,
+  type OpenCodeConnectionValues,
+} from '../../../../components/settings/OpenCodeProviderSections';
+import { Button, Group, Row, Sheet, Text, ToggleRow, useConfirm } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
 import { personName } from '../../../../lib/managedAccounts';
 
@@ -57,67 +48,80 @@ function SharedOpenCodeContent() {
 const origin = (url: string) =>
   /^[a-z][a-z0-9+.-]*:\/\/[^/?#]+/iu.exec(url)?.[0].toLowerCase() ?? url;
 
-/** The provider address without its scheme, as a row's second line. */
-const shortUrl = (url: string) => url.replace(/^[a-z][a-z0-9+.-]*:\/\//iu, '');
+const INTRO =
+  "One provider key for the members you choose. Verity keeps each member's work apart and counts their tokens. A member's own key takes precedence.";
 
 export function SharedOpenCodeView({ client }: { client: VerityClient }) {
-  const { theme } = useUnistyles();
   const [state, setState] = useState<SharedOpenCode | null>(null);
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [sheet, setSheet] = useState<'models' | 'members' | null>(null);
-  const [baseUrl, setBaseUrl] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [label, setLabel] = useState('');
+  const [sheet, setSheet] = useState<'members' | null>(null);
+  const [values, setValues] = useState<OpenCodeConnectionValues>({
+    label: '',
+    baseUrl: '',
+    apiKey: '',
+  });
+  // The fields start from the access once it loads, and again after a save.
+  const [shownFor, setShownFor] = useState<string | null>(null);
   const [confirm, confirmSheet] = useConfirm();
   const api = client.providerAccounts;
 
+  const refresh = useCallback(() => api.getSharedOpenCode().then(setState), [api]);
   const load = useCallback(() => {
     setError(undefined);
-    api
-      .getSharedOpenCode()
-      .then(setState)
-      .catch((caught: unknown) =>
-        setError(caught instanceof Error ? caught.message : 'Could not load the shared access'),
-      );
-  }, [api]);
+    refresh().catch((caught: unknown) =>
+      setError(caught instanceof Error ? caught.message : 'Could not load the shared access'),
+    );
+  }, [refresh]);
   useFocusEffect(load);
 
-  const run = (action: () => Promise<unknown>, failure: string, after?: () => void) => {
+  const access = state?.access ?? null;
+  const accessKey = access === null ? null : `${access.id}:${access.baseUrl}:${access.label ?? ''}`;
+  if (state !== null && accessKey !== shownFor) {
+    setShownFor(accessKey);
+    setValues({ label: access?.label ?? '', baseUrl: access?.baseUrl ?? '', apiKey: '' });
+  }
+  const [disabled, choose] = useModelChoice(
+    access?.disabledModels ?? [],
+    async (next) => {
+      await api.setSharedOpenCodeModels(next);
+      await refresh();
+    },
+    setError,
+  );
+
+  const run = (action: () => Promise<unknown>, failure: string) => {
     setBusy(true);
     setError(undefined);
     action()
-      .then(() => {
-        after?.();
-        load();
-      })
+      .then(load)
       .catch((caught: unknown) => setError(caught instanceof Error ? caught.message : failure))
       .finally(() => setBusy(false));
   };
 
-  const access = state?.access ?? null;
-  const edit = () => {
-    setBaseUrl(access?.baseUrl ?? '');
-    setLabel(access?.label ?? '');
-    setApiKey('');
-    setEditing(true);
-  };
-  const form = editing || (state !== null && access === null);
+  const baseUrl = values.baseUrl.trim();
+  const apiKey = values.apiKey.trim();
+  const label = values.label.trim();
   // A new access needs a key, and so does a new address: the stored key only
   // ever goes to the host it was given for.
-  const needsKey = access === null || origin(baseUrl.trim()) !== origin(access.baseUrl);
-  const ready = baseUrl.trim() !== '' && (!needsKey || apiKey.trim() !== '');
+  const needsKey = access === null || origin(baseUrl) !== origin(access.baseUrl);
+  const changed =
+    access === null ||
+    baseUrl !== access.baseUrl ||
+    label !== (access.label ?? '') ||
+    apiKey !== '';
+  const ready = changed && baseUrl !== '' && (!needsKey || apiKey !== '');
   const save = () =>
     run(
       () =>
-        api.saveSharedOpenCode({
-          baseUrl: baseUrl.trim(),
-          ...(apiKey.trim() === '' ? {} : { apiKey: apiKey.trim() }),
-          label: label.trim() === '' ? null : label.trim(),
-        }),
+        api
+          .saveSharedOpenCode({
+            baseUrl,
+            ...(apiKey === '' ? {} : { apiKey }),
+            label: label === '' ? null : label,
+          })
+          .then(() => setValues((current) => ({ ...current, apiKey: '' }))),
       'Could not save the shared access',
-      () => setEditing(false),
     );
   const remove = () =>
     confirm({
@@ -139,50 +143,8 @@ export function SharedOpenCodeView({ client }: { client: VerityClient }) {
       },
     });
 
-  if (form)
-    return (
-      <SettingsScaffold
-        title={TITLE}
-        detail
-        state={{ error, saving: busy }}
-        footer={
-          <Button
-            label={access === null ? 'Share' : 'Save'}
-            onPress={save}
-            disabled={!ready}
-            loading={busy}
-            fullWidth
-          />
-        }
-      >
-        <Text variant="bodySmall" tone="muted">
-          One provider key for the members you choose. Verity keeps each member's OpenCode work
-          apart and counts their tokens. A member's own key takes precedence.
-        </Text>
-        <Card stacked>
-          <TextField
-            label="Provider address"
-            value={baseUrl}
-            onChangeText={setBaseUrl}
-            placeholder="https://openrouter.ai/api/v1"
-            keyboardType="url"
-            literal
-          />
-          <TextField
-            label={needsKey ? 'API key' : 'New API key (optional)'}
-            value={apiKey}
-            onChangeText={setApiKey}
-            secret
-            literal
-          />
-          <TextField label="Name (optional)" value={label} onChangeText={setLabel} />
-        </Card>
-      </SettingsScaffold>
-    );
-
   const people = state?.people ?? [];
   const granted = people.filter((person) => access?.grantees.includes(person.id));
-  const models = access?.models ?? [];
   return (
     <SettingsScaffold
       title={TITLE}
@@ -190,85 +152,93 @@ export function SharedOpenCodeView({ client }: { client: VerityClient }) {
       state={{ error, saving: busy }}
       onRetry={load}
       footer={
-        access === null ? undefined : (
+        state === null ? undefined : access === null ? (
+          <Button label="Share" onPress={save} disabled={!ready} loading={busy} fullWidth />
+        ) : (
           <Button label="Stop sharing" variant="destructive" onPress={remove} fullWidth />
         )
       }
     >
-      {access === null ? null : (
-        <>
-          <SectionHeader title="Provider" />
-          <Group>
-            <Row
-              leading={{
-                element: (
-                  <AgentProviderIcon provider="opencode" color={theme.colors.action} size={18} />
-                ),
-              }}
-              title={accountDisplayName(access, 'OpenCode', false)}
-              subtitle={shortUrl(access.baseUrl)}
-              navigates
-              onPress={edit}
-            />
-          </Group>
-          <SectionHeader title="Models" />
-          <Group>
-            <Row
-              title="Available models"
-              subtitle={
-                models.length === 0
-                  ? 'The provider listed none'
-                  : models.map((model) => modelDisplayName(model)).join(', ')
-              }
-              navigates
-              onPress={() => setSheet('models')}
-            />
-          </Group>
-          <SectionHeader title="Who may use it" />
-          <Group>
-            <ToggleRow
-              title="All members"
-              subtitle="Includes future members"
-              value={access.allMembers}
-              disabled={busy}
-              onValueChange={(value) =>
-                run(() => api.setSharedOpenCodeAllMembers(value), 'Could not change who may use it')
-              }
-            />
-            {access.allMembers ? null : (
-              <Row
-                title="Selected members"
-                subtitle={
-                  granted.length === 0
-                    ? 'Nobody yet'
-                    : granted.map((person) => personName(person.name)).join(', ')
-                }
-                navigates
-                onPress={() => setSheet('members')}
+      {state === null ? null : (
+        <OpenCodeConnectionSection
+          intro={INTRO}
+          values={values}
+          onChange={setValues}
+          keepsKey={!needsKey}
+          action={
+            access === null ? undefined : (
+              <Button
+                label="Check and save"
+                variant="secondary"
+                onPress={save}
+                disabled={!ready || busy}
+                fullWidth
               />
-            )}
-          </Group>
-          <SectionHeader title="Usage" />
-          <Group>
-            <Row
-              leading={{ icon: 'bar-chart-2' }}
-              title="Token usage"
-              subtitle="By person and model"
-              navigates
-              onPress={() =>
-                router.push('/settings/services/managed-ai-accounts/shared-opencode-usage')
-              }
+            )
+          }
+        />
+      )}
+      {state === null ? null : access === null ? (
+        <OpenCodeModelsPending />
+      ) : (
+        <>
+          {access.catalogModels === undefined ? (
+            // An older server lists the models without a way to choose them.
+            <OpenCodeModelList
+              intro="Update the Verity server to choose which of these models members may use."
+              models={access.models}
             />
-          </Group>
+          ) : (
+            <OpenCodeModelChoice
+              intro="Members see only the models you enable. Models the provider adds later are enabled automatically."
+              catalog={access.catalogModels}
+              disabled={disabled}
+              onChange={choose}
+            />
+          )}
+          <OpenCodeSection title="Who may use it">
+            <Group>
+              <ToggleRow
+                title="All members"
+                subtitle="Includes you and future members"
+                value={access.allMembers}
+                disabled={busy}
+                onValueChange={(value) =>
+                  run(
+                    () => api.setSharedOpenCodeAllMembers(value),
+                    'Could not change who may use it',
+                  )
+                }
+              />
+              {access.allMembers ? null : (
+                <Row
+                  title="Selected members"
+                  subtitle={
+                    granted.length === 0
+                      ? 'Nobody yet'
+                      : granted.map((person) => personName(person.name)).join(', ')
+                  }
+                  navigates
+                  onPress={() => setSheet('members')}
+                />
+              )}
+            </Group>
+          </OpenCodeSection>
+          <OpenCodeSection title="Usage">
+            <Group>
+              <Row
+                leading={{ icon: 'bar-chart-2' }}
+                title="Token usage"
+                subtitle="By person and model"
+                navigates
+                onPress={() =>
+                  router.push('/settings/services/managed-ai-accounts/shared-opencode-usage')
+                }
+              />
+            </Group>
+          </OpenCodeSection>
         </>
       )}
-      <Sheet visible={sheet === 'models'} title="Available models" onClose={() => setSheet(null)}>
-        <Group>
-          {models.map((model) => (
-            <Row key={model} title={modelDisplayName(model)} subtitle={model} />
-          ))}
-        </Group>
-      </Sheet>
       <Sheet visible={sheet === 'members'} title="Selected members" onClose={() => setSheet(null)}>
         {people.length === 0 ? (
           <Text variant="bodySmall" tone="muted">
@@ -279,7 +249,10 @@ export function SharedOpenCodeView({ client }: { client: VerityClient }) {
             {people.map((person) => (
               <ToggleRow
                 key={person.id}
-                title={personName(person.name)}
+                title={
+                  person.isViewer ? `${personName(person.name)} (you)` : personName(person.name)
+                }
+                subtitle={person.instanceOwner ? 'Instance owner' : undefined}
                 value={access?.grantees.includes(person.id) === true}
                 disabled={busy}
                 onValueChange={(value) =>

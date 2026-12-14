@@ -7,6 +7,7 @@ import {
   brokeredHttpTitle,
 } from './brokeredHttpSummary.js';
 import { calendarChangeSummary } from './calendarChangeSummary.js';
+import { dockerRequestSummary } from './dockerRequestSummary.js';
 import { gmailSendSummary } from './gmailSendSummary.js';
 import {
   KNOWLEDGE_PUBLISH_EXPLANATION,
@@ -214,6 +215,15 @@ function summarize(
   if (calendar !== null) return { title: calendar.title, lines: [] };
   const scheduling = tool === 'verity_scheduling' ? schedulingApprovalSummary(input) : null;
   if (scheduling !== null) return { title: spellOutBidiControls(scheduling.title), lines: [] };
+  const docker = tool === 'verity_docker' ? dockerRequestSummary(input) : null;
+  if (docker !== null)
+    return {
+      title: `Docker: ${docker.title}?`,
+      lines:
+        docker.container === undefined
+          ? []
+          : [{ kind: 'text', text: spellOutBidiControls(`Container ${docker.container}`) }],
+    };
   const matrix = tool === 'verity_matrix' ? matrixSendSummary(input) : null;
   if (matrix !== null)
     return {

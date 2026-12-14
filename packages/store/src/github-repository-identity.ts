@@ -28,6 +28,27 @@ export interface GitHubRepositoryReconciliation {
   renamedRepositoryProjectIds: string[];
 }
 
+/** Rows under one name are bound to different GitHub repositories. */
+export class AmbiguousGitHubRepositoryError extends Error {
+  constructor(
+    readonly owner: string,
+    readonly repo: string,
+  ) {
+    super(`${owner}/${repo} is bound to more than one GitHub repository`);
+    this.name = 'AmbiguousGitHubRepositoryError';
+  }
+}
+
+/** A project whose repository was deleted and recreated, until its checkout is settled. */
+export interface CheckoutReplacement {
+  /** The deleted repository's GitHub ID, whose history the clone still holds. */
+  previousRepositoryId: string;
+  /** The new repository is empty and waits for {@link decision}. */
+  awaitingDecision: boolean;
+  /** `push` uploads the previous history; `start_empty` keeps it on the server only. */
+  decision: 'push' | 'start_empty' | null;
+}
+
 /** At most 15 digits, so the ID always survives a round trip through a JS number. */
 const GITHUB_REPOSITORY_ID = /^[1-9][0-9]{0,14}$/u;
 const LEGACY_GITHUB_SCOPE = 'legacy-github';
@@ -40,7 +61,9 @@ const LEGACY_GITHUB_SCOPE = 'legacy-github';
  * numeric repository ID survives a rename; this store records it and moves the
  * stored name to the canonical one by that ID. A row is only ever bound to an ID
  * GitHub reported for the row's own name, or matched by an ID already recorded,
- * so a different repository that later takes over an old name is never adopted.
+ * so a different repository that later takes over an old name is never adopted —
+ * unless GitHub confirms the old ID is gone and the name now holds a new one
+ * ({@link GitHubRepositoryIdentityStore.replaceDeletedRepository}).
  */
 export class GitHubRepositoryIdentityStore {
   constructor(private readonly db: Kysely<Database>) {}
@@ -61,9 +84,124 @@ export class GitHubRepositoryIdentityStore {
         where kind = 'github' and forge_connection_id is null and removed_at is null
           and lower(owner) = ${o} and lower(repo) = ${r} and github_repository_id is not null
     `.execute(this.db);
-    if (rows.rows.length > 1)
-      throw new Error(`${o}/${r} is bound to more than one GitHub repository`);
+    if (rows.rows.length > 1) throw new AmbiguousGitHubRepositoryError(o, r);
     return rows.rows[0]?.id;
+  }
+
+  /**
+   * Rebind rows from a deleted repository to the one that replaced it under the
+   * same name. Only rows still bound to `previousId` AND stored under exactly
+   * `owner/repo` move; rows under any other name keep their ID. The caller has
+   * verified with GitHub that `previousId` is unreachable and that the name now
+   * answers with `id`. Idempotent: a second call finds nothing left to move.
+   * Returns the IDs of the projects whose default or additional repository moved.
+   */
+  async replaceDeletedRepository(replacement: {
+    owner: string;
+    repo: string;
+    previousId: string;
+    id: string;
+  }): Promise<string[]> {
+    const { previousId, id } = replacement;
+    if (!GITHUB_REPOSITORY_ID.test(previousId) || !GITHUB_REPOSITORY_ID.test(id))
+      throw new Error('invalid GitHub repository ID');
+    if (previousId === id) return [];
+    const owner = replacement.owner.toLowerCase();
+    const repo = replacement.repo.toLowerCase();
+    return this.db.transaction().execute(async (tx) => {
+      // Same lock as `reconcile`, project creation, linking and installation sync.
+      await sql`select pg_advisory_xact_lock(1447383636, 18)`.execute(tx);
+      const projects = await tx
+        .updateTable('projects')
+        .set({ github_repository_id: id })
+        .where('forge_scope', '=', LEGACY_GITHUB_SCOPE)
+        .where('kind', '=', 'github')
+        .where('github_repository_id', '=', previousId)
+        // `projects_lowercase_check` keeps these columns lowercase.
+        .where('owner', '=', owner)
+        .where('repo', '=', repo)
+        .returning('id')
+        .execute();
+      const repositories = await tx
+        .updateTable('project_repositories')
+        .set({ github_repository_id: id })
+        .where('kind', '=', 'github')
+        .where('forge_connection_id', 'is', null)
+        .where('removed_at', 'is', null)
+        .where('github_repository_id', '=', previousId)
+        .where(sql<boolean>`lower(owner) = ${owner} and lower(repo) = ${repo}`)
+        .returning('project_id')
+        .execute();
+      // The clone of each moved project still holds the deleted repository's
+      // history; hold it back until the checkout is settled (see CheckoutReplacement).
+      if (projects.length > 0)
+        await tx
+          .insertInto('project_checkout_replacements')
+          .values(
+            projects.map((row) => ({
+              project_id: row.id,
+              previous_github_repository_id: previousId,
+            })),
+          )
+          .onConflict((oc) => oc.column('project_id').doNothing())
+          .execute();
+      return [
+        ...new Set([
+          ...projects.map((row) => row.id),
+          ...repositories.map((row) => row.project_id),
+        ]),
+      ];
+    });
+  }
+
+  /** The pending checkout replacement of a project, if its repository was recreated. */
+  async checkoutReplacement(projectId: string): Promise<CheckoutReplacement | undefined> {
+    const row = await this.db
+      .selectFrom('project_checkout_replacements')
+      .select(['previous_github_repository_id', 'awaiting_decision', 'decision'])
+      .where('project_id', '=', projectId)
+      .executeTakeFirst();
+    return row === undefined
+      ? undefined
+      : {
+          previousRepositoryId: row.previous_github_repository_id,
+          awaitingDecision: row.awaiting_decision,
+          decision: row.decision,
+        };
+  }
+
+  /** The new repository is empty: nothing is pushed until someone decides. */
+  async awaitCheckoutDecision(projectId: string): Promise<void> {
+    await this.db
+      .updateTable('project_checkout_replacements')
+      .set({ awaiting_decision: true })
+      .where('project_id', '=', projectId)
+      .execute();
+  }
+
+  /** Record what to do with the previous history. False when nothing is pending. */
+  async decideCheckoutReplacement(
+    projectId: string,
+    decision: 'push' | 'start_empty',
+  ): Promise<boolean> {
+    const result = await this.db
+      .updateTable('project_checkout_replacements')
+      .set({ decision })
+      .where('project_id', '=', projectId)
+      .where('awaiting_decision', '=', true)
+      // A decision is final; only the same one may be sent again (a retry after a
+      // failed update), never flipped while its checkout update may be running.
+      .where((eb) => eb.or([eb('decision', 'is', null), eb('decision', '=', decision)]))
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
+  }
+
+  /** The checkout follows the new repository; nothing is held back any more. */
+  async settleCheckoutReplacement(projectId: string): Promise<void> {
+    await this.db
+      .deleteFrom('project_checkout_replacements')
+      .where('project_id', '=', projectId)
+      .execute();
   }
 
   /**

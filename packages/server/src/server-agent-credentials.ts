@@ -134,8 +134,6 @@ export function createServerUsage(
     deps.eventStore,
   )
     ? createClaudeOAuthTokenProvider({
-        env: {},
-        credentialsPath: '/dev/null',
         credentialsJsonProvider: async () => {
           const credentialsJson = (await deps.eventStore.getVeritySettings())
             ?.claudeCodeOauthCredentialsJson;

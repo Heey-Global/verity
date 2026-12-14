@@ -241,13 +241,25 @@ export interface DockerGcDeps {
   heldRelays?: () => Iterable<{ projectId: string; containerGeneration: string }>;
 }
 
+interface KeptImageReason {
+  imageId: string;
+  containers: string[];
+  /** Absent in reports from servers that recorded stopped-container pins only. */
+  reason?: 'stopped-container' | RetainedImageReason;
+  refs?: string[];
+  size?: number;
+}
+
 export interface DockerGcReport {
   observedAt: string;
   nativeRequestedAt?: string | null;
   containersRemoved: string[];
   retainedContainers?: Array<{ name: string; reason: string }>;
   stoppedContainerPins: { images: number; containers: number; estimatedBytes: number };
-  keptImageReasons: Array<{ imageId: string; containers: string[] }>;
+  /** Managed images the pass kept, with the reason. `stopped-container` entries
+   *  name the containers pinning them; the other reasons cover images no
+   *  container references (see {@link RetainedImageReason}) and list their refs. */
+  keptImageReasons: KeptImageReason[];
 
   imagesRemoved: string[];
   /** Sum of the removed images' apparent sizes. An UPPER BOUND on space actually
@@ -284,6 +296,17 @@ function repositoryOf(ref: string): string | undefined {
   return repo.toLowerCase();
 }
 
+export interface ImageSweepInput {
+  images: readonly DockerImageSummary[];
+  /** Image content ids referenced by any container, running or stopped. */
+  inUseImageIds: ReadonlySet<string>;
+  keepPerRepo: number;
+  projectImages?: DerivedImageSnapshot | undefined;
+  keepReleaseImagesPerRepo?: number;
+  untaggedReleaseImageMinAgeMs?: number;
+  now?: number;
+}
+
 export interface ImageSweepPlan {
   ref: string;
   imageId: string;
@@ -303,16 +326,52 @@ export interface ImageSweepPlan {
  * Ties on `created` (two images built in the same second) break on id so the plan
  * is deterministic; without that, a tie could retire a different image each pass.
  */
-export function planImageSweep(input: {
-  images: readonly DockerImageSummary[];
-  /** Image content ids referenced by any container, running or stopped. */
-  inUseImageIds: ReadonlySet<string>;
-  keepPerRepo: number;
-  projectImages?: DerivedImageSnapshot | undefined;
-  keepReleaseImagesPerRepo?: number;
-  untaggedReleaseImageMinAgeMs?: number;
-  now?: number;
-}): ImageSweepPlan[] {
+export function planImageSweep(input: ImageSweepInput): ImageSweepPlan[] {
+  return planImageRetention(input).plan;
+}
+
+/** Why the sweep kept a managed image that no container references. */
+type RetainedImageReason = 'generation' | 'project-reference' | 'recent-untagged';
+
+export interface RetainedImage {
+  imageId: string;
+  reason: RetainedImageReason;
+  /** Tags or digests that made the image a sweep candidate. */
+  refs: string[];
+  size: number;
+}
+
+/**
+ * {@link planImageSweep} plus the managed images it kept although no container
+ * references them. Without this, an image held as a retention generation or by a
+ * project row was indistinguishable from one the sweep never considered.
+ * Images a container references are omitted: stopped-container pins are reported
+ * separately, and a running container's image needs no explanation.
+ */
+export function planImageRetention(input: ImageSweepInput): {
+  plan: ImageSweepPlan[];
+  retained: RetainedImage[];
+} {
+  const retained = new Map<string, RetainedImage>();
+  const retain = (image: DockerImageSummary, reason: RetainedImageReason, refs: string[]) => {
+    if (input.inUseImageIds.has(image.id)) return;
+    const entry = retained.get(image.id);
+    // A project reference outranks a generation slot: it holds regardless of retention.
+    if (entry === undefined || (entry.reason === 'generation' && reason === 'project-reference')) {
+      retained.set(image.id, {
+        imageId: image.id,
+        reason,
+        refs: [...new Set([...(entry?.refs ?? []), ...refs])].slice(0, 10),
+        size: image.size,
+      });
+    } else {
+      entry.refs = [...new Set([...entry.refs, ...refs])].slice(0, 10);
+    }
+  };
+  const isProjectReference = (image: DockerImageSummary): boolean =>
+    [image.id, ...image.repoTags, ...image.repoDigests].some((ref) =>
+      input.projectImages?.refs.has(ref),
+    );
   const protectedImage = (image: DockerImageSummary): boolean =>
     input.inUseImageIds.has(image.id) ||
     [image.id, ...image.repoTags, ...image.repoDigests].some((ref) =>
@@ -338,10 +397,17 @@ export function planImageSweep(input: {
       input.projectImages !== undefined && !input.projectImages.repositories.has(repository)
         ? 0
         : Math.max(0, input.keepPerRepo);
+    const refsIn = (image: DockerImageSummary) =>
+      image.repoTags.filter((ref) => repositoryOf(ref) === repository);
+    for (const image of ordered.slice(0, keep)) {
+      retain(image, isProjectReference(image) ? 'project-reference' : 'generation', refsIn(image));
+    }
     for (const image of ordered.slice(keep)) {
-      if (protectedImage(image)) continue;
-      for (const ref of image.repoTags) {
-        if (repositoryOf(ref) !== repository) continue;
+      if (protectedImage(image)) {
+        retain(image, 'project-reference', refsIn(image));
+        continue;
+      }
+      for (const ref of refsIn(image)) {
         plan.push({ ref, imageId: image.id, size: image.size });
       }
     }
@@ -357,12 +423,21 @@ export function planImageSweep(input: {
       releaseGroups.set(repository, group);
     }
   }
-  for (const group of releaseGroups.values()) {
+  for (const [repository, group] of releaseGroups) {
     const ordered = [...group.values()].sort(
       (a, b) => b.created - a.created || a.id.localeCompare(b.id),
     );
-    for (const image of ordered.slice(Math.max(0, input.keepReleaseImagesPerRepo ?? 2))) {
-      if (protectedImage(image)) continue;
+    const keep = Math.max(0, input.keepReleaseImagesPerRepo ?? 2);
+    const refsIn = (image: DockerImageSummary) =>
+      [...image.repoTags, ...image.repoDigests].filter((ref) => repositoryOf(ref) === repository);
+    for (const image of ordered.slice(0, keep)) {
+      retain(image, isProjectReference(image) ? 'project-reference' : 'generation', refsIn(image));
+    }
+    for (const image of ordered.slice(keep)) {
+      if (protectedImage(image)) {
+        retain(image, 'project-reference', refsIn(image));
+        continue;
+      }
       plan.push({ ref: image.id, imageId: image.id, size: image.size });
     }
   }
@@ -377,11 +452,23 @@ export function planImageSweep(input: {
     ) {
       continue;
     }
-    if (image.created > cutoffSeconds || protectedImage(image)) continue;
+    if (protectedImage(image)) {
+      retain(image, 'project-reference', []);
+      continue;
+    }
+    if (image.created > cutoffSeconds) {
+      retain(image, 'recent-untagged', []);
+      continue;
+    }
     if (plan.some((entry) => entry.imageId === image.id)) continue;
     plan.push({ ref: image.id, imageId: image.id, size: image.size });
   }
-  return plan;
+  // An image retired under one ref (e.g. its release repository) is not retained.
+  const planned = new Set(plan.map((entry) => entry.imageId));
+  return {
+    plan,
+    retained: [...retained.values()].filter((entry) => !planned.has(entry.imageId)),
+  };
 }
 
 /**
@@ -650,14 +737,15 @@ export async function runDockerGc(
           containers: stopped.filter((c) => pinned.some((i) => i.id === c.imageId)).length,
           estimatedBytes: pinned.reduce((sum, image) => sum + image.size, 0),
         };
-        report.keptImageReasons = pinned.slice(0, 100).map((image) => ({
+        const pins: KeptImageReason[] = pinned.map((image) => ({
           imageId: image.id,
           containers: stopped
             .filter((c) => c.imageId === image.id)
             .map((c) => c.names?.[0] ?? c.id)
             .slice(0, 100),
+          reason: 'stopped-container',
         }));
-        const plan = planImageSweep({
+        const { plan, retained } = planImageRetention({
           projectImages,
           images,
           inUseImageIds,
@@ -671,6 +759,11 @@ export async function runDockerGc(
           untaggedReleaseImageMinAgeMs: policy.untaggedReleaseImageMinAgeMs,
           now: now(),
         });
+        // Pins first: the bounded list must keep what blocks reclamation outright.
+        report.keptImageReasons = [
+          ...pins,
+          ...retained.map((entry) => ({ ...entry, containers: [] })),
+        ].slice(0, 100);
         for (const entry of plan) {
           try {
             // Recheck containers at deletion time; Docker's non-force removal is

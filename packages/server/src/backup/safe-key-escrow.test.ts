@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { SafeKeyEscrowEvent, SafeKeyEscrowRecord } from '@verity/store';
-import { generateIdentity, identityToRecipient } from 'age-encryption';
+import { generateHybridIdentity, generateIdentity, identityToRecipient } from 'age-encryption';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   safeKeyEscrowPinPath,
@@ -74,6 +74,34 @@ async function startSafe(withKey: boolean): Promise<string> {
 const recipient = async () => identityToRecipient(await generateIdentity());
 
 describe('Safe key escrow for backups', () => {
+  // Backup setup asks this before it creates a hybrid recovery key: a Safe that predates
+  // ADR 0037 would refuse to escrow for it, leaving the secrets out of every backup.
+  it('reports hybrid support only for a Safe that offers it, and escrows for it', async () => {
+    const records = memoryRecords();
+    const missing = createSafeKeyEscrowSync({
+      socketPath: secretHttpSocketPath(join(root, 'absent.sock')),
+      records,
+      log: () => undefined,
+    });
+    expect(await missing.acceptsHybrid()).toBe(false);
+    const without = createSafeKeyEscrowSync({
+      socketPath: await startSafe(false),
+      records,
+      log: () => undefined,
+    });
+    expect(await without.acceptsHybrid()).toBe(false);
+    await server?.close();
+    const sync = createSafeKeyEscrowSync({
+      socketPath: await startSafe(true),
+      records,
+      log: () => undefined,
+    });
+    expect(await sync.acceptsHybrid()).toBe(true);
+    const hybrid = await identityToRecipient(await generateHybridIdentity());
+    await sync.sync(hybrid, 1);
+    expect(await sync.status(hybrid, 1)).toMatchObject({ current: true, refused: false });
+  });
+
   it('stores the escrow once and reports it current for the recovery key', async () => {
     const socketPath = await startSafe(true);
     const records = memoryRecords();

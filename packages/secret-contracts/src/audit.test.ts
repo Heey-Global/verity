@@ -359,3 +359,83 @@ describe('secret_used with built-in secrets (ADR 0035)', () => {
     expect(secretAuditEventInputSchema.parse(used(usage)).usage).toStrictEqual(usage);
   });
 });
+
+describe('destinations in the audit chain (ADR 0036)', () => {
+  const event = (fields: Record<string, unknown>) => ({
+    projectId: 'p1',
+    aliases: [],
+    providerBindings: [],
+    recordedAt: '2026-12-07T00:00:00.000Z',
+    ...fields,
+  });
+
+  it('records which references went out as placeholders, and to which hosts', () => {
+    const usage = {
+      references: ['API_KEY', 'DB_PASSWORD'],
+      delivery: 'cli',
+      placeholders: [{ reference: 'API_KEY', destinations: ['api.stripe.com'] }],
+    };
+    expect(
+      secretAuditEventInputSchema.parse(event({ kind: 'secret_used', usage })).usage,
+    ).toStrictEqual(usage);
+    // Brokered HTTP names one host; a destination list there would read as a placeholder
+    // delivery that never happened.
+    expect(() =>
+      secretAuditEventInputSchema.parse(
+        event({
+          kind: 'secret_used',
+          usage: { ...usage, delivery: 'http', targetHost: 'api.stripe.com' },
+        }),
+      ),
+    ).toThrow(/placeholders/);
+    expect(
+      secretAuditEventInputSchema.parse(
+        event({ kind: 'secret_used', usage: { ...usage, delivery: 'dev-server' } }),
+      ).usage,
+    ).toStrictEqual({ ...usage, delivery: 'dev-server' });
+    // A placeholder for a reference the use never named, or two entries for one, would
+    // let a plaintext release read as a placeholder delivery.
+    for (const placeholders of [
+      [{ reference: 'OTHER', destinations: ['api.stripe.com'] }],
+      [
+        { reference: 'API_KEY', destinations: ['api.stripe.com'] },
+        { reference: 'API_KEY', destinations: ['a.example.com'] },
+      ],
+      [{ reference: 'API_KEY', destinations: ['api.stripe.com', 'api.stripe.com'] }],
+    ]) {
+      expect(() =>
+        secretAuditEventInputSchema.parse(
+          event({ kind: 'secret_used', usage: { ...usage, placeholders } }),
+        ),
+      ).toThrow();
+    }
+  });
+
+  it('records a destination change for built-in and Doppler secrets', () => {
+    for (const change of [
+      {
+        action: 'destination_added',
+        reference: 'API_KEY',
+        secretId: 'sec_1',
+        destination: '*.api.mailchimp.com',
+      },
+      {
+        action: 'destination_removed',
+        reference: 'portal/prd/API_KEY',
+        destination: 'a.example.com',
+      },
+    ]) {
+      expect(
+        secretAuditEventInputSchema.parse(event({ kind: 'secret_changed', change })).change,
+      ).toStrictEqual(change);
+    }
+    expect(() =>
+      secretAuditEventInputSchema.parse(
+        event({
+          kind: 'secret_changed',
+          change: { action: 'destination_added', reference: 'API_KEY', destination: '*.com' },
+        }),
+      ),
+    ).toThrow();
+  });
+});

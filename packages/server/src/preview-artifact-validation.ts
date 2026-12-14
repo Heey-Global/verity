@@ -1,3 +1,8 @@
+import {
+  isProviderConnectionId,
+  OPENCODE_EGRESS_PLACEHOLDER,
+  parseConnectionPlaceholder,
+} from '@verity/vault';
 import { OPENCODE_KNOWLEDGE_READ_PERMISSION } from './provisioner.js';
 
 // What a preview may ship as an OpenCode gateway config: checked before the
@@ -84,66 +89,82 @@ export function validOpenCodeGatewayConfig(contents: string): boolean {
     // Provisioning also emits a credential-free config when no provider is selected.
     if (provider === undefined) return true;
     if (typeof provider !== 'object' || provider === null || Array.isArray(provider)) return false;
-    if (!exactKeys(provider, ['verity'])) return false;
-    const verity = (provider as { verity?: unknown }).verity;
-    if (typeof verity !== 'object' || verity === null || Array.isArray(verity)) return false;
-    if (!exactKeys(verity, ['npm', 'name', 'options', 'models'])) return false;
-    const {
-      npm,
-      name,
-      options: gateway,
-      models,
-    } = verity as {
-      npm?: unknown;
-      name?: unknown;
-      options?: unknown;
-      models?: unknown;
-    };
-    if (
-      (npm !== '@opencode/ai/providers/openai-compatible' && npm !== '@ai-sdk/openai-compatible') ||
-      name !== 'OpenAI-compatible'
-    )
-      return false;
-    if (typeof gateway !== 'object' || gateway === null || Array.isArray(gateway)) return false;
-    if (!exactKeys(gateway, ['baseURL', 'apiKey', 'timeout'])) return false;
-    const timeout = (gateway as { timeout?: unknown }).timeout;
-    if (
-      timeout !== undefined &&
-      (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 0)
-    )
-      return false;
-    const { baseURL, apiKey } = gateway as { baseURL?: unknown; apiKey?: unknown };
-    if (
-      typeof baseURL !== 'string' ||
-      !/^http:\/\/127\.0\.0\.1:\d+\/opencode$/u.test(baseURL) ||
-      apiKey !== 'verity-opencode-gateway-placeholder-v1'
-    )
-      return false;
-    if (typeof models !== 'object' || models === null || Array.isArray(models)) return false;
-    const entries = Object.values(models as Record<string, unknown>);
+    const providers = Object.entries(provider);
     return (
-      entries.length > 0 &&
-      entries.every((value) => {
-        if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-        return (
-          exactKeys(value, [
-            'name',
-            'limit',
-            'cost',
-            'modalities',
-            'attachment',
-            'reasoning',
-            'temperature',
-            'tool_call',
-          ]) &&
-          typeof (value as { name?: unknown }).name === 'string' &&
-          validModelMetadata(value)
-        );
+      providers.length > 0 &&
+      providers.every(([name, value]) => {
+        const connectionId = name === 'verity' ? undefined : name.slice('verity-'.length);
+        if (
+          connectionId !== undefined &&
+          (!name.startsWith('verity-') || !isProviderConnectionId(connectionId))
+        )
+          return false;
+        return validOpenCodeProvider(value, connectionId);
       })
     );
   } catch {
     return false;
   }
+}
+
+function validOpenCodeProvider(verity: unknown, connectionId: string | undefined): boolean {
+  if (typeof verity !== 'object' || verity === null || Array.isArray(verity)) return false;
+  if (!exactKeys(verity, ['npm', 'name', 'options', 'models'])) return false;
+  const {
+    npm,
+    name,
+    options: gateway,
+    models,
+  } = verity as {
+    npm?: unknown;
+    name?: unknown;
+    options?: unknown;
+    models?: unknown;
+  };
+  if (
+    (npm !== '@opencode/ai/providers/openai-compatible' && npm !== '@ai-sdk/openai-compatible') ||
+    name !== 'OpenAI-compatible'
+  )
+    return false;
+  if (typeof gateway !== 'object' || gateway === null || Array.isArray(gateway)) return false;
+  if (!exactKeys(gateway, ['baseURL', 'apiKey', 'timeout'])) return false;
+  const timeout = (gateway as { timeout?: unknown }).timeout;
+  if (
+    timeout !== undefined &&
+    (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 0)
+  )
+    return false;
+  const { baseURL, apiKey } = gateway as { baseURL?: unknown; apiKey?: unknown };
+  if (
+    typeof baseURL !== 'string' ||
+    !/^http:\/\/127\.0\.0\.1:\d+\/opencode$/u.test(baseURL) ||
+    typeof apiKey !== 'string'
+  )
+    return false;
+  const placeholder = parseConnectionPlaceholder(OPENCODE_EGRESS_PLACEHOLDER, apiKey);
+  if (placeholder === undefined || placeholder.connectionId !== connectionId) return false;
+  if (typeof models !== 'object' || models === null || Array.isArray(models)) return false;
+  const entries = Object.values(models as Record<string, unknown>);
+  return (
+    entries.length > 0 &&
+    entries.every((value) => {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+      return (
+        exactKeys(value, [
+          'name',
+          'limit',
+          'cost',
+          'modalities',
+          'attachment',
+          'reasoning',
+          'temperature',
+          'tool_call',
+        ]) &&
+        typeof (value as { name?: unknown }).name === 'string' &&
+        validModelMetadata(value)
+      );
+    })
+  );
 }
 
 function exactKeys(value: object, allowed: readonly string[]): boolean {

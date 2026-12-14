@@ -1,0 +1,34 @@
+{
+  "description": "Safe import version 2 (ADR 0037). Generated once; both the app and the Safe must reproduce it.",
+  "masterKey": "0101010101010101010101010101010101010101010101010101010101010101",
+  "classicKey": {
+    "keyId": "imp_8d745821792d6ca2",
+    "publicKey": "nFrrThfee8BYSRTQRh6RLZcMo12eDwlN1ldMLt0ITDI="
+  },
+  "hybridKey": {
+    "keyId": "imp_f2acda971064dd59",
+    "publicKey": "8tEbD9JXySsd3cgR9KJNQ3UvPMY554qny0cFFoaUrqcEOwsw4FuNA4l4QdF7HFe1urVUvtcLh0xyuesF1zGafDOtoXt6gEcvxLFD00Bu9tlhlTuymEfEO3hJKLtFUkhv73J0/kmQS+eNnNlOX9zA4yujVQsW1KROJHjGmgWsKcqpP8eZ+Gqg+HyAaWCmUpLHFsAiqAC6lfWGVDBrD2ig9WFZ1QFeZ0u3VyF2OhhpvMuU31l5T9lGf6ZAj3KkrMxTKIKyVHASQdEqfLRLG6xm7nW430d3APheXQU3dyItAupqXqFVv4hK6LiLFDsG2kpsYiOpgpYf8VJXqwFOAFnJBnSce4h65DkQwZA/SbgQcHbN0lu7LvZKvNVMfbIbEZVnazAdrgVFWtiUyjYQqvRrITjNymBS83RxFySsMDhUlKBzVDJtm/wHweFkzJc3oPDKmcV/VpVTa+FEuSHPdbk+fPvAs4O4fbGFtIgHhXCzJ8IK3DMI5Skwe7BEuNObBykT73a4vxYbaFFTDIcWXJuZLMmGVvGEKmKvRBGPGNk4euBcGybIRUxAmfDKmVF+Dga01DeeKFnF8qu2eqWHzlurogCDVgYTrddbxTuEDRVpkxR64+zDrkdNBFtkm5XOTEJsZyQRnGpwCkN9E0IrH8e7yja90PvOVbkUx5NYSAGJSoUijXqA4/sxAFqCAmOgjUSAhbRqg+KEnpt2mRETxsVLD9tsCpYTkMMJnwl99XhqD+CTsBuxBryL6Xl5eyZeTVJHSVOoaQdcFdR+vnkL7dZp0wxZalNw8rMkJ4RySyWyLkZNmDM5hEacj/xmWHp69ZjMncqgkfc00yeZrHUt12ljXFaIq1k6zTNBixMHteBxDxCEkNV6aCmZ9bTGKAZBE6sDOdqB6IwSCOC1SzGsezCSPwXKa4NzXlSx0QOSeFx9i5ZN6mlAcZQaY4hx0WimoNe58mAGSYZD+/a/SaxvM0YO77pRIylFoVKqEawFZ+sJtLVUvHAHfLeOlTgeQdK1K+sj30RR4BRCRwKKQ9xlRwiLR7fMhnKb4VcArKgJRWW895wfFWLNHhEYfALHr4G9rADPptlNz1vJkzmk9VwECMMFrzQaF+aWZXtD7rI6niEUcgFpfIE26VXEqhEaVxEIvTgvCnF2e0AtlHs92IKV+/W9orDIRja8Xrej4MIuabeNv4AeQdh4humMzfQ2xbfB8XVgAYmpJFUstHM4DBTCmXFtcKWUcIFlN+IO9NE33BEOp7C8cveS9+oiaWE6IYRyWzUWHfIhO4lJQwDNkIkhZ+o4wGtVs9Mz4Ntj3vhF+OEoQILAiucsLUSWYABUf8u8obplG8cunJI9HrEXyQWC86K6+9Ad0keKyAgF2ePPNYZcKNlV2/ioPGeryPKtaxSD13gagcg76Lq8CjHAW8h1GbMC5cu7gijK55gfJEtU6fGFKWQq8mbJ0dmqSAw5svmk60lwLxgiK1EJxTU/0mkyXEmUmfJvQ8sBtqyR9dWK/zome/DM29dgBzkIvwZCDpqkmpQYSCMOZuw+f6avxhrpm9fc6m2NJ6Udowd1FGuBK6TeKm5aLdQInt5f+HpQtWLT4MQo1K30yU1gf5WNTVfk1EFXFg=="
+  },
+  "binding": {
+    "projectId": "shop",
+    "secretId": "sec_1",
+    "name": "API_KEY",
+    "owner": {
+      "kind": "project",
+      "projectId": "shop"
+    },
+    "version": 1,
+    "importKeyId": "imp_f2acda971064dd59"
+  },
+  "value": "sk_live_ä€😀",
+  "encapsulationRandomness": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+  "envelope": {
+    "version": 2,
+    "suite": "XWING-HKDF-SHA256-AES256GCM",
+    "enc": "QsCdrPKtHt9M1rH4OHfITvVPIpCR5l7usnI/6IXNizmvlBWdYbdeHRRkyPAwAV7sNEjmobCW1o+IUtUiavk3fh6euWmcBnHeSzZ53tlw9IbuSoE2arANRR7TXZL1QUIW3ox3eiPOKG2IFwodrn/1iSa7Bt08kBmVN8LmtW/Sm2bHFhMlMU/XZw1VG2LBmHQavmcpv/Qa7ID5Ck2fTHevg5CaG9nhXwLwi4VrRwOAdeV8oLRxTsWT6LE+gPXVh9Ki6HRSfnDLoQnUpYvgERczxY0nMxipsOS6VwwRFSI3RLKOzKBfMZtwLjl6xcXTl9QesEuseyjTS9Y0kjU+Tn5pWKXHyrvvDPrjANe6c75ANHf9nCP++FqrqXJ7fkuJWs/qdlRtl+GgQkwA6noVR8zqM1S0Ij0WbcWfOvLaco8QAvgMy84plUFHxdDPytIVDc5FliTOcdFkSxsXhVkst+az76Mmgu9YnW4mE2nRMLtQ90Zfv/cknN0zcVRSXiU0PH+CZ09w6CWG10utujOdgRcuDN5o2mBSlmGt+0c303U9cfdD10bZjEl3V1kE4ABY1Bx6mpzQHP1lSUTGFiVZ5mPCi0TFkjFaUoXJ6d/oa7PTuS3BnSUtep71lLKeCERVazh8u54aVauOcSQ5K6hVJVXDnWupODeiTfkPu5wSmAsrkNs7TomGF2BUWxHkCLPwQsyx/CXEH6W8phoLruq9qc4tfpgCeorFuEohoB2xEd5SfFAXA9oHlajRqyFA5FGIwsq2l2I0ChW1AcAcI4+OG2RUy8vgAg87xCVRbBp/+lXxg0qwDIgFvcQiBRwz7hvEcE4+DAViyzRzkpLem0voBfJoWsXA1c61v9bMmcOFRMc9OVu01n39FBqH+v3qxfSuuIsVTWLi2HiJ52VWqDJQFdRXmqKqRqGjfj2PY1DA3xLEouOozgiZjQyyxmOvXVsOdNTczagMuco1DzCz+tuWU7MWjz2rRqPshkSfEG0VVH5rfydwMN+keoBClpBEPOdZDquKJR4jnAM7B2qYb1eZ3u4UKGCnPqe8zR0Qz437fNPhsuXMjfpvxRo+iZNC5040wN8wVkohevbvS+jXlTDMdOaBLDQHoCbohpDUGz4BqJNYOIN4DatTLEk7v5AcmRPd0AYfRrRZoTKr2p+vGRM5m+Yx+yGGdnZ/jIGdDcsfCkD7CnRh7U1Tgqpv1SkWxhg0dK2IB7ho2NpRInRCQKUua62MpkFHfDaiPpNf49SdK0Vs8JlvkpeHXvAvszVvmOdEt/qhOK8l02NW7epMbnoISBKQ8GY3IRu546CJDag+jWBv2FjmGX8cgIwx4pyyr3QqGQT+aQysXEW8OziX8z7vrjA6iOxKtPpFYPx0ITX89mwRM+ZMtM78UxsOgvojNmMu7hsD3PulBzV41VAoWDodvifyFTziuLL5STf+zvAYOb0DLRNYaa/0UFSXMsuq7V5d+bMKbaMcsOV0K61a1KGnaPGmew==",
+    "ciphertext": "G2osa+B18Ia3oki5u54CLCjZdd4HsOfqUQkaNCA1EIAw"
+  },
+  "challengeSecret": "c8c7c6c5c4c3c2c1c0bfbebdbcbbbab9b8b7b6b5b4b3b2b1b0afaeadacabaaa9",
+  "challenge": "ja/P7q6QRe6aeNeKmfzzLneB5EHrBzCWw0K44tzDthI=",
+  "proof": "e+KkE+ToNsJTcSYSc8Ew4RKyY3o0AoRuP30z/AlVinM="
+}

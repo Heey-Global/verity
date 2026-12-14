@@ -14,6 +14,7 @@ import {
 } from './codex-egress-policy.js';
 import {
   injectOpenCodeCredential,
+  parseOpenCodeAuthorization,
   OPENCODE_EGRESS_ORIGIN,
   OpenCodeEgressPolicyError,
   validateOpenCodeEgress,
@@ -123,7 +124,14 @@ export interface CodexEgressGatewayHandlerOptions {
   /** `connectionId` is the account the sandbox's bearer names; absent for its
    *  person's default. */
   credential: (socket: Socket, connectionId?: string) => Promise<CodexGatewayCredential>;
-  opencodeCredential?: (socket: Socket) => { baseUrl: string; apiKey: string } | undefined;
+  opencodeCredential?: (
+    socket: Socket,
+    connectionId?: string,
+    turnBadge?: string,
+  ) =>
+    | { baseUrl: string; apiKey: string }
+    | undefined
+    | Promise<{ baseUrl: string; apiKey: string } | undefined>;
   refreshAfterUnauthorized?: (
     previousAccessToken: string,
     socket: Socket,
@@ -255,8 +263,16 @@ async function handleRequest(
     let previousAccessToken: string | undefined;
     let previousConnectionId: string | undefined;
     const authorized = isOpenCode
-      ? (() => {
-          const credential = options.opencodeCredential?.(request.socket);
+      ? await (async () => {
+          const headers = requestHeaders(request);
+          const authorization = parseOpenCodeAuthorization(headers.authorization);
+          if (authorization === undefined)
+            throw new OpenCodeEgressPolicyError('OpenCode placeholder credential is invalid');
+          const credential = await options.opencodeCredential?.(
+            request.socket,
+            authorization.connectionId,
+            authorization.turnBadge,
+          );
           if (credential === undefined) {
             throw new CodexCredentialUnavailableError('OpenCode gateway credential is unavailable');
           }
@@ -264,7 +280,7 @@ async function handleRequest(
             validateOpenCodeEgress({
               method,
               url: new URL(request.url ?? '/', OPENCODE_EGRESS_ORIGIN),
-              headers: requestHeaders(request),
+              headers,
               baseUrl: credential.baseUrl,
             }),
             credential.apiKey,
@@ -328,9 +344,12 @@ async function handleRequest(
       ...(unavailable ? { 'retry-after': '2' } : {}),
     });
     sentStatus = status;
+    const openCode = (request.url ?? '').startsWith('/opencode/');
     response.end(
       unavailable
-        ? 'Codex egress denied: credential unavailable'
+        ? openCode
+          ? 'OpenCode account unavailable. Update the project Sandbox toolkit and retry, or select an account available to this turn.'
+          : 'Codex egress denied: credential unavailable'
         : peerUnbound
           ? 'Codex egress denied: Sandbox has no Agent Gateway identity — repair the project'
           : denied

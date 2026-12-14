@@ -73,6 +73,8 @@ import type { TeamAvailability } from './uplink-feature-state.js';
 import type { WorktreeProvisioner } from './worktree.js';
 import type { InspectionTrust } from './sandbox-updates.js';
 import type { SignInRecorder } from './provider-sign-in-recorder.js';
+import type { SecretDestinationApprovals } from './secret-destination-approvals.js';
+import type { SignedApprovalHold, SignedSecretApprovalDeps } from './signed-secret-approvals.js';
 
 export interface ServerDeps {
   dependencyCapacity?: DependencyCapacity | undefined;
@@ -169,7 +171,7 @@ export interface ServerDeps {
   remoteControlDescriptor?: (() => RemoteControlDescriptor) | undefined;
   runtimeDiagnostics?: ReturnType<typeof createRuntimeDiagnostics> | undefined;
   /** `verity_docker`'s executor (ADR 0006 Amendment 2); absent without a Docker daemon. */
-  dockerTool?: ((request: unknown) => Promise<unknown>) | undefined;
+  dockerTool?: ReturnType<typeof import('./docker-tool.js').createDockerTool> | undefined;
   uplinkDiagnostics?:
     | (() => import('./uplink-control-client.js').UplinkDiagnostics & {
         remoteStreams?: import('./remote-control-connector.js').RemoteStreamRecord[];
@@ -223,6 +225,12 @@ export interface ServerDeps {
   /** Secrets stored in Verity (ADR 0035), backing `/projects/:id/safe-secrets`. Absent →
    *  the routes are not installed. */
   safeSecrets?: SafeSecretRouteDeps | undefined;
+  /** "Remember this destination" on brokered HTTP cards (ADR 0036). Absent → not offered. */
+  secretDestinationApprovals?: SecretDestinationApprovals | undefined;
+  /** Protected secrets on cards (ADR 0038). Absent → no Safe, and nothing is protected. */
+  signedSecretApprovals?: SignedSecretApprovalDeps | undefined;
+  /** Signed statements between a card's decision and its run (ADR 0038). */
+  signedApprovalHold?: SignedApprovalHold | undefined;
   /** Re-attest Docker/runsc for health probes when the Secret Job runtime is required. */
   secretJobRuntimeReadiness?: (() => Promise<void>) | undefined;
   /** Expo notification transport + durable receipt worker. The factory form
@@ -593,7 +601,9 @@ export interface ServerDeps {
    *  one renewal serves both. Defaults to a store-backed instance. */
   githubUserAuthorization?: GitHubUserAuthorization | undefined;
   /** Per-turn sandbox credentials; resolve a calling turn and its person. */
-  turnCredentials?: Pick<TurnCredentials, 'resolve' | 'revokeUser'> | undefined;
+  turnCredentials?:
+    | (Pick<TurnCredentials, 'resolve' | 'revokeUser'> & { namedOpenCodeEnabled?: boolean })
+    | undefined;
   /** Sandbox client certificates; a removed member's is revoked with their access. */
   claudeEgressIdentity?:
     | Pick<import('./claude-egress-identity.js').ClaudeEgressIdentityService, 'revokeSandbox'>

@@ -14,7 +14,11 @@ const report: DockerGcReport = {
   containersRemoved: ['old'],
   imagesRemoved: ['image'],
   stoppedContainerPins: { images: 1, containers: 1, estimatedBytes: 100 },
-  keptImageReasons: [{ imageId: 'kept', containers: ['recent'] }],
+  keptImageReasons: [
+    { imageId: 'kept', containers: ['recent'], reason: 'stopped-container' },
+    // A retention generation explains itself but blocks nothing; it is not a pin.
+    { imageId: 'previous', containers: [], reason: 'generation', refs: ['verity-devc-a-b:1'] },
+  ],
   retainedContainers: [{ name: 'recent', reason: 'Stopped-container grace period (1 days)' }],
   estimatedImageBytes: 1e12,
   volumesRemoved: 0,
@@ -50,6 +54,7 @@ it('coalesces requests and separates pending host work from estimated image size
   expect(state.nativePending).toBe(true);
   expect(state.result?.imagesRemoved).toBe(1);
   expect(state.result?.filesystemFreeBytesChange).not.toBe(report.estimatedImageBytes);
+  expect(state.result?.retainedPins.map((pin) => pin.imageId)).toEqual(['kept']);
   expect(state.result?.retainedPins[0]?.reason).toContain('Stopped-container grace');
   writeFileSync(
     join(directory, 'native-retirement.json'),

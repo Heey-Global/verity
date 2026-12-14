@@ -1,17 +1,35 @@
 import { createHash } from 'node:crypto';
 import {
+  SAFE_DEVICE_APPROVAL_OPERATION,
   brokeredHttpRequestAliases,
   type SafeImportBinding,
   type SafeImportEnvelope,
+  type SafeHybridImportKeyAnswer,
   type SafeImportKey,
   type SafeKeyOwner,
+  type SecretPlaceholderIssue,
+  type SecretPlaceholderIssued,
+  type SecretPlaceholderRenew,
+  type SecretPlaceholderRevoke,
+  type DeviceSignedApproval,
+  type ManagedDevServerApprovalRequest,
+  type TrustedCliRequest,
 } from '@verity/secret-contracts';
 import {
+  accessSafeSecretProtection,
+  assertSafeDecoyCapability,
+  createSafeDecoy,
   assertSecretSafeOperation,
   importSafeSecret,
+  issueSecretPlaceholder,
+  readSafeHybridImportKey,
   readSafeImportKey,
+  releaseSafeCliSecrets,
+  releaseSafeDevServerSecrets,
   releaseSecretValue,
+  renewSecretPlaceholder,
   resealSafeSecret,
+  revokeSecretPlaceholder,
   restrictedHttpRequestHash,
   SecretSafeOutdatedError,
   SecretSafeUnavailableError,
@@ -19,6 +37,7 @@ import {
   type BuiltinSecretSource,
   type SealedValue,
   type SecretHttpSource,
+  type SecretReleaseSource,
   type SecretSafeOperation,
   type WrappedOwnerKey,
 } from '@verity/vault';
@@ -61,7 +80,25 @@ export type RecordSecretUse = (input: {
   /** The sources the references were resolved against; built-in secrets among them are
    *  recorded with their id and version. */
   sources?: readonly ProjectSecretSource[];
+  /** The references delivered as placeholders, with the destinations each is bound to
+   *  (ADR 0036); every other reference went out in plaintext. */
+  placeholders?: readonly { reference: string; destinations: readonly string[] }[];
 }) => Promise<void>;
+
+/**
+ * The Safe's placeholder operations (ADR 0036). `issue` sends the reference's source as
+ * `release` does, and the value stays in the Safe; only the placeholder comes back.
+ */
+export interface SecretPlaceholderSafe {
+  issue(
+    bindings: readonly BrokeredHttpProjectBinding[],
+    input: { reference: string; person: DopplerPerson; request: SecretPlaceholderIssue },
+  ): Promise<SecretPlaceholderIssued>;
+  renew(request: SecretPlaceholderRenew): Promise<SecretPlaceholderIssued>;
+  revoke(request: SecretPlaceholderRevoke): Promise<void>;
+  /** Throws unless the Safe offers the `placeholder` operation. */
+  assertAvailable(): Promise<void>;
+}
 
 /**
  * Reads one built-in secret for a use (ADR 0035): its ciphertext and wrapped owner key,
@@ -136,6 +173,8 @@ export interface UseHttpInput {
   /** Local delivery only (tests and the canary); the Safe service owns its transport. */
   transport?: RestrictedHttpJsonTransport;
   consumeApproval: (requestHash: string) => Promise<boolean>;
+  /** Signed on a device for a protected secret (ADR 0038); only the Safe can check it. */
+  deviceApproval?: DeviceSignedApproval;
 }
 
 function useHttpSecret({
@@ -197,7 +236,7 @@ async function useHttpViaSafe(
   const references = [...new Set(brokeredHttpRequestAliases(input.request))];
   const person = { sessionId: input.sessionId, turnId: input.turnId };
   if (references.some((reference) => resolveSecretReference(input.bindings, reference).builtin))
-    await requireSafe(socketPath, 'builtin');
+    await requireBuiltinDelivery(socketPath);
   const tokens: Uint8Array[] = [];
   let secrets: SecretHttpSource[];
   try {
@@ -254,6 +293,8 @@ async function useHttpViaSafe(
       projectId: input.projectId,
       request: input.request,
       secrets,
+      requireProtection: secrets.some((source) => 'storage' in source),
+      ...(input.deviceApproval === undefined ? {} : { approval: input.deviceApproval }),
       authorize: async (requestHash) => {
         // Commit only the fence of the request this Server sent.
         if (requestHash !== expectedHash) return false;
@@ -294,23 +335,48 @@ async function requireSafe(
   return socketPath;
 }
 
+async function requireBuiltinDelivery(socketPath: string): Promise<void> {
+  await requireSafe(socketPath, 'builtin');
+  // Protection belongs to the Safe. A gateway without enforcement cannot
+  // distinguish an unprotected secret from an already protected one.
+  await requireSafe(socketPath, 'protected-delivery');
+}
+
 const SAFE_OPERATION_PURPOSE: Record<SecretSafeOperation, string> = {
   'use-http': 'perform brokered HTTP requests',
   release: 'release secrets for the trusted CLI and managed dev servers',
   builtin: 'use secrets stored in Verity',
   'public-key': 'accept new secrets stored in Verity',
+  'hybrid-key': 'accept new secrets stored in Verity with post-quantum encryption',
   import: 'accept new secrets stored in Verity',
   reseal: 'change the usage rule for secrets stored in Verity',
   escrow: 'back up the key of secrets stored in Verity',
+  placeholder: 'deliver secrets as placeholders bound to their destinations',
+  'device-security-alerts': 'read Safe approval device security alerts',
+  'device-removal-account': 'verify the signing account when removing approval devices',
+  'device-approval': 'check approvals signed on a registered device',
+  'protected-delivery': 'deliver built-in secrets with protection enforced on the connection',
+  'secret-protection': 'enforce device-signed approvals for protected secrets',
+  'emergency-stop': 'enforce project secret emergency stops',
+  'secret-decoy': 'set up trap secrets that stop a project when an agent reaches for one',
 };
 
 /** Built-in storage also needs the Safe's master key, which a current gateway may lack. */
 const BUILTIN_OPERATIONS: ReadonlySet<SecretSafeOperation> = new Set([
   'builtin',
   'public-key',
+  'hybrid-key',
   'import',
   'reseal',
   'escrow',
+  // The approval registry lives beside the master key and needs it.
+  'device-approval',
+  'device-removal-account',
+  'device-security-alerts',
+  'secret-protection',
+  'protected-delivery',
+  'emergency-stop',
+  'secret-decoy',
 ]);
 
 function reportSafeFailure(error: unknown, socketPath: string, operation: SecretSafeOperation) {
@@ -334,11 +400,18 @@ function reportSafeFailure(error: unknown, socketPath: string, operation: Secret
 export interface SafeStorageClient {
   /** The Safe's public import key, which the app encrypts new values for. */
   importKey(): Promise<SafeImportKey>;
+  /** The hybrid import key (ADR 0037) with the Safe's proof for the app's challenge. */
+  hybridImportKey(challenge: string): Promise<SafeHybridImportKeyAnswer>;
+  protection?(
+    input: Omit<Parameters<typeof accessSafeSecretProtection>[0], 'socketPath'>,
+  ): ReturnType<typeof accessSafeSecretProtection>;
   /** Seals a value the app encrypted; `ownerKey` is the owner's stored data key, if any. */
   importValue(input: {
     binding: SafeImportBinding;
     envelope: SafeImportEnvelope;
     ownerKey?: WrappedOwnerKey | undefined;
+    /** A protected secret's new value, signed on a registered device (ADR 0038). */
+    approval?: DeviceSignedApproval | undefined;
   }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }>;
   reseal(input: {
     secret: BuiltinSecretSource['secret'];
@@ -346,6 +419,12 @@ export interface SafeStorageClient {
     nextOwner: SafeKeyOwner;
     nextOwnerKey?: WrappedOwnerKey | undefined;
   }): Promise<{ ownerKey: WrappedOwnerKey; sealed: SealedValue }>;
+  /** Whether the Safe sets up trap secrets; asked quietly, as Verity does so on its own. */
+  decoyAvailable?(): Promise<boolean>;
+  /** Has the Safe create a trap secret and mark it as a canary (ADR 0038). */
+  decoy?(
+    input: Omit<Parameters<typeof createSafeDecoy>[0], 'socketPath'>,
+  ): ReturnType<typeof createSafeDecoy>;
 }
 
 /**
@@ -364,6 +443,19 @@ export function createSafeStorageClient(socketPath: string | undefined): SafeSto
         throw error;
       }
     },
+    hybridImportKey: async (challenge) => {
+      const path = await requireSafe(socketPath, 'hybrid-key');
+      try {
+        return await readSafeHybridImportKey({ socketPath: path, challenge });
+      } catch (error) {
+        reportSafeFailure(error, path, 'hybrid-key');
+        throw error;
+      }
+    },
+    protection: async (input) => {
+      const path = await requireSafe(socketPath, 'secret-protection');
+      return accessSafeSecretProtection({ socketPath: path, ...input });
+    },
     importValue: async (input) => {
       const path = await requireSafe(socketPath, 'import');
       try {
@@ -373,6 +465,19 @@ export function createSafeStorageClient(socketPath: string | undefined): SafeSto
         throw error;
       }
     },
+    ...(socketPath === undefined
+      ? {}
+      : {
+          decoyAvailable: () =>
+            assertSafeDecoyCapability(socketPath).then(
+              () => true,
+              () => false,
+            ),
+          decoy: async (input) => {
+            const path = await requireSafe(socketPath, 'secret-decoy');
+            return createSafeDecoy({ socketPath: path, ...input });
+          },
+        }),
     reseal: async (input) => {
       const path = await requireSafe(socketPath, 'reseal');
       try {
@@ -399,63 +504,117 @@ export function createSecretAccess(
 ) {
   // Values for the trusted CLI and managed dev servers still pass through the Server,
   // because they are delivered into the sandbox, but the Safe fetches them (ADR 0034).
-  const resolveSecret: BrokeredSecretResolver = async ({ person, connectionId, ...input }) => {
-    const socketPath = await requireSafe(secretHttpSocketPath, 'release');
+  // A placeholder (ADR 0036) names the same source, and its value stays in the Safe.
+  const dopplerSource = async ({
+    person,
+    connectionId,
+    ...input
+  }: Parameters<BrokeredSecretResolver>[0]): Promise<SecretReleaseSource> => {
     const token = await dopplerCredentialFor(
       await dopplerPersonId(person),
       input.projectId,
       connectionId,
       input,
     );
-    let tokenText: string;
     try {
       // As for brokered HTTP, the token crosses the socket as a string (see above).
-      tokenText = Buffer.from(token.buffer, token.byteOffset, token.byteLength).toString('utf8');
+      return {
+        dopplerProject: input.dopplerProject,
+        dopplerConfig: input.dopplerConfig,
+        secretName: input.secretName,
+        token: Buffer.from(token.buffer, token.byteOffset, token.byteLength).toString('utf8'),
+      };
     } finally {
       token.fill(0);
     }
+  };
+  const builtinSource = async (
+    socketPath: string,
+    { projectId, builtin, person }: Parameters<BuiltinRelease>[0],
+  ): Promise<SecretReleaseSource> => {
+    if (readBuiltin === undefined)
+      throw builtinSecretUnavailable(builtin.name, 'needs the Secret Safe service');
+    await requireBuiltinDelivery(socketPath);
+    const stored = await readBuiltin({
+      projectId,
+      secretId: builtin.secretId,
+      name: builtin.name,
+      version: builtin.version,
+      person,
+    });
+    return { storage: 'builtin', ...stored };
+  };
+  const release = async (
+    projectId: string,
+    socketPath: string,
+    source: SecretReleaseSource,
+  ): Promise<Uint8Array> => {
     try {
       return await releaseSecretValue({
         socketPath,
-        projectId: input.projectId,
-        source: {
-          dopplerProject: input.dopplerProject,
-          dopplerConfig: input.dopplerConfig,
-          secretName: input.secretName,
-          token: tokenText,
-        },
+        projectId,
+        source,
+        requireProtection: 'storage' in source,
       });
     } catch (error) {
       reportSafeFailure(error, socketPath, 'release');
       throw error;
     }
   };
+  const resolveSecret: BrokeredSecretResolver = async (input) => {
+    const socketPath = await requireSafe(secretHttpSocketPath, 'release');
+    return release(input.projectId, socketPath, await dopplerSource(input));
+  };
   // Built-in values are opened by the Safe and released into the sandbox exactly like a
   // Doppler value; the Server only ever holds their ciphertext before that.
   const releaseBuiltin: BuiltinRelease | undefined =
     readBuiltin === undefined
       ? undefined
-      : async ({ projectId, builtin, person }) => {
+      : async (input) => {
           const socketPath = await requireSafe(secretHttpSocketPath, 'release');
-          await requireSafe(socketPath, 'builtin');
-          const stored = await readBuiltin({
-            projectId,
-            secretId: builtin.secretId,
-            name: builtin.name,
-            version: builtin.version,
-            person,
-          });
-          try {
-            return await releaseSecretValue({
-              socketPath,
-              projectId,
-              source: { storage: 'builtin', ...stored },
-            });
-          } catch (error) {
-            reportSafeFailure(error, socketPath, 'release');
-            throw error;
-          }
+          return release(input.projectId, socketPath, await builtinSource(socketPath, input));
         };
+  const placeholders: SecretPlaceholderSafe = {
+    issue: async (bindings, { person, request, reference }) => {
+      const socketPath = await requireSafe(secretHttpSocketPath, 'placeholder');
+      const { binding, builtin, name } = resolveSecretReference(bindings, reference);
+      const source =
+        builtin !== undefined
+          ? await builtinSource(socketPath, { projectId: request.projectId, builtin, person })
+          : await dopplerSource({
+              projectId: request.projectId,
+              connectionId: binding.connectionId,
+              dopplerProject: binding.dopplerProject,
+              dopplerConfig: binding.dopplerConfig,
+              secretName: name,
+              person,
+            });
+      try {
+        return await issueSecretPlaceholder({
+          socketPath,
+          request,
+          source,
+          requireProtection: 'storage' in source,
+        });
+      } catch (error) {
+        reportSafeFailure(error, socketPath, 'placeholder');
+        throw error;
+      }
+    },
+    renew: async (request) => {
+      const socketPath = await requireSafe(secretHttpSocketPath, 'placeholder');
+      return renewSecretPlaceholder({ socketPath, request });
+    },
+    // Not checked against `status` first: a revoke must still reach a Safe whose
+    // capability check fails transiently, and an unknown placeholder revokes cleanly.
+    revoke: async (request) => {
+      if (secretHttpSocketPath === undefined) return;
+      await revokeSecretPlaceholder({ socketPath: secretHttpSocketPath, request });
+    },
+    assertAvailable: async () => {
+      await requireSafe(secretHttpSocketPath, 'placeholder');
+    },
+  };
   const recordUse: RecordSecretUse = async ({
     projectId,
     person,
@@ -463,6 +622,7 @@ export function createSecretAccess(
     delivery,
     targetHost,
     sources,
+    placeholders: delivered,
   }) => {
     if (references.length === 0) return;
     const unique = [...new Set(references)];
@@ -486,13 +646,93 @@ export function createSecretAccess(
         delivery,
         ...(targetHost === undefined ? {} : { targetHost }),
         ...(builtinSecrets.length === 0 ? {} : { builtinSecrets }),
+        ...(delivered === undefined || delivered.length === 0
+          ? {}
+          : {
+              placeholders: delivered.map(({ reference, destinations }) => ({
+                reference,
+                destinations: [...destinations],
+              })),
+            }),
       },
       ...(userId === null ? {} : { actorHash: createHash('sha256').update(userId).digest('hex') }),
       recordedAt: new Date().toISOString(),
     });
   };
+  const signedSources = async (
+    socketPath: string,
+    projectId: string,
+    bindings: readonly ProjectSecretSource[],
+    person: DopplerPerson,
+    deliveries: readonly SignedCliDelivery[],
+    what: string,
+  ) => {
+    const sources = [];
+    for (const delivery of deliveries) {
+      const { builtin, name } = resolveSecretReference(bindings, delivery.reference);
+      // The Safe signs and serves a protected run only when it holds every secret.
+      if (builtin === undefined)
+        throw new DopplerSecretResolutionError(
+          `Secret \`${name}\` is not stored in Verity, so it cannot share a ${what} with a ` +
+            'protected secret. Nothing ran and no secret value was exposed.',
+          'Doppler binding',
+        );
+      const source = {
+        reference: delivery.reference,
+        ...(await builtinSource(socketPath, { projectId, builtin, person })),
+      };
+      sources.push(
+        delivery.delivery === 'placeholder'
+          ? { delivery: delivery.delivery, source, placeholder: delivery.placeholder }
+          : { delivery: delivery.delivery, source },
+      );
+    }
+    return sources;
+  };
+  const releaseDevServer: SignedDevServerRelease = async ({
+    bindings,
+    person,
+    deliveries,
+    ...input
+  }) => {
+    const socketPath = await requireSafe(secretHttpSocketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+    const sources = await signedSources(
+      socketPath,
+      input.projectId,
+      bindings,
+      person,
+      deliveries,
+      'dev server',
+    );
+    try {
+      return await releaseSafeDevServerSecrets({ socketPath, ...input, deliveries: sources });
+    } catch (error) {
+      reportSafeFailure(error, socketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+      throw error;
+    }
+  };
+  const releaseCli: SignedCliRelease = async ({ bindings, person, deliveries, ...input }) => {
+    const socketPath = await requireSafe(secretHttpSocketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+    const sources = await signedSources(
+      socketPath,
+      input.projectId,
+      bindings,
+      person,
+      deliveries,
+      'command',
+    );
+    try {
+      return await releaseSafeCliSecrets({ socketPath, ...input, deliveries: sources });
+    } catch (error) {
+      reportSafeFailure(error, socketPath, SAFE_DEVICE_APPROVAL_OPERATION);
+      throw error;
+    }
+  };
   return {
     ...createLocalSecretAccess(resolveSecret, recordUse, releaseBuiltin),
+    releaseCli,
+    releaseDevServer,
+    placeholders,
     useHttp: (input: UseHttpInput) =>
       useHttpViaSafe(input, {
         socketPath: secretHttpSocketPath,
@@ -519,3 +759,33 @@ export function createLocalSecretAccess(
 }
 
 export type SecretAccess = ReturnType<typeof createLocalSecretAccess>;
+
+/** One secret of a signed command, in request order: its value or a placeholder for it. */
+type SignedCliDelivery =
+  | { reference: string; delivery: 'plaintext' }
+  | { reference: string; delivery: 'placeholder'; placeholder: SecretPlaceholderIssue };
+
+/**
+ * Releases every secret of a command a registered device signed for (ADR 0038), in one
+ * exchange: the Safe checks the statement against the request and the deliveries, and
+ * returns each value or issues each placeholder. Only built-in secrets can be signed for.
+ */
+export type SignedCliRelease = (input: {
+  projectId: string;
+  bindings: readonly ProjectSecretSource[];
+  person: DopplerPerson;
+  request: TrustedCliRequest;
+  deliveries: readonly SignedCliDelivery[];
+  approval: DeviceSignedApproval;
+}) => Promise<
+  readonly (
+    { delivery: 'plaintext'; value: string } | { delivery: 'placeholder'; placeholder: string }
+  )[]
+>;
+
+/** The dev-server counterpart of {@link SignedCliRelease}, with the start's request. */
+export type SignedDevServerRelease = (
+  input: Omit<Parameters<SignedCliRelease>[0], 'request'> & {
+    request: ManagedDevServerApprovalRequest;
+  },
+) => ReturnType<SignedCliRelease>;

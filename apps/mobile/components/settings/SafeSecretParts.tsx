@@ -12,8 +12,9 @@ import {
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { StyleSheet } from 'react-native-unistyles';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { Icon } from '../Icon';
 import { Button, HintBox, Sheet, Text, TextField } from '../ui';
 import { SettingsChoiceRow, SettingsGroup, SettingsListPanel } from './SettingsChrome';
 import {
@@ -106,7 +107,24 @@ export function SecretValueSheet({
   visible,
   onClose,
   onSaved,
+  signValue,
+  valueProtected = false,
+  initialName = '',
+  initialValue = '',
+  checkKey = safeKeyChanged,
 }: {
+  /**
+   * Prefills a new secret, as when a value pasted into a chat is stored instead.
+   * These and `checkKey` reset the form when they change: pass stable values.
+   */
+  initialName?: string;
+  initialValue?: string;
+  /** Whether the Safe's key changed; mockups, which have no device key store, answer themselves. */
+  checkKey?: typeof safeKeyChanged;
+  /** A protected secret's new value is signed on this device (ADR 0038). */
+  signValue?: Parameters<typeof replaceSafeSecretValue>[1]['sign'];
+  /** The secret is known to be protected: sign before sending. */
+  valueProtected?: boolean;
   client: VerityClient;
   projectId: string;
   viewerId: string;
@@ -117,6 +135,7 @@ export function SecretValueSheet({
   onClose: () => void;
   onSaved: (secret: SafeSecret) => void;
 }) {
+  const { theme } = useUnistyles();
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [usage, setUsage] = useState<SafeSecretUsage>('code');
@@ -128,12 +147,12 @@ export function SecretValueSheet({
   useEffect(() => {
     if (!visible) return;
     let active = true;
-    setName('');
-    setValue('');
+    setName(initialName);
+    setValue(initialValue);
     setUsage('code');
     setError(undefined);
     setKeyChanged(false);
-    safeKeyChanged(client, projectId)
+    checkKey(client, projectId)
       .then((changed) => {
         if (active) setKeyChanged(changed);
       })
@@ -143,7 +162,7 @@ export function SecretValueSheet({
     return () => {
       active = false;
     };
-  }, [client, projectId, visible]);
+  }, [client, projectId, visible, initialName, initialValue, checkKey]);
 
   const nameInvalid = replacing === undefined && name.length > 0 && !NAME.test(name);
   const ready =
@@ -164,6 +183,7 @@ export function SecretValueSheet({
               viewerId,
               secret: replacing,
               value,
+              ...(signValue === undefined ? {} : { sign: signValue, protected: valueProtected }),
             });
       setValue('');
       onSaved(saved);
@@ -179,6 +199,7 @@ export function SecretValueSheet({
     <Sheet
       visible={visible}
       title={replacing === undefined ? 'Add secret' : `Replace ${replacing.name}`}
+      titleLeading={<Icon name="key" size={22} color={theme.colors.textMuted} />}
       onClose={() => {
         setValue('');
         onClose();

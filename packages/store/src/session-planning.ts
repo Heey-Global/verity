@@ -56,6 +56,7 @@ export class SessionPlanningStore {
         mockup_screens: '[]',
         mockup_revision: sql`mockup_revision + 1`,
         planning_plan: null,
+        planning_model: null,
         planning_revision: sql`planning_revision + 1`,
       })
       .where('session_id', '=', sessionId)
@@ -64,10 +65,18 @@ export class SessionPlanningStore {
     return result.numUpdatedRows > 0n;
   }
 
-  async presentSessionPlan(sessionId: string, plan: string): Promise<number | undefined> {
+  async presentSessionPlan(
+    sessionId: string,
+    plan: string,
+    model?: string,
+  ): Promise<number | undefined> {
     const row = await this.db
       .updateTable('sessions')
-      .set({ planning_plan: plan, planning_revision: sql`planning_revision + 1` })
+      .set({
+        planning_plan: plan,
+        planning_model: model ?? null,
+        planning_revision: sql`planning_revision + 1`,
+      })
       .where('session_id', '=', sessionId)
       .where('planning', '=', 'active')
       .returning('planning_revision')

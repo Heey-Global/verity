@@ -36,12 +36,16 @@ describe('backup crypto', () => {
     await expect(confirmRecoveryKey(other.recoveryKey, host)).rejects.toThrow();
   });
 
-  it('restores host keys from the encrypted repository bundle without a local index', async () => {
-    const { recoveryKey, host } = await generateBackupKeys();
-    const sealed = await sealHostKeyBundle(host);
-    expect(sealed.includes(Buffer.from(host.signingKey))).toBe(false);
-    expect(await recoverHostKeys(recoveryKey, sealed)).toEqual(host);
-  });
+  it.each([false, true])(
+    'restores host keys from the encrypted repository bundle without a local index (hybrid: %s)',
+    async (hybrid) => {
+      const { recoveryKey, host } = await generateBackupKeys(hybrid);
+      expect(host.recipient.startsWith('age1pq1')).toBe(hybrid);
+      const sealed = await sealHostKeyBundle(host);
+      expect(sealed.includes(Buffer.from(host.signingKey))).toBe(false);
+      expect(await recoverHostKeys(recoveryKey, sealed)).toEqual(host);
+    },
+  );
 
   it('authenticates metadata before parsing and rejects wrong keys, damage and truncation', async () => {
     const { recoveryKey, host } = await generateBackupKeys();
@@ -60,26 +64,30 @@ describe('backup crypto', () => {
     await expect(sealMetadata(host, Buffer.alloc(8 * 1024 * 1024 + 1))).rejects.toThrow();
   });
 
-  it('streams multi-frame objects with random encryption and rejects missing or reordered frames', async () => {
-    const { recoveryKey, host } = await generateBackupKeys();
-    const original = randomBytes(256 * 1024);
-    const first = await bytes(await encryptStream(host.recipient, stream(original)));
-    const second = await bytes(await encryptStream(host.recipient, stream(original)));
-    expect(first.equals(second)).toBe(false);
-    expect((await bytes(await decryptStream(recoveryKey, stream(first)))).equals(original)).toBe(
-      true,
-    );
-    await expect(
-      bytes(await decryptStream(recoveryKey, stream(first.subarray(0, -1)))),
-    ).rejects.toThrow();
-    const swapped = Buffer.from(first);
-    // Corrupt the authenticated payload order without relying on an age header length.
-    const tail = swapped.subarray(swapped.length - 1000);
-    const saved = Buffer.from(tail.subarray(0, 500));
-    tail.copyWithin(0, 500);
-    saved.copy(tail, 500);
-    await expect(bytes(await decryptStream(recoveryKey, stream(swapped)))).rejects.toThrow();
-  });
+  it.each([false, true])(
+    'streams multi-frame objects with random encryption and rejects missing or reordered frames (hybrid: %s)',
+    async (hybrid) => {
+      const { recoveryKey, host } = await generateBackupKeys(hybrid);
+      expect(host.recipient.startsWith('age1pq1')).toBe(hybrid);
+      const original = randomBytes(256 * 1024);
+      const first = await bytes(await encryptStream(host.recipient, stream(original)));
+      const second = await bytes(await encryptStream(host.recipient, stream(original)));
+      expect(first.equals(second)).toBe(false);
+      expect((await bytes(await decryptStream(recoveryKey, stream(first)))).equals(original)).toBe(
+        true,
+      );
+      await expect(
+        bytes(await decryptStream(recoveryKey, stream(first.subarray(0, -1)))),
+      ).rejects.toThrow();
+      const swapped = Buffer.from(first);
+      // Corrupt the authenticated payload order without relying on an age header length.
+      const tail = swapped.subarray(swapped.length - 1000);
+      const saved = Buffer.from(tail.subarray(0, 500));
+      tail.copyWithin(0, 500);
+      saved.copy(tail, 500);
+      await expect(bytes(await decryptStream(recoveryKey, stream(swapped)))).rejects.toThrow();
+    },
+  );
 });
 
 describe('content-defined chunking', () => {

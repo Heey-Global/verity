@@ -226,6 +226,26 @@ describe.each(ROOTS)('verity-repo (%s)', (binRoot) => {
     expect(plain.stderr).toBe('');
   });
 
+  it('reports the checkout failure and a safe next step', async () => {
+    const { run } = await fixture((_body, reply) =>
+      reply
+        .writeHead(409, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ error: 'repository checkout unavailable: clone failed' })),
+    );
+    const result = await run(binRoot, ['repository', 'open', 'module', '--session', 'session']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('repository checkout unavailable: clone failed');
+    expect(result.stderr).toContain('check the repository assignment and code host connection');
+  });
+
+  it('reports how to resume an open when the connection closes without a response', async () => {
+    const { run } = await fixture((_body, reply) => reply.destroy());
+    const result = await run(binRoot, ['repository', 'open', 'module', '--session', 'session']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('repository checkout lost its server response');
+    expect(result.stderr).toContain('run repository open again to rejoin or reuse the checkout');
+  });
+
   it('prints the raw response with --json', async () => {
     const { run } = await fixture(ok({ host: 'Forgejo', pullRequest: pull }));
     const result = await run(binRoot, ['pr', 'view', '12', '--json']);

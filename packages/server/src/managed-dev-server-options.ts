@@ -1,5 +1,14 @@
-import type { ManagedServerProviderSnapshot } from '@verity/events';
-import type { EventStore, ManagedDevServerSecretBinding, ProjectRecord } from '@verity/store';
+import type { ManagedDeliverySnapshot } from './managed-dev-server-secrets.js';
+import type {
+  ManagedDevServerDeviceApproval,
+  ManagedDevServerRun,
+} from './managed-dev-server-device-approval.js';
+import type {
+  EventStore,
+  ManagedDevServerInstanceRecord,
+  ManagedDevServerSecretBinding,
+  ProjectRecord,
+} from '@verity/store';
 import type { ListeningProcess } from './listening-ports.js';
 import type { LocalPreviewShare } from './local-preview-manager.js';
 
@@ -13,9 +22,14 @@ export interface ManagedDevServerRuntime {
       workdir: string;
       env: Record<string, string>;
       secrets?: { env: string; value: string }[];
+      /** Start behind the Sandbox's egress connector: the secrets include placeholders
+       *  (ADR 0036). A Sandbox that cannot do that refuses the start. */
+      egressProxy?: true;
     },
   ): Promise<{ ok: true } | { ok: false; reason: string }>;
   stopManagedServer(project: ProjectRecord, instanceId: string): Promise<void>;
+  /** Whether the sandbox can start a server holding placeholders; absent means no. */
+  supportsManagedPlaceholders?(project: ProjectRecord, instanceId: string): Promise<boolean>;
   managedServerStatus(
     project: ProjectRecord,
     instanceId: string,
@@ -50,7 +64,7 @@ export interface ManagedDevServerManagerOptions {
   providerSnapshot?: (
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],
-  ) => Promise<ManagedServerProviderSnapshot | undefined>;
+  ) => Promise<ManagedDeliverySnapshot | undefined>;
   authorizeBuiltinSecrets?: (
     projectId: string,
     bindings: readonly ManagedDevServerSecretBinding[],
@@ -61,7 +75,19 @@ export interface ManagedDevServerManagerOptions {
     bindings: readonly ManagedDevServerSecretBinding[],
     providerAuthority: string,
     startedBy: string | null,
+    instanceId: string,
+    run: ManagedDevServerRun,
   ) => Promise<{ env: string; value: string }[]>;
+  /** Device-signed approvals of protected secrets (ADR 0038); absent without a Safe. */
+  deviceApproval?: Pick<ManagedDevServerDeviceApproval, 'check' | 'view'>;
+  /** Whether a running instance has to start again to receive placeholders, as after a
+   *  Server restart (ADR 0036). */
+  placeholderRestartDue?: (
+    instance: ManagedDevServerInstanceRecord,
+    target: ProjectRecord,
+  ) => Promise<boolean>;
+  /** Revokes what `resolveSecrets` issued for a start that then did not launch. */
+  releaseSecrets?: (instanceId: string) => Promise<void>;
   /**
    * The person an agent's request acts for: the initiator of the session's running
    * turn, null for a turn without one, undefined when no turn runs. Its Doppler

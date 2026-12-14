@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   CONNECTOR_HOST,
+  CONNECTOR_PROTOCOL_VERSION,
   runEgressConnector,
   validateEgressConnectorOptions,
   type EgressConnectorOptions,
@@ -69,7 +70,10 @@ describe('Sandbox-local Claude egress connector', () => {
 
     const response = await call(connector.port, '/__verity/ready', { host: LOCAL_AUTHORITY });
     expect(response.status).toBe(200);
-    expect(JSON.parse(response.body)).toMatchObject({ protocolVersion: 1, ready: true });
+    expect(JSON.parse(response.body)).toMatchObject({
+      protocolVersion: CONNECTOR_PROTOCOL_VERSION,
+      ready: true,
+    });
     expect(forward).not.toHaveBeenCalled();
   });
 

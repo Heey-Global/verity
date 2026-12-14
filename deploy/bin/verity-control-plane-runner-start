@@ -41,32 +41,6 @@ export VERITY_RUNNER_RUNTIME_GID="${VERITY_RUNNER_RUNTIME_GID:-1101}"
 export VERITY_AGENT_UID="${VERITY_AGENT_UID:-1000}"
 export VERITY_AGENT_GID="${VERITY_AGENT_GID:-1000}"
 
-# ADR 0006 Amendment 1: hand the control-plane agent the host Docker daemon, for
-# DIAGNOSIS.
-#
-# This is where the grant is decided for both topologies at once — the managed
-# `desiredSpec` and the Compose overlay each mount the socket, but a mount alone
-# reaches nobody. The agent runs as a `setpriv` child at uid 1000 with
-# `--clear-groups`, so it holds no supplementary group and a 0660 root:docker
-# socket answers EACCES. The broker swaps in `--groups=<gid>` when the variable
-# below is set (`privilegeDropFlags`), and nothing else sets it. A project
-# Sandbox never runs this script, so none of this reaches one.
-#
-# The decision itself lives in a sibling script because THIS one cannot be run
-# outside a real control-plane container — it demands uid 0 and a mounted
-# identity directory before it reaches any of this — and a decision that cannot
-# be executed in a test can only be asserted about as text. It is called after
-# VERITY_AGENT_UID and VERITY_AGENT_GID are resolved on purpose: the identity the
-# agent will run under is an input to the refusal, not a detail — it decides
-# which permission class of the socket applies. A non-zero exit is that refusal,
-# and must stay fatal.
-if ! DOCKER_GRANT_GID="$(/usr/local/bin/verity-control-plane-docker-grant /var/run/docker.sock "$VERITY_AGENT_UID" "$VERITY_AGENT_GID" "$VERITY_RUNNER_RUNTIME_GID")"; then
-  exit 1
-fi
-if [ -n "$DOCKER_GRANT_GID" ]; then
-  export VERITY_AGENT_DOCKER_GID="$DOCKER_GRANT_GID"
-fi
-unset DOCKER_GRANT_GID
 # The shared stack initializes both adapters. Keep Codex's otherwise-unused state
 # inside this private runtime instead of the Server image's root-owned /run tree.
 export CODEX_HOME="${CODEX_HOME:-$VERITY_RUNNER_RUNTIME/codex-home}"

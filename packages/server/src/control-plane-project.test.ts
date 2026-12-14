@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProjectRecord } from '@verity/store';
-import { ensureControlPlaneProject } from './control-plane-project.js';
+import { CONTROL_PLANE_GATEWAY_PROJECT_ID } from '@verity/vault';
+import { CONTROL_PLANE_PROJECT_ID, ensureControlPlaneProject } from './control-plane-project.js';
 
 const project = (setupStatus: ProjectRecord['setupStatus'] = 'complete'): ProjectRecord =>
   ({
@@ -60,4 +61,10 @@ describe('control-plane project initialization', () => {
     expect(identityPublished).toBeGreaterThan(identityCreated);
     expect(identityModule).toContain('await claudeEgressIdentity.sandboxMaterial(');
   });
+});
+
+// The Control Knowledge initializer loads control-plane-project.js without workspace packages,
+// so the id stays a literal there; a drift from the Gateway's id would refuse every Control tool.
+it('keeps the Control project id equal to the Gateway control-plane id', () => {
+  expect(CONTROL_PLANE_PROJECT_ID).toBe(CONTROL_PLANE_GATEWAY_PROJECT_ID);
 });

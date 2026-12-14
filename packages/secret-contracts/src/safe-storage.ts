@@ -58,6 +58,11 @@ const ciphertextSchema = base64Schema
     'ciphertext shorter than a value and its tag',
   );
 const x25519PublicKeySchema = exactBase64(32);
+/** X-Wing (ML-KEM-768 and X25519) sizes, from the X-Wing draft. */
+export const XWING_PUBLIC_KEY_BYTES = 1216;
+export const XWING_CIPHERTEXT_BYTES = 1120;
+const xwingPublicKeySchema = exactBase64(XWING_PUBLIC_KEY_BYTES);
+const xwingCiphertextSchema = exactBase64(XWING_CIPHERTEXT_BYTES);
 
 /** A stored built-in secret: metadata and the value's ciphertext under its owner's data key. */
 export const safeSecretRecordSchema = z
@@ -161,6 +166,43 @@ export const safeImportKeySchema = z
   .strict();
 export type SafeImportKey = z.infer<typeof safeImportKeySchema>;
 
+/**
+ * The Safe's hybrid import key (ADR 0037): an X-Wing public key derived from the master
+ * key. The app pins the SHA-256 over the decoded key, as for the X25519 key.
+ */
+export const safeHybridImportKeySchema = z
+  .object({
+    keyId: secretContractIdSchema,
+    /** Raw X-Wing public key (ML-KEM-768 ‖ X25519), standard base64. */
+    publicKey: xwingPublicKeySchema,
+  })
+  .strict();
+export type SafeHybridImportKey = z.infer<typeof safeHybridImportKeySchema>;
+
+/** The app's request for the hybrid key: a fresh X25519 public key, the challenge. */
+export const safeHybridImportKeyRequestSchema = z
+  .object({ challenge: x25519PublicKeySchema })
+  .strict();
+
+/**
+ * The hybrid key with the Safe's proof that it holds the X25519 import key's private
+ * half: HMAC-SHA256 over {@link safeImportUpgradeProofText}, keyed by
+ * HKDF-SHA256(X25519(import key, challenge), salt `challenge ‖ pkR`,
+ * info {@link SAFE_IMPORT_UPGRADE_LABEL}). An app that pinned the X25519 key moves its
+ * pin to the hybrid key only with a valid proof.
+ */
+export const safeHybridImportKeyAnswerSchema = z
+  .object({ key: safeHybridImportKeySchema, proof: exactBase64(32) })
+  .strict();
+export type SafeHybridImportKeyAnswer = z.infer<typeof safeHybridImportKeyAnswerSchema>;
+
+export const SAFE_IMPORT_UPGRADE_LABEL = 'verity-safe-import-upgrade/v1' as const;
+
+/** What the upgrade proof authenticates: the whole hybrid key, as UTF-8. */
+export function safeImportUpgradeProofText(key: SafeHybridImportKey): string {
+  return `${SAFE_IMPORT_UPGRADE_LABEL}\n${canonicalJson({ keyId: key.keyId, publicKey: key.publicKey })}`;
+}
+
 /** What an imported value is for. The app and the Safe both bind it. */
 export const safeImportBindingSchema = z
   .object({
@@ -183,17 +225,33 @@ export type SafeImportBinding = z.infer<typeof safeImportBindingSchema>;
 
 export const SAFE_IMPORT_SUITE = 'X25519-HKDF-SHA256-AES256GCM' as const;
 export const SAFE_IMPORT_LABEL = 'verity-safe-import/v1' as const;
+export const SAFE_IMPORT_HYBRID_SUITE = 'XWING-HKDF-SHA256-AES256GCM' as const;
+export const SAFE_IMPORT_HYBRID_LABEL = 'verity-safe-import/v2' as const;
 
-/** A value encrypted on the device for the Safe's import key (ADR 0035). */
-export const safeImportEnvelopeSchema = z
-  .object({
-    version: z.literal(1),
-    suite: z.literal(SAFE_IMPORT_SUITE),
-    /** The device's ephemeral X25519 public key. */
-    enc: x25519PublicKeySchema,
-    ciphertext: ciphertextSchema,
-  })
-  .strict();
+/**
+ * A value encrypted on the device for one of the Safe's import keys: version 1 for the
+ * X25519 key (ADR 0035), version 2 for the hybrid X-Wing key (ADR 0037).
+ */
+export const safeImportEnvelopeSchema = z.discriminatedUnion('version', [
+  z
+    .object({
+      version: z.literal(1),
+      suite: z.literal(SAFE_IMPORT_SUITE),
+      /** The device's ephemeral X25519 public key. */
+      enc: x25519PublicKeySchema,
+      ciphertext: ciphertextSchema,
+    })
+    .strict(),
+  z
+    .object({
+      version: z.literal(2),
+      suite: z.literal(SAFE_IMPORT_HYBRID_SUITE),
+      /** The X-Wing ciphertext the device encapsulated for the hybrid key. */
+      enc: xwingCiphertextSchema,
+      ciphertext: ciphertextSchema,
+    })
+    .strict(),
+]);
 export type SafeImportEnvelope = z.infer<typeof safeImportEnvelopeSchema>;
 
 /**
@@ -212,7 +270,11 @@ export function safeImportBindingText(binding: SafeImportBinding): string {
   });
 }
 
-/** The HKDF info of an import: the label, a newline and the binding text, as UTF-8. */
-export function safeImportKdfInfo(binding: SafeImportBinding): string {
-  return `${SAFE_IMPORT_LABEL}\n${safeImportBindingText(binding)}`;
+/**
+ * The HKDF info of an import: the envelope version's label, a newline and the binding
+ * text, as UTF-8. Both versions share the construction; the label keeps their keys apart.
+ */
+export function safeImportKdfInfo(binding: SafeImportBinding, version: 1 | 2 = 1): string {
+  const label = version === 1 ? SAFE_IMPORT_LABEL : SAFE_IMPORT_HYBRID_LABEL;
+  return `${label}\n${safeImportBindingText(binding)}`;
 }

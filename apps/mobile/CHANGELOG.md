@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.101.0](https://github.com/Heey-Global/verity/compare/mobile-v1.100.0...mobile-v1.101.0) (2026-12-12)
+
+
+### Features
+
+* **mobile:** add hardware-backed Secret Safe approval signing ([#3428](https://github.com/Heey-Global/verity/issues/3428)) ([85221cd](https://github.com/Heey-Global/verity/commit/85221cd35789fc6551c375d58b55b4ee9b85cf30))
+* **mobile:** add the verity_docker approval card and a session allowance for reads ([#3347](https://github.com/Heey-Global/verity/issues/3347)) ([0d81370](https://github.com/Heey-Global/verity/commit/0d81370e95449a7186e8c249636c3cf324d978be))
+* **mobile:** manage Secret Safe approval devices in settings ([#3449](https://github.com/Heey-Global/verity/issues/3449)) ([692ed60](https://github.com/Heey-Global/verity/commit/692ed60c302637b60a1962f94aca6eaa8a2ff27b))
+* **mobile:** manage secrets stored in Verity with on-device encryption ([#3326](https://github.com/Heey-Global/verity/issues/3326)) ([dfe82b5](https://github.com/Heey-Global/verity/commit/dfe82b53f738583095f7215d745f5cddc7aeb5cf))
+* **mobile:** set up and add Secret Safe approval devices ([#3433](https://github.com/Heey-Global/verity/issues/3433)) ([927ef0d](https://github.com/Heey-Global/verity/commit/927ef0df64782e31b181dc8cbc42f1b844589906))
+* **mobile:** show how secrets reach a program and confirm plaintext explicitly ([#3391](https://github.com/Heey-Global/verity/issues/3391)) ([ef96164](https://github.com/Heey-Global/verity/commit/ef96164ddfcaa3842fcea9492dcb99709019ec7f))
+* **opencode:** support personal and shared providers with turn authorization ([#3451](https://github.com/Heey-Global/verity/issues/3451)) ([df626e9](https://github.com/Heey-Global/verity/commit/df626e95649483b0f8ed20eaa0b258e4ef394c14))
+* **secret-contracts:** add devices by comparing six digits (ADR 0038) ([#3431](https://github.com/Heey-Global/verity/issues/3431)) ([50a43b4](https://github.com/Heey-Global/verity/commit/50a43b423d2188c7116cadfa155289b839e018e9))
+* **secret-contracts:** describe device-signed approvals (ADR 0038) ([#3399](https://github.com/Heey-Global/verity/issues/3399)) ([ddd73f4](https://github.com/Heey-Global/verity/commit/ddd73f4218abb1ce481d07968ecd12330202bb1e))
+* **secrets:** destinations for project secrets, enforced for brokered HTTP (ADR 0036) ([#3357](https://github.com/Heey-Global/verity/issues/3357)) ([5fec15c](https://github.com/Heey-Global/verity/commit/5fec15ce958b11ca483964d1fba1c274e1920c83))
+* **security:** sign preview connector images and expose update digests ([#3334](https://github.com/Heey-Global/verity/issues/3334)) ([514a4f6](https://github.com/Heey-Global/verity/commit/514a4f68158a41c3731abec25396d64c7ba7bb19))
+* **server:** expose Safe approval devices and security alerts ([#3427](https://github.com/Heey-Global/verity/issues/3427)) ([a7f33a3](https://github.com/Heey-Global/verity/commit/a7f33a355e38ebc08eeffef7fbe917340cb5caef))
+* **server:** follow a GitHub repository that was deleted and recreated under the same name ([#3419](https://github.com/Heey-Global/verity/issues/3419)) ([49ab081](https://github.com/Heey-Global/verity/commit/49ab081df092a7bf051bc7178b4314dcba09e98a))
+* **vault:** escrow the Safe master key for the backup recovery key ([#3329](https://github.com/Heey-Global/verity/issues/3329)) ([e017d1a](https://github.com/Heey-Global/verity/commit/e017d1abd11d51d28ebcbad2c9de7ec348708f3b))
+* **vault:** hybrid post-quantum key establishment for backups and Safe imports ([#3378](https://github.com/Heey-Global/verity/issues/3378)) ([2ea494a](https://github.com/Heey-Global/verity/commit/2ea494ab7f4d60c7fc3cf7c2213462eb3bcbde08))
+
+
+### Bug Fixes
+
+* **egress:** re-assess the host automatically after native package drift ([#3386](https://github.com/Heey-Global/verity/issues/3386)) ([5f8b870](https://github.com/Heey-Global/verity/commit/5f8b8700fe9ac33b4a5517bd0b6d87fa41911469))
+* **mobile:** avoid calling animated refs on the UI runtime ([#3328](https://github.com/Heey-Global/verity/issues/3328)) ([1b9f23f](https://github.com/Heey-Global/verity/commit/1b9f23f27755086fe581e899711399c5ec32b750))
+* **vault:** require protection support for built-in delivery ([#3424](https://github.com/Heey-Global/verity/issues/3424)) ([b716885](https://github.com/Heey-Global/verity/commit/b716885aad52ba9cb2aacd3ddcb9d600d5f33d5e))
+
 ## [1.100.0](https://github.com/Heey-Global/verity/compare/mobile-v1.99.0...mobile-v1.100.0) (2026-12-06)
 
 

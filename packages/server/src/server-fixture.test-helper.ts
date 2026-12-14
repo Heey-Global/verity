@@ -193,6 +193,7 @@ export const conductor = {
   cancelTurn,
   stopSession,
   decidePermission,
+  secretApprovalSnapshot: (): string | undefined => undefined,
   recover,
   emitMerged,
   closeSession,

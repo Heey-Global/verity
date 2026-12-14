@@ -49,7 +49,12 @@ const sharedOpenCodeAccessSchema = z.object({
   id: z.string(),
   label: z.string().nullable(),
   baseUrl: z.string(),
+  /** The models members may use. */
   models: z.array(z.string()),
+  /** Everything the provider listed; older servers send only `models`. */
+  catalogModels: z.array(z.string()).optional(),
+  /** The models the administrator switched off. */
+  disabledModels: z.array(z.string()).default([]),
   /** Serves every active member, granted one by one or not. */
   allMembers: z.boolean(),
   /** The people granted it one by one. */
@@ -60,8 +65,15 @@ export type SharedOpenCodeAccess = z.infer<typeof sharedOpenCodeAccessSchema>;
 
 const sharedOpenCodeSchema = z.object({
   access: sharedOpenCodeAccessSchema.nullable(),
-  /** Whom it can serve: every active person but the instance owner. */
-  people: z.array(z.object({ id: z.string(), name: z.string().nullable() })),
+  /** Every active person eligible for the shared access. */
+  people: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string().nullable(),
+      isViewer: z.boolean().optional(),
+      instanceOwner: z.boolean().optional(),
+    }),
+  ),
 });
 export type SharedOpenCode = z.infer<typeof sharedOpenCodeSchema>;
 
@@ -192,6 +204,19 @@ export function providerAccountsClient(request: Request) {
 
     removeSharedOpenCode: async (): Promise<void> => {
       await request('/shared-opencode', { method: 'DELETE' });
+    },
+
+    /** Switches models of one of the person's own OpenCode accounts off. */
+    setOwnOpenCodeModels: async (connectionId: string, disabled: string[]): Promise<void> => {
+      await request(
+        `/me/provider-connections/accounts/${account(connectionId)}/models`,
+        json('PUT', { disabled }),
+      );
+    },
+
+    /** Switches models of the shared access off; models the provider adds later stay on. */
+    setSharedOpenCodeModels: async (disabled: string[]): Promise<void> => {
+      await request('/shared-opencode/models', json('PUT', { disabled }));
     },
 
     setSharedOpenCodeAllMembers: async (allMembers: boolean): Promise<void> => {

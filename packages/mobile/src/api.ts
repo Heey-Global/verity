@@ -5,6 +5,8 @@ import {
   type WikiProposalDecision,
   type WikiProposalSummary,
 } from '@verity/events';
+import type { DeviceSignedApproval } from '@verity/secret-contracts';
+import type { PermissionDecision } from './permission-decision.js';
 import {
   branchListSchema,
   pullRequestSchema,
@@ -19,6 +21,7 @@ import { changeSubmissionsClient, sessionChangeSubmissionSchema } from './change
 import { sessionFavoriteClient } from './sessionFavorite.js';
 import { repositorySourcesClient } from './repositorySources.js';
 import { mcpAppsClient } from './mcp-apps-client.js';
+import { replacedRepositoryClient } from './replaced-repository-client.js';
 import { attachmentsClient } from './attachments-client.js';
 import { SERVER_MAINTENANCE_MESSAGE, isAbortError, type ConnectionReporter } from './connection.js';
 import {
@@ -937,6 +940,11 @@ export type SessionDevServer = z.infer<typeof sessionDevServerSchema>;
 const managedDevServerSchema = z.object({
   providerSnapshot: managedServerProviderSnapshotSchema.nullable().optional(),
   secretBindings: z.array(z.object({ secretAlias: z.string(), env: z.string() })).default([]),
+  secretDelivery: z.unknown().optional(), // ADR 0036; read with `secretDeliveryOf`
+  /** ADR 0038; read with `secretApprovalOf`. Absent from Servers before signed starts. */
+  secretApproval: z.unknown().optional(),
+  /** Until when the stored device approval covers starts; null when a start needs one. */
+  deviceApprovalExpiresAt: z.string().nullable().optional(),
   id: z.string(),
   name: z.string(),
   command: z.string(),
@@ -1869,21 +1877,7 @@ const queuedTurnCancelledSchema = z.object({
 });
 export type QueuedTurnCancelled = z.infer<typeof queuedTurnCancelledSchema>;
 
-/** Body for `POST /sessions/:id/permissions/:toolUseId` (#149/#27): the operator's
- * mid-turn allow/deny answer for the parked tool. `allow` may carry an edited
- * `updatedInput` (the tool runs with it); `deny` may carry a `message` shown to the
- * model as the rejection reason. A per-tool RUNTIME decision, never a bypass of the
- * §5b permission invariants. Mirrors the server's `permissionDecisionBody`. */
-export type PermissionDecision =
-  | {
-      behavior: 'allow';
-      updatedInput?: Record<string, unknown>;
-      /** ADR 0011 D2 (brokered secret tools): persist the allow as a scoped grant —
-       * 'session', 'project' (30 days) or 'forever' auto-approves matching future
-       * requests for the same (alias, tool, target). Absent = once. */
-      scope?: 'once' | 'session' | 'project' | 'forever';
-    }
-  | { behavior: 'deny'; message?: string };
+export type { PermissionDecision } from './permission-decision.js';
 
 /** One standing grant from `GET /projects/:id/secret-grants`. `target` is the destination
  * host for `verity_http_request`, or an executable label plus the digest of the exact
@@ -2700,12 +2694,11 @@ export class VerityClient {
   private readonly driveFiles = projectGoogleDriveFilesClient(this.send, driveFileSchema);
   readonly createProjectGoogleDriveFolder = this.driveFiles.createProjectGoogleDriveFolder;
   readonly updateProjectGoogleDriveFile = this.driveFiles.updateProjectGoogleDriveFile;
-
   private readonly mcpApps = mcpAppsClient(this.request.bind(this), () => this.baseUrl);
   readonly getMcpAppDocument = this.mcpApps.getMcpAppDocument;
   readonly createMcpAppDocumentUrl = this.mcpApps.createMcpAppDocumentUrl;
   readonly callMcpAppTool = this.mcpApps.callMcpAppTool;
-
+  readonly replacedRepository = replacedRepositoryClient(this.request.bind(this));
   private readonly attachments = attachmentsClient(this.request.bind(this));
   readonly getMockupPreviewDocument = this.attachments.getMockupPreviewDocument;
   readonly readTaskAttachment = this.attachments.readTaskAttachment;
@@ -5257,16 +5250,19 @@ export class VerityClient {
       workdir: string;
       secretBindings?: { secretAlias: string; env: string }[];
     },
-    options: { local?: boolean } = {},
+    options: {
+      local?: boolean;
+      plaintextAcknowledged?: true;
+      /** For protected secrets: covers this server's starts until its end (ADR 0038). */
+      deviceApproval?: DeviceSignedApproval;
+    } = {},
   ): Promise<ManagedDevServer[]> {
     const res = await this.request(
       `/sessions/${encodeURIComponent(sessionId)}/managed-dev-servers/${encodeURIComponent(serverId)}/approve`,
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(
-          options.local === undefined ? seen : { ...seen, local: options.local },
-        ),
+        body: JSON.stringify({ ...seen, ...options }),
       },
     );
     return z

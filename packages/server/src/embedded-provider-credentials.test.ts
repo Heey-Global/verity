@@ -39,6 +39,11 @@ afterEach(async () => {
 function fixture(secretRoot = '/unused') {
   const context: Bindings = {
     secretRoot,
+    store: {
+      userProviderConnections: { status: async () => [] },
+      sharedOpenCode: { providerFor: async () => undefined },
+      getVeritySettings: vi.fn<Bindings['store']['getVeritySettings']>(),
+    },
     config: { claudeConnectorPort: 9444 },
     claudeCredentialSync: {
       persistCredentials: vi.fn<Bindings['claudeCredentialSync']['persistCredentials']>(
@@ -66,14 +71,24 @@ describe('embedded provider credentials', () => {
     const secretRoot = await directory();
     const liveTag = sandboxPersonTag('live');
     const staleTag = sandboxPersonTag('removed');
-    const staleConnection = { baseUrl: 'https://provider.example/v1', models: 'old-model' };
-    materializePersonalOpenCodeSettings(staleConnection, secretRoot, staleTag, 9444);
+    const staleConnection = {
+      id: '00000000-0000-0000-0000-000000000001',
+      baseUrl: 'https://provider.example/v1',
+      models: 'old-model',
+    };
+    materializePersonalOpenCodeSettings([staleConnection], secretRoot, staleTag, 9444);
     const listByProvider = vi.fn(async () => [
-      { userId: 'live', baseUrl: 'https://provider.example/v1', models: 'new-model' },
+      {
+        id: '00000000-0000-0000-0000-000000000002',
+        userId: 'live',
+        baseUrl: 'https://provider.example/v1',
+        models: 'new-model',
+      },
     ]);
     const store = {
+      getVeritySettings: async () => undefined,
       isActiveLocalUser: vi.fn(async () => true),
-      userProviderConnections: { listByProvider },
+      userProviderConnections: { listByProvider, status: async () => [] },
       sharedOpenCode: {
         credentialWithGrants: async () => undefined,
         providerFor: async () => undefined,
@@ -210,11 +225,39 @@ describe('embedded provider credentials', () => {
         'model',
       );
     });
-    await bindings.onOpenCodeSettingsChanged!({
+    const settings = {
       opencodeBaseUrl: 'https://provider.example/v1',
       opencodeApiKey: 'key',
       opencodeModels: 'model',
-    } as VeritySettingsRecord);
+    } as VeritySettingsRecord;
+    vi.mocked(context.store.getVeritySettings).mockResolvedValue(settings);
+    await bindings.onOpenCodeSettingsChanged!(settings);
     expect(context.refreshAgentGatewayCredential).toHaveBeenCalledOnce();
+  });
+  it('keeps the most recent instance projection when an older read finishes late', async () => {
+    const secretRoot = await directory();
+    const { context, bindings } = fixture(secretRoot);
+    const newer = fixture(secretRoot);
+    const settings = (opencodeModels: string) =>
+      ({
+        opencodeBaseUrl: 'https://provider.example/v1',
+        opencodeApiKey: 'key',
+        opencodeModels,
+      }) as VeritySettingsRecord;
+    let resolveOlder!: (value: VeritySettingsRecord) => void;
+    const first = new Promise<VeritySettingsRecord>((resolve) => {
+      resolveOlder = resolve;
+    });
+    const read = vi.mocked(context.store.getVeritySettings);
+    read.mockReturnValueOnce(first);
+    vi.mocked(newer.context.store.getVeritySettings).mockResolvedValueOnce(settings('new-model'));
+    const older = bindings.onOpenCodeSettingsChanged!(settings('old-model'));
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+    await newer.bindings.onOpenCodeSettingsChanged!(settings('new-model'));
+    resolveOlder(settings('old-model'));
+    await older;
+    const config = await readFile(join(secretRoot, 'opencode', 'opencode.json'), 'utf8');
+    expect(config).toContain('new-model');
+    expect(config).not.toContain('old-model');
   });
 });

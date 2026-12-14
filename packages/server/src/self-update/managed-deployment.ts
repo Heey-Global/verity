@@ -303,14 +303,6 @@ export interface AdvanceManagedDeploymentImageOptions {
 const CONTROL_RUNNER_ENVIRONMENT = [
   'VERITY_CONTROL_PLANE_RUNNER',
   'VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR',
-  // ADR 0006 Amendment 1's kill switch has to be sealed here too, not only into
-  // the Compose overlay. A managed Server resolves its environment from the
-  // sealed spec, so a spec written before the switch existed simply omits the
-  // name — and the switch defaults ON. An operator on an already-sealed host
-  // would set it to 0, see no error, and keep the socket. A switch that cannot
-  // be turned off on the topology it ships to is the same defect as one that
-  // reports a denial it is not delivering.
-  'VERITY_CONTROL_PLANE_RUNNER_DOCKER',
 ] as const;
 
 const CONTROL_RUNNER_MOUNTS: ServerDeploymentSpecBody['mounts'] = [
@@ -810,6 +802,60 @@ export async function markManagedStagingAssessment(
       operationId,
       completed,
       ...(completed ? { completionVersion: 2 } : {}),
+    });
+  } finally {
+    await root.close();
+  }
+}
+
+export const MANAGED_EGRESS_REASSESSMENT_FILE = 'project-egress-package-drift.json';
+
+/** When the Updater last re-assessed host package drift for an image, or `undefined`.
+ *  Corrupt or foreign records read as `undefined`: the caller's own rate limit is
+ *  then the only bound, and one extra attempt is the worst outcome. */
+export async function readManagedEgressReassessment(
+  rootPath: string,
+  image: string,
+): Promise<number | undefined> {
+  const root = await openUpdaterOwnedRoot(rootPath);
+  try {
+    const value = await readJson(
+      join(`/proc/self/fd/${root.fd}`, MANAGED_EGRESS_REASSESSMENT_FILE),
+    );
+    if (
+      typeof value !== 'object' ||
+      value === null ||
+      !('version' in value) ||
+      value.version !== 1 ||
+      !('image' in value) ||
+      value.image !== image ||
+      !('attemptedAt' in value) ||
+      typeof value.attemptedAt !== 'number' ||
+      !Number.isSafeInteger(value.attemptedAt)
+    )
+      return undefined;
+    return value.attemptedAt;
+  } finally {
+    await root.close();
+  }
+}
+
+/** Written before host authority is granted, so a crashed attempt still counts. */
+export async function markManagedEgressReassessment(
+  rootPath: string,
+  image: string,
+  attemptedAt: number,
+): Promise<void> {
+  const root = await openUpdaterOwnedRoot(rootPath);
+  try {
+    const pinned = `/proc/self/fd/${root.fd}`;
+    const state = await readManagedDeploymentFiles(pinned);
+    if (!state.managed || state.spec.image !== image)
+      throw new Error('reassessment deployment changed');
+    await writeAtomic(pinned, MANAGED_EGRESS_REASSESSMENT_FILE, {
+      version: 1,
+      image,
+      attemptedAt,
     });
   } finally {
     await root.close();

@@ -142,15 +142,9 @@ const environment = {
   VERITY_CONTROL_PLANE_RUNNER: '1',
   VERITY_RUNNER_RUNTIME_GID: '1101',
 };
-// `socketGid` is injected for EVERY test, not only the ADR 0006 Amendment 1 ones: otherwise
-// `resolveDockerSocket` stats the real /var/run/docker.sock, and the Runner spec
-// these tests assert against would depend on whether the machine running them
-// happens to have a Docker daemon — passing on a developer laptop and failing in
-// a container, or the reverse.
 const immediate = {
   startupSettlingMs: 0,
   sleep: async () => undefined,
-  socketGid: async () => 986,
 };
 
 /**
@@ -212,11 +206,8 @@ describe('managed control-plane Runner ownership', () => {
               [MANAGED_DEPLOYMENT_LABEL]: 'deployment-1',
               [MANAGED_ROLE_LABEL]: 'control-plane-runner',
             },
-            mounts: [
-              ...mounts,
-              { type: 'bind', source: '/var/run/docker.sock', destination: '/var/run/docker.sock' },
-            ],
-            groupAdd: ['1101', '986'],
+            mounts: [...mounts],
+            groupAdd: ['1101'],
           },
         },
       );
@@ -247,14 +238,8 @@ describe('managed control-plane Runner ownership', () => {
         image,
         name: MANAGED_CONTROL_PLANE_RUNNER_NAME,
         entrypoint: ['/usr/bin/tini', '--', '/usr/local/bin/verity-control-plane-runner-start'],
-        // The runtime GID, then the docker group the socket below is owned by
-        // (ADR 0006 Amendment 1). The second is read off the mounted inode, never configured.
-        groupAdd: ['1101', '986'],
-        // A BIND, not a volume mount: the daemon socket is a host path, and
-        // `volumeMounts` resolves its source by named volume. The host path comes
-        // from the sealed Server spec, so both containers follow a host that
-        // keeps its socket somewhere else.
-        binds: ['/var/run/docker.sock:/var/run/docker.sock'],
+        // The runtime GID only: no docker group (ADR 0006).
+        groupAdd: ['1101'],
         volumeMounts: expect.arrayContaining([
           { volume: 'verity-control-runner-runtime', target: '/run/verity-runner' },
           {
@@ -341,14 +326,9 @@ describe('managed control-plane Runner ownership', () => {
             [MANAGED_DEPLOYMENT_LABEL]: 'deployment-1',
             [MANAGED_ROLE_LABEL]: 'control-plane-runner',
           },
-          // A Runner that is genuinely up to date carries the ADR 0006 Amendment 1 socket,
-          // and the up-to-date check now says so: mounts are fixed at creation,
-          // so a Runner without it can only be brought into line by a recreate.
-          mounts: [
-            ...knowledgeMounts,
-            { type: 'bind', source: '/var/run/docker.sock', destination: '/var/run/docker.sock' },
-          ],
-          groupAdd: ['1101', '986'],
+          // A Runner that is genuinely up to date carries no Docker socket (ADR 0006).
+          mounts: [...knowledgeMounts],
+          groupAdd: ['1101'],
         },
       },
     );
@@ -389,11 +369,8 @@ describe('managed control-plane Runner ownership', () => {
               [MANAGED_DEPLOYMENT_LABEL]: 'deployment-1',
               [MANAGED_ROLE_LABEL]: 'control-plane-runner',
             },
-            mounts: [
-              ...knowledgeMounts,
-              { type: 'bind', source: '/var/run/docker.sock', destination: '/var/run/docker.sock' },
-            ],
-            groupAdd: ['1101', '986'],
+            mounts: [...knowledgeMounts],
+            groupAdd: ['1101'],
           },
         },
       );
@@ -411,91 +388,44 @@ describe('managed control-plane Runner ownership', () => {
   );
 
   /**
-   * ADR 0006 Amendment 1's kill switch, on the topology where it can remove the mount.
-   *
-   * A switch that leaves the socket in place has not killed anything, so assert
-   * the bind and the docker group are both GONE — not merely undocumented — and
-   * that the runtime GID survives, since withdrawing the Docker grant must not
-   * take the Runner's own runtime group with it.
+   * The control-plane agent reaches Docker only through the approval-gated
+   * `verity_docker` tool (ADR 0006). The sealed Server spec still binds the socket,
+   * because the Server executes that tool, and the retired switch can still be set
+   * on hosts that once used it. Neither may hand the Runner the daemon again.
    */
-  it('withholds the daemon socket when the operator turns the grant off', async () => {
-    for (const value of ['0', 'false', 'FALSE']) {
+  it('never gives the Runner the Docker socket or the docker group', async () => {
+    for (const value of [undefined, '1', 'true', '0']) {
       const docker = client();
       await reconcileManagedControlPlaneRunner({
         managedRoot: await authority(),
         docker,
-        environment: { ...environment, VERITY_CONTROL_PLANE_RUNNER_DOCKER: value },
+        environment:
+          value === undefined
+            ? environment
+            : { ...environment, VERITY_CONTROL_PLANE_RUNNER_DOCKER: value },
         ...immediate,
       });
       const spec = docker.createContainer.mock.calls
         .map((call) => call[0] as ContainerSpec)
         .find((created) => created.name === MANAGED_CONTROL_PLANE_RUNNER_NAME);
+      expect(spec, value).toBeDefined();
       expect(spec?.binds, value).toBeUndefined();
       expect(spec?.groupAdd, value).toEqual(['1101']);
-      expect(spec?.env, value).toContain('VERITY_CONTROL_PLANE_RUNNER_DOCKER=0');
+      expect(
+        spec?.env?.filter((entry) => entry.startsWith('VERITY_CONTROL_PLANE_RUNNER_DOCKER')),
+        value,
+      ).toEqual([]);
     }
   });
 
   /**
-   * DEFAULT ON is the operator's decision, so the flag's polarity is inverted
-   * from every other one in this file and a value nobody meant must not switch
-   * the diagnostics console off by accident. Only an explicit `0`/`false` does.
+   * Mounts are fixed when a container is created, and this reconcile otherwise keeps
+   * a running Runner whose image, state and OOM score match. A host that upgrades
+   * without an image change would keep a Runner created with the socket for as long
+   * as it runs, so the withdrawal would never take effect there.
    */
-  it('keeps the grant on for any value that is not an explicit refusal', async () => {
-    for (const value of ['1', 'true', '', 'yes', 'off']) {
-      const docker = client();
-      await reconcileManagedControlPlaneRunner({
-        managedRoot: await authority(),
-        docker,
-        environment: { ...environment, VERITY_CONTROL_PLANE_RUNNER_DOCKER: value },
-        ...immediate,
-      });
-      const spec = docker.createContainer.mock.calls
-        .map((call) => call[0] as ContainerSpec)
-        .find((created) => created.name === MANAGED_CONTROL_PLANE_RUNNER_NAME);
-      expect(spec?.binds, value).toEqual(['/var/run/docker.sock:/var/run/docker.sock']);
-    }
-  });
-
-  /**
-   * Mounts are fixed when a container is created, so a running Runner cannot
-   * acquire or lose the socket in place — only a recreate can move it. Until ADR
-   * 0006 Amendment 1 this reconcile recreated on a changed image or a stopped
-   * container alone, which would have made a mount-only change invisible on
-   * every host that had already converged: the Runner would keep running,
-   * correct by both tests, and simply never gain the socket. The reverse matters
-   * more — a kill switch that reported success while the socket stayed mounted.
-   */
-  it('recreates a running Runner whose socket grant disagrees with the desired one', async () => {
-    const socket = {
-      type: 'bind',
-      source: '/var/run/docker.sock',
-      destination: '/var/run/docker.sock',
-    } as const;
-    for (const [flag, mounts, groupAdd] of [
-      // Granted now, but running without it: the rollout case.
-      ['1', [], ['1101']],
-      // Withdrawn now, but still running with it: the kill-switch case.
-      ['0', [socket], ['1101', '986']],
-      // Same destination, different HOST path: the host moved its socket and the
-      // Runner is still bound to where it used to be. Both mounts land on
-      // /var/run/docker.sock inside the container, so a destination-only
-      // comparison calls this converged forever and leaves the container bound to
-      // a path that no longer exists.
-      [
-        '1',
-        [{ type: 'bind', source: '/run/docker.sock', destination: '/var/run/docker.sock' }],
-        ['1101', '986'],
-      ],
-      // Right path, WRONG group: the host renumbered its docker group, which a
-      // reinstall does. The launcher reads the GID when the container starts, so
-      // one that keeps running holds the stale number for life and hands
-      // `--groups=<stale>` to every agent — EACCES, reading as a broken daemon.
-      ['1', [socket], ['1101', '985']],
-      // And a Runner created before the grant existed, which carries the mount by
-      // some other route but no docker group at all.
-      ['1', [socket], undefined],
-    ] as const) {
+  it('recreates a running Runner that still carries the Docker socket', async () => {
+    for (const source of ['/var/run/docker.sock', '/run/docker.sock']) {
       const docker = client(
         [{ id: 'managed', imageId: 'sha256:new', names: [MANAGED_CONTROL_PLANE_RUNNER_NAME] }],
         {
@@ -507,48 +437,25 @@ describe('managed control-plane Runner ownership', () => {
               [MANAGED_DEPLOYMENT_LABEL]: 'deployment-1',
               [MANAGED_ROLE_LABEL]: 'control-plane-runner',
             },
-            mounts: [...mounts],
-            ...(groupAdd === undefined ? {} : { groupAdd: [...groupAdd] }),
+            mounts: [
+              ...knowledgeMounts,
+              { type: 'bind', source, destination: '/var/run/docker.sock' },
+            ],
+            groupAdd: ['1101', '986'],
           },
         },
       );
       await reconcileManagedControlPlaneRunner({
         managedRoot: await authority(),
         docker,
-        environment: { ...environment, VERITY_CONTROL_PLANE_RUNNER_DOCKER: flag },
+        environment,
         ...immediate,
       });
-      expect(docker.removeContainer, flag).toHaveBeenCalledWith('managed');
-      expect(docker.createContainer, flag).toHaveBeenCalledWith(
+      expect(docker.removeContainer, source).toHaveBeenCalledWith('managed');
+      expect(docker.createContainer, source).toHaveBeenCalledWith(
         expect.objectContaining({ name: MANAGED_CONTROL_PLANE_RUNNER_NAME }),
       );
     }
-  });
-
-  /**
-   * A socket that cannot be stat'ed is a degraded diagnostics console; a
-   * reconcile that throws is no control plane at all. Fail soft, and make sure
-   * the Runner is still created — with the socket withheld rather than mounted
-   * against a GID nobody could read, which would produce a file the agent cannot
-   * open and no way to tell that from the feature being off.
-   */
-  it('still builds a Runner when the socket group cannot be read', async () => {
-    const docker = client();
-    await reconcileManagedControlPlaneRunner({
-      managedRoot: await authority(),
-      docker,
-      environment,
-      ...immediate,
-      socketGid: async () => {
-        throw new Error('ENOENT');
-      },
-    });
-    const spec = docker.createContainer.mock.calls
-      .map((call) => call[0] as ContainerSpec)
-      .find((created) => created.name === MANAGED_CONTROL_PLANE_RUNNER_NAME);
-    expect(spec).toBeDefined();
-    expect(spec?.binds).toBeUndefined();
-    expect(spec?.groupAdd).toEqual(['1101']);
   });
 
   it('reaps a Compose companion standing beside an already-correct managed Runner', async () => {
@@ -582,14 +489,9 @@ describe('managed control-plane Runner ownership', () => {
             [MANAGED_DEPLOYMENT_LABEL]: 'deployment-1',
             [MANAGED_ROLE_LABEL]: 'control-plane-runner',
           },
-          // A Runner that is genuinely up to date carries the ADR 0006 Amendment 1 socket,
-          // and the up-to-date check now says so: mounts are fixed at creation,
-          // so a Runner without it can only be brought into line by a recreate.
-          mounts: [
-            ...knowledgeMounts,
-            { type: 'bind', source: '/var/run/docker.sock', destination: '/var/run/docker.sock' },
-          ],
-          groupAdd: ['1101', '986'],
+          // A Runner that is genuinely up to date carries no Docker socket (ADR 0006).
+          mounts: [...knowledgeMounts],
+          groupAdd: ['1101'],
         },
         legacy: {
           id: 'legacy',
@@ -645,14 +547,9 @@ describe('managed control-plane Runner ownership', () => {
             [MANAGED_DEPLOYMENT_LABEL]: 'deployment-1',
             [MANAGED_ROLE_LABEL]: 'control-plane-runner',
           },
-          // A Runner that is genuinely up to date carries the ADR 0006 Amendment 1 socket,
-          // and the up-to-date check now says so: mounts are fixed at creation,
-          // so a Runner without it can only be brought into line by a recreate.
-          mounts: [
-            ...knowledgeMounts,
-            { type: 'bind', source: '/var/run/docker.sock', destination: '/var/run/docker.sock' },
-          ],
-          groupAdd: ['1101', '986'],
+          // A Runner that is genuinely up to date carries no Docker socket (ADR 0006).
+          mounts: [...knowledgeMounts],
+          groupAdd: ['1101'],
         },
         stranger: {
           id: 'stranger',
@@ -904,7 +801,7 @@ describe('managed control-plane Runner ownership', () => {
         ?.command?.join(' '),
     ).toContain('chown 0:1101 /identity');
     expect(specs.find((spec) => spec.name === MANAGED_CONTROL_PLANE_RUNNER_NAME)?.groupAdd).toEqual(
-      ['1101', '986'],
+      ['1101'],
     );
   });
 
@@ -1144,11 +1041,8 @@ describe('managed control-plane Runner ownership', () => {
             [MANAGED_DEPLOYMENT_LABEL]: 'deployment-1',
             [MANAGED_ROLE_LABEL]: 'control-plane-runner',
           },
-          mounts: [
-            ...knowledgeMounts,
-            { type: 'bind', source: '/var/run/docker.sock', destination: '/var/run/docker.sock' },
-          ],
-          groupAdd: ['1101', '986'],
+          mounts: [...knowledgeMounts],
+          groupAdd: ['1101'],
         },
         legacy: {
           id: 'legacy',
@@ -1358,7 +1252,6 @@ describe('managed control-plane Runner ownership', () => {
       managedRoot: await authority(),
       docker,
       environment,
-      socketGid: async () => 986,
     });
 
     expect(Date.now() - started).toBeGreaterThanOrEqual(900);

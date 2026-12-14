@@ -46,5 +46,17 @@
       "name": "verity_knowledge",
       "operation": "read_wiki_page"
     }
+  },
+  {
+    "name": "verity_wiki_read_working_copy",
+    "title": "Verity \u00b7 Wiki \u00b7 Read Working Copy",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": "wiki-maintain",
+    "compatibility": {
+      "name": "verity_knowledge",
+      "operation": "read_wiki_working_copy"
+    }
   }
 ]

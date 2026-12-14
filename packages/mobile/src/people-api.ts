@@ -128,6 +128,10 @@ const providerConnectionSchema = z.object({
   /** The account new sessions start on; older servers had one per provider. */
   isDefault: z.boolean().default(true),
   signIn: signInStateSchema,
+  /** Of the person's own OpenCode accounts: everything the provider listed
+   *  (`models` holds the enabled ones) and what they switched off. */
+  catalogModels: z.array(z.string()).optional(),
+  disabledModels: z.array(z.string()).optional(),
 });
 export type ProviderConnection = z.infer<typeof providerConnectionSchema>;
 export const providerConnectionsSchema = z.preprocess(
@@ -149,6 +153,7 @@ export const providerConnectionsSchema = z.preprocess(
     usesInstanceLogins: z.boolean(),
     /** The server takes several accounts per provider; false from older servers. */
     namesAccounts: z.boolean().optional(),
+    openCodeNamedAccounts: z.boolean().optional(),
   }),
 );
 export type ProviderConnections = z.infer<typeof providerConnectionsSchema>;
@@ -156,6 +161,8 @@ const openCodeConnectionSchema = z.object({
   provider: z.literal('opencode'),
   baseUrl: z.string(),
   models: z.array(z.string()),
+  /** The account that was saved; older servers do not name it. */
+  id: z.string().optional(),
 });
 
 const teamJoinedSchema = z.object({
@@ -349,7 +356,9 @@ export function peopleClient(request: Request) {
     /** Saves the person's own OpenCode provider after it answered with its models. */
     setOpenCodeConnection: async (input: {
       baseUrl: string;
-      apiKey: string;
+      apiKey?: string;
+      account?: string;
+      label?: string | null;
     }): Promise<z.infer<typeof openCodeConnectionSchema>> => {
       const res = await request('/me/provider-connections/opencode', {
         method: 'PUT',

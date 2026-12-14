@@ -32,9 +32,16 @@ export type TrustedCliSummary = {
 function parseSecret(raw: unknown): TrustedCliSecretSummary | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const entry = raw as Record<string, unknown>;
-  if (Object.keys(entry).some((key) => !['secretAlias', 'env', 'injection'].includes(key))) {
+  if (
+    Object.keys(entry).some(
+      (key) => !['secretAlias', 'env', 'injection', 'plaintext'].includes(key),
+    )
+  ) {
     return null;
   }
+  // The agent asks for plaintext of a secret with destinations (ADR 0036); the card shows
+  // that from the Server's `secretDelivery`, so only the one value the Server accepts reads.
+  if (entry['plaintext'] !== undefined && entry['plaintext'] !== true) return null;
   const secretAlias = typeof entry['secretAlias'] === 'string' ? entry['secretAlias'] : null;
   const env = typeof entry['env'] === 'string' ? entry['env'] : null;
   if (secretAlias === null || env === null || secretAlias.length === 0 || env.length === 0) {
@@ -52,9 +59,9 @@ function parseSecret(raw: unknown): TrustedCliSecretSummary | null {
 export function trustedCliSummary(rawInput: unknown): TrustedCliSummary | null {
   if (typeof rawInput !== 'object' || rawInput === null || Array.isArray(rawInput)) return null;
   const input = rawInput as Record<string, unknown>;
-  if (Object.keys(input).some((key) => !['secrets', 'command', 'entryScript'].includes(key))) {
-    return null;
-  }
+  // `secretDelivery` is the Server's own field on the card (ADR 0036), read by the card.
+  const known = ['secrets', 'command', 'entryScript', 'secretDelivery'];
+  if (Object.keys(input).some((key) => !known.includes(key))) return null;
   const rawSecrets = input['secrets'];
   if (!Array.isArray(rawSecrets) || rawSecrets.length === 0) return null;
   const secrets: TrustedCliSecretSummary[] = [];

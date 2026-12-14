@@ -76,7 +76,8 @@ async function configureSession(setup: AcpSessionSetup, opts: RunTurnOptions): P
   // preference nobody expressed. Codex gets this for free because `parseCodexModel`
   // resolves `codex/default` to undefined; here the label has to be named.
   if (opts.model !== undefined && opts.model !== OPENCODE_DEFAULT_MODEL_LABEL) {
-    await applySelectOption(
+    const managedProvider = opts.model.startsWith('verity-') || opts.model.startsWith('verity/');
+    const outcome = await applySelectOption(
       setup,
       MODEL_CONFIG_ID,
       opts.model,
@@ -92,8 +93,14 @@ async function configureSession(setup: AcpSessionSetup, opts: RunTurnOptions): P
       // came back on another one. Both cases are true of the wording, and only one is
       // true of "unavailable".
       (value, current) =>
-        `OpenCode model "${value}" was not applied; this turn runs on "${current}".`,
+        managedProvider
+          ? undefined
+          : `OpenCode model "${value}" was not applied; this turn runs on "${current}".`,
     );
+    if (managedProvider && outcome !== 'set' && outcome !== 'unchanged')
+      throw new Error(
+        'OpenCode could not select this provider. Update the sandbox toolkit or choose another account.',
+      );
   }
   // The mode is set LAST and unconditionally. Both knobs are independent options in
   // OpenCode's own model, but the `currentValue` this reads was reported before the

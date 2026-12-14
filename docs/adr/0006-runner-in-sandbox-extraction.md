@@ -2,18 +2,13 @@
 
 **Status:** Accepted · **Date:** 2026-07-13 · **Amended:** 2026-08-18, 2026-12-06
 
-> **Read [Amendment 1](#amendment-1-2026-08-18--the-control-plane-runner-holds-the-docker-socket)
-> before relying on D1 or on the anti-forgery invariant.** The operator has
-> decided — finally, not provisionally — to give the control-plane Runner the
-> host Docker socket. The moment that lands, those claims are void in practice
-> for that one container; until it does they still hold, and the amendment is
-> here so that nobody builds on them meanwhile. For project Sandboxes they hold
-> in full, unchanged, and are still gated by CI.
->
+> [Amendment 1](#amendment-1-2026-08-18--the-control-plane-runner-holds-the-docker-socket)
+> gave the control-plane Runner the host Docker socket and so voided D1 and the
+> anti-forgery invariant for that one container.
 > [Amendment 2](#amendment-2-2026-12-06--an-approval-gated-docker-tool-replaces-the-socket)
-> reverses that grant: an approval-gated `verity_docker` tool takes over the
-> diagnostics, and the socket leaves the control-plane Runner once it does.
-> Until that last step ships, Amendment 1 still describes the deployment.
+> reverses that grant: an approval-gated `verity_docker` tool took over the
+> diagnostics, and the socket has left the control-plane Runner. Both claims hold
+> again for every Runner. Amendment 1 is kept as the record of the trade.
 
 ## Context
 
@@ -94,11 +89,8 @@ directories/files are owner/group-only (`0770`/`0660`): the Runner owns them and
 the Server container receives that supplementary GID. The agent child retains
 neither the Runner UID nor the runtime GID and clears all supplementary groups
 before exec, even when the Server and default agent happen to share numeric UID
-1000 in different containers. ([Amendment 1](#amendment-1-2026-08-18--the-control-plane-runner-holds-the-docker-socket):
-the control-plane Runner's agent is to keep both of those properties and gain
-the Docker group, and a session that can reach the daemon can rewrite these
-files as host root regardless. The protection this paragraph describes is void
-for that one container and unchanged for every project Sandbox.) Numeric UID/GID
+1000 in different containers. (Amendment 1 suspended this for the control-plane
+Runner while its agent held the Docker group; Amendment 2 restored it.) Numeric UID/GID
 allocation and mount ownership are validated before enabling the remote mode.
 The child also runs with
 `no-new-privileges` and no retained capabilities; any narrowly required UID/GID
@@ -486,9 +478,9 @@ The implementation is not complete until all of these hold:
   inconclusive.
 - Runner N remains attachable by Server N and N+1.
 - Project code cannot forge event frames or control commands in a
-  restart-survivable Sandbox; privileged/root Sandboxes are explicitly excluded,
-  and since [Amendment 1](#amendment-1-2026-08-18--the-control-plane-runner-holds-the-docker-socket)
-  so is the control-plane Runner, which is to hold the host Docker socket.
+  restart-survivable Sandbox; privileged/root Sandboxes are explicitly excluded.
+  The control-plane Runner was excluded while it held the host Docker socket
+  (Amendment 1) and is covered again since Amendment 2.
 
 ## Amendment 1 (2026-08-18) — the control-plane Runner holds the Docker socket
 
@@ -497,12 +489,12 @@ the implementation lands.** What follows retracts a guarantee this ADR makes.
 The retraction should not arrive bundled with the code that causes it, where a
 reader can mistake it for a note about an implementation detail.
 
-**Status: decided, not yet built.** The mechanisms named below —
-`privilegeDropFlags()`, the `--groups` substitution, the
-`VERITY_CONTROL_PLANE_RUNNER_DOCKER` kill switch, the socket mount on both
-topologies — describe what the implementing change is to do, not what is
-deployed as this is written. What is already true is the decision and its
-consequence for what this ADR may claim.
+**Status: superseded by
+[Amendment 2](#amendment-2-2026-12-06--an-approval-gated-docker-tool-replaces-the-socket).**
+The mechanisms named below — `privilegeDropFlags()`, the `--groups`
+substitution, the `VERITY_CONTROL_PLANE_RUNNER_DOCKER` kill switch, the socket
+mount on both topologies — were built and have since been removed. The text is
+kept as the record of the trade.
 
 The control-plane Runner is given the host Docker daemon socket so that the
 operator's control-plane session can diagnose faults across the fleet. That is
@@ -649,8 +641,8 @@ Docker socket. Its diagnostics move to `verity_docker`, a tool the Server
 executes on the agent's behalf after an approval card, which is the
 brokered-tool alternative Amendment 1 weighed and set aside.
 
-**Status: decided, being built in steps.** Until the last step ships,
-Amendment 1 still describes what is deployed.
+**Status: implemented.** All four rollout steps have shipped, so Amendment 1 no
+longer describes what is deployed.
 
 ### Why the trade changed
 
@@ -673,10 +665,55 @@ receives only the result:
   window, and the lists of images, volumes and networks plus disk usage. These
   go through the GET-only transport of the diagnostics snapshot, capped at
   512 KiB per answer.
-- **Changing**, in a later step: restart, stop and start a container, and `exec`
-  with an argument list (no shell string) under a time limit. `exec` in the
-  Safe's container, `verity-agent-gateway`, is always refused, even when
-  approved, because that container holds the master key.
+- **Changing:** restart, stop and start a container, and `exec` with an
+  argument list, without a TTY, under a time limit of at most two minutes. The
+  daemon cannot stop an `exec`, so at the limit Verity stops waiting and says
+  the command may still run. These operations act on the container ID the
+  daemon reported for the name, through a fixed set of paths on the Docker
+  socket; a Server that reaches Docker through a proxy does not offer them.
+  `exec` is always refused, even when approved, in Verity's own services and
+  in any container from which a command could reach stored secrets. The rule
+  goes by labels and places, not container names. A container is refused when
+  it:
+  - is one of Verity's own services: it carries a `verity.component` or
+    `verity.managed-role` label, or belongs to the Server's Compose project or
+    managed deployment (the database, connectors, updater and Runner). These
+    hold passwords in their environment that redaction cannot recognise. When
+    the Server cannot find its own container, every Compose service counts;
+  - mounts a volume or host path one of Verity's services uses, such as the
+    database's data. A project sandbox may use such a volume only as the
+    subpath Verity mounts for it, and such a host path only inside the
+    worktree root;
+  - mounts the Safe's state or control volume, found by where the Safe's
+    containers mount them, whatever they are called. The Safe gateway holds
+    the master key; the Server's control socket can ask the Safe to release
+    values;
+  - mounts a path ending in `.sock`;
+  - mounts a host path that contains or lies within Docker's storage (as the
+    daemon reports it), a runtime socket directory, `/proc`, `/sys`, or a host
+    path another container binds for the Safe or a runtime socket, or the
+    Server's own daemon socket, directly or
+    through a local volume whose device is a host path; volumes of other drivers
+    or with other storage options are refused outright;
+  - can write a host path outside the root Verity keeps project worktrees in,
+    since a cron entry or setuid binary there would make a command host root;
+  - runs privileged, without seccomp, AppArmor or SELinux confinement, or with
+    host devices (also as a volume's device), device rules, capabilities
+    beyond Docker's defaults or a writable `/proc/sys`;
+  - shares the host's or another container's process, IPC, user or
+    network namespace, or any other container shares one of its own.
+
+  When Verity cannot complete these checks, it refuses. Project containers,
+  which mount their worktree and named volumes, keep `exec`. Status, logs,
+  stats, `inspect` and restarts of refused containers stay possible. Stopping
+  the Server or the Safe gateway is refused, because nothing could start
+  Verity again from the tool; restarting them is allowed. Stopping other
+  containers Verity depends on, such as the control-plane Runner or the
+  database, has only the card as its guard. `exec` in the remaining
+  containers, project sandboxes and containers outside Verity, can still print
+  credentials from their environment (for example `env`) that redaction does
+  not recognise. There the card, which shows the exact argument list, is the
+  only guard.
 - **Not offered:** creating containers, mounting volumes or host paths,
   privileged containers, copying files, deleting containers, images or volumes,
   and prune.
@@ -696,9 +733,12 @@ such an injection from reaching the daemon unseen.
 Every call shows the approval card of [ADR 0014](0014-acp-secret-tools-approval-gated.md).
 For read operations, the card also offers to allow read-only Docker commands for
 the rest of the session. That grant belongs to the person who gives it, covers
-only that session and ends with it. Changing operations always need a card.
-The audit chain records each call with its decision (card or grant), as it does
-for every gateway tool.
+only that session and ends with it. The Server keeps it in memory, so after a
+restart the next read asks again. Changing operations always need a card: the
+gateway refuses a change answered by anything but a card, whatever a permission
+provider reports. A request the app cannot read falls back to the generic card,
+which shows the raw input. The audit chain records each call with its decision
+(card or grant), as it does for every gateway tool.
 
 ### Removing direct access
 
@@ -710,6 +750,14 @@ describes the tool, not the socket. Anything beyond the tool stays with a shell
 on the host. From then on the retraction in Amendment 1 no longer applies, and
 the control-plane Runner is held to D1 like every other Runner. The Server
 still holds the socket, as it always has.
+
+On upgrade, the managed reconcile recreates a running Runner that still carries
+the socket. Compose recreates it because its definition changed. The switch is
+recorded as a retired managed Server variable. Sealed deployments that name it
+therefore stay resolvable, and the Updater in the Supervisor overlay keeps
+supplying the value that existing Servers were created with. Without the Docker
+group, the control-plane agent runs inside the same script confinement as every
+other agent.
 
 ### Rollout
 
@@ -853,4 +901,4 @@ requirement.
   rollback built on restart-surviving Runners.
 - [ADR 0014](0014-acp-secret-tools-approval-gated.md) — approval gating as the
   alternative to attestation when an agent turn reaches a privileged capability;
-  see Amendment 1 for why it is not applied to the Docker socket.
+  Amendment 2 applies it to Docker.

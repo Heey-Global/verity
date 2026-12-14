@@ -66,9 +66,14 @@ run 'confined command' '
   echo confined-ok >/work/marker
   verity-script-sandbox --root /work --cwd /work --loading isolated -- /bin/cat /work/marker' confined-ok
 # Outside the approved root nothing is mounted: the confined command must not see it.
+# /etc/passwd exists, but as the helper's own two-line file, not the image's.
 run 'hidden path' '
   verity-script-sandbox --root /work --cwd /work --loading isolated -- /bin/sh -c \
-    "test ! -e /etc/passwd && test ! -e /home && echo hidden-ok"' hidden-ok
+    "test ! -e /home && ! grep -q ^daemon: /etc/passwd && echo hidden-ok"' hidden-ok
+# Without an account entry ssh, ssh-keygen and id abort with "No user exists for uid".
+run 'account lookup' '
+  verity-script-sandbox --root /work --cwd /work --loading isolated -- /bin/sh -c \
+    "id -un >/dev/null && test \$(wc -l </etc/passwd) -eq 2 && echo accounts-ok"' accounts-ok
 run 'nested sandbox' '
   mkdir -p /work/inner && echo nested-ok >/work/inner/marker && cp /usr/local/bin/verity-script-sandbox /work/vss
   verity-script-sandbox --root /work --cwd /work --loading isolated -- \

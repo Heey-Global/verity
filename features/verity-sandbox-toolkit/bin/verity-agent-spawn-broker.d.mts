@@ -43,18 +43,6 @@ export const TRUSTED_CLI_ARGV_POLICY_SUFFIX: string;
 export const LEGACY_TRUSTED_CLI_ARGV_POLICY_SUFFIX: string;
 /** The privilege-reducing `setpriv` flags both launch specs are built from. */
 export const PRIVILEGE_DROP_FLAGS: readonly string[];
-/** {@link PRIVILEGE_DROP_FLAGS}, with `--clear-groups` substituted by
- *  `--groups=<gid>` when the ADR 0006 Amendment 1 Docker grant applies. Throws on a value
- *  that is not a positive integer, and on the Runner's own runtime gid, rather
- *  than degrading to `--clear-groups`. */
-export function privilegeDropFlags(dockerGid?: string, runnerGid?: number): string[];
-/** Resolve `VERITY_AGENT_DOCKER_GID` against the mounted socket instead of
- *  trusting it: a project image can declare the same variable, so the grant only
- *  survives if /var/run/docker.sock exists and is owned by the group claimed. */
-export function resolveDockerGid(
-  env: NodeJS.ProcessEnv,
-  statSocketGid: (path: string) => number | undefined,
-): string | undefined;
 
 export interface AgentSpawnBrokerOptions {
   /** Trusted test seam; never accepted from a protocol frame. */
@@ -90,16 +78,15 @@ export interface AgentSpawnBrokerOptions {
   secretDir?: string;
   /** Overrides the sibling broker-owned entry-script snapshot directory. */
   trustedCliEntryScriptDir?: string;
-  /** ADR 0006 Amendment 1. The group owning the host Docker socket, granted to the agent
-   *  child in place of `--clear-groups`. Set only by the control-plane Runner
-   *  launcher, and only when a real socket is mounted; a project Sandbox leaves
-   *  it unset and its argv is unchanged. */
-  dockerGid?: string;
   env?: NodeJS.ProcessEnv;
   connectorUrl?: string;
   /** Internal launch option populated only from a validated root-owned lease. */
   signalTraceSeconds?: number;
   connectorConfigPath?: string;
+  /** Test seams for placeholder runs; production probes the connector and reads the
+   *  system trust store. */
+  egressProxyFetch?: typeof fetch;
+  systemCaBundles?: readonly string[];
   shutdownGraceMs?: number;
   maxFrameBytes?: number;
   spawnChild?: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -167,9 +154,31 @@ export function trustedCliLaunchSpec(
       loading: 'isolated' | 'dynamic';
       dynamicRoot?: string;
     };
+    /** Set by the broker from {@link prepareTrustedCliEgressProxy}, never by a request. */
+    egressProxyEnv?: TrustedCliEgressProxy;
   },
   options: AgentSpawnBrokerOptions,
 ): { command: string; args: string[]; spawnOptions: SpawnOptions };
+
+/** What a placeholder run (ADR 0036) is started behind, from container configuration. */
+export interface TrustedCliEgressProxy {
+  proxyUrl: string;
+  caFile: string;
+  bundleFile: string;
+}
+export const EGRESS_PROXY_ENV_NAMES: ReadonlySet<string>;
+export const EGRESS_PROXY_UNAVAILABLE_ERROR: string;
+export function prepareTrustedCliEgressProxy(
+  connectorUrl: string | undefined,
+  options?: {
+    env?: NodeJS.ProcessEnv;
+    fetch?: typeof fetch;
+    connectorTimeoutMs?: number;
+    systemCaBundles?: readonly string[];
+    secretDir?: string;
+  },
+): Promise<TrustedCliEgressProxy>;
+export function trustedCliEgressProxyEnv(proxy: TrustedCliEgressProxy): Record<string, string>;
 
 export function resolveAgentWorktreeRoots(
   options?: Pick<AgentSpawnBrokerOptions, 'worktreeRoot' | 'sharedSessionRoot'>,
@@ -211,6 +220,7 @@ export function loadTrustedCliArgvPolicy(
 export function validateTrustedCliExecutable(command: string): Promise<void>;
 export function materializeTrustedCliEntryScript(
   request: {
+    command?: string;
     args: string[];
     cwd: string;
     entryScript?: {

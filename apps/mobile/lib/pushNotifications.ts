@@ -10,6 +10,7 @@ import type { MeetingPrompt } from './meetingPrompts';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import {
+  DEFAULT_ACTION_IDENTIFIER,
   VerityApiError,
   PUSH_NOTIFICATION_CATEGORIES,
   createPushOutbox,
@@ -204,19 +205,50 @@ export function createPushOutboxForClient(
 /** The push kinds that block the agent on the operator. */
 const REACTION_PUSH_KINDS: ReadonlySet<string> = new Set(['permission', 'question']);
 
+/** Secret Safe device pushes: security alerts, and a new device asking to be confirmed. */
+const SAFE_DEVICE_ALERT_KINDS: ReadonlySet<unknown> = new Set([
+  'safe-approval-device-first-use',
+  'safe-approval-device-reset',
+  'safe-approval-device-pairing',
+]);
+
+/**
+ * A canary of the Secret Safe fired and stopped a project's secrets. It names only the
+ * project; the secrets page reads the stop from the current server, under the viewer's
+ * own rights, so a push left over from another server shows nothing of its own.
+ */
+function parseSecretSafeCanaryPush(data: unknown): { projectId: string } | null {
+  if (data === null || typeof data !== 'object') return null;
+  const { kind, projectId } = data as { kind?: unknown; projectId?: unknown };
+  return kind === 'secret-safe-canary' && typeof projectId === 'string' && projectId !== ''
+    ? { projectId }
+    : null;
+}
+
+function isSafeDevicePush(data: unknown): boolean {
+  return (
+    data !== null &&
+    typeof data === 'object' &&
+    'kind' in data &&
+    SAFE_DEVICE_ALERT_KINDS.has(data.kind)
+  );
+}
+
 /**
  * How a push that arrives while the app is in the foreground is presented. Without
  * a handler iOS drops every such push silently, so a permission prompt for a
  * session other than the one on screen (the server sends no push for a session
- * that is open) went unnoticed until the operator happened to look. Only the
- * pushes the agent is blocked on surface; informational ones stay quiet in the
- * foreground as before.
+ * that is open) went unnoticed until the operator happened to look. Prompts,
+ * meeting reminders and Safe device security alerts surface in the foreground.
  */
 export function foregroundPushBehavior(data: unknown): Notifications.NotificationBehavior {
   const payload = parsePushPayload(data);
   // A meeting about to start is as time-bound as a prompt: shown in the foreground too.
+  const safeDeviceAlert = isSafeDevicePush(data) || parseSecretSafeCanaryPush(data) !== null;
   const surface =
-    (payload !== null && REACTION_PUSH_KINDS.has(payload.kind)) || parseMeetingPush(data) !== null;
+    safeDeviceAlert ||
+    (payload !== null && REACTION_PUSH_KINDS.has(payload.kind)) ||
+    parseMeetingPush(data) !== null;
   return {
     shouldShowBanner: surface,
     shouldShowList: surface,
@@ -240,8 +272,22 @@ export async function handlePushResponse(
   navigateToVulnerabilities?: (projectId: string | null) => void,
   openMeetingPrompt?: (prompt: MeetingPrompt) => void,
   navigateToProjectQA?: (projectId: string | null, issueId?: string) => void,
+  navigateToSecretApprovals?: () => void,
+  navigateToProjectSecrets?: (projectId: string) => void,
 ): Promise<void> {
   const data: unknown = response.notification.request.content.data;
+  const canary = parseSecretSafeCanaryPush(data);
+  if (canary !== null) {
+    if (response.actionIdentifier === DEFAULT_ACTION_IDENTIFIER)
+      navigateToProjectSecrets?.(canary.projectId);
+    return;
+  }
+  // Carries no ids at all: the screen reads the registry and open requests from the
+  // current server, so a push left over from another server shows nothing of its own.
+  if (isSafeDevicePush(data)) {
+    if (response.actionIdentifier === DEFAULT_ACTION_IDENTIFIER) navigateToSecretApprovals?.();
+    return;
+  }
   // Calendar meetings carry no `sessionId` either. The pairing check matters more here:
   // a Join left in the tray from a former server would send a bot through the current one.
   const meeting = parseMeetingPush(data);

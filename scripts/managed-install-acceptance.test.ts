@@ -87,6 +87,53 @@ describe('managed first-use acceptance evidence', () => {
     ).rejects.toThrow(/did not advance/);
   });
 
+  it('deletes only the target project and requires the control project to remain visible', async () => {
+    const state = { password: 'synthetic', token: 'synthetic-token', sessionId: 'session' };
+    const created = ['p-target', 'p-control'];
+    const requests: string[] = [];
+    let stale = true;
+    const pauses: number[] = [];
+    const pause = async (ms: number) => {
+      pauses.push(ms);
+    };
+    let visible = [{ id: 'p-target' }, { id: 'p-control' }];
+    const api = async (path: string, options?: { method?: string; token?: string }) => {
+      expect(options?.token).toBe(state.token);
+      requests.push(`${options?.method ?? 'GET'} ${path}`);
+      if (options?.method === 'POST') {
+        return { status: 201, body: { project: { id: created.shift()! } } };
+      }
+      if (options?.method === 'PATCH') return { status: 200, body: {} };
+      if (options?.method === 'DELETE') {
+        visible = [{ id: 'p-control' }];
+        return { status: 200, body: { projectId: 'p-target' } };
+      }
+      if (stale) {
+        stale = false;
+        return { status: 200, body: [] };
+      }
+      return { status: 200, body: visible };
+    };
+    const fixture = await runAcceptance('create-cleanup-projects', { api, state, pause });
+    await runAcceptance('delete-cleanup-project', { api, state: fixture });
+    await runAcceptance('verify-cleanup-projects', { api, state: fixture });
+    expect(requests).toEqual([
+      'POST /projects',
+      'PATCH /projects/p-target/setup-status',
+      'POST /projects',
+      'PATCH /projects/p-control/setup-status',
+      'GET /projects',
+      'GET /projects',
+      'DELETE /projects/p-target',
+      'GET /projects',
+    ]);
+    expect(pauses).toEqual([1000]);
+    visible = [];
+    await expect(
+      runAcceptance('verify-cleanup-projects', { api, state: fixture, pause: async () => {} }),
+    ).rejects.toThrow('project overview did not reflect cleanup');
+  });
+
   it('refuses cleartext gateway verification', () => {
     expect(() =>
       createApi({ baseUrl: 'http://localhost:8082', ca: Buffer.from('unused') }),

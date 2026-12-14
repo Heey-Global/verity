@@ -504,11 +504,48 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     { kind: 'project', parameter: 'id', permission: 'code' },
   ],
   [
+    routeScopeKey('GET', '/projects/:id/safe-secrets/emergency-stop'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/safe-secrets/emergency-stop'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/safe-secrets/emergency-stop/resume'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  // The trap secret Verity sets up (ADR 0038): seen, turned off and on with Manage.
+  [
+    routeScopeKey('GET', '/projects/:id/safe-secrets/decoy'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/safe-secrets/decoy'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('DELETE', '/projects/:id/safe-secrets/decoy'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
     routeScopeKey('GET', '/projects/:id/safe-secrets/import-key'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
+    routeScopeKey('POST', '/projects/:id/safe-secrets/import-key/hybrid'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
     routeScopeKey('POST', '/projects/:id/safe-secrets'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('GET', '/projects/:id/safe-secrets/:secretId/protection'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('PUT', '/projects/:id/safe-secrets/:secretId/protection'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   [
@@ -521,6 +558,15 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
   ],
   [
     routeScopeKey('DELETE', '/projects/:id/safe-secrets/:secretId'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  // Destinations (ADR 0036): where a secret may go is decided by those who manage it.
+  [
+    routeScopeKey('POST', '/projects/:id/safe-secrets/:secretId/destinations'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
+  [
+    routeScopeKey('DELETE', '/projects/:id/safe-secrets/:secretId/destinations/:destination'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
   // "Use in other projects": Manage here; sharing also needs Manage in the target, which
@@ -717,6 +763,16 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('PUT', '/projects/:id/repairs'),
     { kind: 'project', parameter: 'id', permission: 'manage' },
   ],
+  // A recreated, empty repository: anyone in the project sees the question; only
+  // a manager decides whether the previous history is uploaded.
+  [
+    routeScopeKey('GET', '/projects/:id/replaced-repository'),
+    { kind: 'project', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('POST', '/projects/:id/replaced-repository'),
+    { kind: 'project', parameter: 'id', permission: 'manage' },
+  ],
   [
     routeScopeKey('GET', '/projects/:id/qa'),
     { kind: 'project', parameter: 'id', permission: 'read' },
@@ -883,6 +939,19 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
 ]);
 
 const activeUserRoutes = new Set([
+  // Enrollments and removal signers are bound to the active account in the handlers.
+  routeScopeKey('GET', '/safe/approval-devices'),
+  routeScopeKey('POST', '/safe/approval-devices'),
+  routeScopeKey('POST', '/safe/approval-devices/remove'),
+  // Pairing requests are bound to the requesting account or to the people asked to
+  // confirm them inside the handlers; the Safe decides by the signatures that follow.
+  routeScopeKey('POST', '/safe/approval-device-pairings'),
+  routeScopeKey('GET', '/safe/approval-device-pairings'),
+  routeScopeKey('GET', '/safe/approval-device-pairings/:id'),
+  routeScopeKey('POST', '/safe/approval-device-pairings/:id/response'),
+  routeScopeKey('POST', '/safe/approval-device-pairings/:id/reveal'),
+  routeScopeKey('POST', '/safe/approval-device-pairings/:id/approval'),
+  routeScopeKey('DELETE', '/safe/approval-device-pairings/:id'),
   // A device registers only its own push token: the handler refuses any id but
   // the authenticated device's. What it is then sent is targeted per user.
   routeScopeKey('POST', '/devices/:id/push-token'),
@@ -916,6 +985,7 @@ const activeUserRoutes = new Set([
   routeScopeKey('PUT', '/me/provider-connections/:provider/default'),
   routeScopeKey('PATCH', '/me/provider-connections/accounts/:connectionId'),
   routeScopeKey('DELETE', '/me/provider-connections/accounts/:connectionId'),
+  routeScopeKey('PUT', '/me/provider-connections/accounts/:connectionId/models'),
   // A person's own commit identity and signing key, bound to the authenticated identity inside the handlers.
   routeScopeKey('GET', '/me/git-identity'),
   routeScopeKey('PUT', '/me/git-identity'),

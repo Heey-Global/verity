@@ -37,7 +37,6 @@ import {
   type ProjectRecord,
   type ProviderLimitRow,
   type SessionSummary,
-  isServerSecretSealedError,
   markerAttention,
   modelDisplayName,
   projectBadge,
@@ -117,9 +116,8 @@ import {
   prefetchBranches,
   seedSessionBranches,
 } from '../lib/branchesPrefetch';
-import { newSessionId, registerPendingSession } from '../lib/pendingSessions';
 import { createProjectCollapseQueue } from '../lib/projectCollapseQueue';
-import { createSessionConfirmingWarnings } from '../lib/startSession';
+import { useStartSessionInPane } from '../lib/useStartSessionInPane';
 import { repairProject } from '../lib/projectRepair';
 import { sessionLoadError } from '../lib/sessionLoadError';
 import type { ProjectOverviewStatus } from '../lib/projectSetup';
@@ -536,43 +534,21 @@ function SessionList({ client }: { client: VerityClient }) {
       setJustCreatedId(null);
     }
   }, [sessions, justCreatedId]);
-  // Start a session inline for a project (wide layout): preselect it into the right
-  // pane and let the create finish in the background — no full-screen /new takeover,
-  // and no spinner while the worktree is provisioned. The pane's chat is live from
-  // this frame; the session model holds its stream and any typed turn until the
-  // session exists (see `lib/pendingSessions`), and reports it in place if the
-  // create fails. Mirrors new.tsx, which does the same for the phone layout.
+  const selectCreatedSession = useCallback((sessionId: string) => {
+    setJustCreatedId(sessionId);
+    setSelectedId(sessionId);
+  }, []);
+  const startSessionInPane = useStartSessionInPane({
+    client,
+    pane: widePane,
+    onCreated: refresh,
+    // `justCreatedId` exempts the preselected id from the stale-selection sweep
+    // until the poll catches up.
+    onSelect: selectCreatedSession,
+  });
   const createSessionInPane = useCallback(
-    (project: ProjectRecord) => {
-      const sessionId = newSessionId();
-      registerPendingSession(
-        sessionId,
-        (async () => {
-          try {
-            await createSessionConfirmingWarnings(client, {
-              sessionId,
-              projectId: project.id,
-            });
-          } catch (caught) {
-            if (isServerSecretSealedError(caught)) {
-              router.push({
-                pathname: '/unlock-device',
-                params: { returnTo: '/', serverSecret: '1' },
-              });
-            }
-            throw caught;
-          }
-          // Only now does the sidebar have a row to list.
-          void refresh();
-        })(),
-      );
-      // Selecting BEFORE the create resolves is the whole point: the pane mounts the
-      // chat for this id immediately. `justCreatedId` exempts it from the
-      // stale-selection sweep until the poll catches up.
-      setJustCreatedId(sessionId);
-      setSelectedId(sessionId);
-    },
-    [client, refresh],
+    (project: ProjectRecord) => startSessionInPane(project.id),
+    [startSessionInPane],
   );
   // Opening a session (either into the split pane or via navigation) marks it seen
   // at its current event count, clearing its unread dot.
@@ -817,6 +793,7 @@ function SessionList({ client }: { client: VerityClient }) {
             onOpen={pageId !== undefined ? () => openProject(pageId) : undefined}
             onToggle={() => toggleProjectGroup(item, collapsed)}
             onOpenSession={openSessionFromHome}
+            onNewSession={wide ? startSessionInPane : undefined}
             onSessionChanged={(sessionId, deleted) => {
               if (deleted && selectedId === sessionId) setSelectedId(null);
               void refresh({ silent: true });
@@ -1153,6 +1130,9 @@ function SessionList({ client }: { client: VerityClient }) {
         inline
         onBack={() => setOpenProjectId(null)}
         onOpenSession={openSessionFromHome}
+        // In the split a new session opens in the pane beside the page, like
+        // Home's plus; the `/new` route would cover the split for a moment.
+        onNewSession={startSessionInPane}
         onRepairProject={repairFromHome}
         // Home beside the page shows the same items; it must not offer an answered one again.
         reloadOn={reloadToken}

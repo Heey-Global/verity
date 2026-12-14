@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["VerityApprovalSignerModule"] },
+  "android": { "modules": ["expo.modules.verityapprovalsigner.VerityApprovalSignerModule"] }
+}

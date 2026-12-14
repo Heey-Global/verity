@@ -61,7 +61,7 @@ beforeEach(async () => {
 });
 afterEach(() => rmSync(sessionWorktree, { recursive: true, force: true }));
 
-async function setup(options: { planningTurn?: boolean } = {}) {
+async function setup(options: { planningTurn?: boolean; capabilityVersion?: 2 } = {}) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'verity-knowledge-data-'));
   const authRegistry = await createAuthTokenRegistry(ctx.store, { enabled: true });
   await authRegistry.register('device-token', 'knowledge-test-device');
@@ -91,6 +91,7 @@ async function setup(options: { planningTurn?: boolean } = {}) {
       clearQueue: async () => {},
       closeSession,
       isPlanningTurn: () => options.planningTurn === true,
+      agentCapabilityVersion: () => options.capabilityVersion,
     } as unknown as Conductor,
     internalPathGuard: requestArrivedInternally,
     authRegistry,
@@ -123,12 +124,13 @@ async function setup(options: { planningTurn?: boolean } = {}) {
   const agent = async (
     input: unknown,
     bearer = token,
+    name = 'verity_knowledge',
   ): Promise<{ isError?: boolean; content: { text: string }[] }> => {
     const body = JSON.stringify({
       jsonrpc: '2.0',
       id: ++id,
       method: 'tools/call',
-      params: { name: 'verity_knowledge', arguments: input },
+      params: { name, arguments: input },
     });
     const response = await new Promise<{ statusCode: number; body: string }>((resolve, reject) => {
       const req = request(
@@ -807,6 +809,56 @@ it('admits only the Wiki operations from the isolated maintenance turn', async (
     const lookup = await h.agent({ operation: 'lookup_decisions' });
     expect(lookup.isError).toBe(true);
     expect(lookup.content[0]!.text).toContain('planning mode');
+  } finally {
+    await h.close();
+  }
+});
+
+it('reads only the calling session Wiki working copy without a permission card', async () => {
+  const view = join(sessionWorktree, '.verity-document-sessions', 'code-s');
+  const other = join(sessionWorktree, '.verity-document-sessions', 'code-other');
+  const h = await setup({ capabilityVersion: 2 });
+  const read = (path: string, list = false) =>
+    h.agent({ operation: 'read_wiki_working_copy', path, list });
+  try {
+    expect((await read('index.md')).isError).toBe(true);
+    await ctx.db
+      .updateTable('sessions')
+      .set({ worktree: join(sessionWorktree, '.verity-sessions', 's') })
+      .where('session_id', '=', 's')
+      .execute();
+    mkdirSync(view, { recursive: true });
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(view, 'index.md'), 'Unpublished session edit');
+    writeFileSync(join(other, 'private.md'), 'Other session edit');
+    const page = await read('index.md');
+    expect(page.isError).toBeUndefined();
+    expect(JSON.parse(page.content[0]!.text)).toMatchObject({ text: 'Unpublished session edit' });
+    const root = await h.agent(
+      { path: '.', list: true },
+      undefined,
+      'verity_wiki_read_working_copy',
+    );
+    expect(root.isError).toBeUndefined();
+    expect(JSON.parse(root.content[0]!.text)).toMatchObject({
+      entries: [{ name: 'index.md', kind: 'file' }],
+    });
+    expect((await read('../code-other/private.md')).isError).toBe(true);
+    expect((await read(join(other, 'private.md'))).isError).toBe(true);
+    await ctx.db
+      .updateTable('sessions')
+      .set({ planning: 'active' })
+      .where('session_id', '=', 's')
+      .execute();
+    expect((await read('index.md')).isError).toBe(true);
+    await ctx.db
+      .updateTable('sessions')
+      .set({ planning: null })
+      .where('session_id', '=', 's')
+      .execute();
+    await ctx.store.wikiMaintenance.setSession('p', 's');
+    expect((await read('index.md')).isError).toBe(true);
+    expect(h.permission).not.toHaveBeenCalled();
   } finally {
     await h.close();
   }

@@ -8,6 +8,7 @@ import { availableParallelism, freemem, loadavg, totalmem } from 'node:os';
 import { getHeapStatistics } from 'node:v8';
 import { z } from 'zod';
 import type { DependencyCapacity } from './dependency-capacity.js';
+import { projectEgressHealthReasons, type ProjectEgressHealth } from './project-egress-health.js';
 import { parseUnixBaseUrl } from './docker.js';
 
 const number = z.number().finite().nonnegative();
@@ -178,7 +179,17 @@ const storageReclamationSchema = z.object({
         estimatedBytes: number,
       }),
       keptImageReasons: z
-        .array(z.object({ imageId: z.string(), containers: z.array(z.string()).max(100) }))
+        .array(
+          z.object({
+            imageId: z.string(),
+            containers: z.array(z.string()).max(100),
+            reason: z
+              .enum(['stopped-container', 'generation', 'project-reference', 'recent-untagged'])
+              .optional(),
+            refs: z.array(z.string()).max(10).optional(),
+            size: number.optional(),
+          }),
+        )
         .max(100),
     })
     .nullable(),
@@ -275,6 +286,9 @@ const storageReclamationSchema = z.object({
   activeBuildkitBytes: number.nullable(),
 });
 export type StorageReclamation = z.infer<typeof storageReclamationSchema>;
+const projectEgressDiagnosticSchema = z
+  .object({ available: z.boolean(), reason: z.enum(projectEgressHealthReasons) })
+  .strict();
 export const runtimeDiagnosticSnapshotSchema = z.object({
   dependencyCapacity: z
     .object({
@@ -323,6 +337,8 @@ export const runtimeDiagnosticSnapshotSchema = z.object({
     .optional(),
   buildStorageEvidence: buildStorageEvidenceSchema.optional(),
   builderMigration: builderMigrationSchema.optional(),
+  /** Network protection host service readiness: a fixed reason code, never host detail. */
+  projectEgress: projectEgressDiagnosticSchema.optional(),
   observedAt: timestamp,
   window: z.object({ since: timestamp, until: timestamp }),
   resources: z.object({
@@ -449,10 +465,11 @@ export function createDiagnosticDockerRead(baseUrl: string, deadline?: AbortSign
       });
     }
     const response = await fetch(`${base}${path}`, { method: 'GET', signal, redirect: 'error' });
-    if (!response.ok || response.body === null) {
+    if (!response.ok) {
       await response.body?.cancel();
       throw new DockerDiagnosticReadError(response.status);
     }
+    if (response.body === null) throw new Error('Docker diagnostic response had no body');
     const reader = response.body.getReader();
     const chunks: Buffer[] = [];
     let size = 0;
@@ -708,6 +725,8 @@ export function createRuntimeDiagnostics(deps: {
   projectBuildFailure?:
     ((projectId: string) => { recordedAt: string; tail: string } | undefined) | undefined;
   readHostSnapshot?: (() => Promise<string>) | undefined;
+  /** The same cached readiness the network protection setting shows. */
+  projectEgress?: (() => Promise<ProjectEgressHealth>) | undefined;
   now?: () => number;
 }) {
   return async (request: {
@@ -1151,6 +1170,19 @@ export function createRuntimeDiagnostics(deps: {
     } catch {
       /* Missing evidence is not zero usage. */
     }
+    let projectEgress: ProjectEgressHealth | undefined;
+    try {
+      const health = await deps.projectEgress?.();
+      // Copy only the public fields; a reason outside the vocabulary drops the
+      // section instead of failing the whole snapshot.
+      const parsed = projectEgressDiagnosticSchema.safeParse({
+        available: health?.available,
+        reason: health?.reason,
+      });
+      if (health !== undefined && parsed.success) projectEgress = parsed.data;
+    } catch {
+      /* An unanswered readiness probe is reported by its absence, not as unavailable. */
+    }
     return runtimeDiagnosticSnapshotSchema.parse({
       ...(dependencyCapacity ? { dependencyCapacity } : {}),
       ...(storageReclamation ? { storageReclamation } : {}),
@@ -1190,6 +1222,7 @@ export function createRuntimeDiagnostics(deps: {
           }),
       ...(buildStorageEvidence === undefined ? {} : { buildStorageEvidence }),
       ...(builderMigration === undefined ? {} : { builderMigration }),
+      ...(projectEgress === undefined ? {} : { projectEgress }),
       observedAt: new Date(now).toISOString(),
       window,
       resources,

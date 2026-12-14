@@ -1,4 +1,5 @@
 import { matrixRequestSchema } from './matrix-tool.js';
+import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
 import { gatewayCallFailure } from './mcp-gateway-failure.js';
 import type { EventStore } from '@verity/store';
 import { connectorToolAvailable } from './agent-tool-availability.js';
@@ -104,7 +105,7 @@ describe('MCP gateway — handshake and discovery (ADR 0014 D1)', () => {
       response.body as { result: { tools: { name: string; description: string }[] } }
     ).result;
     expect(tools.map((tool) => tool.name)).toEqual(['verity_http_request', 'verity_secret_run']);
-    expect(tools[0]?.description).toContain('named Doppler secret');
+    expect(tools[0]?.description).toContain('named project secret');
     expect(tools[1]?.description).toContain('root-owned program');
   });
 
@@ -880,6 +881,27 @@ describe('MCP gateway — refusals (ADR 0014 D2)', () => {
     },
   );
 
+  // Otherwise the agent reads only "could not serve this call" and cannot tell that the
+  // Sandbox or the Safe needs an update, nor that no value was exposed (ADR 0036).
+  it('tells the agent why a placeholder could not be delivered', async () => {
+    const { gateway } = harness({
+      invokeTool: vi.fn(async () => {
+        throw new SecretPlaceholderUnavailableError(['STRIPE_KEY'], 'the Sandbox is outdated');
+      }),
+    });
+    const response = await gateway.handle({
+      projectId: 'p1',
+      token: 'session-token',
+      body: call(
+        { command: ['/usr/bin/true'], secrets: [{ secretAlias: 'STRIPE_KEY', env: 'STRIPE_KEY' }] },
+        'verity_secret_run',
+      ),
+    });
+    expect(resultOf(response.body).content[0]?.text).toBe(
+      new SecretPlaceholderUnavailableError(['STRIPE_KEY'], 'the Sandbox is outdated').message,
+    );
+  });
+
   it('refuses a call it cannot key, rather than recording one it cannot reconcile', async () => {
     const { gateway, records, requestApproval, invokeTool } = harness({
       requestMac: async () => {
@@ -1112,6 +1134,28 @@ it('never invokes a Matrix send after deny, edited content, edited room or a non
       token: 'session-token',
       body: call(MATRIX_SEND, 'verity_matrix'),
     });
+    expect(invokeTool).not.toHaveBeenCalled();
+  }
+});
+
+// The session allowance for Docker reads is one permission provider among several; one that
+// answered for a change would run `exec` or `stop` without anyone seeing the command.
+it('requires a real card for every Docker change even when a standing provider allows it', async () => {
+  for (const request of [
+    { operation: 'exec', container: 'runner', command: ['id'] },
+    { operation: 'stop_container', container: 'runner' },
+  ]) {
+    const { gateway, invokeTool } = harness({
+      servedTools: ['verity_docker'],
+      hasStandingAuthorization: async () => true,
+      requestApproval: async () => ({ decision: { behavior: 'allow' }, decidedBy: 'grant' }),
+    });
+    const answer = await gateway.handle({
+      projectId: 'p1',
+      token: 'session-token',
+      body: call(request, 'verity_docker'),
+    });
+    expect(JSON.stringify(answer)).toContain('requires explicit card approval');
     expect(invokeTool).not.toHaveBeenCalled();
   }
 });

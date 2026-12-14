@@ -1,6 +1,16 @@
+import { legacyAdministratorId } from './view-state-routes.js';
 import { OFFICIAL_SANDBOX_IMAGE_REPOS } from './sandbox-artifacts.js';
 import { isImageFromRepository } from './signed-release-images.js';
-import { openCodeProviderFor } from './opencode-access.js';
+import { openCodeProvidersFor } from './opencode-access.js';
+import {
+  openCodeSettingsConfig,
+  OPENCODE_KNOWLEDGE_READ_PERMISSION,
+  type OpenCodeConfigProvider,
+} from './opencode-sandbox-config.js';
+export {
+  openCodeSettingsConfig,
+  OPENCODE_KNOWLEDGE_READ_PERMISSION,
+} from './opencode-sandbox-config.js';
 import {
   devcontainerContentHash,
   devcontainerBuildInputsConfined,
@@ -197,7 +207,6 @@ import {
   ensureSharedKnowledge,
   knowledgeSandboxBinds,
 } from './knowledge-folder.js';
-import { OPENCODE_EGRESS_PLACEHOLDER } from '@verity/vault';
 import { RUNNER_CLAUDE_HOME_DIRNAME, RUNNER_CODEX_SESSIONS_DIRNAME } from './runner-transcript.js';
 import {
   attestRunnerSupervisorBoundary,
@@ -261,7 +270,6 @@ export {
 } from './devcontainer-lifecycle.js';
 import type { GitHubInstallationTokenMint, GitHubProjectTokenMint } from './github-app-token.js';
 import type { ProjectRelayActivation, ProjectRelayBinding } from './project-relay-lifecycle.js';
-import { selectedOpenCodeModels } from './opencode-model-selection.js';
 import { PROJECT_RUNSC_RUNTIME } from './gvisor-runtime-config.js';
 import { carriesCurrentSeccompProfile, sandboxSeccompFor } from './project-sandbox-seccomp.js';
 import { readSupervisorStackHealth } from './runner-supervisor-probes.js';
@@ -293,6 +301,7 @@ import {
   SANDBOX_REPAIR_RETRY_MIN_MS,
 } from './project-relay-migration.js';
 import { probeRelayHealth } from './project-relay-health.js';
+import { holdReplacedCheckout, settleReplacedCheckout } from './replaced-checkout.js';
 import { automaticSandboxRepairAllowed, owesMissingContainerRepair } from './project-state.js';
 
 export interface ProjectRelayControl {
@@ -415,7 +424,7 @@ export const RUNNER_BROKER_CAPABILITIES = ['CHOWN', 'SETUID', 'SETGID', 'KILL', 
 // Digest verified against the public OCI manifest; mutable aliases never enter builds.
 export const DEVCONTAINER_NODE_FEATURE_REF =
   'ghcr.io/devcontainers/features/node@sha256:8c0de46939b61958041700ee89e3493f3b2e4131a06dc46b4d9423427d06e5f6';
-const DEVCONTAINER_NODE_FEATURE_OPTIONS = { version: '26.14.0' } as const;
+const DEVCONTAINER_NODE_FEATURE_OPTIONS = { version: '26.15.0' } as const;
 const DEVCONTAINER_TOOLKIT_FEATURE_OPTIONS = { installRunnerSupervisor: true } as const;
 const DEVCONTAINER_TOOLKIT_ENTRYPOINT = ['/bin/sh', '-lc'];
 const DEVCONTAINER_POST_CREATE_READY_FILE = '/tmp/verity-post-create-complete';
@@ -1638,60 +1647,21 @@ function codexGatewayConfigBind(
   return [`${path}:${codexHome}/${spec.filename}:ro`];
 }
 
-/** Build the complete OpenCode provider configuration from server-owned settings.
- * The generated file is read-only in sandboxes; its API key never comes from an
- * environment variable or a deployment-managed shared volume. */
-export const OPENCODE_KNOWLEDGE_READ_PERMISSION = {
-  read: { '/knowledge/**': 'allow' },
-  external_directory: { '/knowledge/**': 'allow' },
-} as const;
-
-export function openCodeSettingsConfig(
-  settings: VeritySettingsRecord | undefined,
-  connectorPort = 47_821,
-): string | undefined {
-  const baseURL = settings?.opencodeBaseUrl?.trim();
-  const apiKey = settings?.opencodeApiKey?.trim();
-  const models = selectedOpenCodeModels(settings);
-  if (!baseURL || !apiKey || models.length === 0) return undefined;
-  return JSON.stringify(
-    {
-      $schema: 'https://opencode.ai/config.json',
-      autoupdate: false,
-      permission: OPENCODE_KNOWLEDGE_READ_PERMISSION,
-      provider: {
-        verity: {
-          npm: '@opencode/ai/providers/openai-compatible',
-          name: 'OpenAI-compatible',
-          options: {
-            baseURL: `http://127.0.0.1:${String(connectorPort)}/opencode`,
-            apiKey: OPENCODE_EGRESS_PLACEHOLDER,
-          },
-          models: Object.fromEntries(models.map((model) => [model, { name: model }])),
-        },
-      },
-    },
-    null,
-    2,
-  );
-}
-
 function openCodeSettingsBind(
   settings: VeritySettingsRecord | undefined,
   secretRoot: string | undefined,
   connectorPort: number | undefined,
-  /** A person's own sandbox reads their own provider's models. */
+  accounts: readonly OpenCodeConfigProvider[],
   personal?: {
     personTag: string;
-    connection: { baseUrl: string | null; models: string | null } | undefined;
   },
 ): string[] {
   if (secretRoot === undefined || connectorPort === undefined) return [];
   const directory =
     personal === undefined
-      ? materializeOpenCodeSettings(settings, secretRoot, connectorPort)
+      ? materializeOpenCodeSettings(settings, secretRoot, connectorPort, undefined, accounts)
       : materializePersonalOpenCodeSettings(
-          personal.connection,
+          accounts,
           secretRoot,
           personal.personTag,
           connectorPort,
@@ -1714,9 +1684,11 @@ export function materializeOpenCodeSettings(
   connectorPort = 47_821,
   /** A person's own directory instead of the instance one (ADR 0023 §3). */
   subdir: string = GATEWAY_MOUNTS.opencode.subdir,
+  accounts: readonly OpenCodeConfigProvider[] = [],
+  legacyFallback = false,
 ): string {
   const config =
-    openCodeSettingsConfig(settings, connectorPort) ??
+    openCodeSettingsConfig(settings, connectorPort, accounts, legacyFallback) ??
     JSON.stringify(
       {
         $schema: 'https://opencode.ai/config.json',
@@ -1745,26 +1717,18 @@ export function personalOpenCodeSubdir(personTag: string): string {
  * models; without a connection it is the provider-free fallback.
  */
 export function materializePersonalOpenCodeSettings(
-  connection: { baseUrl: string | null; models: string | null } | undefined,
+  accounts: readonly OpenCodeConfigProvider[],
   secretRoot: string,
   personTag: string,
   connectorPort = 47_821,
 ): string {
-  const settings =
-    connection?.baseUrl == null
-      ? undefined
-      : ({
-          opencodeBaseUrl: connection.baseUrl,
-          // Only checked for presence; the file carries the placeholder, and the
-          // gateway holds the person's real key.
-          opencodeApiKey: 'gateway',
-          opencodeModels: connection.models,
-        } as VeritySettingsRecord);
   return materializeOpenCodeSettings(
-    settings,
+    undefined,
     secretRoot,
     connectorPort,
     personalOpenCodeSubdir(personTag),
+    accounts,
+    true,
   );
 }
 
@@ -1790,10 +1754,11 @@ export function ensureOpenCodeSettingsMaterialized(
   settings: VeritySettingsRecord | undefined,
   secretRoot: string,
   connectorPort = 47_821,
+  accounts?: readonly OpenCodeConfigProvider[],
 ): boolean {
-  const configured = openCodeSettingsConfig(settings, connectorPort) !== undefined;
+  const configured = openCodeSettingsConfig(settings, connectorPort, accounts) !== undefined;
   if (!configured && existsSync(join(secretRoot, 'opencode', 'opencode.json'))) return false;
-  materializeOpenCodeSettings(settings, secretRoot, connectorPort);
+  materializeOpenCodeSettings(settings, secretRoot, connectorPort, undefined, accounts);
   return true;
 }
 
@@ -5103,14 +5068,17 @@ export class ProvisionerImpl implements Provisioner {
         }
       }
       if (remoteIsEmpty) {
-        await this.bootstrapEmptyGitHubRepo(
-          dirs.clonePath,
-          defaultBranch ?? 'main',
-          token,
-          authHeader,
+        const branch = defaultBranch ?? 'main';
+        const hold = await holdReplacedCheckout(
+          this.opts.store,
+          project.id,
           git,
+          dirs.clonePath,
+          branch,
         );
-        return;
+        if (hold.wait) return; // A recreated repository's old history waits for a decision.
+        await this.bootstrapEmptyGitHubRepo(dirs.clonePath, branch, token, authHeader, git);
+        return hold.settle();
       }
       try {
         await git([
@@ -5128,6 +5096,7 @@ export class ProvisionerImpl implements Provisioner {
           redactSensitive(commandFailureMessage(cause), [token, authHeader]),
         );
       }
+      await settleReplacedCheckout(this.opts.store, project.id, { git, clonePath: dirs.clonePath });
       try {
         // `--work-tree` pins the reset to the main checkout whatever the shared config
         // says (see `untrustedRepo` in branches.ts): a `core.worktree` naming a session
@@ -5166,15 +5135,10 @@ export class ProvisionerImpl implements Provisioner {
         );
       }
       await git(['-C', dirs.clonePath, 'remote', 'set-url', 'origin', url]);
-      if (remoteIsEmpty) {
-        await this.bootstrapEmptyGitHubRepo(
-          dirs.clonePath,
-          configuredDefaultBranch ?? 'main',
-          token,
-          authHeader,
-          git,
-        );
-      }
+      const branch = configuredDefaultBranch ?? 'main';
+      if (remoteIsEmpty)
+        await this.bootstrapEmptyGitHubRepo(dirs.clonePath, branch, token, authHeader, git);
+      await settleReplacedCheckout(this.opts.store, project.id); // a fresh clone has no old history
     }
   }
 
@@ -6128,12 +6092,13 @@ export class ProvisionerImpl implements Provisioner {
       veritySettings,
       this.opts.gitSecretRoot,
       this.opts.claudeConnectorPort,
+      await openCodeProvidersFor(
+        this.opts.store,
+        sandbox.identity.projectDefault ? legacyAdministratorId : sandbox.identity.userId,
+      ),
       sandbox.identity.projectDefault
         ? undefined
-        : {
-            personTag: sandboxPersonTag(sandbox.identity.userId),
-            connection: await openCodeProviderFor(this.opts.store, sandbox.identity.userId),
-          },
+        : { personTag: sandboxPersonTag(sandbox.identity.userId) },
     );
     const gitEnv = gitSettingsEnv(veritySettings);
     // The sandbox authenticates to the broker with a token derived from the signing

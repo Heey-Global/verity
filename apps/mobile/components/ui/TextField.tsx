@@ -2,7 +2,7 @@ import { Children, useState, type ReactNode } from 'react';
 import { Platform, Pressable, Text, TextInput, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
-import { Icon } from '../Icon';
+import { Icon, type IconName } from '../Icon';
 import { tint } from './tint';
 
 const MAX_LINES = 6;
@@ -36,6 +36,7 @@ export function TextField({
   accessibilityLabel,
   labelAccessory,
   inline = false,
+  help,
 }: {
   label: string;
   value: string;
@@ -64,6 +65,8 @@ export function TextField({
    *  label and no field chrome, so the text reads like the card's other
    *  content. `label` still names the field for VoiceOver. */
   inline?: boolean;
+  /** One quiet sentence under the field on what it is for; an error replaces it. */
+  help?: string;
 }) {
   const { theme } = useUnistyles();
   const [focused, setFocused] = useState(false);
@@ -141,7 +144,7 @@ export function TextField({
               }
             : {})}
           accessibilityLabel={accessibilityLabel ?? label}
-          accessibilityHint={error !== undefined ? error.message : undefined}
+          accessibilityHint={error !== undefined ? error.message : help}
           accessibilityState={{ disabled }}
         />
         {secret ? (
@@ -160,7 +163,13 @@ export function TextField({
           </Pressable>
         ) : null}
       </View>
-      {error !== undefined ? <HintBox title={error.title} message={error.message} /> : null}
+      {error !== undefined ? (
+        <HintBox title={error.title} message={error.message} />
+      ) : help !== undefined ? (
+        <Text style={styles.help} importantForAccessibility="no" accessibilityElementsHidden>
+          {help}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -173,14 +182,19 @@ export function TextField({
  * separately focusable, so the box is then not collapsed into one element —
  * a button inside a single accessible view cannot be activated by a screen
  * reader.
+ *
+ * `icon` names what the problem is about where that reads faster than the
+ * generic alert mark, e.g. `key` for a credential.
  */
 export function HintBox({
   title,
   message,
+  icon = 'alert-circle',
   children,
 }: {
   title: string;
   message: string;
+  icon?: IconName;
   children?: ReactNode;
 }) {
   const { theme } = useUnistyles();
@@ -193,7 +207,7 @@ export function HintBox({
       {...(actionable ? {} : { accessibilityLabel: `${title}. ${message}` })}
       accessibilityLiveRegion="polite"
     >
-      <Icon name="alert-circle" size={18} color={theme.colors.attention} />
+      <Icon name={icon} size={18} color={theme.colors.attention} />
       <View style={styles.hintBody}>
         <Text style={styles.hintTitle}>{title}</Text>
         <Text style={styles.hintMessage}>{message}</Text>
@@ -282,4 +296,5 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.text,
   },
   hintMessage: { ...theme.typography.subtitle, color: theme.colors.textMuted },
+  help: { ...theme.typography.footnote, color: theme.colors.textMuted },
 }));

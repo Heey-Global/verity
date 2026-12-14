@@ -12,6 +12,11 @@ import {
   restoreSafeMasterKey,
   safeKeyEscrowPinPath,
 } from './safe-key-escrow.js';
+import {
+  SafeApprovalStateDamagedError,
+  readSafeApprovalState,
+  safeApprovalStatePath,
+} from './safe-approval-devices.js';
 import { SafeKeyringError, createSafeKeyring, loadSafeKeyring } from './safe-keyring.js';
 import {
   SecretSafeOutdatedError,
@@ -237,6 +242,11 @@ describe('restoring a master key from an escrow', () => {
     const loaded = await loadSafeKeyring(join(root, 'safe-master.key'));
     expect(loaded).toMatchObject({ created: false });
     expect(loaded.keyring.masterKeyId).toBe(keyring.masterKeyId);
+    // Escrow restores the key, not the protection state. Even though the key is usable,
+    // a fresh volume may not assume that the restored ciphertexts were unprotected.
+    await expect(
+      readSafeApprovalState(safeApprovalStatePath(join(root, 'safe-master.key'))),
+    ).rejects.toBeInstanceOf(SafeApprovalStateDamagedError);
     const escrow = await escrowSafeMasterKey({
       pinPath,
       keyring: loaded.keyring,
@@ -244,7 +254,9 @@ describe('restoring a master key from an escrow', () => {
       keyGeneration: 1,
     });
     expect(escrow.reason).toBe('unchanged');
-    // An interrupted restore retries; the same key and recipient change nothing.
+    // A prior installer can leave the same master key on disk without a marker.
+    await rm(join(root, 'safe-approvals.json.restore-pending'));
+    // Repeating the restore with the same key reinstates the protection requirement.
     await expect(
       restoreSafeMasterKey({
         directory: root,
@@ -253,7 +265,7 @@ describe('restoring a master key from an escrow', () => {
         keyGeneration: 1,
         owner,
       }),
-    ).resolves.toEqual({ masterKeyId });
+    ).resolves.toEqual({ masterKeyId, protectionPending: true });
   });
 
   it('leaves the volume untouched when another recovery key is pinned', async () => {

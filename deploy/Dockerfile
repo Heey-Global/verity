@@ -17,7 +17,7 @@
 # Stage 1: builder — compile the TypeScript monorepo.
 # ---------------------------------------------------------------------------
 # renovate: datasource=docker depName=node
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS builder-deps
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS builder-deps
 
 WORKDIR /app
 
@@ -101,6 +101,7 @@ RUN node scripts/build-project-egress-release.mjs /egress-release /egress-object
 # Export only browser assets; Expo dependencies stay out of the runtime image.
 FROM builder-deps AS web-builder
 COPY packages/events packages/events
+COPY packages/secret-contracts packages/secret-contracts
 COPY packages/mobile packages/mobile
 COPY apps/mobile apps/mobile
 RUN CI=1 EXPO_NO_TELEMETRY=1 npm run build:web --workspace @verity/mobile-app -- --max-workers 1
@@ -115,7 +116,7 @@ RUN CI=1 EXPO_NO_TELEMETRY=1 npm run build:web --workspace @verity/mobile-app --
 # workspace as a dependency of the root, so the flag reinstates the whole mobile
 # tree (about 230 MB). The root package declares no runtime dependencies.
 # renovate: datasource=docker depName=node
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS deps
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS deps
 
 WORKDIR /app
 
@@ -144,7 +145,7 @@ RUN npm ci --omit=dev --ignore-scripts --workspace=@verity/server
 # the client binary from the static bundle and the buildx/compose CLI plugins
 # are needed — not dockerd/containerd.
 # renovate: datasource=docker depName=node
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS docker-cli
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS docker-cli
 
 # The static CLI download version tracks Docker Engine (moby) releases, whose
 # GitHub tags are `docker-v<x.y.z>` — the extractVersion strips that prefix and
@@ -238,7 +239,7 @@ RUN mkdir /protected-toolchain \
 # Stage 4: runtime — the shipped image.
 # ---------------------------------------------------------------------------
 # renovate: datasource=docker depName=node
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS runtime
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS runtime
 
 # git: the provisioner clones project repos on the Server.
 # ca-certificates: TLS to github.com and Docker registries.
@@ -349,11 +350,7 @@ COPY deploy/bin/verity-control-plane-git-sign /usr/local/bin/verity-control-plan
 COPY deploy/bin/verity-control-plane-memory /usr/local/bin/verity-memory
 COPY deploy/bin/verity-control-plane-knowledge-init /usr/local/bin/verity-control-plane-knowledge-init
 RUN chmod 0755 /usr/local/bin/verity-memory /usr/local/bin/verity-control-plane-knowledge-init
-# The launcher calls this one and treats a non-zero exit as fatal, so an image
-# that forgets it does not degrade quietly — it refuses to start the
-# control-plane Runner. `verity-compose.test.ts` pins the pair for that reason.
-COPY deploy/bin/verity-control-plane-docker-grant /usr/local/bin/verity-control-plane-docker-grant
-RUN chmod 0755 /usr/local/bin/verity-control-plane-runner-start /usr/local/bin/verity-control-plane-git-sign /usr/local/bin/verity-control-plane-docker-grant
+RUN chmod 0755 /usr/local/bin/verity-control-plane-runner-start /usr/local/bin/verity-control-plane-git-sign
 
 WORKDIR /app
 
@@ -450,7 +447,7 @@ LABEL org.verity.postgres-support=${VERITY_BUNDLED_POSTGRES_SUPPORT}
 # a new runtime can never be activated on a host that does not have it. A literal and not a
 # build-arg on purpose: every build of this Dockerfile, release or not, declares the same
 # pins its own code verifies against; gvisor-runtime-config.test.ts keeps the three in step.
-LABEL org.verity.host-runtimes="{\"release\":\"release-20261130.0\",\"sha512\":{\"x86_64\":\"0b4ebc9033745d0ab5e7ba6cbcf243da6139f5edae81e18ddbde6b99fdf777e83def42af8991e189a2da86b76f1daf2016cc44d7868cd6631fc45857834672d0\",\"aarch64\":\"3dd9f8d4874bebe1c1193b4410f7ad1d9acb6b1cc5ddda169ef6d92af89245345be3f7f17ff47c9b8118690d0e7671c484e00d9db8f25a5618d5313ba6ce3944\"},\"archiveSha512\":{\"x86_64\":\"8f8f9763dc3dc7df0962ad1cd694d06542154f9b56bfc5d385d94efb698a55e5bef9835841840f173725c3a8f029c33d786f6902225dbd05edeb5984fa2c2a55\",\"aarch64\":\"a4b84d18a5908a9aecf9fc4267d0832d8232a7cb199bd0b29a71c7f08aace9935a2fc98f543b29ac1479524a59a2837ba5e1716d2cf81cf1d0714cb83d07c617\"},\"runtimes\":{\"runsc\":[\"--platform=systrap\",\"--network=none\"],\"runsc-project\":[\"--platform=systrap\",\"--network=sandbox\",\"--host-uds=create\"]}}"
+LABEL org.verity.host-runtimes="{\"release\":\"release-20261207.3\",\"sha512\":{\"x86_64\":\"ae0309e68753912a9295fcd50ffd0f0e202f56e1f51d3b2ee9e0508dbaba73dcd4f6fd32a0a182ed891ba4814bebc2cd705c078bd0109e3c55ec574ed514ce65\",\"aarch64\":\"c883680e49f129da1d9ad16e900e8f4e28aafa374ed5ef9f42d2bb820ae7ec6d854bba1ea94b3ead0b9a4df92380acb158d3df7d688f7ebd608b421b5c8499d2\"},\"archiveSha512\":{\"x86_64\":\"6cad8708a0adcbf4e197749c8e32247f0ece8f9c9871182a96a09f32688aded71b5511fae22e7091d99153d478de6037518b4fffac47f4bd28fa35388914f6b9\",\"aarch64\":\"9738ef24936cf0f6665a171fa7504ef16b2640fcefd85506a476acc4c91955f479b29215bbc199800c63b36f4141d01eca30291b349b8b61ab7642d78bbda81f\"},\"runtimes\":{\"runsc\":[\"--platform=systrap\",\"--network=none\"],\"runsc-project\":[\"--platform=systrap\",\"--network=sandbox\",\"--host-uds=create\"]}}"
 
 # This image carries the devcontainer builder bundle under /opt/verity-install/deploy in the
 # form deploy/host/verity-host-builder installs from. During an update the Updater names this

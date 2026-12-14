@@ -2,7 +2,8 @@ import {
   brokeredExecutionClaimId,
   brokeredExecutionClaimIds,
 } from './brokered-http-consumption.js';
-import { legacyDopplerApprovalSnapshot } from './brokered-doppler-binding.js';
+import { CANARY_TRIPPED_MESSAGE } from './safe-canary-trip.js';
+import { legacyDopplerApprovalSnapshot, snapshotHasPlaintext } from './brokered-doppler-binding.js';
 import { APPROVAL_REDEMPTION_TTL_MS } from './brokered-tool-approval-store.js';
 import { MCP_GATEWAY_APPROVAL_TIMEOUT_MS } from './mcp-gateway-timeout.js';
 import { noteGatewayFailure } from './mcp-gateway-failure.js';
@@ -12,7 +13,6 @@ import type {
 } from './brokered-tool-approval-store.js';
 import { sessionCoordinationRequestSchema } from './session-coordination-request.js';
 import { anyAbortSignal, withProjectTransportAuthority } from './project-transport-authority.js';
-import { DOPPLER_CONNECTION_REQUIRED_MESSAGE } from './doppler-credential.js';
 import type { InternalConnectionIdentity } from './internal-listener.js';
 import { capabilityVariants, capabilityArguments } from './agent-capabilities.js';
 import { presentMockupsRequestSchema } from './mockups.js';
@@ -30,6 +30,7 @@ import {
 import { GOOGLE_DRIVE_TOOL_DESCRIPTION, googleDriveRequestSchema } from './google-drive-request.js';
 import { googleContactsRequestSchema } from './google-contacts.js';
 import * as networkShare from './network-share-request.js';
+import { isDockerReadRequest } from './docker-session-grants.js';
 import { DOCKER_TOOL_DESCRIPTION, dockerToolRequestSchema } from './docker-tool-request.js';
 import { googleCalendarRequestSchema } from './google-calendar.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -46,6 +47,7 @@ import {
   type GatewayCallDecision,
   type GatewayCallRejection,
   type GatewayToolName,
+  type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 import {
   LIST_SESSIONS_TOOL_DESCRIPTION,
@@ -86,47 +88,8 @@ import {
   ControlPlaneSessionAuthorityError,
   ControlPlaneSessionToolError,
 } from './session-handoff-tool.js';
-
-const DOPPLER_RESOLUTION_PHASES = new Set([
-  'project configuration',
-  'secret alias',
-  'Doppler connection',
-  'Doppler binding',
-  'Doppler authentication',
-  'Doppler request start',
-  'Doppler request timeout',
-  'Doppler response status',
-  'Doppler response format',
-  'Secret Safe connection',
-]);
-const SAFE_BINDING_MESSAGE = /^[A-Za-z0-9 _./`:,()-]{1,2000}$/u;
-const SAFE_PROJECT_CONFIGURATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}@v[1-9]\d{0,15}$/u;
-
-function dopplerResolutionMessage(error: DopplerSecretResolutionError): string | undefined {
-  if (error.phase === undefined || !DOPPLER_RESOLUTION_PHASES.has(error.phase)) return undefined;
-  // A fixed text naming no project or person: the agent relays it as the connect prompt.
-  if (error.phase === 'Doppler connection') return DOPPLER_CONNECTION_REQUIRED_MESSAGE;
-  // Built from validated references and Doppler slugs only (doppler-secret-reference.ts),
-  // so the agent learns which binding is gone and which are connected.
-  if (error.phase === 'Doppler binding' && SAFE_BINDING_MESSAGE.test(error.message))
-    return error.message;
-  if (
-    error.httpStatus !== undefined &&
-    (!Number.isInteger(error.httpStatus) || error.httpStatus < 100 || error.httpStatus > 599)
-  )
-    return undefined;
-  if (
-    error.projectConfiguration !== undefined &&
-    !SAFE_PROJECT_CONFIGURATION.test(error.projectConfiguration)
-  )
-    return undefined;
-  const status = error.httpStatus === undefined ? '' : ` (HTTP ${String(error.httpStatus)})`;
-  const configuration =
-    error.projectConfiguration === undefined
-      ? ''
-      : `, project configuration \`${error.projectConfiguration}\``;
-  return `Secret resolution failed during ${error.phase}${status}${configuration}. No secret value was exposed.`;
-}
+import { dopplerResolutionMessage, snapshotRefusalMessage } from './mcp-gateway-secret-refusals.js';
+import { SecretPlaceholderUnavailableError } from './trusted-cli-placeholders.js';
 
 /**
  * The loopback MCP gateway: the brokered secret tools, served over HTTP to an ACP session
@@ -282,6 +245,8 @@ export interface McpGatewayDeps {
     input: McpGatewayCaller & { projectId: string; toolName: GatewayToolName; request: unknown },
     signal?: AbortSignal,
   ): Promise<string | undefined>;
+  /** Whether a secret request reaches for a trap, tripped instead of carded (ADR 0038). */
+  tripCanary?(projectId: string, toolName: GatewayToolName, request: unknown): Promise<boolean>;
   hasStandingAuthorization?(
     input: McpGatewayCaller & {
       projectId: string;
@@ -316,11 +281,15 @@ export interface McpGatewayDeps {
       /** Content the operator edited on that card, as returned by {@link approvedEdits}. */
       approvedEdits?: unknown;
       authorizationSnapshot?: string;
+      /** Signed on a device for this card's protected secrets (ADR 0038). */
+      deviceApproval?: DeviceSignedApproval;
       signal?: AbortSignal;
       toolName: GatewayToolName;
       request: unknown;
     },
   ): Promise<unknown>;
+  /** The card's signed statement, once; keyed by a saved card's ID or the live call's. */
+  takeDeviceApproval?(sessionId: string, cardId: string): DeviceSignedApproval | undefined;
   /** Append one gateway audit record. Fail-closed on `gateway_call_received`: a throw
    *  refuses the call before any secret is resolved. */
   recordCall(record: McpGatewayAuditRecord): Promise<void>;
@@ -1010,12 +979,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
     } catch (error) {
       if (toolName === 'verity_network_shares' && error instanceof ControlPlaneSessionToolError)
         return refuseControlPlane(error);
-      const detail =
-        (toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
-        error instanceof DopplerSecretResolutionError &&
-        error.phase === 'Doppler binding'
-          ? dopplerResolutionMessage(error)
-          : undefined;
+      const detail = snapshotRefusalMessage(toolName, error);
       return reject(
         projectId,
         callId,
@@ -1030,6 +994,15 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
     let standingAuthorization = false;
     let findStandingBlock: (() => Promise<BrokeredToolApprovalRecord | undefined>) | undefined;
     const secretTool = toolName === 'verity_http_request' || toolName === 'verity_secret_run';
+    if (secretTool && (await deps.tripCanary?.(projectId, toolName, request.data)))
+      return reject(
+        projectId,
+        callId,
+        'denied',
+        keyed,
+        toolName,
+        toolError(id, CANARY_TRIPPED_MESSAGE),
+      );
     // Secret transport retries must survive audit-key rotation during the same turn.
     const requestIdentity = secretTool
       ? createHash('sha256').update(canonicalJson(request.data)).digest('hex')
@@ -1063,10 +1036,12 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         );
       }
     }
-    // Matrix sends always require a card, even if a future permission provider returns a grant.
-    const matrixSend =
-      toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send';
-    if (matrixSend) standingAuthorization = false;
+    // Matrix sends and Docker changes always need a card, whatever a permission provider says.
+    const cardOnly =
+      (toolName === 'verity_matrix' && matrixRequestSchema.parse(request.data).action === 'send') ||
+      (toolName === 'verity_docker' && !isDockerReadRequest(request.data));
+    // Plaintext is allowed per call only, so no earlier grant covers it (ADR 0036).
+    if (cardOnly || snapshotHasPlaintext(authorizationSnapshot)) standingAuthorization = false;
     const approvalStore = deps.detachedApprovals;
     if (approvalStore && secretTool) {
       if (authorizationSnapshot === undefined)
@@ -1179,7 +1154,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         );
       }
     }
-    if (answer.decision.behavior !== 'allow' || (matrixSend && answer.decidedBy !== 'card')) {
+    if (answer.decision.behavior !== 'allow' || (cardOnly && answer.decidedBy !== 'card')) {
       return reject(
         projectId,
         callId,
@@ -1190,7 +1165,7 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
           id,
           answer.decision.behavior === 'deny'
             ? answer.decision.message
-            : 'Each Matrix send requires explicit card approval.',
+            : 'This call requires explicit card approval.',
         ),
       );
     }
@@ -1295,7 +1270,14 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
         }
         signal?.throwIfAborted();
         transport?.signal.throwIfAborted();
+        // The decision route holds it under the card's ID: a live card's toolUseId is this
+        // callId, and a saved card's is its record's ID (detached-secret-approvals.ts).
+        const deviceApproval =
+          secretTool && !standingAuthorization
+            ? deps.takeDeviceApproval?.(sessionId, detachedApproval?.id ?? callId)
+            : undefined;
         return deps.invokeTool({
+          ...(deviceApproval === undefined ? {} : { deviceApproval }),
           projectId,
           sessionId,
           turnId,
@@ -1358,6 +1340,17 @@ export function createMcpGateway(deps: McpGatewayDeps): McpGateway {
       // Control binding while the card is parked.
       if (error instanceof ControlPlaneSessionToolError) return refuseControlPlane(error);
       if (error instanceof KnowledgeError) {
+        return reject(
+          projectId,
+          callId,
+          'unavailable',
+          keyed,
+          toolName,
+          toolError(id, error.message),
+        );
+      }
+      // Names the references and the missing component only (ADR 0036).
+      if (error instanceof SecretPlaceholderUnavailableError) {
         return reject(
           projectId,
           callId,

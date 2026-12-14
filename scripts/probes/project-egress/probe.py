@@ -752,11 +752,11 @@ def established_closure(event, started):
     results = batch.get("results", [])
     if len(results) != len(flows):
         raise RuntimeError("incomplete established-flow closure batch")
+    # The completed batch bounds when all four sends were attempted.
+    # Give the receiver time to log any delivery after recording that bound.
+    elapsed = time.monotonic() - started
     time.sleep(0.15)
     receipts = observations("receiver")
-    # This is a conservative upper bound shared by all four observations,
-    # including command and observer overhead, not a clock inside the sandbox.
-    elapsed = time.monotonic() - started
     REPORT["closure_seconds"][event] = {}
     for flow, result in zip(flows, results):
         kind, family = flow["kind"], flow["family"]

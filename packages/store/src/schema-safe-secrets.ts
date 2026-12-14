@@ -30,6 +30,9 @@ interface SafeSecretsTable {
   created_at: ColumnType<Date, string | undefined, never>;
   updated_at: ColumnType<Date, string | undefined, string>;
   updated_by: string;
+  /** A protected value's import awaiting storage (ADR 0038); cleared whenever a new
+   *  version is stored. */
+  pending_import: ColumnType<unknown, string | null | undefined, string | null>;
 }
 
 /** Secret IDs stay reserved after deletion so their approvals never match a new secret. */
@@ -70,6 +73,31 @@ interface SafeKeyEscrowEventsTable {
   recorded_at: ColumnType<Date, string | undefined, never>;
 }
 
+/**
+ * A host a secret may reach over HTTPS (ADR 0036). Exactly one of the two sources is
+ * set: a built-in secret, or a Doppler binding and the secret's name in it.
+ */
+interface SecretDestinationsTable {
+  id: Generated<string>;
+  /** The project that manages the secret: a built-in secret's home, or the binding's. */
+  project_id: string;
+  secret_id: string | null;
+  binding_id: string | null;
+  secret_name: string | null;
+  destination: string;
+  created_by: string;
+  created_at: ColumnType<Date, string | undefined, never>;
+}
+
+/** The trap secret Verity set up in a project, or that the trap is off (ADR 0038). */
+interface SafeDecoysTable {
+  project_id: string;
+  /** The current trap; null once it is gone. */
+  secret_id: string | null;
+  turned_off_by: string | null;
+  turned_off_at: ColumnType<Date | null, string | null | undefined, string | null>;
+}
+
 export interface SafeSecretsDatabase {
   safe_owner_keys: SafeOwnerKeysTable;
   safe_secrets: SafeSecretsTable;
@@ -77,4 +105,6 @@ export interface SafeSecretsDatabase {
   safe_secret_shares: SafeSecretSharesTable;
   safe_key_escrow: SafeKeyEscrowTable;
   safe_key_escrow_events: SafeKeyEscrowEventsTable;
+  secret_destinations: SecretDestinationsTable;
+  safe_decoys: SafeDecoysTable;
 }

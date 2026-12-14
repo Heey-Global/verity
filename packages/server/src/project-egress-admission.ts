@@ -93,7 +93,15 @@ export function createProjectEgressAdmission(options: {
             system: system.map((grant) => grant.id),
           });
         } catch (error) {
-          await fence.revoke(binding);
+          try {
+            await fence.revoke(binding);
+          } catch (revocationError) {
+            throw new AggregateError(
+              [error, revocationError],
+              revocationError instanceof Error ? revocationError.message : 'Revocation failed',
+              { cause: revocationError },
+            );
+          }
           throw error;
         }
       });

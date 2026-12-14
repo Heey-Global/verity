@@ -1,5 +1,90 @@
 # Changelog
 
+## [1.101.2](https://github.com/Heey-Global/verity/compare/mobile-v1.101.1...mobile-v1.101.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **chat:** open file links directly ([#3489](https://github.com/Heey-Global/verity/issues/3489)) ([63b044b](https://github.com/Heey-Global/verity/commit/63b044ba9d2d14e1aff9575d46f0968f2edc57dd))
+* **deps:** update agent clis ([#3481](https://github.com/Heey-Global/verity/issues/3481)) ([9c0d46f](https://github.com/Heey-Global/verity/commit/9c0d46f18957a34b8d1a2e5cd632b27c11c9d3a7))
+* **egress:** classify direct refresh failures in the host journal ([#3488](https://github.com/Heey-Global/verity/issues/3488)) ([9eef305](https://github.com/Heey-Global/verity/commit/9eef30545defb7dc38d4d0179de4d8fb87b4c01e))
+* **mobile:** render links in bold Markdown text ([#3485](https://github.com/Heey-Global/verity/issues/3485)) ([82cf27d](https://github.com/Heey-Global/verity/commit/82cf27d5e1b88ae74cb98e59072e2e9496d922b4))
+* **mobile:** start project sessions in the split pane on wide screens ([#3487](https://github.com/Heey-Global/verity/issues/3487)) ([7ad617b](https://github.com/Heey-Global/verity/commit/7ad617bd69ef4ab4c26cb6b51261d0b4722b7bac))
+* **mobile:** synchronize pull request merge status ([#3490](https://github.com/Heey-Global/verity/issues/3490)) ([46bc6b0](https://github.com/Heey-Global/verity/commit/46bc6b0bc13f0bc2ff52971a04780e3f3ea56a6f))
+
+## [1.101.1](https://github.com/Heey-Global/verity/compare/mobile-v1.101.0...mobile-v1.101.1) (2026-12-13)
+
+
+### Features
+
+* **mobile:** approve protected secrets with Face ID ([#3459](https://github.com/Heey-Global/verity/issues/3459)) ([a81921e](https://github.com/Heey-Global/verity/commit/a81921e70922cfe511f7e8202ed1e6d3d7021c25))
+* **mobile:** catch tokens pasted into a meeting's notes and questions ([#3474](https://github.com/Heey-Global/verity/issues/3474)) ([3e2e8b0](https://github.com/Heey-Global/verity/commit/3e2e8b045979fd746e5d4a1304ef35ee92cc0586))
+* **mobile:** catch tokens pasted into the chat before the agent sees them ([#3472](https://github.com/Heey-Global/verity/issues/3472)) ([fb9a411](https://github.com/Heey-Global/verity/commit/fb9a4111fa219471616327d46c7d0fffd9456681))
+* **mobile:** stop and resume a project's secrets from the app ([#3470](https://github.com/Heey-Global/verity/issues/3470)) ([797af9c](https://github.com/Heey-Global/verity/commit/797af9c5d2a09628b6eacc7116ff36202bf116b2))
+* **opencode:** choose models per provider in one unified OpenCode flow ([#3461](https://github.com/Heey-Global/verity/issues/3461)) ([1c7ab79](https://github.com/Heey-Global/verity/commit/1c7ab794bc7ac216c63861bae8822560f5c88a8c))
+* **safe:** set up a trap secret per project and trip it on the attempt ([#3471](https://github.com/Heey-Global/verity/issues/3471)) ([5db8fd5](https://github.com/Heey-Global/verity/commit/5db8fd51c0f77f2f0c897f8a450cfc7a331d2850))
+* switch on secret protection and replace protected values with Face ID ([#3462](https://github.com/Heey-Global/verity/issues/3462)) ([b39dcd8](https://github.com/Heey-Global/verity/commit/b39dcd84b35f47856af33ed3613df4f20512c28d))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3469](https://github.com/Heey-Global/verity/issues/3469)) ([4337fa7](https://github.com/Heey-Global/verity/commit/4337fa71dc4917c5a1e07df77d8fb31680fa5bf3))
+* **deps:** update dependency @expo-google-fonts/inter to v0.4.3 ([#3465](https://github.com/Heey-Global/verity/issues/3465)) ([6b9b66f](https://github.com/Heey-Global/verity/commit/6b9b66f5d0182599160c2421a83782b4025d2590))
+* **deps:** update dependency sigstore to v5.0.2 ([#3466](https://github.com/Heey-Global/verity/issues/3466)) ([0f46b8a](https://github.com/Heey-Global/verity/commit/0f46b8ab9e20f19c5b7dc007496603f9f37bfb1e))
+* **deps:** update dependency ws to v8.23.2 ([#3467](https://github.com/Heey-Global/verity/issues/3467)) ([fe3f24a](https://github.com/Heey-Global/verity/commit/fe3f24a2cc0d644554c7c25af9c53669f08f42d0))
+
+## [1.100.4](https://github.com/Heey-Global/verity/compare/mobile-v1.100.3...mobile-v1.100.4) (2026-12-10)
+
+
+### Features
+
+* **secret-contracts:** describe device-signed approvals (ADR 0038) ([#3399](https://github.com/Heey-Global/verity/issues/3399)) ([ddd73f4](https://github.com/Heey-Global/verity/commit/ddd73f4218abb1ce481d07968ecd12330202bb1e))
+
+## [1.100.3](https://github.com/Heey-Global/verity/compare/mobile-v1.100.2...mobile-v1.100.3) (2026-12-09)
+
+
+### Features
+
+* **mobile:** show how secrets reach a program and confirm plaintext explicitly ([#3391](https://github.com/Heey-Global/verity/issues/3391)) ([ef96164](https://github.com/Heey-Global/verity/commit/ef96164ddfcaa3842fcea9492dcb99709019ec7f))
+* **vault:** hybrid post-quantum key establishment for backups and Safe imports ([#3378](https://github.com/Heey-Global/verity/issues/3378)) ([2ea494a](https://github.com/Heey-Global/verity/commit/2ea494ab7f4d60c7fc3cf7c2213462eb3bcbde08))
+
+
+### Bug Fixes
+
+* **egress:** re-assess the host automatically after native package drift ([#3386](https://github.com/Heey-Global/verity/issues/3386)) ([5f8b870](https://github.com/Heey-Global/verity/commit/5f8b8700fe9ac33b4a5517bd0b6d87fa41911469))
+* **opencode:** read session Wiki files through Verity ([#3383](https://github.com/Heey-Global/verity/issues/3383)) ([c789c3a](https://github.com/Heey-Global/verity/commit/c789c3adeb836a75d327e470e7b5fc39b1853b86))
+
+## [1.100.2](https://github.com/Heey-Global/verity/compare/mobile-v1.100.1...mobile-v1.100.2) (2026-12-09)
+
+
+### Features
+
+* **secrets:** destinations for project secrets, enforced for brokered HTTP (ADR 0036) ([#3357](https://github.com/Heey-Global/verity/issues/3357)) ([5fec15c](https://github.com/Heey-Global/verity/commit/5fec15ce958b11ca483964d1fba1c274e1920c83))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3361](https://github.com/Heey-Global/verity/issues/3361)) ([ba9a9c1](https://github.com/Heey-Global/verity/commit/ba9a9c1d5c87d50943bd177bd353934a615d8c6e))
+* **deps:** update dependency @devcontainers/cli to v0.92.0 ([#3362](https://github.com/Heey-Global/verity/issues/3362)) ([22b2659](https://github.com/Heey-Global/verity/commit/22b26592b8f37617a5276d4ef399f45b8a6cdd6d))
+
+## [1.100.1](https://github.com/Heey-Global/verity/compare/mobile-v1.100.0...mobile-v1.100.1) (2026-12-07)
+
+
+### Features
+
+* **mobile:** add the verity_docker approval card and a session allowance for reads ([#3347](https://github.com/Heey-Global/verity/issues/3347)) ([0d81370](https://github.com/Heey-Global/verity/commit/0d81370e95449a7186e8c249636c3cf324d978be))
+* **mobile:** manage secrets stored in Verity with on-device encryption ([#3326](https://github.com/Heey-Global/verity/issues/3326)) ([dfe82b5](https://github.com/Heey-Global/verity/commit/dfe82b53f738583095f7215d745f5cddc7aeb5cf))
+* **security:** sign preview connector images and expose update digests ([#3334](https://github.com/Heey-Global/verity/issues/3334)) ([514a4f6](https://github.com/Heey-Global/verity/commit/514a4f68158a41c3731abec25396d64c7ba7bb19))
+* **vault:** escrow the Safe master key for the backup recovery key ([#3329](https://github.com/Heey-Global/verity/issues/3329)) ([e017d1a](https://github.com/Heey-Global/verity/commit/e017d1abd11d51d28ebcbad2c9de7ec348708f3b))
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3321](https://github.com/Heey-Global/verity/issues/3321)) ([4572b96](https://github.com/Heey-Global/verity/commit/4572b96948385de3b3c426e233ad80ff7e1cd79b))
+* **deps:** update agent clis ([#3344](https://github.com/Heey-Global/verity/issues/3344)) ([1a0c3cb](https://github.com/Heey-Global/verity/commit/1a0c3cb35d666fe9f358d67937a00ed23e9701a9))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.12.1 ([#3343](https://github.com/Heey-Global/verity/issues/3343)) ([108f29f](https://github.com/Heey-Global/verity/commit/108f29f16ec099b57a953b1cca44855760e8f8f2))
+* **mobile:** avoid calling animated refs on the UI runtime ([#3328](https://github.com/Heey-Global/verity/issues/3328)) ([1b9f23f](https://github.com/Heey-Global/verity/commit/1b9f23f27755086fe581e899711399c5ec32b750))
+
 ## [1.99.7](https://github.com/Heey-Global/verity/compare/mobile-v1.99.6...mobile-v1.99.7) (2026-12-05)
 
 

@@ -148,8 +148,14 @@ cap_file="${VERITY_GH_BROKER_CAPABILITY_FILE:-/run/verity/gh-token-capability}"
 cap="$(tr -d '[:space:]' <"$cap_file")"
 [ -n "$cap" ] || fail "capability file '$cap_file' is empty"
 
+timeout_seconds=60
+if [ "$group $cmd" = 'repository open' ]; then
+  # The relay allows a checkout 120 seconds. Leave time to receive its error.
+  timeout_seconds=135
+fi
+
 curl_status=0
-out="$(curl -sS --max-time "${VERITY_REPO_TIMEOUT_SECONDS:-60}" -w '\n%{http_code}' -X POST "$url" \
+out="$(curl -sS --max-time "${VERITY_REPO_TIMEOUT_SECONDS:-$timeout_seconds}" -w '\n%{http_code}' -X POST "$url" \
   -H "authorization: Bearer $cap" \
   -H 'content-type: application/json' \
   --data "$payload" 2>/dev/null)" || curl_status=$?
@@ -159,13 +165,26 @@ out="$(curl -sS --max-time "${VERITY_REPO_TIMEOUT_SECONDS:-60}" -w '\n%{http_cod
 case "$curl_status" in
   0) ;;
   6 | 7) fail 'the Verity server is unreachable' ;;
-  *) fail 'the request failed or timed out and may have completed; check with `verity-repo pr view` or `verity-repo issue view` before retrying' ;;
+  *)
+    if [ "$group $cmd" = 'repository open' ]; then
+      if [ "$curl_status" = 28 ]; then
+        fail 'repository checkout timed out; run repository open again to rejoin or reuse the checkout'
+      fi
+      fail "repository checkout lost its server response (curl exit $curl_status); run repository open again to rejoin or reuse the checkout"
+    fi
+    fail 'the request failed or timed out and may have completed; check with `verity-repo pr view` or `verity-repo issue view` before retrying' ;;
 esac
 status="${out##*$'\n'}"
 response="${out%$'\n'*}"
 
 if [ "$status" != '200' ]; then
   message="$(jq -r '.error // empty' <<<"$response" 2>/dev/null || true)"
+  if [ "$group $cmd" = 'repository open' ]; then
+    case "$status" in
+      409) fail "${message:-repository checkout failed}; check the repository assignment and code host connection before retrying" ;;
+      502) fail "repository checkout could not reach the server (${message:-HTTP $status}); retry repository open" ;;
+    esac
+  fi
   fail "${message:-request failed (HTTP $status)}"
 fi
 

@@ -1,2 +1,2 @@
-239535ac2febef09f021a365334bf579bb5ce8b7862a2fb112ec09014de68a35  linux-amd64/verity-script-sandbox
-9ca7e7e4bad379cdea08d533d8c6f7953abd70000d28f30130971da3aca77b84  linux-arm64/verity-script-sandbox
+b4e5b941c1f84837ed3c28a6f6d4a2f3186a28b27ec1da84980308d522029eaa  linux-amd64/verity-script-sandbox
+6974000504470a90407336820f2a815084102cfb17365a4ca3c5e57e32cb1c3d  linux-arm64/verity-script-sandbox

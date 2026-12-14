@@ -167,7 +167,7 @@ function ownerId(owner: SafeKeyOwnerRef): string {
 }
 
 /** Serializes writes in one project with each other and with the project's deletion. */
-async function lockProject(tx: Tx, projectId: string): Promise<boolean> {
+export async function lockProject(tx: Tx, projectId: string): Promise<boolean> {
   const rows = await tx
     .selectFrom('projects')
     .select('id')
@@ -541,6 +541,60 @@ export class SafeSecretStore {
     return this.update(input);
   }
 
+  /**
+   * Keeps an import of a protected secret's next value until it is stored (ADR 0038), only
+   * while the secret is still at `expectedVersion` and no other import waits. False
+   * otherwise: a waiting import may be the only copy of a value the Safe committed.
+   */
+  async setPendingImport(
+    projectId: string,
+    id: string,
+    expectedVersion: number,
+    pending: unknown,
+  ): Promise<boolean> {
+    const result = await this.db
+      .updateTable('safe_secrets')
+      .set({ pending_import: JSON.stringify(pending) })
+      .where('project_id', '=', projectId)
+      .where('id', '=', id)
+      .where('version', '=', expectedVersion)
+      .where('pending_import', 'is', null)
+      .executeTakeFirst();
+    return (result.numUpdatedRows ?? 0n) > 0n;
+  }
+
+  /** The import still waiting to be stored, unparsed; undefined without one. */
+  async pendingImport(projectId: string, id: string): Promise<unknown> {
+    const row = await this.db
+      .selectFrom('safe_secrets')
+      .select('pending_import')
+      .where('project_id', '=', projectId)
+      .where('id', '=', id)
+      .executeTakeFirst();
+    return row?.pending_import ?? undefined;
+  }
+
+  /** Secrets with an import still waiting to be stored, for a sweep at start. */
+  async withPendingImports(): Promise<{ projectId: string; id: string }[]> {
+    const rows = await this.db
+      .selectFrom('safe_secrets')
+      .select(['project_id', 'id'])
+      .where('pending_import', 'is not', null)
+      .execute();
+    return rows.map((row) => ({ projectId: row.project_id, id: row.id }));
+  }
+
+  /** Drops an import the Safe will never commit, only while the secret is at `version`. */
+  async clearPendingImport(projectId: string, id: string, version: number): Promise<void> {
+    await this.db
+      .updateTable('safe_secrets')
+      .set({ pending_import: null })
+      .where('project_id', '=', projectId)
+      .where('id', '=', id)
+      .where('version', '=', version)
+      .execute();
+  }
+
   /** Commits the rule and resealed value together using the version the caller saw. */
   async changeUsage(input: {
     projectId: string;
@@ -617,6 +671,8 @@ export class SafeSecretStore {
           ciphertext: input.sealed.ciphertext,
           updated_at: new Date().toISOString(),
           updated_by: input.updatedBy,
+          // A new version is stored; an import still waiting is done or superseded.
+          pending_import: null,
         })
         .where('id', '=', input.id)
         .returning(SECRET_COLUMNS)
@@ -748,7 +804,7 @@ async function nameTakenIn(tx: Tx, projectId: string, name: string): Promise<boo
 }
 
 /** The project lock serializes this check with member removal and its secret deletions. */
-async function requireManage(tx: Tx, projectId: string, userId: string): Promise<void> {
+export async function requireManage(tx: Tx, projectId: string, userId: string): Promise<void> {
   const user = await tx
     .selectFrom('users')
     .select(['role', 'status'])

@@ -1,7 +1,9 @@
+import { isWikiMaintenanceCall } from './server-wiki-maintenance.js';
 import { authorizeInquiryTargetTool } from './server-project-inquiries.js';
 import { createMcpAppAuthorization } from './mcp-apps-authorization.js';
 import { installDetachedSecretApprovals } from './detached-secret-approvals.js';
 import { createBrokeredSecretAuthorization } from './brokered-secret-authorization.js';
+import { reusableSecretConsent } from './brokered-doppler-binding.js';
 import { createGatewaySessionCoordination } from './session-coordination-runtime.js';
 import type { SpawnSession } from './session-create-route.js';
 import { createLinkedSessionDelivery, listLinkedSessions } from './session-linked-delivery.js';
@@ -55,7 +57,9 @@ import {
 } from './assistant-tool.js';
 import { type GitBranchService } from './branches.js';
 import { createServerControlDiagnosticsTool } from './control-diagnostics-tool.js';
+import type { DockerSessionGrants } from './docker-session-grants.js';
 import { createServerDockerTool } from './docker-tool.js';
+import { qaApprovalPresentation } from './qa-approval-presentation.js';
 import { documentViewForSession } from './document-workspace.js';
 import './fastify-augmentation.js';
 import { gmailHasStandingAuthorization } from './gmail-tool.js';
@@ -132,6 +136,7 @@ export interface ServerMcpRouteDeps {
   /** Absent without a knowledge folder; proposing then fails like other knowledge writes. */
   wikiProposals: WikiProposals | undefined;
   coordinationSpawn: () => SpawnSession;
+  dockerSessionGrants: Pick<DockerSessionGrants, 'offer' | 'covers'>;
   inquiryTool: (sessionId: string, userId: string | null, request: unknown) => Promise<unknown>;
   app: FastifyInstance;
   conductor: Conductor;
@@ -163,30 +168,6 @@ export interface ServerMcpRouteDeps {
   VERITY_CONTROL_PROJECT_ID: string;
 }
 
-/** The knowledge operations a Wiki maintenance run may call from its isolated turn. */
-const WIKI_MAINTENANCE_OPERATIONS: ReadonlySet<string> = new Set([
-  'read_wiki_page',
-  'read_wiki_occasions',
-  'close_wiki_occasions',
-  'propose_wiki',
-]);
-
-/** Whether a gateway call is one of those operations, from the maintenance session. */
-async function isWikiMaintenanceCall(
-  store: Pick<EventStore, 'wikiMaintenance'>,
-  toolName: string,
-  request: unknown,
-  sessionId: string,
-): Promise<boolean> {
-  const operation = (request as { operation?: unknown } | null)?.operation;
-  return (
-    toolName === 'verity_knowledge' &&
-    typeof operation === 'string' &&
-    WIKI_MAINTENANCE_OPERATIONS.has(operation) &&
-    (await store.wikiMaintenance.isSession(sessionId))
-  );
-}
-
 export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
   const {
     deps,
@@ -195,6 +176,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
     coordinationSpawn,
     app,
     conductor,
+    dockerSessionGrants,
     assistantToolDeps,
     summarizeSession,
     sessionResumable,
@@ -920,8 +902,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           }
           return;
         }
-        // Gateway capabilities run outside the backend's read-only sandbox.
-        // Neither a standing grant nor a new approval may reopen them while planning.
+        // Gateway grants cannot reopen capabilities outside the planning sandbox.
         // The task list is Verity's own record of the session, not an external effect,
         // and recording the agreed steps belongs to planning. App help only reads the
         // static catalog, and explaining Verity is as much a part of planning.
@@ -1229,6 +1210,10 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
         const { turnId, projectId, sessionId, toolName, request, invocationId } = call;
         if (toolName === 'verity_http_request' || toolName === 'verity_secret_run')
           return brokeredSecrets.covers(call);
+        if (toolName === 'verity_docker') {
+          const person = (await runningTurnInitiator(sessionId, turnId))?.userId;
+          return dockerSessionGrants.covers(sessionId, person, request);
+        }
         if (
           toolName === 'verity_qa_analysis' &&
           (request as { action: string }).action === 'request_repair'
@@ -1516,6 +1501,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           const planningRevision = await sessionPlanning.present(
             input.sessionId,
             (input.request as { plan: string }).plan,
+            conductor.modelForTurn?.(input.sessionId, input.turnId),
           );
           if (planningRevision === undefined)
             throw new ControlPlaneSessionAuthorityError('this session is not in planning mode');
@@ -1558,7 +1544,6 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               input.sessionId,
               planningRevision,
               planningConsents.get(input.request as object),
-              // Approved from the planning turn, so the implementation runs for its initiator.
               await runningTurnInitiator(input.sessionId, input.turnId),
             ))
           )
@@ -1666,8 +1651,17 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               throw new ControlPlaneSessionAuthorityError(
                 'Knowledge access requires an active session in the calling project',
               );
-            if (request.operation === 'read_wiki_page')
-              return readWikiPage(deps.dataRoot, input.projectId, request);
+            if (
+              request.operation === 'read_wiki_page' ||
+              request.operation === 'read_wiki_working_copy'
+            )
+              return readWikiPage(
+                deps.dataRoot,
+                input.projectId,
+                request,
+                documentViewForSession(session),
+                deps.projectCloneRoot,
+              );
             if (request.operation === 'import_source') {
               const imported = await importProjectSource(
                 deps.dataRoot,
@@ -1997,11 +1991,12 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             ? await networkShareTool.presentation(sharePresentationInput, authorizationSnapshot)
             : toolName === 'verity_scheduling'
               ? await schedulingTool.presentation({ projectId, sessionId, request: input })
-              : undefined;
+              : await deps.secretDestinationApprovals?.presentation(projectId, toolName, input);
         const coordinationPresentation =
           toolName === 'verity_session_coordinate'
             ? await coordination.presentation({ projectId, sessionId, turnId, request: input })
             : undefined;
+        const withdrawDockerNote = dockerSessionGrants.offer(sessionId, callId, toolName, input);
         let answer;
         try {
           answer = await conductor.requestExternalPermission({
@@ -2013,36 +2008,16 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               ...coordinationPresentation,
               ...(googleAccount ? { googleAccount } : {}),
               ...presentation,
-              ...(toolName === 'verity_qa_analysis' &&
-              (input as { action?: string }).action === 'request_assignment' &&
-              authorizationSnapshot
-                ? {
-                    assignment: JSON.parse(authorizationSnapshot) as Record<string, unknown>,
-                    scope:
-                      'One project assignment, one executing session, at most two follow-ups within the same goal. No merge, deployment, additional access, or future automatic work.',
-                  }
-                : {}),
-              ...(toolName === 'verity_qa_analysis' &&
-              (input as { action?: string }).action === 'request_repair' &&
-              authorizationSnapshot
-                ? {
-                    repair: JSON.parse(authorizationSnapshot) as Record<string, unknown>,
-                    scope:
-                      'One repair of this PR revision in this session. Does not enable future automatic repairs.',
-                  }
-                : {}),
+              ...qaApprovalPresentation(toolName, input, authorizationSnapshot),
             },
             channel: 'acp',
             ...((toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
             authorizationSnapshot !== undefined
-              ? {
-                  brokeredGrantBindingId: authorizationSnapshot,
-                }
+              ? { brokeredGrantBindingId: authorizationSnapshot }
               : {}),
             // Secret tools reuse consent for their bound request shape, and only the
-            // calling turn's person's own consent (ADR 0023 §3).
-            allowStandingGrant:
-              toolName === 'verity_http_request' || toolName === 'verity_secret_run',
+            // calling turn's person's own consent (ADR 0023 §3); never for plaintext.
+            allowStandingGrant: reusableSecretConsent(toolName, authorizationSnapshot),
             grantUserId: (await runningTurnInitiator(sessionId, turnId))?.userId ?? null,
             signal,
           });
@@ -2050,6 +2025,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           if (linked && !signal.aborted)
             await deps.eventStore.deletePendingSessionLinkMessage(sessionId, callId);
           throw error;
+        } finally {
+          withdrawDockerNote();
         }
         if (linked) {
           if (answer.decision.behavior === 'allow')

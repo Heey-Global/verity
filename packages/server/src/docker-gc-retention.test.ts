@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import { DerivedImageReferences } from './derived-image-references.js';
+import { planImageRetention, planImageSweep, runDockerGc } from './docker-gc.js';
+import type { DockerClient, DockerContainerSummary, DockerImageSummary } from './docker.js';
+import { runtimeDiagnosticSnapshotSchema } from './runtime-diagnostics.js';
+
+const SANDBOX = 'ghcr.io/heey-global/verity/verity-sandbox';
+const SOURCE = 'https://github.com/Heey-Global/verity';
+
+function image(partial: Partial<DockerImageSummary> & { id: string }): DockerImageSummary {
+  return { repoTags: [], repoDigests: [], labels: {}, created: 0, size: 0, ...partial };
+}
+
+/** A devcontainer repository with a current, a previous and an older generation
+ *  pinned by a stopped container, plus two sandbox releases and a fresh untagged
+ *  Verity image: every way the sweep keeps an image without deleting it. */
+const images = [
+  image({ id: 'sha256:current', repoTags: ['verity-devc-acme-k8s:c'], created: 300, size: 3 }),
+  image({ id: 'sha256:previous', repoTags: ['verity-devc-acme-k8s:b'], created: 200, size: 2 }),
+  image({ id: 'sha256:pinned', repoTags: ['verity-devc-acme-k8s:a'], created: 100, size: 1 }),
+  image({ id: 'sha256:selected', repoTags: ['verity-devc-acme-k8s:z'], created: 50, size: 4 }),
+  image({ id: 'sha256:sandbox-new', repoDigests: [`${SANDBOX}@sha256:${'a'.repeat(64)}`] }),
+  image({
+    id: 'sha256:sandbox-rollback',
+    repoDigests: [`${SANDBOX}@sha256:${'b'.repeat(64)}`],
+    created: -1,
+    size: 6,
+  }),
+  image({ id: 'sha256:fresh', labels: { 'org.opencontainers.image.source': SOURCE }, created: 99 }),
+];
+const input = {
+  images,
+  inUseImageIds: new Set(['sha256:current', 'sha256:sandbox-new', 'sha256:pinned']),
+  keepPerRepo: 2,
+  projectImages: {
+    refs: new Set(['verity-devc-acme-k8s:z']),
+    repositories: new Set(['verity-devc-acme-k8s']),
+  },
+  now: 100_000,
+  untaggedReleaseImageMinAgeMs: 2_000,
+};
+
+describe('planImageRetention', () => {
+  it('names why each unused managed image survived the sweep', () => {
+    const { plan, retained } = planImageRetention(input);
+    expect(plan).toEqual([]);
+    // Images a container references are left to the stopped-container pins.
+    expect(retained).toEqual([
+      {
+        imageId: 'sha256:previous',
+        reason: 'generation',
+        refs: ['verity-devc-acme-k8s:b'],
+        size: 2,
+      },
+      {
+        imageId: 'sha256:selected',
+        reason: 'project-reference',
+        refs: ['verity-devc-acme-k8s:z'],
+        size: 4,
+      },
+      {
+        imageId: 'sha256:sandbox-rollback',
+        reason: 'generation',
+        refs: [`${SANDBOX}@sha256:${'b'.repeat(64)}`],
+        size: 6,
+      },
+      { imageId: 'sha256:fresh', reason: 'recent-untagged', refs: [], size: 0 },
+    ]);
+  });
+
+  it('never reports an image the plan removes as retained', () => {
+    const { plan, retained } = planImageRetention({ ...input, keepPerRepo: 1 });
+    expect(plan.map((entry) => entry.imageId)).toEqual(['sha256:previous']);
+    expect(retained.map((entry) => entry.imageId)).not.toContain('sha256:previous');
+  });
+
+  it('plans exactly what planImageSweep plans', () => {
+    for (const keepPerRepo of [0, 1, 2]) {
+      expect(planImageRetention({ ...input, keepPerRepo }).plan).toEqual(
+        planImageSweep({ ...input, keepPerRepo }),
+      );
+    }
+  });
+});
+
+describe('runDockerGc kept image reasons', () => {
+  it('lists stopped-container pins first, then retention reasons the diagnostics accept', async () => {
+    const containers: DockerContainerSummary[] = [
+      { id: 'live', imageId: 'sha256:current', state: 'running' },
+      { id: 'sandbox', imageId: 'sha256:sandbox-new', state: 'running' },
+      { id: 'parked', imageId: 'sha256:pinned', state: 'exited' },
+    ];
+    const docker = {
+      listImages: () => Promise.resolve(images),
+      listContainers: () => Promise.resolve(containers),
+      removeImage: () => Promise.reject(new Error('nothing should be removed')),
+    } as unknown as DockerClient;
+    const report = await runDockerGc({
+      docker,
+      log: { info: () => undefined, warn: () => undefined },
+      imagesOnly: true,
+      imageReferences: new DerivedImageReferences(() => Promise.resolve(input.projectImages)),
+      now: () => 100_000,
+      policy: { untaggedReleaseImageMinAgeMs: 2_000 },
+      freeBytes: () => Promise.resolve(500 * 1024 ** 3),
+    });
+    expect(report.errors).toEqual([]);
+    expect(report.imagesRemoved).toEqual([]);
+    expect(report.keptImageReasons.map((kept) => [kept.imageId, kept.reason])).toEqual([
+      ['sha256:pinned', 'stopped-container'],
+      ['sha256:previous', 'generation'],
+      ['sha256:selected', 'project-reference'],
+      ['sha256:sandbox-rollback', 'generation'],
+      ['sha256:fresh', 'recent-untagged'],
+    ]);
+    expect(report.keptImageReasons[0]?.containers).toEqual(['parked']);
+    // A field the diagnostics schema lacks would reject the whole storage section.
+    const schema = runtimeDiagnosticSnapshotSchema.shape.storageReclamation
+      .unwrap()
+      .shape.lastGc.unwrap().shape.keptImageReasons;
+    expect(schema.parse(report.keptImageReasons)).toEqual(report.keptImageReasons);
+  });
+});

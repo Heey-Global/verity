@@ -1,3 +1,6 @@
+import { legacyAdministratorId } from './view-state-routes.js';
+import { DockerExecBackend } from './project-backend.js';
+import { CONTROL_OPEN_CODE_OWNER_ERROR, parseOpenCodeModel } from './opencode-access.js';
 import type { FastifyBaseLogger } from 'fastify';
 import type { EventStore } from '@verity/store';
 import type { EmbeddedServerConfig } from './embedded-types.js';
@@ -138,6 +141,16 @@ export function buildRunnerConductorWiring(deps: {
         // its members here — a third and fourth agent were exactly the drift this
         // hand-rolled disjunction was waiting for.
         const isAcpBackend = isRunnerSupervisorBackend(backend.runnerSupervisorBackend);
+        const openCodeConnectionId =
+          backend instanceof DockerExecBackend ? backend.openCodeConnectionId : undefined;
+        if (
+          openCodeConnectionId !== undefined &&
+          (deps.turnCredentials === undefined ||
+            context.sessionId === null ||
+            context.initiatedBy === undefined)
+        )
+          throw new Error('Named OpenCode accounts require a supervised personal turn.');
+
         const controlPlaneTurn =
           isAcpBackend &&
           (context.projectId === null ||
@@ -157,6 +170,13 @@ export function buildRunnerConductorWiring(deps: {
         // no provider and fails somewhere inside the first prompt rather than saying
         // so — and the loopback is not an alternative for any ACP backend.
         const useControlPlaneRunner = controlPlaneTurn;
+        if (
+          useControlPlaneRunner &&
+          backend.runnerSupervisorBackend === 'opencode-acp' &&
+          context.initiatedBy !== undefined &&
+          context.initiatedBy.userId !== legacyAdministratorId
+        )
+          throw new Error(CONTROL_OPEN_CODE_OWNER_ERROR);
         const runnerProjectId = useControlPlaneRunner
           ? deps.controlPlaneProjectId
           : (context.projectId ?? undefined);
@@ -261,6 +281,16 @@ export function buildRunnerConductorWiring(deps: {
         const ephemeralFrames = new Set<string>();
         const supervisorClient: SupervisorRunnerClient = new SupervisorRunnerClient(backend, {
           runtimeDir,
+          ...(openCodeConnectionId === undefined
+            ? {}
+            : {
+                resolveLaunchModel: (model) => {
+                  const parsed = parseOpenCodeModel(model);
+                  return parsed !== undefined && parsed.connectionId === undefined
+                    ? `verity-${openCodeConnectionId}/${parsed.model}`
+                    : model;
+                },
+              }),
           // This construction used to pass no budget at all and silently inherited the
           // client's old one-second default — which is how a `start-turn` on a busy
           // host became `runner supervisor request timed out: start-turn` while the
@@ -385,6 +415,7 @@ export function buildRunnerConductorWiring(deps: {
                       sessionId: context.sessionId!,
                       turnId,
                       userId: context.initiatedBy?.userId ?? null,
+                      ...(openCodeConnectionId === undefined ? {} : { openCodeConnectionId }),
                     }),
                   release: (token: string) => deps.turnCredentials!.release(token),
                 },

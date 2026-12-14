@@ -1,6 +1,11 @@
+import {
+  controlOpenCodeModelRefusal,
+  interactiveTurnUser,
+  parseOpenCodeModel,
+} from './opencode-access.js';
 import { sessionPullRequestBarStatuses } from './session-repository-pull-requests.js';
 import type { PullRequestStatus } from './forge-provider.js';
-import { mayAllowPermission } from './permission-decision-authority.js';
+import { mayAllowPermission, permissionEvent } from './permission-decision-authority.js';
 import { NO_PERSONAL_MODEL, personModelRefusal } from './turn-sandbox.js';
 import { isVulnerabilityWorkspace } from './vulnerability-project.js';
 import { buildVulnerabilityFixPrompt } from './vulnerability-fix.js';
@@ -64,6 +69,9 @@ import type { createServerSessionOverview } from './server-session-overview.js';
 import type { registerServerMcpRoutes } from './server-mcp-routes.js';
 import type { PrRepairTurns } from './server-pr-repair.js';
 import type { SessionIssueLinks } from './session-issue-links.js';
+import { rememberCardDestination } from './secret-destination-approvals.js';
+import { checkCardDecision } from './signed-secret-approvals.js';
+import { viewerId } from './view-state-routes.js';
 
 type SessionOverview = ReturnType<typeof createServerSessionOverview>;
 
@@ -252,12 +260,20 @@ export function installSessionRoutes(
         }
         if (turnModel === session.model && body.model === undefined) turnModel = undefined;
       }
-      if (
-        !(await isConfiguredProjectSessionModel(turnModel ?? session?.model, viewer)) &&
-        session?.projectId != null
-      ) {
-        reply.code(400);
-        return { error: PROJECT_MODEL_ERROR };
+      const requestedModel = turnModel ?? session?.model;
+      if (session?.projectId != null) {
+        const controlRunner =
+          parseOpenCodeModel(requestedModel) !== undefined &&
+          (await deps.eventStore.getProject(session.projectId))?.kind === 'control_plane';
+        if (
+          !(await isConfiguredProjectSessionModel(
+            requestedModel,
+            controlRunner ? undefined : viewer,
+          ))
+        ) {
+          reply.code(400);
+          return { error: PROJECT_MODEL_ERROR };
+        }
       }
       // Existing sessions keep their model, but a turn override is new work on its chosen agent.
       if (turnModel !== undefined && turnModel !== session?.model && session?.projectId != null) {
@@ -266,6 +282,15 @@ export function installSessionRoutes(
           reply.code(400);
           return { error: rejection };
         }
+      }
+      if (session !== undefined) {
+        const refusal = await controlOpenCodeModelRefusal(
+          deps.eventStore,
+          turnModel ?? session.model,
+          session.projectId,
+          viewer,
+        );
+        if (refusal !== undefined) return reply.code(400).send({ error: refusal });
       }
       // Recorded only once every check above accepted it.
       if (shared && body.model !== undefined)
@@ -340,11 +365,16 @@ export function installSessionRoutes(
         // recipient of its notifications. Taken from the auth gate, never the body.
         // Quick replies add their idempotency key; with neither, the turn keeps the
         // plain 3-arg dispatch.
+        const initiator = interactiveTurnUser(
+          request.localUserId,
+          requestedModel,
+          deps.authRegistry?.isEnabled() === true,
+        );
         const dispatchOpts = {
           ...(vulnerabilityDisplayPrompt ? { displayPrompt: vulnerabilityDisplayPrompt } : {}),
           ...(body.clientReplyId !== undefined ? { clientReplyId: body.clientReplyId } : {}),
           ...(body.queueBehindActiveTurn ? { queueBehindActiveTurn: true } : {}),
-          ...(request.localUserId ? { initiatedBy: { userId: request.localUserId } } : {}),
+          ...(initiator ? { initiatedBy: { userId: initiator } } : {}),
         };
         ({ queued } =
           Object.keys(dispatchOpts).length > 0
@@ -420,7 +450,47 @@ export function installSessionRoutes(
     permissionResolved: (id, toolUseId) => pushFirePoints?.permissionResolved(id, toolUseId),
     mayAllowPermission: (request, id, toolUseId) =>
       mayAllowPermission({ store: deps.eventStore, conductor }, request, id, toolUseId),
+    ...(deps.secretDestinationApprovals === undefined
+      ? {}
+      : {
+          rememberDestination: (request, id, toolUseId, phase) =>
+            rememberCardDestination(
+              {
+                approvals: deps.secretDestinationApprovals!,
+                store: deps.eventStore,
+                isPending: (sessionId, callId) =>
+                  conductor.pendingPermissions(sessionId).includes(callId),
+              },
+              viewerId(request),
+              id,
+              toolUseId,
+              phase,
+            ),
+        }),
     ...(decidePendingLinkedMessage === undefined ? {} : { decidePendingLinkedMessage }),
+    ...(deps.signedSecretApprovals === undefined || deps.signedApprovalHold === undefined
+      ? {}
+      : {
+          signedApprovals: {
+            check: (sessionId, toolUseId, decision) =>
+              checkCardDecision(
+                deps.signedSecretApprovals!,
+                {
+                  projectOf: async (id) => (await deps.eventStore.getSession(id))?.projectId,
+                  liveCard: (id, callId) => permissionEvent({ store: deps.eventStore }, id, callId),
+                  // A saved card is answered by its record's ID and carries its own request;
+                  // the store looks records up as (id, sessionId).
+                  savedCard: async (id, callId) =>
+                    await deps.mcpGateway?.detachedApprovals?.get(callId, id),
+                },
+                sessionId,
+                toolUseId,
+                decision,
+              ),
+            hold: deps.signedApprovalHold,
+          },
+        }),
+    dockerSessionGrants: ctx.dockerSessionGrants,
   });
   registerSessionLinkRoutes(app, deps.eventStore);
   // The current + switchable + previewable branches of a session's worktree.
@@ -768,6 +838,9 @@ export function installSessionRoutes(
   });
 
   const { mergeLocalSession } = registerSessionMergeRoutes(app, {
+    authEnabled: () => deps.authRegistry?.isEnabled() === true,
+    personSessionModel,
+    sharedProject,
     eventStore: deps.eventStore,
     mergePr: deps.mergePr,
     projectPullRequests: deps.projectPullRequests,
@@ -840,10 +913,34 @@ export function installSessionRoutes(
       return { error: 'finish the current session activity before saving to the project' };
     }
 
+    const viewer = request.localUserId ?? legacyAdministratorId;
+    const model = await personSessionModel(session, viewer);
+    if (model === undefined && (await sharedProject(session.projectId)))
+      return reply.code(400).send({ error: NO_PERSONAL_MODEL });
+    const requestedModel = model ?? session.model;
+    if (parseOpenCodeModel(requestedModel)?.connectionId !== undefined) {
+      if (!(await isConfiguredProjectSessionModel(requestedModel, viewer)))
+        return reply.code(400).send({ error: PROJECT_MODEL_ERROR });
+      const refusal = await personModelRefusal(
+        deps.eventStore,
+        target.project.id,
+        viewer,
+        requestedModel,
+      );
+      if (refusal !== undefined) return reply.code(400).send({ error: refusal });
+    }
+    if (localSavesInFlight.has(id) || conductor.isBusy(id)) {
+      reply.code(409);
+      return { error: 'finish the current session activity before saving to the project' };
+    }
     localSavesInFlight.add(id);
-    // The save and its follow-up turns run for the user who asked for it, so they keep
-    // gateway tool access under authentication.
-    const initiatedBy = request.localUserId ? { userId: request.localUserId } : undefined;
+    const turnOpts = model === undefined ? undefined : { model };
+    const userId = interactiveTurnUser(
+      request.localUserId,
+      model ?? session.model,
+      deps.authRegistry?.isEnabled() === true,
+    );
+    const initiatedBy = userId ? { userId } : undefined;
     const origin = initiatedBy ? { initiatedBy } : {};
     const approvalRef = `refs/verity/save-approval/${randomUUID()}`;
     const prompt =
@@ -855,7 +952,13 @@ export function installSessionRoutes(
       `Only after all checks pass and the work is ready to add, run git update-ref ${approvalRef} HEAD as your final command. Do not create that ref when declining to save.`;
     void (async () => {
       try {
-        const result = await conductor.sendTurn(id, prompt, {}, 'Save to project', origin);
+        const result = await conductor.sendTurn(
+          id,
+          prompt,
+          turnOpts ?? {},
+          'Save to project',
+          origin,
+        );
         if (result.aborted || result.exitCode !== 0) return;
         let approvedTip: string;
         try {
@@ -873,12 +976,18 @@ export function installSessionRoutes(
           await conductor.dispatchTurn(
             id,
             'Saving to the local project stopped because some file changes are still uncommitted. Explain which changes need attention. Do not merge them.',
-            undefined,
+            turnOpts,
             { displayPrompt: 'Save to project needs attention', ...origin },
           );
           return;
         }
-        const merged = await mergeLocalSession(id, () => undefined, approvedTip, initiatedBy);
+        const merged = await mergeLocalSession(
+          id,
+          () => undefined,
+          approvedTip,
+          initiatedBy,
+          model,
+        );
         if ('error' in merged) {
           await conductor.dispatchTurn(
             id,
@@ -887,7 +996,7 @@ export function installSessionRoutes(
               'local merge error',
               { error: merged.error },
             ),
-            undefined,
+            turnOpts,
             { displayPrompt: 'Save to project needs attention', ...origin },
           );
         }
@@ -897,7 +1006,7 @@ export function installSessionRoutes(
           .dispatchTurn(
             id,
             'Saving to the local project stopped unexpectedly. Explain that the work has not been added to the project and ask to retry once the session is ready.',
-            undefined,
+            turnOpts,
             { displayPrompt: 'Save to project needs attention', ...origin },
           )
           .catch(() => undefined);

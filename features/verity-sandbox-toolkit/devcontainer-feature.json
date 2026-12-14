@@ -23,12 +23,12 @@
     },
     "claudeCodeVersion": {
       "type": "string",
-      "default": "2.1.335",
+      "default": "2.1.345",
       "description": "Exact @anthropic-ai/claude-code npm version to pin."
     },
     "claudeAcpVersion": {
       "type": "string",
-      "default": "0.114.0",
+      "default": "0.117.0",
       "description": "Exact @agentclientprotocol/claude-agent-acp npm version to pin."
     },
     "installCodex": {
@@ -38,7 +38,7 @@
     },
     "codexVersion": {
       "type": "string",
-      "default": "0.173.0",
+      "default": "0.177.1",
       "description": "Exact @openai/codex npm version to pin."
     },
     "codexAcpVersion": {
@@ -53,7 +53,7 @@
     },
     "opencodeVersion": {
       "type": "string",
-      "default": "2.4.4",
+      "default": "2.5.1",
       "description": "Exact @opencode/cli npm version to pin."
     },
     "installRunnerSupervisor": {

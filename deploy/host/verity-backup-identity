@@ -28,10 +28,12 @@ if [[ -e $state_dir/identity-rotation/checkpoint || -L $state_dir/identity-rotat
   jq -e '.phase == "complete"' "$state_dir/identity-rotation/checkpoint" >/dev/null || die 'identity rotation is pending'
 fi
 request="$request_dir/recipient.json"
-[[ -f $request && ! -L $request && $(stat -c %s "$request") -le 1024 ]] || die 'no bounded regular recipient request'
+[[ -f $request && ! -L $request && $(stat -c %s "$request") -le 4096 ]] || die 'no bounded regular recipient request'
 # Read once: subsequent pathname replacement cannot change validated data.
-request_data=$(head -c 1025 -- "$request")
-jq -e 'type == "object" and ((keys == ["keyGeneration", "recipient"]) or (keys == ["keyGeneration", "recipient", "retireGeneration"])) and (if has("retireGeneration") then (.retireGeneration | type == "number" and . >= 1 and . <= 999999999 and floor == .) and .retireGeneration < .keyGeneration else true end) and (.keyGeneration | type == "number" and . >= 1 and . <= 999999999 and floor == .) and (.recipient | type == "string" and test("^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"))' <<<"$request_data" >/dev/null || die 'invalid recipient request'
+if LC_ALL=C read -r -d '' -n 4097 request_data <"$request"; then
+  die 'recipient request exceeds the byte limit or contains a NUL'
+fi
+jq -e 'type == "object" and ((keys == ["keyGeneration", "recipient"]) or (keys == ["keyGeneration", "recipient", "retireGeneration"])) and (if has("retireGeneration") then (.retireGeneration | type == "number" and . >= 1 and . <= 999999999 and floor == .) and .retireGeneration < .keyGeneration else true end) and (.keyGeneration | type == "number" and . >= 1 and . <= 999999999 and floor == .) and (.recipient | type == "string" and test("^(age1[023456789acdefghjklmnpqrstuvwxyz]{58}|age1pq1[023456789acdefghjklmnpqrstuvwxyz]{1952})$"))' <<<"$request_data" >/dev/null || die 'invalid recipient request'
 recipient=$(jq -r '.recipient' <<<"$request_data")
 generation=$(jq -r '.keyGeneration' <<<"$request_data")
 identity_dir="$backup_dir/identity"

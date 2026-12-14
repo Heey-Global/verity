@@ -12,6 +12,9 @@ import { sessionStabilitySpec } from './session-stability';
 import { sessionCollaborationSpec } from './session-collaboration';
 import { sessionGroupsSpec } from './session-groups';
 import { factorySpec } from './factory-spec';
+import { deviceSignedApprovalsSpec } from './device-signed-approvals';
+import { secretProtectionSpec } from './secret-protection';
+import { dockerToolSpec } from './docker-tool';
 import { dopplerConnectionsSpec } from './doppler-connections';
 import { homeAnswersSpec } from './home-answers';
 import { homeServerWidgetSpec } from './home-server-widget';
@@ -25,6 +28,7 @@ import { mockupReviewSpec } from './mockup-review';
 import { networkApprovalsSpec } from './network-approvals';
 import { networkProtectionSpec } from './network-protection';
 import { networkSharesSpec } from './network-shares';
+import { openCodeUnifiedSpec } from './opencode-unified';
 import { meetingRecoverySpec } from './meeting-recovery';
 import { planCardSpec } from './plan-card';
 import { projectInquiryApprovalSpec } from './project-inquiry-approval';
@@ -32,6 +36,12 @@ import { projectNamesSpec } from './project-names';
 import { projectQASpec } from './project-qa';
 import { projectStatusSpec } from './project-status';
 import { repositoriesSpec } from './repositories';
+import { replacedRepositorySpec } from './replaced-repository';
+import { chatSecretPasteSpec } from './chat-secret-paste';
+import { secretSafeSpec } from './secret-safe';
+import { safeApprovalDevicesSpec } from './safe-approval-devices';
+import { safeAutoCanarySpec } from './safe-auto-canary';
+import { safeEmergencyStopSpec } from './safe-emergency-stop';
 import { sourceActionsSpec } from './source-actions';
 import { teamInvitationsSpec } from './team-invitations';
 import type { MockupScreen, MockupSpec } from './types';
@@ -40,8 +50,17 @@ import { wikiMaintenanceSpec } from './wiki-maintenance';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
+  chatSecretPasteSpec,
+  replacedRepositorySpec,
   accountSignInSpec,
   managedAiAccountsSpec,
+  secretSafeSpec,
+  safeApprovalDevicesSpec,
+  safeEmergencyStopSpec,
+  safeAutoCanarySpec,
+  deviceSignedApprovalsSpec,
+  secretProtectionSpec,
+  dockerToolSpec,
   homeServerWidgetSpec,
   permissionOverviewSpec,
   assistantHandoffResultsSpec,
@@ -50,6 +69,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   sandboxUpdatesSpec,
   serverMonitoringSpec,
   aiAccountsSpec,
+  openCodeUnifiedSpec,
   codeWorkspaceSpec,
   sessionStabilitySpec,
   connectionStatusSpec,

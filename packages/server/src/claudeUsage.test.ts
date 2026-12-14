@@ -1,12 +1,8 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   createClaudeOAuthTokenProvider,
   createClaudeUsageService,
   parseClaudeUsage,
-  resolveClaudeOAuthToken,
   type FetchLike,
 } from './claudeUsage.js';
 
@@ -31,6 +27,28 @@ function okFetch(body: unknown): { fetch: FetchLike; calls: () => number } {
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
   };
   return { fetch, calls: () => calls };
+}
+
+/** For a provider that must never persist a login. */
+const unexpectedWrite = (): never => {
+  throw new Error('unexpected credentials write');
+};
+
+/** The login as the server stores it: one JSON document, read and replaced whole. */
+function storedLogin() {
+  let json: string | undefined;
+  return {
+    write: (next: string) => {
+      json = next;
+    },
+    read: () => json ?? '',
+    store: {
+      credentialsJsonProvider: () => json,
+      credentialsJsonUpdater: (next: string) => {
+        json = next;
+      },
+    },
+  };
 }
 
 describe('parseClaudeUsage', () => {
@@ -67,37 +85,17 @@ describe('parseClaudeUsage', () => {
   });
 });
 
-describe('resolveClaudeOAuthToken', () => {
-  it('reads Claude credentials file accessToken', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'verity-claude-usage-'));
-    const credentials = join(dir, '.credentials.json');
-    writeFileSync(credentials, JSON.stringify({ claudeAiOauth: { accessToken: 'file-token' } }));
-    expect(resolveClaudeOAuthToken(credentials)).toBe('file-token');
-  });
-
-  it('returns undefined for missing or malformed credentials', () => {
-    expect(resolveClaudeOAuthToken('/does/not/exist')).toBeUndefined();
-    const dir = mkdtempSync(join(tmpdir(), 'verity-claude-usage-'));
-    const credentials = join(dir, '.credentials.json');
-    writeFileSync(credentials, JSON.stringify({ claudeAiOauth: {} }));
-    expect(resolveClaudeOAuthToken(credentials)).toBeUndefined();
-  });
-});
-
 describe('createClaudeOAuthTokenProvider', () => {
   it('returns a non-expired credentials file token without refreshing', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'verity-claude-usage-'));
-    const credentials = join(dir, '.credentials.json');
-    writeFileSync(
-      credentials,
+    const credentials = storedLogin();
+    credentials.write(
       JSON.stringify({ claudeAiOauth: { accessToken: 'file-token', expiresAt: 100_000 } }),
     );
     const fetch: FetchLike = () => {
       throw new Error('unexpected refresh');
     };
     const provider = createClaudeOAuthTokenProvider({
-      env: {},
-      credentialsPath: credentials,
+      ...credentials.store,
       fetch,
       now: () => 1_000,
     });
@@ -105,11 +103,24 @@ describe('createClaudeOAuthTokenProvider', () => {
     await expect(provider()).resolves.toBe('file-token');
   });
 
+  // The stored login is the only source. With none stored, the provider must
+  // report "no login" rather than a corrupt one: a fallback that read an empty
+  // file parsed '' as a broken login and failed every turn with
+  // "Claude login needs renewal".
+  it('reports no login, not a broken one, when none is stored', async () => {
+    for (const stored of [undefined, '', '   ']) {
+      const provider = createClaudeOAuthTokenProvider({
+        credentialsJsonProvider: () => stored,
+        credentialsJsonUpdater: unexpectedWrite,
+        now: () => 1_000,
+      });
+      await expect(provider()).resolves.toBeUndefined();
+    }
+  });
+
   it('refreshes expired credentials and persists the rotated tokens', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'verity-claude-usage-'));
-    const credentials = join(dir, '.credentials.json');
-    writeFileSync(
-      credentials,
+    const credentials = storedLogin();
+    credentials.write(
       JSON.stringify({
         claudeAiOauth: {
           accessToken: 'expired-token',
@@ -135,8 +146,7 @@ describe('createClaudeOAuthTokenProvider', () => {
       });
     };
     const provider = createClaudeOAuthTokenProvider({
-      env: {},
-      credentialsPath: credentials,
+      ...credentials.store,
       fetch,
       now: () => 10_000,
       userAgent: 'claude-code/test',
@@ -152,7 +162,7 @@ describe('createClaudeOAuthTokenProvider', () => {
       client_id: '9d1c250a-e61b-44d9-88ed-5944d1962f5e',
       scope: 'user:inference user:profile',
     });
-    expect(JSON.parse(readFileSync(credentials, 'utf8'))).toEqual({
+    expect(JSON.parse(credentials.read())).toEqual({
       claudeAiOauth: {
         accessToken: 'new-token',
         refreshToken: 'new-refresh-token',
@@ -188,8 +198,6 @@ describe('createClaudeOAuthTokenProvider', () => {
       });
     };
     const provider = createClaudeOAuthTokenProvider({
-      env: {},
-      credentialsPath: '/does/not/exist',
       credentialsJsonProvider: () => storedCredentialsJson,
       credentialsJsonUpdater: (next) => {
         storedCredentialsJson = next;
@@ -240,7 +248,6 @@ describe('createClaudeOAuthTokenProvider', () => {
       };
     };
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
       credentialsJsonProvider: () => storedCredentialsJson,
       credentialsJsonUpdater: (next) => {
         storedCredentialsJson = next;
@@ -272,7 +279,6 @@ describe('createClaudeOAuthTokenProvider', () => {
     let fetchCalls = 0;
     let persistCalls = 0;
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
       credentialsJsonProvider: () => storedCredentialsJson,
       credentialsJsonUpdater: (next) => {
         persistCalls += 1;
@@ -313,7 +319,6 @@ describe('createClaudeOAuthTokenProvider', () => {
     });
     let persistCalls = 0;
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
       credentialsJsonProvider: () => storedCredentialsJson,
       credentialsJsonUpdater: (next) => {
         persistCalls += 1;
@@ -357,7 +362,6 @@ describe('createClaudeOAuthTokenProvider', () => {
     });
     let persistCalls = 0;
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
       credentialsJsonProvider: () => storedCredentialsJson,
       credentialsJsonUpdater: () => {
         persistCalls += 1;
@@ -400,7 +404,6 @@ describe('createClaudeOAuthTokenProvider', () => {
     });
     let persistCalls = 0;
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
       credentialsJsonProvider: () => storedCredentialsJson,
       credentialsJsonUpdater: () => {
         persistCalls += 1;
@@ -441,7 +444,6 @@ describe('createClaudeOAuthTokenProvider', () => {
     });
     let calls = 0;
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
       credentialsJsonProvider: () => storedCredentialsJson,
       credentialsJsonUpdater: (next) => {
         storedCredentialsJson = next;
@@ -469,7 +471,7 @@ describe('createClaudeOAuthTokenProvider', () => {
 
   it('uses a still-valid access token when an early refresh is temporarily rejected', async () => {
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
+      credentialsJsonUpdater: unexpectedWrite,
       credentialsJsonProvider: () =>
         JSON.stringify({
           claudeAiOauth: {
@@ -487,10 +489,8 @@ describe('createClaudeOAuthTokenProvider', () => {
   });
 
   it('refreshes credentials with a refresh token when expiresAt is missing', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'verity-claude-usage-'));
-    const credentials = join(dir, '.credentials.json');
-    writeFileSync(
-      credentials,
+    const credentials = storedLogin();
+    credentials.write(
       JSON.stringify({
         claudeAiOauth: {
           accessToken: 'unknown-expiry-token',
@@ -513,8 +513,7 @@ describe('createClaudeOAuthTokenProvider', () => {
       });
     };
     const provider = createClaudeOAuthTokenProvider({
-      env: {},
-      credentialsPath: credentials,
+      ...credentials.store,
       fetch,
       now: () => 10_000,
     });
@@ -524,10 +523,8 @@ describe('createClaudeOAuthTokenProvider', () => {
   });
 
   it('falls back to an unknown-expiry token when refresh fails', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'verity-claude-usage-'));
-    const credentials = join(dir, '.credentials.json');
-    writeFileSync(
-      credentials,
+    const credentials = storedLogin();
+    credentials.write(
       JSON.stringify({
         claudeAiOauth: {
           accessToken: 'unknown-expiry-token',
@@ -541,8 +538,7 @@ describe('createClaudeOAuthTokenProvider', () => {
       return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) });
     };
     const provider = createClaudeOAuthTokenProvider({
-      env: {},
-      credentialsPath: credentials,
+      ...credentials.store,
       fetch,
       now: () => 10_000,
     });
@@ -552,10 +548,8 @@ describe('createClaudeOAuthTokenProvider', () => {
   });
 
   it('merges refreshed tokens into the latest credentials file state', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'verity-claude-usage-'));
-    const credentials = join(dir, '.credentials.json');
-    writeFileSync(
-      credentials,
+    const credentials = storedLogin();
+    credentials.write(
       JSON.stringify({
         claudeAiOauth: {
           accessToken: 'expired-token',
@@ -566,8 +560,7 @@ describe('createClaudeOAuthTokenProvider', () => {
       }),
     );
     const fetch: FetchLike = () => {
-      writeFileSync(
-        credentials,
+      credentials.write(
         JSON.stringify({
           claudeAiOauth: {
             accessToken: 'other-process-token',
@@ -591,14 +584,13 @@ describe('createClaudeOAuthTokenProvider', () => {
       });
     };
     const provider = createClaudeOAuthTokenProvider({
-      env: {},
-      credentialsPath: credentials,
+      ...credentials.store,
       fetch,
       now: () => 10_000,
     });
 
     await expect(provider()).resolves.toBe('new-token');
-    expect(JSON.parse(readFileSync(credentials, 'utf8'))).toEqual({
+    expect(JSON.parse(credentials.read())).toEqual({
       claudeAiOauth: {
         accessToken: 'new-token',
         refreshToken: 'new-refresh-token',
@@ -611,10 +603,8 @@ describe('createClaudeOAuthTokenProvider', () => {
   });
 
   it('reports a rejected login when expired credentials cannot refresh', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'verity-claude-usage-'));
-    const credentials = join(dir, '.credentials.json');
-    writeFileSync(
-      credentials,
+    const credentials = storedLogin();
+    credentials.write(
       JSON.stringify({
         claudeAiOauth: {
           accessToken: 'expired-token',
@@ -626,8 +616,7 @@ describe('createClaudeOAuthTokenProvider', () => {
     const fetch: FetchLike = () =>
       Promise.resolve({ ok: false, status: 401, json: () => Promise.resolve({}) });
     const provider = createClaudeOAuthTokenProvider({
-      env: {},
-      credentialsPath: credentials,
+      ...credentials.store,
       fetch,
       now: () => 10_000,
     });
@@ -648,7 +637,6 @@ describe('createClaudeOAuthTokenProvider', () => {
     });
     let fail = true;
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
       now: () => 10_000,
       credentialsJsonProvider: () => stored,
       credentialsJsonUpdater: (json) => {
@@ -700,8 +688,8 @@ describe('createClaudeOAuthTokenProvider', () => {
         },
       });
       const provider = createClaudeOAuthTokenProvider({
-        credentialsPath: '/does/not/exist',
         now: () => 10_000,
+        credentialsJsonUpdater: unexpectedWrite,
         credentialsJsonProvider: () => stored,
         fetch: async () => ({ ok: false, status, json: async () => body }),
       });
@@ -725,8 +713,8 @@ describe('createClaudeOAuthTokenProvider', () => {
         },
       });
       const provider = createClaudeOAuthTokenProvider({
-        credentialsPath: '/does/not/exist',
         now: () => 10_000,
+        credentialsJsonUpdater: unexpectedWrite,
         credentialsJsonProvider: () => stored,
         fetch: async () => {
           stored =
@@ -759,9 +747,9 @@ describe('createClaudeOAuthTokenProvider', () => {
       },
     });
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
       now: () => now,
       expirySkewMs: 120_000,
+      credentialsJsonUpdater: unexpectedWrite,
       credentialsJsonProvider: () => stored,
       fetch: async () => ({
         ok: false,
@@ -783,7 +771,7 @@ describe('createClaudeOAuthTokenProvider', () => {
 
   it('does not call malformed stored credentials a missing login', async () => {
     const provider = createClaudeOAuthTokenProvider({
-      credentialsPath: '/does/not/exist',
+      credentialsJsonUpdater: unexpectedWrite,
       credentialsJsonProvider: () => '{broken',
     });
     await expect(provider()).rejects.toMatchObject({

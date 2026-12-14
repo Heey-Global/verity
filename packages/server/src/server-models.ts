@@ -1,3 +1,5 @@
+import { legacyAdministratorId } from './view-state-routes.js';
+import { controlOpenCodeSelectionRefusal, parseOpenCodeModel } from './opencode-access.js';
 import { CODEX_DEFAULT_MODEL, isCodexModel } from '@verity/session';
 import type { ServerContext } from './server-context.js';
 import type { ModelList } from './server-types.js';
@@ -16,10 +18,11 @@ import {
   sortModelIds,
 } from './server-support.js';
 
-interface ServerModels {
+export interface ServerModels {
   availableModels: (options?: {
     allowLegacyCodexFallback?: boolean;
     viewer?: string | undefined;
+    instanceControl?: boolean | undefined;
   }) => Promise<ModelList>;
   projectAgentRejection: (model: string, projectId: string) => Promise<string | undefined>;
   projectDefaultModel: (projectId: string | null) => Promise<string | undefined>;
@@ -28,14 +31,26 @@ interface ServerModels {
 
 export function createServerModels(ctx: ServerContext): ServerModels {
   const { app, deps } = ctx;
+  const openCodeAvailable = (model: string, viewer?: string): boolean =>
+    deps.turnCredentials?.namedOpenCodeEnabled !== false ||
+    ((viewer === undefined || viewer === legacyAdministratorId) &&
+      parseOpenCodeModel(model)?.connectionId === undefined);
   // The usable model set for the picker (ADR 0001 / #143): Claude and Codex are
   // subscription-backed and therefore appear only when their login exists in Verity
   // settings. OpenCode provider-qualified ids still come from the configured backend.
   // This keeps the UI from offering engines that would immediately fail at runtime.
   const availableModels = async (
-    options: { allowLegacyCodexFallback?: boolean; viewer?: string | undefined } = {},
+    options: Parameters<ServerModels['availableModels']>[0] = {},
   ): Promise<ModelList> => {
-    const accounts = await modelAccounts(deps.eventStore, options.viewer);
+    const accounts = await modelAccounts(
+      deps.eventStore,
+      options.instanceControl ? undefined : options.viewer,
+    );
+    const openCode = accounts.openCode.filter((model) =>
+      options.instanceControl
+        ? controlOpenCodeSelectionRefusal(model, options.viewer) === undefined
+        : openCodeAvailable(model, options.viewer),
+    );
     const claudeConfigured = accounts.claude;
     const codexConfigured = accounts.codex;
     let dynamicModels: string[] = [];
@@ -49,8 +64,8 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     // OpenCode models are the person's own provider's, never the instance's for
     // someone else.
     dynamicModels = [
-      ...dynamicModels.filter((id) => !id.startsWith('verity/')),
-      ...accounts.openCode.map((model) => `verity/${model}`),
+      ...dynamicModels.filter((id) => parseOpenCodeModel(id) === undefined),
+      ...openCode,
     ];
     const seen = new Set<string>();
     const merged: string[] = [];
@@ -87,17 +102,26 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     const modelOrder = [
       ...models.filter((id) => !id.includes('/')),
       ...codexModels,
-      ...models.filter((id) => id.includes('/') && !isCodexModel(id)),
+      ...models.filter((id) => isCodexModel(id) && !codexModels.includes(id)),
+      ...openCode,
+      ...models.filter(
+        (id) => id.includes('/') && !isCodexModel(id) && parseOpenCodeModel(id) === undefined,
+      ),
     ];
     const fallbackDefault =
       codexDefault ??
       (options.allowLegacyCodexFallback === true && codexConfigured
         ? CODEX_DEFAULT_MODEL
-        : models.find((model) => !model.startsWith('verity/')));
+        : models.find((model) => parseOpenCodeModel(model) === undefined)) ??
+      openCode.find((model) => model === accounts.openCodeDefault) ??
+      openCode[0];
     const moreModels = [...(claudeConfigured ? CLAUDE_MORE_MODELS : []), ...codexModels.slice(3)];
     return {
       models,
-      ...(codexModels.length > 0 ? { modelOrder } : {}),
+      ...(codexModels.length > 0 ||
+      openCode.some((id) => parseOpenCodeModel(id)?.connectionId !== undefined)
+        ? { modelOrder }
+        : {}),
       ...(moreModels.length > 0 ? { moreModels } : {}),
       ...(claudeConfigured && models.includes(DEFAULT_MODEL)
         ? { default: DEFAULT_MODEL }
@@ -128,9 +152,10 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     viewer?: string,
   ): Promise<boolean> => {
     if (!isProjectSessionModel(model)) return false;
-    if (model === undefined || !model.startsWith('verity/')) return true;
-    return (await modelAccounts(deps.eventStore, viewer)).openCode.includes(
-      model.slice('verity/'.length),
+    if (model === undefined || parseOpenCodeModel(model) === undefined) return true;
+    return (
+      openCodeAvailable(model, viewer) &&
+      (await modelAccounts(deps.eventStore, viewer)).openCode.includes(model)
     );
   };
 

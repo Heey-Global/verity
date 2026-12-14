@@ -1,3 +1,4 @@
+import { parseOpenCodeModel } from './opencode-access.js';
 import { z } from 'zod';
 
 import type { CodexUsageCredentialProvider } from './codexUsage.js';
@@ -62,7 +63,7 @@ function parseJson(raw: string): unknown {
 export function createLiveMeetingAnalysisQuery(deps: {
   codexCredential?: CodexUsageCredentialProvider | undefined;
   codexDefaultModel: () => Promise<string | undefined>;
-  openCode: () => Promise<{ baseUrl: string; apiKey: string } | undefined>;
+  openCode: (connectionId?: string) => Promise<{ baseUrl: string; apiKey: string } | undefined>;
   fetch?: typeof fetch;
 }) {
   const request = deps.fetch ?? fetch;
@@ -74,7 +75,7 @@ export function createLiveMeetingAnalysisQuery(deps: {
     signal?: AbortSignal;
   }): Promise<string> => {
     const codex = input.model.startsWith('codex/');
-    const openCode = input.model.startsWith('verity/');
+    const openCode = parseOpenCodeModel(input.model);
     if (!codex && !openCode) throw new Error('Unsupported meeting analysis model');
     const signal = AbortSignal.any([
       AbortSignal.timeout(120_000),
@@ -107,7 +108,7 @@ export function createLiveMeetingAnalysisQuery(deps: {
         stream: true,
       };
     } else {
-      const settings = await deps.openCode();
+      const settings = await deps.openCode(openCode?.connectionId);
       if (!settings) throw new Error('OpenCode meeting analysis configuration unavailable');
       const base = new URL(settings.baseUrl);
       if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash)
@@ -115,7 +116,7 @@ export function createLiveMeetingAnalysisQuery(deps: {
       url = `${base.href.replace(/\/$/u, '')}/chat/completions`;
       headers = { authorization: `Bearer ${settings.apiKey}` };
       body = {
-        model: input.model.slice('verity/'.length),
+        model: openCode?.model,
         messages: [{ role: 'user', content: input.prompt }],
         tools: [],
         tool_choice: 'none',

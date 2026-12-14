@@ -1,6 +1,7 @@
 import type { ServerDeps } from './server-deps.js';
 import type { EventStore, ProjectRecord } from '@verity/store';
 import type { createEmbeddedGitHub } from './embedded-github.js';
+import type { CachedGitHubProjectTokenMint } from './github-app-token.js';
 import { ForgejoTransport } from './forgejo-transport.js';
 import type { ForgeDiscoveryPage, PullRequestStatus } from './forge-provider.js';
 import { projectForgeProvider, projectForgejoTransport } from './project-forge-provider.js';
@@ -390,8 +391,9 @@ export function createEmbeddedProjectRepositoryBindings(ctx: {
   eventStore: EventStore;
   githubForge: ReturnType<typeof createEmbeddedGitHub>['githubForge'];
   forgeRepositoryAccess: ReturnType<typeof createEmbeddedRepositoryAccess>;
+  projectTokenMint: CachedGitHubProjectTokenMint;
 }): Pick<ServerDeps, 'projectRepository' | 'ghTokenMint'> {
-  const { eventStore, githubForge, forgeRepositoryAccess } = ctx;
+  const { eventStore, githubForge, forgeRepositoryAccess, projectTokenMint } = ctx;
   return {
     // `verity-repo`: the project's code host executes pull request and issue actions.
     projectRepository: async (project: ProjectRecord) => {
@@ -407,7 +409,10 @@ export function createEmbeddedProjectRepositoryBindings(ctx: {
       owner: string;
       repo: string;
       forgeConnectionId?: string | null;
-    }) => (await forgeRepositoryAccess(project))?.token ?? githubForge.mintProjectToken(project),
+    }) =>
+      (await forgeRepositoryAccess(project))?.token ??
+      // Strict: the link route reports GitHub's refusal instead of a bare "unavailable".
+      projectTokenMint.strict(project),
   };
 }
 

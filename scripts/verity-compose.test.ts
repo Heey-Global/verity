@@ -115,8 +115,8 @@ const byTarget = (mounts: readonly NormalizedMount[]): Record<string, Normalized
 
 /** Any digest/id/architecture: the mount list is independent of all three, and
  *  pinning real values here would make this track release churn. */
-const controlRunnerSpec = (dockerSocket?: { hostPath: string; gid: string }) =>
-  desiredSpec('ghcr.io/example/verity@sha256:0', 'dep-1', 'amd64', '1101', dockerSocket);
+const controlRunnerSpec = () =>
+  desiredSpec('ghcr.io/example/verity@sha256:0', 'dep-1', 'amd64', '1101');
 
 // Existing-install fixtures keep a validated database outside Compose reconciliation.
 const existingDatabaseMock = `
@@ -316,12 +316,15 @@ describe('deploy/bin/verity-compose', () => {
       VERITY_RUNNER_SUPERVISOR: '1',
       VERITY_CONTROL_PLANE_RUNNER: '1',
       VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR: '/run/verity-control-identity',
-      // ADR 0006 Amendment 1's kill switch is read by the managed Server's reconciler, so it
-      // is only flippable on that topology if it is sealed like the flags above.
-      VERITY_CONTROL_PLANE_RUNNER_DOCKER: '${VERITY_CONTROL_PLANE_RUNNER_DOCKER:-1}',
     };
     expect(overlay.services['managed-bootstrap']?.environment).toEqual(expected);
-    expect(overlay.services['verity-updater']?.environment).toEqual(expected);
+    // The retired Docker switch (ADR 0006) stays on the Updater only, as the value
+    // existing Servers were created with: an Updater older than the retirement list
+    // resolves every sealed source and compares the result with the running Server.
+    expect(overlay.services['verity-updater']?.environment).toEqual({
+      ...expected,
+      VERITY_CONTROL_PLANE_RUNNER_DOCKER: '${VERITY_CONTROL_PLANE_RUNNER_DOCKER:-1}',
+    });
   });
 
   it('leaves the shared data roots writable after the Runner init mounts them first', () => {
@@ -447,9 +450,7 @@ describe('deploy/bin/verity-compose', () => {
     };
     const compose = (overlay.services['verity-control-runner']?.volumes ?? []).map(composeMount);
     expect(compose.length).toBeGreaterThan(0);
-    expect(byTarget(compose)).toEqual(
-      byTarget(specMounts(controlRunnerSpec({ hostPath: '/var/run/docker.sock', gid: '999' }))),
-    );
+    expect(byTarget(compose)).toEqual(byTarget(specMounts(controlRunnerSpec())));
   });
 
   /**
@@ -476,96 +477,41 @@ describe('deploy/bin/verity-compose', () => {
     );
     expect(Object.keys(compose).length).toBeGreaterThan(0);
     const spec = Object.fromEntries(
-      (controlRunnerSpec({ hostPath: '/var/run/docker.sock', gid: '999' }).env ?? []).map(
-        (entry) => {
-          const separator = entry.indexOf('=');
-          return [entry.slice(0, separator), entry.slice(separator + 1)];
-        },
-      ),
+      (controlRunnerSpec().env ?? []).map((entry) => {
+        const separator = entry.indexOf('=');
+        return [entry.slice(0, separator), entry.slice(separator + 1)];
+      }),
     );
     expect(compose).toEqual(spec);
   });
 
   /**
-   * ADR 0006 Amendment 1's grant, and its off switch, on the managed topology.
-   *
-   * The socket is a BIND — `volumeMounts` resolves its source by named volume
-   * and a daemon socket is a host path — and it must never be read-only:
-   * connecting to a Unix socket writes the inode, so a read-only mount refuses
-   * it even for root. The kill switch has to remove the mount, not merely stop
-   * documenting it; a switch that leaves the socket in place has not killed
-   * anything.
+   * The control-plane agent reaches Docker only through the approval-gated
+   * `verity_docker` tool (ADR 0006). Both topologies have to withdraw every piece of
+   * the old grant: the socket, the docker group on the container, and the launcher's
+   * hand-over of that group to the agent child. Any one of them left behind is a path
+   * back to a host-root-equivalent daemon that no card guards.
    */
-  it('grants the control-plane Runner the daemon socket, and takes it away again', () => {
-    const granted = controlRunnerSpec({ hostPath: '/run/docker.sock', gid: '986' });
-    expect(granted.binds).toEqual(['/run/docker.sock:/var/run/docker.sock']);
-    // The host path comes from the sealed Server spec, so a host whose socket
-    // lives elsewhere moves both containers together rather than hardcoding one.
-    expect(granted.binds?.[0]?.startsWith('/run/docker.sock:')).toBe(true);
-    expect(granted.groupAdd).toEqual(['1101', '986']);
-    expect(granted.env).toContain('VERITY_CONTROL_PLANE_RUNNER_DOCKER=1');
+  it('gives the control-plane Runner no Docker socket and no docker group', () => {
+    const overlay = parse(readFileSync('deploy/docker-compose.runner-supervisor.yml', 'utf8')) as {
+      services: Record<string, { volumes?: ComposeVolume[]; group_add?: string[] }>;
+    };
+    const runner = overlay.services['verity-control-runner'];
+    expect(runner?.group_add).toEqual(['${VERITY_RUNNER_RUNTIME_GID:-1101}']);
+    const targets = (runner?.volumes ?? []).map((volume) => composeMount(volume).target);
+    expect(targets.length).toBeGreaterThan(0);
+    expect(targets).not.toContain('/var/run/docker.sock');
 
-    const withheld = controlRunnerSpec();
-    expect(withheld.binds).toBeUndefined();
-    expect(withheld.groupAdd).toEqual(['1101']);
-    expect(withheld.env).toContain('VERITY_CONTROL_PLANE_RUNNER_DOCKER=0');
-  });
+    const managed = controlRunnerSpec();
+    expect(managed.binds).toBeUndefined();
+    expect(managed.groupAdd).toEqual(['1101']);
 
-  /**
-   * The mount reaches nobody on its own. The agent is a `setpriv` child at uid
-   * 1000 launched with `--clear-groups`, so a 0660 root:docker socket answers
-   * EACCES however the container's own groups are set — the launcher has to hand
-   * the group to the child explicitly, and it reads the GID off the mounted
-   * inode rather than trusting configuration.
-   *
-   * What that decision DOES is exercised for real, against real sockets and in
-   * both directions, by `verity-control-plane-docker-grant.test.ts`. This
-   * launcher cannot be run in a test at all — it demands uid 0 and a mounted
-   * identity directory long before it reaches any of this — so what is pinned
-   * here is the WIRING between the two, every line of which has a failure mode
-   * that looks exactly like "not deployed yet".
-   */
-  it('hands the control-plane agent the docker group it needs to open the socket', () => {
     const launcher = readFileSync('deploy/bin/verity-control-plane-runner-start', 'utf8');
-    // The real socket path, and the agent identity the refusal compares against —
-    // both halves of it, since the socket's owner class matters as much as its
-    // group class.
-    expect(launcher).toContain(
-      '"$(/usr/local/bin/verity-control-plane-docker-grant /var/run/docker.sock "$VERITY_AGENT_UID" "$VERITY_AGENT_GID" "$VERITY_RUNNER_RUNTIME_GID")"',
+    expect(launcher).not.toContain('VERITY_AGENT_DOCKER_GID');
+    expect(launcher).not.toContain('docker.sock');
+    expect(readFileSync('deploy/Dockerfile', 'utf8')).not.toContain(
+      'verity-control-plane-docker-grant',
     );
-    // The refusal has to stay FATAL. A bare `DOCKER_GRANT_GID="$(...)"` swallows
-    // the non-zero exit under `set -e` — the assignment itself succeeds — which
-    // turns the refusal back into the silent grant it exists to prevent.
-    expect(launcher).toMatch(/if ! DOCKER_GRANT_GID=[^\n]*\n\s*exit 1\n/u);
-    // The gid handed to the broker is the one the script printed. An
-    // `export VERITY_AGENT_DOCKER_GID=999` would satisfy looser assertions while
-    // reintroducing exactly the guessed GID this mechanism exists to avoid.
-    expect(launcher).toContain('export VERITY_AGENT_DOCKER_GID="$DOCKER_GRANT_GID"');
-    // The comparison needs the agent identity already resolved. Called a few
-    // lines higher, it compares against empty strings and never refuses.
-    for (const name of [
-      'export VERITY_AGENT_UID=',
-      'export VERITY_AGENT_GID=',
-      'export VERITY_RUNNER_RUNTIME_GID=',
-    ]) {
-      expect(launcher.indexOf(name), name).toBeLessThan(
-        launcher.indexOf('verity-control-plane-docker-grant'),
-      );
-    }
-    // An image that ships the launcher without the script it calls does not
-    // degrade quietly — it refuses to start the Runner at all.
-    const dockerfile = readFileSync('deploy/Dockerfile', 'utf8');
-    expect(dockerfile).toContain(
-      'COPY deploy/bin/verity-control-plane-docker-grant /usr/local/bin/verity-control-plane-docker-grant',
-    );
-    expect(dockerfile).toMatch(
-      /chmod 0755 [^\n]*\/usr\/local\/bin\/verity-control-plane-docker-grant/u,
-    );
-    // A project Sandbox shares the broker but not this launcher, so its agent
-    // argv must stay exactly what it was.
-    expect(
-      readFileSync('features/verity-sandbox-toolkit/bin/verity-runner-stack-start', 'utf8'),
-    ).not.toContain('VERITY_AGENT_DOCKER_GID');
   });
 
   /**

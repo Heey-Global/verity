@@ -32,7 +32,7 @@ interface Accounts<T> {
 interface Person {
   claude: Accounts<string>;
   codex: Accounts<PersonCodex>;
-  opencode?: { baseUrl: string; apiKey: string };
+  opencode: Accounts<{ baseUrl: string; apiKey: string }>;
 }
 
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -77,6 +77,10 @@ export class AgentGatewayPersonalCredentials {
    * when the peer could not be identified at all. `connectionId` is the account
    * the turn's bearer names; absent for the person's default.
    */
+  servesInstance(userId: string | null): boolean {
+    return this.instanceUserId === undefined || userId === null || userId === this.instanceUserId;
+  }
+
   claude(userId: string | null | undefined, connectionId?: string): PersonalCredential<string> {
     return this.pick(userId, connectionId, (person) => person.claude);
   }
@@ -91,11 +95,9 @@ export class AgentGatewayPersonalCredentials {
 
   opencode(
     userId: string | null | undefined,
+    connectionId?: string,
   ): PersonalCredential<{ baseUrl: string; apiKey: string }> {
-    return this.pick(userId, undefined, (person) => ({
-      byId: new Map(),
-      ...(person.opencode === undefined ? {} : { default: person.opencode }),
-    }));
+    return this.pick(userId, connectionId, (person) => person.opencode);
   }
 
   /** Whether any person's own Codex or OpenCode login needs the Codex listener. */
@@ -104,7 +106,8 @@ export class AgentGatewayPersonalCredentials {
       (person) =>
         person.codex.default !== undefined ||
         person.codex.byId.size > 0 ||
-        person.opencode !== undefined,
+        person.opencode.default !== undefined ||
+        person.opencode.byId.size > 0,
     );
   }
 
@@ -147,13 +150,19 @@ export class AgentGatewayPersonalCredentials {
     const kept = new Set<PersonCodex>();
     const spillWrites: Array<() => Promise<void>> = [];
     for (const entry of next?.people ?? []) {
-      const person: Person = { claude: { byId: new Map() }, codex: { byId: new Map() } };
+      const person: Person = {
+        claude: { byId: new Map() },
+        codex: { byId: new Map() },
+        opencode: { byId: new Map() },
+      };
       if (entry.claude !== undefined) {
         person.claude.default = entry.claude.accessToken;
         if (entry.claude.connectionId !== undefined)
           person.claude.byId.set(entry.claude.connectionId, entry.claude.accessToken);
       }
-      if (entry.opencode !== undefined) person.opencode = { ...entry.opencode };
+      if (entry.opencode !== undefined) person.opencode.default = { ...entry.opencode };
+      for (const { connectionId, baseUrl, apiKey } of entry.openCodeAccounts ?? [])
+        person.opencode.byId.set(connectionId, { baseUrl, apiKey });
       const codexLogins: Array<
         { connectionId?: string; isDefault: boolean } & AgentGatewayCodexLogin
       > = [];

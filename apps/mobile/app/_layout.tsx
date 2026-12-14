@@ -7,6 +7,7 @@ import { startRuntimeDiagnostics, setRuntimeDiagnosticsScreen } from '../lib/run
 // Component styles use StyleSheet.create.
 import { VerityBubble } from '../components/VerityBubble';
 import { BrowserAlertHost } from '../components/ui/BrowserAlertHost';
+import { DevServerApprovalHost } from '../components/project/DevServerApprovalHost';
 import { installBrowserAlerts } from '../lib/browserAlerts';
 import { AppErrorBoundary } from '../components/AppErrorBoundary';
 import {
@@ -395,6 +396,7 @@ function HydratedRoot() {
               </>
             )}
             <BrowserAlertHost />
+            <DevServerApprovalHost />
           </KeyboardProvider>
         </SafeAreaProvider>
       </GestureHandlerRootView>

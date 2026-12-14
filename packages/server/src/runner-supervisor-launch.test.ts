@@ -322,14 +322,18 @@ describe('verity-runner supervisor runtime', () => {
     expect(spec.spawnOptions.env).not.toHaveProperty('INITIAL_AGENT_MODE');
   });
 
-  it('keeps project instructions out of isolated OpenCode knowledge turns', () => {
+  it('keeps project instructions out of isolated OpenCode knowledge turns', async () => {
+    const knowledgeHome = join(runtimeDir, 'isolated-home');
+    const config = join(knowledgeHome, 'config');
+    await mkdir(config, { recursive: true });
+    await writeFile(join(config, 'opencode.json'), JSON.stringify({ provider: { verity: {} } }));
     const spec = agentLaunchSpec(
       {
         command: 'opencode-acp',
         args: [],
         cwd: '/work/project',
         knowledgeIsolation: true,
-        knowledgeHome: '/run/verity/isolated-home',
+        knowledgeHome,
       },
       {
         agentUid: 1000,

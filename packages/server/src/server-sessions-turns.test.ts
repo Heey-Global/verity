@@ -27,6 +27,8 @@ import {
   isAttachmentBase64TotalSizeAllowed,
 } from './server.js';
 
+import { legacyAdministratorId } from './view-state-routes.js';
+
 describe('POST /sessions/:id/turns', () => {
   it('accepts a turn (202) and dispatches it to the conductor', async () => {
     dispatchTurn.mockResolvedValueOnce({ queued: false });
@@ -264,6 +266,42 @@ describe('POST /sessions/:id/turns', () => {
     );
   });
 
+  it('attributes a named OpenCode request on a single-user server to the instance owner', async () => {
+    dispatchTurn.mockResolvedValueOnce({ queued: false });
+    await ctx.store.upsertProject({
+      id: 'named-opencode-project',
+      owner: 'test',
+      repo: 'repo',
+      containerName: 'named-opencode',
+      state: 'active',
+    });
+    const connectionId = await ctx.store.userProviderConnections.add(
+      legacyAdministratorId,
+      'opencode',
+      {
+        credential: 'fixture-key',
+        baseUrl: 'https://provider.example/v1',
+        models: 'model-a',
+      },
+    );
+    const model = `verity-${connectionId}/model-a`;
+    await ctx.store.createSession({
+      sessionId: 's-named-opencode',
+      worktree: '/wt/opencode',
+      projectId: 'named-opencode-project',
+      model,
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/sessions/s-named-opencode/turns',
+      payload: { prompt: 'go' },
+    });
+    expect(res.statusCode, res.body).toBe(202);
+    expect(dispatchTurn).toHaveBeenCalledWith('s-named-opencode', 'go', expect.any(Object), {
+      initiatedBy: { userId: legacyAdministratorId },
+    });
+  });
+
   it('rejects a stored OpenCode model after its central configuration is removed', async () => {
     await ctx.store.upsertProject({
       id: 'p-turn-stale-opencode',
@@ -374,6 +412,57 @@ describe('POST /sessions/:id/turns', () => {
     expect(res.statusCode).toBe(202);
     expect(res.json()).toEqual({ sessionId: 's-control-turn', accepted: true, queued: false });
     expect(dispatchTurn).toHaveBeenCalledWith('s-control-turn', 'go', expect.any(Object));
+  });
+
+  it('reserves the Control OpenCode credential for the instance owner', async () => {
+    await ctx.store.updateVeritySettings({
+      opencodeBaseUrl: 'https://provider.example/v1',
+      opencodeApiKey: 'key',
+      opencodeModels: 'test-model',
+    });
+    await ctx.store.upsertProject({
+      id: 'control',
+      kind: 'control_plane',
+      owner: 'verity',
+      repo: 'control',
+      containerName: 'verity-control',
+      state: 'active',
+    });
+    await ctx.store.createSession({
+      sessionId: 'control-turn',
+      worktree: '/wt/control',
+      model: 'verity/test-model',
+      projectId: 'control',
+    });
+    await ctx.db
+      .insertInto('users')
+      .values({ id: 'second-admin', role: 'administrator', status: 'active' })
+      .execute();
+    const secondary = buildServer({ eventStore: ctx.store, bus, conductor });
+    secondary.addHook('onRequest', async (request) => {
+      request.localUserId = 'second-admin';
+    });
+    const input = {
+      method: 'POST' as const,
+      url: '/sessions/control-turn/turns',
+      payload: { prompt: 'go' },
+    };
+    try {
+      const catalog = await secondary.inject('/models?projectId=control');
+      expect(catalog.statusCode).toBe(200);
+      expect(catalog.json().models).not.toContain('verity/test-model');
+      expect(catalog.json().default).not.toBe('verity/test-model');
+      const ownerCatalog = await app.inject('/models?projectId=control');
+      expect(ownerCatalog.json().models).toContain('verity/test-model');
+      const refused = await secondary.inject(input);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error).toContain('instance owner');
+      expect(dispatchTurn).not.toHaveBeenCalled();
+      dispatchTurn.mockResolvedValueOnce({ queued: false });
+      expect((await app.inject(input)).statusCode).toBe(202);
+    } finally {
+      await secondary.close();
+    }
   });
 
   it('allows Codex model overrides for project-bound sessions', async () => {

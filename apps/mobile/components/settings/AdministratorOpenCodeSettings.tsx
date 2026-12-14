@@ -1,7 +1,8 @@
 import { type VerityClient } from '@verity/mobile';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text } from 'react-native';
 
+import { OpenCodeModelChoice } from './OpenCodeProviderSections';
 import {
   SecretPasteField,
   SettingsField,
@@ -9,7 +10,6 @@ import {
   SettingsPanel,
   SettingsSaveState,
   SettingsScaffold,
-  SettingsToggleRow,
 } from './SettingsChrome';
 import { settingsStyles as styles } from './settingsStyles';
 import {
@@ -39,38 +39,22 @@ export function AdministratorOpenCodeSettingsView({ client }: { client: VerityCl
   const text = useSettingsFields(client, TEXT_FIELDS);
   const secrets = useSecretFields(client, SECRET_FIELDS);
   const models = modelIds(settings?.opencodeModels);
-  const [query, setQuery] = useState('');
-  // Keep the opening order stable while switches and their saves update settings.
-  const openingOrder = useRef<string[] | null>(null);
-  const openingBoundary = useRef(0);
-  if (openingOrder.current === null && settings && models.length > 0) {
-    const initiallyDisabled = new Set(modelIds(settings?.opencodeDisabledModels));
-    openingBoundary.current = models.filter((model) => !initiallyDisabled.has(model)).length;
-    openingOrder.current = [
-      ...models.filter((model) => !initiallyDisabled.has(model)),
-      ...models.filter((model) => initiallyDisabled.has(model)),
-    ];
-  }
-  const visibleModels = (openingOrder.current ?? models).filter((model) =>
-    model.toLowerCase().includes(query.trim().toLowerCase()),
-  );
-  const dividerIndex = visibleModels.findIndex(
-    (model) => (openingOrder.current?.indexOf(model) ?? -1) >= openingBoundary.current,
-  );
   const [disabled, setDisabled] = useState(() => new Set<string>());
   const desiredDisabled = useRef(disabled);
   const pendingModelSaves = useRef(0);
   const writable = secretStatus === 'unlocked' || secretStatus === 'unmanaged';
-  const disabledModelCount = models.filter((model) => disabled.has(model)).length;
-  const allModelsEnabled = disabledModelCount === 0;
 
+  // The list opens once the saved choice is in place, so it opens in its order.
+  const [synced, setSynced] = useState(false);
+  const loaded = settings !== null && settings !== undefined;
   useEffect(() => {
     // Earlier queued responses must not undo choices still waiting to be saved.
     if (pendingModelSaves.current > 0) return;
     const next = new Set(modelIds(settings?.opencodeDisabledModels));
     desiredDisabled.current = next;
     setDisabled(next);
-  }, [settings?.opencodeDisabledModels]);
+    if (loaded) setSynced(true);
+  }, [settings?.opencodeDisabledModels, loaded]);
 
   const saveDisabled = (next: Set<string>) => {
     if (!writable) return;
@@ -134,70 +118,16 @@ export function AdministratorOpenCodeSettingsView({ client }: { client: VerityCl
         </SettingsPanel>
       </SettingsGroup>
 
-      <SettingsGroup
-        title="Models"
-        description="Choose which discovered models appear in sessions. Newly discovered models are enabled automatically."
-      >
-        {models.length === 0 ? (
-          <SettingsPanel>
-            <Text style={styles.reproHint}>
-              Save a working connection to load the provider's models.
-            </Text>
-          </SettingsPanel>
-        ) : (
-          <SettingsPanel>
-            <View style={styles.sectionHeaderRow}>
-              <Text style={styles.reproSubtitle}>
-                {String(models.length - disabledModelCount)} of {String(models.length)} enabled
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={!writable}
-                accessibilityState={{ disabled: !writable }}
-                style={!writable ? styles.buttonDisabled : undefined}
-                accessibilityLabel={allModelsEnabled ? 'Disable all models' : 'Enable all models'}
-                onPress={() => saveDisabled(allModelsEnabled ? new Set(models) : new Set())}
-              >
-                <Text style={styles.linkText}>
-                  {allModelsEnabled ? 'Disable all' : 'Enable all'}
-                </Text>
-              </Pressable>
-            </View>
-            {!writable ? (
-              <Text style={styles.reproHint}>Unlock credentials to change model availability.</Text>
-            ) : null}
-            <SettingsField
-              label="Search models"
-              accessibilityLabel="Search models"
-              value={query}
-              onChangeText={setQuery}
-              onBlur={() => {}}
-              placeholder="Search by model or provider…"
-            />
-            {visibleModels.length === 0 ? (
-              <Text style={styles.reproHint}>No models match your search.</Text>
-            ) : null}
-            {visibleModels.map((model, index) => (
-              <View key={model}>
-                {index === dividerIndex && dividerIndex > 0 ? (
-                  <View style={styles.modelGroupSeparator} testID="opencode-model-separator" />
-                ) : null}
-                <SettingsToggleRow
-                  label={model}
-                  value={!disabled.has(model)}
-                  disabled={!writable}
-                  onValueChange={(enabled) => {
-                    const next = new Set(desiredDisabled.current);
-                    if (enabled) next.delete(model);
-                    else next.add(model);
-                    saveDisabled(next);
-                  }}
-                />
-              </View>
-            ))}
-          </SettingsPanel>
-        )}
-      </SettingsGroup>
+      {synced ? (
+        <OpenCodeModelChoice
+          intro="Choose which models sessions on the instance provider offer. Models the provider adds later are enabled automatically."
+          catalog={models}
+          disabled={disabled}
+          onChange={saveDisabled}
+          editable={writable}
+          notice={writable ? undefined : 'Unlock credentials to change model availability.'}
+        />
+      ) : null}
 
       <SettingsSaveState dirty={text.dirty || secrets.dirty || error !== undefined} />
     </SettingsScaffold>

@@ -1,4 +1,6 @@
 import { capacityLeasesMigration } from './capacity-leases-migration.js';
+import { secretDestinationsMigration } from './secret-destinations-migration.js';
+import { projectCheckoutReplacementMigration } from './project-checkout-replacement-migration.js';
 import { brokeredToolApprovalMigration } from './brokered-tool-approval-migration.js';
 import { projectQAMigration } from './project-qa-migration.js';
 import { sessionMessageRecencyMigration } from './session-message-recency-migration.js';
@@ -809,3 +811,69 @@ migrations['0262_shared_opencode_turn_identity'] = sharedOpenCodeTurnIdentityMig
 migrations['0263_restrict_safe_secret_deletion'] = restrictSafeSecretDeletionMigration;
 migrations['0264_safe_secret_shares'] = safeSecretSharesMigration;
 migrations['0265_safe_key_escrow'] = safeKeyEscrowMigration;
+migrations['0266_secret_destinations'] = secretDestinationsMigration;
+migrations['0267_project_checkout_replacements'] = projectCheckoutReplacementMigration;
+
+migrations['0268_planning_open_code_model'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sessions add column planning_model text`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sessions drop column planning_model`.execute(db);
+  },
+};
+
+migrations['0269_managed_dev_server_device_approval'] = {
+  // The device-signed statement that lets a dev server with protected secrets start
+  // and restart until its signed end (ADR 0038). It holds no secret value.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table managed_dev_servers add column approved_device_approval jsonb`.execute(
+      db,
+    );
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table managed_dev_servers drop column approved_device_approval`.execute(db);
+  },
+};
+
+// OpenCode accounts remember which discovered models are switched off; models
+// the provider adds later stay on. Existing accounts keep every model.
+migrations['0270_opencode_disabled_models'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table provider_connections add column disabled_models text`.execute(db);
+    await sql`alter table shared_opencode_access add column disabled_models text`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table shared_opencode_access drop column disabled_models`.execute(db);
+    await sql`alter table provider_connections drop column disabled_models`.execute(db);
+  },
+};
+
+migrations['0271_safe_secret_pending_import'] = {
+  // A new value of a protected secret that the Safe may have committed before the Server
+  // stored it (ADR 0038): the import is kept until the Server has stored the value, so it
+  // can be replayed with the same signed statement. It holds no plaintext.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table safe_secrets add column pending_import jsonb`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table safe_secrets drop column pending_import`.execute(db);
+  },
+};
+migrations['0272_safe_decoys'] = {
+  // The trap secret Verity sets up in a project (ADR 0038), and whether someone turned
+  // the trap off there, so it is not set up again.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table safe_decoys (
+      project_id text primary key references projects(id) on delete cascade,
+      secret_id text unique references safe_secrets(id) on delete set null,
+      turned_off_by text,
+      turned_off_at timestamptz,
+      check ((turned_off_by is null) = (turned_off_at is null)),
+      check (secret_id is null or turned_off_at is null)
+    )`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table safe_decoys`.execute(db);
+  },
+};

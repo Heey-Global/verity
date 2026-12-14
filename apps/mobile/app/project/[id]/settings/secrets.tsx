@@ -11,6 +11,12 @@ import {
   useSafeSecretList,
 } from '../../../../components/settings/SafeSecretParts';
 import {
+  EmergencyStopGroup,
+  EmergencyStopNotice,
+  useEmergencyStop,
+} from '../../../../components/settings/SecretEmergencyStop';
+import { SecretTrapGroup } from '../../../../components/settings/SecretTrap';
+import {
   SettingsGroup,
   SettingsListPanel,
   SettingsMessage,
@@ -59,6 +65,8 @@ export function ProjectSecretsView({
   const [bindings, setBindings] = useState<ProjectDopplerBinding[] | null>(null);
   const [backupMissing, setBackupMissing] = useState(false);
   const [otherMembers, setOtherMembers] = useState(true);
+  const [people, setPeople] = useState<ReadonlyMap<string, string>>(new Map());
+  const [stop, setStop] = useEmergencyStop(client, projectId, manage);
 
   useFocusEffect(
     useCallback(() => {
@@ -77,7 +85,17 @@ export function ProjectSecretsView({
       if (manage)
         client
           .getProjectTeam(projectId)
-          .then((team) => active && setOtherMembers(team.members.length > 1))
+          .then((team) => {
+            if (!active) return;
+            setOtherMembers(team.members.length > 1);
+            setPeople(
+              new Map(
+                team.members.flatMap(({ userId, displayName }) =>
+                  displayName === null ? [] : [[userId, displayName] as const],
+                ),
+              ),
+            );
+          })
           .catch(() => active && setOtherMembers(true));
       return () => {
         active = false;
@@ -104,6 +122,12 @@ export function ProjectSecretsView({
       params: { id: projectId, secretId },
     });
   const defaultBinding = bindings?.find((binding) => binding.isDefault) ?? bindings?.[0];
+  const stopNames = {
+    viewerId: list?.viewerId,
+    person: (userId: string) => people.get(userId),
+    secret: (secretId: string) =>
+      (list?.secrets ?? []).find((secret) => secret.id === secretId)?.name,
+  };
 
   return (
     <SettingsScaffold
@@ -119,6 +143,13 @@ export function ProjectSecretsView({
           }
         : {})}
     >
+      <EmergencyStopNotice
+        client={client}
+        projectId={projectId}
+        state={stop}
+        names={stopNames}
+        onState={setStop}
+      />
       {backupMissing && own.length > 0 ? (
         <HintBox
           title="No backup"
@@ -147,7 +178,15 @@ export function ProjectSecretsView({
             <Row title={list === null ? 'Loading…' : 'No secrets yet'} leading={{ icon: 'key' }} />
           ) : (
             own.map((secret) =>
-              manage ? (
+              secret.decoy === true ? (
+                // Not opened: replaced, shared or unprotected, it would stop being a trap.
+                <Row
+                  key={secret.id}
+                  leading={{ icon: 'key' }}
+                  title={secret.name}
+                  subtitle="Trap · set up by Verity"
+                />
+              ) : manage ? (
                 <SettingsNavRow
                   key={secret.id}
                   icon="key"
@@ -214,6 +253,20 @@ export function ProjectSecretsView({
           </SettingsListPanel>
         </SettingsGroup>
       ) : null}
+      <EmergencyStopGroup
+        client={client}
+        projectId={projectId}
+        state={stop}
+        onState={setStop}
+        onError={setError}
+      />
+      <SecretTrapGroup
+        client={client}
+        projectId={projectId}
+        manage={manage}
+        onChanged={load}
+        onError={setError}
+      />
       {list !== null ? (
         <SecretValueSheet
           client={client}

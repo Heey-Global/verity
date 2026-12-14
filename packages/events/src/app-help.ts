@@ -194,7 +194,7 @@ export const APP_HELP_TOPICS: readonly AppHelpTopic[] = [
     title: 'OpenCode',
     summary: 'Use custom providers and models through OpenCode.',
     details:
-      'OpenCode lets sessions use additional model providers you configure yourself. Set up the providers and models on its settings screen, then choose them like any other model.',
+      'OpenCode lets sessions use any OpenAI-compatible provider. Add one or more providers with their address and API key under AI Account, then choose which of their models sessions offer; models a provider adds later are enabled automatically. An administrator can also share one provider with selected members under Managed AI accounts and choose its models for them.',
     appLink: 'verity://settings/services/opencode',
     docsPath: 'docs/getting-started.md',
     keywords: ['ai', 'provider', 'custom model', 'model'],

@@ -1,3 +1,4 @@
+import type { EventStore } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import type { ServerContext } from './server-context.js';
@@ -92,4 +93,28 @@ export function installWikiMaintenance(
       await wikiMaintenance?.stop();
     });
   }
+}
+
+/** The knowledge operations a Wiki maintenance run may call from its isolated turn. */
+const WIKI_MAINTENANCE_OPERATIONS: ReadonlySet<string> = new Set([
+  'read_wiki_page',
+  'read_wiki_occasions',
+  'close_wiki_occasions',
+  'propose_wiki',
+]);
+
+/** Whether a gateway call is one of those operations, from the maintenance session. */
+export async function isWikiMaintenanceCall(
+  store: Pick<EventStore, 'wikiMaintenance'>,
+  toolName: string,
+  request: unknown,
+  sessionId: string,
+): Promise<boolean> {
+  const operation = (request as { operation?: unknown } | null)?.operation;
+  return (
+    toolName === 'verity_knowledge' &&
+    typeof operation === 'string' &&
+    WIKI_MAINTENANCE_OPERATIONS.has(operation) &&
+    (await store.wikiMaintenance.isSession(sessionId))
+  );
 }

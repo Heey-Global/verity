@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   chmod,
   chown,
@@ -21,6 +21,7 @@ import {
   DEFAULT_RUNTIME_DIR,
   OPENCODE_STATE_DIR,
   SESSION_HOME_BUSY,
+  TURN_CAPABILITY_PATTERN,
   activeSessionHomes,
   isLocalConnectorUrl,
   isObject,
@@ -683,27 +684,29 @@ async function prepareKnowledgeIsolation(request, options, connectorUrl) {
       if (typeof configPath !== 'string')
         throw new Error('Wiki isolation requires configured OpenCode models');
       const config = JSON.parse(await readFile(configPath, 'utf8'));
-      const models = config?.provider?.verity?.models;
-      if (!models || typeof models !== 'object' || Array.isArray(models))
-        throw new Error('Invalid OpenCode model gateway configuration');
-      await writeConfig(
-        join(home, 'config', 'opencode.json'),
-        JSON.stringify({
-          autoupdate: false,
-          provider: {
-            verity: {
+      const provider = Object.fromEntries(
+        [...openCodeTurnProviders(config, request, options.env)].map(([name, apiKey]) => {
+          const { models } = config.provider[name];
+          if (!models || typeof models !== 'object' || Array.isArray(models))
+            throw new Error('Invalid OpenCode model gateway configuration');
+          return [
+            name,
+            {
               npm: '@opencode/ai/providers/openai-compatible',
               name: 'Verity',
-              options: {
-                baseURL: `${gateway.origin}/opencode`,
-                apiKey: 'verity-opencode-gateway-placeholder-v1',
-              },
+              options: { baseURL: `${gateway.origin}/opencode`, apiKey },
               models: Object.fromEntries(
                 Object.keys(models).map((model) => [model, { name: model }]),
               ),
             },
-          },
+          ];
         }),
+      );
+      if (Object.keys(provider).length === 0)
+        throw new Error('Invalid OpenCode model gateway configuration');
+      await writeConfig(
+        join(home, 'config', 'opencode.json'),
+        JSON.stringify({ autoupdate: false, provider }),
       );
     }
     // Transfer children before their 0700 parent, and the home itself last. No
@@ -870,10 +873,47 @@ export function restrictedOpenCodePermissions() {
   ];
 }
 
-export function restrictedOpenCodePolicies() {
+function openCodeProviderNames(config) {
+  return Object.keys(config?.provider ?? {}).filter(
+    (name) =>
+      name === 'verity' || /^verity-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(name),
+  );
+}
+
+export function openCodeTurnProviders(config, request, env) {
+  const placeholder = 'verity-opencode-gateway-placeholder-v1';
+  const names = openCodeProviderNames(config);
+  const scoped = new Map(
+    names
+      .filter((name) => name !== 'verity')
+      .map((name) => [name, `${placeholder}.${name.slice('verity-'.length)}`]),
+  );
+  const scopedKeys = new Set(scoped.values());
+  const providers = new Map();
+  const turnCapability = request.turnCapability;
+  const allowScoped =
+    typeof turnCapability === 'string' &&
+    TURN_CAPABILITY_PATTERN.test(turnCapability) &&
+    env?.VERITY_CONTROL_MEMORY_URL === undefined;
+  const turnBadge = allowScoped
+    ? createHash('sha256').update(`verity.opencode-turn.v1\0${turnCapability}`).digest('base64url')
+    : undefined;
+  for (const name of names) {
+    const key = name === 'verity' ? config.provider.verity?.options?.apiKey : scoped.get(name);
+    if (typeof key === 'string' && key.startsWith(`${placeholder}.`)) {
+      if (turnBadge !== undefined && scopedKeys.has(key))
+        providers.set(name, `${key}.${turnBadge}`);
+    } else if (name === 'verity') {
+      providers.set(name, placeholder);
+    }
+  }
+  return providers;
+}
+
+export function restrictedOpenCodePolicies(providers = ['verity']) {
   return [
     { action: 'provider.use', resource: '*', effect: 'deny' },
-    { action: 'provider.use', resource: 'verity', effect: 'allow' },
+    ...providers.map((resource) => ({ action: 'provider.use', resource, effect: 'allow' })),
     { action: 'tool.use', resource: '*', effect: 'deny' },
     { action: 'tool.use', resource: 'verity_*:*', effect: 'allow' },
     { action: 'skill.use', resource: '*', effect: 'deny' },
@@ -1092,7 +1132,7 @@ export async function materializeManagedAgentHome(request, options, connectorUrl
       await chown(path, process.getuid(), process.getgid());
       if (request.gatewayToolsOnly === true) {
         const config = JSON.parse(await readFile(path, 'utf8'));
-        config.policies = restrictedOpenCodePolicies();
+        config.policies = restrictedOpenCodePolicies(openCodeProviderNames(config));
         config.permissions = restrictedOpenCodePermissions();
         await policyWrite(path, JSON.stringify(config), { mode: 0o644 });
       }

@@ -34,6 +34,7 @@ import { useDeleteProject } from '../../../../lib/projectDelete';
 import { useNewDesignChoice } from '../../../../lib/homePreferences';
 import { projectAccess } from '../../../../lib/projectAccess';
 import { MyGitHubRow } from '../../../../components/settings/MyGitHub';
+import { useEmergencyStop } from '../../../../components/settings/SecretEmergencyStop';
 import { useProjectConnections } from '../../../../lib/useProjectConnections';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 import { Button, useTextPrompt } from '../../../../components/ui';
@@ -103,6 +104,13 @@ function ProjectSettingsIndexView({
     refresh: refreshConnections,
   } = useProjectConnections(client, projectId);
   const [deleting, remove] = useDeleteProject(client, setError);
+  // Before the early returns below: a hook. The Safe tells only people with Manage.
+  const viewerAccess = projectAccess(detail?.viewer);
+  const [stop] = useEmergencyStop(
+    client,
+    projectId,
+    detail !== undefined && (viewerAccess.manage || viewerAccess.administrator),
+  );
 
   if (loading && detail === undefined) {
     return (
@@ -293,7 +301,9 @@ function ProjectSettingsIndexView({
                 icon="key"
                 title="Secrets"
                 subtitle="Keys and tokens your agents can use"
-                value={String(secretCount)}
+                {...(stop?.stopped
+                  ? { status: { intent: 'needsSetup' as const, label: 'Stopped' } }
+                  : { value: String(secretCount) })}
                 onPress={() =>
                   router.push({
                     pathname: '/project/[id]/settings/secrets',

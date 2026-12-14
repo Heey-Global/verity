@@ -2,12 +2,17 @@ import type { AgentEvent } from '@verity/events';
 import {
   brokeredAuthSentence,
   brokeredHttpSummary,
+  plaintextReasonSentence,
+  secretDeliveryOf,
+  secretPlaintextEntries,
+  secretDestinationOffer,
   secretGrantScopes,
   spellOutBidiControls,
   trustedCliCommandLine,
   trustedCliInjectionSummary,
   trustedCliSummary,
   type PendingPermission,
+  type SecretDeliveryEntry,
   type StandingSecretGrantScope,
   type TrustedCliSummary,
 } from '@verity/mobile';
@@ -17,8 +22,19 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { Icon } from './Icon';
 import { PermissionRequestDetails } from './session/PermissionRequestDetails';
+import { SecretDestinationRemember, useMayRememberDestination } from './SecretDestinationRemember';
 import type { ReopenableStatus } from '../hooks/useReopenableSecretApprovals';
-import { ApprovalFlow, Button, Card, IconButton, PinnedScroll, StatusTag, Text } from './ui';
+import {
+  ApprovalFlow,
+  Button,
+  Card,
+  HintBox,
+  IconButton,
+  PinnedScroll,
+  Row,
+  StatusTag,
+  Text,
+} from './ui';
 
 type Request = Pick<PendingPermission, 'tool' | 'input' | 'secretSource'>;
 
@@ -78,13 +94,29 @@ export function SecretApprovalCard({
   actions,
   reopen,
   onDismiss,
+  pendingDetails,
+  title,
 }: {
+  pendingDetails?: ReactNode;
+  /** A program Verity starts for itself, such as a dev server, names what it starts. */
+  title?: string;
   request: Request;
   decision?: Decision;
   actions?: {
     disabled: boolean;
     deciding: boolean;
+    onceOnly?: boolean;
+    allowLabel?: string;
+    /** A protected secret (ADR 0038): one use, signed with Face ID; nothing to remember. */
+    signed?: boolean;
+    /** This device cannot approve, such as a browser; only Deny is offered. */
+    allowUnavailable?: boolean;
     allow: (scope?: StandingSecretGrantScope) => void;
+    /** Allow a card that delivers plaintext, confirming its warning was shown (ADR 0036).
+     *  Without it such a card cannot be allowed. */
+    allowPlaintext?: () => void;
+    /** Allow and store the card's host as its secrets' destination (ADR 0036). */
+    allowAndRemember?: () => void;
     deny: () => void;
   };
   /** Offered only for a request the server reports as reopenable: a denied one,
@@ -107,7 +139,31 @@ export function SecretApprovalCard({
   const isHttp = request.tool === 'verity_http_request';
   const http = isHttp ? brokeredHttpSummary(request.input) : null;
   const cli = isHttp ? null : trustedCliSummary(request.input);
-  const scopes = secretGrantScopes(request.tool);
+  // A host the Server offers to remember, only where the caller can send that decision.
+  const offer =
+    pending && actions?.allowAndRemember !== undefined && actions.signed !== true
+      ? secretDestinationOffer(request.input)
+      : null;
+  const mayRemember = useMayRememberDestination(offer);
+  const [remember, setRemember] = useState(false);
+  const remembering = remember && mayRemember === true;
+  // How each secret reaches the program, as the Server reports it for a command.
+  const delivery = cli
+    ? secretDeliveryOf(
+        (request.input as { secretDelivery?: unknown }).secretDelivery,
+        cli.secrets.map((secret) => secret.secretAlias),
+      )
+    : null;
+  // A report this app cannot read may hold plaintext it would not warn about: deny only.
+  const unreadable = delivery === 'unreadable';
+  const reported = delivery === 'unreadable' ? null : delivery;
+  const plaintext = secretPlaintextEntries(delivery).length > 0;
+  // Remembering is a one-off approval of its own, and plaintext is only ever allowed once;
+  // otherwise the usual choices stay.
+  const scopes =
+    remembering || plaintext || unreadable || actions?.signed === true
+      ? []
+      : secretGrantScopes(request.tool);
   const aliases = http
     ? [http.secretAlias]
     : (cli?.secrets.map((secret) => secret.secretAlias) ?? []);
@@ -124,7 +180,9 @@ export function SecretApprovalCard({
         style={styles.heading}
         accessibilityRole={pending ? 'alert' : undefined}
         accessibilityLabel={
-          pending ? `Approval required for ${isHttp ? 'a web request' : 'a program'}` : undefined
+          pending
+            ? `Approval required for ${title ?? (isHttp ? 'a web request' : 'a program')}`
+            : undefined
         }
       >
         <View style={styles.title}>
@@ -143,7 +201,7 @@ export function SecretApprovalCard({
             }
           />
           <Text variant="bodySmall" style={styles.emphasis}>
-            {isHttp ? 'Web request' : 'Run a program'}
+            {title ?? (isHttp ? 'Web request' : 'Run a program')}
           </Text>
         </View>
         <View style={styles.status}>
@@ -274,7 +332,8 @@ export function SecretApprovalCard({
             ) : null}
           </View>
         ) : null}
-        {pending && cli ? (
+        {pending && reported !== null ? <PlaceholderRows entries={reported} /> : null}
+        {pending && cli && delivery === null && pendingDetails === undefined ? (
           <View style={styles.hint}>
             <Icon name="info" size={16} color={theme.colors.textMuted} />
             <Text variant="subtitle" tone="default" style={styles.noteText}>
@@ -283,6 +342,24 @@ export function SecretApprovalCard({
           </View>
         ) : null}
       </Body>
+      {pending && pendingDetails !== undefined ? pendingDetails : null}
+      {/* Outside the scrolling body, so a warning stays in view next to its button. */}
+      {pending && reported !== null ? <PlaintextWarning entries={reported} /> : null}
+      {pending && unreadable ? (
+        <HintBox
+          title="Update the app"
+          message="This version cannot read how the secrets reach the program, so it cannot allow this request."
+        />
+      ) : null}
+      {offer !== null && mayRemember !== undefined ? (
+        <SecretDestinationRemember
+          offer={offer}
+          mayRemember={mayRemember}
+          remember={remember}
+          onRememberChange={setRemember}
+          disabled={actions?.disabled ?? true}
+        />
+      ) : null}
       {actions ? (
         <>
           <View style={styles.actions}>
@@ -294,16 +371,36 @@ export function SecretApprovalCard({
               disabled={actions.disabled}
               onPress={actions.deny}
             />
-            <Button
-              label="Allow once"
-              size="small"
-              icon="check"
-              disabled={actions.disabled}
-              loading={actions.deciding}
-              onPress={() => actions.allow()}
-            />
+            {actions.allowUnavailable ? null : (
+              <Button
+                label={`${
+                  plaintext
+                    ? actions.signed && actions.allowLabel !== undefined
+                      ? `${actions.allowLabel} plaintext`
+                      : 'Allow plaintext once'
+                    : remembering
+                      ? 'Allow and remember'
+                      : (actions.allowLabel ?? 'Allow once')
+                }${actions.signed ? ' with Face ID' : ''}`}
+                size="small"
+                icon="check"
+                disabled={
+                  actions.disabled ||
+                  unreadable ||
+                  (plaintext && actions.allowPlaintext === undefined)
+                }
+                loading={actions.deciding}
+                onPress={() =>
+                  plaintext
+                    ? actions.allowPlaintext?.()
+                    : remembering && actions.allowAndRemember
+                      ? actions.allowAndRemember()
+                      : actions.allow()
+                }
+              />
+            )}
           </View>
-          {scopes.length > 0 ? (
+          {!actions.onceOnly && scopes.length > 0 ? (
             <View style={styles.actions}>
               {scopes.includes('session') ? (
                 <Button
@@ -343,6 +440,36 @@ export function SecretApprovalCard({
         </View>
       ) : null}
     </Card>
+  );
+}
+
+/** One row per placeholder with the hosts it is bound to. */
+function PlaceholderRows({ entries }: { entries: readonly SecretDeliveryEntry[] }) {
+  return entries.map((entry, index) =>
+    entry.delivery === 'placeholder' ? (
+      <Row
+        key={`${index}:${entry.reference}`}
+        leading={{ icon: 'shield' }}
+        title={spellOutValue(`Placeholder → ${entry.destinations.join(', ')}`)}
+        subtitle={spellOutValue(entry.reference)}
+        wrap
+      />
+    ) : null,
+  );
+}
+
+/** One warning for every secret the program receives in plaintext, with each reason. */
+function PlaintextWarning({ entries }: { entries: readonly SecretDeliveryEntry[] }) {
+  const plaintext = secretPlaintextEntries(entries);
+  if (plaintext.length === 0) return null;
+  const reasons = plaintext.map((entry) =>
+    spellOutValue(`${entry.reference} · ${plaintextReasonSentence(entry.reason)}`),
+  );
+  return (
+    <HintBox
+      title="Plaintext access"
+      message={`${reasons.join('\n')}\n\nThe program receives the actual secret value and can read, copy, and save it.`}
+    />
   );
 }
 

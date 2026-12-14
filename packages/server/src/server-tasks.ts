@@ -1,3 +1,4 @@
+import { parseOpenCodeModel } from './opencode-access.js';
 import type { FastifyInstance } from 'fastify';
 import type { AgentEvent } from '@verity/events';
 import type { ServerContext } from './server-context.js';
@@ -55,7 +56,7 @@ export function installTasks(app: FastifyInstance, ctx: ServerContext, wiring: T
       // Capture context, not destination project defaults, determines the model.
       const policyProject = selected.projectId ?? task.projectId;
       if (policyProject && (await projectAgentRejection(model, policyProject))) return undefined;
-      if (model.startsWith('codex/') || model.startsWith('verity/'))
+      if (model.startsWith('codex/') || parseOpenCodeModel(model) !== undefined)
         return directQueryFor(person)({
           model,
           prompt,

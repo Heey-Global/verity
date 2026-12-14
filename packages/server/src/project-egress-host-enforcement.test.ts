@@ -281,7 +281,10 @@ it.each([false, true])(
     f.readForAdmission.mockRejectedValueOnce(new Error('database unavailable'));
     await expect(
       host.execute({ operation: 'refresh-direct', projectId: 'a', generation: 'g1' }),
-    ).rejects.toThrow('database unavailable');
+    ).rejects.toMatchObject({
+      reason: 'direct_refresh_failed',
+      cause: expect.objectContaining({ message: 'database unavailable' }),
+    });
     expect(f.deadline.clearRelay).not.toHaveBeenCalled();
     expect(f.apply.mock.calls.at(-1)![0]).toContain('tcp dport { 53, 8080, 8443 }');
     await expect(
@@ -290,7 +293,10 @@ it.each([false, true])(
     inspectTransport.mockRejectedValueOnce(new Error('endpoint changed'));
     await expect(
       host.execute({ operation: 'refresh-direct', projectId: 'a', generation: 'g1' }),
-    ).rejects.toThrow('endpoint changed');
+    ).rejects.toMatchObject({
+      reason: 'direct_transport_inspection_failed',
+      cause: expect.objectContaining({ message: 'endpoint changed' }),
+    });
     expect(f.deadline.clearRelay).toHaveBeenCalled();
   },
 );
@@ -415,7 +421,10 @@ it('fences existing packet grants before inventory ACK and leaves unchanged hear
   now = 25_001;
   await expect(
     host.execute({ operation: 'refresh-direct', projectId: 'a', generation: 'g1' }),
-  ).rejects.toThrow('System inventory expired');
+  ).rejects.toMatchObject({
+    reason: 'direct_refresh_failed',
+    cause: expect.objectContaining({ message: 'System inventory expired' }),
+  });
   expect(f.deadline.arm).toHaveBeenCalledOnce();
   expect(f.deadline.revoke.mock.calls.length).toBeGreaterThan(revokes);
 });

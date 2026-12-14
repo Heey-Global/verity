@@ -1,9 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const safe = vi.hoisted(() => ({
-  operations: new Set(['use-http', 'release', 'builtin']),
+  operations: new Set([
+    'use-http',
+    'release',
+    'builtin',
+    'secret-protection',
+    'protected-delivery',
+  ]),
   useSecretHttp: vi.fn(),
   releaseSecretValue: vi.fn(),
+  releaseSafeCliSecrets: vi.fn(),
 }));
 vi.mock('@verity/vault', async (original) => {
   const vault = await original<typeof import('@verity/vault')>();
@@ -17,6 +24,7 @@ vi.mock('@verity/vault', async (original) => {
     },
     useSecretHttp: safe.useSecretHttp,
     releaseSecretValue: safe.releaseSecretValue,
+    releaseSafeCliSecrets: safe.releaseSafeCliSecrets,
   };
 });
 
@@ -28,9 +36,11 @@ import { createSecretAccess, type BuiltinSecretReader } from './secret-access.js
 import { referencedSnapshot } from './brokered-http-tool.js';
 import {
   createManagedDevServerSecretResolver,
-  managedDevServerProviderSnapshot,
+  managedDevServerDeliverySnapshot,
 } from './managed-dev-server-secrets.js';
+import { NO_SECRET_DESTINATIONS } from './secret-destination-policy.js';
 import { createInMemorySecretAuditLog } from './secret-audit-log.js';
+import { NO_DEV_SERVER_PLACEHOLDERS } from './managed-dev-server-placeholders.test-helper.js';
 
 const doppler: ProjectDopplerBinding = {
   id: 'b1',
@@ -83,7 +93,15 @@ const request = {
 } as const;
 
 beforeEach(() => {
-  safe.operations = new Set(['use-http', 'release', 'builtin']);
+  safe.operations = new Set([
+    'use-http',
+    'release',
+    'builtin',
+    'secret-protection',
+    'protected-delivery',
+    'device-approval',
+  ]);
+  safe.releaseSafeCliSecrets.mockReset().mockResolvedValue([]);
   safe.useSecretHttp.mockReset().mockResolvedValue({ status: 200, body: null });
   safe.releaseSecretValue.mockReset().mockResolvedValue(Buffer.from('value'));
 });
@@ -104,7 +122,24 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
     expect(safe.useSecretHttp).toHaveBeenCalledWith(
       expect.objectContaining({
         secrets: [{ reference: 'API_TOKEN', storage: 'builtin', ...stored }],
+        requireProtection: true,
       }),
+    );
+  });
+
+  it('hands the Safe the statement signed on a device, which only the Safe can check', async () => {
+    const { access } = setup();
+    const deviceApproval = { signature: 'signed' } as never;
+    await access.useHttp({
+      request,
+      projectId: 'p1',
+      ...person,
+      bindings: [builtin],
+      consumeApproval: async () => true,
+      deviceApproval,
+    });
+    expect(safe.useSecretHttp).toHaveBeenCalledWith(
+      expect.objectContaining({ approval: deviceApproval }),
     );
   });
 
@@ -118,7 +153,10 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
     expect(Buffer.from(value).toString()).toBe('value');
     expect(dopplerToken).not.toHaveBeenCalled();
     expect(safe.releaseSecretValue).toHaveBeenCalledWith(
-      expect.objectContaining({ source: { storage: 'builtin', ...stored } }),
+      expect.objectContaining({
+        requireProtection: true,
+        source: { storage: 'builtin', ...stored },
+      }),
     );
 
     await access.recordUse?.({
@@ -138,26 +176,84 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
 
   // A gateway without its master key cannot open the value. Asking anyway would turn a
   // configuration problem into a confusing refusal from the Safe.
-  it('fails as an outdated Safe before reading anything when the Safe cannot open built-in secrets', async () => {
-    safe.operations.delete('builtin');
-    const readBuiltin = vi.fn(async () => stored);
-    const { access } = setup(readBuiltin);
-    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  it.each(['builtin', 'protected-delivery'])(
+    'refuses built-in delivery when the gateway lacks %s',
+    async (operation) => {
+      safe.operations.delete(operation);
+      const readBuiltin = vi.fn(async () => stored);
+      const { access } = setup(readBuiltin);
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await expect(
+        access.release([builtin], { projectId: 'p1', reference: 'API_TOKEN', person }),
+      ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
+      await expect(
+        access.useHttp({
+          request,
+          projectId: 'p1',
+          ...person,
+          bindings: [builtin],
+          consumeApproval: async () => true,
+        }),
+      ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
+      expect(readBuiltin).not.toHaveBeenCalled();
+      expect(safe.releaseSecretValue).not.toHaveBeenCalled();
+      error.mockRestore();
+    },
+  );
+
+  // The Safe matches each delivery to the request entry at the same index by reference;
+  // a source without it, or a Doppler token among them, is refused as a whole.
+  it('releases a signed command from built-in sources only, in request order', async () => {
+    const { access, dopplerToken } = setup();
+    const approval = { signature: 'signed' } as never;
+    const request = {
+      command: ['/usr/bin/example'],
+      secrets: [
+        { secretAlias: 'API_TOKEN', env: 'A' },
+        { secretAlias: 'API_TOKEN', env: 'B' },
+      ],
+    };
+    const placeholder = {
+      purpose: 'cli' as const,
+      projectId: 'p1',
+      peerFingerprint: 'a'.repeat(64),
+      destinations: ['api.example.com'],
+      ttlSeconds: 900,
+    };
+    await access.releaseCli({
+      projectId: 'p1',
+      bindings: [doppler, builtin],
+      person,
+      request,
+      approval,
+      deliveries: [
+        { reference: 'API_TOKEN', delivery: 'placeholder', placeholder },
+        { reference: 'API_TOKEN', delivery: 'plaintext' },
+      ],
+    });
+    const source = { reference: 'API_TOKEN', storage: 'builtin', ...stored };
+    expect(safe.releaseSafeCliSecrets).toHaveBeenCalledWith({
+      socketPath: '/run/safe.sock',
+      projectId: 'p1',
+      request,
+      approval,
+      deliveries: [
+        { delivery: 'placeholder', source, placeholder },
+        { delivery: 'plaintext', source },
+      ],
+    });
     await expect(
-      access.release([builtin], { projectId: 'p1', reference: 'API_TOKEN', person }),
-    ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
-    await expect(
-      access.useHttp({
-        request,
+      access.releaseCli({
         projectId: 'p1',
-        ...person,
-        bindings: [builtin],
-        consumeApproval: async () => true,
+        bindings: [doppler, builtin],
+        person,
+        request: { ...request, secrets: [{ secretAlias: 'acme/prd/DB_URL', env: 'A' }] },
+        approval,
+        deliveries: [{ reference: 'acme/prd/DB_URL', delivery: 'plaintext' }],
       }),
-    ).rejects.toBeInstanceOf(SecretSafeOutdatedError);
-    expect(readBuiltin).not.toHaveBeenCalled();
-    expect(safe.releaseSecretValue).not.toHaveBeenCalled();
-    error.mockRestore();
+    ).rejects.toThrow(/not stored in Verity, so it cannot share a command/u);
+    expect(safe.releaseSafeCliSecrets).toHaveBeenCalledTimes(1);
+    expect(dopplerToken).not.toHaveBeenCalled();
   });
 
   it('refuses a built-in secret when no reader is wired', async () => {
@@ -282,10 +378,14 @@ describe('the check when a built-in secret is read for use', () => {
       { env: 'TOKEN', secretAlias: 'API_TOKEN' },
       { env: 'DATABASE', secretAlias: 'acme/prd/DB_URL' },
     ];
-    const authority = managedDevServerProviderSnapshot(sources, bindings).authority;
+    const authority = (
+      await managedDevServerDeliverySnapshot(NO_SECRET_DESTINATIONS, sources, bindings)
+    ).authority;
     const { store } = reader({ row: { ...row, usage: 'everyone' }, canCode: false });
     const release = vi.fn<ReturnType<typeof setup>['access']['release']>();
     const launch = createManagedDevServerSecretResolver({
+      placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+      destinations: NO_SECRET_DESTINATIONS,
       getProjectBindings: async () => sources,
       secretAccess: { release, recordUse: undefined },
       authorizeBuiltinSnapshot: (projectId, snapshot, caller) =>
@@ -296,7 +396,7 @@ describe('the check when a built-in secret is read for use', () => {
           'userId' in caller ? caller.userId : null,
         ),
     });
-    await expect(launch('p1', bindings, authority, 'user-1')).rejects.toThrow(
+    await expect(launch('p1', bindings, authority, 'user-1', 'instance-1')).rejects.toThrow(
       'No server was started',
     );
     expect(release).not.toHaveBeenCalled();
@@ -322,7 +422,9 @@ describe('the check when a built-in secret is read for use', () => {
   ])('enforces $rule before consent and across web, CLI and dev-server delivery', async (entry) => {
     const snapshot = referencedSnapshot([builtin], ['API_TOKEN']);
     const bindings = [{ env: 'TOKEN', secretAlias: 'API_TOKEN' }];
-    const authority = managedDevServerProviderSnapshot([builtin], bindings).authority;
+    const authority = (
+      await managedDevServerDeliverySnapshot(NO_SECRET_DESTINATIONS, [builtin], bindings)
+    ).authority;
     for (const [rights, userId, allowed] of [
       [entry.rights, 'user-1', true],
       [entry.denied, entry.rule === 'owner' ? 'user-2' : 'user-1', false],
@@ -331,6 +433,8 @@ describe('the check when a built-in secret is read for use', () => {
       const { read, store } = reader({ row: entry.row, ...rights, turnUserId: userId });
       const { access } = setup(read);
       const devServer = createManagedDevServerSecretResolver({
+        placeholders: NO_DEV_SERVER_PLACEHOLDERS,
+        destinations: NO_SECRET_DESTINATIONS,
         getProjectBindings: async () => [builtin],
         secretAccess: access,
       });
@@ -345,7 +449,7 @@ describe('the check when a built-in secret is read for use', () => {
             consumeApproval: async () => true,
           }),
         () => access.release([builtin], { projectId: 'p1', person, reference: 'API_TOKEN' }),
-        () => devServer('p1', bindings, authority, userId),
+        () => devServer('p1', bindings, authority, userId, 'instance-1'),
       ];
       safe.releaseSecretValue.mockImplementation(async () => Buffer.from('value'));
       for (const check of checks) {

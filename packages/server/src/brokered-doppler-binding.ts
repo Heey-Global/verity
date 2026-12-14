@@ -37,11 +37,19 @@ const snapshotSchema = z
       .array(z.union([bindingSchema, builtinSchema]))
       .min(1)
       .max(16),
+    /** The references a command receives as their value (ADR 0036), sorted; absent when
+     *  none, so an approval of a call without plaintext keeps its earlier form. */
+    plaintext: z.array(z.string().min(1)).min(1).max(16).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    ({ plaintext }) =>
+      plaintext === undefined || plaintext.every((ref, i) => i === 0 || plaintext[i - 1]! < ref),
+  );
 
-/** What an approval of a secret tool call is bound to (ADR 0031, ADR 0035): the
- *  Doppler bindings and built-in secrets that call reads from. */
+/** What an approval of a secret tool call is bound to (ADR 0031, ADR 0035, ADR 0036): the
+ *  Doppler bindings and built-in secrets that call reads from, and which of its secrets
+ *  a command receives in plaintext. */
 export type BrokeredDopplerBinding = z.infer<typeof snapshotSchema>;
 type SnapshotEntry = BrokeredDopplerBinding['bindings'][number];
 type DopplerEntry = z.infer<typeof bindingSchema>;
@@ -66,8 +74,32 @@ export function builtinGrantIdPrefix(secretId: string): string {
 
 export function brokeredDopplerSnapshot(
   bindings: readonly (ApprovedDopplerBinding | ApprovedBuiltinSecret)[],
+  plaintext: readonly string[] = [],
 ): BrokeredDopplerBinding {
-  return snapshotSchema.parse({ bindings });
+  const sorted = [...new Set(plaintext)].sort();
+  return snapshotSchema.parse({ bindings, ...(sorted.length === 0 ? {} : { plaintext: sorted }) });
+}
+
+/** The references an approval lets a command receive in plaintext (ADR 0036). */
+export function snapshotPlaintext(snapshot: BrokeredDopplerBinding | undefined): readonly string[] {
+  return snapshot?.plaintext ?? [];
+}
+
+/** Whether a call may be covered by, and may create, a reusable grant: a secret tool
+ *  whose approval lets no command receive plaintext. */
+export function reusableSecretConsent(toolName: string, snapshot: string | undefined): boolean {
+  return (
+    (toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
+    !snapshotHasPlaintext(snapshot)
+  );
+}
+
+/** Whether an approval's snapshot string lets a command receive plaintext. Such an
+ *  approval is single-use and confirmed by the app that showed the warning. */
+export function snapshotHasPlaintext(snapshot: string | undefined): boolean {
+  return (
+    snapshot !== undefined && snapshotPlaintext(tryParseBrokeredDopplerBinding(snapshot)).length > 0
+  );
 }
 
 /** Obsolete receipts without a binding row ID must be submitted again. */
@@ -92,8 +124,10 @@ export function legacyDopplerApprovalSnapshot(
 ): string | undefined {
   const current = tryParseBrokeredDopplerBinding(snapshot);
   const binding = current?.bindings[0];
+  // An approval from before plaintext approvals never covers plaintext.
   if (
     current?.bindings.length !== 1 ||
+    current.plaintext !== undefined ||
     binding === undefined ||
     isBuiltinEntry(binding) ||
     binding?.connectionId !== LEGACY_DOPPLER_CONNECTION_ID ||
@@ -195,12 +229,13 @@ export function brokeredDopplerSnapshotApplies(
 
 /** Key and binding order carry no meaning; only the bound sources do. */
 function canonicalSnapshot(snapshot: BrokeredDopplerBinding): string {
-  const { bindings } = snapshotSchema.parse(snapshot);
-  return JSON.stringify(
-    [...bindings].sort((a, b) =>
-      a.bindingId < b.bindingId ? -1 : a.bindingId > b.bindingId ? 1 : 0,
-    ),
+  const { bindings, plaintext } = snapshotSchema.parse(snapshot);
+  const sorted = [...bindings].sort((a, b) =>
+    a.bindingId < b.bindingId ? -1 : a.bindingId > b.bindingId ? 1 : 0,
   );
+  // A different plaintext set is a different approval: a destination removed since then
+  // would otherwise send a value the person approved as a placeholder.
+  return JSON.stringify(plaintext === undefined ? sorted : { bindings: sorted, plaintext });
 }
 
 export function assertBrokeredDopplerBinding(
@@ -211,6 +246,27 @@ export function assertBrokeredDopplerBinding(
   if (approved !== undefined && canonicalSnapshot(current) !== canonicalSnapshot(approved)) {
     throw new Error('Doppler access changed after approval; submit the operation again');
   }
+}
+
+/**
+ * For a command about to run: the same sources as approved, and plaintext only for
+ * secrets the approval named as plaintext (ADR 0036). Fewer is fine, since a secret that
+ * gained a destination since then goes out as a placeholder instead.
+ */
+export function assertApprovedPlaintext(
+  current: BrokeredDopplerBinding | undefined,
+  approved: BrokeredDopplerBinding | undefined,
+): asserts current is BrokeredDopplerBinding {
+  if (current === undefined || approved === undefined)
+    return assertBrokeredDopplerBinding(current, approved);
+  assertBrokeredDopplerBinding({ bindings: current.bindings }, { bindings: approved.bindings });
+  const allowed = new Set(snapshotPlaintext(approved));
+  if (snapshotPlaintext(current).some((reference) => !allowed.has(reference)))
+    throw new Error(
+      'A secret would go out in plaintext although the approval did not allow that, for ' +
+        'example because it lost its destinations. Nothing ran and no secret value was ' +
+        'exposed; submit the command again.',
+    );
 }
 
 /**

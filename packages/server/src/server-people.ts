@@ -1,4 +1,10 @@
-import { openCodeAccessFor, openCodeProviderFor } from './opencode-access.js';
+import {
+  controlOpenCodeModelRefusal,
+  openCodeAccessFor,
+  openCodeModelIds,
+  openCodeProvidersFor,
+  parseOpenCodeModel,
+} from './opencode-access.js';
 import { installSharedOpenCode } from './shared-opencode-routes.js';
 import {
   installManagedProviderAccounts,
@@ -40,16 +46,12 @@ import {
 } from './server-support.js';
 import type { ServerContext } from './server-context.js';
 import type { AgentLoginService } from './agent-login.js';
-import type { ModelList } from './server-types.js';
 
 // People in shared projects, as the Server wires them (ADR 0023): each person's own
 // accounts, models and settings routes. Installed from buildServer
 // (docs/adr/0029-module-boundaries-and-file-size.md).
 
-type AvailableModels = (options?: {
-  allowLegacyCodexFallback?: boolean;
-  viewer?: string | undefined;
-}) => Promise<ModelList>;
+type AvailableModels = import('./server-models.js').ServerModels['availableModels'];
 
 /**
  * Each account's own quota probe (ADR 0023 §3, §3a): the instance probes serve
@@ -144,20 +146,26 @@ export async function modelAccounts(store: EventStore, viewer: string | undefine
     settings?.opencodeBaseUrl?.trim() && settings.opencodeApiKey?.trim()
       ? selectedOpenCodeModels(settings)
       : [];
-  // Their own key, else the shared access granted to them (ADR 0023 §3b).
-  const openCode = viewer === undefined ? undefined : await openCodeProviderFor(store, viewer);
+  const providers = viewer === undefined ? [] : await openCodeProvidersFor(store, viewer);
+  const legacyModels = usesInstance
+    ? instanceOpenCode
+    : (providers[0]?.models ?? '').split('\n').filter(Boolean);
+  const legacyIds = openCodeModelIds({ models: legacyModels.join('\n') });
+  const primary =
+    usesInstance && legacyIds.length > 0
+      ? legacyIds[0]
+      : providers[0] === undefined
+        ? legacyIds[0]
+        : (openCodeModelIds(providers[0])[0] ?? legacyIds[0]);
   return {
     claude:
       owns('claude') ||
       (usesInstance && (settings?.claudeCodeOauthCredentialsJson ?? '').trim().length > 0),
     codex: owns('codex') || (usesInstance && (settings?.codexAuthJson ?? '').trim().length > 0),
-    // A person's own OpenCode provider replaces the instance one for them.
-    openCode:
-      openCode !== undefined
-        ? (openCode.models ?? '').split('\n').filter(Boolean)
-        : usesInstance
-          ? instanceOpenCode
-          : [],
+    openCode: usesInstance
+      ? [...legacyIds, ...providers.flatMap(openCodeModelIds)]
+      : [...providers.flatMap(openCodeModelIds), ...legacyIds],
+    openCodeDefault: primary,
   };
 }
 
@@ -195,9 +203,26 @@ export function sharedProjectPeople(
       isProjectSessionModel(model) &&
       isModelAllowedForProject(model, settings);
     const preferences = deps.eventStore.userProviderConnections;
+    const chosen = await preferences.sessionModel(session.sessionId, viewer);
+    // Keep an explicit account choice after revocation so turn preparation can
+    // show the reason instead of sending the prompt to a different provider.
+    if (
+      chosen !== null &&
+      parseOpenCodeModel(chosen)?.connectionId !== undefined &&
+      isModelAllowedForProject(chosen, settings)
+    )
+      return chosen;
+    if (viewer === legacyAdministratorId && session.model.startsWith('verity/'))
+      return chosen !== null && usable(chosen) ? chosen : session.model;
+    if (
+      parseOpenCodeModel(session.model)?.connectionId !== undefined &&
+      isModelAllowedForProject(session.model, settings) &&
+      (await deps.eventStore.sessionPeople.creator(session.sessionId)) === viewer
+    )
+      return chosen !== null && usable(chosen) ? chosen : session.model;
     return preselectModel(
       [
-        await preferences.sessionModel(session.sessionId, viewer),
+        chosen,
         session.model,
         await preferences.projectDefaultModel(viewer, projectId),
         await preferences.lastModel(viewer, projectId),
@@ -252,9 +277,16 @@ export function sharedProjectPeople(
     viewer: string,
     model: string,
   ): Promise<string | undefined> =>
-    (await sharedProject(session.projectId))
-      ? personModelRefusal(deps.eventStore, session.projectId!, viewer, model)
-      : undefined;
+    (deps.turnCredentials?.namedOpenCodeEnabled === false &&
+    parseOpenCodeModel(model)?.connectionId !== undefined
+      ? 'Personal OpenCode accounts require Runner Supervisor and Agent Gateway.'
+      : undefined) ??
+    (await controlOpenCodeModelRefusal(deps.eventStore, model, session.projectId, viewer)) ??
+    (session.projectId !== null &&
+    (parseOpenCodeModel(model)?.connectionId !== undefined ||
+      (await sharedProject(session.projectId)))
+      ? personModelRefusal(deps.eventStore, session.projectId, viewer, model)
+      : undefined);
   return {
     sharedProject,
     personSessionModel,
@@ -283,18 +315,19 @@ export function peopleDirectQueries(ctx: ServerContext, availableModels: Availab
         (await availableModels({ viewer: userId })).modelOrder?.find(
           (id) => id.startsWith('codex/') && id !== CODEX_DEFAULT_MODEL,
         ),
-      openCode: async () => {
-        // Their own key or the shared access granted to them; the instance
-        // owner's is the instance one.
-        const access =
-          userId === undefined ? undefined : await openCodeAccessFor(deps.eventStore, userId);
+      openCode: async (connectionId) => {
+        if (connectionId === undefined && instance) {
+          const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
+          const baseUrl = settings?.opencodeBaseUrl?.trim();
+          const apiKey = settings?.opencodeApiKey?.trim();
+          return baseUrl && apiKey ? { baseUrl, apiKey } : undefined;
+        }
+        if (userId === undefined) return undefined;
+        const access = await openCodeAccessFor(deps.eventStore, userId, connectionId);
         const ownUrl = access?.baseUrl?.trim();
-        if (access !== undefined && ownUrl) return { baseUrl: ownUrl, apiKey: access.apiKey };
-        if (!instance) return undefined;
-        const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
-        const baseUrl = settings?.opencodeBaseUrl?.trim();
-        const apiKey = settings?.opencodeApiKey?.trim();
-        return baseUrl && apiKey ? { baseUrl, apiKey } : undefined;
+        return access !== undefined && ownUrl
+          ? { baseUrl: ownUrl, apiKey: access.apiKey }
+          : undefined;
       },
     });
   };
@@ -340,6 +373,7 @@ export function installPeople(
     store: deps.eventStore,
     agentLogin,
     administratorAccounts,
+    namedOpenCodeEnabled: deps.turnCredentials?.namedOpenCodeEnabled,
     ...(deps.secretCipher !== undefined ? { secretCipher: deps.secretCipher } : {}),
     listOpenCodeModels: (baseUrl, apiKey) => fetchOpenCodeModels(baseUrl, apiKey),
     persist: persistPersonal,

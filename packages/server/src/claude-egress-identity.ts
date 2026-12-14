@@ -10,6 +10,7 @@ import {
   sandboxEgressMaterial,
   type EgressCa,
   type GatewayMtlsMaterial,
+  type PlaceholderCaMaterial,
   type PemCertificate,
   type ProjectClientCertificate,
   type SandboxEgressMaterial,
@@ -83,8 +84,12 @@ export interface ClaudeEgressIdentityOptions {
   onBindingsChanged?: (bindings: readonly ClaudeEgressPeerBinding[]) => void | Promise<void>;
   /** Activates a rotated gateway leaf while the existing CA remains authoritative.
    * CA rollover needs coordinated old/new client overlap and is intentionally not
-   * live-reloaded through this callback. */
-  onGatewayLeafChanged?: (material: ClaudeEgressMtlsMaterial) => void | Promise<void>;
+   * live-reloaded through this callback. `placeholderCa` is the CA the leaf was
+   * issued by, with its key, for the placeholder gateway (ADR 0036). */
+  onGatewayLeafChanged?: (
+    material: ClaudeEgressMtlsMaterial,
+    placeholderCa: PlaceholderCaMaterial,
+  ) => void | Promise<void>;
 }
 
 const DEFAULT_ROTATE_BEFORE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
@@ -118,11 +123,10 @@ export function createClaudeEgressIdentityService(
     expiresAt.getTime() - now().getTime() > rotateBeforeExpiryMs;
 
   const emitGatewayLeaf = async (ca: EgressCa, gateway: PemCertificate): Promise<void> => {
-    await options.onGatewayLeafChanged?.({
-      ca: ca.caCertPem,
-      cert: gateway.certPem,
-      key: gateway.keyPem,
-    });
+    await options.onGatewayLeafChanged?.(
+      { ca: ca.caCertPem, cert: gateway.certPem, key: gateway.keyPem },
+      { cert: ca.caCertPem, key: ca.caKeyPem },
+    );
   };
 
   // Push the current binding set to the live registry (if wired) after a client

@@ -1,5 +1,4 @@
 import { createEmbeddedConductor } from './embedded-conductor.js';
-import { listProjectSecretSources } from './project-secret-sources.js';
 import { createEmbeddedAudit, createEmbeddedAuditBindings } from './embedded-audit.js';
 import { createEmbeddedProjectRuntimeBindings } from './embedded-project-runtime.js';
 import {
@@ -136,7 +135,6 @@ import {
   installEmbeddedBuildStorage,
 } from './embedded-build-storage.js';
 import { createProjectImageReferences } from './derived-image-references.js';
-import * as devServerSecrets from './managed-dev-server-secrets.js';
 import { LocalPreviewManager } from './local-preview-manager.js';
 import { localPreviewPorts } from './local-preview-ports.js';
 import { ManagedDevServerManager } from './managed-dev-server-manager.js';
@@ -165,10 +163,10 @@ import {
 } from '@verity/store';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Kysely } from 'kysely';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { hostname, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { createEmbeddedModels, installEmbeddedModels } from './embedded-models.js';
 
 import { buildControlPlane } from './app.js';
@@ -193,7 +191,7 @@ import { DataVolumeUsage } from './data-volume-usage.js';
 import { PreviewShareConflictError, PreviewShareManager } from './preview-share-manager.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createGatewayRequestMacKeyring } from './gateway-request-mac.js';
-import { createTurnCredentials } from './turn-credentials.js';
+import { createDeploymentTurnCredentials } from './turn-credentials.js';
 import { createGitHubUserAuthorization } from './github-user-authorization.js';
 import { listSecretNames } from './secret-access.js';
 
@@ -222,7 +220,7 @@ import {
 import { installEmbeddedProjectRelayRuntime } from './embedded-project-relay-runtime.js';
 import type { ProjectRelayLifecycle } from './project-relay-lifecycle.js';
 import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
-import { projectEgressAvailability } from './project-egress-health.js';
+import { projectEgressAvailability, projectEgressStatusReader } from './project-egress-health.js';
 import { createEmbeddedProjectEgress } from './embedded-project-egress.js';
 import { DockerProjectRuntime } from './project-runtime.js';
 import { createEmbeddedMatrix, installEmbeddedMatrix } from './embedded-matrix.js';
@@ -308,12 +306,18 @@ export async function buildEmbeddedServer(
     brokeredGrantBindingIdFor,
     secretAccess,
     brokeredHttpTool,
+    trustedCliPlaceholders,
+    secretDestinationPolicy,
+    managedDevServerSecrets,
+    guardManagedRuntime,
     serverDeps: brokeredServerDeps,
   } = createEmbeddedBrokeredHttp(db, eventStore, dopplerCredentialFor, dopplerPersonId, config);
   const { trustedCliOutput, trustedCliTool } = createEmbeddedTrustedCli(db, secretCipher, {
     getBrokeredProjectBindings,
     secretAccess,
     brokeredHttpConsumptions,
+    trustedCliPlaceholders,
+    secretDestinationPolicy,
   });
   // ── Loopback MCP gateway (ADR 0014) ───────────────────────────────────────
   // An ACP session has no model-specific tool relay, so the brokered tools reach it as an MCP
@@ -324,11 +328,7 @@ export async function buildEmbeddedServer(
   const secretAuditLog = createPostgresSecretAuditLog(db);
   const gatewayRequestMacKeys = createGatewayRequestMacKeyring(db, secretCipher);
   // The turn's badge: names the person a supervised turn runs for to sandbox routes.
-  const turnCredentials = createTurnCredentials(
-    config.turnCredentialStatePath === undefined
-      ? undefined
-      : { persistPath: config.turnCredentialStatePath },
-  );
+  const turnCredentials = createDeploymentTurnCredentials(config);
   const githubUserAuthorization = createGitHubUserAuthorization({ store: eventStore });
   const { mcpGatewayTokens, mcpProxyTokens, mcpGateway } = createEmbeddedMcpGateway(config, db, {
     secretAuditLog,
@@ -546,15 +546,12 @@ export async function buildEmbeddedServer(
   let projectEgress: ProjectEgressLifecycle | undefined = config.projectEgress;
   const projectEgressHealth = projectEgressAvailability(
     () => projectEgress,
-    () => {
-      if (!config.projectEgressSocketPath) return undefined;
-      return JSON.parse(
-        readFileSync(join(dirname(config.projectEgressSocketPath), 'status.json'), 'utf8'),
-      ) as unknown;
-    },
+    projectEgressStatusReader(config.projectEgressSocketPath),
     () => config.projectEgressProvisioningPending === true,
   );
   let provisioner: ProvisionerImpl | undefined;
+  let installProjectCleanup:
+    ReturnType<typeof createEmbeddedProvisioning>['installProjectCleanup'] | undefined;
   let stopNativeEvidence: (() => void) | undefined;
   let buildStorage: BuildStorage | undefined;
   let dependencyCapacity: ReturnType<typeof createEmbeddedBuildStorage>['dependencyCapacity'];
@@ -748,7 +745,7 @@ export async function buildEmbeddedServer(
       config,
       eventStore,
     ));
-    ({ provisioner, deprovisioner } = createEmbeddedProvisioning({
+    ({ provisioner, deprovisioner, installProjectCleanup } = createEmbeddedProvisioning({
       config,
       dockerBaseUrl,
       buildStorage,
@@ -877,16 +874,7 @@ export async function buildEmbeddedServer(
       canSupervise: () => previewRecoveryReady && !secretCipher.isSealed(),
       sandboxRunning: (name) => isManagedSandboxRunning(projectDocker, name),
       authorizeBuiltinSecrets,
-      providerSnapshot: async (projectId, bindings) =>
-        devServerSecrets.managedDevServerProviderSnapshot(
-          await listProjectSecretSources(eventStore, projectId),
-          bindings,
-        ),
-      resolveSecrets: devServerSecrets.createManagedDevServerSecretResolver({
-        authorizeBuiltinSnapshot,
-        getProjectBindings: getBrokeredProjectBindings,
-        secretAccess,
-      }),
+      ...managedDevServerSecrets,
       sandboxContainer: async (project, userId, start) => {
         const sandbox = await resolveTurnSandbox(
           eventStore,
@@ -909,14 +897,16 @@ export async function buildEmbeddedServer(
         if (running === undefined) return undefined;
         return (await eventStore.promptInitiatorAt(sessionId, running.promptSeq))?.userId ?? null;
       },
-      runtime: new DockerProjectRuntime({
-        listListeningProcesses,
-        isSecretManagedServer: async (id) =>
-          ((await eventStore.managedDevServers.getInstance(id))?.lastRunSecretBindings.length ??
-            0) > 0,
-        resolveUser: resolvePreviewUser,
-        dockerBaseUrl: config.dockerBaseUrl,
-      }),
+      runtime: guardManagedRuntime(
+        new DockerProjectRuntime({
+          listListeningProcesses,
+          isSecretManagedServer: async (id) =>
+            ((await eventStore.managedDevServers.getInstance(id))?.lastRunSecretBindings.length ??
+              0) > 0,
+          resolveUser: resolvePreviewUser,
+          dockerBaseUrl: config.dockerBaseUrl,
+        }),
+      ),
       ...(localPreviewManager ? { localShares: localPreviewManager } : {}),
       networkPorts: localPreviewPorts(process.env.VERITY_LOCAL_PREVIEW_PORT_RANGE),
       sandboxWorktree: (project, worktree) =>
@@ -1138,6 +1128,7 @@ export async function buildEmbeddedServer(
     }),
     googleAccessToken,
     ...createEmbeddedProviderCredentialBindings({
+      store: eventStore,
       secretRoot,
       config,
       claudeCredentialSync,
@@ -1187,8 +1178,9 @@ export async function buildEmbeddedServer(
       volumeUsage,
       provisioner,
       getLastDockerGcReport: () => lastDockerGcReport,
+      projectEgressHealth: () => projectEgressHealth(),
     }),
-    dockerTool: createEmbeddedDockerTool(config.dockerBaseUrl),
+    dockerTool: createEmbeddedDockerTool(config),
     ...(secretJobRuntimeReadiness !== undefined ? { secretJobRuntimeReadiness } : {}),
     ...(config.pushEnabled === true
       ? {
@@ -1228,7 +1220,12 @@ export async function buildEmbeddedServer(
     // GitHub-token broker: resolve a sandbox capability + mint its repo-scoped token.
     ghTokenCapabilities,
     dependencyCapacity,
-    ...createEmbeddedProjectRepositoryBindings({ eventStore, githubForge, forgeRepositoryAccess }),
+    ...createEmbeddedProjectRepositoryBindings({
+      eventStore,
+      githubForge,
+      forgeRepositoryAccess,
+      projectTokenMint: cachedProjectTokenMint,
+    }),
     // Loopback MCP gateway for ACP sessions (ADR 0014 D1). The approval seam is
     // deliberately absent here and bound inside buildServer to its own conductor.
     mcpGateway,
@@ -1360,6 +1357,7 @@ export async function buildEmbeddedServer(
 
   app.addHook('onClose', async () => {
     maintenanceImages?.abort();
+    await turnCredentials.close();
     await runnerCacheStorage?.stop();
     await sessionStorage?.stop();
   });
@@ -1418,7 +1416,7 @@ export async function buildEmbeddedServer(
     eventStore,
     managedLinkEnded,
   });
-
+  installProjectCleanup?.(app);
   app.addHook('onClose', () => stopNativeEvidence?.());
 
   installEmbeddedDockerGc(app, {
@@ -1462,6 +1460,7 @@ export async function buildEmbeddedServer(
     log: app.log,
     hasClaudeEgressIdentity: claudeEgressIdentity !== undefined,
   });
+  await turnCredentials.start();
   // Start the sweep after fallible startup.
   const transcriptSweep = sessionMaintenance.start();
   sessionCleanupWorker?.start();

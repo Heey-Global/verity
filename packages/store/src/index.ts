@@ -384,6 +384,16 @@ export {
   type SafeSecretRow,
   type SafeSecretUsageRule,
 } from './safe-secrets.js';
+export { SafeDecoyNotDueError, SafeDecoyStore, type SafeDecoyRow } from './safe-decoys.js';
+export {
+  SECRET_DESTINATION_LIMIT,
+  SecretDestinationLimitError,
+  SecretDestinationStore,
+  SecretDestinationTargetGoneError,
+  dopplerDestinationKey,
+  type SecretDestinationChangeRecorder,
+  type SecretDestinationTarget,
+} from './secret-destinations.js';
 export {
   SafeKeyEscrowStore,
   type SafeKeyEscrowEvent,
@@ -497,6 +507,8 @@ export {
 export { isSessionLinkProject } from './project-session-links.js';
 export type { ChangeSubmission, ChangeSubmissionState } from './change-submissions.js';
 export {
+  AmbiguousGitHubRepositoryError,
+  type CheckoutReplacement,
   GitHubRepositoryIdentityStore,
   type GitHubRepositoryObservation,
   type GitHubRepositoryReconciliation,

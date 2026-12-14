@@ -17,9 +17,11 @@ function deferred<T>() {
 }
 const binding = (fingerprint256: string) => ({ projectId: 'project', fingerprint256 });
 const tls = { ca: 'ca', cert: 'cert', key: 'key' };
+const placeholderCa = { cert: 'ca', key: 'ca-key' };
 function fixture() {
   const state: Context['state'] = {
     tls,
+    placeholderCa: undefined,
     bindings: [],
     bindingGeneration: 0,
     routingGeneration: 0,
@@ -51,7 +53,11 @@ function fixture() {
     syncAgentGateway: vi.fn(),
     routedAgentGatewayBindings,
   };
-  const gatewayMaterial = vi.fn(async () => ({ tls, peerBindings: [binding('current')] }));
+  const gatewayMaterial = vi.fn(async () => ({
+    tls,
+    placeholderCa,
+    peerBindings: [binding('current')],
+  }));
   const refreshAgentGatewayCredential = vi.fn(async () => undefined);
   const project = () =>
     createEmbeddedAgentGatewayIdentityProjection({
@@ -119,6 +125,20 @@ describe('gateway route projection after relay restart', () => {
 });
 
 describe('embedded Agent Gateway identity projection', () => {
+  // Without these the gateway never learns the CA, or keeps signing with a replaced
+  // one, and placeholders fail closed without any visible cause.
+  it('carries the placeholder CA from snapshots and leaf rotations into the state', async () => {
+    const instance = fixture();
+    await instance.project()();
+    expect(instance.state.placeholderCa).toEqual(placeholderCa);
+    const rotated = { ca: 'new-ca', cert: 'new-cert', key: 'new-key' };
+    const rotatedCa = { cert: 'new-ca', key: 'new-ca-key' };
+    const callbacks = createEmbeddedAgentGatewayBindingCallbacks(instance.context);
+    await callbacks.onGatewayLeafChanged!(rotated, rotatedCa);
+    expect(instance.state.tls).toEqual(rotated);
+    expect(instance.state.placeholderCa).toEqual(rotatedCa);
+  });
+
   it('withdraws revoked bindings synchronously and confirms denial before authorizing new bindings', async () => {
     const instance = fixture();
     instance.state.bindings = [binding('retained'), binding('revoked')];
@@ -207,7 +227,7 @@ describe('embedded Agent Gateway identity projection', () => {
     const changing = callbacks.onBindingsChanged!([revoked]);
     await vi.waitFor(() => expect(instance.routedAgentGatewayBindings).toHaveBeenCalledOnce());
 
-    instance.gatewayMaterial.mockResolvedValue({ tls, peerBindings: [] });
+    instance.gatewayMaterial.mockResolvedValue({ tls, placeholderCa, peerBindings: [] });
     await instance.project()();
     pending.resolve([revoked]);
     await changing;
@@ -260,7 +280,7 @@ describe('embedded Agent Gateway identity projection', () => {
     instance.routedAgentGatewayBindings.mockReturnValueOnce(first.promise);
     const projecting = instance.project()(true);
     await vi.waitFor(() => expect(instance.routedAgentGatewayBindings).toHaveBeenCalledOnce());
-    instance.gatewayMaterial.mockResolvedValue({ tls, peerBindings: [] });
+    instance.gatewayMaterial.mockResolvedValue({ tls, placeholderCa, peerBindings: [] });
     const callbacks = createEmbeddedAgentGatewayBindingCallbacks(instance.context);
     await callbacks.onBindingsChanged!([]);
     first.resolve([peer]);
@@ -279,7 +299,11 @@ describe('embedded Agent Gateway identity projection', () => {
     const peer = binding('current');
     const retained = binding('retained');
     const failure = new DockerError({ kind: 'network', cause: new Error('daemon unavailable') });
-    instance.gatewayMaterial.mockResolvedValue({ tls, peerBindings: [peer, retained] });
+    instance.gatewayMaterial.mockResolvedValue({
+      tls,
+      placeholderCa,
+      peerBindings: [peer, retained],
+    });
     instance.routedAgentGatewayBindings.mockImplementationOnce(async (_bindings, onIncomplete) => {
       onIncomplete?.(failure, peer);
       return [retained];
@@ -311,7 +335,7 @@ describe('embedded Agent Gateway identity projection', () => {
     instance.gatewayMaterial.mockReturnValueOnce(first.promise);
     const projection = instance.project()(true);
     instance.state.bindingGeneration += 1;
-    first.resolve({ tls, peerBindings: [binding('stale')] });
+    first.resolve({ tls, placeholderCa, peerBindings: [binding('stale')] });
     await projection;
     expect(instance.gatewayMaterial).toHaveBeenCalledTimes(2);
     expect(instance.state.bindings).toEqual([binding('current')]);

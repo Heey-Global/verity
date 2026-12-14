@@ -1,7 +1,7 @@
 // Project settings › Secrets › one secret (docs/adr/0035-built-in-safe-storage.md).
 // The value is never shown, only replaced. The rule applies at each use; changing it
 // ends earlier approvals. A secret shared from another project is managed there.
-import { type SafeSecretUsage, type VerityClient } from '@verity/mobile';
+import { secretValueStatement, type SafeSecretUsage, type VerityClient } from '@verity/mobile';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 
@@ -10,6 +10,9 @@ import {
   UsageChoice,
   useSafeSecretList,
 } from '../../../../components/settings/SafeSecretParts';
+import { SecretDestinations } from '../../../../components/settings/SecretDestinations';
+import { SecretProtection } from '../../../../components/settings/SecretProtection';
+import { secretSigningReadiness, signWithThisDevice } from '../../../../lib/approvalDevices';
 import {
   SettingsGroup,
   SettingsListPanel,
@@ -21,6 +24,7 @@ import { Button, Row, useConfirm } from '../../../../components/ui';
 import { createVerityClient } from '../../../../lib/client';
 import { safeSecretErrorMessage, secretUsageText } from '../../../../lib/safeSecrets';
 import { projectIdParam } from '../../../../lib/useProjectDetail';
+import { useProjectAccess } from '../../../../lib/useProjectAccess';
 
 export default function ProjectSecretScreen() {
   const { id, secretId } = useLocalSearchParams<{ id: string | string[]; secretId?: string }>();
@@ -55,8 +59,10 @@ export function ProjectSecretView({
     projectId,
   );
   const [replacing, setReplacing] = useState(false);
+  const [protectedOn, setProtectedOn] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirm, confirmSheet] = useConfirm();
+  const access = useProjectAccess(client, projectId);
   const secret = list?.secrets.find((candidate) => candidate.id === secretId);
 
   if (list !== null && secret === undefined) {
@@ -189,11 +195,33 @@ export function ProjectSecretView({
             <SettingsNavRow
               icon="edit-2"
               title="Replace value"
+              {...(protectedOn ? { subtitle: 'Confirm the new version with Face ID' } : {})}
               onPress={() => setReplacing(true)}
             />
           )}
         </SettingsListPanel>
       </SettingsGroup>
+      {/* The Safe's protection, which only someone who manages the secret changes. */}
+      {fromElsewhere || ownersOnly || access?.manage !== true ? null : (
+        <SecretProtection
+          client={client}
+          projectId={projectId}
+          secret={secret}
+          confirm={confirm}
+          onProtection={setProtectedOn}
+          onError={setError}
+        />
+      )}
+      <SecretDestinations
+        client={client}
+        projectId={projectId}
+        secret={secret}
+        {...(fromElsewhere ? { managedIn: projectName(secret.sharedFrom!) } : {})}
+        canManage={access?.manage === true}
+        confirm={confirm}
+        onChanged={(destinations) => update({ ...secret, destinations })}
+        onError={setError}
+      />
       {fromElsewhere || ownersOnly ? (
         <SettingsGroup title="Who can use it">
           <SettingsListPanel>
@@ -239,6 +267,22 @@ export function ProjectSecretView({
         viewerId={list.viewerId}
         replacing={secret}
         offerUsage={false}
+        signValue={async (binding, envelope) => {
+          // Says where to confirm it rather than what the local signer lacks.
+          const readiness = await secretSigningReadiness(client, projectId);
+          if (readiness.state === 'unavailable')
+            throw new Error(
+              'This secret is protected. Replace its value in the Verity app on a device that approves secrets.',
+            );
+          if (readiness.state !== 'ready')
+            throw new Error(
+              'This secret is protected. Set up this device in Settings › App & Server › Secret approvals first.',
+            );
+          return signWithThisDevice(client, projectId, (context) =>
+            secretValueStatement(binding, envelope, context),
+          );
+        }}
+        valueProtected={protectedOn}
         visible={replacing}
         onClose={() => setReplacing(false)}
         onSaved={(saved) => {

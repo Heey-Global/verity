@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
  * @typedef {{ seq: number, event: import('../packages/events/src/index.js').AgentEvent }} HistoryEvent
  * @typedef {{
  *   status?: string,
+ *   version?: string,
  *   sealed?: boolean,
  *   masterPasswordSet?: boolean,
  *   hasProject?: boolean,
@@ -18,14 +19,15 @@ import { setTimeout as delay } from 'node:timers/promises';
  *   token?: string,
  *   sessionId?: string,
  *   projectId?: string,
+ *   project?: { id: string },
  *   settings?: { advancedModeEnabled?: boolean },
  *   events?: HistoryEvent[],
  *   hasMore?: boolean
  * }} ResponseBody
  * @typedef {{ method?: string, body?: unknown, token?: string, pairing?: string }} RequestOptions
- * @typedef {{ status: number, body: ResponseBody }} ApiResponse
+ * @typedef {{ status: number, body: ResponseBody | { id: string }[] }} ApiResponse
  * @typedef {(path: string, options?: RequestOptions) => Promise<ApiResponse>} Api
- * @typedef {{ password: string, token: string, sessionId: string }} AcceptanceState
+ * @typedef {{ password: string, token: string, sessionId: string, cleanup?: { target: string, control: string } }} AcceptanceState
  * @typedef {(milliseconds: number) => Promise<unknown>} Pause
  */
 
@@ -98,7 +100,34 @@ async function json(api, path, options = {}) {
     response.status >= 200 && response.status < 300,
     `${options.method ?? 'GET'} ${path}: HTTP ${response.status}`,
   );
+  assert.ok(!Array.isArray(response.body), `expected a JSON object at ${path}`);
   return response.body;
+}
+
+/**
+ * @param {Api} api
+ * @param {string} token
+ * @param {{ target: string, control: string }} projects
+ * @param {boolean} targetVisible
+ * @param {Pause} pause
+ */
+async function waitForCleanupProjects(api, token, projects, targetVisible, pause) {
+  // The installation-backed project overview has a short cache window.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const response = await api('/projects', { token });
+    assert.ok(
+      response.status === 200 && Array.isArray(response.body),
+      'expected a project overview array',
+    );
+    const ids = new Set(response.body.map((row) => row.id));
+    if (ids.has(projects.target) === targetVisible && ids.has(projects.control)) return;
+    if (attempt < 7) await pause(1000);
+  }
+  throw new Error(
+    targetVisible
+      ? 'cleanup projects are not both visible'
+      : 'project overview did not reflect cleanup',
+  );
 }
 
 /** @param {Api} api @param {string} token @param {string} sessionId */
@@ -222,6 +251,46 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
     return { password, token: auth.token, sessionId: randomUUID() };
   }
   assert.ok(state?.token && state?.password && state?.sessionId, 'acceptance state is missing');
+  if (phase === 'create-cleanup-projects') {
+    const { token } = state;
+    /** @param {string} name */
+    async function create(name) {
+      const result = await json(api, '/projects', {
+        method: 'POST',
+        token,
+        body: { kind: 'local', name },
+      });
+      const id = result.project?.id;
+      assert.ok(id && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(id), 'invalid fixture project ID');
+      await json(api, `/projects/${encodeURIComponent(id)}/setup-status`, {
+        method: 'PATCH',
+        token,
+        body: { status: 'complete' },
+      });
+      return id;
+    }
+    const target = await create('Managed cleanup target');
+    const control = await create('Managed cleanup control');
+    assert.notEqual(target, control, 'cleanup projects must have distinct IDs');
+    const cleanup = { target, control };
+    await waitForCleanupProjects(api, token, cleanup, true, pause);
+    return { ...state, cleanup };
+  }
+  if (phase === 'delete-cleanup-project') {
+    assert.ok(state.cleanup, 'cleanup projects are missing');
+    const { target } = state.cleanup;
+    const deleted = await json(api, `/projects/${encodeURIComponent(target)}`, {
+      method: 'DELETE',
+      token: state.token,
+    });
+    assert.equal(deleted.projectId, target, 'DELETE must confirm the cleanup target');
+    return state;
+  }
+  if (phase === 'verify-cleanup-projects') {
+    assert.ok(state.cleanup, 'cleanup projects are missing');
+    await waitForCleanupProjects(api, state.token, state.cleanup, false, pause);
+    return state;
+  }
   if (phase === 'exercise') {
     const created = await json(api, '/sessions', {
       method: 'POST',
@@ -243,28 +312,44 @@ export async function runAcceptance(phase, { api, state, pairingCode, pause = de
     await runTurn(api, state, firstPrompt, pause);
     return state;
   }
-  assert.ok(['verify-restart', 'verify-repair'].includes(phase), 'unknown acceptance phase');
-  assert.equal((await json(api, '/secret/status')).status, 'sealed', 'restart must seal the store');
-  const auth = await json(api, '/secret/unlock', {
-    method: 'POST',
-    token: state.token,
-    body: { password: state.password, deviceLabel: 'Managed install acceptance' },
-  });
-  assert.equal(auth.status, 'unlocked');
   assert.ok(
-    typeof auth.token === 'string' && auth.token.length > 0,
-    'unlock did not return a device token',
+    ['verify-restart', 'verify-repair', 'verify-promoted-repair'].includes(phase),
+    'unknown acceptance phase',
   );
-  const resumed = { ...state, token: auth.token };
+  const secretStatus = (await json(api, '/secret/status')).status;
+  if (phase === 'verify-promoted-repair') {
+    assert.ok(secretStatus === 'sealed' || secretStatus === 'unlocked', 'store was not preserved');
+  } else {
+    assert.equal(secretStatus, 'sealed', 'restart must seal the store');
+  }
+  let resumed = state;
+  if (secretStatus === 'sealed') {
+    const auth = await json(api, '/secret/unlock', {
+      method: 'POST',
+      token: state.token,
+      body: { password: state.password, deviceLabel: 'Managed install acceptance' },
+    });
+    assert.equal(auth.status, 'unlocked');
+    assert.ok(
+      typeof auth.token === 'string' && auth.token.length > 0,
+      'unlock did not return a device token',
+    );
+    resumed = { ...state, token: auth.token };
+  }
   // Repair must preserve existing device authorization, not only allow new pairing.
   const settings = await json(api, '/settings', { token: state.token });
   assert.equal(settings.settings?.advancedModeEnabled, true, 'settings were not persisted');
   const session = await json(api, `/sessions/${state.sessionId}`, { token: resumed.token });
   assert.equal(session.sessionId, state.sessionId, 'session identity changed after restart');
   assert.equal(session.projectId, 'verity-control');
-  assertCompletedTurn(await readHistory(api, resumed.token, state.sessionId), firstPrompt);
-  if (phase === 'verify-repair') {
-    assertCompletedTurn(await readHistory(api, resumed.token, state.sessionId), secondPrompt);
+  const history = await readHistory(api, resumed.token, state.sessionId);
+  assertCompletedTurn(history, firstPrompt);
+  if (phase === 'verify-repair' || phase === 'verify-promoted-repair') {
+    assertCompletedTurn(history, secondPrompt);
+  }
+  if (phase === 'verify-promoted-repair') {
+    assertCompletedTurn(history, repairPrompt);
+    return resumed;
   }
   await runTurn(api, resumed, phase === 'verify-repair' ? repairPrompt : secondPrompt, pause);
   return resumed;
@@ -274,7 +359,16 @@ async function main() {
   const phase = process.argv[2];
   assert.ok(typeof phase === 'string', 'expected an acceptance phase');
   assert.ok(
-    ['initialize', 'exercise', 'verify-restart', 'verify-repair'].includes(phase),
+    [
+      'initialize',
+      'create-cleanup-projects',
+      'delete-cleanup-project',
+      'verify-cleanup-projects',
+      'exercise',
+      'verify-restart',
+      'verify-repair',
+      'verify-promoted-repair',
+    ].includes(phase),
     'expected an acceptance phase',
   );
   const statePath = process.env.VERITY_SMOKE_STATE_PATH ?? '/state/state.json';
@@ -283,16 +377,24 @@ async function main() {
     ca: await readFile('/tls-ca-cert.pem'),
     servername: process.env.VERITY_SMOKE_TLS_SERVERNAME ?? 'localhost',
   });
-  let ready = false;
-  for (let attempt = 0; attempt < 180; attempt += 1) {
+  const expectedVersion = phase === 'verify-promoted-repair' ? process.argv[3] : undefined;
+  if (phase === 'verify-promoted-repair') assert.ok(expectedVersion, 'expected a promoted version');
+  // DELETE is issued immediately while the fixture holds the queue lock.
+  let ready = phase === 'delete-cleanup-project';
+  for (let attempt = 0; !ready && attempt < 180; attempt += 1) {
     const health = await api('/healthz').catch(() => undefined);
-    if (health?.status === 200 && health.body.status === 'ok') {
+    if (
+      health?.status === 200 &&
+      !Array.isArray(health.body) &&
+      health.body.status === 'ok' &&
+      (expectedVersion === undefined || health.body.version === expectedVersion)
+    ) {
       ready = true;
       break;
     }
     await delay(1000);
   }
-  assert.ok(ready, 'installed TLS gateway did not become healthy');
+  assert.ok(ready, 'installed TLS gateway did not become healthy on the expected version');
   const state =
     phase === 'initialize'
       ? undefined
@@ -301,7 +403,11 @@ async function main() {
     phase === 'initialize' ? (await readFile('/pairing-code', 'utf8')).trim() : undefined;
   const next = await runAcceptance(phase, { api, state, pairingCode });
   await writeFile(statePath, JSON.stringify(next), { mode: 0o600 });
-  process.stdout.write(`Managed installation ${phase} passed\n`);
+  if (phase === 'create-cleanup-projects' && next.cleanup) {
+    process.stdout.write(`${next.cleanup.target} ${next.cleanup.control}\n`);
+  } else {
+    process.stdout.write(`Managed installation ${phase} passed\n`);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -140,6 +140,46 @@ describe('PushFirePoints', () => {
     await firePoints.close();
   });
 
+  it('opens a protected secret’s approval in the session, where Face ID signs it', async () => {
+    const sender = fakeSender();
+    const firePoints = createPushFirePoints({ router: routerFor(sender), debounceMs: 10 });
+    const secret = {
+      alias: 'STRIPE_SECRET_KEY',
+      secretId: 'sec-1',
+      version: 1,
+      ownerProjectId: 'shop',
+      valueSha256: 'b'.repeat(64),
+    };
+    for (const [id, secretApproval] of [
+      ['protected-1', { projectId: 'shop', secrets: [{ ...secret, protection: 'device' }] }],
+      ['open-1', { projectId: 'shop', secrets: [{ ...secret, protection: 'none' }] }],
+      ['unreadable-1', { projectId: 'shop', secrets: 'newer shape' }],
+    ] as const)
+      firePoints.observe(
+        'session-1',
+        event({
+          t: 'permission',
+          id,
+          tool: 'verity_http_request',
+          input: { secretApproval },
+          riskClass: 'ask',
+        }),
+      );
+    await vi.advanceTimersByTimeAsync(10);
+    const categories = Object.fromEntries(
+      sender.send.mock.calls.map(([notification]) => [
+        notification.data?.['toolUseId'],
+        notification.categoryId,
+      ]),
+    );
+    expect(categories).toEqual({
+      'protected-1': 'SESSION_STATUS',
+      'open-1': 'PERMISSION_PROMPT',
+      'unreadable-1': 'SESSION_STATUS',
+    });
+    await firePoints.close();
+  });
+
   it('adds project and session context without exposing tool input', async () => {
     const sender = fakeSender();
     const firePoints = createPushFirePoints({

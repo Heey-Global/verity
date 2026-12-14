@@ -229,6 +229,18 @@ describe('Conductor over the runner transport (ADR 0006 Stage 2.2-prep)', () => 
       expect(fb.steerSeen).toEqual([{ text: 'keep going' }]);
     });
 
+    // An account-qualified override must start a fresh turn even for the same sender.
+    const model = 'verity-00000000-0000-4000-8000-000000000001/test-model';
+    expect(await conductor.dispatchTurn(SESSION_ID, 'try another account', { model })).toEqual({
+      queued: true,
+    });
+    expect((await ctx.store.listQueuedTurns())[0]?.opts.model).toBe(model);
+    expect(fb.steerSeen).toEqual([{ text: 'keep going' }]);
+    fb.settle();
+    await vi.waitFor(() => {
+      expect(published.filter((e) => e.t === 'text').length).toBe(4);
+    });
+
     // Settle → terminal result frame → the turn completes; the session frees up.
     fb.settle();
     await vi.waitFor(() => {

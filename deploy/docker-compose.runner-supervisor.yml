@@ -36,11 +36,6 @@ services:
       VERITY_RUNNER_SUPERVISOR: '1'
       VERITY_CONTROL_PLANE_RUNNER: '1'
       VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR: /run/verity-control-identity
-      # ADR 0006 Amendment 1. Read by `reconcileManagedControlPlaneRunner` to decide whether
-      # the managed Runner spec carries the daemon socket at all, so it has to be
-      # sealed alongside the flags above — an unsealed variable never reaches the
-      # managed Server, and the switch would be unflippable on that topology.
-      VERITY_CONTROL_PLANE_RUNNER_DOCKER: ${VERITY_CONTROL_PLANE_RUNNER_DOCKER:-1}
     volumes:
       - verity-control-runner-runtime:/srv/verity/runners/verity-control
       - verity-control-runner-identity:/run/verity-control-identity
@@ -88,11 +83,6 @@ services:
       VERITY_RUNNER_SUPERVISOR: '1'
       VERITY_CONTROL_PLANE_RUNNER: '1'
       VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR: /run/verity-control-identity
-      # ADR 0006 Amendment 1. Read by `reconcileManagedControlPlaneRunner` to decide whether
-      # the managed Runner spec carries the daemon socket at all, so it has to be
-      # sealed alongside the flags above — an unsealed variable never reaches the
-      # managed Server, and the switch would be unflippable on that topology.
-      VERITY_CONTROL_PLANE_RUNNER_DOCKER: ${VERITY_CONTROL_PLANE_RUNNER_DOCKER:-1}
 
   # The sealed spec stores environment sources, not values. The Updater resolves
   # those sources on every managed Server generation, so it must carry the same
@@ -102,10 +92,11 @@ services:
       VERITY_RUNNER_SUPERVISOR: '1'
       VERITY_CONTROL_PLANE_RUNNER: '1'
       VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR: /run/verity-control-identity
-      # ADR 0006 Amendment 1. Read by `reconcileManagedControlPlaneRunner` to decide whether
-      # the managed Runner spec carries the daemon socket at all, so it has to be
-      # sealed alongside the flags above — an unsealed variable never reaches the
-      # managed Server, and the switch would be unflippable on that topology.
+      # Retired (ADR 0006): the Runner no longer receives the Docker socket. Deployments
+      # sealed while this overlay supplied the switch still name it as a source, and an
+      # Updater older than RETIRED_MANAGED_SERVER_ENVIRONMENT resolves every sealed
+      # source and compares the result with the running Server. The value is the one
+      # those Servers were created with, so such an Updater sees no difference.
       VERITY_CONTROL_PLANE_RUNNER_DOCKER: ${VERITY_CONTROL_PLANE_RUNNER_DOCKER:-1}
 
   verity-control-runner:
@@ -121,12 +112,6 @@ services:
     environment:
       VERITY_RUNNER_RUNTIME_GID: ${VERITY_RUNNER_RUNTIME_GID:-1101}
       VERITY_RUNNER_RUNTIME: /run/verity-runner
-      # ADR 0006 Amendment 1 kill switch, DEFAULT ON — the operator's decision. Set to 0 in
-      # .env to withhold the Docker grant. In THIS topology the mount below stays
-      # (Compose cannot drop a list entry conditionally) and the launcher simply
-      # does not hand the docker group to the agent, so uid 1000 cannot open the
-      # 0660 socket. See `deploy/bin/verity-control-plane-runner-start`.
-      VERITY_CONTROL_PLANE_RUNNER_DOCKER: ${VERITY_CONTROL_PLANE_RUNNER_DOCKER:-1}
       # The control-plane variant of the gateway route, NOT /internal/mcp: this Runner has no
       # per-project socket, so its connection carries no project identity and /internal/mcp
       # answers 401. Must match the managed `desiredSpec` in
@@ -159,14 +144,6 @@ services:
       - SETPCAP
     group_add:
       - '${VERITY_RUNNER_RUNTIME_GID:-1101}'
-      # The docker group, for the ADR 0006 Amendment 1 diagnostics grant below. Resolved by
-      # `deploy/bin/verity-compose`, which stats the socket rather than guessing;
-      # 999 is only the fallback for a hand-run compose. This grants the group to
-      # the CONTAINER's root process — the agent child is dropped to uid 1000 by
-      # `setpriv --clear-groups` and would hold no group at all, so the launcher
-      # grants it separately (`verity-control-plane-runner-start`), statting the
-      # socket itself.
-      - '${VERITY_DOCKER_SOCKET_GID:-999}'
     security_opt:
       - no-new-privileges=true
     healthcheck:
@@ -220,21 +197,10 @@ services:
         read_only: true
         volume:
           subpath: secrets/opencode
-      # The host Docker daemon socket — ADR 0006 Amendment 1, a deliberate operator decision.
-      # The control-plane session is this deployment's fleet diagnostics console,
-      # and it lost that job when control-plane turns moved out of the Server
-      # process (#1478); the Server container has carried this same mount all
-      # along. READ IT AS WHAT IT IS: a container holding this socket is
-      # host-root-equivalent, so ADR 0002 D2's isolation no longer binds this one
-      # container. The residual risk and the reasoning are in ADR 0006 Amendment 1 — do not
-      # copy this mount to a project sandbox.
-      #
-      # Not read-only: connecting to a Unix socket writes the inode, and a
-      # read-only mount refuses it even for root.
-      #
-      # Held equal to the managed `desiredSpec` by the mount-parity test in
-      # scripts/verity-compose.test.ts.
-      - ${VERITY_DOCKER_SOCKET_PATH:-/var/run/docker.sock}:/var/run/docker.sock
+      # No host Docker socket and no docker group (ADR 0006): the control-plane agent
+      # diagnoses Docker through the approval-gated `verity_docker` tool, which the
+      # Server executes. Held equal to the managed `desiredSpec` by the mount-parity
+      # test in scripts/verity-compose.test.ts.
     depends_on:
       verity-control-runner-init:
         condition: service_completed_successfully

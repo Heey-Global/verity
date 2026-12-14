@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { VERITY_CONTROL_SYSTEM_PROMPT } from './server.js';
 
@@ -14,35 +15,39 @@ describe('VERITY_CONTROL_SYSTEM_PROMPT', () => {
     expect(VERITY_CONTROL_SYSTEM_PROMPT).not.toMatch(/push branches, and open pull requests/u);
   });
 
-  it('states the three capabilities the sealed runner actually lacks', () => {
+  it('states the four capabilities the sealed runner actually lacks', () => {
     expect(VERITY_CONTROL_SYSTEM_PROMPT).toContain('No GitHub credentials');
     expect(VERITY_CONTROL_SYSTEM_PROMPT).toContain('No commit signing');
     expect(VERITY_CONTROL_SYSTEM_PROMPT).toContain('No usable repository checkout');
-    // Docker was the fourth until ADR 0006 Amendment 1 granted it. Assert its ABSENCE from
-    // this list rather than just deleting the line: a prompt that still claimed
-    // "No Docker daemon" while the socket was mounted would teach the session to
-    // disbelieve the daemon it can actually reach, and would send it hunting for
-    // workarounds to a boundary that is no longer there.
-    expect(VERITY_CONTROL_SYSTEM_PROMPT).not.toContain('No Docker daemon');
+    expect(VERITY_CONTROL_SYSTEM_PROMPT).toContain('No Docker daemon');
   });
 
   /**
-   * ADR 0006 Amendment 1. The grant is only half of what the prompt has to carry: the other
-   * half is the operating rule, and the honesty about what backs it.
-   *
-   * The rule is diagnosis, not intervention — and nothing enforces it, because a
-   * host-root-equivalent socket cannot be narrowed by a sentence. Saying so
-   * plainly is the point. A prompt that stated the restriction as though the
-   * system imposed it would be making the same false-security claim this change
-   * removed from AGENTS.md, one layer down.
+   * The Runner no longer mounts the host Docker socket (ADR 0006). A prompt that still
+   * pointed at the socket would send the agent to a path that answers "no such file" and
+   * invite it to hunt for another way to the daemon. The tool it names has to be the one
+   * the gateway actually serves, or the agent would ask for a tool that does not exist.
    */
-  it('grants Docker for diagnosis and is honest that the limit is unenforced', () => {
-    expect(VERITY_CONTROL_SYSTEM_PROMPT).toContain('/var/run/docker.sock');
-    expect(VERITY_CONTROL_SYSTEM_PROMPT).toMatch(/diagnos/iu);
-    // The specific interventions, not a vague "be careful".
-    expect(VERITY_CONTROL_SYSTEM_PROMPT).toMatch(/Do not use it to intervene/u);
-    expect(VERITY_CONTROL_SYSTEM_PROMPT).toMatch(/host-root-equivalent/u);
-    expect(VERITY_CONTROL_SYSTEM_PROMPT).toMatch(/convention you are expected to keep/u);
+  it('sends Docker diagnostics through the served tool, never the socket', () => {
+    const capabilities = JSON.parse(
+      readFileSync(
+        new URL('../../../agent/tools/docker/capabilities.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { readonly compatibility: { readonly name: string; readonly operation: string } }[];
+    const tools = new Set(capabilities.map((entry) => entry.compatibility.name));
+    expect(tools).toEqual(new Set(['verity_docker']));
+    const [tool] = tools;
+    expect(VERITY_CONTROL_SYSTEM_PROMPT).toContain(`\`${tool}\``);
+    // Every operation the prompt names in code spans must be one the tool serves.
+    const operations = new Set(capabilities.map((entry) => entry.compatibility.operation));
+    const named = [...VERITY_CONTROL_SYSTEM_PROMPT.matchAll(/`([a-z]+_[a-z_]+)`/gu)]
+      .map((match) => match[1]!)
+      .filter((name) => /^(?:list|read|inspect|restart|stop|start)_/u.test(name));
+    expect(named.length).toBeGreaterThan(0);
+    for (const name of named) expect(operations, name).toContain(name);
+    expect(VERITY_CONTROL_SYSTEM_PROMPT).not.toContain('docker.sock');
+    expect(VERITY_CONTROL_SYSTEM_PROMPT).not.toMatch(/`docker (?:ps|logs|inspect|exec)/u);
   });
 
   it('sends repo work to a project session instead of leaving the agent to improvise', () => {

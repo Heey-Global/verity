@@ -15,6 +15,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Mirrors `trustedCliEntryScriptArgIndex` in the sandbox toolkit's spawn broker:
+ * Python isolation options may precede an approved entry script, so the script
+ * is the first token after them. Both sides must pick the same position, or a
+ * grant would bind a different token than the broker runs.
+ */
+const PYTHON_ISOLATION_OPTIONS = new Set(['-I', '-E', '-s', '-S', '-P', '-B', '-u']);
+
+function entryScriptCommandIndex(command: readonly string[]): number {
+  const executable = command[0] ?? '';
+  let index = 1;
+  if (!/^python\d*(?:\.\d+)*$/u.test(executable.slice(executable.lastIndexOf('/') + 1))) {
+    return index;
+  }
+  while (index < command.length && PYTHON_ISOLATION_OPTIONS.has(command[index]!)) index += 1;
+  return index;
+}
+
 /** Build the exact security scope persisted for a standing brokered-secret grant. */
 export function brokeredGrantTarget(
   toolName: BrokeredGrantToolName,
@@ -99,18 +117,26 @@ export function brokeredGrantTarget(
       typeof command[0] !== 'string' ||
       !command[0].startsWith('/') ||
       (!command[0].startsWith('/bin/') && !command[0].startsWith('/usr/')) ||
-      command[1] !== path
+      command[entryScriptCommandIndex(command as string[])] !== path
     )
       return undefined;
     const validMappings = secretMappings.filter((mapping) => mapping !== undefined);
     const commandTokens = command as string[];
+    const entryIndex = entryScriptCommandIndex(commandTokens);
     const sortedMappings = validMappings.sort((left, right) =>
       canonicalJson(left).localeCompare(canonicalJson(right)),
     );
     const descriptor = createHash('sha256')
       .update(
         canonicalJson({
-          command: [commandTokens[0], projectPath, ...commandTokens.slice(2)],
+          // The worktree path differs per session; the project path is what
+          // a reused grant may bind. Without options this is the descriptor
+          // grants were always recorded with.
+          command: [
+            ...commandTokens.slice(0, entryIndex),
+            projectPath,
+            ...commandTokens.slice(entryIndex + 1),
+          ],
           secrets: sortedMappings,
           entryScript: { projectPath, sha256, loading },
         }),

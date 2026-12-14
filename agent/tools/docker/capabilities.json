@@ -106,5 +106,53 @@
       "name": "verity_docker",
       "operation": "read_disk_usage"
     }
+  },
+  {
+    "name": "verity_docker_restart_container",
+    "title": "Verity · Docker · Restart Container",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "restart_container"
+    }
+  },
+  {
+    "name": "verity_docker_stop_container",
+    "title": "Verity · Docker · Stop Container",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "stop_container"
+    }
+  },
+  {
+    "name": "verity_docker_start_container",
+    "title": "Verity · Docker · Start Container",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "start_container"
+    }
+  },
+  {
+    "name": "verity_docker_exec",
+    "title": "Verity · Docker · Exec",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_docker",
+      "operation": "exec"
+    }
   }
 ]

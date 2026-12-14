@@ -113,7 +113,10 @@ describe('composer Return handling', () => {
     expect(input?.[0]).toMatch(
       /submitOnReturn=\{keyboardHeight !== undefined && shouldSubmitOnReturn\(keyboardHeight\)\}/,
     );
-    expect(input?.[0]).toContain('onSend={onSend}');
+    // Return sends through the pasted-secret guard, like the send button: a key
+    // pasted into the field must not reach the agent by pressing Return instead.
+    expect(input?.[0]).toContain('onSend={send}');
+    expect(composer).toContain('const send = secretGuard.send;');
     expect(input?.[0]).toContain('onChangeText={onChangeText}');
     // RN keypress has no modifiers: restoring it submits Shift+Enter too.
     const webHandler = composer.match(/const onComposerKeyPress = useCallback\([\s\S]*?\n  \);/);

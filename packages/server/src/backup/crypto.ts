@@ -8,7 +8,13 @@ import {
   timingSafeEqual,
   verify,
 } from 'node:crypto';
-import { Decrypter, Encrypter, generateIdentity, identityToRecipient } from 'age-encryption';
+import {
+  Decrypter,
+  Encrypter,
+  generateHybridIdentity,
+  generateX25519Identity,
+  identityToRecipient,
+} from 'age-encryption';
 
 const PREFIX = 'verity-recovery-v1.';
 const MAX_KEY_LENGTH = 1024;
@@ -57,7 +63,7 @@ export function decodeRecoveryKey(encoded: string): RecoveryKey {
     fields.length !== 2 ||
     typeof fields[0] !== 'string' ||
     typeof fields[1] !== 'string' ||
-    !/^AGE-SECRET-KEY-1[0-9A-Z]+$/.test(fields[0])
+    !/^AGE-SECRET-KEY-(?:PQ-)?1[0-9A-Z]+$/.test(fields[0])
   )
     throw new Error('Invalid recovery key');
   const publicKey = createPublicKey({
@@ -69,8 +75,10 @@ export function decodeRecoveryKey(encoded: string): RecoveryKey {
   return { identity: fields[0], verificationKey: fields[1] };
 }
 
-export async function generateBackupKeys(): Promise<{ recoveryKey: string; host: BackupHostKeys }> {
-  const identity = await generateIdentity();
+export async function generateBackupKeys(
+  hybrid = false,
+): Promise<{ recoveryKey: string; host: BackupHostKeys }> {
+  const identity = await (hybrid ? generateHybridIdentity() : generateX25519Identity());
   const pair = generateKeyPairSync('ed25519');
   const verificationKey = pair.publicKey
     .export({ format: 'der', type: 'spki' })

@@ -16,6 +16,7 @@ import {
 } from 'node:fs/promises';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { CAPACITY_LEASE_ROOT } from './capacity-leases.mjs';
+import { EGRESS_PROXY_UNAVAILABLE_ERROR, trustedCliEgressProxyEnv } from './egress-proxy.mjs';
 import { join, resolve } from 'node:path';
 import {
   DEFAULT_SCRIPT_SANDBOX_PATH,
@@ -25,7 +26,7 @@ import {
   isObject,
   isSafeTrustedCliEnvName,
   npmCachePath,
-  privilegeDropFlags,
+  PRIVILEGE_DROP_FLAGS,
   validateIdentity,
   validateImmutablePath,
   validateTrustedCliExecutable,
@@ -38,6 +39,7 @@ import {
   planningRuntimeRoots,
   restrictedOpenCodePermissions,
   restrictedOpenCodePolicies,
+  openCodeTurnProviders,
 } from './session-home.mjs';
 
 function claudePolicyRoots(command) {
@@ -121,6 +123,24 @@ function normalSessionRoots(options, agentPath) {
   return roots;
 }
 
+function configuredOpenCodeProviders(request, env) {
+  const home = request.knowledgeHome ?? request.managedHome;
+  // The broker-owned home is the exact snapshot the child will read.
+  const configPath = home ? join(home, 'config', 'opencode.json') : env?.OPENCODE_CONFIG;
+  if (typeof configPath === 'string') {
+    try {
+      const config = JSON.parse(readFileSync(configPath, 'utf8'));
+      return home
+        ? Object.keys(config.provider ?? {})
+        : [...openCodeTurnProviders(config, request, env).keys()];
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      if (home) return [];
+    }
+  }
+  return ['verity'];
+}
+
 export function agentLaunchSpec(request, options) {
   if (request.gatewayToolsOnly && request.knowledgeIsolation)
     throw new Error('Native tool isolation cannot use the separate knowledge runtime');
@@ -129,10 +149,7 @@ export function agentLaunchSpec(request, options) {
   const { uid, gid } = validateIdentity(options);
   const setprivPath = options.setprivPath ?? '/usr/bin/setpriv';
   const normalConfinement =
-    !!request.managedHome &&
-    !request.planning &&
-    !request.knowledgeIsolation &&
-    options.dockerGid === undefined;
+    !!request.managedHome && !request.planning && !request.knowledgeIsolation;
   // One entry per accepted `command`, and no fallback: the chain this replaces ended
   // in a default that resolved anything unrecognized to the native `claude` binary,
   // which is exactly the transport ADR 0012 retired. An unmapped command must fail
@@ -165,14 +182,8 @@ export function agentLaunchSpec(request, options) {
       // Never `options.runnerGid`, and never a shorter list than this one: these
       // flags ARE the ADR 0006 anti-forgery boundary for a PROJECT Sandbox — the
       // case the boundary exists for, since that is where repository code runs.
-      // See PRIVILEGE_DROP_FLAGS, including what ADR 0006 Amendment 1 takes away
-      // from the control-plane Runner and why this argv does not restore it.
-      // `options.dockerGid` is that one sanctioned variation, and it swaps
-      // `--clear-groups` for `--groups=<docker>` — never the runtime GID.
-      ...privilegeDropFlags(
-        request.knowledgeIsolation || request.planning ? undefined : options.dockerGid,
-        options.runnerGid,
-      ),
+      // See PRIVILEGE_DROP_FLAGS.
+      ...PRIVILEGE_DROP_FLAGS,
       ...(request.knowledgeIsolation || request.planning || normalConfinement
         ? [
             options.scriptSandboxPath ?? DEFAULT_SCRIPT_SANDBOX_PATH,
@@ -242,11 +253,15 @@ export function agentLaunchSpec(request, options) {
                     : [join(request.cwd, 'AGENTS.md')],
                 websearch: { provider: 'exa' },
                 policies: request.gatewayToolsOnly
-                  ? restrictedOpenCodePolicies()
+                  ? restrictedOpenCodePolicies(configuredOpenCodeProviders(request, options.env))
                   : [
                       { action: 'integration.use', resource: 'plugin:*', effect: 'deny' },
                       { action: 'provider.use', resource: '*', effect: 'deny' },
-                      { action: 'provider.use', resource: 'verity', effect: 'allow' },
+                      ...configuredOpenCodeProviders(request, options.env).map((resource) => ({
+                        action: 'provider.use',
+                        resource,
+                        effect: 'allow',
+                      })),
                     ],
                 permissions: request.gatewayToolsOnly
                   ? restrictedOpenCodePermissions()
@@ -362,6 +377,31 @@ function trustedCliInterpreterName(token) {
     /^(?:python|ruby)\d+(?:\.\d+)*$/u.test(name)
     ? name
     : undefined;
+}
+
+/**
+ * Python options that only narrow what the interpreter loads (`-I`, `-E`, `-s`,
+ * `-S`, `-P`), keep it from writing bytecode (`-B`) or unbuffer its output
+ * (`-u`). None of them names or loads code, so they may stand between the
+ * interpreter and its inline code or approved entry script. Agents add `-I` by
+ * habit; refusing it rejected every such run before the secret was released,
+ * with nothing in the refusal saying which token to drop.
+ */
+const TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS = new Set(['-I', '-E', '-s', '-S', '-P', '-B', '-u']);
+
+/**
+ * Where an approved entry script stands in `args`: after any Python isolation
+ * options, otherwise first. Request validation, the grant descriptor and the
+ * snapshot that replaces the script must all agree on this one position.
+ */
+const isTrustedCliPythonName = (name) => /^python\d*(?:\.\d+)*$/u.test(name);
+
+export function trustedCliEntryScriptArgIndex(command, args) {
+  if (typeof command !== 'string') return 0;
+  if (!isTrustedCliPythonName(command.slice(command.lastIndexOf('/') + 1))) return 0;
+  let index = 0;
+  while (index < args.length && TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(args[index])) index += 1;
+  return index;
 }
 
 export const TRUSTED_CLI_ARGV_POLICY_SUFFIX = '.verity-trusted-cli-policy.json';
@@ -483,6 +523,10 @@ const TRUSTED_CLI_CODE_LOADING_ENV = new Set([
  * Verity-materialized secret path supplied by file injection; arbitrary mutable
  * workspace data stays fail-closed because formats such as config can load
  * executable plugins.
+ *
+ * A refusal raised while reading one argument carries that argument's index
+ * (`trustedCliArgumentIndex`, counted after the executable). The index, unlike
+ * the token, can never carry a secret, so it is what reaches the agent.
  */
 export async function validateTrustedCliArguments(
   command,
@@ -492,6 +536,36 @@ export async function validateTrustedCliArguments(
   mutableDataPaths = [],
   approvedEntryScript,
   options = {},
+) {
+  const position = {};
+  try {
+    await validateTrustedCliArgumentList(
+      command,
+      args,
+      cwd,
+      executablePath,
+      mutableDataPaths,
+      approvedEntryScript,
+      options,
+      position,
+    );
+  } catch (error) {
+    if (error instanceof Error && position.index !== undefined && Object.isExtensible(error)) {
+      error.trustedCliArgumentIndex = position.index;
+    }
+    throw error;
+  }
+}
+
+async function validateTrustedCliArgumentList(
+  command,
+  args,
+  cwd,
+  executablePath,
+  mutableDataPaths,
+  approvedEntryScript,
+  options,
+  position,
 ) {
   const workspaceRealpath =
     approvedEntryScript === undefined || options.agentUid === undefined
@@ -558,7 +632,8 @@ export async function validateTrustedCliArguments(
     if (mutableDataPaths.length === 0) return token;
     return `${token} (only ${mutableDataPaths.join(', ')} may be named before it is written)`;
   };
-  for (const arg of args) {
+  for (const [index, arg] of args.entries()) {
+    position.index = index;
     if (typeof arg !== 'string') continue;
     const fileOperandRequired = requiredFileOperand;
     requiredFileOperand =
@@ -589,6 +664,13 @@ export async function validateTrustedCliArguments(
     }
     if (interpreter && (shellInline || arg === '-c' || otherInline)) {
       inlineCodeFollows = true;
+      continue;
+    }
+    if (
+      interpreter &&
+      isTrustedCliPythonName(interpreterName) &&
+      TRUSTED_CLI_PYTHON_ISOLATION_OPTIONS.has(arg)
+    ) {
       continue;
     }
     if (interpreter && interpreterName.startsWith('python') && /^-m/u.test(arg)) {
@@ -744,7 +826,7 @@ export async function validateTrustedCliArguments(
         if (!interpreter && (await namesMaterializedSecret(group.locations))) continue;
         if (interpreter) throw new Error('trusted CLI interpreter operand does not exist');
         if (group.explicit || bareExecutableOperand || fileOperandRequired) {
-          throw new Error(`trusted CLI file operand does not exist: ${describeOperand(arg)}`);
+          throw new Error(`${TRUSTED_CLI_FILE_OPERAND_MISSING}: ${describeOperand(arg)}`);
         }
         continue;
       }
@@ -810,6 +892,8 @@ export async function validateTrustedCliArguments(
       interpreter = false;
     }
   }
+  // Nothing after the loop belongs to one argument.
+  position.index = undefined;
 }
 
 const TRUSTED_CLI_SECRET_DIR = '/run/verity-runner/secrets';
@@ -889,6 +973,8 @@ export async function probeScriptSandbox(
   });
 }
 
+const TRUSTED_CLI_FILE_OPERAND_MISSING = 'trusted CLI file operand does not exist';
+
 // Never forward arbitrary exception text: it can contain argv or secret values.
 const TRUSTED_CLI_VALIDATION_CODES = new Map([
   ['invalid trusted CLI spawn request', 'validation_invalid_request'],
@@ -934,12 +1020,21 @@ const TRUSTED_CLI_VALIDATION_CODES = new Map([
   ],
   ['trusted CLI interpreter operand does not exist', 'validation_interpreter_operand_missing'],
   [SCRIPT_ISOLATION_UNAVAILABLE_ERROR, 'validation_script_isolation_unavailable'],
+  [EGRESS_PROXY_UNAVAILABLE_ERROR, 'validation_egress_proxy_unavailable'],
 ]);
 
 export function trustedCliFailureCode(phase, error) {
   if (phase === 'validation') {
     const rule = TRUSTED_CLI_VALIDATION_CODES.get(error instanceof Error ? error.message : '');
     if (rule !== undefined) return rule;
+    // This message names the operand for the broker log, so it never matches
+    // the table above; only its fixed prefix decides the code.
+    if (
+      error instanceof Error &&
+      error.message.startsWith(`${TRUSTED_CLI_FILE_OPERAND_MISSING}: `)
+    ) {
+      return 'validation_file_operand_missing';
+    }
     // Filesystem exceptions carry paths in their messages; expose only the errno class.
     const code = error && typeof error === 'object' ? error.code : undefined;
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'validation_path_missing';
@@ -1100,6 +1195,12 @@ export async function materializeTrustedCliEntryScript(request, options) {
   if (request.entryScript === undefined) {
     return { args: request.args, cleanup: async () => true };
   }
+  // Replacing any token other than the attested path would let the
+  // interpreter run the live worktree file next to the snapshot.
+  const entryIndex = trustedCliEntryScriptArgIndex(request.command, request.args);
+  if (request.args[entryIndex] !== request.entryScript.path) {
+    throw new Error('trusted CLI entry script is not at the attested argument position');
+  }
   const bytes = await agentWorkspaceRead('readEntry', request.entryScript.path, options);
   const digest = createHash('sha256').update(bytes).digest('hex');
   if (digest !== request.entryScript.sha256) {
@@ -1175,7 +1276,7 @@ export async function materializeTrustedCliEntryScript(request, options) {
       }
     };
     return {
-      args: [snapshot, ...request.args.slice(1)],
+      args: [...request.args.slice(0, entryIndex), snapshot, ...request.args.slice(entryIndex + 1)],
       entrySandbox: {
         root: snapshotRoot,
         cwd: request.entryScript.loading === 'isolated' ? snapshotCwd : request.cwd,
@@ -1222,6 +1323,10 @@ export function trustedCliLaunchSpec(request, options) {
               ? ['--secret', trustedCliSecretPath(secret.name, options, request.correlationId)]
               : [],
           ),
+          // The confined script must still read the trust store its proxy needs.
+          ...(request.egressProxyEnv === undefined
+            ? []
+            : ['--secret', request.egressProxyEnv.bundleFile]),
           '--',
           request.command,
           ...request.args,
@@ -1232,11 +1337,9 @@ export function trustedCliLaunchSpec(request, options) {
       `--reuid=${String(uid)}`,
       `--regid=${String(gid)}`,
       // The same boundary as `agentLaunchSpec`, from the same list, for the same
-      // reason: a trusted CLI is reached THROUGH an agent turn — so it gets the
-      // ADR 0006 Amendment 1 Docker grant too. Withholding it here would buy nothing (the
-      // agent can already run `docker` directly) while making the two argv
-      // prefixes differ, which is precisely the drift the shared list prevents.
-      ...privilegeDropFlags(options.dockerGid, options.runnerGid),
+      // reason: a trusted CLI is reached THROUGH an agent turn, so the two argv
+      // prefixes must not differ.
+      ...PRIVILEGE_DROP_FLAGS,
       ...command,
     ],
     spawnOptions: {
@@ -1258,6 +1361,11 @@ export function trustedCliLaunchSpec(request, options) {
               : secret.value,
           ]),
         ),
+        // After the secrets, so a placeholder run's proxy and trust store hold even if
+        // a secret name slipped past validation.
+        ...(request.egressProxyEnv === undefined
+          ? {}
+          : trustedCliEgressProxyEnv(request.egressProxyEnv)),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,

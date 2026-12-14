@@ -5,6 +5,8 @@ import type { RestoreJob } from './restore-job.js';
 const f = vi.hoisted(() => ({
   stopped: true,
   marker: '',
+  safeKeyOutcome: undefined as Buffer | undefined,
+  volumeReceipt: undefined as Buffer | undefined,
   start: vi.fn(),
   stop: vi.fn(),
   initialize: vi.fn(),
@@ -28,14 +30,20 @@ vi.mock('node:fs/promises', () => ({
   opendir: async function* () {},
 }));
 vi.mock('./repository.js', () => ({
-  readBounded: async (path: string) =>
-    Buffer.from(
+  readBounded: async (path: string) => {
+    if (path.endsWith('/safe-key') || path.endsWith('/.verity-restore-job')) {
+      const checkpoint = path.endsWith('/safe-key') ? f.safeKeyOutcome : f.volumeReceipt;
+      if (checkpoint === undefined) throw Object.assign(new Error('not found'), { code: 'ENOENT' });
+      return checkpoint;
+    }
+    return Buffer.from(
       path.endsWith('.verity-backup-target')
         ? 'a0bafbe1-8c69-4d18-9b96-0cd5101aa701'
         : path.endsWith('.verity-recovery-pending')
           ? f.marker
           : 'fixture',
-    ),
+    );
+  },
   writeDurable: f.save,
 }));
 vi.mock('./destination.js', () => ({
@@ -65,7 +73,11 @@ it('resumes initialization after the previous successful attempt stopped its dat
     await enable();
     return { repositoryNumber: 1, keyGeneration: 1, host: { recipient: 'age1restored' } };
   });
-  f.safeKey.mockResolvedValue({ status: 'restored', secrets: 2 });
+  f.safeKey.mockResolvedValue({ status: 'restored', secrets: 2, protectionPending: true });
+  f.save.mockImplementation(async (path: string, value: Buffer) => {
+    if (path.endsWith('/safe-key')) f.safeKeyOutcome = value;
+    if (path.endsWith('/.verity-restore-job')) f.volumeReceipt = value;
+  });
   const job = { id: randomUUID(), installationId: randomUUID(), phase: 'accepted' } as RestoreJob;
   f.marker = job.id;
   const initialize = createInstallerRestoreInitializer(
@@ -84,6 +96,7 @@ it('resumes initialization after the previous successful attempt stopped its dat
   await initialize(job, 'private-key');
   expect(f.stopped).toBe(true);
   await initialize(job, 'private-key');
+  expect(f.safeKey).toHaveBeenCalledOnce();
   expect(f.query).toHaveBeenCalledTimes(2);
   expect(f.start).toHaveBeenCalledTimes(2);
   expect(f.stop).toHaveBeenCalledTimes(2);
@@ -98,7 +111,7 @@ it('resumes initialization after the previous successful attempt stopped its dat
   );
   expect(f.save).toHaveBeenCalledWith(
     '/restore-state/' + job.id + '/safe-key',
-    Buffer.from(JSON.stringify({ status: 'restored', secrets: 2 })),
+    Buffer.from(JSON.stringify({ status: 'restored', secrets: 2, protectionPending: true })),
     false,
   );
   expect(f.save).toHaveBeenLastCalledWith(
@@ -107,6 +120,19 @@ it('resumes initialization after the previous successful attempt stopped its dat
     false,
   );
   expect(f.remove).toHaveBeenCalledWith('/restore-live/.verity-recovery-pending', { force: true });
+  f.volumeReceipt = undefined;
+  await initialize(job, 'private-key');
+  expect(f.safeKey).toHaveBeenCalledTimes(2);
+  expect(f.save).toHaveBeenLastCalledWith(
+    '/restore-state/' + job.id + '/data-accepted',
+    Buffer.from(job.id),
+    false,
+  );
+  expect(f.save).toHaveBeenCalledWith(
+    '/restore-gateway-state/.verity-restore-job',
+    Buffer.from(job.id),
+    false,
+  );
   await expect(initialize({ ...job, phase: 'promoted' }, 'private-key')).rejects.toThrow(
     'Durable acceptance required',
   );

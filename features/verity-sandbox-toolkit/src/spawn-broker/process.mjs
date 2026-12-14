@@ -1,4 +1,5 @@
 import { capacityLeaseRequest, ensureCapacityLeaseRoot } from './capacity-leases.mjs';
+import { prepareTrustedCliEgressProxy, trustedCliEgressProxyEnv } from './egress-proxy.mjs';
 import { spawn } from 'node:child_process';
 import { createManagedSecretServers } from '../../bin/verity-managed-secret-servers.mjs';
 import { createConnection, createServer } from 'node:net';
@@ -20,7 +21,7 @@ import {
   lockSessionHome,
   managedDirectory,
   policyWrite,
-  privilegeDropFlags,
+  PRIVILEGE_DROP_FLAGS,
   resolveAgentWorktreeRoots,
   runnerEgressReadiness,
   runnerStackHealth,
@@ -455,16 +456,30 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
       releaseSlot();
     };
   };
+  const prepareEgressProxy = async () =>
+    prepareTrustedCliEgressProxy(
+      await readConnectorUrl(connectorConfigPath, connectorConfigOwner).catch(() => undefined),
+      {
+        env: options.env ?? process.env,
+        secretDir: options.secretDir,
+        ...(options.egressProxyFetch === undefined ? {} : { fetch: options.egressProxyFetch }),
+        ...(options.systemCaBundles === undefined
+          ? {}
+          : { systemCaBundles: options.systemCaBundles }),
+      },
+    );
   const managedSecrets = createManagedSecretServers({
     uid: identity.uid,
     gid: identity.gid,
-    privilegeDropFlags: privilegeDropFlags(options.dockerGid, options.runnerGid),
+    privilegeDropFlags: [...PRIVILEGE_DROP_FLAGS],
     setprivPath: options.setprivPath,
     env: options.env,
     spawnChild,
     realpath: (path) => agentWorkspaceRead('realpath', path, options),
     stopTagged: (id, signal) => agentWorkspaceRead('managedStop', id + ':' + signal, options),
     allowedPath: (path) => withinAgentWorktreeRoots(path, managedRoots),
+    // The same checks and environment as a placeholder trusted CLI run.
+    prepareEgressProxy: async () => trustedCliEgressProxyEnv(await prepareEgressProxy()),
   });
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -493,6 +508,10 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
                 phase: trustedCliFailurePhase,
                 cause: `${trustedCliFailurePhase} failed`,
                 code: trustedCliFailureCode(trustedCliFailurePhase, error),
+                ...(trustedCliFailurePhase === 'validation' &&
+                Number.isSafeInteger(error?.trustedCliArgumentIndex)
+                  ? { argumentIndex: error.trustedCliArgumentIndex }
+                  : {}),
                 ...(trustedCliCorrelationId === undefined
                   ? {}
                   : { correlationId: trustedCliCorrelationId }),
@@ -520,6 +539,8 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             cacheMaintenanceVersion: 2,
             runtimeAdmissionFenceVersion: 1,
             capacityLeaseVersion: 1,
+            // Starts `egressProxy` trusted CLI runs behind the connector, or refuses them.
+            egressProxyVersion: 1,
             planningIsolation: scriptIsolation.available,
             knowledgeIsolation: scriptIsolation.available,
             scriptIsolation: scriptIsolation.available,
@@ -640,6 +661,11 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             (request.kind === 'agent' && (request.knowledgeIsolation || request.planning)))
         ) {
           throw new Error(SCRIPT_ISOLATION_UNAVAILABLE_ERROR);
+        }
+        // Also before anything is staged: a placeholder run without its proxy would
+        // send the placeholders straight to the provider, so it never starts.
+        if (request.kind === 'trusted-cli' && request.egressProxy === true) {
+          request.egressProxyEnv = await prepareEgressProxy();
         }
         if (closing || connectionClosed) throw new Error('agent spawn request was detached');
         const connectorUrl =

@@ -1,3 +1,4 @@
+import { BACKUP_RECIPIENT_REQUEST_MAX_BYTES, isBackupRecipient } from '@verity/vault';
 import { fileURLToPath } from 'node:url';
 import { encryptStream } from './crypto.js';
 import { readBounded } from './repository.js';
@@ -8,8 +9,7 @@ export async function encryptCaForRecipient(
   recipient: string,
   source: ReadableStream<Uint8Array>,
 ): Promise<ReadableStream<Uint8Array>> {
-  if (!/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/.test(recipient))
-    throw new Error('Invalid backup recipient');
+  if (!isBackupRecipient(recipient)) throw new Error('Invalid backup recipient');
   return encryptStream(recipient, source);
 }
 
@@ -18,7 +18,8 @@ async function main(): Promise<void> {
   process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) {
     input += String(chunk);
-    if (input.length > 1024) throw new Error('Invalid backup recipient');
+    if (Buffer.byteLength(input) > BACKUP_RECIPIENT_REQUEST_MAX_BYTES)
+      throw new Error('Invalid backup recipient');
   }
   const request = identityHelperRequestSchema.parse(JSON.parse(input));
   const key = await readBounded('/run/verity-backup-ca.pem', 64 * 1024);

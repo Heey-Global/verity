@@ -416,6 +416,15 @@ services:
     memswap_limit: ${VERITY_AGENT_GATEWAY_MEMORY_SWAP:-512m}
     cpus: ${VERITY_AGENT_GATEWAY_CPUS:-1}
     pids_limit: ${VERITY_AGENT_GATEWAY_PIDS_LIMIT:-128}
+    # The Safe holds the master key of built-in secrets in memory (ADR 0035). It needs no
+    # capability, writes only its two volumes, and must not leave the key in a core dump.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m
+    security_opt: [no-new-privileges=true]
+    cap_drop: [ALL]
+    ulimits:
+      core: 0
     entrypoint:
       - /usr/bin/tini
       - --
@@ -431,6 +440,9 @@ services:
       VERITY_AGENT_GATEWAY_CODEX_HOST: 0.0.0.0
       VERITY_AGENT_GATEWAY_CODEX_PORT: '9444'
       VERITY_AGENT_GATEWAY_CODEX_AUTHORITY: verity-agent-gateway:9444
+      # Placeholder gateway (ADR 0036): listens only once the Server configures its CA.
+      VERITY_AGENT_GATEWAY_PLACEHOLDER_HOST: 0.0.0.0
+      VERITY_AGENT_GATEWAY_PLACEHOLDER_PORT: '9445'
       VERITY_AGENT_GATEWAY_URL: ${VERITY_AGENT_GATEWAY_URL:-https://verity-agent-gateway:9443}
       VERITY_AGENT_GATEWAY_SPILL_PATH: /var/lib/verity-agent-gateway/claude-access-token.enc
       VERITY_AGENT_GATEWAY_CODEX_SPILL_PATH: /var/lib/verity-agent-gateway/codex-auth.enc
@@ -502,7 +514,7 @@ services:
     # no password to store, generate, or configure. The network isolation is the
     # boundary, and Verity's own secrets are additionally encrypted at rest.
     # renovate: datasource=docker depName=postgres
-    image: postgres:19-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: postgres:19-alpine@sha256:5ff02674c0b20dbb699e58729e56619dec69c9f3f691f303b629c0326f552c89
     restart: unless-stopped
     oom_score_adj: ${VERITY_POSTGRES_OOM_SCORE_ADJ:--250}
     mem_limit: ${VERITY_POSTGRES_MEMORY:-1g}
@@ -709,6 +721,10 @@ services:
       VERITY_PREVIEW_GATEWAY_NAME: ${VERITY_PREVIEW_GATEWAY_NAME:-}
       VERITY_PREVIEW_GATEWAY_NAMESPACE: ${VERITY_PREVIEW_GATEWAY_NAMESPACE:-}
       VERITY_PREVIEW_GATEWAY_SECTION: ${VERITY_PREVIEW_GATEWAY_SECTION:-}
+      # ADR 0006 — the control-plane Runner's Docker socket switch. The overlay that
+      # sealed it, deploy/docker-compose.runner-supervisor.yml, keeps supplying the
+      # value existing Servers were created with.
+      VERITY_CONTROL_PLANE_RUNNER_DOCKER: ${VERITY_CONTROL_PLANE_RUNNER_DOCKER:-}
       # #1553 — bundled local transcription sidecar. An empty value is also what a
       # Server image from before that removal would want: it read
       # VERITY_LOCAL_TRANSCRIBE_AVAILABLE as a flag, and the sidecar is gone.

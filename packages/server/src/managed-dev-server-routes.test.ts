@@ -16,6 +16,7 @@ import {
   registerManagedDevServerAgentRoute,
   registerManagedDevServerRoutes,
 } from './managed-dev-server-routes.js';
+import { MANAGED_PLAINTEXT_AUTHORITY_PREFIX } from './managed-dev-server-secrets.js';
 
 const SANDBOX_USER = '00000000-0000-4000-8000-000000000001';
 
@@ -389,6 +390,60 @@ it('passes the exact displayed secret mapping through Preview approval', async (
   });
 });
 
+// ADR 0038: the statement reaches the manager, which checks it against the server.
+it('forwards a device-signed approval and refuses a malformed one', async () => {
+  const app = Fastify();
+  apps.push(app);
+  const approve = vi.fn(async () => []);
+  registerManagedDevServerRoutes(app, {
+    manager: { approve } as unknown as ManagedDevServerManager,
+  });
+  const seen = {
+    command: 'node server.mjs',
+    workdir: '.',
+    secretBindings: [{ secretAlias: 'ATTENDEE_API_KEY', env: 'API_KEY' }],
+  };
+  const deviceApproval = {
+    statement: {
+      v: 1,
+      kind: 'dev-server',
+      safe: 'a'.repeat(64),
+      approvalId: 'AAECAwQFBgcICQoLDA0ODw',
+      deviceKeyId: 'c'.repeat(64),
+      issuedAt: '2026-12-12T10:00:00Z',
+      expiresAt: '2026-12-12T22:00:00Z',
+      projectId: 'p1',
+      secrets: [
+        {
+          alias: 'ATTENDEE_API_KEY',
+          env: 'API_KEY',
+          secretId: 'sec-1',
+          version: 1,
+          ownerProjectId: 'p1',
+          valueSha256: 'b'.repeat(64),
+          delivery: 'plaintext',
+        },
+      ],
+      requestSha256: 'd'.repeat(64),
+    },
+    signature: 'A'.repeat(86),
+  };
+  const url = '/sessions/s1/managed-dev-servers/srv/approve';
+  const sent = await app.inject({ method: 'POST', url, payload: { ...seen, deviceApproval } });
+  expect(sent.statusCode).toBe(200);
+  expect(approve).toHaveBeenCalledWith('s1', 'srv', seen, {
+    local: undefined,
+    approvedBy: legacyAdministratorId,
+    deviceApproval,
+  });
+  const malformed = { ...deviceApproval, signature: 'not a signature' };
+  expect(
+    (await app.inject({ method: 'POST', url, payload: { ...seen, deviceApproval: malformed } }))
+      .statusCode,
+  ).toBe(400);
+  expect(approve).toHaveBeenCalledOnce();
+});
+
 it('forwards the displayed provider snapshot and reports stale approval conflicts', async () => {
   const app = Fastify();
   apps.push(app);
@@ -429,4 +484,42 @@ it('forwards the displayed provider snapshot and reports stale approval conflict
   });
   expect(invalid.statusCode).toBe(400);
   expect(approve).toHaveBeenCalledOnce();
+});
+
+// The app showed which secrets the server reads in plaintext only if it says so; an older
+// app echoes the authority without having warned, and must not approve it (ADR 0036).
+it('approves an authority naming plaintext only with the acknowledgement', async () => {
+  const app = Fastify();
+  apps.push(app);
+  const approve = vi.fn(async () => []);
+  registerManagedDevServerRoutes(app, {
+    manager: { approve } as unknown as ManagedDevServerManager,
+  });
+  const seen = {
+    command: 'node server.mjs',
+    workdir: '.',
+    secretBindings: [{ secretAlias: 'ATTENDEE_API_KEY', env: 'API_KEY' }],
+    providerSnapshot: {
+      provider: 'doppler',
+      project: 'demo',
+      config: 'staging',
+      authority: MANAGED_PLAINTEXT_AUTHORITY_PREFIX + 'a'.repeat(64),
+    },
+  };
+  const url = '/sessions/s1/managed-dev-servers/srv/approve';
+  const older = await app.inject({ method: 'POST', url, payload: seen });
+  expect(older.statusCode).toBe(409);
+  expect(older.json()).toMatchObject({ code: 'plaintext_update_required' });
+  expect(approve).not.toHaveBeenCalled();
+
+  const warned = await app.inject({
+    method: 'POST',
+    url,
+    payload: { ...seen, plaintextAcknowledged: true },
+  });
+  expect(warned.statusCode).toBe(200);
+  expect(approve).toHaveBeenCalledWith('s1', 'srv', seen, {
+    local: undefined,
+    approvedBy: legacyAdministratorId,
+  });
 });

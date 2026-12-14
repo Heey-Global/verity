@@ -211,3 +211,53 @@ describe('managed secret broker transport', () => {
     expect(count).toBe(2);
   });
 });
+
+describe('managed servers holding placeholders (ADR 0036)', () => {
+  /** Answers the broker bridge like a broker of the given generation, and records what
+   *  the Server asked of it. */
+  function broker(status: Record<string, unknown>) {
+    const requests: Record<string, unknown>[] = [];
+    const runner: RuntimeRunner = async (_command, _args, opts) => {
+      const request = JSON.parse(String(opts?.stdin)) as Record<string, unknown>;
+      requests.push(request);
+      return {
+        stdout: JSON.stringify(
+          request['kind'] === 'managed-secret-status' ? { ok: true, ...status } : { ok: true },
+        ),
+        stderr: '',
+      };
+    };
+    return { runtime: new DockerProjectRuntime({ runner }), requests };
+  }
+  const launch = (runtime: DockerProjectRuntime) =>
+    runtime.startManagedServer(project, {
+      instanceId: '6f1c1c55-3d6b-4c43-9a3e-2b8f0c6f7d10',
+      command: 'npm start',
+      worktree: '/w',
+      workdir: '.',
+      env: {},
+      secrets: [{ env: 'API_KEY', value: 'verity-ph-placeholder' }],
+      egressProxy: true,
+    });
+
+  it('starts behind the connector on a broker that reports it can', async () => {
+    const { runtime, requests } = broker({ found: false, managedEgressProxyVersion: 1 });
+    await expect(launch(runtime)).resolves.toEqual({ ok: true });
+    expect(requests.map((request) => request['kind'])).toEqual([
+      'managed-secret-status',
+      'managed-secret-start',
+    ]);
+    expect(requests[1]).toMatchObject({ egressProxy: true });
+  });
+
+  it.each([
+    ['an older broker', { found: false }],
+    ['a broker of another generation', { found: false, managedEgressProxyVersion: 2 }],
+  ])('starts nothing on %s, which would ignore the connector', async (_label, status) => {
+    const { runtime, requests } = broker(status);
+    const result = await launch(runtime);
+    expect(result).toMatchObject({ ok: false });
+    expect(JSON.stringify(result)).toContain('Update the Sandbox');
+    expect(requests.map((request) => request['kind'])).toEqual(['managed-secret-status']);
+  });
+});

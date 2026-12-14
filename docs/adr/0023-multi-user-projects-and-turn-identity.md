@@ -527,8 +527,8 @@ subscription of a provider, and an organization that buys subscriptions
 centrally and hands them to its members. This section extends the AI provider
 row of the table above; every other connection keeps its rules.
 
-**Accounts.** A person may hold several accounts per provider (Claude and
-Codex; OpenCode stays one per person). Each account is a record of its own
+**Accounts.** A person may hold several Claude, Codex or OpenCode accounts.
+Each account is a record of its own
 with a stable id, and exactly one of a person's accounts per provider is their
 **default**: new sessions start on it, and a turn without an explicit choice
 runs on it. A session may name another of the person's accounts together with
@@ -615,22 +615,37 @@ configuration stay per person and per sandbox, as for a person's own key; the
 gateway holds the key and each sandbox sees only its placeholder.
 
 **Who may use it.** The administrator grants it to selected people or switches
-on **All members**, which also covers people who join later. The access never
-serves the administrator who owns the instance login: their OpenCode is the
-instance settings, which stay theirs.
+on **All members**, which also covers people who join later. Both modes include
+the active instance owner among the people eligible to use the access.
 
-**Resolution.** A person's OpenCode is their own key; otherwise the shared
-access, when it is granted to them; otherwise none, and an OpenCode turn is
-refused with the existing "connect your account" message. Nobody falls back to
-the administrator's personal key or the instance login. The resolution is the
-same for the gateway's personal section, the person's sandbox configuration,
-their model list and server-side OpenCode calls made for them.
+**Resolution.** A session may select a model from any OpenCode account that
+serves its person. The selection identifies both provider and model, even if
+multiple providers list the same model id. The person's default account
+serves legacy selections without an account in personal sandboxes. Legacy
+selections in the original sandbox refer to the instance provider. If that
+provider is removed, the person selects an available named account explicitly.
+Direct requests by the instance owner also use the configured instance provider
+for bare IDs. An explicit choice always identifies its account.
+Only the instance owner and work without a person can use the instance
+configuration. Revoked or removed explicitly selected accounts require a new
+selection.
 
-**Visibility.** In a member's account list the access is a managed account, as
-in section 3a, and reads "Managed" like an assigned Claude or Codex account;
-their own accounts read "Personal". The model picker names it beside the
-OpenCode heading. A member can add their own key at any time, which then takes
-its place.
+**Model choice.** Every OpenCode account — a person's own and the shared
+access — keeps the full list of models its provider returned and, separately,
+the models switched off. Sessions offer only the remaining ones: the account
+list, the model catalog, the model check when a session starts or switches,
+the turn's account resolution and the gateway projection all read the enabled
+models, so a model switched off is refused even in a session that selected it
+before. A model the provider lists later starts enabled, and an account that
+never made a choice keeps every model. A person chooses for their own
+accounts; the administrator chooses for the shared access, and members see
+only its enabled models, never the choice itself. Changing the choice goes
+through the same per-person queue as a credential change, so configured
+sandboxes are reprojected with it.
+
+**Visibility.** In the account list the shared access reads “Managed” alongside
+the person's own providers, which read “Personal”. The model picker groups
+models under the provider that serves them.
 
 **Revocation.** Revoking a person, switching off All members or removing the
 access takes effect on the next gateway projection: the person's projected

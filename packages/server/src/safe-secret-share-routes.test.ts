@@ -75,6 +75,10 @@ const envelope: SafeImportEnvelope = {
 
 const safe: SafeStorageClient = {
   importKey: async () => ({ keyId: 'imp_1', publicKey: 'C'.repeat(43) + '=' }),
+  hybridImportKey: async () => ({
+    key: { keyId: 'imp_2', publicKey: 'F'.repeat(1624) },
+    proof: 'G'.repeat(43) + '=',
+  }),
   importValue: async ({ binding, ownerKey }) => {
     const key = ownerKey ?? { keyId: `key-${binding.secretId}`, wrapped: 'wrapped' };
     return {

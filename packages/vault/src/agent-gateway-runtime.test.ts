@@ -1,18 +1,29 @@
-import { Socket } from 'node:net';
+import { openCodeTurnGrantSocketPath, openCodeTurnBadgeDigest } from './opencode-turn-grants.js';
+import type { IncomingMessage } from 'node:http';
+import { createServer, Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { configureAgentGateway, readCodexAccessToken } from './agent-gateway-control.js';
 import {
+  CONTROL_PLANE_GATEWAY_PROJECT_ID,
   logCodexEgressRequestEnd,
   logClaudeEgressRequestEnd,
   startAgentGatewayRuntime,
   type AgentGatewayRuntime,
 } from './agent-gateway-runtime.js';
 import { AgentGatewaySpill } from './agent-gateway-spill.js';
+import {
+  assertSecretSafeOperation,
+  issueSecretPlaceholder,
+  secretHttpSocketPath,
+} from './secret-http-service.js';
+import type { PlaceholderGatewayOptions } from './secret-placeholder-gateway.js';
+import { SecretPlaceholderRefusedError } from './secret-placeholder-socket.js';
 import type { ClaudeEgressMtlsGatewayOptions } from './claude-egress-mtls.js';
 import type { CodexEgressGatewayOptions } from './codex-egress-gateway.js';
 
@@ -28,6 +39,168 @@ afterEach(async () => {
 });
 
 describe('standalone agent gateway runtime', () => {
+  // The path a Server takes once it sends the CA: the gateway listens, the Safe socket
+  // offers placeholders, and both end with the section or the runtime.
+  it('starts the placeholder gateway with a usable CA and offers placeholders on the Safe socket', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
+    roots.push(root);
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'ec',
+        '-pkeyopt',
+        'ec_paramgen_curve:prime256v1',
+        '-nodes',
+        '-days',
+        '1',
+        '-subj',
+        '/CN=Egress CA',
+        '-addext',
+        'basicConstraints=critical,CA:TRUE',
+        '-addext',
+        'keyUsage=critical,keyCertSign',
+        '-keyout',
+        'ca.key',
+        '-out',
+        'ca.crt',
+      ],
+      { cwd: root, stdio: 'ignore' },
+    );
+    const ca = {
+      cert: await readFile(join(root, 'ca.crt'), 'utf8'),
+      key: await readFile(join(root, 'ca.key'), 'utf8'),
+    };
+    const gateway = {
+      port: 9445,
+      acceptTunnel: vi.fn(),
+      reloadTls: vi.fn(),
+      close: vi.fn(async () => undefined),
+    };
+    const startPlaceholderGateway = vi.fn<
+      (options: PlaceholderGatewayOptions) => Promise<typeof gateway>
+    >(async () => gateway);
+    let claudeOptions: ClaudeEgressMtlsGatewayOptions | undefined;
+    const runtime = await startAgentGatewayRuntime({
+      ...runtimeOptions(root, async (options) => {
+        claudeOptions = options;
+        return { port: 9443, close: vi.fn(async () => undefined), reloadTls: vi.fn() };
+      }),
+      placeholderPort: 9445,
+      startPlaceholderGateway,
+      secretHttp: { resolveSecret: async () => Buffer.from('sk_live_value') },
+    });
+    runtimes.push(runtime);
+    const configuration = {
+      revision: 'with-placeholder',
+      claude: {
+        tls: { ca: 'ca', cert: 'cert', key: 'key' },
+        peerBindings: [{ projectId: 'one', fingerprint256: '1'.repeat(64) }],
+        credential: { unsealKey: '6a'.repeat(32), accessToken: 'token' },
+      },
+    };
+    const safeSocket = secretHttpSocketPath(join(root, 'control.sock'));
+    await configureAgentGateway(join(root, 'control.sock'), {
+      ...configuration,
+      placeholder: { ca },
+    });
+    expect(runtime.status()).toMatchObject({ placeholderReady: true, placeholderPort: 9445 });
+    // The sandbox's connector reaches the placeholder gateway through the model-account
+    // listener: its CONNECTs are handed over as they are.
+    const connect = () => ({ end: vi.fn(), on: vi.fn(), destroy: vi.fn() });
+    const handed = connect();
+    const request = { url: 'api.example.com:443' } as IncomingMessage;
+    claudeOptions!.onConnect!(request, handed as unknown as Socket, Buffer.alloc(0));
+    expect(gateway.acceptTunnel).toHaveBeenCalledExactlyOnceWith(request, handed, Buffer.alloc(0));
+    // The same CA in another PEM layout is no new CA: nothing restarts.
+    await configureAgentGateway(join(root, 'control.sock'), {
+      ...configuration,
+      placeholder: { ca: { ...ca, cert: ca.cert.replaceAll('\n', '\r\n') } },
+    });
+    expect(startPlaceholderGateway).toHaveBeenCalledOnce();
+    expect(gateway.close).not.toHaveBeenCalled();
+    await expect(assertSecretSafeOperation(safeSocket, 'placeholder')).resolves.toBeUndefined();
+    // Issued only to the peer the gateway's bindings give the project.
+    const issue = (projectId: string) =>
+      issueSecretPlaceholder({
+        socketPath: safeSocket,
+        request: {
+          purpose: 'cli',
+          projectId,
+          peerFingerprint: '1'.repeat(64),
+          destinations: ['api.example.com'],
+          ttlSeconds: 60,
+        },
+        source: { dopplerProject: 'p', dopplerConfig: 'c', secretName: 'S', token: 't' },
+      });
+    await expect(issue('one')).resolves.toMatchObject({ placeholder: expect.any(String) });
+    await expect(issue('two')).rejects.toBeInstanceOf(SecretPlaceholderRefusedError);
+
+    // A new configuration that binds the certificate to no project ends its placeholder.
+    const { placeholder } = await issue('one');
+    const registry = startPlaceholderGateway.mock.calls[0]![0].registry;
+    expect(registry.exchange('1'.repeat(64), 'api.example.com', placeholder)).toBeDefined();
+    await configureAgentGateway(join(root, 'control.sock'), {
+      ...configuration,
+      claude: {
+        ...configuration.claude,
+        peerBindings: [{ projectId: 'one', fingerprint256: '2'.repeat(64) }],
+      },
+      placeholder: { ca },
+    });
+    expect(registry.exchange('1'.repeat(64), 'api.example.com', placeholder)).toBeUndefined();
+
+    await configureAgentGateway(join(root, 'control.sock'), configuration);
+    expect(gateway.close).toHaveBeenCalledOnce();
+    expect(runtime.status()).toMatchObject({ placeholderReady: false });
+    await expect(assertSecretSafeOperation(safeSocket, 'placeholder')).rejects.toThrow();
+    // Without a gateway a CONNECT is told so, distinct from a host no placeholder covers.
+    const refused = connect();
+    claudeOptions!.onConnect!(request, refused as unknown as Socket, Buffer.alloc(0));
+    expect(refused.end).toHaveBeenCalledWith(expect.stringMatching(/^HTTP\/1\.1 503 /u));
+    expect(gateway.acceptTunnel).toHaveBeenCalledOnce();
+  });
+
+  // Model-account egress must keep working when the placeholder gateway cannot start,
+  // and status must then not promise placeholders.
+  it('configures model egress and reports no placeholders when the placeholder CA is unusable', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
+    roots.push(root);
+    const startPlaceholderGateway = vi.fn();
+    const runtime = await startAgentGatewayRuntime({
+      ...runtimeOptions(root, async () => ({
+        port: 9443,
+        close: vi.fn(async () => undefined),
+        reloadTls: vi.fn(),
+      })),
+      placeholderPort: 9445,
+      startPlaceholderGateway,
+    });
+    runtimes.push(runtime);
+    await configureAgentGateway(join(root, 'control.sock'), {
+      revision: 'with-placeholder',
+      claude: {
+        tls: { ca: 'ca', cert: 'cert', key: 'key' },
+        peerBindings: [{ projectId: 'one', fingerprint256: '1'.repeat(64) }],
+        credential: { unsealKey: '6a'.repeat(32), accessToken: 'token' },
+      },
+      placeholder: {
+        ca: {
+          cert: '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n',
+          key: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n',
+        },
+      },
+    });
+    expect(runtime.status()).toMatchObject({
+      configured: true,
+      listenerReady: true,
+      placeholderReady: false,
+    });
+    expect(startPlaceholderGateway).not.toHaveBeenCalled();
+  });
+
   it('reports an OpenCode-only gateway healthy once its shared listener is ready', async () => {
     const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
     roots.push(root);
@@ -64,6 +237,30 @@ describe('standalone agent gateway runtime', () => {
     expect(startCodexGateway).toHaveBeenCalledOnce();
   });
 
+  // A gateway started without its state volume must keep running for Doppler and the
+  // provider gateways; only built-in storage stays off, with the cause in the log.
+  it('keeps running without built-in storage when its state is not a mounted volume', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
+    roots.push(root);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const runtime = await startAgentGatewayRuntime({
+        ...runtimeOptions(root, async () => {
+          throw new Error('Unconfigured Claude listener must not start');
+        }),
+        safeMasterKeyPath: join(root, 'safe-master.key'),
+        requireMountedSafeState: true,
+      });
+      runtimes.push(runtime);
+      // Unconfigured, it answers 503; what matters is that it started and answers.
+      await expect(health(runtime.healthPort, 503)).resolves.toBeDefined();
+      expect(logged.mock.calls.flat().join('\n')).toContain('state volume not mounted');
+      await expect(stat(join(root, 'safe-master.key'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it('serves health independently and reflects control-plane configuration', async () => {
     const root = await mkdtemp(join(tmpdir(), 'verity-agent-gateway-runtime-'));
     roots.push(root);
@@ -90,6 +287,7 @@ describe('standalone agent gateway runtime', () => {
       listenerReady: false,
       perUserCredentials: true,
       perConnectionCredentials: true,
+      placeholderReady: false,
     });
     await configureAgentGateway(socketPath, {
       revision: 'snapshot-2',
@@ -113,6 +311,7 @@ describe('standalone agent gateway runtime', () => {
       claudePort: 9443,
       perUserCredentials: true,
       perConnectionCredentials: true,
+      placeholderReady: false,
     });
     expect(startClaudeGateway).toHaveBeenCalledOnce();
     expect(tokenVisibleDuringStart).toBe(true);
@@ -161,10 +360,21 @@ describe('standalone agent gateway runtime', () => {
       { projectId: 'one', userId: 'admin', fingerprint256: '1'.repeat(64) },
       { projectId: 'one', userId: 'lena', fingerprint256: '2'.repeat(64) },
       { projectId: 'one', userId: 'mia', fingerprint256: '3'.repeat(64) },
+      {
+        projectId: CONTROL_PLANE_GATEWAY_PROJECT_ID,
+        userId: 'admin',
+        fingerprint256: '5'.repeat(64),
+      },
     ];
     const admin = peer('1'.repeat(64));
     const lena = peer('2'.repeat(64));
     const mia = peer('3'.repeat(64));
+    const control = peer('5'.repeat(64));
+    const namedOpenCode = {
+      connectionId: '00000000-0000-0000-0000-000000000001',
+      baseUrl: 'https://shared.example/v1',
+      apiKey: 'shared-open-code',
+    };
     const lenaCodex = JSON.stringify({
       tokens: {
         access_token: 'lena-codex',
@@ -194,7 +404,9 @@ describe('standalone agent gateway runtime', () => {
             claude: { accessToken: 'lena-token' },
             codex: { sourceRevision: 'a'.repeat(64), authJson: lenaCodex },
             opencode: { baseUrl: 'https://lena.example/v1', apiKey: 'lena-oc' },
+            openCodeAccounts: [namedOpenCode],
           },
+          { userId: 'admin', openCodeAccounts: [namedOpenCode] },
         ],
       },
     });
@@ -212,25 +424,88 @@ describe('standalone agent gateway runtime', () => {
       accountId: 'acct-lena',
     });
     await expect(readCodexAccessToken(join(root, 'control.sock'), 'mia')).resolves.toBeUndefined();
-    expect(codex?.opencodeCredential?.(admin)).toEqual({
+    await expect(codex?.opencodeCredential?.(admin)).resolves.toEqual({
       baseUrl: 'https://admin.example/v1',
       apiKey: 'admin-oc',
     });
-    expect(codex?.opencodeCredential?.(lena)).toEqual({
-      baseUrl: 'https://lena.example/v1',
-      apiKey: 'lena-oc',
+    await expect(codex?.opencodeCredential?.(lena)).resolves.toBeUndefined();
+    const badge = 'a'.repeat(43);
+    let grant = {
+      digest: openCodeTurnBadgeDigest(badge),
+      projectId: 'one',
+      userId: 'admin',
+      connectionId: namedOpenCode.connectionId,
+    };
+    const namedCredential = { baseUrl: namedOpenCode.baseUrl, apiKey: namedOpenCode.apiKey };
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
+    const grantServer = createServer((socket) => {
+      socket.setEncoding('utf8');
+      let request = '';
+      socket.on('data', (chunk: string) => {
+        request += chunk;
+        if (!request.endsWith('\n')) return;
+        const candidate = JSON.parse(request) as Record<string, unknown>;
+        socket.end(
+          Object.entries(grant).every(([key, value]) => candidate[key] === value) ? '1' : '0',
+        );
+      });
     });
-    expect(codex?.opencodeCredential?.(mia)).toBeUndefined();
+    await new Promise<void>((resolve, reject) => {
+      grantServer.once('error', reject);
+      grantServer.listen(openCodeTurnGrantSocketPath(join(root, 'control.sock')), resolve);
+    });
+    try {
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toEqual(namedCredential);
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(lena, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(mia, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(
+        codex?.opencodeCredential?.(control, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      await expect(codex?.opencodeCredential?.(control)).resolves.toEqual(base.opencode);
+      await expect(
+        codex?.opencodeCredential?.(admin, '00000000-0000-0000-0000-000000000002', badge),
+      ).resolves.toBeUndefined();
+      await expect(codex?.opencodeCredential?.(mia)).resolves.toBeUndefined();
+      grant = { ...grant, projectId: 'other' };
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+      grant = { ...grant, projectId: 'one' };
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toEqual(namedCredential);
+      await configureAgentGateway(join(root, 'control.sock'), {
+        ...base,
+        revision: 'lena-signed-out',
+        personal: { instanceUserId: 'admin', unsealKey: key, people: [] },
+      });
+      await expect(
+        codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+      ).resolves.toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        grantServer.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+    await expect(
+      codex?.opencodeCredential?.(admin, namedOpenCode.connectionId, badge),
+    ).resolves.toBeUndefined();
     // A peer that matches no binding is nobody, not the administrator.
     await expect(claude?.accessToken('one', peer('4'.repeat(64)))).rejects.toThrow(
       'no login for this person',
     );
 
-    await configureAgentGateway(join(root, 'control.sock'), {
-      ...base,
-      revision: 'lena-signed-out',
-      personal: { instanceUserId: 'admin', unsealKey: key, people: [] },
-    });
     await expect(claude?.accessToken('one', lena)).rejects.toThrow('no login for this person');
     await expect(codex?.credential(lena)).rejects.toThrow('no login for this person');
   });

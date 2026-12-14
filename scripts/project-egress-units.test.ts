@@ -59,6 +59,24 @@ it('uses actual validated readiness and independent post-crash denial', () => {
   );
 });
 
+it('keeps retrying a briefly failing controller start for minutes, not seconds', () => {
+  const host = unit('verity-egress-host.service');
+  const value = (key: string) => {
+    const line = host.find((entry) => entry.startsWith(`${key}=`));
+    expect(line, key).toBeDefined();
+    return Number(line!.slice(key.length + 1));
+  };
+  const restartSeconds = value('RestartSec');
+  const burst = value('StartLimitBurst');
+  const interval = value('StartLimitIntervalSec');
+  // systemd's default (five starts in ten seconds) let a restarting database or
+  // Docker daemon park the controller in `failed` until someone restarted it.
+  const retryWindow = restartSeconds * burst;
+  expect(retryWindow).toBeGreaterThanOrEqual(120);
+  // The limit must still trip: a window shorter than the retries never counts them.
+  expect(interval).toBeGreaterThan(retryWindow);
+});
+
 it('waits for native Docker readiness before loading fixture images', () => {
   const installer = readFileSync(
     new URL('./probes/project-egress/boot-native-install.sh', import.meta.url),

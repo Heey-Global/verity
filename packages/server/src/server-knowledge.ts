@@ -40,7 +40,8 @@ export function installKnowledge(
               (await availableModels()).modelOrder?.find(
                 (id) => id.startsWith('codex/') && id !== CODEX_DEFAULT_MODEL,
               ),
-            openCode: async () => {
+            openCode: async (connectionId) => {
+              if (connectionId !== undefined) return undefined;
               const settings = await veritySettingsStore(deps.eventStore).getVeritySettings();
               const baseUrl = settings?.opencodeBaseUrl?.trim();
               const apiKey = settings?.opencodeApiKey?.trim();

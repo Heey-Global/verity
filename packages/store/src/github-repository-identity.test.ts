@@ -281,4 +281,69 @@ describe('GitHub repository identity', () => {
     expect(target.githubRepositoryId).toBe('4242');
     expect((await ctx.store.getProject('p'))?.githubRepositoryId).toBe('1');
   });
+
+  it('rebinds only rows under the recreated name from the deleted ID, once', async () => {
+    await project('p', 'sellfast');
+    await project('q', 'elsewhere');
+    await project('r', 'host');
+    const added = await ctx.store.addProjectRepository({
+      projectId: 'r',
+      name: 'sellfast',
+      kind: 'github',
+      owner: 'Heey-Global',
+      repo: 'SellFast',
+    });
+    // `q` holds the same old ID under another name: a rename elsewhere, never a
+    // recreation of `sellfast`, so it must keep its ID.
+    await ctx.db
+      .updateTable('projects')
+      .set({ github_repository_id: '4242' })
+      .where('id', 'in', ['p', 'q'])
+      .execute();
+    await ctx.db
+      .updateTable('project_repositories')
+      .set({ github_repository_id: '4242' })
+      .where('id', '=', added.id)
+      .execute();
+    const replacement = { owner: 'heey-global', repo: 'sellfast', previousId: '4242', id: '5555' };
+
+    const moved = await ctx.store.githubRepositories.replaceDeletedRepository(replacement);
+
+    expect([...moved].sort()).toEqual(['p', 'r']);
+    expect((await ctx.store.getProject('p'))?.githubRepositoryId).toBe('5555');
+    expect((await ctx.store.getProject('q'))?.githubRepositoryId).toBe('4242');
+    expect((await ctx.store.getProjectRepository('r', added.id))?.githubRepositoryId).toBe('5555');
+    expect(await ctx.store.githubRepositories.lookup('heey-global', 'sellfast')).toBe('5555');
+    expect(await ctx.store.githubRepositories.replaceDeletedRepository(replacement)).toEqual([]);
+  });
+
+  // The marker is what keeps the deleted repository's history out of its
+  // successor across a restart; losing it would let the next clone step push.
+  it('holds a moved project back until its checkout is settled', async () => {
+    await project('p', 'sellfast');
+    await ctx.db
+      .updateTable('projects')
+      .set({ github_repository_id: '4242' })
+      .where('id', '=', 'p')
+      .execute();
+    const replacement = { owner: 'heey-global', repo: 'sellfast', previousId: '4242', id: '5555' };
+    const identity = ctx.store.githubRepositories;
+
+    await identity.replaceDeletedRepository(replacement);
+
+    expect(await identity.checkoutReplacement('p')).toEqual({
+      previousRepositoryId: '4242',
+      awaitingDecision: false,
+      decision: null,
+    });
+    // Nobody was asked yet: a decision has nothing to answer.
+    expect(await identity.decideCheckoutReplacement('p', 'push')).toBe(false);
+    await identity.awaitCheckoutDecision('p');
+    expect(await identity.decideCheckoutReplacement('p', 'start_empty')).toBe(true);
+    expect(await identity.checkoutReplacement('p')).toMatchObject({ decision: 'start_empty' });
+    expect(await identity.decideCheckoutReplacement('p', 'push')).toBe(false);
+    expect(await identity.decideCheckoutReplacement('p', 'start_empty')).toBe(true);
+    await identity.settleCheckoutReplacement('p');
+    expect(await identity.checkoutReplacement('p')).toBeUndefined();
+  });
 });

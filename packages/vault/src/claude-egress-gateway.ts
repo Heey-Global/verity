@@ -175,6 +175,10 @@ export interface ClaudeEgressGatewayOptions extends ClaudeEgressGatewayHandlerOp
   port: number;
   host?: string;
   shutdownGraceMs?: number;
+  /** Takes `CONNECT` requests, which the model egress never serves itself: a sandbox
+   *  reaches the placeholder gateway (ADR 0036) through this listener's relay leg.
+   *  Without it, Node closes a `CONNECT` unanswered. */
+  onConnect?: (request: IncomingMessage, socket: Socket, head: Buffer) => void;
 }
 
 export interface ClaudeEgressGateway {
@@ -225,6 +229,7 @@ export async function startClaudeEgressGateway(
 ): Promise<ClaudeEgressGateway> {
   requireAuthenticatedClientTls(options.tls);
   const server = createServer(options.tls, createClaudeEgressGatewayHandler(options));
+  if (options.onConnect !== undefined) server.on('connect', options.onConnect);
   await listen(server, options.port, options.host ?? '127.0.0.1');
   const address = server.address();
   const port = typeof address === 'object' && address !== null ? address.port : options.port;

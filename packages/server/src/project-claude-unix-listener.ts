@@ -14,6 +14,14 @@ export interface ProjectClaudeUnixListener {
   close(): Promise<void>;
 }
 
+/**
+ * Concurrent connections one sandbox's leg may hold: as many as its relay forwards
+ * (`CLAUDE_RELAY_LIMITS` in `packages/project-relay`). The Claude leg also carries the
+ * sandbox's tunnels to the placeholder gateway (ADR 0036), which caps them per sandbox
+ * well below this, so model traffic always keeps room.
+ */
+export const PROJECT_GATEWAY_LEG_MAX_CONNECTIONS = 64;
+
 export interface ProjectClaudeUnixListenerOptions {
   socketRoot: string;
   identity: InternalConnectionIdentity;
@@ -44,7 +52,7 @@ export async function startProjectClaudeUnixListener(
   options: ProjectClaudeUnixListenerOptions,
 ): Promise<ProjectClaudeUnixListener> {
   validateOptions(options);
-  const maxConnections = options.maxConnections ?? 8;
+  const maxConnections = options.maxConnections ?? PROJECT_GATEWAY_LEG_MAX_CONNECTIONS;
   const idleTimeoutMs = options.idleTimeoutMs ?? 15_000;
   const bindingDirectory = join(options.socketRoot, projectSocketBindingName(options.identity));
   ensureBindingDirectory(bindingDirectory, options.ownerUid, options.relayGid);
@@ -172,7 +180,7 @@ function validateOptions(options: ProjectClaudeUnixListenerOptions): void {
   )
     throw new Error(`project ${service} Unix listener requires valid uid and gid`);
   for (const [name, value] of [
-    ['maxConnections', options.maxConnections ?? 8],
+    ['maxConnections', options.maxConnections ?? PROJECT_GATEWAY_LEG_MAX_CONNECTIONS],
     ['idleTimeoutMs', options.idleTimeoutMs ?? 15_000],
     ['staleProbeTimeoutMs', options.staleProbeTimeoutMs ?? 250],
   ] as const) {

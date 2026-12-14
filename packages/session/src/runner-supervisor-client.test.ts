@@ -630,14 +630,15 @@ describe('SupervisorRunnerClient', () => {
     }
   });
 
-  it('mints a bearer for an OpenCode ACP turn', async () => {
+  it('carries the resolved OpenCode model and gateway bearer into the launch', async () => {
     const issued: string[] = [];
     const request = await captureStartRequest(
       'opencode-acp-gateway-runtime',
-      { prompt: 'hello' },
+      { prompt: 'hello', model: 'verity/test-model' },
       {
         backend: { runnerSupervisorBackend: 'opencode-acp' } as Backend,
         clientOptions: {
+          resolveLaunchModel: () => 'verity-00000000-0000-4000-8000-000000000001/test-model',
           mcpGatewayTokens: {
             issue: (turnId: string) => {
               issued.push(turnId);
@@ -648,16 +649,10 @@ describe('SupervisorRunnerClient', () => {
         },
       },
     );
-    // This is where the decision is actually enforced — every gate downstream is a
-    // re-check (ADR 0014 Amendment 4). The failure it guards is not a widened
-    // OpenCode, it is a BROKEN one in either direction: minting for a supervisor
-    // whose `ACP_WORKER_BACKENDS` does not know the backend gets `invalid
-    // mcpGatewayToken` and no turn at all, while withholding the bearer from an
-    // admitted backend starts the agent with an EMPTY `mcpServers` list — no
-    // `verity_secret_run`, no `verity_http_request`, and nothing saying so.
     expect(issued).toEqual(['turn-1']);
     expect(request).toMatchObject({
       backend: 'opencode-acp',
+      model: 'verity-00000000-0000-4000-8000-000000000001/test-model',
       trustedCliExecution: true,
       mcpGatewayToken: 'gateway-token-1',
     });

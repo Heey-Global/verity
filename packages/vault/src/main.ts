@@ -1,5 +1,6 @@
 import { startAgentGatewayRuntime } from './agent-gateway-runtime.js';
 import { parseAgentGatewayUrl } from './agent-gateway-url.js';
+import { configuredSafeMasterKeyPath } from './safe-master-key-path.js';
 
 const controlSocketPath =
   process.env.VERITY_AGENT_GATEWAY_CONTROL_SOCKET ?? '/run/verity-agent-gateway/control.sock';
@@ -24,8 +25,10 @@ const codexSpillPath =
   process.env.VERITY_AGENT_GATEWAY_CODEX_SPILL_PATH ??
   '/var/lib/verity-agent-gateway/codex-auth.enc';
 
-const safeMasterKeyPath =
-  process.env.VERITY_SAFE_MASTER_KEY_PATH ?? '/var/lib/verity-agent-gateway/safe-master.key';
+const placeholderPort = parsePort(process.env.VERITY_AGENT_GATEWAY_PLACEHOLDER_PORT ?? '9445');
+const placeholderHost = process.env.VERITY_AGENT_GATEWAY_PLACEHOLDER_HOST ?? '127.0.0.1';
+
+const safeMasterKeyPath = configuredSafeMasterKeyPath();
 
 const runtime = await startAgentGatewayRuntime({
   controlSocketPath,
@@ -40,6 +43,11 @@ const runtime = await startAgentGatewayRuntime({
   codexListenerAuthority,
   codexSpillPath,
   safeMasterKeyPath,
+  placeholderPort,
+  placeholderHost,
+  // Without its volume the key would live in the container layer and vanish on recreate.
+  // A gateway run directly on a host, whose state directory is no mount, opts out.
+  requireMountedSafeState: process.env.VERITY_SAFE_ALLOW_UNMOUNTED_STATE !== '1',
 });
 console.log(`verity-agent-gateway: ready (health port ${String(runtime.healthPort)})`);
 

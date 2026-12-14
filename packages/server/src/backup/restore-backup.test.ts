@@ -18,7 +18,7 @@ it('publishes the new installation CA before activation, retries partial activat
   const targetId = randomUUID();
   await writeFile(join(target, '.verity-backup-target'), targetId);
   const destination = await BackupDestination.open(target, targetId);
-  const { host, recoveryKey } = await generateBackupKeys();
+  const { host, recoveryKey } = await generateBackupKeys(true);
   const sourceId = randomUUID();
   const repository = sourceId + '-r1';
   await mkdir(join(target, 'repositories'));

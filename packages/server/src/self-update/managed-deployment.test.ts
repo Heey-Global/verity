@@ -337,17 +337,11 @@ describe('managed control-plane Runner migration', () => {
           name: 'VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR',
           source: { kind: 'env', name: 'VERITY_CONTROL_PLANE_RUNNER_IDENTITY_DIR' },
         },
-        // ADR 0006 Amendment 1's kill switch. A managed Server reads its
-        // environment from the sealed spec, so a spec sealed before the switch
-        // existed omits the name entirely — and the switch defaults ON. Without
-        // this entry an operator sets it to 0 on an already-sealed host, sees no
-        // error, and keeps the Docker socket: a switch that cannot be turned off
-        // on the topology it ships to.
-        {
-          name: 'VERITY_CONTROL_PLANE_RUNNER_DOCKER',
-          source: { kind: 'env', name: 'VERITY_CONTROL_PLANE_RUNNER_DOCKER' },
-        },
       ]),
+    );
+    // The retired Docker switch (ADR 0006) must not be sealed into new authority.
+    expect(migrated.spec.environment.map((entry) => entry.name)).not.toContain(
+      'VERITY_CONTROL_PLANE_RUNNER_DOCKER',
     );
     expect(await readManagedDeployment(directory)).toEqual(migrated);
     expect(await migrateManagedControlPlaneRunner(directory, enabled)).toEqual(migrated);

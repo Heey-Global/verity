@@ -1,3 +1,5 @@
+jest.mock('../../lib/client', () => ({ createVerityClient: () => null }));
+jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
 jest.mock('../../hooks/useAttachmentImageSource', () => ({ useAttachmentImageSource: () => null }));
 jest.mock('../../hooks/useAttachmentMenuAnchor', () => ({
   useAttachmentMenuAnchor: (_button: unknown, onOpen: (anchor: object) => void) => () =>

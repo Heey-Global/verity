@@ -195,6 +195,14 @@ export function makeClient(opts: ProjectClientOverrides = {}): VerityClient {
     projectMcp: {
       listServers: opts.listProjectMcpServers ?? jest.fn().mockResolvedValue([]),
     },
+    // Read for people with Manage; a project that was never stopped.
+    safeSecrets: {
+      emergencyStop: {
+        get: jest
+          .fn()
+          .mockResolvedValue({ projectId: detail.project.id, stopped: false, lastSequence: 0 }),
+      },
+    },
     people: {
       myGitHub:
         opts.myGitHub ??

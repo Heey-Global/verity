@@ -1,3 +1,4 @@
+import { parseOpenCodeModel } from './opencode-access.js';
 import type { FastifyInstance } from 'fastify';
 import { SealedError } from '@verity/store';
 import { AttendeeMeetings } from './attendee-meetings.js';
@@ -163,7 +164,7 @@ export function installMeetings(
                 isProjectSessionModel,
               );
       if (model === undefined) return undefined;
-      if (model.startsWith('codex/') || model.startsWith('verity/'))
+      if (model.startsWith('codex/') || parseOpenCodeModel(model) !== undefined)
         return directQueryFor(person)({
           model,
           prompt,

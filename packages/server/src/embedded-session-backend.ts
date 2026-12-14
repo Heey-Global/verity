@@ -1,3 +1,5 @@
+import { refreshInstanceOpenCodeConfig } from './embedded-provider-credentials.js';
+import { openCodeProvidersFor, parseOpenCodeModel } from './opencode-access.js';
 import type { EventStore, ProjectRecord } from '@verity/store';
 import { sandboxNotReadyError } from '@verity/events';
 import {
@@ -10,7 +12,11 @@ import {
 import type { FastifyBaseLogger } from 'fastify';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import type { DockerClient } from './docker.js';
-import { projectClonePath, type ProvisionerImpl } from './provisioner.js';
+import {
+  materializePersonalOpenCodeSettings,
+  projectClonePath,
+  type ProvisionerImpl,
+} from './provisioner.js';
 import type { createEmbeddedSandboxTurnPreparation } from './embedded-sandbox-turn-preparation.js';
 import type { createEmbeddedAgentGatewayReadiness } from './embedded-agent-gateway-routing.js';
 import {
@@ -19,7 +25,7 @@ import {
   SESSION_ACCOUNT_UNAVAILABLE,
 } from './turn-sandbox.js';
 import { sessionAccountEnv } from './session-account-env.js';
-import { sandboxIdentity, sandboxRunnerDir } from './sandbox-identity.js';
+import { sandboxIdentity, sandboxPersonTag, sandboxRunnerDir } from './sandbox-identity.js';
 import {
   isProjectSettingsReader,
   materializeControlPlaneAgentEnv,
@@ -132,6 +138,8 @@ export function createEmbeddedSessionBackend(
     const controlPlaneRunnerTurn = async (
       backend: RunnerSupervisorBackend,
     ): Promise<typeof sessionSelected> => {
+      if (parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined)
+        throw new Error('Choose a model configured for the Verity Control runner.');
       if (!(await prepareControlPlaneRunner())) {
         throw new Error(
           `${runnerSupervisorBackendLabel(backend)} control-plane turns require the dedicated control-plane runner.`,
@@ -187,6 +195,7 @@ export function createEmbeddedSessionBackend(
       turnSandbox,
       turnProvider,
       preparation.sessionId,
+      session.model ?? undefined,
     );
     if (turnAccount.refusal !== undefined) throw new Error(turnAccount.refusal);
     if (!turnSandbox.projectDefault && runtime.provisioner?.ensurePersonalSandbox === undefined)
@@ -243,6 +252,23 @@ export function createEmbeddedSessionBackend(
         const sandbox = turnSandbox.projectDefault
           ? sandboxIdentity(project, turnSandbox)
           : await runtime.provisioner!.ensurePersonalSandbox(project.id, turnSandbox.userId);
+        const namedOpenCode =
+          parseOpenCodeModel(session.model ?? undefined)?.connectionId !== undefined;
+        if (isOpenCodeSession && (!turnSandbox.projectDefault || namedOpenCode)) {
+          if (turnSandbox.projectDefault) {
+            await refreshInstanceOpenCodeConfig(store, secretRoot, config.claudeConnectorPort);
+          } else {
+            const providers = await openCodeProvidersFor(store, turnSandbox.userId);
+            if (!providers.some(({ id }) => id === turnAccount.openCodeConnectionId))
+              throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
+            materializePersonalOpenCodeSettings(
+              providers,
+              secretRoot,
+              sandboxPersonTag(turnSandbox.userId),
+              config.claudeConnectorPort,
+            );
+          }
+        }
         await refreshProjectToken?.(project);
         const settings = isProjectSettingsReader(store)
           ? await store.getProjectSettings(project.id)
@@ -306,7 +332,8 @@ export function createEmbeddedSessionBackend(
           // that exact cached identity configuration.
           // A person's own login may have been refreshed or connected just now;
           // project it before the gateway snapshot this turn waits for.
-          if (!turnSandbox.projectDefault) await refreshAgentGatewayCredential();
+          if (!turnSandbox.projectDefault || isOpenCodeSession)
+            await refreshAgentGatewayCredential();
           await synchronizeAgentGatewayForTurn();
           // The checks above trust Docker's `running`, which a relay reaches
           // before its process listens. Confirm from inside the Sandbox that
@@ -343,6 +370,7 @@ export function createEmbeddedSessionBackend(
           throw new Error(SESSION_ACCOUNT_UNAVAILABLE);
         const accessId = turnAccount.sharedOpenCode;
         return new DockerExecBackend({
+          openCodeConnectionId: turnAccount.openCodeConnectionId,
           beforeTurnDispatch:
             accessId === undefined
               ? undefined
@@ -354,7 +382,7 @@ export function createEmbeddedSessionBackend(
                       accessId,
                       userId: turnSandbox.userId,
                       sessionId: preparation.sessionId,
-                      model: (session.model ?? '').replace(/^verity\//u, ''),
+                      model: parseOpenCodeModel(session.model ?? undefined)?.model ?? '',
                     });
                     return () =>
                       shared.discardUnlaunchedTurn(turnId).catch((error: unknown) => {

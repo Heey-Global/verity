@@ -5,17 +5,19 @@ import rateLimit from '@fastify/rate-limit';
 import { EventStore, createSecretCipher } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import {
+  SafeApprovalRefusedError,
   SafeKeyringError,
   secretHttpSocketPath,
   startSecretHttpServer,
   type SecretHttpServer,
 } from '@verity/vault';
+import { createSafeKeyring } from '@verity/vault/testing';
 import {
   verifySecretAuditChain,
   type SafeImportBinding,
   type SafeImportEnvelope,
 } from '@verity/secret-contracts';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DopplerSecretResolutionError } from './doppler-secret-resolver.js';
 import { authorizePairedRoute } from './paired-route-policy.js';
@@ -88,6 +90,10 @@ function fakeSafe(options: { refuse?: boolean } = {}) {
   let keys = 0;
   const safe: SafeStorageClient = {
     importKey: async () => ({ keyId: 'imp_1', publicKey: 'C'.repeat(43) + '=' }),
+    hybridImportKey: async () => ({
+      key: { keyId: 'imp_2', publicKey: 'F'.repeat(1624) },
+      proof: 'G'.repeat(43) + '=',
+    }),
     importValue: async ({ binding, ownerKey }) => {
       if (options.refuse === true) throw new SafeKeyringError();
       imports.push({ binding, ownerKeyId: ownerKey?.keyId });
@@ -160,6 +166,9 @@ const call = (
     ...(payload === undefined ? {} : { payload }),
   });
 
+/** A valid X25519 public key: the base point. */
+const CHALLENGE = Buffer.concat([Buffer.from([9]), Buffer.alloc(31)]).toString('base64');
+
 const add = (app: FastifyInstance, name: string, id = `s-${name.toLowerCase()}`) =>
   call(app, 'manager', 'POST', '/projects/p1/safe-secrets', {
     id,
@@ -210,6 +219,7 @@ describe('secrets stored in Verity', () => {
       [
         'createdAt',
         'createdBy',
+        'destinations',
         'id',
         'name',
         'owner',
@@ -532,6 +542,38 @@ describe('secrets stored in Verity', () => {
     });
   });
 
+  // A trap deleted like any secret would leave the project without one and still count
+  // as set up, so Verity would not set up another (ADR 0038).
+  it('marks the trap for people and keeps it until it is turned off', async () => {
+    const app = await server();
+    await add(app, 'GITHUB_ADMIN_TOKEN', 'trap');
+    await ctx.db.transaction().execute((tx) => store.safeDecoys.recordCreated(tx, 'p1', 'trap'));
+    const listed = await call(app, 'manager', 'GET', '/projects/p1/safe-secrets');
+    expect(listed.json()).toMatchObject({ secrets: [{ id: 'trap', decoy: true }] });
+    // Only those who turn it off learn which secret it is.
+    const coder = await call(app, 'coder', 'GET', '/projects/p1/safe-secrets');
+    expect(coder.json<{ secrets: object[] }>().secrets[0]).not.toHaveProperty('decoy');
+    const removed = await call(app, 'manager', 'DELETE', '/projects/p1/safe-secrets/trap', {
+      version: 1,
+    });
+    expect(removed.json()).toMatchObject({ code: 'secret_is_trap' });
+    expect(await store.safeSecrets.get('p1', 'trap')).toBeDefined();
+  });
+
+  // Otherwise a deleted secret keeps working through a live placeholder until its next
+  // renewal, up to five minutes later (ADR 0036).
+  it('ends the live placeholders of a deleted secret at once, and only after it is gone', async () => {
+    const refresh = vi.fn(async () => undefined);
+    const app = await server({ placeholderLeases: { refresh } });
+    await add(app, 'TOKEN', 'secret-1');
+    const remove = (version: number) =>
+      call(app, 'manager', 'DELETE', '/projects/p1/safe-secrets/secret-1', { version });
+    expect((await remove(2)).statusCode).toBe(409);
+    expect(refresh).not.toHaveBeenCalled();
+    expect((await remove(1)).statusCode).toBe(204);
+    expect(refresh).toHaveBeenCalledExactlyOnceWith('builtin:secret-1');
+  });
+
   it('stores nothing when the Safe refuses the value', async () => {
     const app = await server({ safe: fakeSafe({ refuse: true }).safe });
     const response = await add(app, 'TOKEN');
@@ -575,6 +617,121 @@ describe('secrets stored in Verity', () => {
   });
 });
 
+it('serializes protection activation with replacement and refuses a stale value fingerprint', async () => {
+  const { safe } = fakeSafe();
+  const originalImport = safe.importValue.bind(safe);
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((complete) => {
+      resolve = complete;
+    });
+    return { promise, resolve };
+  }
+  const started = deferred();
+  const finish = deferred();
+  const reachedProtection = deferred();
+  let waitingForConcurrentActivation = false;
+  safe.importValue = async (input) => {
+    if (input.binding.version === 2) {
+      started.resolve();
+      await finish.promise;
+    }
+    return originalImport(input);
+  };
+  const protection = vi.fn<NonNullable<SafeStorageClient['protection']>>(async () => ({
+    type: 'secret-protection',
+    protection: 'none',
+  }));
+  safe.protection = protection;
+  const app = await server({ safe });
+  app.addHook('preHandler', (request, _reply, done) => {
+    if (
+      waitingForConcurrentActivation &&
+      request.method === 'PUT' &&
+      request.url.endsWith('/protection')
+    )
+      reachedProtection.resolve();
+    done();
+  });
+  try {
+    expect((await add(app, 'TOKEN')).statusCode).toBe(201);
+    const url = '/projects/p1/safe-secrets/s-token';
+    expect((await call(app, 'coder', 'GET', `${url}/protection`)).statusCode).toBe(403);
+    const status = await call(app, 'manager', 'GET', `${url}/protection`);
+    expect(status.statusCode).toBe(200);
+    expect(status.headers['cache-control']).toBe('no-store');
+    const { current } = status.json<{ current: { version: number; valueSha256: string } }>();
+    expect(current).toMatchObject({ version: 1 });
+    protection.mockClear();
+
+    const approval = {
+      statement: {
+        v: 1,
+        kind: 'protection',
+        projectId: 'p1',
+        secretId: 's-token',
+        protection: 'device',
+        safe: 'a'.repeat(64),
+        approvalId: 'A'.repeat(22),
+        deviceKeyId: 'b'.repeat(64),
+        issuedAt: '2026-12-11T08:00:00Z',
+        expiresAt: '2026-12-11T08:02:00Z',
+        current,
+      },
+      signature: 'A'.repeat(86),
+    };
+    // Canaries wait for their stop handling in the app; device protection is offered.
+    const unavailable = await call(app, 'manager', 'PUT', `${url}/protection`, {
+      approval: { ...approval, statement: { ...approval.statement, protection: 'canary' } },
+    });
+    expect(unavailable.statusCode).toBe(409);
+    expect(unavailable.json()).toMatchObject({ code: 'safe_protection_activation_unavailable' });
+    expect(protection).not.toHaveBeenCalled();
+    const replace = call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+    });
+    await started.promise;
+    waitingForConcurrentActivation = true;
+    const activate = call(app, 'manager', 'PUT', `${url}/protection`, { approval });
+    await reachedProtection.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    finish.resolve();
+    expect((await replace).statusCode).toBe(200);
+    const response = await activate;
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'secret_changed' });
+    expect(protection).not.toHaveBeenCalled();
+    const updated = await call(app, 'manager', 'GET', `${url}/protection`);
+    const fresh = updated.json<{ current: { version: number; valueSha256: string } }>().current;
+    const downgrade = {
+      ...approval,
+      statement: {
+        ...approval.statement,
+        protection: 'none',
+        current: fresh,
+        revision: 'A'.repeat(22),
+      },
+    };
+    const removed = await call(app, 'manager', 'PUT', `${url}/protection`, { approval: downgrade });
+    expect(removed.statusCode).toBe(200);
+    expect(removed.json()).toEqual({ protection: 'none', current: fresh });
+    expect(protection).toHaveBeenLastCalledWith({
+      projectId: 'p1',
+      secretId: 's-token',
+      approval: downgrade,
+      current: expect.objectContaining({
+        storage: 'builtin',
+        secret: expect.objectContaining({ version: 2 }),
+      }),
+    });
+  } finally {
+    finish.resolve();
+    await app.close();
+  }
+});
+
 describe('the Safe behind the routes', () => {
   let root: string | undefined;
   let safeServer: SecretHttpServer | undefined;
@@ -598,9 +755,47 @@ describe('the Safe behind the routes', () => {
     const key = await call(app, 'manager', 'GET', '/projects/p1/safe-secrets/import-key');
     expect(key.statusCode).toBe(503);
     expect(key.json()).toMatchObject({ code: 'safe_unavailable' });
+    // The app reads 404 as "no hybrid key" and asks for the X25519 key, which says why.
+    const hybrid = await call(
+      app,
+      'manager',
+      'POST',
+      '/projects/p1/safe-secrets/import-key/hybrid',
+      {
+        challenge: CHALLENGE,
+      },
+    );
+    expect(hybrid.statusCode).toBe(404);
+    expect(hybrid.json()).toMatchObject({ code: 'safe_hybrid_key_unavailable' });
     const created = await add(app, 'TOKEN');
     expect(created.statusCode).toBe(503);
     expect(await store.safeSecrets.list('p1')).toEqual([]);
+  });
+
+  it('forwards the hybrid key and the proof only the Safe can give (ADR 0037)', async () => {
+    root = await mkdtemp(join(process.env.TMPDIR ?? '/tmp', 'vss-'));
+    const socketPath = secretHttpSocketPath(join(root, 'control.sock'));
+    const keyring = createSafeKeyring(new Uint8Array(32).fill(3));
+    safeServer = await startSecretHttpServer({
+      socketPath,
+      resolveSecret: async () => Buffer.from('unused'),
+      keyring,
+    });
+    const app = await server({ safe: createSafeStorageClient(socketPath) });
+    const url = '/projects/p1/safe-secrets/import-key/hybrid';
+    const answer = await call(app, 'manager', 'POST', url, { challenge: CHALLENGE });
+    expect(answer.statusCode).toBe(200);
+    expect(answer.json()).toEqual({
+      key: keyring.hybridImportKey,
+      proof: keyring.proveHybridImportKey(CHALLENGE),
+    });
+    expect((await call(app, 'coder', 'POST', url, { challenge: CHALLENGE })).statusCode).toBe(403);
+    // A low-order challenge would make the proof computable by anyone.
+    const zero = await call(app, 'manager', 'POST', url, {
+      challenge: Buffer.alloc(32).toString('base64'),
+    });
+    expect(zero.statusCode).toBe(400);
+    expect((await call(app, 'manager', 'POST', url, { challenge: 'AAAA' })).statusCode).toBe(400);
   });
 
   it('reports a Server without an agent gateway as unavailable', async () => {
@@ -687,4 +882,156 @@ describe('createDefaultDopplerNames', () => {
     });
     await expect(faulty('p1', 'lena')).rejects.toThrow('lister bug');
   });
+});
+
+// ADR 0038: a protected value is replaced only with a statement signed on a device. The
+// Safe commits it before the Server stores it; a failure in between must not leave the
+// secret unusable, so the Server finishes the change with the same statement.
+it('replaces a protected value only when signed, and finishes one the Server did not store', async () => {
+  const { safe } = fakeSafe();
+  const original = safe.importValue.bind(safe);
+  const signed: unknown[] = [];
+  safe.importValue = async (input) => {
+    if (input.binding.version > 1 && input.approval === undefined)
+      throw new SafeApprovalRefusedError('approval-required');
+    signed.push(input.approval);
+    return original(input);
+  };
+  const app = await server({ safe });
+  try {
+    expect((await add(app, 'TOKEN')).statusCode).toBe(201);
+    const url = '/projects/p1/safe-secrets/s-token';
+    const unsigned = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+    });
+    expect(unsigned.statusCode).toBe(409);
+    expect(unsigned.json()).toMatchObject({ code: 'secret_value_approval_required' });
+
+    const approval = {
+      statement: {
+        v: 1,
+        kind: 'value',
+        projectId: 'p1',
+        secretId: 's-token',
+        version: 2,
+        bindingSha256: 'c'.repeat(64),
+        envelopeSha256: 'd'.repeat(64),
+        safe: 'a'.repeat(64),
+        approvalId: 'A'.repeat(22),
+        deviceKeyId: 'b'.repeat(64),
+        issuedAt: '2026-12-11T08:00:00Z',
+        expiresAt: '2026-12-11T08:04:00Z',
+      },
+      signature: 'A'.repeat(86),
+    };
+    // A statement for another secret never takes the one pending slot.
+    const elsewhere = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+      approval: { ...approval, statement: { ...approval.statement, secretId: 's-other' } },
+    });
+    expect(elsewhere.statusCode).toBe(400);
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toBeUndefined();
+
+    // The Safe commits; storing the value then fails.
+    const replace = vi
+      .spyOn(Object.getPrototypeOf(store.safeSecrets) as typeof store.safeSecrets, 'replace')
+      .mockRejectedValueOnce(new Error('database unavailable'));
+    const interrupted = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+      approval,
+    });
+    expect(interrupted.statusCode).toBe(500);
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toMatchObject({
+      version: 2,
+      approval,
+      updatedBy: 'manager',
+    });
+    replace.mockRestore();
+
+    // While the Safe is busy, a fresh attempt must not replace the import it committed.
+    let busy = true;
+    const committed = safe.importValue.bind(safe);
+    safe.importValue = async (input) => {
+      if (busy) throw new SafeApprovalRefusedError('busy');
+      return committed(input);
+    };
+    const retried = await call(app, 'manager', 'PUT', `${url}/value`, {
+      version: 2,
+      importKeyId: 'imp_1',
+      envelope,
+      approval: {
+        ...approval,
+        statement: { ...approval.statement, approvalId: `${'B'.repeat(21)}A` },
+      },
+    });
+    expect(retried.statusCode).toBe(409);
+    expect(retried.json()).toMatchObject({ code: 'secret_change_pending' });
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toMatchObject({ approval });
+    // Nor does any other change of the secret run while that import waits.
+    const removal = await call(app, 'manager', 'DELETE', url, { version: 1 });
+    expect(removal.json()).toMatchObject({ code: 'secret_change_pending' });
+    busy = false;
+
+    // The next access to the secret finishes it with the same statement.
+    await call(app, 'manager', 'GET', `${url}/protection`);
+    expect((await store.safeSecrets.get('p1', 's-token'))?.version).toBe(2);
+    expect(await store.safeSecrets.pendingImport('p1', 's-token')).toBeUndefined();
+    expect(signed.slice(-2)).toEqual([approval, approval]);
+  } finally {
+    await app.close();
+  }
+});
+
+// ADR 0038: device protection is switched on with a statement for the value the Safe holds.
+it('switches device protection on through the Safe', async () => {
+  const { safe } = fakeSafe();
+  const protection = vi.fn<NonNullable<SafeStorageClient['protection']>>(async (input) => ({
+    type: 'secret-protection',
+    protection: input.approval === undefined ? 'none' : 'device',
+    ...(input.approval === undefined
+      ? {}
+      : {
+          revision: 'A'.repeat(22),
+          version: input.current!.secret.version,
+          valueSha256: (input.approval.statement as { current: { valueSha256: string } }).current
+            .valueSha256,
+        }),
+  }));
+  safe.protection = protection;
+  const app = await server({ safe });
+  try {
+    expect((await add(app, 'TOKEN')).statusCode).toBe(201);
+    const url = '/projects/p1/safe-secrets/s-token';
+    const { current } = (await call(app, 'manager', 'GET', `${url}/protection`)).json<{
+      current: { version: number; valueSha256: string };
+    }>();
+    const approval = {
+      statement: {
+        v: 1,
+        kind: 'protection',
+        projectId: 'p1',
+        secretId: 's-token',
+        protection: 'device',
+        safe: 'a'.repeat(64),
+        approvalId: 'A'.repeat(22),
+        deviceKeyId: 'b'.repeat(64),
+        issuedAt: '2026-12-11T08:00:00Z',
+        expiresAt: '2026-12-11T08:04:00Z',
+        current,
+      },
+      signature: 'A'.repeat(86),
+    };
+    const on = await call(app, 'manager', 'PUT', `${url}/protection`, { approval });
+    expect(on.statusCode).toBe(200);
+    expect(on.json()).toMatchObject({ protection: 'device', current });
+    expect(protection).toHaveBeenLastCalledWith(expect.objectContaining({ approval }));
+  } finally {
+    await app.close();
+  }
 });

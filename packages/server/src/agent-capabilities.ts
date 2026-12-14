@@ -19,6 +19,13 @@ const domains: Record<string, string> = {
   verity_google_slides: 'slides',
   verity_network_shares: 'share',
 };
+const wikiNames: Record<string, string> = {
+  propose_wiki: 'verity_wiki_propose',
+  read_wiki_page: 'verity_wiki_read_page',
+  read_wiki_working_copy: 'verity_wiki_read_working_copy',
+  read_wiki_occasions: 'verity_wiki_read_occasions',
+  close_wiki_occasions: 'verity_wiki_close_occasions',
+};
 const renamed: Record<string, string> = {
   verity_list_sessions: 'verity_session_list',
   verity_send_session_message: 'verity_session_send_message',
@@ -60,18 +67,10 @@ export function capabilityVariants(legacyName: GatewayToolName, schema: Schema):
       const name =
         legacyName === 'verity_end_planning'
           ? `verity_planning_${verb}`
-          : // A Wiki proposal belongs to the Wiki, though the knowledge broker carries it.
-            value === 'propose_wiki'
-            ? 'verity_wiki_propose'
-            : value === 'read_wiki_page'
-              ? 'verity_wiki_read_page'
-              : value === 'read_wiki_occasions'
-                ? 'verity_wiki_read_occasions'
-                : value === 'close_wiki_occasions'
-                  ? 'verity_wiki_close_occasions'
-                  : value
-                    ? `verity_${domain}_${verb}`
-                    : (renamed[legacyName] ?? legacyName);
+          : value
+            ? ((legacyName === 'verity_knowledge' ? wikiNames[value] : undefined) ??
+              `verity_${domain}_${verb}`)
+            : (renamed[legacyName] ?? legacyName);
       const inputSchema: Schema & { properties: Record<string, Schema> } = {
         ...branch,
         properties: { ...properties },

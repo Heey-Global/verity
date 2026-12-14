@@ -55,12 +55,20 @@ export interface ProjectClientCertificate extends PemCertificate {
   readonly fingerprint256: string;
 }
 
-/** Everything the gateway needs: its own TLS material plus the fingerprint→
- *  project bindings. Contains the CA public cert and the server key, never a
- *  client key. */
+/** The CA the placeholder gateway issues host certificates with (ADR 0036). It is
+ *  the egress CA sandboxes already trust, so its private key goes to the Safe over
+ *  the private control socket and never into a Sandbox (ADR 0006 D10). */
+export interface PlaceholderCaMaterial {
+  readonly cert: string;
+  readonly key: string;
+}
+
+/** Everything the gateway needs: its own TLS material, the fingerprint→project
+ *  bindings and the CA the placeholder gateway signs with. Never a client key. */
 export interface GatewayMtlsMaterial {
   readonly tls: ClaudeEgressMtlsMaterial;
   readonly peerBindings: readonly ClaudeEgressPeerBinding[];
+  readonly placeholderCa: PlaceholderCaMaterial;
 }
 
 /**
@@ -275,8 +283,8 @@ export async function issueProjectClientCertificate(
 
 /**
  * Assemble the gateway's mTLS material: the CA public cert to verify clients,
- * the gateway server cert/key, and the fingerprint→project bindings. No client
- * private key is included.
+ * the gateway server cert/key, the fingerprint→project bindings and the CA the
+ * placeholder gateway signs with. No client private key is included.
  */
 export function gatewayMtlsMaterial(
   ca: EgressCa,
@@ -285,6 +293,7 @@ export function gatewayMtlsMaterial(
 ): GatewayMtlsMaterial {
   return {
     tls: { ca: ca.caCertPem, cert: server.certPem, key: server.keyPem },
+    placeholderCa: { cert: ca.caCertPem, key: ca.caKeyPem },
     // The person must be part of every binding the gateway starts from, not only
     // of later updates, or a restarted gateway would know no sandbox's person.
     peerBindings: clients.map((client) => ({

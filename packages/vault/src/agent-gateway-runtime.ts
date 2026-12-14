@@ -1,3 +1,4 @@
+import { hasOpenCodeTurnGrant, openCodeTurnGrantSocketPath } from './opencode-turn-grants.js';
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
 
@@ -14,11 +15,19 @@ import {
   type SecretHttpServer,
 } from './secret-http-service.js';
 import { loadSafeKeyring, type SafeKeyring } from './safe-keyring.js';
+import type {
+  PlaceholderGateway,
+  PlaceholderGatewayOptions,
+} from './secret-placeholder-gateway.js';
+import { createPlaceholderGatewayController } from './secret-placeholder-runtime.js';
 import { safeKeyEscrowPinPath } from './safe-key-escrow.js';
+import { safeApprovalStatePath } from './safe-approval-devices.js';
+import { safeReleaseLogPath } from './safe-release-log.js';
 import { AgentGatewayPersonalCredentials } from './agent-gateway-personal.js';
 import {
   buildClaudeEgressPeerBindings,
   identifyClaudeEgressPeer,
+  normalizeFingerprint,
   type ClaudeEgressPeerIdentity,
 } from './claude-egress-mtls.js';
 import {
@@ -44,6 +53,8 @@ import {
   type CodexEgressRequestEnd,
   type CodexEgressRequestObserver,
 } from './codex-egress-gateway.js';
+
+export const CONTROL_PLANE_GATEWAY_PROJECT_ID = 'verity-control';
 
 export interface AgentGatewayRuntime {
   readonly healthPort: number;
@@ -76,6 +87,12 @@ export async function startAgentGatewayRuntime(options: {
   secretHttp?: Pick<Parameters<typeof startSecretHttpServer>[0], 'resolveSecret' | 'transport'>;
   /** The Safe's master key on the state volume (ADR 0035); omitted, built-in storage is off. */
   safeMasterKeyPath?: string;
+  /** Create the master key only on a mounted state volume; `main.ts` sets it by default. */
+  requireMountedSafeState?: boolean;
+  /** Where the placeholder gateway listens (ADR 0036); omitted, it never starts. */
+  placeholderPort?: number;
+  placeholderHost?: string;
+  startPlaceholderGateway?: (options: PlaceholderGatewayOptions) => Promise<PlaceholderGateway>;
 }): Promise<AgentGatewayRuntime> {
   let configuration: AgentGatewayConfiguration | undefined;
   let accessToken: string | undefined;
@@ -103,6 +120,20 @@ export async function startAgentGatewayRuntime(options: {
   /** The person behind an authenticated peer; see {@link AgentGatewayPersonalCredentials}. */
   const peerUser = (socket: Socket): string | null | undefined =>
     identifyClaudeEgressPeer(socket, peerBindings)?.userId;
+  const placeholders = createPlaceholderGatewayController({
+    port: options.placeholderPort,
+    ...(options.placeholderHost === undefined ? {} : { host: options.placeholderHost }),
+    ...(options.startPlaceholderGateway === undefined
+      ? {}
+      : { start: options.startPlaceholderGateway }),
+  });
+  const projectOfPeer = (fingerprint: string): string | undefined => {
+    try {
+      return peerBindings.get(normalizeFingerprint(fingerprint))?.projectId;
+    } catch {
+      return undefined;
+    }
+  };
   const startGateway = options.startClaudeGateway ?? startClaudeEgressMtlsGateway;
   const startCodexGateway = options.startCodexGateway ?? startCodexEgressGateway;
   const status = (): AgentGatewayStatus => ({
@@ -125,6 +156,7 @@ export async function startAgentGatewayRuntime(options: {
         }),
     perUserCredentials: true,
     perConnectionCredentials: true,
+    ...placeholders.status(),
   });
   const control = await startAgentGatewayControlServer({
     socketPath: options.controlSocketPath,
@@ -259,6 +291,9 @@ export async function startAgentGatewayRuntime(options: {
               return Promise.resolve(accessToken);
             },
             onRequestEnd: options.onClaudeRequestEnd ?? logClaudeEgressRequestEnd,
+            // The sandbox's connector already reaches this listener through its relay;
+            // a CONNECT here goes to the placeholder gateway with the same peer.
+            onConnect: (request, socket, head) => placeholders.acceptTunnel(request, socket, head),
           });
         }
         if (
@@ -300,11 +335,29 @@ export async function startAgentGatewayRuntime(options: {
                 codexAuthority?.refreshAfterUnauthorized(previousAccessToken) ?? Promise.resolve()
               );
             },
-            opencodeCredential: (socket) => {
-              const choice = personal.opencode(peerUser(socket));
-              if (choice.kind === 'own') return choice.value;
-              if (choice.kind === 'none') return undefined;
-              return opencodeCredential;
+            opencodeCredential: async (socket, connectionId, turnBadge) => {
+              const peer = identifyClaudeEgressPeer(socket, peerBindings);
+              if (peer?.projectId === CONTROL_PLANE_GATEWAY_PROJECT_ID)
+                return connectionId === undefined ? opencodeCredential : undefined;
+              if (peer === undefined) return undefined;
+              if (connectionId === undefined)
+                return personal.servesInstance(peer.userId) ? opencodeCredential : undefined;
+              if (
+                turnBadge === undefined ||
+                peer.userId === null ||
+                !(await hasOpenCodeTurnGrant(
+                  openCodeTurnGrantSocketPath(options.controlSocketPath),
+                  {
+                    projectId: peer.projectId,
+                    userId: peer.userId,
+                    connectionId,
+                    badge: turnBadge,
+                  },
+                ))
+              )
+                return undefined;
+              const choice = personal.opencode(peer.userId, connectionId);
+              return choice.kind === 'own' ? choice.value : undefined;
             },
             onRequestEnd: options.onCodexRequestEnd ?? logCodexEgressRequestEnd,
           });
@@ -368,6 +421,19 @@ export async function startAgentGatewayRuntime(options: {
       peerBindings = nextBindings;
       accessToken = nextToken;
       spillKey = nextSpillKey;
+      // A sandbox whose certificate was rotated or whose project was removed keeps no
+      // placeholder until its expiry.
+      placeholders.retainPeers(projectOfPeer);
+      try {
+        await placeholders.configure(next.placeholder, next.claude.tls);
+      } catch (error) {
+        // Model-account egress must not fail with it; `status` reports the gateway as not
+        // ready, so the Server delivers no placeholders and nothing falls back to plaintext.
+        await placeholders.configure(undefined, next.claude.tls).catch(() => undefined);
+        console.error(
+          `verity-agent-gateway: the placeholder gateway could not start (${(error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : 'error')})`,
+        );
+      }
       // Copy the mutable arrays crossing the process boundary. TLS strings are
       // immutable; the snapshot stays only in gateway memory and is never logged.
       configuration = {
@@ -445,12 +511,14 @@ export async function startAgentGatewayRuntime(options: {
   let health: Server | undefined;
   let secretHttp: SecretHttpServer | undefined;
   try {
-    // Built-in storage stays off when its key cannot be used; Doppler delivery and the
-    // provider gateways keep working, and `status` tells the Server what is missing.
+    // A configured Safe must have its key before it can verify delivery restrictions.
+    // The provider gateways can continue independently of the Safe.
     let keyring: SafeKeyring | undefined;
     if (options.safeMasterKeyPath !== undefined) {
       try {
-        const loaded = await loadSafeKeyring(options.safeMasterKeyPath);
+        const loaded = await loadSafeKeyring(options.safeMasterKeyPath, {
+          requireMountedState: options.requireMountedSafeState === true,
+        });
         keyring = loaded.keyring;
         if (loaded.created) {
           console.warn(
@@ -462,7 +530,7 @@ export async function startAgentGatewayRuntime(options: {
         // message is left out, as it could name more of the file system than needed.
         const code = (error as NodeJS.ErrnoException).code ?? 'damaged or unusable key';
         console.error(
-          `verity-agent-gateway: built-in secrets are unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created (${code})`,
+          `verity-agent-gateway: Secret Safe delivery is unavailable; the Safe master key at ${options.safeMasterKeyPath} could not be read or created (${code})`,
         );
       }
     }
@@ -474,6 +542,16 @@ export async function startAgentGatewayRuntime(options: {
         keyring === undefined || options.safeMasterKeyPath === undefined
           ? undefined
           : safeKeyEscrowPinPath(options.safeMasterKeyPath),
+      releaseLogPath:
+        keyring === undefined || options.safeMasterKeyPath === undefined
+          ? undefined
+          : safeReleaseLogPath(options.safeMasterKeyPath),
+      approvalStatePath:
+        options.safeMasterKeyPath === undefined
+          ? undefined
+          : safeApprovalStatePath(options.safeMasterKeyPath),
+      placeholders: () => placeholders.registry(),
+      placeholderPeerProject: projectOfPeer,
       socketPath: secretHttpSocketPath(options.controlSocketPath),
     });
     health = createServer((request, response) => {
@@ -508,6 +586,7 @@ export async function startAgentGatewayRuntime(options: {
           secretHttp?.close(),
           listener?.close(),
           codexListener?.close(),
+          placeholders.close(),
         ]);
       },
     };
@@ -517,6 +596,7 @@ export async function startAgentGatewayRuntime(options: {
       secretHttp?.close(),
       listener?.close(),
       codexListener?.close(),
+      placeholders.close(),
     ]);
     throw error;
   }

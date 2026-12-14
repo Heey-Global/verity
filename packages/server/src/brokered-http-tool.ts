@@ -3,6 +3,7 @@ import {
   brokeredHttpRequestAliases,
   brokeredHttpRequestSchema,
   trustedCliRequestSchema,
+  type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 
 import {
@@ -11,6 +12,7 @@ import {
   type BrokeredDopplerBinding,
 } from './brokered-doppler-binding.js';
 import { referencedBindings, type ProjectSecretSource } from './doppler-secret-reference.js';
+import type { SecretDestinationPolicy } from './secret-destination-policy.js';
 import {
   restrictedHttpJsonRequestSchema,
   type RestrictedHttpJsonTransport,
@@ -20,12 +22,14 @@ import {
  *  secret (ADR 0035). */
 export type BrokeredHttpProjectBinding = ProjectSecretSource;
 
-/** The sources a call's references read from, as its approval is bound to them. */
+/** The sources a call's references read from, as its approval is bound to them, with
+ *  the references a command receives in plaintext. */
 export function referencedSnapshot(
   bindings: readonly ProjectSecretSource[],
   references: readonly string[],
+  plaintext: readonly string[] = [],
 ): BrokeredDopplerBinding {
-  return brokeredDopplerSnapshot(referencedBindings(bindings, references));
+  return brokeredDopplerSnapshot(referencedBindings(bindings, references), plaintext);
 }
 
 /** Every secret reference a secret tool request reads; a malformed request reads none
@@ -46,6 +50,8 @@ export type BrokeredToolCall = {
   input: unknown;
   /** Trusted gateway authority; never read from tool arguments. */
   approvedBinding?: BrokeredDopplerBinding;
+  /** Signed on a device for a protected secret (ADR 0038); the Safe checks it. */
+  deviceApproval?: DeviceSignedApproval;
 };
 
 export type BrokeredHttpToolResult = {
@@ -88,6 +94,8 @@ export function createBrokeredHttpTool(options: {
   }) => Promise<boolean>;
   /** Local delivery only; the Safe service brings its own transport. */
   transport?: RestrictedHttpJsonTransport;
+  /** Refuses hosts outside a secret's destinations (ADR 0036). */
+  destinations?: Pick<SecretDestinationPolicy, 'assertHost'>;
 }) {
   return async (
     projectId: string,
@@ -107,6 +115,8 @@ export function createBrokeredHttpTool(options: {
     const bindings = await options.getProjectBindings(projectId);
     const binding = referencedSnapshot(bindings, references);
     assertBrokeredDopplerBinding(binding, call.approvedBinding);
+    const host = new URL(request.url).hostname;
+    await options.destinations?.assertHost(bindings, references, host);
     const result = await options.secretAccess.useHttp({
       request,
       projectId,
@@ -114,8 +124,15 @@ export function createBrokeredHttpTool(options: {
       turnId,
       bindings,
       ...(options.transport === undefined ? {} : { transport: options.transport }),
+      ...(call.deviceApproval === undefined ? {} : { deviceApproval: call.deviceApproval }),
       consumeApproval: async (requestHash) => {
         assertBrokeredDopplerBinding(await current(), binding);
+        // A destination removed after the card was shown still stops the request.
+        await options.destinations?.assertHost(
+          await options.getProjectBindings(projectId),
+          references,
+          host,
+        );
         const consumed = await options.consumeApproval({
           projectId,
           sessionId,
@@ -130,7 +147,7 @@ export function createBrokeredHttpTool(options: {
             person: { sessionId, turnId },
             references,
             delivery: 'http',
-            targetHost: new URL(request.url).hostname,
+            targetHost: host,
             sources: bindings,
           });
           assertBrokeredDopplerBinding(await current(), binding);

@@ -255,6 +255,21 @@ describe('Codex egress gateway handler', () => {
     });
   });
 
+  it('tells an older OpenCode Sandbox to update when it cannot supply a turn grant', async () => {
+    const forward = vi.fn<CodexEgressForward>();
+    const port = await serve(
+      forward,
+      vi.fn(async () => ({ accessToken: 'unused', accountId: 'unused' })),
+    );
+    const result = await call(port, {
+      path: '/opencode/models',
+      headers: { host: AUTHORITY, authorization: 'Bearer verity-opencode-gateway-placeholder-v1' },
+    });
+    expect(result.status).toBe(503);
+    expect(result.body).toContain('Update the project Sandbox toolkit');
+    expect(forward).not.toHaveBeenCalled();
+  });
+
   it('reports an unbound peer separately from provider authentication failures', async () => {
     const events: CodexEgressRequestEnd[] = [];
     const port = await serve(

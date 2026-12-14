@@ -28,7 +28,8 @@ it('durably removes only the exposed bundle, retries after publication failure a
       await chmod(join(bin, name), 0o755);
     }
     const installation = randomUUID();
-    const { host } = await generateBackupKeys();
+    const { host } = await generateBackupKeys(true);
+    expect(host.recipient).toHaveLength(1959);
     for (const [name, value] of Object.entries({
       'backup-dir': destination,
       'backup-server-image': `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`,
@@ -42,7 +43,6 @@ it('durably removes only the exposed bundle, retries after publication failure a
     await writeFile(old, 'exposed');
     await writeFile(unrelated, 'preserve');
     const request = { recipient: host.recipient, keyGeneration: 2, retireGeneration: 1 };
-    await writeFile(join(requests, 'recipient.json'), JSON.stringify(request));
     const run = () =>
       execute('bash', [resolve('deploy/host/verity-backup-identity')], {
         env: {
@@ -52,6 +52,13 @@ it('durably removes only the exposed bundle, retries after publication failure a
           VERITY_BACKUP_IDENTITY_DIR: requests,
         },
       });
+    const encoded = JSON.stringify(request);
+    await writeFile(join(requests, 'recipient.json'), encoded.padEnd(4097));
+    await expect(run()).rejects.toMatchObject({
+      stderr: expect.stringContaining('no bounded regular recipient request'),
+    });
+    expect(await readFile(old, 'utf8')).toBe('exposed');
+    await writeFile(join(requests, 'recipient.json'), encoded.padEnd(4096));
     await expect(run()).rejects.toMatchObject({ code: 17 });
     await expect(readFile(old)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(unrelated, 'utf8')).toBe('preserve');

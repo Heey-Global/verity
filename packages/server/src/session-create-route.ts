@@ -1,3 +1,8 @@
+import {
+  CONTROL_OPEN_CODE_MODEL_ERROR,
+  controlOpenCodeSelectionRefusal,
+  parseOpenCodeModel,
+} from './opencode-access.js';
 import { parseSpawnRequestBody, type SpawnBody } from './session-create-schema.js';
 import { isLocalProject } from '@verity/store';
 import { randomUUID } from 'node:crypto';
@@ -62,10 +67,7 @@ export interface SessionCreateRouteDeps extends Pick<
     viewer: string,
     projectId: string | null,
   ) => Promise<'allow' | 'forbidden' | 'not_found'>;
-  availableModels: (options: {
-    allowLegacyCodexFallback?: boolean;
-    viewer?: string | undefined;
-  }) => Promise<{ models: string[]; default?: string | undefined }>;
+  availableModels: import('./server-models.js').ServerModels['availableModels'];
   deleteSessionEverywhere: (id: string) => Promise<boolean>;
   PROJECT_MODEL_ERROR: string;
   isSleepLifecycleState: (state: ProjectRecord['state']) => boolean;
@@ -129,11 +131,27 @@ export function registerSessionCreateRoute(
     //     for the transition to 'active', then re-issues this POST).
     // A malformed `project` (parseOwnerRepo returns undefined) was already
     // rejected by the Zod refine above → 400 before this branch.
+    if (
+      (body.projectId !== undefined || body.project !== undefined) &&
+      !deps.isProjectSessionModel(body.model)
+    ) {
+      reply.code(400);
+      return { error: deps.PROJECT_MODEL_ERROR };
+    }
     let projectId: string | undefined;
     let projectWorktree: string | undefined;
     let projectSettings: ProjectSettingsRecord | undefined;
     let projectWorktrees: WorktreeProvisioner | undefined;
     let effectiveModel = body.model;
+    let controlRunner = body.projectId === undefined && body.project === undefined;
+    if (
+      body.projectId === undefined &&
+      body.project === undefined &&
+      parseOpenCodeModel(effectiveModel)?.connectionId !== undefined
+    ) {
+      reply.code(400);
+      return { error: CONTROL_OPEN_CODE_MODEL_ERROR };
+    }
     // Models come from the accounts that serve this person's own turns.
     const viewer = request.localUserId ?? legacyAdministratorId;
     // Every session belongs to a project. The one exception, Verity Control
@@ -143,13 +161,6 @@ export function registerSessionCreateRoute(
       return { error: 'Sessions need a project' };
     }
     if (body.project !== undefined || body.projectId !== undefined) {
-      if (
-        body.model !== undefined &&
-        !(await deps.isConfiguredProjectSessionModel(body.model, viewer))
-      ) {
-        reply.code(400);
-        return { error: deps.PROJECT_MODEL_ERROR };
-      }
       const parsed = body.project === undefined ? undefined : parseOwnerRepo(body.project);
       // The Zod `.refine` already guaranteed `parsed` is non-undefined here,
       // but TS doesn't know that. Re-cover defensively.
@@ -166,6 +177,7 @@ export function registerSessionCreateRoute(
           reply.code(404);
           return { error: `project ${body.project} is not in the fleet registry` };
         }
+        controlRunner = true;
         const project = await deps.ensureVerityControlProject();
         projectSettings = await deps.projectSettingsStore().getProjectSettings(project.id);
         effectiveModel = body.model ?? projectSettings?.defaultModel ?? undefined;
@@ -178,16 +190,27 @@ export function registerSessionCreateRoute(
           effectiveModel =
             body.model ??
             resolveProjectDefaultModel(
-              await deps.availableModels({ allowLegacyCodexFallback: true, viewer }),
+              await deps.availableModels({
+                allowLegacyCodexFallback: true,
+                viewer,
+                instanceControl: true,
+              }),
               projectSettings,
-              deps.isProjectSessionModel,
+              (model) =>
+                deps.isProjectSessionModel(model) &&
+                controlOpenCodeSelectionRefusal(model, viewer) === undefined,
             );
           if (effectiveModel === undefined) {
             reply.code(400);
             return { error: new NoAllowedAgentError(allowedAgents).message };
           }
         }
-        if (!(await deps.isConfiguredProjectSessionModel(effectiveModel, viewer))) {
+        const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
+        if (refusal !== undefined) {
+          reply.code(400);
+          return { error: refusal };
+        }
+        if (!(await deps.isConfiguredProjectSessionModel(effectiveModel))) {
           reply.code(400);
           return { error: deps.PROJECT_MODEL_ERROR };
         }
@@ -261,8 +284,19 @@ export function registerSessionCreateRoute(
         // that raises the flag from here on finds this spawn in the pending set
         // and waits for it, instead of purging the clone root while the
         // worktree below is being created.
-        if (project.state === 'active') await deps.provisioner?.prepareLocalDocuments?.(project.id);
         admitted.release = deps.beginProjectSpawn(project.id);
+        controlRunner = project.kind === 'control_plane';
+        if (
+          body.model !== undefined &&
+          !(await deps.isConfiguredProjectSessionModel(
+            body.model,
+            controlRunner ? undefined : viewer,
+          ))
+        ) {
+          reply.code(400);
+          return { error: deps.PROJECT_MODEL_ERROR };
+        }
+        if (project.state === 'active') await deps.provisioner?.prepareLocalDocuments?.(project.id);
         const projectStore = deps.projectSettingsStore();
         projectSettings = await projectStore.getProjectSettings(project.id);
         // The person's own project default, else the model they last started
@@ -272,6 +306,7 @@ export function registerSessionCreateRoute(
           const available = await deps.availableModels({
             allowLegacyCodexFallback: true,
             viewer,
+            instanceControl: controlRunner,
           });
           const settings = projectSettings;
           effectiveModel = preselectModel(
@@ -286,7 +321,12 @@ export function registerSessionCreateRoute(
               isModelAllowedForProject(model, settings),
           );
         }
-        if (!(await deps.isConfiguredProjectSessionModel(effectiveModel, viewer))) {
+        if (
+          !(await deps.isConfiguredProjectSessionModel(
+            effectiveModel,
+            controlRunner ? undefined : viewer,
+          ))
+        ) {
           reply.code(400);
           return { error: deps.PROJECT_MODEL_ERROR };
         }
@@ -302,7 +342,11 @@ export function registerSessionCreateRoute(
         // silently starting on an agent the operator excluded.
         const allowedAgents = projectSettings?.allowedAgents ?? null;
         if (effectiveModel === undefined && allowedAgents !== null) {
-          const available = await deps.availableModels({ allowLegacyCodexFallback: true, viewer });
+          const available = await deps.availableModels({
+            allowLegacyCodexFallback: true,
+            viewer,
+            instanceControl: controlRunner,
+          });
           const remembered = await deps.eventStore.getLastCreatedSessionModel(project.id);
           effectiveModel =
             remembered !== undefined &&
@@ -310,10 +354,24 @@ export function registerSessionCreateRoute(
             deps.isProjectSessionModel(remembered) &&
             isModelAllowedForProject(remembered, projectSettings)
               ? remembered
-              : resolveProjectDefaultModel(available, projectSettings, deps.isProjectSessionModel);
+              : resolveProjectDefaultModel(
+                  available,
+                  projectSettings,
+                  (model) =>
+                    deps.isProjectSessionModel(model) &&
+                    (!controlRunner ||
+                      controlOpenCodeSelectionRefusal(model, viewer) === undefined),
+                );
           if (effectiveModel === undefined) {
             reply.code(400);
             return { error: new NoAllowedAgentError(allowedAgents).message };
+          }
+        }
+        if (controlRunner) {
+          const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
+          if (refusal !== undefined) {
+            reply.code(400);
+            return { error: refusal };
           }
         }
         // A Sandbox in a sleep lifecycle state is provisioned, not missing: its
@@ -417,7 +475,11 @@ export function registerSessionCreateRoute(
       allocatedWorktree = projectWorktrees;
     }
     if (effectiveModel === undefined) {
-      const available = await deps.availableModels({ allowLegacyCodexFallback: true, viewer });
+      const available = await deps.availableModels({
+        allowLegacyCodexFallback: true,
+        viewer,
+        instanceControl: controlRunner,
+      });
       const remembered = await deps.eventStore.getLastCreatedSessionModel(projectId ?? null);
       const lastUsed =
         remembered !== undefined && available.models.includes(remembered) ? remembered : undefined;
@@ -427,6 +489,13 @@ export function registerSessionCreateRoute(
         (projectId === undefined || deps.isProjectSessionModel(candidate))
       ) {
         effectiveModel = candidate;
+      }
+    }
+    if (controlRunner) {
+      const refusal = controlOpenCodeSelectionRefusal(effectiveModel, viewer);
+      if (refusal !== undefined) {
+        reply.code(400);
+        return { error: refusal };
       }
     }
     // A client-minted id (see `spawnBody.sessionId`) is used verbatim — the app has
