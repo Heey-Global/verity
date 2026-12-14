@@ -12,7 +12,7 @@ const protocolLabel = (request: EgressRequest) =>
   `${request.target.host}, port ${request.target.port} (${request.target.protocol.toUpperCase()})`;
 
 /** The turn that continues a session after a person approved the destination it needed. */
-export function formatEgressApprovedTurn(request: EgressRequest): string {
+function formatEgressApprovedTurn(request: EgressRequest): string {
   return [
     `Network access approved: ${protocolLabel(request)}.`,
     request.temporary
