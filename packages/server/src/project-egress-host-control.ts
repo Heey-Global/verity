@@ -138,7 +138,7 @@ export async function listenProjectEgressHost(options: {
               correlationId,
               ...(operation === 'refresh-direct' &&
               error instanceof ProjectEgressHostRefusal &&
-              error.cause !== undefined
+              (error.cause !== undefined || reason === 'direct_transport_changed')
                 ? {
                     diagnostic: refreshDiagnostic(error),
                   }

@@ -841,7 +841,7 @@ export class ProjectEgressHost {
                 throw new ProjectEgressHostRefusal(
                   recoveryError instanceof ProjectEgressHostRefusal
                     ? recoveryError.reason
-                    : 'direct_refresh_failed',
+                    : 'direct_revocation_failed',
                   'Direct refresh recovery failed',
                   new AggregateError([error, recoveryError], 'Direct refresh recovery failed', {
                     cause: error,
