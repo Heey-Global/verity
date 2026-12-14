@@ -46,6 +46,19 @@ export function useChatFileLinks(
               downloadUrl: (file) => client.sessionFileDownloadUrl(sessionId, file, root),
               download: (file) => client.downloadSessionFile(sessionId, file, root),
               readText: (file) => client.getSessionFileContent(sessionId, file, root),
+              onOpenFailure: async (file, stillActive) => {
+                if (root === 'worktree') return false;
+                const preview = await client
+                  .getSessionFileContent(sessionId, file, root)
+                  .catch(() => null);
+                if (preview === null || !stillActive()) return false;
+                if (root === 'shared') {
+                  router.push({ pathname: '/settings/shared-knowledge', params: { file } });
+                } else {
+                  openFiles(root, file);
+                }
+                return true;
+              },
             },
             path,
             active,

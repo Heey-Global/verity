@@ -25,6 +25,7 @@ export interface FileExportSource {
   downloadUrl: (path: string) => string;
   download: (path: string) => Promise<Blob>;
   readText: (path: string) => Promise<{ content: string }>;
+  onOpenFailure?: (path: string, active: () => boolean) => Promise<boolean>;
 }
 
 function getDirectTlsPin(baseUrl: string) {
@@ -50,7 +51,11 @@ export async function openFileWith(
       setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
       return;
     }
-    const cacheDir = new FsDirectory(Paths.cache, cacheDirectoryName(source.cacheKey, filePath));
+    const cacheDir = new FsDirectory(
+      Paths.cache,
+      cacheDirectoryName(source.cacheKey, filePath),
+      `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+    );
     cacheDir.create({ idempotent: true, intermediates: true });
     const token = getAuthToken(source.baseUrl);
     const destination = new FsFile(cacheDir, fileNameFromPath(filePath));
@@ -95,6 +100,8 @@ export async function openFileWith(
       throw new Error('No app is available to open or share this file');
     }
   } catch (err) {
+    if (!active()) return;
+    if (await source.onOpenFailure?.(filePath, active)) return;
     if (active())
       Alert.alert('Could not open file', err instanceof Error ? err.message : String(err));
   }
