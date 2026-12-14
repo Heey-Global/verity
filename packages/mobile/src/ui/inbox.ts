@@ -448,10 +448,7 @@ function sessionItems(
       tone: 'success',
       title: pr.title,
       context: `${project ? projectDisplayName(project) : label} · PR #${pr.number}`,
-      message:
-        button.kind === 'merge'
-          ? 'Checks passed, no conflicts.'
-          : 'Ready, but you cannot merge it here.',
+      message: button.kind === 'merge' ? 'Ready to merge.' : 'Ready, but you cannot merge it here.',
       actions:
         button.kind === 'merge'
           ? [

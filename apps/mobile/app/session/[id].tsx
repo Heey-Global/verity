@@ -4395,7 +4395,7 @@ export const SessionChat = memo(function SessionChat({
         key={sessionId}
         confirmHint={() => featureHint.confirm('review-and-pull-requests')}
         pullRequests={visiblePullRequests}
-        onMerge={access.code ? onMergePullRequest : undefined}
+        onMerge={access.code ? onMergePullRequest : access.known ? undefined : null}
         onRefresh={branchesRefresh}
         onDismiss={dismissPullRequest}
         codeHost={branches.codeHost}

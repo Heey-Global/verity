@@ -1,3 +1,4 @@
+import { pullRequestMergeButton } from './pullRequest.js';
 import type { AttentionSignal, SessionPr, SessionStatus, SessionSummary } from '../api.js';
 import type { BadgeTone } from './sessionBadge.js';
 
@@ -101,40 +102,24 @@ export function sessionAttention(input: AttentionInput): AttentionFlag[] {
   // a marker this build has no descriptor for.
   if (input.attention?.some((signal) => signal.code === 'sandbox_disconnected') === true)
     kinds.add('sandbox_disconnected');
-  // PR signals, only meaningful while the PR is still open. `mergeable` is tri-state:
-  // `false` is a genuine operator-blocking conflict; `null` means "unknown" — either
-  // checks aren't green yet or GitHub is still computing mergeability in the seconds
-  // after a push, which must NOT read as blocked (that flashed a just-fixed, now-green
-  // PR red and yanked it to the top of the list).
   const pr = input.pr;
-  if (pr && pr.phase === 'open') {
-    // A conflict (`mergeable_state: 'dirty'`) is reported independently of the
-    // pipeline — and usually WITHOUT one, because GitHub starts no `pull_request`
-    // checks for a PR it can't merge-ref. So flag it before the pipeline branches
-    // below, which would otherwise leave such a session with no marker at all.
-    if (pr.mergeState === 'dirty') kinds.add('merge_conflict');
-    // GitHub's merge verdict outranks a CI status it could not report (a repository
-    // without checks) or does not enforce (a failing check that is not required leaves
-    // the PR `unstable`). Mirrors `pullRequestMergeButton`, so the row never shows a
-    // red ✕ or a neutral marker beside a live Merge button.
-    const mergesAnyway =
-      pr.mergeable === true &&
-      (pr.pipeline === 'unknown' || (pr.pipeline === 'failure' && pr.mergeState === 'unstable'));
-    if (mergesAnyway && !kinds.has('merge_conflict')) kinds.add('merge_ready');
-    else if (pr.pipeline === 'unknown' && !kinds.has('merge_conflict')) {
-      // GitHub's confirmed "cannot merge" outranks a CI status it could not report.
-      kinds.add(pr.mergeable === false ? 'merge_blocked' : 'pr_unknown');
-    } else if (pr.pipeline === 'failure') kinds.add('ci_failed');
+  if (pr?.phase === 'open') {
+    // PR readiness is independent of who is viewing the session.
+    const button = pullRequestMergeButton(
+      { ...pr, viewerCanMerge: true },
+      { merging: false, mergeRejected: false },
+    );
+    if (button.kind === 'merge') kinds.add('merge_ready');
+    else if (button.kind === 'blocked') {
+      if (button.reason === 'conflict') {
+        kinds.add('merge_conflict');
+        if (pr.pipeline === 'failure') kinds.add('ci_failed');
+        if (pr.pipeline === 'pending' || pr.pipeline === 'running') kinds.add('ci_running');
+      } else if (button.reason === 'ci_failed') kinds.add('ci_failed');
+      else kinds.add('merge_blocked');
+    } else if (button.kind === 'refresh') kinds.add('pr_unknown');
     else if (pr.pipeline === 'pending' || pr.pipeline === 'running') kinds.add('ci_running');
-    else if (pr.pipeline === 'success') {
-      if (pr.mergeable === true) kinds.add('merge_ready');
-      // A confirmed conflict already says this, more precisely — don't mark twice.
-      else if (pr.mergeable === false && !kinds.has('merge_conflict')) kinds.add('merge_blocked');
-      // mergeable === null: GitHub is still computing mergeability. Not blocked, but
-      // not ready either — a non-blocking "settling" flag so the row keeps its PR
-      // marker instead of losing it until the next poll resolves ready/blocked.
-      else if (pr.mergeable === null && !kinds.has('merge_conflict')) kinds.add('merge_checking');
-    }
+    else if (pr.pipeline === 'success') kinds.add('merge_checking');
   }
   if (input.unread) kinds.add('unread');
   return ORDER.filter((kind) => kinds.has(kind)).map((kind) => ({ kind, ...FLAGS[kind] }));

@@ -188,15 +188,15 @@ describe('sessionAttention', () => {
   });
 
   it('does not report a conflict for a non-dirty merge state', () => {
-    // `behind`/`blocked`/`unstable` are ordinary states the pipeline + mergeable
-    // tri-state already describe; only `dirty` means an actual conflict.
     for (const mergeState of ['behind', 'blocked', 'unstable', 'draft', 'clean'] as const) {
       expect(
         sessionAttention({
           status: 'idle',
           pr: openPr({ pipeline: 'unknown', mergeable: null, mergeState }),
         }).map((flag) => flag.kind),
-      ).toEqual(['pr_unknown']);
+      ).toEqual([
+        mergeState === 'unstable' || mergeState === 'clean' ? 'pr_unknown' : 'merge_blocked',
+      ]);
     }
   });
 
