@@ -110,6 +110,20 @@ describe('sandbox notice', () => {
     expect(sandboxNotice(sandboxWarningKind(warning), warning).title).toBe('Sandbox warning');
   });
 
+  it('ignores a time it cannot read instead of failing to render', () => {
+    const notice = sandboxNotice('update', 'pull failed.', { occurredAt: new Date('not a date') });
+    expect(notice.occurredAt).toBeUndefined();
+    expect(sandboxNoticeSubtitle(notice)).toBe('pull failed.');
+  });
+
+  it('shows a total that is the sum of the rows under it', () => {
+    // 18.2 + 3.1 GiB is 22 GiB rounded once, but its rows read 19 and 4.
+    const shortfall = parseStorageShortfall(
+      'Build storage admission rejected: available 20 GiB and 9 free inodes; requires 22 GiB estimated growth plus 10 GiB reserve and 5 free inodes. Estimated growth: 19 GiB for this operation, 4 GiB for dependency operations.',
+    );
+    expect(shortfall?.neededGiB).toBe(33);
+  });
+
   it('names the cause of a storage refusal whose figures were cut off', () => {
     const notice = sandboxNotice('updateRetry', 'Build storage admission rejected', {
       occurredAt: new Date('2026-11-10T12:34:00Z'),
@@ -134,6 +148,9 @@ describe('sandbox notice', () => {
     );
     expect(sandboxNoticeSubtitle(notice, new Date('2026-12-16T09:00:00Z'), 'UTC')).toBe(
       '14 Dec, 17:10 · not enough storage',
+    );
+    expect(sandboxNoticeSubtitle(notice, new Date('2027-01-02T09:00:00Z'), 'UTC')).toBe(
+      '14 Dec 2026, 17:10 · not enough storage',
     );
     // The reader's day decides, not the server's: 17:10 UTC is already the 15th in Tokyo.
     expect(sandboxNoticeSubtitle(notice, new Date('2026-12-14T20:00:00Z'), 'Asia/Tokyo')).toBe(

@@ -131,8 +131,9 @@ export function SandboxCard({
   /** Injectable clock for the "Today" in a notice's line (tests). */
   now?: Date;
 }) {
-  const [open, setOpen] = useState<string | undefined>(undefined);
-  const opened = notices.find((entry) => entry.notice.title === open);
+  // By position: two notices of one kind would share a title.
+  const [open, setOpen] = useState<number | undefined>(undefined);
+  const opened = open === undefined ? undefined : notices[open];
   const sections: ReactNode[] = [
     <CardHero
       key="hero"
@@ -142,14 +143,14 @@ export function SandboxCard({
       detail="Agents work in here. They cannot reach your server or other projects."
       status={<StatusTag intent={status.intent} label={status.label} tag />}
     />,
-    ...notices.map(({ notice }) => (
+    ...notices.map(({ notice }, index) => (
       <Row
-        key={`notice-${notice.title}`}
+        key={`notice-${String(index)}`}
         title={notice.title}
         subtitle={sandboxNoticeSubtitle(notice, now)}
         leading={{ dot: 'needsSetup' }}
         navigates
-        onPress={() => setOpen(notice.title)}
+        onPress={() => setOpen(index)}
       />
     )),
   ];

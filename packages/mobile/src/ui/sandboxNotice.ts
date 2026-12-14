@@ -115,7 +115,9 @@ export function parseStorageShortfall(message: string): SandboxStorageShortfall 
   const buildCacheGiB = reclamation?.[3] === undefined ? Number.NaN : Number(reclamation[3]);
   return {
     availableGiB,
-    neededGiB: growthGiB + reserveGiB,
+    // The sum of the parts as shown: each is rounded up on its own, so the
+    // server's rounded total can be a little less than what the rows add up to.
+    neededGiB: parts.reduce((sum, part) => sum + part.gib, 0),
     parts,
     ...(containers !== undefined && images !== undefined && Number.isFinite(buildCacheGiB)
       ? { reclaimed: { containers, images, buildCacheGiB } }
@@ -154,7 +156,12 @@ export function sandboxNotice(
   options: { running?: boolean; occurredAt?: Date } = {},
 ): SandboxNotice {
   const storage = parseStorageShortfall(message);
-  const occurredAt = options.occurredAt ?? stampedTime(message);
+  // An unparseable time from the server is no time, not a reason to fail.
+  const given =
+    options.occurredAt && !Number.isNaN(options.occurredAt.getTime())
+      ? options.occurredAt
+      : undefined;
+  const occurredAt = given ?? stampedTime(message);
   const unchanged = options.running ? ' Your sandbox keeps running as before.' : '';
   return {
     kind,
@@ -192,6 +199,10 @@ export function sandboxNoticeSubtitle(
         : new Intl.DateTimeFormat('en-GB', {
             day: 'numeric',
             month: 'short',
+            // Named only when it differs: a failure from last year is not this year's.
+            ...(day.format(notice.occurredAt).slice(0, 4) === day.format(now).slice(0, 4)
+              ? {}
+              : { year: 'numeric' as const }),
             hour: '2-digit',
             minute: '2-digit',
             ...zone,

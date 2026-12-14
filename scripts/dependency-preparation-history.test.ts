@@ -65,11 +65,27 @@ describe('central preparation estimate', () => {
     expect(helper.preparationEstimate(root, now + 100 * DAY)).toEqual({ bytes: 0, inodes: 0 });
   });
 
+  it('drops a stale measurement that the five-entry limit would have kept', () => {
+    const root = cacheRoot();
+    // Two entries, so only age can remove the large one.
+    helper.recordPreparation(root, { bytes: 30 * GiB, inodes: 900_000 }, now - 91 * DAY);
+    helper.recordPreparation(root, { bytes: 2 * GiB, inodes: 50_000 }, now - DAY);
+    expect(helper.preparationEstimate(root, now)).toEqual({ bytes: 3 * GiB, inodes: 75_000 });
+  });
+
   it.each([
     ['truncated JSON', '{"version":1,"preparations":['],
     ['another version', '{"version":2,"preparations":[{"at":1,"bytes":1,"inodes":1}]}'],
     ['a non-list', '{"version":1,"preparations":{}}'],
-    ['an oversized file', ' '.repeat(20_000)],
+    // Valid JSON, so only the size limit can be what rejects it.
+    [
+      'an oversized file',
+      JSON.stringify({
+        version: 1,
+        preparations: [{ at: now - DAY, bytes: 2 * GiB, inodes: 40_000 }],
+        padding: 'x'.repeat(20_000),
+      }),
+    ],
   ])('treats %s as no measurement', (_name, content) => {
     const root = cacheRoot();
     writeFileSync(history(root), content);
