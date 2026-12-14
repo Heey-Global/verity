@@ -85,7 +85,7 @@ it('explains ambiguity without opening a chooser or downloading either file', as
 it('uses the existing image and files previews with the resolved root', async () => {
   const { result } = await setup();
   await act(async () => result.current.openSessionFile('insights/layout.png', 'knowledge'));
-  expect(result.current.image).toEqual({ root: 'knowledge', path: 'insights/layout.png' });
+  expect(result.current.image).toMatchObject({ root: 'knowledge', path: 'insights/layout.png' });
   await act(async () => result.current.openSessionFile('docs/agenda.md'));
   expect(result.current.files).toEqual({ root: 'worktree', path: 'docs/agenda.md' });
 });
@@ -113,4 +113,13 @@ it('invalidates an earlier hand-off when another file is opened', async () => {
   expect(active?.()).toBe(true);
   await act(async () => result.current.openSessionFile('Agenda.md'));
   expect(active?.()).toBe(false);
+});
+
+it('ignores a stale image failure after another file opens', async () => {
+  const { result } = await setup();
+  await act(async () => result.current.openSessionFile('layout.png'));
+  const staleFailure = result.current.imageUnavailable;
+  await act(async () => result.current.openSessionFile('Agenda.md'));
+  await act(async () => staleFailure());
+  expect(result.current.files).toEqual({ root: 'worktree', path: 'Agenda.md' });
 });

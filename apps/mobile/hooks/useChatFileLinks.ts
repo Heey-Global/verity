@@ -14,7 +14,7 @@ export function useChatFileLinks(
   baseUrl: string,
 ) {
   const [files, setFiles] = useState<{ path: string | null; root: SessionFileRoot } | null>(null);
-  const [image, setImage] = useState<ChatFileTarget | null>(null);
+  const [image, setImage] = useState<(ChatFileTarget & { request: number }) | null>(null);
   const lastRoot = useRef<SessionFileRoot>('worktree');
   const generation = useRef(0);
   useEffect(
@@ -46,23 +46,27 @@ export function useChatFileLinks(
   );
 
   const imageUnavailable = useCallback(() => {
-    if (image === null) return;
+    if (image === null || generation.current !== image.request) return;
     setImage(null);
-    const request = ++generation.current;
-    const active = () => generation.current === request;
+    if (image.root === 'worktree') {
+      openFiles(image.root, image.path);
+      return;
+    }
+    const active = () => generation.current === image.request;
     void openExtractedPreview(image, active).then((opened) => {
       if (!opened && active())
         Alert.alert('Could not open image', 'The file may be missing or unavailable.');
     });
-  }, [image, openExtractedPreview]);
+  }, [image, openExtractedPreview, openFiles]);
 
   const openSessionFile = useCallback<OpenLocalFile>(
     (path, root = 'worktree') => {
       const request = ++generation.current;
+      setImage(null);
       const active = () => generation.current === request;
       const open = ({ path, root }: ChatFileTarget) => {
         if (isSessionImageFilePath(path)) {
-          setImage({ path, root });
+          setImage({ path, root, request });
         } else if (/\.(pdf|docx)$/i.test(path)) {
           // A document can also have extracted text. Open the original bytes.
           void openFileWith(
