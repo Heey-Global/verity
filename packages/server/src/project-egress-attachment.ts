@@ -1,7 +1,10 @@
 import { readEgressDockerObject } from './project-egress-docker-read.js';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import type { ProjectFenceBinding } from './project-egress-fence.js';
+import {
+  ProjectFenceAttachmentChangedError,
+  type ProjectFenceBinding,
+} from './project-egress-fence.js';
 const id = z.string().regex(/^[a-f0-9]{64}$/u);
 const endpoint = z.object({
   NetworkID: id,
@@ -40,7 +43,9 @@ export function verifyProjectFenceAttachment(
     endpoints.length !== 1 ||
     ['host', 'none'].includes(container.HostConfig.NetworkMode)
   )
-    throw new Error('Project fence requires one dedicated bridge attachment');
+    throw new ProjectFenceAttachmentChangedError(
+      'Project fence requires one dedicated bridge attachment',
+    );
   const attached = endpoints[0]!;
   const bridge = network.Options['com.docker.network.bridge.name'];
   if (
@@ -50,7 +55,7 @@ export function verifyProjectFenceAttachment(
     attached.GlobalIPv6Address !== expected.ipv6 ||
     bridge !== expected.bridge
   )
-    throw new Error('Project fence daemon attachment mismatch');
+    throw new ProjectFenceAttachmentChangedError('Project fence daemon attachment mismatch');
   return { ...expected };
 }
 

@@ -295,8 +295,8 @@ chain forward { type filter hook forward priority -200; policy accept; ${relayRu
 }
 
 export class ProjectFenceAttachmentChangedError extends Error {
-  constructor() {
-    super('Project fence attachment changed');
+  constructor(message = 'Project fence attachment changed') {
+    super(message);
   }
 }
 
@@ -348,6 +348,19 @@ export class ProjectEgressFence {
       );
     }
   }
+  private async denyAfterFailure(binding: ProjectFenceBinding, error: unknown): Promise<never> {
+    try {
+      await this.deny(binding);
+    } catch (denialError) {
+      throw new AggregateError(
+        [error, denialError],
+        denialError instanceof Error ? denialError.message : 'Packet denial failed',
+        { cause: denialError },
+      );
+    }
+    throw error;
+  }
+
   prepare(binding: ProjectFenceBinding): Promise<void> {
     binding = { ...binding };
     return this.serialize(async () => {
@@ -452,8 +465,7 @@ export class ProjectEgressFence {
           authority.flatMap((grant) => (grant.expiresAt === null ? [] : [grant.expiresAt])),
         );
       } catch (error) {
-        await this.deny(current.binding);
-        throw error;
+        return this.denyAfterFailure(current.binding, error);
       }
       observe('lease-capture');
       // Close old access before inspecting or resolving. A failing refresh cannot
@@ -584,16 +596,7 @@ export class ProjectEgressFence {
           };
         }
       } catch (error) {
-        try {
-          await this.deny(snapshot.binding);
-        } catch (denialError) {
-          throw new AggregateError(
-            [error, denialError],
-            denialError instanceof Error ? denialError.message : 'Packet denial failed',
-            { cause: denialError },
-          );
-        }
-        throw error;
+        return this.denyAfterFailure(snapshot.binding, error);
       }
     });
   }
