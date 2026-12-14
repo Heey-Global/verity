@@ -249,8 +249,24 @@ describe('sessionFileTargetFromLocalLink', () => {
     expect(sessionFilePathFromLocalLink('/knowledge/sources/meetings/a.md')).toBeNull();
   });
 
+  it('decodes file link targets with spaces, Unicode and literal URL punctuation', () => {
+    expect(sessionFileTargetFromLocalLink('/knowledge/insights/%C3%9Cbersicht%20%231.pdf')).toEqual(
+      {
+        root: 'knowledge',
+        path: 'insights/Übersicht #1.pdf',
+      },
+    );
+    expect(sessionFileTargetFromLocalLink('docs/100% ready.md')).toEqual({
+      root: 'worktree',
+      path: 'docs/100% ready.md',
+    });
+  });
+
   it('rejects traversal out of the knowledge mount', () => {
     expect(sessionFileTargetFromLocalLink('/knowledge/../etc/passwd')).toBeNull();
+    expect(sessionFileTargetFromLocalLink('/knowledge/%2e%2e/etc/passwd')).toBeNull();
+    expect(sessionFileTargetFromLocalLink('/knowledge/insights/a%2Fb.md')).toBeNull();
+    expect(sessionFileTargetFromLocalLink('docs/%2egit/config')).toBeNull();
     expect(sessionFileTargetFromLocalLink('/knowledge/')).toBeNull();
     expect(sessionFileTargetFromLocalLink('/knowledge/shared')).toBeNull();
     expect(sessionFileTargetFromLocalLink('/knowledge/shared/')).toBeNull();

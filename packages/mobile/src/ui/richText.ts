@@ -176,7 +176,17 @@ export function sessionFileTargetFromLocalLink(
   if (!withoutFileScheme.startsWith('/') && /^[a-z][a-z0-9+.-]*:/i.test(withoutFileScheme)) {
     return null;
   }
-  const candidate = sessionWorktree?.[1] ?? knowledge?.[2] ?? withoutFileScheme;
+  const encoded = sessionWorktree?.[1] ?? knowledge?.[2] ?? withoutFileScheme;
+  let candidate: string;
+  try {
+    // Encoded separators must not change the root or directory structure.
+    if (/%(?:2f|5c)/i.test(encoded)) return null;
+    candidate = decodeURIComponent(encoded);
+  } catch {
+    // Older messages sometimes use a literal percent sign in a filename.
+    candidate = encoded;
+  }
+  if (candidate.includes('\0') || /[\r\n]/.test(candidate)) return null;
   const normalized = candidate
     .replace(/\\/g, '/')
     .split('/')

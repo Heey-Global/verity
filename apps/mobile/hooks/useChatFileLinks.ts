@@ -1,0 +1,97 @@
+import { isSessionImageFilePath, type SessionFileRoot, type VerityClient } from '@verity/mobile';
+import { router } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert } from 'react-native';
+
+import type { OpenLocalFile } from '../components/chat/MarkdownText';
+import { openFileWith } from '../components/files/session/useFileExport';
+import { resolveChatFileName, type ChatFileTarget } from '../lib/chatFileReferences';
+
+export function useChatFileLinks(
+  client: VerityClient,
+  sessionId: string,
+  projectId: string | null | undefined,
+  baseUrl: string,
+) {
+  const [files, setFiles] = useState<{ path: string | null; root: SessionFileRoot } | null>(null);
+  const [image, setImage] = useState<ChatFileTarget | null>(null);
+  const lastRoot = useRef<SessionFileRoot>('worktree');
+  const generation = useRef(0);
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [client, sessionId, projectId],
+  );
+
+  const openFiles = useCallback((root = lastRoot.current, path: string | null = null) => {
+    generation.current += 1;
+    lastRoot.current = root;
+    setFiles({ root, path });
+  }, []);
+
+  const openSessionFile = useCallback<OpenLocalFile>(
+    (path, root = 'worktree') => {
+      const request = ++generation.current;
+      const active = () => generation.current === request;
+      const open = ({ path, root }: ChatFileTarget) => {
+        if (isSessionImageFilePath(path)) {
+          setImage({ path, root });
+        } else if (/\.(pdf|docx)$/i.test(path)) {
+          // A document can also have extracted text. Open the original bytes.
+          void openFileWith(
+            {
+              baseUrl,
+              cacheKey: `${sessionId}:${root}`,
+              downloadUrl: (file) => client.sessionFileDownloadUrl(sessionId, file, root),
+              download: (file) => client.downloadSessionFile(sessionId, file, root),
+              readText: (file) => client.getSessionFileContent(sessionId, file, root),
+            },
+            path,
+          );
+        } else if (root === 'shared') {
+          router.push({ pathname: '/settings/shared-knowledge', params: { file: path } });
+        } else {
+          openFiles(root, path);
+        }
+      };
+      if (root !== 'by-name') {
+        open({ path, root });
+        return;
+      }
+      void resolveChatFileName({ client, sessionId, hasProject: !!projectId, name: path, active })
+        .then((result) => {
+          if (!active()) return;
+          switch (result.kind) {
+            case 'found':
+              open(result.target);
+              break;
+            case 'ambiguous':
+              Alert.alert(
+                'File path required',
+                `More than one file is named “${path}”. Open a link with the full path.`,
+              );
+              break;
+            case 'missing':
+              Alert.alert(
+                'File not found',
+                `“${path}” could not be found in this session or project.`,
+              );
+              break;
+            case 'incomplete':
+              Alert.alert(
+                'File path required',
+                `Verity could not confirm a unique match for “${path}”. Open a link with the full path.`,
+              );
+              break;
+          }
+        })
+        .catch(() => {
+          if (active())
+            Alert.alert('Could not look up file', 'Try again or open a link with the full path.');
+        });
+    },
+    [baseUrl, client, openFiles, projectId, sessionId],
+  );
+  return { files, image, setFiles, setImage, openFiles, openSessionFile };
+}
