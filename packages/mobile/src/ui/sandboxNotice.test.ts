@@ -64,6 +64,39 @@ describe('storage shortfall', () => {
     ]);
   });
 
+  it('reads a message that repeats its opening words in time linear in its length', () => {
+    // A pattern with a wildcard between two anchors rescans the rest of the
+    // message from every repetition: quadratic, and seconds for a message a
+    // server could send. Nothing else would show that — the result is the same.
+    const refusal =
+      'Build storage admission rejected: available 20 GiB and 9 free inodes; requires 18 GiB estimated growth plus 10 GiB reserve and 5 free inodes. ';
+    const hostile =
+      refusal +
+      'Estimated growth: -'.repeat(200_000) +
+      'Reclamation removed 0 container(s) and 0 image(s)'.repeat(200_000);
+    const started = performance.now();
+    const shortfall = parseStorageShortfall(hostile);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(shortfall?.availableGiB).toBe(20);
+    expect(shortfall?.reclaimed).toBeUndefined();
+  });
+
+  it('reads no cleanup figures from a reclamation line it cannot parse', () => {
+    const refusal =
+      'Build storage admission rejected: available 20 GiB and 9 free inodes; requires 18 GiB estimated growth plus 10 GiB reserve and 5 free inodes. ';
+    for (const line of [
+      'Reclamation removed 2 container(s) and 1 image(s), plus many GiB of build cache.',
+      'Reclamation removed some container(s) and 1 image(s), plus 2.5 GiB of build cache.',
+      'Reclamation removed 2 container(s) and 1 image(s) and 2.5 GiB of build cache.',
+    ])
+      expect(parseStorageShortfall(refusal + line)?.reclaimed).toBeUndefined();
+    expect(
+      parseStorageShortfall(
+        `${refusal}Reclamation removed 2 container(s) and 1 image(s) (9.0 GiB apparent), plus 2.5 GiB of build cache.`,
+      )?.reclaimed,
+    ).toEqual({ containers: 2, images: 1, buildCacheGiB: 2.5 });
+  });
+
   it('is absent for anything that is not a storage refusal', () => {
     expect(parseStorageShortfall('devcontainer build failed: exit code 1')).toBeUndefined();
     expect(parseStorageShortfall('')).toBeUndefined();

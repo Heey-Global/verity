@@ -67,6 +67,19 @@ const integer = (text: string | undefined): number | undefined => {
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 };
 
+/**
+ * The text between the first `start` and the next `end`, when both are there
+ * and something is between them. Plain searches rather than a pattern with a
+ * wildcard: the message comes from a server, and such a pattern takes quadratic
+ * time on a long message that repeats its opening words.
+ */
+function between(message: string, start: string, end: string): string | undefined {
+  const from = message.indexOf(start);
+  if (from < 0) return undefined;
+  const to = message.indexOf(end, from + start.length);
+  return to > from + start.length ? message.slice(from + start.length, to) : undefined;
+}
+
 /** Reads the figures of a build storage refusal, or nothing when it is not one. */
 export function parseStorageShortfall(message: string): SandboxStorageShortfall | undefined {
   const refusal =
@@ -78,7 +91,7 @@ export function parseStorageShortfall(message: string): SandboxStorageShortfall 
     return undefined;
 
   let parts: SandboxStoragePart[] = [];
-  const breakdown = /Estimated growth: ([^.]+)\./u.exec(message)?.[1];
+  const breakdown = between(message, 'Estimated growth: ', '.');
   if (breakdown !== undefined) {
     for (const entry of breakdown.split(', ')) {
       const match = /^(\d+) GiB for (.+)$/u.exec(entry);
@@ -106,13 +119,13 @@ export function parseStorageShortfall(message: string): SandboxStorageShortfall 
   if (parts.length === 0) parts = [{ label: 'This operation', gib: growthGiB }];
   parts.push({ label: 'Kept free as reserve', gib: reserveGiB });
 
-  const reclamation =
-    /Reclamation removed (\d+) container\(s\) and (\d+) image\(s\).*?, plus (\d+(?:\.\d+)?) GiB of build cache\./su.exec(
-      message,
-    );
-  const containers = integer(reclamation?.[1]);
-  const images = integer(reclamation?.[2]);
-  const buildCacheGiB = reclamation?.[3] === undefined ? Number.NaN : Number(reclamation[3]);
+  const reclamation = between(message, 'Reclamation removed ', ' GiB of build cache.');
+  const removed = /^(\d+) container\(s\) and (\d+) image\(s\)/u.exec(reclamation ?? '');
+  const containers = integer(removed?.[1]);
+  const images = integer(removed?.[2]);
+  const cache = reclamation?.slice(reclamation.lastIndexOf(', plus ') + ', plus '.length) ?? '';
+  const buildCacheGiB =
+    reclamation?.includes(', plus ') && /^\d+(?:\.\d+)?$/u.test(cache) ? Number(cache) : Number.NaN;
   return {
     availableGiB,
     // The sum of the parts as shown: each is rounded up on its own, so the
