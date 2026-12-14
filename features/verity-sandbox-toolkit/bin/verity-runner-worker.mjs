@@ -28407,6 +28407,7 @@ var zErrorCode = z23.union([
   z23.literal(-32e3),
   z23.literal(-32002),
   z23.literal(-32003),
+  z23.literal(-32004),
   z23.int().min(-2147483648, {
     error: "Invalid value: Expected int32 to be >= -2147483648"
   }).max(2147483647, {
@@ -29913,7 +29914,7 @@ var agentRequestSpecs = {
   unstable_unarchiveSession: requestSpec(AGENT_METHODS.session_unarchive, zUnarchiveSessionRequest, emptyObjectResponse),
   unstable_sessionStatus: requestSpec(AGENT_METHODS.session_status, zSessionStatusRequest),
   unstable_sessionOptions: requestSpec(AGENT_METHODS.session_options, zSessionOptionsRequest),
-  unstable_setSessionTitle: requestSpec(AGENT_METHODS.session_set_title, zSetSessionTitleRequest),
+  setSessionTitle: requestSpec(AGENT_METHODS.session_set_title, zSetSessionTitleRequest),
   resumeSession: requestSpec(AGENT_METHODS.session_resume, zResumeSessionRequest),
   closeSession: requestSpec(AGENT_METHODS.session_close, zCloseSessionRequest, emptyObjectResponse),
   setSessionMode: requestSpec(AGENT_METHODS.session_set_mode, zSetSessionModeRequest, emptyObjectResponse),
