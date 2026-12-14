@@ -39,6 +39,7 @@ export async function openFileWith(
   active: () => boolean = () => true,
 ): Promise<void> {
   let cacheDir: FsDirectory | undefined;
+  let handedOff = false;
   try {
     const url = source.downloadUrl(filePath);
     if (Platform.OS === 'web') {
@@ -65,6 +66,7 @@ export async function openFileWith(
       destination.write(content);
       const sharing = await loadSharingModule();
       if (sharing !== undefined && (await sharing.isAvailableAsync()) && active()) {
+        handedOff = true;
         await sharing.shareAsync(destination.uri, {
           mimeType: mimeTypeForFile(filePath),
           dialogTitle: `Open ${fileNameFromPath(filePath)}`,
@@ -93,6 +95,8 @@ export async function openFileWith(
     const available = sharing !== undefined && (await sharing.isAvailableAsync());
     if (!active()) return;
     if (available) {
+      // Android recipients can read the URI after the chooser returns.
+      handedOff = true;
       await sharing.shareAsync(file.uri, {
         mimeType: mimeTypeForFile(filePath),
         dialogTitle: `Open ${fileNameFromPath(filePath)}`,
@@ -107,7 +111,7 @@ export async function openFileWith(
       Alert.alert('Could not open file', err instanceof Error ? err.message : String(err));
   } finally {
     try {
-      if (cacheDir?.exists) cacheDir.delete();
+      if (!handedOff && cacheDir?.exists) cacheDir.delete();
     } catch {
       // The OS can reclaim temporary files still held by another app.
     }
