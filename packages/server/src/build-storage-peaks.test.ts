@@ -73,6 +73,21 @@ describe('build storage peak measurements', () => {
     fourth.dispose();
   }, 20_000);
 
+  it('takes a build that drew next to nothing for an unmeasured one', async () => {
+    const f = fixture();
+    const blind = await f.storage.admitInTurn(undefined, owner);
+    blind.reserveBuild(20 * GiB, 'inputs');
+    f.local.availableBytes -= 100 * 1024 ** 2;
+    await blind.run(process.execPath, ['-e', ''], commandOptions);
+    blind.dispose();
+    // Its writes went where the samples do not reach. Recording the draw
+    // would admit the next rebuild at the 4 GiB floor.
+    f.local.availableBytes = admits(4 * GiB);
+    const next = await f.storage.admitInTurn(undefined, owner);
+    expect(() => next.reserveBuild(20 * GiB, 'inputs')).toThrow('requires 42 GiB estimated growth');
+    next.dispose();
+  });
+
   it('learns nothing from a build whose command failed', async () => {
     const f = fixture();
     const lease = await f.storage.admitInTurn(undefined, owner);
@@ -93,6 +108,7 @@ describe('build storage peak measurements', () => {
     const lease = await f.storage.admitInTurn(undefined, owner);
     lease.reserveBuild(undefined, 'inputs');
     await lease.run(process.execPath, ['-e', ''], commandOptions);
+    f.local.availableBytes -= 2 * GiB;
     lease.dispose();
     // The root must read as empty once no attempt is left: host retirement
     // waits for exactly that, and a history file inside it would block it forever.

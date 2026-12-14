@@ -374,6 +374,8 @@ one is comparable with the next. The Server keeps the five most recent peaks per
 project and image tag for 90 days, in `build-storage-peaks.json` beside the
 `build-storage` directory, and admits the next build without cache of the same
 tag for the largest of them plus a quarter and 2 GiB, and at least 4 GiB. A
+build that drew less than 1 GiB is not recorded: it wrote where the samples do
+not reach. A
 failed or interrupted build stopped short of its peak, so it never lowers an
 estimate. It raises one when it drew more than every recorded peak, which
 corrects a history that reads low after a build was stopped by the reserve

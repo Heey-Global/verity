@@ -9,6 +9,8 @@ const KEPT = 5;
 const MAX_KEYS = 256;
 const MAX_AGE_MS = 90 * 24 * 60 * 60_000;
 const MAX_FILE_BYTES = 262_144;
+/** A smaller draw is taken for a measurement that missed the build's writes. */
+const MIN_RECORDED_PEAK = GiB;
 
 const historySchema = z.object({
   version: z.literal(1),
@@ -164,6 +166,9 @@ export class BuildPeakTrace {
       /* A refused final sample does not undo a finished build. */
     }
     const drawn = Math.max(0, this.from - this.low);
+    // A build without cache writes its layers again. One that drew next to
+    // nothing wrote where these samples do not reach, and is not evidence.
+    if (drawn < MIN_RECORDED_PEAK) return;
     const recorded = this.history.peaks(this.key);
     // A failed build is a lower bound, and only on a history it contradicts: on
     // its own it would start a history with a peak the build never reached.

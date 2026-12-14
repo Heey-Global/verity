@@ -173,7 +173,7 @@ Disabled is always 40 % opacity; pressed is always a slight darkening.
   `CardHero` instead of `CardHead`: a 64 px round badge with a 28 px icon, the subject's
   state of being in one word in `Title`, one sentence in `BodySmall` and its `StatusTag`,
   all centered. The badge is `success` on its 6 % tint while that word holds and
-  `textMuted` when it does not, so the badge never claims more than the status. A page
+  `textMuted` when it does not, so the badge never claims more than the status or a warning listed below it. A page
   has at most one. The Sandbox page uses it: a lock, "Protected", and the running state,
   followed by one row per problem, a pending update and the sandbox's actions as
   equal-width buttons. A problem is one row that opens a sheet with its figures; the

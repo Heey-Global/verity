@@ -18,6 +18,7 @@ export function CardHero({
   title,
   detail,
   status,
+  testID,
 }: {
   icon: IconName;
   /** `ready` draws the badge in `success`; `neutral` for a subject that is not
@@ -27,11 +28,12 @@ export function CardHero({
   detail: string;
   /** A `StatusTag`: the subject's current state as a word. */
   status?: ReactNode;
+  testID?: string;
 }) {
   const { theme } = useUnistyles();
   const color = tone === 'ready' ? theme.colors.success : theme.colors.textMuted;
   return (
-    <View style={styles.hero}>
+    <View style={styles.hero} testID={testID} accessibilityValue={{ text: tone }}>
       <View style={[styles.badge, { backgroundColor: tint(color, 'neutral') }]}>
         <Icon name={icon} size={28} color={color} />
       </View>

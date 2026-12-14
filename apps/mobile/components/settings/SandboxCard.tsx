@@ -137,11 +137,17 @@ export function SandboxCard({
   // open — and its "Try again" another action.
   const [open, setOpen] = useState<string | undefined>(undefined);
   const opened = notices.find((entry) => noticeKey(entry.notice) === open);
+  // A warning about the sandbox itself, or an outdated verification, is listed
+  // right below the badge; the badge must not read as assured beside it.
+  const unverified = notices.some(
+    ({ notice }) => notice.kind === 'warning' || notice.kind === 'verification',
+  );
   const sections: ReactNode[] = [
     <CardHero
       key="hero"
+      testID="sandbox-hero"
       icon="lock"
-      tone={needsRepair ? 'neutral' : 'ready'}
+      tone={needsRepair || unverified ? 'neutral' : 'ready'}
       title="Protected"
       detail="Agents work in here. They cannot reach your server or other projects."
       status={<StatusTag intent={status.intent} label={status.label} tag />}

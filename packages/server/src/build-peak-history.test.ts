@@ -173,6 +173,16 @@ describe('build peak trace', () => {
     ]);
   });
 
+  it('records nothing for a draw too small to be a build', () => {
+    const path = file();
+    const trace = new BuildPeakTrace(path);
+    trace.estimate('project-a', 'tag');
+    trace.begin(50 * GiB);
+    trace.sample(50 * GiB - 5);
+    trace.finish(() => undefined);
+    expect(new BuildPeakHistory(path).peaks(buildPeakKey('project-a', 'tag')!)).toEqual([]);
+  });
+
   it('keeps the earlier samples when the final one is refused', () => {
     const path = file();
     const trace = new BuildPeakTrace(path);

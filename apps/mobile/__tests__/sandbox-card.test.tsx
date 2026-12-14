@@ -150,6 +150,26 @@ describe('sandbox card', () => {
     expect(screen.getByText('The last provisioning attempt failed.')).toBeOnTheScreen();
   });
 
+  it('does not draw the badge as assured beside a warning about the sandbox', async () => {
+    const tone = () => screen.getByTestId('sandbox-hero').props.accessibilityValue.text;
+    const card = (notices: Parameters<typeof SandboxCard>[0]['notices'], needsRepair = false) => (
+      <SandboxCard status={running} needsRepair={needsRepair} notices={notices} actions={[]} />
+    );
+    const view = await render(card([]));
+    expect(tone()).toBe('ready');
+    // A refused rebuild changes nothing about the running sandbox.
+    await view.rerender(card([{ notice: sandboxNotice('rebuild', REFUSED) }]));
+    expect(tone()).toBe('ready');
+    // A green lock above "boundary attestation failed" would claim what the
+    // line below it takes back.
+    for (const kind of ['warning', 'verification'] as const) {
+      await view.rerender(card([{ notice: sandboxNotice(kind, 'Boundary attestation failed.') }]));
+      expect(tone()).toBe('neutral');
+    }
+    await view.rerender(card([], true));
+    expect(tone()).toBe('neutral');
+  });
+
   it('shows the version only while no update is offered', async () => {
     const view = await render(
       <SandboxCard
