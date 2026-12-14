@@ -1,4 +1,4 @@
-import { refreshStep } from './project-egress-refresh-diagnostic.js';
+import { refreshStep } from './project-egress-refresh-step.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 import { ProjectEgressInventoryError } from './project-egress-inventory-error.js';
 import {

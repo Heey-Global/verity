@@ -1,4 +1,4 @@
-import { refreshStep } from './project-egress-refresh-diagnostic.js';
+import { refreshStep } from './project-egress-refresh-step.js';
 import { egressDockerObjectAbsent } from './project-egress-docker-read.js';
 import { createDockerClient, DockerError } from './docker.js';
 import { createHostProjectNetworks } from './project-egress-network-cleanup.js';

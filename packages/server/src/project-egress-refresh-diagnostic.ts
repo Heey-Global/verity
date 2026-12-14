@@ -9,31 +9,7 @@ import {
 import { DockerError } from './docker.js';
 import { ProjectEgressHealthError, ProjectEgressHostRefusal } from './project-egress-health.js';
 
-type RefreshStep =
-  | 'direct-revocation'
-  | 'transport-containment'
-  | 'inventory-verification'
-  | 'docker-runtime-registration'
-  | 'grant-read'
-  | 'docker-attachment-inspection'
-  | 'netfilter-apply';
-
-class RefreshStepError extends Error {
-  constructor(
-    readonly step: RefreshStep,
-    cause: unknown,
-  ) {
-    super('Direct admission step failed', { cause });
-  }
-}
-
-export async function refreshStep<T>(step: RefreshStep, run: () => T | Promise<T>): Promise<T> {
-  try {
-    return await run();
-  } catch (error) {
-    throw new RefreshStepError(step, error);
-  }
-}
+import { RefreshStepError } from './project-egress-refresh-step.js';
 
 // Subprocess failures can include full commands, stdout and stderr. Journal only fixed
 // classifications derived from the error and keep the original cause in memory.

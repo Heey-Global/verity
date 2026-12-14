@@ -2,7 +2,8 @@ import { ProjectEgressHostRefusal } from './project-egress-health.js';
 import { EgressDockerReadTimeoutError } from './project-egress-docker-read.js';
 import { expect, it } from 'vitest';
 import { DockerError } from './docker.js';
-import { refreshDiagnostic, refreshStep } from './project-egress-refresh-diagnostic.js';
+import { refreshDiagnostic } from './project-egress-refresh-diagnostic.js';
+import { refreshStep } from './project-egress-refresh-step.js';
 
 it('classifies a failed Docker attachment read without projecting daemon output', async () => {
   const internal = new DockerError({
