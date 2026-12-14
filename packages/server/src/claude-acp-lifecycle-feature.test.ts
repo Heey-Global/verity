@@ -70,17 +70,26 @@ update: attachUsageModel({
     }
 `;
 
-async function fixture(source: string = PINNED_ADAPTER): Promise<string> {
+async function fixture(source: string = PINNED_ADAPTER, checkSyntax = false): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), 'verity-claude-lifecycle-'));
   await mkdir(path.join(root, 'dist'));
   await writeFile(path.join(root, 'dist', 'acp-agent.js'), source);
   await execFileAsync(process.execPath, [SCRIPT, root], {
-    env: { ...process.env, VERITY_PATCH_FIXTURE: '1' },
+    env: { ...process.env, VERITY_PATCH_FIXTURE: checkSyntax ? '0' : '1' },
   });
   return await readFile(path.join(root, 'dist', 'acp-agent.js'), 'utf8');
 }
 
 describe('Claude ACP structured lifecycle feature patch', () => {
+  it('patches the installed adapter and produces valid JavaScript', async () => {
+    const installedAgent = new URL(
+      '../../../node_modules/@agentclientprotocol/claude-agent-acp/dist/v1/acp-agent.js',
+      import.meta.url,
+    );
+    const patched = await fixture(await readFile(installedAgent, 'utf8'), true);
+    expect(patched).toContain('verity:structured-lifecycle');
+  });
+
   it('wakes foreground waiters and ends the autonomous cycle once on Claude ACP 0.117.0', async () => {
     const source =
       PINNED_ADAPTER.slice(0, PINNED_ADAPTER.indexOf('    endForeground(')) +
