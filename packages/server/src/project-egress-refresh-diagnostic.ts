@@ -1,4 +1,7 @@
-import { EgressDockerReadError } from './project-egress-docker-read.js';
+import {
+  EgressDockerReadError,
+  EgressDockerReadTimeoutError,
+} from './project-egress-docker-read.js';
 import { ProjectFenceTransactionError } from './project-egress-fence.js';
 import { DockerError } from './docker.js';
 import { ProjectEgressHealthError } from './project-egress-health.js';
@@ -43,7 +46,7 @@ export function refreshDiagnostic(cause: unknown) {
     };
   if (error instanceof EgressDockerReadError)
     return { step, failure: 'docker', detail: 'http-error', httpStatus: error.status };
-  if (error instanceof Error && error.message === 'Host Docker inspection timed out')
+  if (error instanceof EgressDockerReadTimeoutError)
     return { step, failure: 'docker', detail: 'inspection-timeout' };
   if (error instanceof DockerError) return { step, failure: 'docker', detail: error.kind };
   if (typeof error === 'object' && error !== null && 'killed' in error && error.killed === true)

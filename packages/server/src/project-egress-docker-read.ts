@@ -22,6 +22,13 @@ export class EgressDockerReadError extends Error {
   }
 }
 
+export class EgressDockerReadTimeoutError extends Error {
+  constructor() {
+    super('Host Docker inspection timed out');
+    this.name = 'EgressDockerReadTimeoutError';
+  }
+}
+
 /** True only when Docker answers that this exact container or network does not exist. */
 export async function egressDockerObjectAbsent(
   kind: 'container' | 'network',
@@ -93,10 +100,7 @@ export async function readEgressDockerObject(
         });
       },
     );
-    const timeout = setTimeout(
-      () => req.destroy(new Error('Host Docker inspection timed out')),
-      1000,
-    );
+    const timeout = setTimeout(() => req.destroy(new EgressDockerReadTimeoutError()), 1000);
     req.on('error', reject);
     req.on('close', () => clearTimeout(timeout));
     req.end();

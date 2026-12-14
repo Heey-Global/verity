@@ -1,3 +1,4 @@
+import { EgressDockerReadTimeoutError } from './project-egress-docker-read.js';
 import { expect, it } from 'vitest';
 import { DockerError } from './docker.js';
 import { refreshDiagnostic, refreshStep } from './project-egress-refresh-diagnostic.js';
@@ -20,7 +21,7 @@ it('classifies a failed Docker attachment read without projecting daemon output'
 
 it('distinguishes a Docker inspection deadline from an HTTP refusal', async () => {
   const failure: unknown = await refreshStep('docker-attachment-inspection', () => {
-    throw new Error('Host Docker inspection timed out');
+    throw new EgressDockerReadTimeoutError();
   }).catch((error: unknown) => error);
 
   expect(refreshDiagnostic(failure)).toEqual({
