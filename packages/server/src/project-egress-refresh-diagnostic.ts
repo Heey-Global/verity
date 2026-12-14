@@ -40,7 +40,7 @@ export async function refreshStep<T>(step: RefreshStep, run: () => T | Promise<T
 export function refreshDiagnostic(refusal: ProjectEgressHostRefusal) {
   const pending: { error: unknown; step?: string; phase?: string }[] = [{ error: refusal }];
   const failures = [];
-  for (let visited = 0; pending.length && visited < 16; visited++) {
+  for (let visited = 0; pending.length && visited < 64; visited++) {
     const { error, step, phase } = pending.shift()!;
     if (error instanceof AggregateError) {
       const members: unknown[] = error.errors;
@@ -80,7 +80,11 @@ export function refreshDiagnostic(refusal: ProjectEgressHostRefusal) {
     }
   }
   const [primary, ...recovery] = failures;
-  return { ...primary, ...(recovery.length ? { recovery } : {}) };
+  return {
+    ...primary,
+    ...(recovery.length ? { recovery } : {}),
+    ...(pending.length ? { truncated: true } : {}),
+  };
 }
 
 function classifyRefreshFailure(error: unknown, step: string) {
