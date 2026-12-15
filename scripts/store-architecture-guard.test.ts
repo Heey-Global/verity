@@ -285,6 +285,22 @@ it.each([
   expect(Object.keys(facadeImplementations(`class EventStore { ${getter} }`))).toEqual(expected);
 });
 
+it.each([
+  'private readonly store = new SessionLifecycleStore(() => this.db, CALLBACK);',
+  'get store(): SessionMoveStore { return new SessionMoveStore(this.db, CALLBACK); }',
+])('accepts only direct session expiry forwarding in %s', (member) => {
+  const callback =
+    '(tx, projectId, sessionId) => this.projectEgress.expireSession(tx, projectId, sessionId)';
+  const inspect = (forwarder: string) =>
+    Object.keys(
+      facadeImplementations(`class EventStore { ${member.replace('CALLBACK', forwarder)} }`),
+    );
+  expect(inspect(callback)).toEqual([]);
+  expect(
+    inspect(callback.replace('expireSession(tx, projectId', 'expireSession(tx, wrap(projectId)')),
+  ).toEqual(['store']);
+});
+
 it('accepts only direct transaction-aware database wiring', () => {
   const imported = "import { egressDestinationDb } from './egress-destination-mutation.js';";
   const getter = 'private get db() { return egressDestinationDb(this.rootDb); }';
