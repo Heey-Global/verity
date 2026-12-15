@@ -4,13 +4,53 @@ import { installNetworkShareFiles } from './network-share-file-routes.js';
 import { installNetworkShares } from './network-share-routes.js';
 import { SmbClient } from './network-share-smb.js';
 import { registerProjectEgressRoutes } from './project-egress-routes.js';
+import { createProjectEgressResume } from './project-egress-resume.js';
+import {
+  createProjectEgressAuditWriter,
+  pollProjectEgressAudit,
+  registerProjectEgressActivity,
+} from './project-egress-audit.js';
 import type { ServerContext } from './server-context.js';
+import { veritySettingsStore } from './server-support.js';
 
 export function installConnections(app: FastifyInstance, ctx: ServerContext): void {
   registerHttpMcpConnectionRoutes(app, ctx.deps.eventStore, {
     browserRequestOrigin: ctx.deps.browserRequestOrigin,
   });
-  registerProjectEgressRoutes(app, ctx.deps.eventStore.projectEgress);
+  const projectEgress = ctx.deps.eventStore.projectEgress;
+  if (ctx.deps.audit) {
+    projectEgress.setAuditWriter(createProjectEgressAuditWriter(ctx.deps.audit.log));
+    registerProjectEgressActivity(app, projectEgress, ctx.deps.audit.log);
+    pollProjectEgressAudit(ctx.lifecycle, projectEgress, (err) =>
+      app.log.warn({ err }, 'Could not record pending network audit events'),
+    );
+  }
+  registerProjectEgressRoutes(
+    app,
+    projectEgress,
+    async (id) => {
+      const store = ctx.deps.eventStore;
+      const [protection, sandboxProtection] = await Promise.all([
+        Promise.resolve()
+          .then(async () => {
+            const settings = await veritySettingsStore(store).getVeritySettings();
+            if (!(await ctx.deps.projectEgressAvailable?.())) return 'unavailable' as const;
+            return settings?.projectEgressEnabled === true ? ('on' as const) : ('off' as const);
+          })
+          .catch(() => 'unavailable' as const),
+        Promise.resolve()
+          .then(async () => {
+            const project = await store.getProject(id);
+            return project
+              ? ((await ctx.deps.projectSandboxProtection?.(project)) ?? 'unknown')
+              : 'unknown';
+          })
+          .catch(() => 'unknown' as const),
+      ]);
+      return { protection, sandboxProtection };
+    },
+    createProjectEgressResume({ store: ctx.deps.eventStore, conductor: ctx.conductor }),
+  );
   const networkShares = {
     store: ctx.deps.eventStore,
     client: ctx.deps.networkShareClient ?? new SmbClient(),

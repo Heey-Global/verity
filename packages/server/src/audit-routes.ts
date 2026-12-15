@@ -63,6 +63,7 @@ export interface AuditRouteDeps {
   log: AuditLog;
   recorder: AuditRecorder;
   sessionName: (sessionId: string) => Promise<string | null>;
+  flushNetworkAudit?: (projectId?: string) => Promise<void>;
 }
 
 const KIND: Record<string, AuditOperationKind> = {
@@ -102,6 +103,26 @@ async function initiatorView(
     default:
       return { kind: 'unknown' };
   }
+}
+
+export async function auditEventView(event: AuditEvent, requesterUserId: string | null) {
+  return {
+    eventId: event.eventId,
+    operationId: event.operationId,
+    kind: event.kind,
+    recordedAt: event.recordedAt,
+    domain: event.domain,
+    project: event.projectId ? { id: event.projectId, label: event.projectLabel } : null,
+    imageId: event.imageId,
+    payload: event.payload,
+    ...(event.domain === 'network'
+      ? {
+          initiator: await initiatorView(event.initiator, requesterUserId, () =>
+            Promise.resolve(null),
+          ),
+        }
+      : {}),
+  };
 }
 
 async function summarizeOperation(
@@ -190,6 +211,10 @@ const listQuerySchema = z
   })
   .strict();
 
+const eventListQuerySchema = listQuerySchema.extend({
+  projectId: z.string().min(1).max(200).optional(),
+});
+
 const operationParamsSchema = z.object({ operationId: z.string().min(1).max(100) });
 
 export function registerAuditRoutes(app: FastifyInstance, deps: AuditRouteDeps): void {
@@ -200,7 +225,7 @@ export function registerAuditRoutes(app: FastifyInstance, deps: AuditRouteDeps):
   });
 
   app.get('/audit/events', async (request, reply) => {
-    const query = listQuerySchema.safeParse(request.query);
+    const query = eventListQuerySchema.safeParse(request.query);
     if (
       !query.success ||
       (query.data.since &&
@@ -211,22 +236,20 @@ export function registerAuditRoutes(app: FastifyInstance, deps: AuditRouteDeps):
       return reply.code(400).send({ error: 'invalid audit query' });
     }
     void reply.header('cache-control', 'no-store');
+    if (query.data.domain === undefined || query.data.domain === 'network')
+      // Pending network events show up on a later read; a failed flush never hides the log.
+      await deps.flushNetworkAudit?.(query.data.projectId).catch((err: unknown) => {
+        request.log.warn({ err }, 'Could not record pending network audit events');
+      });
     const page = await deps.log.listEvents({
       ...query.data,
       domain: query.data.domain as AuditEvent['domain'] | undefined,
       search: query.data.q,
     });
     return {
-      events: page.events.map((event) => ({
-        eventId: event.eventId,
-        operationId: event.operationId,
-        kind: event.kind,
-        recordedAt: event.recordedAt,
-        domain: event.domain,
-        project: event.projectId ? { id: event.projectId, label: event.projectLabel } : null,
-        imageId: event.imageId,
-        payload: event.payload,
-      })),
+      events: await Promise.all(
+        page.events.map((event) => auditEventView(event, request.localUserId)),
+      ),
       nextBefore: page.nextBefore,
       oldestRecordedAt: await deps.log.oldestRecordedAt(),
     };

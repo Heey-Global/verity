@@ -231,6 +231,7 @@ export function createMcpGatewayToolExecutor(options: {
       toolName === 'verity_tasks' ||
       toolName === 'verity_app_help' ||
       toolName === 'verity_vulnerabilities' ||
+      toolName === 'verity_network' ||
       toolName === 'verity_network_shares' ||
       toolName === 'verity_scheduling'
     ) {

@@ -86,6 +86,8 @@ describe('project settings index — destinations', () => {
       await screen.findByLabelText(rowLabel('Sandbox'));
       expect(screen.queryByLabelText(rowLabel('Vulnerability scan'))).toBeNull();
       expect(screen.queryByText('Security')).toBeNull();
+      // A manager keeps destination decisions for every project kind.
+      expect(screen.getByLabelText(rowLabel('Network'))).toBeTruthy();
     },
   );
   // Each row opens its project-specific destination directly.
@@ -93,6 +95,7 @@ describe('project settings index — destinations', () => {
     ['Vulnerability scan', '/project/[id]/vulnerability-scan'],
     ['Project knowledge', '/project/[id]/knowledge'],
     ['Sandbox', '/project/[id]/settings/sandbox'],
+    ['Network', '/project/[id]/settings/network'],
     ['Agents', '/project/[id]/settings/model'],
   ])('routes %s to %s', async (label, pathname) => {
     mockCreateVerityClient.mockReturnValue(makeClient());

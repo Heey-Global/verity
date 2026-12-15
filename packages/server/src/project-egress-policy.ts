@@ -48,6 +48,8 @@ export function evaluateProjectEgress(
       decision: context.configured ? (context.adapterDecision ?? 'deny') : 'setup_required',
     };
   if (!isPublicEgressTarget(target)) return { route: 'blocked', decision: 'deny' };
+  if (policy.blockedHosts?.[canonicalEgressTarget(target).host])
+    return { route: 'direct', decision: 'deny' };
   if (egressGrantCovers(policy, target, now)) return { route: 'direct', decision: 'covered' };
   const request = Object.values(policy.requests).find(
     (r) => egressTargetKey(r.target) === egressTargetKey(target),

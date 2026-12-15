@@ -25,6 +25,8 @@ import { mcpOAuthDetectionSpec } from './mcp-oauth-detection';
 import { managedAiAccountsSpec } from './managed-ai-accounts';
 import { memberAccessSpec } from './member-access';
 import { mockupReviewSpec } from './mockup-review';
+import { networkApprovalsSpec } from './network-approvals';
+import { networkProtectionSpec } from './network-protection';
 import { networkSharesSpec } from './network-shares';
 import { openCodeUnifiedSpec } from './opencode-unified';
 import { meetingRecoverySpec } from './meeting-recovery';
@@ -76,6 +78,8 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   factorySpec,
   dopplerConnectionsSpec,
   networkSharesSpec,
+  networkProtectionSpec,
+  networkApprovalsSpec,
   homeAnswersSpec,
   homeVerityEntrySpec,
   memberAccessSpec,

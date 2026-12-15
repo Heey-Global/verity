@@ -48,6 +48,7 @@ export function installInfrastructureRoutes(app: FastifyInstance, ctx: ServerCon
     registerAuditRoutes(app, {
       ...deps.audit,
       sessionName: async (sessionId) => (await deps.eventStore.getSession(sessionId))?.name ?? null,
+      flushNetworkAudit: (projectId) => deps.eventStore.projectEgress.flushAuditOutbox(projectId),
     });
   }
 

@@ -128,6 +128,7 @@ export const gatewayToolNameSchema = z.enum([
   'verity_qa_analysis',
   'verity_app_help',
   'verity_vulnerabilities',
+  'verity_network',
   'verity_google_slides',
   'verity_google_docs',
   'verity_knowledge',

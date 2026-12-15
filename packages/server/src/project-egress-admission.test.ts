@@ -294,3 +294,41 @@ it('drops only an unreachable system target, never the project grants', async ()
   await expect(admission.refresh()).rejects.toThrow('project DNS outage');
   expect(f.dependencies.apply.mock.calls.at(-1)![0]).not.toContain('elements =');
 });
+
+it('applies temporary authority only to its original sandbox generation', async () => {
+  const f = fixture();
+  const policy = await f.store.readForAdmission('project');
+  const grant = { ...policy.grants[0]!, expiresAt: 0 };
+  f.setPolicy({
+    ...policy,
+    grants: [{ ...grant, lifetime: { sessionId: 's1', sandboxGeneration: 'previous' } }],
+  });
+  await f.admission.prepare();
+  await f.admission.refresh();
+  expect(f.admission.admitted(grant.target.host)).toBeUndefined();
+  f.setPolicy({
+    ...policy,
+    revision: policy.revision + 1,
+    grants: [{ ...grant, lifetime: { sessionId: 's1', sandboxGeneration: f.binding.generation } }],
+  });
+  await f.admission.refresh();
+  expect(f.admission.admitted(grant.target.host)?.addresses).toEqual(['8.8.8.8']);
+});
+
+it('admits nothing for a blocked host, even when a live grant for it survived', async () => {
+  // Blocking revokes the host's grants in the same write. Enforcement must not depend on
+  // that: a grant stored by an older Server or restored from a backup stays refused.
+  const f = fixture();
+  const policy = await f.store.readForAdmission('project');
+  const host = policy.grants[0]!.target.host;
+  await f.admission.prepare();
+  await f.admission.refresh();
+  expect(f.admission.admitted(host)?.addresses).toEqual(['8.8.8.8']);
+  f.setPolicy({
+    ...policy,
+    revision: policy.revision + 1,
+    blockedHosts: { [host]: { blockedBy: 'manager', blockedAt: 1 } },
+  });
+  await f.admission.refresh();
+  expect(f.admission.admitted(host)).toBeUndefined();
+});

@@ -51,6 +51,7 @@ import {
   useVeritySettings,
   veritySettingsLoadFailed,
 } from '../../lib/settingsStore';
+import { FIREWALL_ICON } from '../../components/network/firewallLeading';
 
 // Where each unfinished setup step is actually fixed. Exhaustive over the id
 // union by type, so a checklist item added in `@verity/mobile` cannot ship
@@ -443,7 +444,7 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
           />
           {administrator ? (
             <SettingsNavRow
-              icon="shield"
+              icon={FIREWALL_ICON}
               title="Network protection"
               subtitle={networkProtectionStatus(settings)}
               onPress={() => router.push('/settings/network-protection' as Href)}

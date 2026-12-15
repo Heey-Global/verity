@@ -4351,7 +4351,7 @@ export const SessionChat = memo(function SessionChat({
         </Animated.View>
       ) : null}
       {projectId && !session.pendingPermission ? (
-        <NetworkApprovalPrompt key={projectId} client={client} projectId={projectId} />
+        <NetworkApprovalPrompt key={projectId} {...{ client, projectId, sessionId }} />
       ) : null}
       {hidden ? null : permissionPrompt}
       {pendingLinkedMessages

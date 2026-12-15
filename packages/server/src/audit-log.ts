@@ -44,6 +44,8 @@ const auditInitiatorSchema = z.discriminatedUnion('kind', [
         'welcome_project',
         'image_cleanup',
         'sign_in_check',
+        'sandbox_network',
+        'network_expiry',
       ]),
     })
     .strict(),
@@ -64,6 +66,15 @@ const managedAccountPayload = z
     previousAssigneeId: userId.nullable(),
   })
   .strict();
+
+const networkHostPayload = z.object({
+  host: z.string().min(1).max(253),
+  occurredAt: z.string().datetime(),
+});
+const networkTargetPayload = networkHostPayload.extend({
+  protocol: z.enum(['tcp', 'udp']),
+  port: z.number().int().min(1).max(65535),
+});
 
 /** Allowlisted payloads per event kind. Nothing else is persisted: no build output,
  *  environment, registry credential or error text. */
@@ -128,6 +139,18 @@ const payloads = {
   'account.shared.all_members': z
     .object({ accessId: z.string().uuid(), allMembers: z.boolean() })
     .strict(),
+  'network.requested': networkTargetPayload.strict(),
+  'network.allowed': networkTargetPayload
+    .extend({ expiresAt: z.number().int().nullable(), duration: z.literal('for_now').optional() })
+    .strict(),
+  'network.denied': networkTargetPayload.strict(),
+  'network.revoked': networkTargetPayload.strict(),
+  'network.expired': networkTargetPayload
+    .extend({ expiresAt: z.number().int().nullable() })
+    .strict(),
+  'network.host_blocked': networkHostPayload.strict(),
+  'network.host_unblocked': networkHostPayload.strict(),
+  'network.lookup_blocked': networkHostPayload.strict(),
   /** Best-effort writes of this process that failed; counted on the process clock. */
   'audit.write_gap': z
     .object({
@@ -159,15 +182,24 @@ const DOMAINS: Record<AuditEventKind, AuditDomain> = {
   'account.shared.granted': 'accounts',
   'account.shared.revoked': 'accounts',
   'account.shared.all_members': 'accounts',
+  'network.requested': 'network',
+  'network.allowed': 'network',
+  'network.denied': 'network',
+  'network.revoked': 'network',
+  'network.expired': 'network',
+  'network.host_blocked': 'network',
+  'network.host_unblocked': 'network',
+  'network.lookup_blocked': 'network',
   'audit.write_gap': 'integrity',
 };
-export type AuditDomain = 'builds' | 'images' | 'resources' | 'accounts' | 'integrity';
+export type AuditDomain = 'builds' | 'images' | 'resources' | 'accounts' | 'integrity' | 'network';
 export const AUDIT_DOMAINS: readonly AuditDomain[] = [
   'builds',
   'images',
   'resources',
   'accounts',
   'integrity',
+  'network',
 ];
 
 export interface AuditServerIdentity {
@@ -234,7 +266,8 @@ export interface AuditLog {
    *  failure propagates; without, it runs in its own transaction. */
   append(input: AuditEventInput, txn?: Transaction<Database>): Promise<AuditEvent>;
   listEvents(
-    query: AuditOperationQuery,
+    query: AuditOperationQuery & { projectId?: string | undefined },
+    txn?: Transaction<Database>,
   ): Promise<{ events: AuditEvent[]; nextBefore: string | null }>;
   /** Events grouped by operation, newest operation first. */
   listOperations(query: AuditOperationQuery): Promise<{
@@ -396,12 +429,13 @@ export function createPostgresAuditLog(db: Kysely<Database>): AuditLog {
       return db.transaction().execute((trx) => appendWithin(trx, input));
     },
 
-    async listEvents(query) {
+    async listEvents(query, txn) {
       const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
-      let selection = db
+      let selection = (txn ?? db)
         .selectFrom('audit_events')
         .select(['event_json', 'event_id', sql<string>`recorded_at::text`.as('at')]);
       if (query.domain) selection = selection.where('domain', '=', query.domain);
+      if (query.projectId) selection = selection.where('project_id', '=', query.projectId);
       if (query.since)
         selection = selection.where(sql<boolean>`recorded_at >= ${query.since}::timestamptz`);
       if (query.until)
@@ -415,6 +449,7 @@ export function createPostgresAuditLog(db: Kysely<Database>): AuditLog {
             eb('image_id', 'ilike', fragment),
             eb('project_label', 'ilike', fragment),
             eb('kind', 'ilike', fragment),
+            sql<boolean>`domain = 'network' and event_json::jsonb -> 'payload' ->> 'host' ilike ${fragment}`,
           ]),
         );
       }

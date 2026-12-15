@@ -32,7 +32,6 @@ import { projectAccess, type ProjectAccess } from '../../../../lib/projectAccess
 import { repairProject } from '../../../../lib/projectRepair';
 import { toolkitDriftNotice } from '../../../../lib/projectSetup';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
-import { ProjectDestinations } from '../../../../components/settings/ProjectDestinations';
 import { useConfirm } from '../../../../components/ui';
 import type { StatusIntent } from '../../../../components/ui/Status';
 
@@ -86,11 +85,6 @@ function ProjectSandboxView({ client, projectId }: { client: VerityClient; proje
         access={projectAccess(detail.viewer)}
         onUpdated={onProjectUpdated}
         onReload={() => void load(true)}
-      />
-      <ProjectDestinations
-        client={client}
-        projectId={projectId}
-        canDecide={projectAccess(detail.viewer).manage}
       />
     </SettingsScaffold>
   );

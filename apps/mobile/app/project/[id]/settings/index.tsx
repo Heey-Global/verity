@@ -38,6 +38,7 @@ import { useEmergencyStop } from '../../../../components/settings/SecretEmergenc
 import { useProjectConnections } from '../../../../lib/useProjectConnections';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 import { Button, useTextPrompt } from '../../../../components/ui';
+import { FIREWALL_ICON } from '../../../../components/network/firewallLeading';
 
 export default function ProjectSettingsIndexScreen() {
   const { id } = useLocalSearchParams<{ id: string | string[] }>();
@@ -148,6 +149,7 @@ function ProjectSettingsIndexView({
     pathname:
       | '/project/[id]/settings/repository'
       | '/project/[id]/settings/sandbox'
+      | '/project/[id]/settings/network'
       | '/project/[id]/settings/model'
       | '/project/[id]/settings/design',
   ) => router.push({ pathname, params: { id: projectId } });
@@ -436,16 +438,27 @@ function ProjectSettingsIndexView({
         </SettingsGroup>
       ) : null}
       {/* Managers start and repair the sandbox; its creator may pause it. */}
-      {access.manage || access.remove ? (
+      {access.manage || access.remove || project.kind !== 'control_plane' ? (
         <SettingsGroup title="Sandbox">
           <SettingsListPanel>
-            <SettingsNavRow
-              icon="server"
-              title="Sandbox"
-              subtitle="Isolated container, updates, rebuild"
-              status={{ intent: sandboxIntent, label: badge.label }}
-              onPress={() => to('/project/[id]/settings/sandbox')}
-            />
+            {access.manage || access.remove ? (
+              <SettingsNavRow
+                icon="server"
+                title="Sandbox"
+                subtitle="Isolated container, updates, rebuild"
+                status={{ intent: sandboxIntent, label: badge.label }}
+                onPress={() => to('/project/[id]/settings/sandbox')}
+              />
+            ) : null}
+            {/* Whoever reached destinations on the Sandbox page before still reaches them here. */}
+            {access.manage || access.remove || project.kind !== 'control_plane' ? (
+              <SettingsNavRow
+                icon={FIREWALL_ICON}
+                title="Network"
+                subtitle="Outgoing connections and host approvals"
+                onPress={() => to('/project/[id]/settings/network')}
+              />
+            ) : null}
           </SettingsListPanel>
         </SettingsGroup>
       ) : null}

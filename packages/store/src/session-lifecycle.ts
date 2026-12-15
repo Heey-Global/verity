@@ -1,4 +1,5 @@
 import { SESSION_COLUMNS, sessionFromRow, type SessionRecord } from './session-rows.js';
+import type { ProjectEgressStore } from './project-egress.js';
 import { sql, type Kysely } from 'kysely';
 import type { Database } from './schema.js';
 import { resolve } from 'node:path';
@@ -20,7 +21,10 @@ interface SessionCreationInput {
 const sessionDeletionCleanupTails = new WeakMap<Kysely<Database>, Map<string, Promise<void>>>();
 
 export class SessionLifecycleStore {
-  constructor(private readonly currentDb: () => Kysely<Database>) {}
+  constructor(
+    private readonly currentDb: () => Kysely<Database>,
+    private readonly expireNetworkRules: ProjectEgressStore['expireSession'],
+  ) {}
   private get db(): Kysely<Database> {
     return this.currentDb();
   }
@@ -351,12 +355,13 @@ export class SessionLifecycleStore {
       await sessionEventAppendLock(tx, sessionId);
       // Freeze FK-backed creations before capturing the IDs the cascade will erase.
       // A start committed after the initial HTTP snapshot must still be cleaned up.
-      await tx
+      const session = await tx
         .selectFrom('sessions')
-        .select('session_id')
+        .select('project_id')
         .where('session_id', '=', sessionId)
         .forUpdate()
-        .execute();
+        .executeTakeFirst();
+      if (session?.project_id) await this.expireNetworkRules(tx, session.project_id, sessionId);
       const deletion = await tx
         .selectFrom('session_deletions')
         .select('payload')

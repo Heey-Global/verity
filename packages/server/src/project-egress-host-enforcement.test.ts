@@ -336,11 +336,11 @@ it('records one Sandbox HTTPS request per ungranted name and caps a project', as
       enforcement.requestDirect!(network, 'api.osv.dev'),
     ]);
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith('a', {
-      host: 'api.example.com',
-      protocol: 'tcp',
-      port: 443,
-    });
+    expect(request).toHaveBeenCalledWith(
+      'a',
+      { host: 'api.example.com', protocol: 'tcp', port: 443 },
+      network.generation,
+    );
     await vi.advanceTimersByTimeAsync(60_001);
     await enforcement.requestDirect!(network, 'api.example.com');
     expect(request).toHaveBeenCalledTimes(2);

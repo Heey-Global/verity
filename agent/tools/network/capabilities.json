@@ -1,0 +1,14 @@
+[
+  {
+    "name": "verity_network_status",
+    "title": "Verity · Network · Status",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": null,
+    "compatibility": {
+      "name": "verity_network",
+      "action": "status"
+    }
+  }
+]
