@@ -6,7 +6,11 @@ import {
   brokeredHttpSummary,
   brokeredHttpTitle,
 } from './brokeredHttpSummary.js';
-import { exitPlanModeSummary, publishProgressSummary } from './agentToolSummaries.js';
+import {
+  EXIT_PLAN_MODE_TITLE,
+  exitPlanModeSummary,
+  publishProgressSummary,
+} from './agentToolSummaries.js';
 import { calendarChangeSummary } from './calendarChangeSummary.js';
 import { diagnosticsApprovalSummary } from './diagnosticsApprovalSummary.js';
 import { dockerRequestSummary } from './dockerRequestSummary.js';
@@ -258,6 +262,9 @@ function summarize(
         },
       ],
     };
+  // An input the summariser cannot read (extra fields, an empty plan) still ends
+  // plan mode, so the title keeps saying so; the fields stay in the card body.
+  if (tool === 'ExitPlanMode') return { title: EXIT_PLAN_MODE_TITLE, lines: [], covered: false };
   const calendar = tool === 'verity_google_calendar' ? calendarChangeSummary(input) : null;
   if (calendar !== null) return { title: calendar.title, lines: [] };
   const scheduling = tool === 'verity_scheduling' ? schedulingApprovalSummary(input) : null;

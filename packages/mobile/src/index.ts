@@ -278,6 +278,7 @@ export {
 } from './ui/permissionSummary.js';
 export { permissionInputText } from './ui/permissionInput.js';
 export {
+  EXIT_PLAN_MODE_CAVEAT,
   EXIT_PLAN_MODE_TITLE,
   PUBLISH_PROGRESS_TITLE,
   exitPlanModeSummary,

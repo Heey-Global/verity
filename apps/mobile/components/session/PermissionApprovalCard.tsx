@@ -3,6 +3,7 @@ import {
   briefingExtent,
   calendarChangeSummary,
   diagnosticsApprovalSummary,
+  EXIT_PLAN_MODE_CAVEAT,
   exitPlanModeSummary,
   gmailSendSummary,
   KNOWLEDGE_PUBLISH_EXPLANATION,
@@ -187,11 +188,13 @@ export function PermissionApprovalCard({
     ? null
     : isKnowledge
       ? KNOWLEDGE_PUBLISH_EXPLANATION
-      : tool === 'verity_session_handoff'
-        ? sessionHandoffCaveats(null)
-        : tool === 'verity_list_sessions'
-          ? listSessionsSentence(null)
-          : null;
+      : tool === 'ExitPlanMode'
+        ? EXIT_PLAN_MODE_CAVEAT
+        : tool === 'verity_session_handoff'
+          ? sessionHandoffCaveats(null)
+          : tool === 'verity_list_sessions'
+            ? listSessionsSentence(null)
+            : null;
 
   const worded =
     !unread &&
@@ -226,7 +229,7 @@ export function PermissionApprovalCard({
               ? publish.outcome
               : googleAccountEmail !== null
                 ? spellOutBidiControls(`Google account: ${googleAccountEmail}`)
-                : exitPlan !== null
+                : tool === 'ExitPlanMode'
                   ? 'Plan · the agent then starts changing files'
                   : isPresentPlan
                     ? 'Plan · does not approve implementation'
@@ -288,7 +291,7 @@ export function PermissionApprovalCard({
           ? 'Retry delivery'
           : publish !== null
             ? 'Share'
-            : exitPlan !== null
+            : tool === 'ExitPlanMode'
               ? 'Approve plan'
               : isPresentPlan
                 ? 'Show plan'
@@ -369,9 +372,7 @@ export function PermissionApprovalCard({
       ) : exitPlan !== null ? (
         <>
           <Line>{spellOutBidiControls(exitPlan.plan)}</Line>
-          <ApprovalNote icon="alert-circle">
-            Approving ends plan mode: the agent starts implementing this plan and may change files.
-          </ApprovalNote>
+          <ApprovalNote icon="alert-circle">{EXIT_PLAN_MODE_CAVEAT}</ApprovalNote>
         </>
       ) : packageInstall !== null ? (
         <>
