@@ -90,7 +90,7 @@ export function DetailsToggle({ open = false }: { open?: boolean }) {
 }
 
 /** A field value as the readable view shows it: text, a list, or a group of fields. */
-export type ReadableValue =
+type ReadableValue =
   | { text: string; code?: boolean }
   | { list: readonly string[] }
   | { fields: readonly ReadableField[] };
