@@ -229,7 +229,9 @@ export interface DockerGcDeps {
   /** Appended to the low-disk warning: what the data volume holds. */
   describeCapacity?: () => string;
   onReport?: (report: DockerGcReport) => void;
-  retireContainers?: () => Promise<{
+  /** `pressure`: free space is below the low-disk threshold, so superseded
+   *  stopped sandboxes wait an hour instead of a day. */
+  retireContainers?: (pressure?: boolean) => Promise<{
     removed: string[];
     errors: string[];
     retained?: Array<{ name: string; reason: string }>;
@@ -255,7 +257,16 @@ export interface DockerGcReport {
   nativeRequestedAt?: string | null;
   containersRemoved: string[];
   retainedContainers?: Array<{ name: string; reason: string }>;
-  stoppedContainerPins: { images: number; containers: number; estimatedBytes: number };
+  stoppedContainerPins: {
+    images: number;
+    containers: number;
+    estimatedBytes: number;
+    /** Of {@link estimatedBytes}, the images this pass would remove once their
+     *  stopped containers were gone. The rest is each project's current image,
+     *  which retention keeps either way, so retiring its container frees only
+     *  the container's own writable layer. */
+    reclaimableBytes?: number;
+  };
   /** Managed images the pass kept, with the reason. `stopped-container` entries
    *  name the containers pinning them; the other reasons cover images no
    *  container references (see {@link RetainedImageReason}) and list their refs. */
@@ -304,8 +315,15 @@ export interface ImageSweepInput {
   projectImages?: DerivedImageSnapshot | undefined;
   keepReleaseImagesPerRepo?: number;
   untaggedReleaseImageMinAgeMs?: number;
+  /** Disk pressure: a kept generation slot no longer protects a devcontainer
+   *  image that nothing selects or runs, once an hour old, when its repository
+   *  already holds the image a project selects or runs. */
+  dropUnselectedGenerations?: boolean;
   now?: number;
 }
+
+/** Below this age an unselected generation may still be on its way to a project. */
+const UNSELECTED_GENERATION_MIN_AGE_MS = 60 * 60_000;
 
 export interface ImageSweepPlan {
   ref: string;
@@ -399,7 +417,23 @@ export function planImageRetention(input: ImageSweepInput): {
         : Math.max(0, input.keepPerRepo);
     const refsIn = (image: DockerImageSummary) =>
       image.repoTags.filter((ref) => repositoryOf(ref) === repository);
+    const selected = ordered.some(protectedImage);
+    const youngSeconds = ((input.now ?? Date.now()) - UNSELECTED_GENERATION_MIN_AGE_MS) / 1000;
     for (const image of ordered.slice(0, keep)) {
+      // Observed: under pressure the newest build of a repository stayed as a
+      // "generation" although the project ran, and kept selecting, another one.
+      if (
+        input.dropUnselectedGenerations === true &&
+        // Without the projects' selections, a stopped sandbox's image says
+        // nothing about which build its project will start next.
+        input.projectImages !== undefined &&
+        selected &&
+        !protectedImage(image) &&
+        image.created < youngSeconds
+      ) {
+        for (const ref of refsIn(image)) plan.push({ ref, imageId: image.id, size: image.size });
+        continue;
+      }
       retain(image, isProjectReference(image) ? 'project-reference' : 'generation', refsIn(image));
     }
     for (const image of ordered.slice(keep)) {
@@ -680,7 +714,7 @@ export async function runDockerGc(
       errors.push({ resource: 'worktrees', message: errorMessage(error) });
     }
     try {
-      const retired = await deps.retireContainers?.();
+      const retired = await deps.retireContainers?.(lowDisk);
       if (retired) {
         report.containersRemoved = retired.removed;
         if (retired.retained) report.retainedContainers = retired.retained;
@@ -748,20 +782,40 @@ export async function runDockerGc(
             .slice(0, 100),
           reason: 'stopped-container',
         }));
+        const retentionPerReleaseRepo = pressure
+          ? Math.min(
+              policy.keepReleaseImagesPerRepo,
+              policy.lowDiskKeepReleaseImagesPerRepo ?? policy.keepReleaseImagesPerRepo,
+            )
+          : policy.keepReleaseImagesPerRepo;
         const { plan, retained } = planImageRetention({
           projectImages,
           images,
           inUseImageIds,
           keepPerRepo,
-          keepReleaseImagesPerRepo: pressure
-            ? Math.min(
-                policy.keepReleaseImagesPerRepo,
-                policy.lowDiskKeepReleaseImagesPerRepo ?? policy.keepReleaseImagesPerRepo,
-              )
-            : policy.keepReleaseImagesPerRepo,
+          keepReleaseImagesPerRepo: retentionPerReleaseRepo,
           untaggedReleaseImageMinAgeMs: policy.untaggedReleaseImageMinAgeMs,
+          dropUnselectedGenerations: pressure,
           now: now(),
         });
+        if (pinned.length > 0) {
+          const running = new Set(
+            containers.filter((c) => !stopped.includes(c)).map((c) => c.imageId),
+          );
+          const unpinned = planImageRetention({
+            projectImages,
+            images,
+            inUseImageIds: running,
+            keepPerRepo,
+            keepReleaseImagesPerRepo: retentionPerReleaseRepo,
+            untaggedReleaseImageMinAgeMs: policy.untaggedReleaseImageMinAgeMs,
+            dropUnselectedGenerations: pressure,
+            now: now(),
+          }).plan;
+          report.stoppedContainerPins.reclaimableBytes = pinned
+            .filter((image) => unpinned.some((entry) => entry.imageId === image.id))
+            .reduce((sum, image) => sum + image.size, 0);
+        }
         // Pins first: the bounded list must keep what blocks reclamation outright.
         report.keptImageReasons = [
           ...pins,
@@ -1169,7 +1223,10 @@ export function describeBuildCapacityReclamation(report: DockerGcReport): string
     freed +
     measured +
     (pins.images > 0
-      ? ` Protected: ${gib(pins.estimatedBytes)} apparent image bytes pinned by ${String(pins.containers)} stopped container(s).`
+      ? ` Protected: ${gib(pins.estimatedBytes)} apparent image bytes pinned by ${String(pins.containers)} stopped container(s)` +
+        (pins.reclaimableBytes === undefined
+          ? '.'
+          : `; ${gib(pins.reclaimableBytes)} of it is superseded, the rest is current images kept either way.`)
       : '') +
     (protectedReasons.length ? ` Retained: ${protectedReasons.join('; ')}.` : '')
   );

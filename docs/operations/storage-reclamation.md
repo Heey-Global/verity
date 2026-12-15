@@ -87,7 +87,10 @@ still count, as do files inside packages. The comparison before removing an idle
 
 Collection can remove a preserved copy when its receipt or saved workspace
 reference identifies a central installation and the package trees match byte
-for byte.
+for byte. A copy without a receipt, or whose named installation is gone, is
+compared with the project root's `node_modules` and the eight newest sealed
+central installations instead, and is removed only if one of them matches; the
+receipt file itself is not compared.
 Workspace links in the copy can differ from their central counterparts
 because activation rewrites them. Existing command links keep their original
 targets, so a retargeted command link is held. Normal rotation protects central installations referenced
@@ -104,8 +107,9 @@ inventory-full message identifies available recovery copy paths. Recovery
 copies in standalone repository checkouts opened into a session can be
 inspected and discarded from that checkout with the same commands.
 
-Copies with differences, missing receipts or missing references are reported
-as recovery holds. The observation journal is diagnostic only. Age and missing
+Copies with differences, or that match no reference, are reported as recovery
+holds with a named reason such as `Preserved dependencies have no installation
+receipt and match no reference`. The observation journal is diagnostic only. Age and missing
 evidence never authorize automatic deletion.
 
 Run `verity dependencies recovery` in the relevant session checkout to list
@@ -118,8 +122,10 @@ directory.
 
 After three days without a turn, a session's private top-level `node_modules`
 becomes eligible for comparison against the exact central installation named by
-its receipt. A legacy installation without a receipt can qualify by matching the
-base checkout's installation byte for byte. Lockfile-declared workspace links
+its receipt. A legacy installation without a receipt, or one whose central
+installation is gone, can qualify by matching the base checkout's installation
+byte for byte. Without either reference the installation may be the only copy
+and is held as `Private dependency reference is unavailable`. Lockfile-declared workspace links
 may point to their own checkout's canonical declared workspace directory when
 the local and reference lockfiles agree, all three root manifests (session,
 reference and base checkout) declare that direct `packages/` or `apps/` workspace,
@@ -267,7 +273,12 @@ session-home lease as turn admission and rechecks live ownership; a busy home is
 retained. Unknown ownership, unsafe paths, symlinks and unsupported broker
 versions produce blockers rather than deletion. Files outside `_cacache`,
 including private backend caches and session history, remain intact. Archived
-known sessions are included; unknown home hashes do not establish deletion.
+known sessions are included; unknown home hashes do not establish deletion. A
+turn whose owning session cannot be resolved no longer withholds every session:
+the known sessions without a turn in flight stay eligible, and a home any live
+process holds is retained through its lease. Homes no known session owns are
+retained and reported once per pass, with their count
+(`unownedSessionHomes`).
 
 A sleeping project with no supervisor listener can use a short-lived trusted
 sandbox helper without waking its project. This fallback requires the project
@@ -558,9 +569,11 @@ project without a Git directory has no orphan pass. A failed or absent project
 whose sandbox container is gone reaches Git through a maintenance image, as a
 sleeping one does.
 Source and Git metadata stay intact while regenerable dependencies are slimmed.
-Storage collection waits for an existing project mutation within its one-minute
-pass budget, then rechecks active work. Timeout retains the existing owner and
-reports a blocker; collection never clears another operation's lock.
+Storage collection waits for an existing project mutation for at most 10 seconds
+per project, within its one-minute pass budget, then rechecks active work. A
+timeout retains the existing owner, reports a blocker and skips the rest of that
+project in this pass, so the pass continues with the next project; collection
+never clears another operation's lock.
 
 A session with a closed or merged PR may have its whole worktree retired after
 seven idle days only when its current commit is reachable from a freshly fetched
@@ -606,8 +619,9 @@ recovery. Collection never force-removes a branch.
 
 Outdated project sandboxes stopped for at least 24 hours and eligible stopped
 relays can be removed under the same project/preview lifecycle barriers used by
-starts. After a build was refused for lack of space the wait is one hour; see
-[Reclamation after a refused build](#reclamation-after-a-refused-build). For sleeping projects, the grace starts at the durable sleep transition,
+starts. After a build was refused for lack of space, and in a periodic pass that
+finds less than the low-disk threshold free (40 GiB by default), the wait is one
+hour; see [Reclamation after a refused build](#reclamation-after-a-refused-build). For sleeping projects, the grace starts at the durable sleep transition,
 not Docker's latest stop timestamp. A temporary vulnerability-scan wake restores
 the original sleep timestamp only if no other work took over. Explicit image overrides are protected. Stopped containers of deleted
 projects need seven days and Verity identity labels. Unknown containers, including
@@ -626,7 +640,24 @@ available for diagnosis. GC also reconciles old successful bootstrap jobs once
 a newer matching Compose server is running. Release images of the server,
 sandbox, project relay, preview connector and Matrix connector repositories keep
 two generations; under low disk one. Images any container references, running
-or stopped, are always kept. Diagnostics list up to 20 failed GC steps with
+or stopped, are always kept.
+
+A stopped sandbox whose image is still the newest of its repository is kept
+under disk pressure too: retention keeps that image either way, so removing the
+container would free only its writable layer and cost the next wake a new
+container. The GC report therefore splits the images pinned by stopped
+containers: `stoppedContainerPins.reclaimableBytes` is the part this pass would
+remove once those containers were gone; the rest is current images. Under disk
+pressure a generation slot no longer protects a devcontainer image that no
+project selects and no container uses, once it is an hour old, when its
+repository already holds the image a project selects or runs. Without the
+projects' image selections the slot still holds.
+
+The build cache figure covers Docker's own builder. Devcontainer images are
+built by the separate BuildKit worker, whose cache stays within its configured
+budget (`maxUsedSpace`, 10 GB by default) through BuildKit's own garbage
+collection; the Server neither measures nor prunes it, so a pass may free 0 bytes
+of build cache while that worker holds its budget. Diagnostics list up to 20 failed GC steps with
 their resource and a redacted message (`lastGc.errorDetails`) and what the
 Docker steps freed (`lastGc.freed`): apparent and exclusive image bytes, build
 cache bytes, removed anonymous and builder volumes, removed relays and the

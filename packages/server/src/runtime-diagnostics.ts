@@ -177,6 +177,7 @@ const storageReclamationSchema = z.object({
         images: number,
         containers: number,
         estimatedBytes: number,
+        reclaimableBytes: number.optional(),
       }),
       keptImageReasons: z
         .array(
