@@ -7,6 +7,8 @@ import {
   PROJECT_IMAGE_REBUILDING_WARNING,
   projectBadge,
   REBUILDING_PROJECT_BADGE,
+  sandboxNotice,
+  sandboxWarningKind,
   sandboxUpdateLastFailure,
   sandboxUpdateSummary,
   usesDevcontainerImage,
@@ -15,24 +17,24 @@ import {
 } from '@verity/mobile';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import {
-  SettingsGroup,
-  SettingsMessage,
-  SettingsPanel,
-  SettingsScaffold,
-} from '../../../../components/settings/SettingsChrome';
+  SandboxCard,
+  type SandboxCardAction,
+  type SandboxCardNotice,
+} from '../../../../components/settings/SandboxCard';
+import { SettingsMessage, SettingsScaffold } from '../../../../components/settings/SettingsChrome';
 import { settingsStyles as styles } from '../../../../components/settings/settingsStyles';
-import { StatusPill, type StatusPillIntent } from '../../../../components/StatusPill';
 import { createVerityClient } from '../../../../lib/client';
 import { projectAccess, type ProjectAccess } from '../../../../lib/projectAccess';
 import { repairProject } from '../../../../lib/projectRepair';
 import { toolkitDriftNotice } from '../../../../lib/projectSetup';
 import { projectIdParam, useProjectDetail } from '../../../../lib/useProjectDetail';
 import { ProjectDestinations } from '../../../../components/settings/ProjectDestinations';
-import { Button, useConfirm } from '../../../../components/ui';
+import { useConfirm } from '../../../../components/ui';
+import type { StatusIntent } from '../../../../components/ui/Status';
 
 export default function ProjectSandboxScreen() {
   const { id } = useLocalSearchParams<{ id: string | string[] }>();
@@ -152,6 +154,8 @@ function SandboxSection({
     undefined,
   );
   const [error, setError] = useState<string | undefined>(undefined);
+  // A long action that outlived its request is progress, not a failure.
+  const [progress, setProgress] = useState<string | undefined>(undefined);
   const recoveryGeneration = useRef(0);
   const awaitingDurableCompletion = useRef(false);
   // Whether the server understands `forceRebuild`. Asked once when the panel
@@ -194,6 +198,7 @@ function SandboxSection({
       project.provisionWarning !== PROJECT_IMAGE_REBUILDING_WARNING
     ) {
       awaitingDurableCompletion.current = false;
+      setProgress(undefined);
       setWorking(undefined);
     }
   }, [project.provisionWarning, project.state]);
@@ -226,14 +231,14 @@ function SandboxSection({
   // `pulsing` is the badge's own "Verity is working on this", and a transient
   // pill is how this screen says it. Without it a running project mid-update read
   // as a settled green "ready" while its label said it was updating.
-  const statusIntent: StatusPillIntent =
+  const statusIntent: StatusIntent =
     rebuilding || badge.pulsing
       ? 'transient'
       : running
         ? 'ready'
         : badge.needsRepair
           ? 'needsSetup'
-          : 'optional';
+          : 'unknown';
 
   // Start / Repair: (re)provision the sandbox. Preserves the sealed-secret
   // redirect and the server-warning confirmation from the old Reprovision path.
@@ -288,6 +293,7 @@ function SandboxSection({
       let keepWorkingAfterRecovery = false;
       setWorking(forceRebuild ? 'rebuild' : 'update');
       setError(undefined);
+      setProgress(undefined);
       void client
         .recreateProjectContainer(project.id, {
           confirmWarnings: true,
@@ -339,7 +345,7 @@ function SandboxSection({
               if (!sawTransitionalState) throw new Error('request did not reach the server');
               awaitingDurableCompletion.current = true;
               keepWorkingAfterRecovery = true;
-              setError(
+              setProgress(
                 `${forceRebuild ? 'Rebuild' : 'Update'} is still running. Status updates will continue automatically.`,
               );
               return;
@@ -450,104 +456,116 @@ function SandboxSection({
           allowed: access.manage,
         };
 
+  // One line per problem; the server's own message stays behind it. A local
+  // failure that only repeats the server's warning is not listed twice.
+  const notices: SandboxCardNotice[] = [];
+  // A failed sandbox always says so and what answers it, with or without a
+  // message from the server.
+  if (failed)
+    notices.push({
+      notice: sandboxNotice(
+        'start',
+        project.provisionError ??
+          'The last provisioning attempt failed. Repair rebuilds the workspace.',
+      ),
+      retry: access.manage ? start : undefined,
+    });
+  const warning =
+    project.provisionWarning && project.provisionWarning !== PROJECT_IMAGE_REBUILDING_WARNING
+      ? project.provisionWarning
+      : undefined;
+  if (warning) {
+    const kind = sandboxWarningKind(warning);
+    notices.push({
+      notice: sandboxNotice(kind, warning, { running }),
+      retry: kind === 'rebuild' && canRebuild ? rebuild : undefined,
+    });
+  }
+  // `updateFailure` decides whether the failure is still worth showing; the
+  // notice is built from the failure's own time and message.
+  const lastFailure = updateFailure ? update?.lastRepairFailure : undefined;
+  if (lastFailure)
+    notices.push({
+      notice: sandboxNotice(
+        update?.selfRepair === 'stalled' ? 'update' : 'updateRetry',
+        lastFailure.message,
+        { running, occurredAt: new Date(lastFailure.at) },
+      ),
+    });
+  if (error && error !== warning && error !== project.provisionError)
+    notices.push({ notice: sandboxNotice('action', error, { running }) });
+  if (driftNotice) notices.push({ notice: sandboxNotice('verification', driftNotice) });
+
+  const versions = [
+    sandboxRefLabel(update?.current, update?.currentVersion, update?.currentRevision),
+    sandboxRefLabel(update?.target, update?.targetVersion, update?.targetRevision),
+  ].filter((label): label is string => label !== null);
+  const currentVersion =
+    sandboxRefLabel(
+      update?.current ?? project.imageRef,
+      update?.currentVersion,
+      update?.currentRevision,
+    ) ?? undefined;
+  const canUpdate =
+    access.administrator && (update?.state === 'available' || update?.selfRepair === 'stalled');
+
+  const actions: SandboxCardAction[] = [];
+  if (primary.allowed)
+    actions.push({
+      label: primary.label,
+      icon: primary.label === 'Pause' ? 'pause' : primary.label === 'Repair' ? 'tool' : 'play',
+      accessibilityLabel: `${primary.label} project`,
+      primary: primary.label === 'Repair',
+      loading: primary.busy,
+      disabled: !primary.enabled || (working !== undefined && !primary.busy),
+      onPress: primary.run,
+    });
+  if (canRebuild)
+    actions.push({
+      label: 'Rebuild',
+      icon: 'refresh-cw',
+      accessibilityLabel: 'Rebuild project image',
+      loading: working === 'rebuild',
+      disabled: working !== undefined,
+      onPress: rebuild,
+    });
+
   return (
     <>
-      <SettingsGroup
-        title="Isolated container"
-        trailing={
-          <View style={styles.sectionHeaderRow}>
-            {working && !rebuilding ? <ActivityIndicator size="small" /> : null}
-            <StatusPill intent={statusIntent} label={statusLabel} />
-          </View>
+      <SandboxCard
+        status={{
+          intent: statusIntent,
+          label: statusLabel,
+        }}
+        needsRepair={statusIntent === 'needsSetup'}
+        notices={notices}
+        update={
+          updateSummary
+            ? {
+                title: updateSummary,
+                detail: versions.join(' → ') || undefined,
+                action: canUpdate
+                  ? {
+                      label:
+                        interruptionSupported && update?.blockedBy.includes('turn')
+                          ? 'Cancel turn and update'
+                          : 'Update',
+                      loading: working === 'update',
+                      disabled: working !== undefined,
+                      onPress: runUpdate,
+                    }
+                  : undefined,
+              }
+            : undefined
         }
-      >
-        <SettingsPanel>
-          <Text style={styles.reproSubtitle}>
-            {running
-              ? 'Sessions run inside this workspace. Pausing stops it; your files stay.'
-              : failed
-                ? (project.provisionError ??
-                  'The last provisioning attempt failed. Repair rebuilds the workspace.')
-                : starting
-                  ? 'The workspace is starting. Repair restarts provisioning if it stalls.'
-                  : 'The workspace is stopped. Starting it provisions the container again.'}
-          </Text>
-          {primary.allowed ? (
-            <View style={styles.selfStart}>
-              <Button
-                label={primary.label}
-                accessibilityLabel={`${primary.label} project`}
-                loading={primary.busy}
-                disabled={!primary.enabled || (working !== undefined && !primary.busy)}
-                onPress={primary.run}
-              />
-            </View>
-          ) : null}
-          {/* Both notices live beside Start/Repair/Update rather than on a facts
-              list somewhere else: they describe the sandbox, and the actions
-              that answer them are right here. */}
-          {project.provisionWarning ? (
-            <Text style={styles.footnote}>{project.provisionWarning}</Text>
-          ) : null}
-          {driftNotice ? <Text style={styles.footnote}>{driftNotice}</Text> : null}
-          {error ? <Text style={styles.fieldError}>{error}</Text> : null}
-        </SettingsPanel>
-      </SettingsGroup>
-
-      {updateSummary ? (
-        <SettingsGroup title="Update">
-          <SettingsPanel>
-            <View style={styles.serviceStatusRow}>
-              <Text style={styles.serviceStatusLabel}>{updateSummary}</Text>
-              <Text style={styles.reproStatus}>
-                {sandboxRefLabel(update?.target, update?.targetVersion, update?.targetRevision) ??
-                  'available'}
-              </Text>
-            </View>
-            {updateFailure ? <Text style={styles.footnote}>{updateFailure}</Text> : null}
-            {access.administrator &&
-            (update?.state === 'available' || update?.selfRepair === 'stalled') ? (
-              <View style={styles.selfStart}>
-                <Button
-                  label={
-                    interruptionSupported && update?.blockedBy.includes('turn')
-                      ? 'Cancel turn and update'
-                      : 'Update now'
-                  }
-                  accessibilityLabel="Update project sandbox"
-                  variant="secondary"
-                  size="compact"
-                  loading={working === 'update'}
-                  disabled={working !== undefined}
-                  onPress={runUpdate}
-                />
-              </View>
-            ) : null}
-          </SettingsPanel>
-        </SettingsGroup>
-      ) : null}
-
-      {canRebuild ? (
-        <SettingsGroup title="Image">
-          <SettingsPanel>
-            <Text style={styles.reproSubtitle}>
-              Rebuild the project image from the repository devcontainer without the build cache,
-              for a change the cached image cannot see.
-            </Text>
-            <View style={styles.selfStart}>
-              <Button
-                label="Rebuild image"
-                accessibilityLabel="Rebuild project image"
-                variant="secondary"
-                size="compact"
-                loading={working === 'rebuild'}
-                disabled={working !== undefined}
-                onPress={rebuild}
-              />
-            </View>
-          </SettingsPanel>
-        </SettingsGroup>
-      ) : null}
+        actions={actions}
+        progress={progress}
+        version={
+          currentVersion
+            ? `Version ${currentVersion}${update?.state === 'current' ? ' · up to date' : ''}`
+            : undefined
+        }
+      />
       {confirmSheet}
     </>
   );

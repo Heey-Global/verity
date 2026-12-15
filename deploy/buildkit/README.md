@@ -359,11 +359,12 @@ This path does not cancel a live remote operation and does not prove that a
 smaller storage estimate is sufficient. Representative native-workload sizing
 remains separate acceptance work.
 
-| Setting                     | Default | Meaning                                                                         |
-| --------------------------- | ------- | ------------------------------------------------------------------------------- |
-| `VERITY_BUILD_ESTIMATE_GIB` | 24      | Total context, snapshot, export and import growth estimate for an unknown build |
-| `VERITY_BUILD_FREE_GIB`     | 10      | Free-byte reserve left after admission                                          |
-| `VERITY_BUILD_FREE_INODES`  | 1000000 | Minimum free inode count                                                        |
+| Setting                          | Default  | Meaning                                                                             |
+| -------------------------------- | -------- | ----------------------------------------------------------------------------------- |
+| `VERITY_BUILD_ESTIMATE_GIB`      | 24       | Total context, snapshot, export and import growth estimate for an unknown build     |
+| `VERITY_DEPENDENCY_ESTIMATE_GIB` | as above | Reserved for a central dependency preparation that brings no measurement of its own |
+| `VERITY_BUILD_FREE_GIB`          | 10       | Free-byte reserve left after admission                                              |
+| `VERITY_BUILD_FREE_INODES`       | 1000000  | Minimum free inode count                                                            |
 
 These positive integer settings belong to the trusted Server environment. The
 unknown-build fallback is 24 GiB. When the target or previous project devcontainer
@@ -374,6 +375,9 @@ snapshots and import growth with shared unchanged layers. Only two image referen
 are inspected; missing, invalid or unavailable measurements use the fallback.
 This heuristic **is not an upper bound for arbitrary Dockerfiles** or a measured
 peak allocation. The fallback setting applies only to unmeasured builds.
+Once a build without cache of the same project and image tag has succeeded,
+the next such build is admitted for its recorded peak instead; see "Build storage estimates" in
+`docs/operations/storage-reclamation.md`.
 The running build's two-second reserve check
 still stops a build that outgrows the estimate before the disk is full. Admission
 estimates and periodic checks cannot enforce a filesystem quota or guarantee

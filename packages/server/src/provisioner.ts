@@ -107,6 +107,7 @@ import {
   keepLast,
   STACK_FRAME,
 } from './build-failure-summary.js';
+import { reserveBuildStorage } from './build-storage-admission.js';
 import type { BuildDiagnosticStore } from './build-diagnostics.js';
 import type { DerivedImageReferences } from './derived-image-references.js';
 import { createSignedEmptyCommit, createSignedMergeCommit } from './signed-bootstrap.js';
@@ -7202,9 +7203,7 @@ export class ProvisionerImpl implements Provisioner {
             // Missing/pruned images and unavailable diagnostics use the fallback.
           }
         }
-        if (storageLease.reserveBuildWithReclamation)
-          await storageLease.reserveBuildWithReclamation(imageBytes);
-        else storageLease.reserveBuild(imageBytes);
+        await reserveBuildStorage(storageLease, imageBytes, derivedTag, forceRebuild);
       }
       // Mint a ghcr token (GitHub App installation, packages:read) so the build can
       // resolve the PRIVATE verity-sandbox-toolkit Feature + pull the base image as
