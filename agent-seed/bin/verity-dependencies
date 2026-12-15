@@ -1160,7 +1160,15 @@ async function main(action, repository, root) {
     ready() &&
     sharedDrift(root) &&
     existsSync(cacheRoot) &&
-    quarantinedGeneration(cacheRoot, currentIdentity, root)
+    quarantinedGeneration(cacheRoot, currentIdentity, root, (retired) =>
+      ownTrees(root).some((tree) =>
+        eachFile(tree, (file, stat) => {
+          if (stat.nlink < 2 || !(stat.mode & 0o222)) return false;
+          const old = lstatSync(join(retired, relative(root, file)), { throwIfNoEntry: false });
+          return old?.isFile() && old.dev === stat.dev && old.ino === stat.ino;
+        }),
+      ),
+    )
   ) {
     await verify();
     await privateCopy(repository, root);
@@ -1899,8 +1907,17 @@ function sharedDrift(root) {
 /** `install --private`: own copies of shared files, marked first so storage collection keeps them. */
 function privatize(root) {
   let files = 0;
-  if (ownTrees(root).includes(join(root, 'node_modules')))
-    writeFileSync(join(root, 'node_modules', '.verity-private'), '');
+  if (ownTrees(root).includes(join(root, 'node_modules'))) {
+    const marker = join(root, 'node_modules', '.verity-private');
+    try {
+      writeFileSync(marker, '', { flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const existing = lstatSync(marker);
+      if (!existing.isFile() || existing.nlink !== 1 || existing.size !== 0)
+        throw new Error('Unsafe private dependency marker', { cause: error });
+    }
+  }
   for (const tree of ownTrees(root))
     eachFile(tree, (path, stat) => {
       if (stat.nlink < 2 && stat.mode & 0o200) return;

@@ -6,6 +6,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -192,6 +193,13 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     expect(
       readFileSync(join(cache, quarantined, 'node_modules', 'private', 'package.json'), 'utf8'),
     ).toBe('{"version":"edited"}');
+    const marker = join(f.worktree, 'node_modules', '.verity-private');
+    const target = join(f.root, 'sentinel');
+    writeFileSync(target, 'keep');
+    symlinkSync(target, marker);
+    expect(f.run('install').stderr).toContain('Unsafe private dependency marker');
+    expect(readFileSync(target, 'utf8')).toBe('keep');
+    rmSync(marker);
     const retry = f.run('install');
     expect(retry.status, retry.stderr).toBe(0);
     expect(statSync(file).nlink).toBe(1);
@@ -207,6 +215,12 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     const clean = join(sibling, 'node_modules', 'private', 'package.json');
     expect(readFileSync(clean, 'utf8')).toContain('1.0.0');
     expect(statSync(clean).mode & 0o222).toBe(0);
+    const [id] = identities(f.root);
+    for (const dir of [sibling, join(cache, id!)]) {
+      const receipt = join(dir, 'node_modules', '.verity-install.json');
+      chmodSync(receipt, 0o644);
+      writeFileSync(receipt, JSON.stringify({ identity: id }));
+    }
     chmodSync(clean, 0o644);
     writeFileSync(clean, 'second edit');
     const again = spawnSync(process.execPath, [helper, 'install'], {
@@ -215,6 +229,13 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
       encoding: 'utf8',
     });
     expect(again.stderr).toContain('central inventory was withdrawn');
+    const legacy = spawnSync(process.execPath, [helper, 'install'], {
+      cwd: sibling,
+      env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
+      encoding: 'utf8',
+    });
+    expect(legacy.status, legacy.stderr).toBe(0);
+    expect(readFileSync(clean, 'utf8')).toBe('second edit');
     expect(identities(f.root)).toEqual([]);
   }, 150_000);
   it('copies files a filesystem cannot link and reports it', () => {

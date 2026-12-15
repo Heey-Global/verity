@@ -254,6 +254,11 @@ export function protectedDependencyIdentities(common) {
     }
   }
   const identities = new Map();
+  const protectLegacy = (path) => {
+    for (const candidate of directoryEntries(join(common, 'verity-dependencies'))) {
+      if (validDependencyIdentity(candidate.name)) identities.set(candidate.name, path);
+    }
+  };
   const installed = new Map();
   installationReferences(common, installed);
   for (const gitDir of gitDirs) {
@@ -263,8 +268,18 @@ export function protectedDependencyIdentities(common) {
       if (entry.name === ACTIVATION_RECORD) {
         const path = join(gitDir, entry.name);
         const record = readSmallJson(path, 1024 * 1024);
-        const id = validDependencyIdentity(record?.identity);
         const key = record?.trees?.node_modules?.key;
+        const id =
+          validDependencyIdentity(record?.identity) ??
+          (record?.version === 2 ? installed.get(key) : undefined);
+        if (
+          record?.version === 2 &&
+          !id &&
+          Object.keys(record.trees ?? {}).some((tree) => tree !== 'node_modules')
+        ) {
+          protectLegacy(path);
+          continue;
+        }
         if (
           ![2, 3].includes(record?.version) ||
           typeof key !== 'string' ||
@@ -291,9 +306,7 @@ export function protectedDependencyIdentities(common) {
       ) {
         // Legacy scope hashes cannot be reversed. Preserve possible references
         // without refusing admission of a different, capacity-checked identity.
-        for (const candidate of directoryEntries(join(common, 'verity-dependencies'))) {
-          if (validDependencyIdentity(candidate.name)) identities.set(candidate.name, path);
-        }
+        protectLegacy(path);
         continue;
       }
       const identity = validDependencyIdentity(legacy?.identity);
@@ -1152,21 +1165,23 @@ export async function witnessInstallation(identity, ticket) {
   console.warn('Dependency comparison proof unavailable. The installation remains protected.');
 }
 
-export function quarantinedGeneration(cacheRoot, identity, root) {
+export function quarantinedGeneration(cacheRoot, identity, root, linked) {
   const readGeneration = (tree) => {
     const receipt = readSmallJson(join(tree, 'node_modules', '.verity-install.json'));
+    if (receipt?.identity === identity && receipt.generation === undefined) return null;
     return receipt?.identity === identity && PRESERVED_COPY_ID.test(receipt.generation)
       ? receipt.generation
       : undefined;
   };
   const generation = readGeneration(root);
-  if (!generation) return false;
+  if (generation === undefined) return false;
   const prefix = '.quarantined-' + identity + '-';
   return directoryEntries(cacheRoot).some(
     (entry) =>
       entry.isDirectory() &&
       entry.name.startsWith(prefix) &&
-      readGeneration(join(cacheRoot, entry.name)) === generation,
+      readGeneration(join(cacheRoot, entry.name)) === generation &&
+      (generation !== null || linked(join(cacheRoot, entry.name))),
   );
 }
 
