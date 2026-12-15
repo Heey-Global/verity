@@ -67,6 +67,32 @@ export async function recordActivation(
   // record's; a timestamp granularity coarser than this only keeps copies.
   await delay(25);
   const record = activationPath(gitDir, scope);
+  // A workspace dropped from the new lockfile can still have local packages.
+  // Transfer its reference before replacing the only journal that names it.
+  const prior = readSmallJson(record, 1024 * 1024);
+  const replaced = new Set([...trees.keys()].map((path) => relative(root, path)));
+  const omitted = Object.entries(prior?.trees ?? {}).filter(([path]) => {
+    if (replaced.has(path)) return false;
+    let parent = root;
+    for (const part of path.split('/')) {
+      if (!part || part === '.' || part === '..') return true;
+      parent = join(parent, part);
+      const stat = lstatSync(parent, { throwIfNoEntry: false });
+      if (!stat) return false;
+      if (!stat.isDirectory()) return true;
+    }
+    return true;
+  });
+  if (omitted.length) {
+    const id = validDependencyIdentity(prior.identity);
+    if (!id) throw new Error('Keeping legacy journal for unresolved workspace dependencies');
+    const suffix = createHash('sha256')
+      .update(scope ?? '')
+      .digest('hex');
+    const pin = join(gitDir, `verity-dependency-pending-${id}-${suffix}`);
+    const pending = omitted.map(([destination, entry]) => ({ destination, key: entry?.key }));
+    writeFileSync(pin, JSON.stringify({ trees: pending }), { flag: 'wx', flush: true });
+  }
   const temporary = `${record}.${randomUUID()}`;
   try {
     // Stored as well: a later chmod or chown of the record moves its own status

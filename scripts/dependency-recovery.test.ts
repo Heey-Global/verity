@@ -156,6 +156,24 @@ describe('dependency recovery', () => {
     expect(existsSync(join(f.central, first))).toBe(false);
   });
 
+  it('retains the inventory for a workspace dropped from the lockfile', () => {
+    const f = installation();
+    const workspace = join(f.worktree, 'packages', 'source');
+    mkdirSync(workspace, { recursive: true });
+    writeFileSync(join(workspace, 'package.json'), '{"name":"source"}');
+    f.install('1.0.0', true);
+    const first = readdirSync(f.central).find((name) => /^[a-f0-9]{64}$/u.test(name))!;
+    utimesSync(join(f.central, first, 'receipt.json'), new Date(1000), new Date(1000));
+    writeFileSync(join(workspace, 'node_modules', 'nested', 'patch.js'), 'local patch');
+    f.install('2.0.0');
+    f.install('3.0.0');
+    f.install('4.0.0');
+    expect(existsSync(join(f.central, first))).toBe(true);
+    expect(readFileSync(join(workspace, 'node_modules', 'nested', 'patch.js'), 'utf8')).toBe(
+      'local patch',
+    );
+  }, 200_000);
+
   it('retains the inventory for an edited workspace tree with no root receipt', () => {
     const f = installation();
     const workspace = join(f.worktree, 'packages', 'source');
