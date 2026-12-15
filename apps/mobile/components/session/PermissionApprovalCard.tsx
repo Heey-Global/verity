@@ -2,6 +2,7 @@ import {
   beginSessionSwitch,
   briefingExtent,
   calendarChangeSummary,
+  diagnosticsApprovalSummary,
   exitPlanModeSummary,
   gmailSendSummary,
   KNOWLEDGE_PUBLISH_EXPLANATION,
@@ -229,7 +230,9 @@ export function PermissionApprovalCard({
                   ? 'Plan · the agent then starts changing files'
                   : isPresentPlan
                     ? 'Plan · does not approve implementation'
-                    : tool === 'verity_diagnostics' && summary.lines[0] !== undefined
+                    : tool === 'verity_diagnostics' &&
+                        diagnosticsApprovalSummary(input) !== null &&
+                        summary.lines[0] !== undefined
                       ? `Read only · ${summary.lines[0].text}`
                       : summary.lines.length === 0
                         ? `${String(readable.length)} ${readable.length === 1 ? 'detail' : 'details'}`

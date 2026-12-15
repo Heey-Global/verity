@@ -6,8 +6,7 @@ import { TranscriptPositionCover } from '../../components/TranscriptPositionCove
 import { SessionPeopleProvider, useMessageSender } from '../../components/SessionPeople';
 import { NetworkApprovalPrompt } from '../../components/NetworkApprovalPrompt';
 import * as Requests from '../../components/session/SessionRequests';
-import { hasToolApprovalCard, ToolApprovalCard } from '../../components/ToolApprovalCard';
-import { PermissionApprovalCard } from '../../components/session/PermissionApprovalCard';
+import { PermissionPrompt } from '../../components/session/PermissionPrompt';
 import { mockupBarView, mockupRoundView, qaAssignmentView } from '@verity/mobile';
 import { connectionFailureKind, projectTitle } from '@verity/mobile';
 import { Card, CardHead } from '../../components/ui/Card';
@@ -155,7 +154,6 @@ import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router
 import {
   createContext,
   memo,
-  type ComponentProps,
   useCallback,
   useContext,
   useEffect,
@@ -5977,31 +5975,6 @@ function BookmarksSheet({
       </ResizableSheetPanel>
     </Modal>
   );
-}
-
-// Live and durable tool approvals share this prompt. The server validates scope and execution.
-function PermissionPrompt(props: ComponentProps<typeof PermissionApprovalCard>) {
-  const { pending, deciding, dead, canAnswer = true, onDecide, onDismiss } = props;
-  if (hasToolApprovalCard(pending)) {
-    return (
-      <ToolApprovalCard
-        key={pending.toolUseId}
-        request={pending}
-        actions={{
-          disabled: deciding || dead || canAnswer !== true,
-          deciding,
-          allow: (scope) =>
-            onDecide(pending.toolUseId, {
-              behavior: 'allow',
-              ...(scope === undefined ? {} : { scope }),
-            }),
-          decide: (decision) => onDecide(pending.toolUseId, decision),
-        }}
-        onDismiss={onDismiss}
-      />
-    );
-  }
-  return <PermissionApprovalCard key={pending.toolUseId} {...props} />;
 }
 
 function InputBar({
