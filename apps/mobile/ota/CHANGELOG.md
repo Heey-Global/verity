@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.102.1](https://github.com/Heey-Global/verity/compare/mobile-v1.102.0...mobile-v1.102.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @agentclientprotocol/sdk to v2.15.0 ([#3502](https://github.com/Heey-Global/verity/issues/3502)) ([6dc6fb6](https://github.com/Heey-Global/verity/commit/6dc6fb6b2264a2975c66ea628133eaad7b9ae99a))
+* **deps:** update dependency fastify to v5.12.9 ([#3500](https://github.com/Heey-Global/verity/issues/3500)) ([8fc6b9e](https://github.com/Heey-Global/verity/commit/8fc6b9e3ba229f34442459195cf9e773bc1e8049))
+* **storage:** admit builds and dependency installs for measured growth ([#3499](https://github.com/Heey-Global/verity/issues/3499)) ([2e90a9d](https://github.com/Heey-Global/verity/commit/2e90a9d8567566f87d2eb2bbe1d4f602797d9f9e))
+
 ## [1.101.2](https://github.com/Heey-Global/verity/compare/mobile-v1.101.1...mobile-v1.101.2) (2026-12-14)
 
 

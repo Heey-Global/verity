@@ -52,14 +52,14 @@ separately by `TRADEMARKS.md`.
 | Apache-2.0 AND LGPL-3.0-or-later | 3 |
 | Apache-2.0 AND LGPL-3.0-or-later AND MIT | 1 |
 | BlueOak-1.0.0 | 9 |
-| BSD-2-Clause | 21 |
+| BSD-2-Clause | 20 |
 | BSD-3-Clause | 25 |
 | CC-BY-3.0 | 1 |
 | CC-BY-4.0 | 1 |
 | CC0-1.0 | 2 |
 | ISC | 62 |
 | LGPL-3.0-or-later | 10 |
-| MIT | 1083 |
+| MIT | 1082 |
 | MIT AND OFL-1.1 | 1 |
 | MIT-0 | 1 |
 | MPL-2.0 | 12 |
@@ -518,7 +518,6 @@ separately by `TRADEMARKS.md`.
 | @types/connect | MIT | [source](https://www.npmjs.com/package/%40types%2Fconnect) |
 | @types/deep-eql | MIT | [source](https://www.npmjs.com/package/%40types%2Fdeep-eql) |
 | @types/emscripten | MIT | [source](https://www.npmjs.com/package/%40types%2Femscripten) |
-| @types/esrecurse | MIT | [source](https://www.npmjs.com/package/%40types%2Fesrecurse) |
 | @types/estree | MIT | [source](https://www.npmjs.com/package/%40types%2Festree) |
 | @types/graceful-fs | MIT | [source](https://www.npmjs.com/package/%40types%2Fgraceful-fs) |
 | @types/istanbul-lib-coverage | MIT | [source](https://www.npmjs.com/package/%40types%2Fistanbul-lib-coverage) |
@@ -746,7 +745,6 @@ separately by `TRADEMARKS.md`.
 | espree | BSD-2-Clause | [source](https://www.npmjs.com/package/espree) |
 | esprima | BSD-2-Clause | [source](https://www.npmjs.com/package/esprima) |
 | esquery | BSD-3-Clause | [source](https://www.npmjs.com/package/esquery) |
-| esrecurse | BSD-2-Clause | [source](https://www.npmjs.com/package/esrecurse) |
 | estraverse | BSD-2-Clause | [source](https://www.npmjs.com/package/estraverse) |
 | estree-walker | MIT | [source](https://www.npmjs.com/package/estree-walker) |
 | esutils | BSD-2-Clause | [source](https://www.npmjs.com/package/esutils) |

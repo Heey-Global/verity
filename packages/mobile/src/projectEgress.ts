@@ -6,7 +6,7 @@ const target = z.object({
   protocol: z.enum(['tcp', 'udp']),
   port: z.number().int().min(1).max(65535),
 });
-export const projectEgressRequestSchema = z.object({
+const projectEgressRequestSchema = z.object({
   id: z.string().uuid(),
   target,
   revision: z.number().int().nonnegative(),

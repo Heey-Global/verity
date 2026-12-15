@@ -27406,6 +27406,7 @@ var AGENT_METHODS = {
   session_list: "session/list",
   session_delete: "session/delete",
   session_fork: "session/fork",
+  session_rewind: "session/rewind",
   session_archive: "session/archive",
   session_unarchive: "session/unarchive",
   session_status: "session/status",
@@ -28234,6 +28235,7 @@ var zQuotaPool = z23.object({
   poolId: zQuotaPoolId,
   label: defaultOnError(z23.string().nullish(), () => void 0),
   description: defaultOnError(z23.string().nullish(), () => void 0),
+  url: defaultOnError(z23.url().nullish(), () => void 0),
   state: defaultOnError(zQuotaPoolState.nullish(), () => void 0),
   meters: requiredDefaultOnError(vecSkipError(zQuotaMeter), () => []),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
@@ -28336,6 +28338,9 @@ var zForkSessionResponse = z23.object({
   configOptions: defaultOnError(vecSkipError(zSessionConfigOption).nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
+var zRewindSessionResponse = z23.object({
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
 var zArchiveSessionResponse = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
@@ -28436,6 +28441,7 @@ var zAgentResponse = z23.union([
       zListSessionsResponse,
       zDeleteSessionResponse,
       zForkSessionResponse,
+      zRewindSessionResponse,
       zArchiveSessionResponse,
       zUnarchiveSessionResponse,
       zSessionStatusResponse,
@@ -28603,8 +28609,12 @@ var zCursorId = z23.string();
 var zCursorForkCapabilities = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
+var zCursorRewindCapabilities = z23.object({
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
 var zCursorCapabilities = z23.object({
   fork: defaultOnError(zCursorForkCapabilities.nullish(), () => void 0),
+  rewind: defaultOnError(zCursorRewindCapabilities.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zCursorAnchorPosition = z23.union([
@@ -28668,6 +28678,10 @@ var zCursorUpdate = z23.object({
   cursorId: zCursorId,
   capabilities: defaultOnError(zCursorCapabilities.nullish(), () => void 0),
   anchor: zCursorAnchor.nullish(),
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
+var zSessionRewound = z23.object({
+  cursorId: zCursorId,
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSessionCancelCapabilities = z23.object({
@@ -28829,6 +28843,9 @@ var zSessionUpdate = z23.union([
   zCursorUpdate.and(z23.object({
     sessionUpdate: z23.literal("cursor_update")
   })),
+  zSessionRewound.and(z23.object({
+    sessionUpdate: z23.literal("session_rewound")
+  })),
   zSubagentUpdate.and(z23.object({
     sessionUpdate: z23.literal("subagent_update")
   })),
@@ -28898,12 +28915,14 @@ var zPromptSuggestionsCapabilities = z23.object({
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSessionCursorsCapabilities = z23.record(z23.string(), z23.unknown());
+var zSessionRewindCapabilities = z23.record(z23.string(), z23.unknown());
 var zClientSessionCapabilities = z23.object({
   compaction: defaultOnError(zCompactionCapabilities.nullish(), () => void 0),
   configOptions: defaultOnError(zSessionConfigOptionsCapabilities.nullish(), () => void 0),
   notices: defaultOnError(zNoticeCapabilities.nullish(), () => void 0),
   promptSuggestions: defaultOnError(zPromptSuggestionsCapabilities.nullish(), () => void 0),
   cursors: defaultOnError(zSessionCursorsCapabilities.nullish(), () => void 0),
+  rewind: defaultOnError(zSessionRewindCapabilities.nullish(), () => void 0),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
 var zSubagentCapabilities = z23.object({
@@ -29084,6 +29103,11 @@ var zForkSessionRequest = z23.object({
   configOptions: defaultOnNull(z23.array(zInitialSessionConfigOption), () => []).optional(),
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
 });
+var zRewindSessionRequest = z23.object({
+  sessionId: zSessionId,
+  cursorId: zCursorId,
+  _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
+});
 var zArchiveSessionRequest = z23.object({
   sessionId: zSessionId,
   _meta: defaultOnError(z23.record(z23.string(), z23.unknown()).nullish(), () => void 0)
@@ -29160,6 +29184,7 @@ var zClientRequest = z23.object({
     zListSessionsRequest,
     zDeleteSessionRequest,
     zForkSessionRequest,
+    zRewindSessionRequest,
     zArchiveSessionRequest,
     zUnarchiveSessionRequest,
     zSessionStatusRequest,
@@ -29908,6 +29933,7 @@ var agentRequestSpecs = {
   newSession: requestSpec(AGENT_METHODS.session_new, zNewSessionRequest),
   loadSession: requestSpec(AGENT_METHODS.session_load, zLoadSessionRequest, emptyObjectResponse),
   unstable_forkSession: requestSpec(AGENT_METHODS.session_fork, zForkSessionRequest),
+  unstable_rewindSession: requestSpec(AGENT_METHODS.session_rewind, zRewindSessionRequest, emptyObjectResponse),
   listSessions: requestSpec(AGENT_METHODS.session_list, zListSessionsRequest),
   deleteSession: requestSpec(AGENT_METHODS.session_delete, zDeleteSessionRequest, emptyObjectResponse),
   unstable_archiveSession: requestSpec(AGENT_METHODS.session_archive, zArchiveSessionRequest, emptyObjectResponse),
@@ -30402,6 +30428,7 @@ var methods = {
       list: AGENT_METHODS.session_list,
       delete: AGENT_METHODS.session_delete,
       fork: AGENT_METHODS.session_fork,
+      rewind: AGENT_METHODS.session_rewind,
       archive: AGENT_METHODS.session_archive,
       unarchive: AGENT_METHODS.session_unarchive,
       status: AGENT_METHODS.session_status,
@@ -30744,6 +30771,8 @@ var AcpEventAdapter = class {
       case "prompt_suggestions_update":
         return lifecycle;
       case "cursor_update":
+        return lifecycle;
+      case "session_rewound":
         return lifecycle;
       case "notice":
         return lifecycle;

@@ -89,6 +89,7 @@ describe('AcpEventAdapter', () => {
     expect(
       adapter.consume({ sessionUpdate: 'cursor_update', cursorId: 'cursor-1', capabilities: null }),
     ).toEqual([]);
+    expect(adapter.consume({ sessionUpdate: 'session_rewound', cursorId: 'cursor-1' })).toEqual([]);
     expect(
       adapter.consume({
         sessionUpdate: 'agent_message_chunk',

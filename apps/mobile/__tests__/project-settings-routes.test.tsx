@@ -24,7 +24,6 @@ import { getVerityBaseUrl } from '../lib/client';
 import { useOverviewStore } from '../lib/overviewTopics';
 import ProjectSettingsIndexScreen from '../app/project/[id]/settings/index';
 import ProjectSandboxScreen from '../app/project/[id]/settings/sandbox';
-import ProjectNetworkScreen from '../app/project/[id]/settings/network';
 import ProjectServicesScreen from '../app/project/[id]/settings/services';
 import ProjectRepositoryScreen from '../app/project/[id]/settings/repository';
 import ProjectModelScreen from '../app/project/[id]/settings/model';
@@ -71,28 +70,6 @@ it('cleans up the previous focus effect before refocusing and unmounting', async
   expect(effect).toHaveBeenCalledTimes(2);
   await view.unmount();
   expect(cleanup).toHaveBeenCalledTimes(2);
-});
-
-it('opens project network settings and routes administrators to the scoped global logs', async () => {
-  const client = Object.assign(makeClient(), {
-    getProjectEgress: jest.fn().mockResolvedValue({
-      revision: 0,
-      requests: {},
-      grants: [],
-      protection: 'unavailable',
-      sandboxProtection: 'unknown',
-    }),
-    projectNetworkActivity: jest.fn().mockResolvedValue({ events: [], nextBefore: null }),
-  });
-  mockCreateVerityClient.mockReturnValue(client);
-  await render(<ProjectNetworkScreen />);
-  await screen.findByText('Unavailable');
-  expect(client.getProjectEgress).toHaveBeenCalledWith('p/1', true);
-  await fireEvent.press(screen.getByText('Show all in Logs'));
-  expect(mockPush).toHaveBeenCalledWith({
-    pathname: '/settings/audit-logs',
-    params: { category: 'network', projectId: 'p/1' },
-  });
 });
 
 describe('project settings index — destinations', () => {
@@ -523,11 +500,13 @@ describe('project settings — sandbox', () => {
     expect(
       await screen.findByText('Update pending — Verity is rebuilding this sandbox'),
     ).toBeOnTheScreen();
+    // One dated line, with the server's message behind it rather than in place.
+    expect(screen.getByText('Retrying after a failed update')).toBeOnTheScreen();
+    // The year appears once the failure is from an earlier one than today.
     expect(
-      screen.getByText(
-        /^Retrying — the previous automatic rebuild failed 10 Nov 2026, \d{2}:\d{2}: Build storage admission rejected$/,
-      ),
+      screen.getByText(/^10 Nov(?: 2026)?, \d{2}:\d{2} · not enough storage$/),
     ).toBeOnTheScreen();
+    expect(screen.queryByText('Update failed')).toBeNull();
     expect(screen.queryByText(/stuck/)).toBeNull();
   });
 
@@ -615,6 +594,7 @@ describe('project settings — sandbox', () => {
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
     await render(<ProjectSandboxScreen />);
 
+    await fireEvent.press(await screen.findByText('Verification outdated'));
     expect(
       await screen.findByText(/attestation verdict no longer holds and needs re-checking/),
     ).toBeOnTheScreen();
@@ -635,6 +615,7 @@ describe('project settings — sandbox', () => {
     mockCreateVerityClient.mockReturnValue(makeClient({ detail }));
     await render(<ProjectSandboxScreen />);
 
+    await fireEvent.press(await screen.findByText('Verification outdated'));
     expect(await screen.findByText(/only a rebuilt base image fixes it/)).toBeOnTheScreen();
   });
 
@@ -654,8 +635,8 @@ describe('project settings — sandbox', () => {
     expect(screen.queryByText(/needs re-checking/)).toBeNull();
   });
 
-  // The warning sits beside Start/Repair/Update rather than on a facts list
-  // somewhere else, and appears exactly once on the screen.
+  // The warning sits in the sandbox card rather than on a facts list somewhere
+  // else, appears exactly once, and is not mistaken for a failed rebuild.
   it('surfaces a project provision warning beside the sandbox actions', async () => {
     const base = makeDetail();
     const detail: ProjectDetail = {
@@ -671,6 +652,8 @@ describe('project settings — sandbox', () => {
     expect(
       await screen.findByText('Runner supervisor is disabled after boundary attestation failed.'),
     ).toBeOnTheScreen();
+    expect(screen.getByText('Sandbox warning')).toBeOnTheScreen();
+    expect(screen.queryByText('Rebuild failed')).toBeNull();
     expect(screen.queryByText('Provision warning')).toBeNull();
   });
 

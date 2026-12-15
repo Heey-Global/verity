@@ -91,6 +91,15 @@ export {
 } from './ui/projectCardState.js';
 export { projectDisplayName, projectRepoRef, projectTitle } from './ui/projectName.js';
 export {
+  parseStorageShortfall,
+  sandboxNotice,
+  sandboxNoticeSubtitle,
+  sandboxWarningKind,
+  type SandboxNotice,
+  type SandboxNoticeKind,
+  type SandboxStorageShortfall,
+} from './ui/sandboxNotice.js';
+export {
   isSecuritySandboxUpdate,
   sandboxUpdateAlertMessage,
   sandboxUpdateBlockedDetail,

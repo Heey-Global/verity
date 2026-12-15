@@ -216,8 +216,12 @@ export function isStoreGetterWiring(expression, member) {
     case 'ProjectDopplerBindingStore':
     case 'SafeSecretStore':
     case 'SafeKeyEscrowStore':
-    case 'SessionMoveStore':
       return args.length === 1;
+    case 'SessionMoveStore':
+      return (
+        args.length === 1 ||
+        (args.length === 2 && isConstructorCallback(args[1], 'expireSession', 3, 'projectEgress'))
+      );
     case 'UserProviderConnectionStore':
     case 'SharedOpenCodeStore':
     case 'UserDopplerConnectionStore':
@@ -319,6 +323,8 @@ export function isStoreWiring(initializer, member) {
   }
   if (!storeName.endsWith('Store')) return false;
   return (initializer.arguments ?? []).every((argument, index) => {
+    if (storeName === 'SessionLifecycleStore' && index === 1)
+      return isConstructorCallback(argument, 'expireSession', 3, 'projectEgress');
     if (storeName === 'ProjectLifecycleStore' && index === 2) {
       return (
         ts.isPropertyAccessExpression(argument) &&
