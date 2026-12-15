@@ -175,81 +175,65 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     writeFileSync(file, '{"version":"patched"}');
     expect(readFileSync(file, 'utf8')).toContain('patched');
   });
-  it('withdraws an inventory whose shared file was made writable and keeps the edit', () => {
-    const f = fixture();
-    writeFileSync(join(f.worktree, 'package-lock.json'), lock('1.0.0'));
-    expect(f.run('install').status).toBe(0);
-    const file = join(f.worktree, 'node_modules', 'private', 'package.json');
-    const sibling = f.sibling();
-    writeFileSync(join(sibling, 'package-lock.json'), lock('1.0.0'));
-    const installSibling = () =>
-      spawnSync(process.execPath, [helper, 'install'], {
-        cwd: sibling,
-        env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
-        encoding: 'utf8',
-      });
-    expect(installSibling().status).toBe(0);
-    const clean = join(sibling, 'node_modules', 'private', 'package.json');
-    expect(statSync(clean).ino).toBe(statSync(file).ino);
-    chmodSync(file, 0o644);
-    writeFileSync(file, '{"version":"edited"}');
-    // The edit went through the shared inode: the inventory carries it too and
-    // must never be linked into another session again.
-    const failed = f.run('install');
-    expect(failed.status).toBe(1);
-    expect(failed.stderr).toMatch(/central inventory was withdrawn/u);
-    expect(identities(f.root)).toEqual([]);
-    const cache = join(f.root, '.git', 'verity-dependencies');
-    const quarantined = readdirSync(cache).find((name) => name.startsWith('.quarantined-'))!;
-    expect(
-      readFileSync(join(cache, quarantined, 'node_modules', 'private', 'package.json'), 'utf8'),
-    ).toBe('{"version":"edited"}');
-    const retry = f.run('install');
-    expect(retry.status, retry.stderr).toBe(0);
-    expect(readFileSync(file, 'utf8')).toContain('1.0.0');
-    const fresh = installSibling();
-    expect(fresh.status, fresh.stderr).toBe(0);
-    for (const dir of ['test', 'sibling']) {
-      const recovery = join(f.root, '.git', 'worktrees', dir, 'verity-dependencies-preserved');
+  it.each([false, true])(
+    'withdraws an inventory whose shared file was made writable and keeps the edit (legacy %s)',
+    (legacy) => {
+      const f = fixture();
+      writeFileSync(join(f.worktree, 'package-lock.json'), lock('1.0.0'));
+      expect(f.run('install').status).toBe(0);
+      const file = join(f.worktree, 'node_modules', 'private', 'package.json');
+      const sibling = f.sibling();
+      writeFileSync(join(sibling, 'package-lock.json'), lock('1.0.0'));
+      const installSibling = () =>
+        spawnSync(process.execPath, [helper, 'install'], {
+          cwd: sibling,
+          env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
+          encoding: 'utf8',
+        });
+      expect(installSibling().status).toBe(0);
+      const clean = join(sibling, 'node_modules', 'private', 'package.json');
+      expect(statSync(clean).ino).toBe(statSync(file).ino);
+      const cache = join(f.root, '.git', 'verity-dependencies');
+      if (legacy) {
+        const [id] = identities(f.root);
+        for (const dir of [sibling, join(cache, id!)]) {
+          const receipt = join(dir, 'node_modules', '.verity-install.json');
+          chmodSync(receipt, 0o644);
+          writeFileSync(receipt, JSON.stringify({ identity: id }));
+        }
+      }
+      chmodSync(file, 0o644);
+      writeFileSync(file, '{"version":"edited"}');
+      // The edit went through the shared inode: the inventory carries it too and
+      // must never be linked into another session again.
+      const failed = f.run('install');
+      expect(failed.status).toBe(1);
+      expect(failed.stderr).toMatch(/central inventory was withdrawn/u);
+      expect(identities(f.root)).toEqual([]);
+      const quarantined = readdirSync(cache).find((name) => name.startsWith('.quarantined-'))!;
       expect(
-        readdirSync(recovery).some(
-          (id) =>
-            readFileSync(join(recovery, id, 'private', 'package.json'), 'utf8') ===
-            '{"version":"edited"}',
-        ),
-      ).toBe(true);
-    }
-    expect(readFileSync(clean, 'utf8')).toContain('1.0.0');
-    expect(statSync(clean).mode & 0o222).toBe(0);
-    const [id] = identities(f.root);
-    for (const dir of [sibling, join(cache, id!)]) {
-      const receipt = join(dir, 'node_modules', '.verity-install.json');
-      chmodSync(receipt, 0o644);
-      writeFileSync(receipt, JSON.stringify({ identity: id }));
-    }
-    chmodSync(clean, 0o644);
-    writeFileSync(clean, 'second edit');
-    const again = spawnSync(process.execPath, [helper, 'install'], {
-      cwd: sibling,
-      env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
-      encoding: 'utf8',
-    });
-    expect(again.stderr).toContain('central inventory was withdrawn');
-    const legacy = spawnSync(process.execPath, [helper, 'install'], {
-      cwd: sibling,
-      env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
-      encoding: 'utf8',
-    });
-    expect(legacy.status, legacy.stderr).toBe(0);
-    expect(readFileSync(clean, 'utf8')).toContain('1.0.0');
-    const recovery = join(f.root, '.git', 'worktrees', 'sibling', 'verity-dependencies-preserved');
-    expect(
-      readdirSync(recovery).some(
-        (id) =>
-          readFileSync(join(recovery, id, 'private', 'package.json'), 'utf8') === 'second edit',
-      ),
-    ).toBe(true);
-  }, 200_000);
+        readFileSync(join(cache, quarantined, 'node_modules', 'private', 'package.json'), 'utf8'),
+      ).toBe('{"version":"edited"}');
+      const retry = f.run('install');
+      expect(retry.status, retry.stderr).toBe(0);
+      expect(readFileSync(file, 'utf8')).toContain('1.0.0');
+      const fresh = installSibling();
+      expect(fresh.status, fresh.stderr).toBe(0);
+      for (const dir of ['test', 'sibling']) {
+        const recovery = join(f.root, '.git', 'worktrees', dir, 'verity-dependencies-preserved');
+        expect(
+          readdirSync(recovery).some(
+            (id) =>
+              readFileSync(join(recovery, id, 'private', 'package.json'), 'utf8') ===
+              '{"version":"edited"}',
+          ),
+        ).toBe(true);
+      }
+      expect(readFileSync(clean, 'utf8')).toContain('1.0.0');
+      expect(statSync(clean).mode & 0o222).toBe(0);
+    },
+    200_000,
+  );
   it('refuses to follow a private marker symlink', () => {
     const f = fixture();
     writeFileSync(join(f.worktree, 'package-lock.json'), lock('1.0.0'));

@@ -793,6 +793,7 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
     (name) => /^[a-f0-9]{64}$/.test(name) && name !== currentIdentity,
   );
   if (names.length < 2) return;
+  const outgoing = new Set(pendingRecovery());
   let protectedIdentities, pins;
   try {
     protectedIdentities = protectedDependencyIdentities(dirname(cacheRoot));
@@ -802,7 +803,6 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
   }
   // A recovery reference can outlive any number of healthy activations. It
   // occupies disk capacity, but must not consume one of the rolling slots.
-  const outgoing = new Set(pendingRecovery());
   const rolling = names.filter(
     (name) => !protectedIdentities.has(name) && (!pins.has(name) || outgoing.has(name)),
   );
