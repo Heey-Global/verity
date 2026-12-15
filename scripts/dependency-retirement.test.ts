@@ -74,6 +74,12 @@ it('keeps the only comparison inventory for a sibling without a trusted proof', 
   await expect(
     verifyProof(config, f.root, join(sibling, 'node_modules'), name, signal, usage()),
   ).resolves.toBeGreaterThan(0);
+  // A journal can be the last evidence after a receipt disappears.
+  rmSync(join(sibling, 'node_modules', '.verity-install.json'));
+  change(f.worktree, '5.0.0');
+  const next = f.run('install');
+  expect(next.status, next.stderr).toBe(0);
+  expect(existsSync(join(cache, name, 'node_modules'))).toBe(true);
 }, 150000);
 
 it('pins a nested package when another worktree rolls its inventories', () => {

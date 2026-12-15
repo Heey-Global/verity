@@ -160,11 +160,9 @@ async function fingerprint(
           digest.update(buffer.subarray(0, bytesRead));
         }
       });
-      // shareTree copies top-level, executable and hidden files owner-writable.
-      const copied = !name.includes('/') || name.startsWith('.') || (mode & 0o111) !== 0;
-      hash.update(
-        JSON.stringify(['f', name, central && copied ? mode | 0o200 : mode, digest.digest('hex')]),
-      );
+      // Copy fallback grants owner write access. Match the activation
+      // permission transformation without accepting other permission changes.
+      hash.update(JSON.stringify(['f', name, mode | 0o200, digest.digest('hex')]));
     }
     const latest = await lstat(path, { bigint: true });
     requireProof(

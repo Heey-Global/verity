@@ -1447,11 +1447,10 @@ async function main(action, repository, root) {
             return undefined;
           }
         })();
-        for (const { copy, destination } of workspaceCopies) renameSync(copy, destination);
-        // Scoped installations have no checkout-root receipt. A crash before
+        // Scoped and workspace trees have no root receipt. A crash before
         // the normal activation journal is durable must leave a protective pin.
         const scopePin =
-          activationScope &&
+          (activationScope || workspaceCopies.length) &&
           join(
             gitDir,
             'verity-dependency-pending-' +
@@ -1460,6 +1459,7 @@ async function main(action, repository, root) {
               createHash('sha256').update(activationScope).digest('hex'),
           );
         if (scopePin && !existsSync(scopePin)) writeFileSync(scopePin, '', { flag: 'wx' });
+        for (const { copy, destination } of workspaceCopies) renameSync(copy, destination);
         renameSync(candidate, modules);
         if (!ready()) throw new Error('Activated dependencies failed completeness validation.');
         await recordActivation(

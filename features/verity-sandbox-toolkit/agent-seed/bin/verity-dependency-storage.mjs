@@ -193,15 +193,15 @@ function directoryEntries(path) {
   return readdirSync(path, { withFileTypes: true });
 }
 
-function readSmallJson(path) {
+function readSmallJson(path, limit = 4096) {
   let fd;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > 4096) return;
-    const buffer = Buffer.alloc(4097);
+    if (!stat.isFile() || stat.size > limit) return;
+    const buffer = Buffer.alloc(limit + 1);
     const size = readSync(fd, buffer, 0, buffer.length, 0);
-    if (size <= 4096) return JSON.parse(buffer.subarray(0, size).toString('utf8'));
+    if (size <= limit) return JSON.parse(buffer.subarray(0, size).toString('utf8'));
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== 'ENOENT') throw error;
   } finally {
@@ -254,13 +254,29 @@ export function protectedDependencyIdentities(common) {
     }
   }
   const identities = new Map();
+  const installed = new Map();
+  installationReferences(common, installed);
   for (const gitDir of gitDirs) {
     for (const entry of directoryEntries(gitDir)) {
       const pending = /^verity-dependency-pending-([a-f0-9]{64})-[a-f0-9]{64}$/u.exec(entry.name);
       if (pending) identities.set(pending[1], join(gitDir, entry.name));
+      if (entry.name === ACTIVATION_RECORD) {
+        const path = join(gitDir, entry.name);
+        const record = readSmallJson(path, 1024 * 1024);
+        const id = validDependencyIdentity(record?.identity);
+        const key = record?.trees?.node_modules?.key;
+        // A missing or replaced receipt must not hide an ordinary installation.
+        // Workspace-local trees rely on this record even without a root tree.
+        if (
+          id &&
+          ((installed.has(key) && installed.get(key) !== id) ||
+            Object.keys(record.trees ?? {}).some((tree) => tree !== 'node_modules'))
+        )
+          identities.set(id, path);
+      }
       if (!/^verity-dependencies-activation\.json\.[a-f0-9]{64}$/u.test(entry.name)) continue;
       const path = join(gitDir, entry.name);
-      const identity = validDependencyIdentity(readSmallJson(path)?.identity);
+      const identity = validDependencyIdentity(readSmallJson(path, 1024 * 1024)?.identity);
       if (!identity) throw recoveryInspectionError(path);
       identities.set(identity, path);
     }
@@ -1037,7 +1053,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
 
 // An ordinary installation can outlive both rolling slots. Only the server
 // can confirm that a comparison survives withdrawal of its central tree.
-function installationReferences(common) {
+function installationReferences(common, installed) {
   const root = dirname(common);
   const references = new Map();
   let visited = 0;
@@ -1049,8 +1065,13 @@ function installationReferences(common) {
     if (!stat.isDirectory() || realpathSync(tree) !== tree)
       throw new Error('Unsafe installation root');
     const receipt = join(tree, '.verity-install.json');
-    if (!lstatSync(receipt, { throwIfNoEntry: false })) return;
+    const key = treeKey(lstatSync(tree, { bigint: true }));
+    if (!lstatSync(receipt, { throwIfNoEntry: false })) {
+      installed?.set(key, null);
+      return;
+    }
     const id = dependencyReceipt(tree);
+    installed?.set(key, id);
     if (!id) throw new Error('Unreadable installation receipt');
     if (!references.has(id)) references.set(id, []);
     references.get(id).push(session);
