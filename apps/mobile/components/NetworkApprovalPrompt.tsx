@@ -178,6 +178,8 @@ export function NetworkApprovalPrompt({
   const actions = error ? [refreshAction, ...decisions] : decisions;
   return (
     <ApprovalCard
+      // A new request opens unfolded, never inheriting the last one's fold.
+      key={request?.id ?? 'error'}
       pinned
       leading={firewallLeading(request ? 'requested' : undefined)}
       title={request ? `Allow network access to ${request.target.host}?` : 'Network access'}

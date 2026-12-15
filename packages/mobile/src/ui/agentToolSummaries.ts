@@ -56,9 +56,10 @@ export function publishProgressSummary(input: unknown): PublishProgressSummary |
   };
 }
 
-export const EXIT_PLAN_MODE_TITLE = 'Show the proposed plan?';
+export const EXIT_PLAN_MODE_TITLE = 'Approve this plan and start implementing?';
 
-/** Claude Code's `ExitPlanMode`: the plan the agent wants to present, as Markdown. */
+/** Claude Code's `ExitPlanMode`: approving it ends plan mode, so the agent starts
+ *  implementing the plan and may change files. The plan is Markdown. */
 export function exitPlanModeSummary(input: unknown): { title: string; plan: string } | null {
   const fields = record(input);
   if (fields === null || Object.keys(fields).some((key) => key !== 'plan')) return null;

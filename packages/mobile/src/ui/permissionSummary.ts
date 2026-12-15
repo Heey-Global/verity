@@ -242,7 +242,22 @@ function summarize(
       ],
     };
   const exitPlan = tool === 'ExitPlanMode' ? exitPlanModeSummary(input) : null;
-  if (exitPlan !== null) return { title: exitPlan.title, covered: true, lines: [] };
+  if (exitPlan !== null)
+    return {
+      title: exitPlan.title,
+      covered: true,
+      // The plan's first line, so Home names what is approved; the card shows it all.
+      lines: [
+        {
+          kind: 'text',
+          text:
+            exitPlan.plan
+              .split('\n')
+              .find((line) => line.trim().length > 0)
+              ?.trim() ?? '',
+        },
+      ],
+    };
   const calendar = tool === 'verity_google_calendar' ? calendarChangeSummary(input) : null;
   if (calendar !== null) return { title: calendar.title, lines: [] };
   const scheduling = tool === 'verity_scheduling' ? schedulingApprovalSummary(input) : null;

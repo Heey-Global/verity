@@ -216,22 +216,24 @@ export function PermissionApprovalCard({
     packageInstall !== null
       ? 'Safety check'
       : linked !== null
-        ? `To ${linked.target}`
+        ? spellOutBidiControls(`To ${linked.target}`)
         : handoff !== null
-          ? `To ${handoff.target}`
+          ? spellOutBidiControls(`To ${handoff.target}`)
           : knowledge !== null
             ? 'Global Knowledge'
             : publish !== null
               ? publish.outcome
               : googleAccountEmail !== null
                 ? spellOutBidiControls(`Google account: ${googleAccountEmail}`)
-                : isPresentPlan || exitPlan !== null
-                  ? 'Plan · does not approve implementation'
-                  : tool === 'verity_diagnostics' && summary.lines[0] !== undefined
-                    ? `Read only · ${summary.lines[0].text}`
-                    : summary.lines.length === 0
-                      ? `${String(readable.length)} ${readable.length === 1 ? 'detail' : 'details'}`
-                      : undefined;
+                : exitPlan !== null
+                  ? 'Plan · the agent then starts changing files'
+                  : isPresentPlan
+                    ? 'Plan · does not approve implementation'
+                    : tool === 'verity_diagnostics' && summary.lines[0] !== undefined
+                      ? `Read only · ${summary.lines[0].text}`
+                      : summary.lines.length === 0
+                        ? `${String(readable.length)} ${readable.length === 1 ? 'detail' : 'details'}`
+                        : undefined;
 
   const allow = (): void => {
     if (!active) return;
@@ -283,9 +285,11 @@ export function PermissionApprovalCard({
           ? 'Retry delivery'
           : publish !== null
             ? 'Share'
-            : isPresentPlan || exitPlan !== null
-              ? 'Show plan'
-              : 'Allow once';
+            : exitPlan !== null
+              ? 'Approve plan'
+              : isPresentPlan
+                ? 'Show plan'
+                : 'Allow once';
   const denyLabel = packageInstall?.denyLabel ?? (approvedForDelivery ? 'Cancel' : 'Deny');
   const actions: ApprovalAction[] =
     canAnswer === true
@@ -362,8 +366,8 @@ export function PermissionApprovalCard({
       ) : exitPlan !== null ? (
         <>
           <Line>{spellOutBidiControls(exitPlan.plan)}</Line>
-          <ApprovalNote>
-            The agent shows you this plan for review. This does not approve implementation.
+          <ApprovalNote icon="alert-circle">
+            Approving ends plan mode: the agent starts implementing this plan and may change files.
           </ApprovalNote>
         </>
       ) : packageInstall !== null ? (
@@ -407,7 +411,10 @@ export function PermissionApprovalCard({
         <>
           <ApprovalFlow
             from={{ icon: 'message-square', title: <Line>This session</Line> }}
-            to={{ icon: 'message-circle', title: <Line>{linked.target}</Line> }}
+            to={{
+              icon: 'message-circle',
+              title: <Line>{spellOutBidiControls(linked.target)}</Line>,
+            }}
           />
           <Line>{spellOutBidiControls(linked.message)}</Line>
           <ApprovalNote>
@@ -419,18 +426,20 @@ export function PermissionApprovalCard({
       ) : handoff !== null ? (
         <>
           {/* The target in full: the head may wrap it, but this is what the decision is about. */}
-          <Line>To {handoff.target}</Line>
-          <Text variant="row">{handoff.title}</Text>
+          <Line>{spellOutBidiControls(`To ${handoff.target}`)}</Line>
+          <Text variant="row">{spellOutBidiControls(handoff.title)}</Text>
           {/* The briefing in full: approving turns it into another session's prompt. */}
           <Line muted>{briefingExtent(handoff)}</Line>
-          <Line>{handoff.briefing}</Line>
+          <Line>{spellOutBidiControls(handoff.briefing)}</Line>
           <ApprovalNote>{sessionHandoffCaveats(handoff)}</ApprovalNote>
         </>
       ) : listing !== null ? (
         <ApprovalNote>{listSessionsSentence(listing)}</ApprovalNote>
       ) : progress !== null ? (
         <ApprovalNote>
-          {`One on-demand metadata read for session ${progress.sessionId}. No transcript content is returned.`}
+          {spellOutBidiControls(
+            `One on-demand metadata read for session ${progress.sessionId}. No transcript content is returned.`,
+          )}
         </ApprovalNote>
       ) : publish !== null ? (
         <>
@@ -459,13 +468,15 @@ export function PermissionApprovalCard({
         </>
       ) : recent !== null ? (
         <>
-          <Line>Session {recent.sessionId}</Line>
+          <Line>{spellOutBidiControls(`Session ${recent.sessionId}`)}</Line>
           <Line muted>
-            {`Purpose: ${recent.purpose}. Scope: up to ${String(recent.count)} redacted messages${
-              recent.sinceMinutes === undefined
-                ? ''
-                : ` from the last ${String(recent.sinceMinutes)} minutes`
-            }${recent.beforeSeq === undefined ? '' : ` before event ${String(recent.beforeSeq)}`}.`}
+            {spellOutBidiControls(
+              `Purpose: ${recent.purpose}. Scope: up to ${String(recent.count)} redacted messages${
+                recent.sinceMinutes === undefined
+                  ? ''
+                  : ` from the last ${String(recent.sinceMinutes)} minutes`
+              }${recent.beforeSeq === undefined ? '' : ` before event ${String(recent.beforeSeq)}`}.`,
+            )}
           </Line>
           <ApprovalNote>
             Attachments and tool payloads are excluded; recognized credential patterns are redacted,

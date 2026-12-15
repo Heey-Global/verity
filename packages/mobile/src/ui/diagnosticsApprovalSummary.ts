@@ -104,7 +104,9 @@ export function diagnosticsApprovalSummary(
       typeof optionalText(event.sourceId) !== 'string'
     )
       return null;
-    scope.push(`Delivery status of Matrix message ${eventId}`);
+    scope.push(
+      `Delivery status of Matrix message ${eventId} (account ${String(event.accountId)}, source ${String(event.sourceId)})`,
+    );
   }
   if (projectId !== undefined) scope.push(`Matrix import status of project ${projectId}`);
 

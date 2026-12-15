@@ -26,6 +26,8 @@ export function QAApprovalCard({ client, sessionId }: { client: VerityClient; se
   };
   return (
     <ApprovalCard
+      // A new proposal opens unfolded, never inheriting the last one's fold.
+      key={proposal.id}
       pinned
       leading={verdictLeading('tool', 'requested')}
       title="Allow Verity to repair this project automatically?"

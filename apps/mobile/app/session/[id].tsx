@@ -6833,11 +6833,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.typography.bodySmall.fontSize,
     fontFamily: theme.fonts.semibold,
   },
-  // The risk-class tag (#149): a quiet attention-toned chip next to the title.
-  // Deny: an outlined (danger-toned) button — destructive, so not filled.
-  // Allow: the filled primary action.
-  // Brokered-HTTP card (ADR 0011): readable request summary + plain-language
-  // explanation instead of a raw JSON dump.
   // The engine/model chip as it appears in the input bar's action row: a pill that
   // stands off the input card (which is surfaceAlt) using the same surface + border
   // as the neighbouring icon buttons, sized to sit comfortably beside them.

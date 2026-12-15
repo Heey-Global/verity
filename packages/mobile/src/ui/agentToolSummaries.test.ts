@@ -13,7 +13,7 @@ function publishFields(): string[] {
     'utf8',
   );
   const body =
-    /export const publishSessionProgressRequestSchema = z\s*\.object\(\{([\s\S]*?)\}\)/u.exec(
+    /export const publishSessionProgressRequestSchema = z\s*\.object\(\{([\s\S]*?)\n {2}\}\)/u.exec(
       source,
     )?.[1];
   if (body === undefined) throw new Error('publishSessionProgressRequestSchema not found');
@@ -64,10 +64,13 @@ describe('publishProgressSummary', () => {
 describe('exitPlanModeSummary', () => {
   it('names the request instead of the tool', () => {
     expect(exitPlanModeSummary({ plan: '# Plan\n1. Step' })).toEqual({
-      title: 'Show the proposed plan?',
+      title: 'Approve this plan and start implementing?',
       plan: '# Plan\n1. Step',
     });
-    expect(permissionSummary('ExitPlanMode', { plan: 'x' }).title).toBe('Show the proposed plan?');
+    expect(permissionSummary('ExitPlanMode', { plan: '# Ship it\nmore' })).toMatchObject({
+      title: 'Approve this plan and start implementing?',
+      lines: [{ text: '# Ship it' }],
+    });
     expect(exitPlanModeSummary({ plan: 'x', other: 1 })).toBeNull();
   });
 });

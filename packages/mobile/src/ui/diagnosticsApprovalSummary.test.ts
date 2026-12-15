@@ -58,7 +58,7 @@ describe('diagnosticsApprovalSummary', () => {
   it('lists a selected session and project', () => {
     expect(diagnosticsApprovalSummary(sample)?.scope).toEqual([
       'Also the errors of session s-1',
-      'Delivery status of Matrix message $e1',
+      'Delivery status of Matrix message $e1 (account a, source b)',
       'Matrix import status of project p-1',
     ]);
   });
