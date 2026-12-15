@@ -72,6 +72,12 @@ describe('exitPlanModeSummary', () => {
       lines: [{ text: '# Ship it' }],
     });
     expect(exitPlanModeSummary({ plan: 'x', other: 1 })).toBeNull();
+    // Unread input still ends plan mode: the title says so, and the fields stay in view.
+    expect(permissionSummary('ExitPlanMode', { plan: 'x', other: 1 })).toEqual({
+      title: 'Approve this plan and start implementing?',
+      lines: [],
+      covered: false,
+    });
   });
 });
 
