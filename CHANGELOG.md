@@ -6,6 +6,17 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.131.2](https://github.com/Heey-Global/verity/compare/v4.131.1...v4.131.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3494](https://github.com/Heey-Global/verity/issues/3494)) ([f159a67](https://github.com/Heey-Global/verity/commit/f159a671349fdc314b2fcac845c547fc21b7eeb2))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.14.0 ([#3482](https://github.com/Heey-Global/verity/issues/3482)) ([89c5d70](https://github.com/Heey-Global/verity/commit/89c5d70ee8486d3907fe31a1f3459d051ec96c6f))
+* **deps:** update dependency @agentclientprotocol/sdk to v2.15.0 ([#3502](https://github.com/Heey-Global/verity/issues/3502)) ([6dc6fb6](https://github.com/Heey-Global/verity/commit/6dc6fb6b2264a2975c66ea628133eaad7b9ae99a))
+* **deps:** update dependency fastify to v5.12.9 ([#3500](https://github.com/Heey-Global/verity/issues/3500)) ([8fc6b9e](https://github.com/Heey-Global/verity/commit/8fc6b9e3ba229f34442459195cf9e773bc1e8049))
+* **storage:** admit builds and dependency installs for measured growth ([#3499](https://github.com/Heey-Global/verity/issues/3499)) ([2e90a9d](https://github.com/Heey-Global/verity/commit/2e90a9d8567566f87d2eb2bbe1d4f602797d9f9e))
+
 ## [4.131.1](https://github.com/Heey-Global/verity/compare/v4.131.0...v4.131.1) (2026-12-14)
 
 
