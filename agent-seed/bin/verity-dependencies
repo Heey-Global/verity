@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Prepare dependencies centrally; activate independent files in each worktree.
+import { performance } from 'node:perf_hooks';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
