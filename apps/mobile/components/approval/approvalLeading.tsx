@@ -43,7 +43,7 @@ const TOOL_ICONS: Readonly<Record<string, IconName>> = {
   ExitPlanMode: 'clipboard',
 };
 
-export const UNKNOWN_TOOL_ICON: IconName = 'tool';
+const UNKNOWN_TOOL_ICON: IconName = 'tool';
 
 export function approvalIcon(tool: string): IconName {
   // Planning tools arrive with and without the MCP prefix.
