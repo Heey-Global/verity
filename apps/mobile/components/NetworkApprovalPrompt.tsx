@@ -1,12 +1,11 @@
 import { type ProjectEgressPolicy, type VerityClient, VerityApiError } from '@verity/mobile';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, View } from 'react-native';
-import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { AppState } from 'react-native';
+import { StyleSheet } from 'react-native-unistyles';
 
 import { portLabel } from '../lib/networkEgressTarget';
-import { Icon } from './Icon';
-import { FIREWALL_ICON } from './network/firewallLeading';
-import { ApprovalFlow, Button, Card, StatusTag, Text } from './ui';
+import { FIREWALL_ICON, firewallLeading } from './network/firewallLeading';
+import { ApprovalCard, ApprovalFlow, ApprovalNote, Text, type ApprovalAction } from './ui';
 import { usePermissionHaptic } from './usePermissionHaptic';
 
 /** DNS is attributed to the project, so these cards deliberately describe project scope. */
@@ -19,7 +18,6 @@ export function NetworkApprovalPrompt({
   projectId: string;
   sessionId?: string;
 }) {
-  const { theme } = useUnistyles();
   const [snapshot, setSnapshot] = useState<{
     projectId: string;
     policy: ProjectEgressPolicy;
@@ -82,7 +80,8 @@ export function NetworkApprovalPrompt({
     .filter((request) => request.status === 'pending')
     .sort((a, b) => a.createdAt - b.createdAt);
   const targetKey = (target: ProjectEgressPolicy['requests'][string]['target']) =>
-    JSON.stringify([target.host, target.protocol, target.port]);
+    // A host name never holds a newline, so the joined key is unambiguous.
+    [target.host, target.protocol, String(target.port)].join('\n');
   const request = pending.find((entry) => targetKey(entry.target) === selectedTarget) ?? pending[0];
   usePermissionHaptic(true, request?.id);
 
@@ -139,25 +138,66 @@ export function NetworkApprovalPrompt({
   if (!request && !error) return null;
   const expired = request?.expiresAt != null && request.expiresAt <= Date.now();
   const stale = request !== undefined && (request.revision !== policy?.revision || expired);
+  const refreshAction: ApprovalAction = {
+    label: 'Refresh network requests',
+    icon: 'refresh-cw',
+    onPress: () => void refresh.current?.(),
+  };
+  const decisions: ApprovalAction[] =
+    request === undefined
+      ? []
+      : stale
+        ? [
+            {
+              label: 'Review current request',
+              variant: 'primary',
+              disabled: working,
+              onPress: () => void decide('review'),
+            },
+          ]
+        : [
+            { label: 'Deny', icon: 'x', disabled: working, onPress: () => void decide('deny') },
+            ...(sessionId && request.sandboxGeneration
+              ? [
+                  {
+                    label: 'Allow for now',
+                    accessibilityHint: 'Until this session ends or the sandbox restarts',
+                    disabled: working,
+                    onPress: () => void decide('for_now'),
+                  },
+                ]
+              : []),
+            {
+              label: 'Always allow',
+              variant: 'primary' as const,
+              icon: 'check' as const,
+              disabled: working,
+              onPress: () => void decide('always'),
+            },
+          ];
+  const actions = error ? [refreshAction, ...decisions] : decisions;
   return (
-    <Card attention stacked>
-      <View
-        style={styles.heading}
-        accessibilityRole={request ? 'alert' : undefined}
-        accessibilityLabel={request ? 'Network access needs your approval' : undefined}
-      >
-        <View style={styles.title}>
-          <Icon name={FIREWALL_ICON} color={theme.colors.attention} />
-          <Text variant="bodySmall" style={styles.emphasis}>
-            Network access
-          </Text>
-        </View>
-        {request ? (
-          <View style={styles.status}>
-            <StatusTag intent="needsSetup" label="Approval required" />
-          </View>
-        ) : null}
-      </View>
+    <ApprovalCard
+      pinned
+      leading={firewallLeading(request ? 'requested' : undefined)}
+      title={request ? `Allow network access to ${request.target.host}?` : 'Network access'}
+      subtitle={request ? portLabel(request.target) : undefined}
+      status={request ? undefined : { intent: 'unknown', label: 'Not loaded' }}
+      alertLabel={request ? 'Network access needs your approval' : undefined}
+      actions={actions}
+      footer={
+        <>
+          {stale ? (
+            <Text tone="attention">
+              {expired
+                ? 'This request expired. Review it again before approving it.'
+                : 'Network rules changed. Review this request again before approving it.'}
+            </Text>
+          ) : null}
+          {error ? <Text tone="attention">{error}</Text> : null}
+        </>
+      }
+    >
       {request ? (
         <>
           <ApprovalFlow
@@ -189,73 +229,21 @@ export function NetworkApprovalPrompt({
             }}
           />
           {sessionId ? (
-            <Text variant="subtitle" tone="default">
-              The agent retries automatically after approval.
-            </Text>
+            <ApprovalNote icon="rotate-cw">
+              {request.sandboxGeneration
+                ? 'The agent retries automatically after approval. “Allow for now” ends when this session ends or the sandbox restarts.'
+                : 'The agent retries automatically after approval.'}
+            </ApprovalNote>
           ) : null}
           {pending.length > 1 ? (
-            <Text>{`${pending.length} network requests awaiting a decision`}</Text>
+            <Text variant="subtitle">{`${pending.length} network requests awaiting a decision`}</Text>
           ) : null}
-          {stale ? (
-            <>
-              <Text tone="attention">
-                {expired
-                  ? 'This request expired. Review it again before approving it.'
-                  : 'Network rules changed. Review this request again before approving it.'}
-              </Text>
-              <Button
-                label="Review current request"
-                variant="secondary"
-                disabled={working}
-                onPress={() => void decide('review')}
-              />
-            </>
-          ) : (
-            <>
-              <Button
-                label="Always allow"
-                disabled={working}
-                onPress={() => void decide('always')}
-              />
-              {sessionId && request.sandboxGeneration ? (
-                <Button
-                  variant="secondary"
-                  label="Allow for now"
-                  accessibilityHint="Until this session ends or the sandbox restarts"
-                  disabled={working}
-                  onPress={() => void decide('for_now')}
-                />
-              ) : null}
-              <Button
-                label="Deny"
-                variant="secondary"
-                disabled={working}
-                onPress={() => void decide('deny')}
-              />
-            </>
-          )}
         </>
-      ) : null}
-      {error ? <Text tone="attention">{error}</Text> : null}
-      {error ? (
-        <Button
-          label="Refresh network requests"
-          variant="secondary"
-          onPress={() => void refresh.current?.()}
-        />
-      ) : null}
-    </Card>
+      ) : undefined}
+    </ApprovalCard>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  heading: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'flex-start',
-    gap: theme.spacing.sm,
-  },
-  title: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
   emphasis: { fontFamily: theme.fonts.semibold },
-  status: { marginLeft: 'auto' },
 }));

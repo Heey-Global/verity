@@ -38,10 +38,12 @@ it('presents concise bullet titles with descriptions reserved for details', asyn
   await render(<PinnedPlan {...props} />);
   expect(screen.getByText('Separate gestures')).toBeOnTheScreen();
   expect(screen.queryByText('Stop accidental drags.')).toBeNull();
-  expect(screen.getByText('2 steps')).toBeOnTheScreen();
+  expect(screen.getByText('Plan · 2 steps')).toBeOnTheScreen();
   expect(screen.getByText('Require long press')).toBeOnTheScreen();
   expect(screen.queryByText('Update SessionList.tsx.')).toBeNull();
-  expect(screen.getAllByText('•')).toHaveLength(2);
+  // Numbered, so a step can be named in the chat ("change step 2").
+  expect(screen.getByText('1.')).toBeOnTheScreen();
+  expect(screen.getByText('2.')).toBeOnTheScreen();
   expect(screen.getAllByRole('button')).toHaveLength(4);
   await fireEvent.press(screen.getByLabelText('Implement plan'));
   expect(props.onImplement).toHaveBeenCalledTimes(1);
@@ -121,7 +123,7 @@ const decisions = spec.replace(
 
 it('puts the open decision under the title and keeps the steps one tap away', async () => {
   await render(<PinnedPlan {...props} markdown={spec} />);
-  expect(screen.getByText('1 step · 2 criteria · 1 decision')).toBeOnTheScreen();
+  expect(screen.getByText('Plan · 1 step · 2 criteria · 1 decision')).toBeOnTheScreen();
   expect(screen.getByText('Show prices incl. VAT?')).toBeOnTheScreen();
   expect(screen.queryByText('Toggle above the plans')).toBeNull();
   await fireEvent.press(screen.getByLabelText('Show plan steps'));

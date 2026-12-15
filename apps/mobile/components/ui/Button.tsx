@@ -32,6 +32,7 @@ export function Button({
   accessibilityHint,
   selected,
   role = 'button',
+  onPressIn,
 }: {
   /** A verb: "Activate", "Copy", "Remove key". */
   label: string;
@@ -49,6 +50,8 @@ export function Button({
   selected?: boolean;
   /** `link` for an action that leaves the app for an external page. */
   role?: 'button' | 'link';
+  /** The moment the finger lands, for a caller that measures how fast a decision lands. */
+  onPressIn?: ((timestamp: number) => void) | undefined;
 }) {
   const { theme } = useUnistyles();
   const locked = disabled || loading;
@@ -63,6 +66,7 @@ export function Button({
   return (
     <Pressable
       onPress={onPress}
+      onPressIn={onPressIn ? (event) => onPressIn(event.nativeEvent.timestamp) : undefined}
       disabled={locked}
       accessibilityRole={role}
       accessibilityLabel={accessibilityLabel ?? label}

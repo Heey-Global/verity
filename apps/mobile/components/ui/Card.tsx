@@ -26,6 +26,8 @@ export function Card({
   divided = false,
   grouped = false,
   pinned = false,
+  maxHeight,
+  testID,
 }: {
   children: ReactNode;
   selected?: boolean;
@@ -47,6 +49,10 @@ export function Card({
   /** For a card pinned above the composer: bounded to part of the screen so its
    *  buttons stay reachable. Wrap its long content in a `PinnedScroll`. */
   pinned?: boolean;
+  /** A pinned card whose bound is not a share of its column (the plan card
+   *  measures the window above the keyboard) passes it here. */
+  maxHeight?: number | undefined;
+  testID?: string | undefined;
 }) {
   const sections = divided ? Children.toArray(children).filter(isValidElement) : null;
   return (
@@ -60,7 +66,9 @@ export function Card({
         selected ? (grouped ? styles.rowActive : styles.cardSelected) : null,
         muted ? styles.muted : null,
         pinned ? pinnedCardLayout : null,
+        maxHeight !== undefined ? { maxHeight } : null,
       ]}
+      testID={testID}
     >
       {sections === null
         ? children
@@ -87,6 +95,10 @@ export function CardHead({
   wrapTitle = false,
   trailing,
   onDismiss,
+  dismissLabel = 'Dismiss',
+  expanded,
+  onPress,
+  accessibilityLabel,
 }: {
   title: string;
   subtitle?: string | undefined;
@@ -103,9 +115,25 @@ export function CardHead({
   trailing?: ReactNode;
   /** Draws an X after the trailing status that dismisses the card. */
   onDismiss?: (() => void) | undefined;
+  /** What the X says to a screen reader when dismissing is not plain "Dismiss". */
+  dismissLabel?: string;
+  /** For a card that folds: a chevron after the trailing status, and the head
+   *  (everything but the X) becomes the toggle. Needs `onPress`. */
+  expanded?: boolean | undefined;
+  onPress?: (() => void) | undefined;
+  accessibilityLabel?: string | undefined;
 }) {
-  return (
-    <View style={styles.head}>
+  const { theme } = useUnistyles();
+  const chevron =
+    expanded === undefined ? null : (
+      <Icon
+        name={expanded ? 'chevron-down' : 'chevron-up'}
+        size={16}
+        color={theme.colors.textMuted}
+      />
+    );
+  const content = (
+    <>
       {leading !== undefined ? <LeadingTile leading={leading} acts={actionable} /> : null}
       <View style={styles.body}>
         <Text
@@ -121,14 +149,38 @@ export function CardHead({
           </Text>
         ) : null}
       </View>
-      {trailing !== undefined || onDismiss !== undefined ? (
+      {trailing !== undefined || chevron !== null ? (
         <View style={styles.headTrailing} testID="card-head-trailing">
           {trailing}
-          {onDismiss !== undefined ? (
-            <IconButton icon="x" accessibilityLabel="Dismiss" onPress={onDismiss} />
-          ) : null}
+          {chevron}
         </View>
       ) : null}
+    </>
+  );
+  const dismiss =
+    onDismiss !== undefined ? (
+      <IconButton icon="x" accessibilityLabel={dismissLabel} onPress={onDismiss} />
+    ) : null;
+  if (onPress === undefined)
+    return (
+      <View style={styles.head}>
+        {content}
+        {dismiss}
+      </View>
+    );
+  // The X stays outside the toggle: one tap folds, the other hides, never both.
+  return (
+    <View style={styles.head}>
+      <Pressable
+        style={styles.headToggle}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? title}
+        accessibilityState={expanded === undefined ? undefined : { expanded }}
+        onPress={onPress}
+      >
+        {content}
+      </Pressable>
+      {dismiss}
     </View>
   );
 }
@@ -600,6 +652,13 @@ const styles = StyleSheet.create((theme) => ({
   },
   divider: { height: 1, backgroundColor: theme.colors.border },
   head: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md },
+  headToggle: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.spacing.md,
+  },
   // A card's status tag is a few words and the card's whole verdict, so it keeps
   // its width and the title beside it wraps instead ("PERMISSI…" said nothing).
   headTrailing: {

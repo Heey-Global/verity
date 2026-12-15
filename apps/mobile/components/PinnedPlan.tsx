@@ -1,11 +1,11 @@
 import { planDecisionAnswers, planProposalContent, planProposalCounts } from '@verity/mobile';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Pressable, View, useWindowDimensions } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
+import { approvalLeading } from './approval/approvalLeading';
 import { Icon } from './Icon';
-import { Button, OptionList, Text } from './ui';
-import { tint } from './ui/tint';
+import { ApprovalCard, OptionList, Text, type ApprovalAction } from './ui';
 
 /** The card never takes more than this share of the visible window (above an
  *  open keyboard): whatever the plan holds, its actions and the composer below
@@ -129,8 +129,9 @@ export function PinnedPlan({
         const title = /^\*\*(.+?)\*\*/.exec(step)?.[1] ?? step.split(/\s+[—–]\s+/)[0];
         return (
           <View key={at} style={styles.step}>
-            <Text variant="bodySmall" tone="muted">
-              •
+            {/* Level with the first line of its step, however many lines the step takes. */}
+            <Text variant="bodySmall" tone="muted" style={styles.number}>
+              {`${String(at + 1)}.`}
             </Text>
             <Text variant="bodySmall" style={styles.stepText}>
               {title}
@@ -180,257 +181,200 @@ export function PinnedPlan({
     </>
   );
 
-  return (
-    <View
-      testID="pinned-plan"
-      style={[
-        styles.card,
-        {
-          maxHeight: Math.round(
-            Math.max(height - (keyboardHeight ?? 0), 0) * PINNED_PLAN_MAX_HEIGHT_SHARE,
-          ),
+  const stepCount = `${String(content.steps.length)} ${content.steps.length === 1 ? 'step' : 'steps'}`;
+  const actions: ApprovalAction[] = [
+    { label: 'Cancel plan', disabled: blocked, onPress: onDismiss },
+    undecided > 0
+      ? {
+          label: `${expanded ? 'Send' : 'Show'} answers (${String(chosen.length)})`,
+          variant: 'primary',
+          // Collapsed, the button only opens the card; say so to screen readers.
+          accessibilityLabel: expanded ? 'Send answers' : 'Show answers',
+          accessibilityHint: expanded
+            ? 'The agent revises the plan from your answers.'
+            : 'Opens the plan to review your answers before sending.',
+          disabled: blocked || (expanded && !complete),
+          onPress: () => {
+            // Collapsed, the answers are out of sight: show them before sending.
+            if (!expanded) {
+              setExpanded(true);
+              return;
+            }
+            onAnswerDecision(planDecisionAnswers(chosen));
+            // The agent now revises the plan: get out of the transcript's way the
+            // way a composer send does. The answers are not a composer send, so
+            // `sendNonce` never changes for them; the revision reopens the card.
+            setExpanded(false);
+            setDetails(false);
+          },
+        }
+      : {
+          label: 'Implement',
+          variant: 'primary',
+          icon: 'check',
+          accessibilityLabel: 'Implement plan',
+          disabled: blocked,
+          onPress: onImplement,
         },
-      ]}
-    >
-      <Pressable
-        style={styles.header}
-        accessibilityRole="button"
-        accessibilityLabel={expanded ? 'Collapse plan' : 'Expand plan'}
-        accessibilityState={{ expanded }}
-        onPress={() => setExpanded(!expanded)}
-      >
-        <View style={styles.dot} />
-        <Text
-          variant="bodySmall"
-          style={[styles.label, !expanded && styles.headerTitle]}
-          numberOfLines={1}
-        >
-          {expanded ? 'Plan' : content.title}
-        </Text>
-        {updated ? <Text style={styles.updated}>Updated</Text> : null}
-        <Text variant="footnote" tone="muted" style={styles.count} numberOfLines={1}>
-          {expanded
-            ? planProposalCounts(markdown)
+  ];
+
+  return (
+    <View style={styles.pinned}>
+      <ApprovalCard
+        testID="pinned-plan"
+        pinned
+        maxHeight={Math.round(
+          Math.max(height - (keyboardHeight ?? 0), 0) * PINNED_PLAN_MAX_HEIGHT_SHARE,
+        )}
+        leading={approvalLeading('verity_present_plan')}
+        title={content.title}
+        subtitle={
+          expanded
+            ? `Plan · ${planProposalCounts(markdown)}`
             : undecided > 0
-              ? `${String(undecided)} ${undecided === 1 ? 'decision' : 'decisions'}`
-              : `${String(content.steps.length)} ${content.steps.length === 1 ? 'step' : 'steps'}`}
-        </Text>
-        <Icon
-          name={expanded ? 'chevron-down' : 'chevron-up'}
-          size={16}
-          color={theme.colors.textMuted}
-        />
-      </Pressable>
-      {expanded ? (
-        <ScrollView
-          style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          // The composer often has focus: a tap on an answer must count, not
-          // only dismiss the keyboard.
-          keyboardShouldPersistTaps="handled"
-        >
-          {details ? (
-            <>
-              {renderMarkdown(markdown)}
+              ? `Plan · ${String(undecided)} ${undecided === 1 ? 'decision' : 'decisions'}`
+              : `Plan · ${stepCount}`
+        }
+        status={
+          updated
+            ? { intent: 'action', label: 'Updated' }
+            : undecided > 0
+              ? { intent: 'needsSetup', label: 'Decision required' }
+              : { intent: 'action', label: 'Ready for review' }
+        }
+        toggleNoun="plan"
+        expanded={expanded}
+        onExpandedChange={setExpanded}
+        actions={actions}
+        footer={
+          <>
+            {error !== undefined ? (
+              <Text variant="footnote" tone="attention">
+                {error}
+              </Text>
+            ) : null}
+            {undecided > 0 && expanded && answerable.length > 0 && !complete ? (
+              <Text variant="footnote" tone="muted">
+                Choose an answer for each decision to send them.
+              </Text>
+            ) : null}
+            {expanded && chatOnly > 0 && answerable.length > 0 ? (
+              <Text variant="footnote" tone="muted">
+                {chatOnly === 1
+                  ? 'One decision has no options: answer it in the chat.'
+                  : `${String(chatOnly)} decisions have no options: answer them in the chat.`}
+              </Text>
+            ) : null}
+          </>
+        }
+      >
+        {details ? (
+          <>
+            {renderMarkdown(markdown)}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Hide full plan"
+              onPress={() => setDetails(false)}
+            >
+              <Text variant="subtitle" tone="action">
+                Hide full plan
+              </Text>
+            </Pressable>
+          </>
+        ) : (
+          <View style={styles.summary}>
+            {undecided > 0 && !stepsShown ? (
+              // Open decisions come first: the steps wait behind one tap.
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Hide full plan"
-                onPress={() => setDetails(false)}
+                accessibilityLabel="Show plan steps"
+                onPress={() => setStepsShown(true)}
               >
                 <Text variant="subtitle" tone="action">
-                  Hide full plan
+                  {`Show plan · ${stepCount}`}
                 </Text>
               </Pressable>
-            </>
-          ) : (
-            <View style={styles.summary}>
-              <Text variant="row">{content.title}</Text>
-              {undecided > 0 && !stepsShown ? (
-                // Open decisions come first: the steps wait behind one tap.
+            ) : (
+              summary
+            )}
+          </View>
+        )}
+        {decision !== undefined ? (
+          <View style={styles.decision}>
+            <View style={styles.decisionHead}>
+              <Text variant="label">{`Decision ${String(index + 1)} of ${String(undecided)}`}</Text>
+              <View style={styles.progress} testID="decision-progress">
+                {decisions.map((_, at) => (
+                  <View
+                    key={at}
+                    style={[
+                      styles.progressDot,
+                      // Done means passed and answered: one skipped with Next stays open.
+                      at < index &&
+                        answerable.some(
+                          (entry) => entry.decision === decisions[at] && entry.option !== undefined,
+                        ) &&
+                        styles.progressDone,
+                      at === index && styles.progressCurrent,
+                    ]}
+                  />
+                ))}
+              </View>
+            </View>
+            <Text variant="row">{decision.question}</Text>
+            {decision.options.length > 0 ? (
+              <OptionList
+                accessibilityLabel={decision.question}
+                options={decision.options}
+                selected={answers[index]}
+                recommended={decision.recommended}
+                disabled={blocked}
+                onSelect={select}
+              />
+            ) : (
+              <Text variant="footnote" tone="muted">
+                Answer in the chat.
+              </Text>
+            )}
+            {undecided > 1 ? (
+              <View style={styles.stepNav}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel="Show plan steps"
-                  onPress={() => setStepsShown(true)}
+                  accessibilityLabel="Previous decision"
+                  accessibilityState={{ disabled: index === 0 }}
+                  disabled={index === 0}
+                  onPress={() => setCurrent(index - 1)}
+                  style={[styles.navButton, index === 0 && styles.navDisabled]}
                 >
-                  <Text variant="subtitle" tone="action">
-                    {`Show plan · ${String(content.steps.length)} ${content.steps.length === 1 ? 'step' : 'steps'}`}
-                  </Text>
+                  <Icon name="chevron-left" size={16} color={theme.colors.textMuted} />
+                  <Text variant="subtitle">Back</Text>
                 </Pressable>
-              ) : (
-                summary
-              )}
-            </View>
-          )}
-          {decision !== undefined ? (
-            <View style={styles.decision}>
-              <View style={styles.decisionHead}>
-                <Text variant="label">
-                  {`Decision ${String(index + 1)} of ${String(undecided)}`}
-                </Text>
-                <View style={styles.progress} testID="decision-progress">
-                  {decisions.map((_, at) => (
-                    <View
-                      key={at}
-                      style={[
-                        styles.progressDot,
-                        // Done means passed and answered: one skipped with Next stays open.
-                        at < index &&
-                          answerable.some(
-                            (entry) =>
-                              entry.decision === decisions[at] && entry.option !== undefined,
-                          ) &&
-                          styles.progressDone,
-                        at === index && styles.progressCurrent,
-                      ]}
-                    />
-                  ))}
-                </View>
-              </View>
-              <Text variant="row">{decision.question}</Text>
-              {decision.options.length > 0 ? (
-                <OptionList
-                  accessibilityLabel={decision.question}
-                  options={decision.options}
-                  selected={answers[index]}
-                  recommended={decision.recommended}
-                  disabled={blocked}
-                  onSelect={select}
-                />
-              ) : (
-                <Text variant="footnote" tone="muted">
-                  Answer in the chat.
-                </Text>
-              )}
-              {undecided > 1 ? (
-                <View style={styles.stepNav}>
+                {index < undecided - 1 ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Previous decision"
-                    accessibilityState={{ disabled: index === 0 }}
-                    disabled={index === 0}
-                    onPress={() => setCurrent(index - 1)}
-                    style={[styles.navButton, index === 0 && styles.navDisabled]}
+                    accessibilityLabel="Next decision"
+                    onPress={() => setCurrent(index + 1)}
+                    style={styles.navButton}
                   >
-                    <Icon name="chevron-left" size={16} color={theme.colors.textMuted} />
-                    <Text variant="subtitle">Back</Text>
+                    <Text variant="subtitle">Next</Text>
+                    <Icon name="chevron-right" size={16} color={theme.colors.textMuted} />
                   </Pressable>
-                  {index < undecided - 1 ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="Next decision"
-                      onPress={() => setCurrent(index + 1)}
-                      style={styles.navButton}
-                    >
-                      <Text variant="subtitle">Next</Text>
-                      <Icon name="chevron-right" size={16} color={theme.colors.textMuted} />
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-        </ScrollView>
-      ) : null}
-      {error !== undefined ? (
-        <Text variant="footnote" tone="attention">
-          {error}
-        </Text>
-      ) : null}
-      {undecided > 0 && expanded && answerable.length > 0 && !complete ? (
-        <Text variant="footnote" tone="muted">
-          Choose an answer for each decision to send them.
-        </Text>
-      ) : null}
-      {expanded && chatOnly > 0 && answerable.length > 0 ? (
-        <Text variant="footnote" tone="muted">
-          {chatOnly === 1
-            ? 'One decision has no options: answer it in the chat.'
-            : `${String(chatOnly)} decisions have no options: answer them in the chat.`}
-        </Text>
-      ) : null}
-      <View style={styles.actions}>
-        <Button
-          label="Cancel plan"
-          variant="secondary"
-          size="compact"
-          disabled={blocked}
-          onPress={onDismiss}
-        />
-        {undecided > 0 ? (
-          <Button
-            label={`${expanded ? 'Send' : 'Show'} answers (${String(chosen.length)})`}
-            // Collapsed, the button only opens the card; say so to screen readers.
-            accessibilityLabel={expanded ? 'Send answers' : 'Show answers'}
-            accessibilityHint={
-              expanded
-                ? 'The agent revises the plan from your answers.'
-                : 'Opens the plan to review your answers before sending.'
-            }
-            size="compact"
-            disabled={blocked || (expanded && !complete)}
-            onPress={() => {
-              // Collapsed, the answers are out of sight: show them before sending.
-              if (!expanded) {
-                setExpanded(true);
-                return;
-              }
-              onAnswerDecision(planDecisionAnswers(chosen));
-              // The agent now revises the plan: get out of the transcript's way the
-              // way a composer send does. The answers are not a composer send, so
-              // `sendNonce` never changes for them; the revision reopens the card.
-              setExpanded(false);
-              setDetails(false);
-            }}
-          />
-        ) : (
-          <Button
-            label="Implement"
-            accessibilityLabel="Implement plan"
-            size="compact"
-            disabled={blocked}
-            onPress={onImplement}
-          />
-        )}
-      </View>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </ApprovalCard>
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  card: {
-    marginHorizontal: theme.spacing.md,
-    marginBottom: theme.spacing.sm,
-    padding: theme.spacing.md,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: tint(theme.colors.attention, 'border'),
-    backgroundColor: theme.colors.surfaceAlt,
-    gap: theme.spacing.md,
-  },
-  header: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.colors.attention,
-  },
-  label: { fontFamily: theme.fonts.semibold },
-  headerTitle: { flexShrink: 1 },
-  count: { marginLeft: 'auto', flexShrink: 0 },
-  updated: {
-    ...theme.typography.caption,
-    color: theme.colors.background,
-    backgroundColor: theme.colors.signature,
-    fontFamily: theme.fonts.bold,
-    textTransform: 'uppercase',
-    borderRadius: theme.radius.sm,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-  },
-  scroll: { flexShrink: 1 },
-  scrollContent: { gap: theme.spacing.lg },
+  // Inset from the column edges and the composer, as the other pinned cards.
+  pinned: { marginHorizontal: theme.spacing.md, marginBottom: theme.spacing.sm },
   summary: { gap: theme.spacing.sm },
-  step: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
+  step: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.spacing.sm },
+  number: { minWidth: 20, textAlign: 'right' },
   stepText: { flex: 1 },
   sectionLabel: { marginTop: theme.spacing.xs },
   decision: {
@@ -457,5 +401,4 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing.xs,
   },
   navDisabled: { opacity: 0.4 },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: theme.spacing.sm },
 }));

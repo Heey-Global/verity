@@ -4,6 +4,7 @@ import { nativeMcpAppsSpec } from './native-mcp-apps';
 import { teamJoinRecoverySpec } from './team-join-recovery';
 import { sandboxUpdatesSpec } from './sandbox-updates';
 import { serverMonitoringSpec } from './server-monitoring';
+import { approvalCardsSpec } from './approval-cards';
 import { accountSignInSpec } from './account-sign-in';
 import { aiAccountsSpec } from './ai-accounts';
 import { codeWorkspaceSpec } from './code-workspace';
@@ -50,6 +51,7 @@ import { wikiMaintenanceSpec } from './wiki-maintenance';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
+  approvalCardsSpec,
   chatSecretPasteSpec,
   replacedRepositorySpec,
   accountSignInSpec,

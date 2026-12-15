@@ -1,6 +1,8 @@
 import { useCallback, useState } from 'react';
 import type { VerityClient } from '@verity/mobile';
-import { Card, Text, Button, Group } from './ui';
+
+import { verdictLeading } from './network/firewallLeading';
+import { ApprovalCard, ApprovalNote, Text } from './ui';
 import { useScanResource } from '../lib/useScanResource';
 
 /** Consent changes a standing project mandate, never just the current incident. */
@@ -23,29 +25,29 @@ export function QAApprovalCard({ client, sessionId }: { client: VerityClient; se
     }
   };
   return (
-    <Card stacked attention>
-      <Text>
-        QA found a failure in {proposal.owner}/{proposal.repo} · {proposal.resource}
-      </Text>
-      <Text variant="footnote">
-        Allow Verity to repair this project automatically? This changes the project to Automatic
-        repairs and also permits future repairs. Merge, release and deployment remain outside this
-        permission.
-      </Text>
-      {resource.error ? <Text>{resource.error}</Text> : null}
-      <Group>
-        <Button
-          label="Allow automatic repairs for this project"
-          disabled={saving}
-          onPress={() => void decide(true)}
-        />
-        <Button
-          label="Keep monitoring"
-          variant="secondary"
-          disabled={saving}
-          onPress={() => void decide(false)}
-        />
-      </Group>
-    </Card>
+    <ApprovalCard
+      pinned
+      leading={verdictLeading('tool', 'requested')}
+      title="Allow Verity to repair this project automatically?"
+      subtitle={`QA found a failure in ${proposal.owner}/${proposal.repo} · ${proposal.resource}`}
+      alertLabel="QA asks to repair this project automatically"
+      actions={[
+        { label: 'Keep monitoring', disabled: saving, onPress: () => void decide(false) },
+        {
+          label: 'Allow automatic repairs for this project',
+          variant: 'primary',
+          icon: 'check',
+          disabled: saving,
+          loading: saving,
+          onPress: () => void decide(true),
+        },
+      ]}
+      footer={resource.error ? <Text tone="attention">{resource.error}</Text> : undefined}
+    >
+      <ApprovalNote>
+        This changes the project to Automatic repairs and also permits future repairs. Merge,
+        release and deployment remain outside this permission.
+      </ApprovalNote>
+    </ApprovalCard>
   );
 }
