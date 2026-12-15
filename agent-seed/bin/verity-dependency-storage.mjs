@@ -76,6 +76,7 @@ export async function recordActivation(
       temporary,
       JSON.stringify({
         version: 3,
+        scope: scope ?? '',
         identity,
         copyAdmission,
         at: String(at),
@@ -239,6 +240,45 @@ function preservedCopies(gitDir, includeLinks = false) {
   }
 }
 
+// A journal alone does not pin an inventory once all recorded destinations
+// are gone. Legacy scope hashes and unknown host layouts remain protective.
+function destinationsGone(common, gitDir, path, record) {
+  const scope = record?.scope ?? (basename(path) === ACTIVATION_RECORD ? '' : undefined);
+  if (typeof scope !== 'string' || activationPath(gitDir, scope) !== path) return false;
+  let checkout = dirname(gitDir);
+  if (dirname(gitDir) === join(common, 'worktrees')) {
+    const marker = join(gitDir, 'gitdir');
+    if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) return false;
+    const target = readFileSync(marker, 'utf8').trim();
+    if (basename(target) !== '.git' || basename(dirname(dirname(target))) !== '.verity-sessions')
+      return false;
+    checkout = join(dirname(common), '.verity-sessions', basename(dirname(target)));
+  }
+  if (
+    !lstatSync(checkout, { throwIfNoEntry: false })?.isDirectory() ||
+    realpathSync(checkout) !== checkout
+  )
+    return false;
+  const trees = Object.keys(record?.trees ?? {});
+  if (!trees.includes('node_modules')) return false;
+  return trees.every((tree) => {
+    const parts = [...(scope ? scope.split('/') : []), ...tree.split('/')];
+    if (
+      parts.at(-1) !== 'node_modules' ||
+      parts.some((part) => !part || part === '.' || part === '..')
+    )
+      return false;
+    let parent = checkout;
+    for (const part of parts) {
+      parent = join(parent, part);
+      const stat = lstatSync(parent, { throwIfNoEntry: false });
+      if (!stat) return true;
+      if (!stat.isDirectory()) return false;
+    }
+    return false;
+  });
+}
+
 export function protectedDependencyIdentities(common) {
   const worktrees = join(common, 'worktrees');
   const gitDirs = directoryEntries(worktrees)
@@ -268,6 +308,7 @@ export function protectedDependencyIdentities(common) {
       if (entry.name === ACTIVATION_RECORD) {
         const path = join(gitDir, entry.name);
         const record = readSmallJson(path, 1024 * 1024);
+        if (destinationsGone(common, gitDir, path, record)) continue;
         const key = record?.trees?.node_modules?.key;
         const id =
           validDependencyIdentity(record?.identity) ??
@@ -299,6 +340,7 @@ export function protectedDependencyIdentities(common) {
       if (!/^verity-dependencies-activation\.json\.[a-f0-9]{64}$/u.test(entry.name)) continue;
       const path = join(gitDir, entry.name);
       const legacy = readSmallJson(path, 1024 * 1024);
+      if (destinationsGone(common, gitDir, path, legacy)) continue;
       if (
         legacy?.version === 2 &&
         typeof legacy.trees?.node_modules?.key === 'string' &&

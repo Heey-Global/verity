@@ -1236,6 +1236,16 @@ describe('retired dependency inventories', () => {
     expect(service.lastReport?.dependenciesRemoved).toContain(tree);
     expect(existsSync(shared)).toBe(true);
   });
+  it('uses checked proofs for registered orphans only after the grace period', async () => {
+    const { make, tree, f } = await activated();
+    f.orphan();
+    const service = make();
+    await service.runOnce();
+    expect(existsSync(tree)).toBe(true);
+    f.advance();
+    await service.runOnce();
+    expect(service.lastReport?.dependenciesRemoved).toContain(tree);
+  });
   it('protects a late nested edit during the final activity check', async () => {
     const { make, tree, f } = await activated();
     const file = join(tree, 'dep', 'index.js');

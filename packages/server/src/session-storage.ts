@@ -812,7 +812,7 @@ export class SessionStorage {
                     typeof since === 'number' && Number.isFinite(since) && since > 0 ? since : now;
                   if (now - current[path] < WEEK) continue;
                   try {
-                    await this.reclaim(project, path, null, git, report, signal, true, true);
+                    await this.reclaim(project, path, null, git, report, signal, true, true, true);
                   } catch (error) {
                     report.blockers.push({
                       path,
@@ -937,8 +937,24 @@ export class SessionStorage {
         signal,
         idleDependencies,
         async () => {
-          if (!exclusive || !sessionId || this.blocked(project.id, sessionId))
+          if (!exclusive || this.blocked(project.id, sessionId))
             throw new Error('Dependency writer exclusion unavailable');
+          if (sessionId === null) {
+            // Orphans already passed the week-long registration grace period
+            // under the project-wide fence. Check ownership again after hashing.
+            const owners = await this.deps.listSessions();
+            if (
+              owners.some(
+                (s) =>
+                  s.worktree === path || legacySessionCodePath(s.worktree, s.sessionId) === path,
+              ) ||
+              (await this.safeRoot(project, path)) !== root ||
+              !(await this.registrations(root, git)).has(path) ||
+              this.blocked(project.id, null)
+            )
+              throw new Error('Orphan registration or owner changed');
+            return;
+          }
           const latest = await this.deps.activity(sessionId);
           const fresh = (await this.deps.listSessions()).find((s) => s.sessionId === sessionId);
           if (
