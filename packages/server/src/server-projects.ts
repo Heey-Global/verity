@@ -49,7 +49,6 @@ import {
 } from './server-types.js';
 import { createProjectViewerRights } from './project-viewer-rights.js';
 import {
-  activeRebuildRefusal,
   alreadyProvisioning,
   describeRecreateFailure,
   projectLabel,
@@ -980,11 +979,6 @@ export function installProjects(
       if (project.state === 'cloning' || project.state === 'container_starting') {
         reply.code(409);
         return { error: `project ${id} is already provisioning` };
-      }
-      const rebuilding = activeRebuildRefusal(project);
-      if (rebuilding) {
-        reply.code(409);
-        return rebuilding;
       }
       const body = parseRecreateContainerBody(request.body);
       let snapshot = await projectActivity(id);

@@ -64,16 +64,17 @@ it('names the project, not its ID, when a running dev server refuses a recreate'
 // Observed: a second "Rebuild image" while the first still ran came back as a
 // bare "internal error", although the rebuild itself went on fine.
 describe('a rebuild already under way', () => {
-  it('is refused as already rebuilding before it reaches the provisioner', async () => {
-    await project('p-rebuilding', { provisionWarning: PROJECT_IMAGE_REBUILDING_WARNING });
-    const recreateContainer = vi.fn();
+  // The stored notice outlives a crashed rebuild; it must never block the
+  // rebuild that would repair it. Only the running operation refuses.
+  it('does not refuse on a rebuild notice alone', async () => {
+    const record = await project('p-stale', { provisionWarning: PROJECT_IMAGE_REBUILDING_WARNING });
+    const recreateContainer = vi.fn(async () => record);
     const res = await recreate(
       { provisioner: { provision: vi.fn(), recreateContainer } },
-      'p-rebuilding',
+      'p-stale',
     );
-    expect(res.statusCode).toBe(409);
-    expect(res.json()).toMatchObject({ code: 'already_rebuilding' });
-    expect(recreateContainer).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+    expect(recreateContainer).toHaveBeenCalledOnce();
   });
 
   it('is reported as already rebuilding when the provisioner holds the project', async () => {
@@ -117,6 +118,19 @@ describe('failures the provisioner did not classify', () => {
     expect(res.json().error).toBe(
       `Recreating the sandbox of “${record.name}” failed: docker: container name already in use`,
     );
+  });
+
+  it('keeps credentials in the failure out of the answer', async () => {
+    await project('p-secret');
+    const recreateContainer = vi.fn(async () => {
+      throw new Error('git fetch https://x-access-token:ghs_abcdef123456@github.com/o/r failed');
+    });
+    const res = await recreate(
+      { provisioner: { provision: vi.fn(), recreateContainer } },
+      'p-secret',
+    );
+    expect(res.statusCode).toBe(500);
+    expect(res.json().error).not.toContain('ghs_abcdef123456');
   });
 });
 

@@ -1,10 +1,10 @@
 // What a refused or failed sandbox recreate tells its caller. The Sandbox page
 // shows these texts as they are, so each one names the project and what to do,
 // and none of them is the bare "internal error" the generic handler returns.
-import { PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
 import type { ProjectRecord } from '@verity/store';
 
 import { PreviewShareConflictError } from './preview-network-policy.js';
+import { redactCheckoutOutput } from './session-repositories.js';
 
 /** A stable reason beside the text, for clients that act on it. */
 export type RecreateRefusalCode = 'already_rebuilding' | 'project_active' | 'preview_conflict';
@@ -21,23 +21,13 @@ export function projectLabel(project: Pick<ProjectRecord, 'id' | 'name'>): strin
 }
 
 /**
- * A rebuild already under way, also one started from another device: the page
- * there knew nothing of it and offered the button. A second request used to
- * reach the replacement while the first one ran and fail as an internal error.
+ * The provisioner's own refusal while another provision of the project runs,
+ * such as a rebuild started from another device. Decided by the running
+ * operation, not by the stored rebuild notice: a notice left behind by a
+ * crashed rebuild must never block the rebuild that repairs it.
  */
-export function activeRebuildRefusal(
-  project: Pick<ProjectRecord, 'id' | 'name' | 'provisionWarning'>,
-): RecreateRefusal | undefined {
-  if (project.provisionWarning !== PROJECT_IMAGE_REBUILDING_WARNING) return undefined;
-  return {
-    code: 'already_rebuilding',
-    error: `A rebuild of ${projectLabel(project)} is already running. The sandbox keeps running until it is done.`,
-  };
-}
-
-/** The provisioner's own refusal when another provision holds the project. */
 export function alreadyProvisioning(error: Error): boolean {
-  return /\bis already provisioning\b|\balready has a mutation in progress\b/u.test(error.message);
+  return /\bis already provisioning\b/u.test(error.message);
 }
 
 /** The names of the dev servers a recreate would stop, for the refusal text. */
@@ -83,7 +73,8 @@ export function describeRecreateFailure(
         error: `${projectLabel(project)} is shared as a preview — stop sharing it, then recreate`,
       },
     };
-  let first = (message.split('\n')[0] ?? '').trim();
+  // Docker and Git messages can carry credentials in URLs or as tokens.
+  let first = redactCheckoutOutput((message.split('\n')[0] ?? '').trim());
   for (const secret of [
     process.env.GITHUB_TOKEN,
     process.env.GH_TOKEN,
