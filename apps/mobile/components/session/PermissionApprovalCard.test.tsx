@@ -19,6 +19,7 @@ it.each([
   ['an input with an unknown field', { plan: '# Ship it', allowedPrompts: ['run tests'] }],
   ['an empty plan', { plan: '' }],
 ])('words ExitPlanMode as implementation approval for %s', async (_case, input) => {
+  const unread = 'allowedPrompts' in input;
   await render(
     <PermissionApprovalCard
       sessionId="s1"
@@ -32,4 +33,6 @@ it.each([
   expect(screen.getByText(EXIT_PLAN_MODE_CAVEAT)).toBeTruthy();
   expect(screen.getByText('Approve plan')).toBeTruthy();
   expect(screen.queryByText('Allow once')).toBeNull();
+  // A field nothing words (it may widen what the agent can do) stays in view.
+  if (unread) expect(screen.getByText(/run tests/)).toBeTruthy();
 });
