@@ -53,8 +53,11 @@ it('recognizes the registered Knowledge tool in the approval card', () => {
   const registeredName = gateway.match(/(\w+): knowledgeToolRequestSchema/)?.[1];
   expect(registeredName).toBeDefined();
   const screen = readFileSync(
-    new URL('../../../../apps/mobile/app/session/[id].tsx', import.meta.url),
+    new URL(
+      '../../../../apps/mobile/components/session/PermissionApprovalCard.tsx',
+      import.meta.url,
+    ),
     'utf8',
   );
-  expect(screen.match(/const isKnowledge = pending\.tool === '([^']+)'/)?.[1]).toBe(registeredName);
+  expect(screen.match(/const isKnowledge = tool === '([^']+)'/)?.[1]).toBe(registeredName);
 });

@@ -6,7 +6,9 @@ import {
   brokeredHttpSummary,
   brokeredHttpTitle,
 } from './brokeredHttpSummary.js';
+import { exitPlanModeSummary, publishProgressSummary } from './agentToolSummaries.js';
 import { calendarChangeSummary } from './calendarChangeSummary.js';
+import { diagnosticsApprovalSummary } from './diagnosticsApprovalSummary.js';
 import { dockerRequestSummary } from './dockerRequestSummary.js';
 import { gmailSendSummary } from './gmailSendSummary.js';
 import {
@@ -210,6 +212,51 @@ function summarize(
     return {
       title: `Read ${String(recent.count)} recent messages from session ${recent.sessionId}?`,
       lines: [],
+    };
+  const diagnostics = tool === 'verity_diagnostics' ? diagnosticsApprovalSummary(input) : null;
+  if (diagnostics !== null)
+    return {
+      title: diagnostics.title,
+      // The summariser rejects any field it does not word, so nothing is left out.
+      covered: true,
+      lines: [
+        { kind: 'text', text: diagnostics.period },
+        ...diagnostics.scope.map((text) => ({ kind: 'text' as const, text })),
+        { kind: 'text', text: diagnostics.explanation },
+      ],
+    };
+  const publish = tool === 'verity_publish_session_progress' ? publishProgressSummary(input) : null;
+  if (publish !== null)
+    return {
+      title: publish.title,
+      covered: true,
+      lines: [
+        { kind: 'text', text: publish.summary },
+        ...(publish.blocker === undefined
+          ? []
+          : [{ kind: 'text' as const, text: `Blocker: ${publish.blocker}` }]),
+        ...(publish.requiredDecision === undefined
+          ? []
+          : [{ kind: 'text' as const, text: `Needs a decision: ${publish.requiredDecision}` }]),
+        { kind: 'text', text: publish.outcome },
+      ],
+    };
+  const exitPlan = tool === 'ExitPlanMode' ? exitPlanModeSummary(input) : null;
+  if (exitPlan !== null)
+    return {
+      title: exitPlan.title,
+      covered: true,
+      // The plan's first line, so Home names what is approved; the card shows it all.
+      lines: [
+        {
+          kind: 'text',
+          text:
+            exitPlan.plan
+              .split('\n')
+              .find((line) => line.trim().length > 0)
+              ?.trim() ?? '',
+        },
+      ],
     };
   const calendar = tool === 'verity_google_calendar' ? calendarChangeSummary(input) : null;
   if (calendar !== null) return { title: calendar.title, lines: [] };

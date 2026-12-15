@@ -15,7 +15,8 @@ it('offers the session allowance for a Docker read', async () => {
       actions={{ allow, deny, deciding: false, disabled: false }}
     />,
   );
-  expect(screen.getByText('Docker · Read logs')).toBeTruthy();
+  expect(screen.getByRole('header', { name: 'Docker: Read logs?' })).toBeTruthy();
+  expect(screen.getByText('Container verity-server')).toBeTruthy();
   expect(screen.getByText('verity-server')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
   await fireEvent.press(

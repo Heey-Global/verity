@@ -162,7 +162,9 @@ it.each([undefined, 'once'] as const)(
     await render(<SecretApprovalCard request={request} decision={decision} />);
 
     const { bodySmall, footnote, subtitle } = darkTheme.typography;
-    expect(screen.getByText('Web request')).toHaveStyle({ fontSize: bodySmall.fontSize });
+    // The shared approval head: the question as its title, the kind and host under it.
+    expect(screen.getByRole('header', { name: 'Use secret HEALTH_TOKEN?' })).toBeTruthy();
+    expect(screen.getByText('Web request · staging.example.com')).toBeTruthy();
     expect(screen.getByText('HEALTH_TOKEN')).toHaveStyle({ fontSize: bodySmall.fontSize });
     expect(screen.getByText('From Doppler · example, stg')).toHaveStyle({
       fontSize: footnote.fontSize,

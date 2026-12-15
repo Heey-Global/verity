@@ -54,7 +54,7 @@ it('binds a temporary approval to the session on the visible card', async () => 
     />,
   );
   expect(screen.queryByText('Allow for one hour')).toBeNull();
-  expect(await screen.findByText('The agent retries automatically after approval.')).toBeTruthy();
+  expect(await screen.findByText(/^The agent retries automatically after approval\./)).toBeTruthy();
   await fireEvent.press(await screen.findByText('Allow for now'));
   expect(client.decideProjectEgress).toHaveBeenCalledWith('p1', {
     requestId: request.id,

@@ -21,10 +21,9 @@ it('shows a network share change in words, with the request one tap away', async
   expect(screen.getByText('Studio NAS › Projects › Briefs › old-kickoff.md')).toBeTruthy();
   expect(screen.getByText(/Verity keeps no copy/)).toBeTruthy();
   expect(screen.queryByTestId('permission-request-details')).toBeNull();
-  await fireEvent.press(screen.getByText('Show full request'));
-  expect(screen.getByTestId('permission-request-details').props.children).toContain(
-    '"expectedVersion": "v1"',
-  );
+  await fireEvent.press(screen.getByText('Show all details'));
+  expect(screen.getByText('Expected version')).toBeTruthy();
+  expect(screen.getByText('v1')).toBeTruthy();
 });
 
 it('shows the destination of a move and a replacement preview', async () => {
@@ -76,4 +75,19 @@ it('shows the approved scope and permanent deletion warning for a folder tree', 
   expect(
     screen.getByText('Deletion is permanent. Verity cannot restore the folder or its contents.'),
   ).toBeTruthy();
+});
+
+it('shows a diagnostics read in words, with the request one tap away', async () => {
+  await render(
+    <PermissionRequestPreview
+      tool="verity_diagnostics"
+      input={{ runtime: { since: '2026-12-14T21:25:00Z', until: '2026-12-14T21:33:00Z' } }}
+    />,
+  );
+  expect(screen.getByTestId('diagnostics-approval')).toBeTruthy();
+  expect(screen.getByText(/Nothing is changed/)).toBeTruthy();
+  expect(screen.queryByTestId('permission-request-details')).toBeNull();
+  await fireEvent.press(screen.getByText('Show all details'));
+  expect(screen.getByText('Since')).toBeTruthy();
+  expect(screen.queryByText(/"since"|[{}]/)).toBeNull();
 });

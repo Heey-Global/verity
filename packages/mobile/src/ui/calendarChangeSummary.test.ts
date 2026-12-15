@@ -53,10 +53,13 @@ it('recognizes the registered Calendar tool in the session approval card', () =>
   const registeredName = gateway.match(/(\w+): googleCalendarRequestSchema/)?.[1];
   expect(registeredName).toBeDefined();
   const screen = readFileSync(
-    new URL('../../../../apps/mobile/app/session/[id].tsx', import.meta.url),
+    new URL(
+      '../../../../apps/mobile/components/session/PermissionApprovalCard.tsx',
+      import.meta.url,
+    ),
     'utf8',
   );
-  const calendarTool = screen.match(/const isCalendar = pending\.tool === '([^']+)'/)?.[1];
+  const calendarTool = screen.match(/const calendar = tool === '([^']+)'/)?.[1];
   expect(calendarTool).toBe(registeredName);
 });
 

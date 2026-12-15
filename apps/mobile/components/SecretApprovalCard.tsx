@@ -2,6 +2,7 @@ import type { AgentEvent } from '@verity/events';
 import {
   brokeredAuthSentence,
   brokeredHttpSummary,
+  permissionSummary,
   plaintextReasonSentence,
   secretDeliveryOf,
   secretPlaintextEntries,
@@ -18,22 +19,22 @@ import {
 } from '@verity/mobile';
 import { useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
-import { StyleSheet, useUnistyles } from 'react-native-unistyles';
+import { StyleSheet } from 'react-native-unistyles';
 
-import { Icon } from './Icon';
+import { approvalIcon, approvalLeading } from './approval/approvalLeading';
+import { verdictLeading } from './network/firewallLeading';
 import { PermissionRequestDetails } from './session/PermissionRequestDetails';
 import { SecretDestinationRemember, useMayRememberDestination } from './SecretDestinationRemember';
 import type { ReopenableStatus } from '../hooks/useReopenableSecretApprovals';
 import {
+  ApprovalCard,
   ApprovalFlow,
+  ApprovalNote,
   Button,
-  Card,
   HintBox,
-  IconButton,
-  PinnedScroll,
   Row,
-  StatusTag,
   Text,
+  type ApprovalAction,
 } from './ui';
 
 type Request = Pick<PendingPermission, 'tool' | 'input' | 'secretSource'>;
@@ -133,7 +134,6 @@ export function SecretApprovalCard({
   /** Hides a waiting request from above the composer. It decides nothing. */
   onDismiss?: (() => void) | undefined;
 }) {
-  const { theme } = useUnistyles();
   const [expanded, setExpanded] = useState(false);
   const pending = decision === undefined;
   const isHttp = request.tool === 'verity_http_request';
@@ -174,272 +174,243 @@ export function SecretApprovalCard({
   const renamed = cli?.secrets.some(
     (secret) => secret.injection === 'file' || secret.env !== secret.secretAlias,
   );
-  return (
-    <Card stacked attention={pending} pinned={actions !== undefined}>
-      <View
-        style={styles.heading}
-        accessibilityRole={pending ? 'alert' : undefined}
-        accessibilityLabel={
-          pending
-            ? `Approval required for ${title ?? (isHttp ? 'a web request' : 'a program')}`
-            : undefined
-        }
-      >
-        <View style={styles.title}>
-          <Icon
-            name={
-              pending
-                ? 'shield'
-                : decision === 'denied' || decision === 'save_failed'
-                  ? 'x-circle'
-                  : 'check-circle'
-            }
-            color={
-              pending || decision === 'denied' || decision === 'save_failed'
-                ? theme.colors.attention
-                : theme.colors.success
-            }
-          />
-          <Text variant="bodySmall" style={styles.emphasis}>
-            {title ?? (isHttp ? 'Web request' : 'Run a program')}
-          </Text>
-        </View>
-        <View style={styles.status}>
-          <StatusTag
-            intent={
-              pending || decision === 'denied' || decision === 'save_failed'
-                ? 'needsSetup'
-                : 'ready'
-            }
-            label={
-              pending
-                ? 'Approval required'
-                : reopen?.status === 'expired'
-                  ? 'Not used in time'
-                  : labels[decision]
-            }
-          />
-        </View>
-        {onDismiss ? (
-          <IconButton
-            icon="x"
-            accessibilityLabel="Hide request. It stays open in the chat."
-            onPress={onDismiss}
-          />
-        ) : null}
-      </View>
-      <Body pinned={actions !== undefined}>
-        {destination === undefined ? (
-          <>
-            {sourceLabel !== undefined ? (
-              <Text variant="footnote" tone="muted" selectable>
-                {spellOutBidiControls(sourceLabel)}
-              </Text>
-            ) : null}
-            <PermissionRequestDetails input={request.input} inline={actions !== undefined} />
-          </>
-        ) : (
-          <ApprovalFlow
-            from={{
-              icon: 'key',
-              title: (
-                <Text variant="bodySmall" style={styles.emphasis} selectable>
-                  {spellOutValue(aliases.join(', '))}
-                </Text>
-              ),
-              detail:
-                sourceLabel !== undefined ? (
-                  <Text variant="footnote" tone="muted" selectable>
-                    {spellOutValue(sourceLabel)}
-                  </Text>
-                ) : undefined,
-            }}
-            to={{
-              icon: isHttp ? 'globe' : 'terminal',
-              title: (
-                <Text
-                  variant={isHttp ? 'bodySmall' : 'code'}
-                  style={isHttp ? styles.emphasis : styles.compactCode}
-                  selectable
-                >
-                  {isHttp ? spellOutValue(destination) : destination}
-                </Text>
-              ),
-              detail: http ? (
-                <Text variant="footnote" tone="muted" selectable>
-                  {transfer}
-                </Text>
-              ) : undefined,
-            }}
-          />
-        )}
-        {destination !== undefined ? (
-          <View style={styles.details}>
-            {pending && http ? (
-              <Text variant="subtitle" tone="default">
-                {spellOutValue(
-                  `Verity ${http.auth.kind === 'jwt' ? 'signs a request' : 'signs in'} to ${http.host} for the agent. The agent sees the answer, never the secret.`,
-                )}
-              </Text>
-            ) : null}
-            {pending && cli && renamed ? (
-              <Text variant="subtitle" tone="default" selectable>
-                {spellOutBidiControls(trustedCliInjectionSummary(cli))}
-              </Text>
-            ) : null}
-            <Button
-              label={expanded ? 'Hide technical details' : 'Show technical details'}
-              variant="text"
-              size="small"
-              icon={expanded ? 'chevron-up' : 'chevron-down'}
-              onPress={() => setExpanded(!expanded)}
-            />
-            {expanded ? (
-              <DetailsBox pinned={actions !== undefined}>
-                {http ? (
-                  <>
-                    <Text variant="code" style={styles.compactCode} selectable>
-                      {http.method} {http.host}
-                      {http.path}
-                    </Text>
-                    {http.body !== null ? (
-                      <Text variant="code" style={styles.compactCode} selectable>
-                        {spellOutBidiControls(http.body)}
-                      </Text>
-                    ) : null}
-                    <Text variant="subtitle" tone="default" selectable>
-                      {brokeredAuthSentence(http)}
-                    </Text>
-                  </>
-                ) : cli ? (
-                  <>
-                    <Text variant="code" style={styles.compactCode} selectable>
-                      {trustedCliCommandLine(cli)}
-                    </Text>
-                    <Text variant="subtitle" tone="default" selectable>
-                      {spellOutBidiControls(trustedCliInjectionSummary(cli))}
-                    </Text>
-                    {cli.entryScript ? (
-                      <Text variant="subtitle" tone="default" selectable>
-                        {spellOutBidiControls(
-                          `Entry script: ${cli.entryScript.path} (SHA-256 ${cli.entryScript.sha256}, ${cli.entryScript.loading} loading)`,
-                        )}
-                      </Text>
-                    ) : null}
-                  </>
-                ) : null}
-              </DetailsBox>
-            ) : null}
-          </View>
-        ) : null}
-        {pending && reported !== null ? <PlaceholderRows entries={reported} /> : null}
-        {pending && cli && delivery === null && pendingDetails === undefined ? (
-          <View style={styles.hint}>
-            <Icon name="info" size={16} color={theme.colors.textMuted} />
-            <Text variant="subtitle" tone="default" style={styles.noteText}>
-              The program gets the secret itself, not just the result.
-            </Text>
-          </View>
-        ) : null}
-      </Body>
-      {pending && pendingDetails !== undefined ? pendingDetails : null}
-      {/* Outside the scrolling body, so a warning stays in view next to its button. */}
-      {pending && reported !== null ? <PlaintextWarning entries={reported} /> : null}
-      {pending && unreadable ? (
-        <HintBox
-          title="Update the app"
-          message="This version cannot read how the secrets reach the program, so it cannot allow this request."
-        />
-      ) : null}
-      {offer !== null && mayRemember !== undefined ? (
-        <SecretDestinationRemember
-          offer={offer}
-          mayRemember={mayRemember}
-          remember={remember}
-          onRememberChange={setRemember}
-          disabled={actions?.disabled ?? true}
-        />
-      ) : null}
-      {actions ? (
-        <>
-          <View style={styles.actions}>
-            <Button
-              label="Deny"
-              variant="secondary"
-              size="small"
-              icon="x"
-              disabled={actions.disabled}
-              onPress={actions.deny}
-            />
-            {actions.allowUnavailable ? null : (
-              <Button
-                label={`${
-                  plaintext
-                    ? actions.signed && actions.allowLabel !== undefined
-                      ? `${actions.allowLabel} plaintext`
-                      : 'Allow plaintext once'
-                    : remembering
-                      ? 'Allow and remember'
-                      : (actions.allowLabel ?? 'Allow once')
-                }${actions.signed ? ' with Face ID' : ''}`}
-                size="small"
-                icon="check"
-                disabled={
+  const pinned = actions !== undefined;
+  const subject = title ?? (isHttp ? 'a web request' : 'a program');
+  const allowLabel = `${
+    plaintext
+      ? actions?.signed && actions.allowLabel !== undefined
+        ? `${actions.allowLabel} plaintext`
+        : 'Allow plaintext once'
+      : remembering
+        ? 'Allow and remember'
+        : (actions?.allowLabel ?? 'Allow once')
+  }${actions?.signed ? ' with Face ID' : ''}`;
+  const decisions: ApprovalAction[] = actions
+    ? [
+        { label: 'Deny', icon: 'x', disabled: actions.disabled, onPress: actions.deny },
+        ...(actions.allowUnavailable
+          ? []
+          : [
+              {
+                label: allowLabel,
+                variant: 'primary' as const,
+                icon: 'check' as const,
+                disabled:
                   actions.disabled ||
                   unreadable ||
-                  (plaintext && actions.allowPlaintext === undefined)
-                }
-                loading={actions.deciding}
-                onPress={() =>
+                  (plaintext && actions.allowPlaintext === undefined),
+                loading: actions.deciding,
+                onPress: () =>
                   plaintext
                     ? actions.allowPlaintext?.()
                     : remembering && actions.allowAndRemember
                       ? actions.allowAndRemember()
-                      : actions.allow()
-                }
-              />
-            )}
-          </View>
-          {!actions.onceOnly && scopes.length > 0 ? (
-            <View style={styles.actions}>
-              {scopes.includes('session') ? (
-                <Button
-                  label="Allow this session"
-                  variant="secondary"
-                  size="small"
-                  disabled={actions.disabled}
-                  onPress={() => actions.allow('session')}
-                />
-              ) : null}
-              {scopes.includes('project') ? (
-                <Button
-                  label="Allow in project for 30 days"
-                  variant="secondary"
-                  size="small"
-                  disabled={actions.disabled}
-                  onPress={() => actions.allow('project')}
-                />
-              ) : null}
-            </View>
+                      : actions.allow(),
+              },
+            ]),
+      ]
+    : reopen
+      ? [
+          {
+            label: 'Review again',
+            accessibilityHint: 'Asks you to decide again. It does not run the action.',
+            icon: 'rotate-ccw',
+            loading: reopen.working,
+            disabled: reopen.disabled,
+            onPress: reopen.onPress,
+          },
+        ]
+      : [];
+  const wider: ApprovalAction[] =
+    actions && !actions.onceOnly
+      ? [
+          ...(scopes.includes('session')
+            ? [
+                {
+                  label: 'Allow this session',
+                  disabled: actions.disabled,
+                  onPress: () => actions.allow('session'),
+                },
+              ]
+            : []),
+          ...(scopes.includes('project')
+            ? [
+                {
+                  label: 'Allow in project for 30 days',
+                  disabled: actions.disabled,
+                  onPress: () => actions.allow('project'),
+                },
+              ]
+            : []),
+        ]
+      : [];
+  return (
+    <ApprovalCard
+      leading={
+        pending
+          ? approvalLeading(request.tool)
+          : verdictLeading(
+              approvalIcon(request.tool),
+              decision === 'denied' || decision === 'save_failed' ? 'denied' : 'allowed',
+            )
+      }
+      title={title ?? permissionSummary(request.tool, request.input).title}
+      subtitle={
+        http
+          ? spellOutValue(`Web request · ${http.host}`)
+          : cli
+            ? 'Runs a program with project secrets'
+            : sourceLabel !== undefined
+              ? spellOutValue(sourceLabel)
+              : undefined
+      }
+      status={
+        pending
+          ? undefined
+          : {
+              intent: decision === 'denied' || decision === 'save_failed' ? 'needsSetup' : 'ready',
+              label: reopen?.status === 'expired' ? 'Not used in time' : labels[decision],
+            }
+      }
+      attention={pending}
+      pinned={pinned}
+      bodyTestID={pinned ? 'secret-approval-body' : undefined}
+      alertLabel={pending ? `Approval required for ${subject}` : undefined}
+      onDismiss={onDismiss}
+      actions={decisions}
+      moreActions={wider}
+      footer={
+        <>
+          {pending && pendingDetails !== undefined ? pendingDetails : null}
+          {/* Outside the scrolling body, so a warning stays in view next to its button. */}
+          {pending && reported !== null ? <PlaintextWarning entries={reported} /> : null}
+          {pending && unreadable ? (
+            <HintBox
+              title="Update the app"
+              message="This version cannot read how the secrets reach the program, so it cannot allow this request."
+            />
           ) : null}
+          {offer !== null && mayRemember !== undefined ? (
+            <SecretDestinationRemember
+              offer={offer}
+              mayRemember={mayRemember}
+              remember={remember}
+              onRememberChange={setRemember}
+              disabled={actions?.disabled ?? true}
+            />
+          ) : null}
+          {reopen?.error ? <Text tone="attention">{reopen.error}</Text> : null}
         </>
-      ) : null}
-      {reopen ? (
-        <View style={styles.reopen}>
+      }
+    >
+      {destination === undefined ? (
+        <>
+          {sourceLabel !== undefined ? (
+            <Text variant="footnote" tone="muted" selectable>
+              {spellOutBidiControls(sourceLabel)}
+            </Text>
+          ) : null}
+          <PermissionRequestDetails input={request.input} inline={actions !== undefined} />
+        </>
+      ) : (
+        <ApprovalFlow
+          from={{
+            icon: 'key',
+            title: (
+              <Text variant="bodySmall" style={styles.emphasis} selectable>
+                {spellOutValue(aliases.join(', '))}
+              </Text>
+            ),
+            detail:
+              sourceLabel !== undefined ? (
+                <Text variant="footnote" tone="muted" selectable>
+                  {spellOutValue(sourceLabel)}
+                </Text>
+              ) : undefined,
+          }}
+          to={{
+            icon: isHttp ? 'globe' : 'terminal',
+            title: (
+              <Text
+                variant={isHttp ? 'bodySmall' : 'code'}
+                style={isHttp ? styles.emphasis : styles.compactCode}
+                selectable
+              >
+                {isHttp ? spellOutValue(destination) : destination}
+              </Text>
+            ),
+            detail: http ? (
+              <Text variant="footnote" tone="muted" selectable>
+                {transfer}
+              </Text>
+            ) : undefined,
+          }}
+        />
+      )}
+      {destination !== undefined ? (
+        <View style={styles.details}>
+          {pending && http ? (
+            <Text variant="subtitle" tone="default">
+              {spellOutValue(
+                `Verity ${http.auth.kind === 'jwt' ? 'signs a request' : 'signs in'} to ${http.host} for the agent. The agent sees the answer, never the secret.`,
+              )}
+            </Text>
+          ) : null}
+          {pending && cli && renamed ? (
+            <Text variant="subtitle" tone="default" selectable>
+              {spellOutBidiControls(trustedCliInjectionSummary(cli))}
+            </Text>
+          ) : null}
           <Button
-            label="Review again"
-            accessibilityHint="Asks you to decide again. It does not run the action."
-            variant="secondary"
+            label={expanded ? 'Hide technical details' : 'Show technical details'}
+            variant="text"
             size="small"
-            icon="rotate-ccw"
-            loading={reopen.working}
-            disabled={reopen.disabled}
-            onPress={reopen.onPress}
+            icon={expanded ? 'chevron-up' : 'chevron-down'}
+            onPress={() => setExpanded(!expanded)}
           />
-          {reopen.error ? <Text tone="attention">{reopen.error}</Text> : null}
+          {expanded ? (
+            <DetailsBox pinned={actions !== undefined}>
+              {http ? (
+                <>
+                  <Text variant="code" style={styles.compactCode} selectable>
+                    {http.method} {http.host}
+                    {http.path}
+                  </Text>
+                  {http.body !== null ? (
+                    <Text variant="code" style={styles.compactCode} selectable>
+                      {spellOutBidiControls(http.body)}
+                    </Text>
+                  ) : null}
+                  <Text variant="subtitle" tone="default" selectable>
+                    {brokeredAuthSentence(http)}
+                  </Text>
+                </>
+              ) : cli ? (
+                <>
+                  <Text variant="code" style={styles.compactCode} selectable>
+                    {trustedCliCommandLine(cli)}
+                  </Text>
+                  <Text variant="subtitle" tone="default" selectable>
+                    {spellOutBidiControls(trustedCliInjectionSummary(cli))}
+                  </Text>
+                  {cli.entryScript ? (
+                    <Text variant="subtitle" tone="default" selectable>
+                      {spellOutBidiControls(
+                        `Entry script: ${cli.entryScript.path} (SHA-256 ${cli.entryScript.sha256}, ${cli.entryScript.loading} loading)`,
+                      )}
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
+            </DetailsBox>
+          ) : null}
         </View>
       ) : null}
-    </Card>
+      {pending && reported !== null ? <PlaceholderRows entries={reported} /> : null}
+      {pending && cli && delivery === null && pendingDetails === undefined ? (
+        <ApprovalNote>The program gets the secret itself, not just the result.</ApprovalNote>
+      ) : null}
+    </ApprovalCard>
   );
 }
 
@@ -491,37 +462,14 @@ function DetailsBox({ pinned, children }: { pinned: boolean; children: ReactNode
   );
 }
 
-function Body({ pinned, children }: { pinned: boolean; children: ReactNode }) {
-  return pinned ? <PinnedScroll testID="secret-approval-body">{children}</PinnedScroll> : children;
-}
-
 const styles = StyleSheet.create((theme) => ({
-  heading: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'flex-start',
-    gap: theme.spacing.sm,
-  },
-  title: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
   emphasis: { fontFamily: theme.fonts.semibold },
   compactCode: {
     fontSize: theme.typography.subtitle.fontSize,
     lineHeight: theme.typography.subtitle.lineHeight,
   },
-  status: { marginLeft: 'auto' },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
   details: { alignItems: 'flex-start', gap: theme.spacing.sm },
   detailScroll: { alignSelf: 'stretch', maxHeight: 220 },
   detailInline: { alignSelf: 'stretch' },
   detailContent: { gap: theme.spacing.sm },
-  reopen: { alignItems: 'flex-start', gap: theme.spacing.xs },
-  hint: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: theme.spacing.sm,
-    padding: theme.spacing.md,
-    borderRadius: theme.radius.md,
-    backgroundColor: theme.colors.surfaceAlt,
-  },
-  noteText: { flexShrink: 1 },
 }));

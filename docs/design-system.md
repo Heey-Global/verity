@@ -539,6 +539,38 @@ when the server answers again.
   `Disclosure` (`Technical details`) with `Copy`. The sheet's single primary
   button is `Try now`. Raw transport output never appears outside it.
 
+### 5.11 Approval card
+
+Every request a person decides — a tool approval, a secret, network access, a
+plan, a QA mandate, a project request — is drawn by `ApprovalCard`
+(`components/ui/ApprovalCard.tsx`). A card does not draw its own head or button
+row; `__tests__/approval-card-guard.test.ts` enforces this for every component
+named `…ApprovalCard`, `…ApprovalPrompt`, `PinnedPlan` or `…InquiryCards`.
+
+- **Head:** `CardHead` with the subject's icon (`approvalLeading(tool)`, the
+  neutral `tool` icon for anything unknown) and the request's state as the
+  tile's bottom mark — `?` while it waits, a check once allowed, an `x` once
+  denied, the same marks as the firewall's (`verdictLeading`). The title is the
+  question in plain words, taken from `permissionSummary` so Home and the
+  session never word one request differently. One line under it says what or
+  where (`Web request · api.example.com`, `Read only · 14 Dec, 22:25–22:33`).
+  The status tag sits right: `Approval required`, or `Ready for review` for a
+  plan.
+- **Content:** what moves where as an `ApprovalFlow`, the request's fields as
+  readable fields (labels in words, `Yes`/`No`, local times, numbered lists,
+  indented groups, commands in code type), one `ApprovalNote` on what approving
+  does or leaves alone, and `Show all details` for every field behind a
+  summary. Never JSON, not even as a fallback.
+- **Decisions:** one row, right-aligned, the main action last and primary
+  (`Allow once`, `Always allow`, `Share`, `Implement`); `Deny` first with an
+  `x`. A wider grant (`Allow this session`) goes in a second row below. A
+  warning that belongs next to its button, or the error of the last decision,
+  goes in the footer, which stays outside the scrolling part.
+- **Pinned above the composer:** at most 60 % of the session column (the plan
+  card measures the window above the keyboard instead); the content scrolls
+  inside, head and decisions stay in view. A tap on the head folds the card to
+  head, footer and decisions, with a chevron that shows which way it opens.
+
 ## 6. Patterns
 
 ### 6.1 Settings screen

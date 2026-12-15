@@ -2,20 +2,17 @@ import {
   BranchSwitcherSheet,
   EngineSwitcherSheet,
 } from '../../components/session/SessionSwitchers';
-import { PermissionRequestPreview } from '../../components/session/PermissionRequestPreview';
-import { GmailSendPreview } from '../../components/session/GmailSendPreview';
 import { TranscriptPositionCover } from '../../components/TranscriptPositionCover';
 import { SessionPeopleProvider, useMessageSender } from '../../components/SessionPeople';
 import { NetworkApprovalPrompt } from '../../components/NetworkApprovalPrompt';
 import * as Requests from '../../components/session/SessionRequests';
-import { hasToolApprovalCard, ToolApprovalCard } from '../../components/ToolApprovalCard';
+import { PermissionPrompt } from '../../components/session/PermissionPrompt';
 import { mockupBarView, mockupRoundView, qaAssignmentView } from '@verity/mobile';
 import { connectionFailureKind, projectTitle } from '@verity/mobile';
 import { Card, CardHead } from '../../components/ui/Card';
 import { StatusTag } from '../../components/ui/Status';
 import { McpAppCard } from '../../components/McpAppCard';
 import { QAApprovalCard } from '../../components/QAApprovalCard';
-import { SchedulingApprovalEditor } from '../../components/SchedulingApprovalEditor';
 import { AssistantSchedulingOverview } from '../../components/AssistantSchedulingBar';
 import { SchedulingRequestsCard } from '../../components/SchedulingRequestsCard';
 import {
@@ -44,7 +41,6 @@ import {
   useGoogleAccountPicker,
   googleAccountSupports,
 } from '../../components/settings/GoogleAccountPicker';
-import { MatrixSendPreview } from '../../components/ui/MatrixSendPreview';
 import { Button } from '../../components/ui/Button';
 import { SessionBanner } from '../../components/session/SessionBanner';
 import { SessionHeaderTitle } from '../../components/session/SessionHeaderTitle';
@@ -68,7 +64,6 @@ import {
   markFirstSessionRender,
   markInitialListLoad,
 } from '../../lib/sessionSwitchTiming';
-import { beginSessionSwitch, type SwitchTiming } from '@verity/mobile';
 import { markSessionSwitch, sessionSwitchTiming } from '@verity/mobile';
 import { PinnedPlan } from '../../components/PinnedPlan';
 import {
@@ -113,7 +108,6 @@ import {
   type UserTextMessage,
   agentEventDescriptor,
   splitNoticeText,
-  briefingExtent,
   formatChoiceAnswer,
   planProposal,
   planProposalRevision,
@@ -125,13 +119,6 @@ import {
   START_PLANNING_TOOL,
   freezeTranscriptTail,
   frozenTranscriptRows,
-  gmailSendSummary,
-  matrixSendSummary,
-  calendarChangeSummary,
-  schedulingApprovalSummary,
-  schedulingCardDecision,
-  schedulingCardEdit,
-  type SchedulingCardEdit,
   isSessionImageFilePath,
   groupRows,
   reconcileTranscriptRows,
@@ -145,19 +132,6 @@ import {
   rateLimitNoticeTone,
   rowKey,
   rowRecycleType,
-  permissionSummary,
-  listSessionsSentence,
-  listSessionsSummary,
-  permissionInputText,
-  knowledgePublishSummary,
-  packageInstallSummary,
-  packageInstallDecision,
-  KNOWLEDGE_PUBLISH_EXPLANATION,
-  sessionHandoffCaveats,
-  sessionHandoffSummary,
-  sessionProgressSummary,
-  recentSessionMessagesSummary,
-  spellOutBidiControls,
   sessionFileTargetFromLocalLink,
   splitRichText,
   toolCallView,
@@ -180,7 +154,6 @@ import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router
 import {
   createContext,
   memo,
-  type ComponentProps,
   useCallback,
   useContext,
   useEffect,
@@ -218,7 +191,6 @@ import {
 } from '../../components/project/RunningServerCard';
 import { StaticPreviewSheet } from '../../components/project/StaticPreviewSheet';
 import {
-  PinnedScroll,
   pinnedCardLayout,
   SystemNotice,
   SystemNoticeIndicator,
@@ -6005,500 +5977,6 @@ function BookmarksSheet({
   );
 }
 
-// Live and durable tool approvals share this prompt. The server validates scope and execution.
-function PermissionPrompt({
-  sessionId,
-  pending,
-  deciding,
-  dead,
-  approvedForDelivery = false,
-  canAnswer = true,
-  onDecide,
-  onDismiss,
-}: {
-  sessionId: string;
-  pending: PendingPermission;
-  /** Answering runs or refuses the agent's step, so it needs Execute; `null`
-   *  while the person's rights are still being read. */
-  canAnswer?: boolean | null;
-  /** Secret requests only: hides the waiting card from above the composer. */
-  onDismiss?: (() => void) | undefined;
-  /** A decision POST for THIS prompt is in flight — disable the buttons + spin. */
-  deciding: boolean;
-  /** Session can't be resumed (worktree gone) — the prompt is inert. */
-  dead: boolean;
-  /** The decision was saved, but the target has not accepted the turn yet. */
-  approvedForDelivery?: boolean;
-  onDecide: (toolUseId: string, decision: PermissionDecision) => void;
-}) {
-  const { theme } = useUnistyles();
-  // Reuse the transcript's tool summariser so "what am I approving" reads the same
-  // as a tool card: a minimal synthetic ToolCall is enough for the headline/subtitle.
-  const view = toolCallView({
-    name: pending.tool,
-    state: 'running',
-    input: pending.input,
-    createdAt: pending.createdAt,
-    startedAt: pending.createdAt,
-    completedAt: null,
-    description: null,
-  });
-  const allowTiming = useRef<SwitchTiming | undefined>(undefined);
-  useEffect(() => {
-    if (deciding) markSessionSwitch(allowTiming.current, 'allow-spinner-react-commit');
-  }, [deciding]);
-  const active = !deciding && !dead;
-  const allowTouch = (timestamp: number): void => {
-    allowTiming.current = beginSessionSwitch(sessionId, 'permission');
-    markSessionSwitch(allowTiming.current, 'allow-js-touch-start', timestamp);
-  };
-  const isSessionHandoff = pending.tool === 'verity_session_handoff';
-  const isLinkedMessage = pending.tool === 'verity_send_session_message';
-  const isListSessions = pending.tool === 'verity_list_sessions';
-  const isSessionProgress = pending.tool === 'verity_session_progress';
-  const isRecentSessionMessages = pending.tool === 'verity_recent_session_messages';
-  const isMatrix = pending.tool === 'verity_matrix';
-  const isGmail = pending.tool === 'verity_gmail';
-  const isCalendar = pending.tool === 'verity_google_calendar';
-  const isScheduling = pending.tool === 'verity_scheduling';
-  const isKnowledge = pending.tool === 'verity_knowledge';
-  const packageInstall =
-    pending.tool === 'verity_package_install' ? packageInstallSummary(pending.input) : null;
-  const planningTool = planningToolName(pending.tool);
-  const isPresentPlan = planningTool === 'verity_present_plan';
-  const knowledgeSummary = isKnowledge ? knowledgePublishSummary(pending.input) : null;
-  const calendarSummary = isCalendar ? calendarChangeSummary(pending.input) : null;
-  const schedulingSummary = isScheduling ? schedulingApprovalSummary(pending.input) : null;
-  const schedulingEditable = schedulingSummary?.editable ?? null;
-  // Keyed by the prompt, so edits never carry over to the next request's card.
-  const [schedulingDraft, setSchedulingDraft] = useState<{
-    toolUseId: string;
-    edit: SchedulingCardEdit;
-    error?: string;
-  }>();
-  const schedulingEdit =
-    schedulingEditable === null
-      ? null
-      : schedulingDraft?.toolUseId === pending.toolUseId
-        ? schedulingDraft.edit
-        : schedulingCardEdit(schedulingEditable);
-  const handoffSummary = isSessionHandoff ? sessionHandoffSummary(pending.input) : null;
-  const linkedMessage =
-    isLinkedMessage &&
-    typeof pending.input === 'object' &&
-    pending.input !== null &&
-    !Array.isArray(pending.input) &&
-    typeof (pending.input as Record<string, unknown>).targetSessionId === 'string' &&
-    typeof (pending.input as Record<string, unknown>).message === 'string'
-      ? (pending.input as { targetSessionId: string; message: string })
-      : null;
-  const listingSummary = isListSessions ? listSessionsSummary(pending.input) : null;
-  const progressSummary = isSessionProgress ? sessionProgressSummary(pending.input) : null;
-  const recentSummary = isRecentSessionMessages
-    ? recentSessionMessagesSummary(pending.input)
-    : null;
-  const matrixSummary = isMatrix ? matrixSendSummary(pending.input) : null;
-  const gmailSummary = isGmail ? gmailSendSummary(pending.input) : null;
-  const grantInput =
-    typeof pending.input === 'object' && pending.input !== null && !Array.isArray(pending.input)
-      ? (pending.input as Record<string, unknown>)
-      : undefined;
-  const googleAccount = grantInput?.googleAccount;
-  const googleAccountEmail =
-    typeof googleAccount === 'object' &&
-    googleAccount !== null &&
-    'email' in googleAccount &&
-    typeof googleAccount.email === 'string'
-      ? googleAccount.email
-      : null;
-  const brokeredRequestDetails =
-    (isSessionHandoff && handoffSummary === null) ||
-    (isLinkedMessage && linkedMessage === null) ||
-    (isListSessions && listingSummary === null) ||
-    (isSessionProgress && progressSummary === null) ||
-    (isRecentSessionMessages && recentSummary === null) ||
-    (isMatrix && matrixSummary === null) ||
-    (isGmail && gmailSummary === null) ||
-    (isCalendar && calendarSummary === null) ||
-    (isScheduling && schedulingSummary === null) ||
-    (isKnowledge && knowledgeSummary === null)
-      ? permissionInputText(pending.input)
-      : null;
-  // The fallback path only — `brokeredRequestDetails` is non-null exactly when no summariser
-  // read the input. The caveats are about the TOOL, not about the request, so an input that
-  // could not be parsed does not make them less true; it makes them more necessary. Hence
-  // `null` passed to each: there is no summary to read, the tool name is the whole input, and
-  // the card still says what approving does rather than showing raw JSON and nothing else.
-  //
-  const brokeredRequestCaveats =
-    brokeredRequestDetails === null
-      ? null
-      : isKnowledge
-        ? KNOWLEDGE_PUBLISH_EXPLANATION
-        : isSessionHandoff
-          ? sessionHandoffCaveats(null)
-          : isListSessions
-            ? listSessionsSentence(null)
-            : null;
-  // One row per brokered card rather than a ternary chain in the header: each summariser
-  // owns its own headline, first match wins in the order they are parsed above, and the next
-  // tool adds a line here instead of another level of nesting. The fallback names the tool,
-  // which is all that is known when no summariser recognised the input.
-  // Home's inbox titles the same request from the same function, so the two
-  // never word one approval differently.
-  const cardTitle = permissionSummary(pending.tool, pending.input, { approvedForDelivery }).title;
-  const allow = (scope?: 'session' | 'project' | 'forever'): void => {
-    if (!active) return;
-    if (
-      allowTiming.current !== sessionSwitchTiming(sessionId, 'permission') ||
-      allowTiming.current?.phases.some((p) => p.phase === 'allow-js-press-handler')
-    )
-      allowTiming.current = undefined;
-    allowTiming.current ??= beginSessionSwitch(sessionId, 'permission');
-    markSessionSwitch(allowTiming.current, 'allow-js-press-handler');
-    if (schedulingEditable !== null && schedulingEdit !== null) {
-      const decision = schedulingCardDecision(schedulingEditable, schedulingEdit);
-      if ('error' in decision) {
-        setSchedulingDraft({
-          toolUseId: pending.toolUseId,
-          edit: schedulingEdit,
-          error: decision.error,
-        });
-        return;
-      }
-      onDecide(pending.toolUseId, { behavior: 'allow', ...decision });
-      return;
-    }
-    onDecide(
-      pending.toolUseId,
-      packageInstall !== null
-        ? packageInstallDecision(packageInstall.supported, 'primary')
-        : { behavior: 'allow', ...(scope === undefined ? {} : { scope }) },
-    );
-  };
-  if (hasToolApprovalCard(pending)) {
-    return (
-      <ToolApprovalCard
-        key={pending.toolUseId}
-        request={pending}
-        actions={{
-          disabled: !active || canAnswer !== true,
-          deciding,
-          allow,
-          decide: (decision) => onDecide(pending.toolUseId, decision),
-        }}
-        onDismiss={onDismiss}
-      />
-    );
-  }
-  return (
-    <View
-      style={styles.permissionPrompt}
-      // Announce the whole prompt as one a11y unit so the intent ("approve this
-      // tool") is read before the operator reaches the Allow/Deny buttons.
-      accessibilityRole="alert"
-      accessibilityLabel={
-        packageInstall !== null
-          ? `${cardTitle}. ${spellOutBidiControls(packageInstall.command)}. ${spellOutBidiControls(packageInstall.explanation)} ${packageInstall.denyLabel} or ${packageInstall.allowLabel}.`
-          : isKnowledge
-            ? `${cardTitle} ${KNOWLEDGE_PUBLISH_EXPLANATION}`
-            : `${cardTitle} Allow or deny.`
-      }
-    >
-      <View style={styles.permissionHeader}>
-        <View style={[styles.permissionDot, { backgroundColor: theme.colors.attention }]} />
-        <Text
-          style={styles.permissionTitle}
-          numberOfLines={packageInstall === null ? 1 : undefined}
-        >
-          {cardTitle}
-        </Text>
-        {/* Surface the backend's risk class (#149): `ask` is the escalated case that
-            reaches the operator; show it so the carried signal is visible, not just
-            transported. (`auto` is normally pre-approved upstream, so it's rare here —
-            labelled plainly if it ever arrives.) */}
-        <Text style={styles.permissionRisk}>
-          {packageInstall !== null
-            ? 'Safety'
-            : approvedForDelivery
-              ? 'delivery pending'
-              : pending.riskClass === 'ask'
-                ? 'needs approval'
-                : pending.riskClass}
-        </Text>
-      </View>
-      <PinnedScroll gap="sm">
-        {googleAccountEmail ? (
-          <Text style={styles.permissionSubtitle} selectable>
-            Google account: {spellOutBidiControls(googleAccountEmail)}
-          </Text>
-        ) : null}
-        {isPresentPlan ? (
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionHttpMeta}>
-              The agent wants to show you a plan for review. This does not approve implementation.
-            </Text>
-          </View>
-        ) : null}
-        {packageInstall !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionSubtitle} selectable>
-              {spellOutBidiControls(packageInstall.command)}
-            </Text>
-            <Text style={styles.permissionInstallExplanation}>
-              {spellOutBidiControls(packageInstall.explanation)}
-            </Text>
-          </View>
-        ) : knowledgeSummary !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionSubtitle} selectable>
-              Source: {spellOutBidiControls(knowledgeSummary.source)}
-            </Text>
-            <Text style={styles.permissionSubtitle} selectable>
-              Destination: {spellOutBidiControls(knowledgeSummary.destination)}
-            </Text>
-            <Text style={styles.permissionHttpMeta}>{KNOWLEDGE_PUBLISH_EXPLANATION}</Text>
-            {knowledgeSummary.replacesExisting ? (
-              <Text style={styles.permissionHttpMeta}>
-                Saves the project version as the updated global file. Agents in every project can
-                use the updated content.
-              </Text>
-            ) : null}
-          </View>
-        ) : linkedMessage !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionHttpMeta} selectable>
-              To {linkedMessage.targetSessionId}
-            </Text>
-            <Text style={styles.permissionSubtitle} selectable>
-              {spellOutBidiControls(linkedMessage.message)}
-            </Text>
-            <Text style={styles.permissionHttpMeta}>
-              {approvedForDelivery
-                ? 'Already approved. Retry sending this message or cancel it.'
-                : 'Allowing sends this message and permits a small further exchange. The next limit asks again.'}
-            </Text>
-          </View>
-        ) : handoffSummary !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            {/* The target again, in full and selectable. The headline carries it too, but on one
-              clipped line — and a session id may be 128 characters and a project reference 200,
-              so the field this card exists to name is the one the header is likeliest to
-              ellipsize away. Wrapped rather than clipped here, and first, because it is what
-              the decision is about. */}
-            <Text style={styles.permissionSubtitle} selectable>
-              To {handoffSummary.target}
-            </Text>
-            <Text style={styles.permissionSubtitle} selectable numberOfLines={2}>
-              {handoffSummary.title}
-            </Text>
-            {/* The briefing in full. Approving is what turns this text into a prompt in another
-              session, so it is the thing to read — not a preview of it. Its extent is stated
-              first, because the bounded card looks the same for a long briefing and a short one
-              until scrolled. */}
-            <Text style={styles.permissionHttpMeta}>{briefingExtent(handoffSummary)}</Text>
-            <Text style={styles.permissionSubtitle} selectable>
-              {handoffSummary.briefing}
-            </Text>
-            <Text style={styles.permissionHttpMeta}>{sessionHandoffCaveats(handoffSummary)}</Text>
-          </View>
-        ) : listingSummary !== null ? (
-          // No scroll box and no input echo: the whole request is two fields, and both are
-          // already in the headline and this sentence.
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionHttpMeta}>{listSessionsSentence(listingSummary)}</Text>
-          </View>
-        ) : progressSummary !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionHttpMeta}>
-              One on-demand metadata read for session {progressSummary.sessionId}. No transcript
-              content is returned. Do not poll this tool.
-            </Text>
-          </View>
-        ) : recentSummary !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionSubtitle} selectable>
-              Session {recentSummary.sessionId}
-            </Text>
-            <Text style={styles.permissionHttpMeta} selectable>
-              Purpose: {recentSummary.purpose}. Scope: up to {recentSummary.count} redacted messages
-              {recentSummary.sinceMinutes === undefined
-                ? ''
-                : ` from the last ${String(recentSummary.sinceMinutes)} minutes`}
-              {recentSummary.beforeSeq === undefined
-                ? ''
-                : ` before event ${String(recentSummary.beforeSeq)}`}
-              . Attachments and tool payloads are excluded; recognized credential patterns are
-              redacted, but free text may still contain sensitive material. Another page requires a
-              new approval.
-            </Text>
-          </View>
-        ) : calendarSummary !== null ? (
-          <View>
-            {calendarSummary.details.map((detail, index) => (
-              <Text key={index} style={styles.permissionSubtitle} selectable>
-                {spellOutBidiControls(detail)}
-              </Text>
-            ))}
-          </View>
-        ) : schedulingSummary !== null &&
-          schedulingSummary.editable !== null &&
-          schedulingEdit !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionSubtitle} selectable>
-              {spellOutBidiControls(schedulingSummary.editable.meeting)}
-            </Text>
-            {schedulingSummary.details.slice(1).map((detail, index) => (
-              <Text key={index} style={styles.permissionSubtitle} selectable>
-                {spellOutBidiControls(detail)}
-              </Text>
-            ))}
-            <SchedulingApprovalEditor
-              editable={schedulingSummary.editable}
-              edit={schedulingEdit}
-              onChange={(edit) => setSchedulingDraft({ toolUseId: pending.toolUseId, edit })}
-              error={
-                schedulingDraft?.toolUseId === pending.toolUseId ? schedulingDraft.error : undefined
-              }
-              disabled={!active}
-            />
-            <Text style={styles.permissionHttpMeta}>
-              {spellOutBidiControls(schedulingSummary.scope)}
-            </Text>
-          </View>
-        ) : schedulingSummary !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            {schedulingSummary.details.map((detail, index) => (
-              <Text key={index} style={styles.permissionSubtitle} selectable>
-                {spellOutBidiControls(detail)}
-              </Text>
-            ))}
-            {schedulingSummary.email === null ? null : (
-              <>
-                <Text style={styles.permissionSubtitle} selectable>
-                  Subject: {spellOutBidiControls(schedulingSummary.email.subject)}
-                </Text>
-                <Text style={styles.permissionHttpMeta} selectable>
-                  {spellOutBidiControls(schedulingSummary.email.body)}
-                </Text>
-              </>
-            )}
-            <Text style={styles.permissionHttpMeta}>
-              {spellOutBidiControls(schedulingSummary.scope)}
-            </Text>
-          </View>
-        ) : matrixSummary !== null ? (
-          <MatrixSendPreview summary={matrixSummary} />
-        ) : gmailSummary !== null ? (
-          <GmailSendPreview summary={gmailSummary} />
-        ) : brokeredRequestDetails !== null ? (
-          <View style={styles.permissionHttpSummary}>
-            <Text style={styles.permissionSubtitle} selectable>
-              {brokeredRequestDetails}
-            </Text>
-            {brokeredRequestCaveats !== null ? (
-              <Text style={styles.permissionHttpMeta}>{brokeredRequestCaveats}</Text>
-            ) : null}
-          </View>
-        ) : (
-          <PermissionRequestPreview tool={pending.tool} input={pending.input} />
-        )}
-      </PinnedScroll>
-      {canAnswer !== false ? null : (
-        <Text style={styles.permissionHttpMeta}>
-          Someone who can run sessions in this project answers this.
-        </Text>
-      )}
-      {canAnswer === true ? (
-        <View style={styles.permissionButtons}>
-          <Pressable
-            onPress={() =>
-              active &&
-              onDecide(
-                pending.toolUseId,
-                packageInstall !== null
-                  ? packageInstallDecision(packageInstall.supported, 'secondary')
-                  : { behavior: 'deny' },
-              )
-            }
-            disabled={!active}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !active, busy: deciding }}
-            accessibilityLabel={
-              packageInstall?.denyLabel ??
-              `${approvedForDelivery ? 'Cancel' : 'Deny'} ${view.title}`
-            }
-            style={({ pressed }) => [
-              styles.permissionButton,
-              packageInstall?.supported ? styles.permissionNeutral : styles.permissionDeny,
-              active ? null : styles.permissionButtonDisabled,
-              pressed && active ? styles.permissionButtonPressed : null,
-            ]}
-          >
-            {deciding ? (
-              <ActivityIndicator
-                color={packageInstall?.supported ? theme.colors.text : theme.colors.attention}
-              />
-            ) : (
-              <Text
-                style={[
-                  styles.permissionButtonLabel,
-                  { color: packageInstall?.supported ? theme.colors.text : theme.colors.attention },
-                ]}
-              >
-                {packageInstall?.denyLabel ?? (approvedForDelivery ? 'Cancel' : 'Deny')}
-              </Text>
-            )}
-          </Pressable>
-          <Pressable
-            onTouchStart={(event) => allowTouch(event.nativeEvent.timestamp)}
-            onPressIn={() => markSessionSwitch(allowTiming.current, 'allow-js-press-in')}
-            onTouchCancel={() => {
-              markSessionSwitch(allowTiming.current, 'allow-touch-cancel');
-              if (allowTiming.current) allowTiming.current.status = 'cancelled';
-            }}
-            onPress={() => allow()}
-            disabled={!active}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !active, busy: deciding }}
-            accessibilityLabel={
-              packageInstall !== null
-                ? packageInstall.allowLabel
-                : isKnowledge
-                  ? knowledgeSummary?.replacesExisting
-                    ? 'Save changes to Global Knowledge'
-                    : 'Publish to Global Knowledge'
-                  : `${approvedForDelivery ? 'Retry delivery of' : 'Allow'} ${view.title}`
-            }
-            style={({ pressed }) => [
-              styles.permissionButton,
-              styles.permissionAllow,
-              active ? null : styles.permissionButtonDisabled,
-              pressed && active ? styles.permissionButtonPressed : null,
-            ]}
-          >
-            {deciding ? (
-              <ActivityIndicator color={theme.colors.onAction} />
-            ) : (
-              <Text style={[styles.permissionButtonLabel, styles.permissionAllowLabel]}>
-                {packageInstall !== null
-                  ? packageInstall.allowLabel
-                  : isKnowledge
-                    ? knowledgeSummary?.replacesExisting
-                      ? 'Save changes'
-                      : 'Publish to Global'
-                    : approvedForDelivery
-                      ? 'Retry delivery'
-                      : 'Allow'}
-              </Text>
-            )}
-          </Pressable>
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
 function InputBar({
   hasPlan,
   planning,
@@ -7322,101 +6800,11 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: theme.fonts.semibold,
     textTransform: 'uppercase',
   },
-  permissionPrompt: {
-    marginHorizontal: theme.spacing.md,
-    marginBottom: theme.spacing.sm,
-    paddingHorizontal: theme.spacing.md,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.attention,
-    backgroundColor: theme.colors.surfaceAlt,
-    gap: theme.spacing.sm,
-    ...pinnedCardLayout,
-  },
-  permissionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: theme.spacing.sm,
-  },
-  permissionDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
   permissionTitle: {
     flex: 1,
     color: theme.colors.text,
     fontSize: theme.typography.bodySmall.fontSize,
     fontFamily: theme.fonts.semibold,
-  },
-  // The risk-class tag (#149): a quiet attention-toned chip next to the title.
-  permissionRisk: {
-    color: theme.colors.attention,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: theme.fonts.semibold,
-    textTransform: 'uppercase',
-  },
-  permissionSubtitle: {
-    color: theme.colors.textMuted,
-    fontSize: theme.typography.footnote.fontSize,
-    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
-  },
-  permissionButtons: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: theme.spacing.sm,
-  },
-  permissionButton: {
-    minWidth: 84,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.spacing.lg,
-    paddingVertical: theme.spacing.sm,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
-  },
-  // Deny: an outlined (danger-toned) button — destructive, so not filled.
-  permissionNeutral: {
-    borderColor: theme.colors.border,
-    backgroundColor: 'transparent',
-  },
-  permissionInstallExplanation: {
-    color: theme.colors.text,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.bodySmall.fontSize,
-  },
-  permissionDeny: {
-    borderColor: theme.colors.attention,
-    backgroundColor: 'transparent',
-  },
-  // Allow: the filled primary action.
-  permissionAllow: {
-    borderColor: theme.colors.action,
-    backgroundColor: theme.colors.action,
-  },
-  permissionButtonDisabled: {
-    opacity: 0.5,
-  },
-  permissionButtonPressed: {
-    opacity: 0.7,
-  },
-  permissionButtonLabel: {
-    fontSize: theme.typography.bodySmall.fontSize,
-    fontFamily: theme.fonts.semibold,
-  },
-  permissionAllowLabel: {
-    color: theme.colors.onAction,
-  },
-  // Brokered-HTTP card (ADR 0011): readable request summary + plain-language
-  // explanation instead of a raw JSON dump.
-  permissionHttpSummary: {
-    gap: theme.spacing.xs,
-  },
-  permissionHttpMeta: {
-    color: theme.colors.textFaint,
-    fontFamily: theme.fonts.regular,
-    fontSize: theme.typography.footnote.fontSize,
   },
   // The engine/model chip as it appears in the input bar's action row: a pill that
   // stands off the input card (which is surfaceAlt) using the same surface + border

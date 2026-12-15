@@ -1,3 +1,4 @@
+import type { IconName } from '../Icon';
 import { TileMark, type Leading, type TileMarkGlyph, type TileMarkTone } from '../ui';
 
 /** Where a host stands with the project's network protection. */
@@ -25,13 +26,16 @@ const MARKS: Record<FirewallVerdict, { tone: TileMarkTone; glyph: TileMarkGlyph 
 /** The firewall's icon everywhere: the globe of the network host, with the
  * verdict as the tile's bottom mark. Every row, card and log entry about
  * network protection uses it, so the subject is recognizable at a glance. */
-export const FIREWALL_ICON = 'globe';
+export const FIREWALL_ICON: IconName = 'globe';
+
+/** An icon with a verdict as its bottom mark: the firewall's pattern, shared by
+ *  every approval card (`approvalLeading`). */
+export function verdictLeading(icon: IconName, verdict?: FirewallVerdict): Leading {
+  if (!verdict) return { icon };
+  const mark = MARKS[verdict];
+  return { icon, marks: { bottom: <TileMark tone={mark.tone} glyph={mark.glyph} /> } };
+}
 
 export function firewallLeading(verdict?: FirewallVerdict): Leading {
-  if (!verdict) return { icon: FIREWALL_ICON };
-  const mark = MARKS[verdict];
-  return {
-    icon: FIREWALL_ICON,
-    marks: { bottom: <TileMark tone={mark.tone} glyph={mark.glyph} /> },
-  };
+  return verdictLeading(FIREWALL_ICON, verdict);
 }

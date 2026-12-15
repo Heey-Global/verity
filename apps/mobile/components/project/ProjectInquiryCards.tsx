@@ -10,7 +10,18 @@ import { View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useProjectInquiries } from '../../hooks/useProjectInquiries';
 import { useConnectionRecovered, useHidesConnectionError } from '../../hooks/useServerConnection';
-import { Button, Card, CardHead, IconButton, Sheet, StatusTag, Text } from '../ui';
+import { verdictLeading } from '../network/firewallLeading';
+import {
+  ApprovalCard,
+  Button,
+  Card,
+  CardHead,
+  IconButton,
+  Sheet,
+  StatusTag,
+  Text,
+  type ApprovalAction,
+} from '../ui';
 import { SessionBar, SessionBarContent, SessionBarTarget } from '../ui/SessionBar';
 
 type InquiryResource = ReturnType<typeof useProjectInquiries>;
@@ -129,18 +140,66 @@ function ProjectInquiryCard({
       : `From session „${item.sourceSessionName ?? item.sourceSessionId}“`;
   // A long request would push its decision buttons out of view.
   const long = [item.body, item.answer ?? ''].some(isLong);
+  const settled = ['approved', 'queued', 'answered'].includes(item.status);
+  const actions: ApprovalAction[] = pending
+    ? [
+        {
+          label: 'Reject',
+          icon: 'x',
+          disabled: busy !== undefined,
+          onPress: () => onDecide(item.targetProjectId, item.id, 'reject'),
+        },
+        ...(question
+          ? [
+              {
+                label: 'Always allow',
+                accessibilityLabel: `Always allow questions from ${source} to ${target}`,
+                disabled: busy !== undefined,
+                onPress: () => onDecide(item.targetProjectId, item.id, 'approve_always'),
+              },
+            ]
+          : []),
+        {
+          label: 'Allow once',
+          variant: 'primary',
+          icon: 'check',
+          loading: busy === item.id,
+          disabled: busy !== undefined,
+          onPress: () => onDecide(item.targetProjectId, item.id, 'approve'),
+        },
+      ]
+    : // The target session exists only once a request was allowed.
+      sessionId !== item.targetSessionId && settled
+      ? [
+          {
+            label: 'Open target session',
+            icon: 'arrow-up-right',
+            onPress: () =>
+              router.push({ pathname: '/session/[id]', params: { id: item.targetSessionId } }),
+          },
+        ]
+      : [];
   return (
-    <Card stacked>
-      <CardHead
-        title={`${source} → ${target}`}
-        subtitle={`${origin} · ${question ? 'read-only' : 'may change code'}`}
-        trailing={
-          <StatusTag
-            intent={pending ? 'needsSetup' : 'optional'}
-            label={pending ? (question ? 'Question' : 'Change') : item.status}
-          />
-        }
-      />
+    <ApprovalCard
+      leading={verdictLeading(
+        'help-circle',
+        pending
+          ? 'requested'
+          : settled
+            ? 'allowed'
+            : item.status === 'rejected'
+              ? 'denied'
+              : undefined,
+      )}
+      title={`${source} → ${target}`}
+      subtitle={`${origin} · ${question ? 'read-only' : 'may change code'}`}
+      status={{
+        intent: pending ? 'needsSetup' : 'optional',
+        label: pending ? (question ? 'Question' : 'Change') : item.status,
+      }}
+      attention={pending}
+      actions={actions}
+    >
       <View style={styles.quote}>
         <Text variant="subtitle">{item.title}</Text>
         <Text variant="bodySmall" numberOfLines={long && !full ? CLAMPED_LINES : undefined}>
@@ -151,53 +210,16 @@ function ProjectInquiryCard({
         <Text numberOfLines={long && !full ? CLAMPED_LINES : undefined}>{item.answer}</Text>
       ) : null}
       {long ? (
-        <Button
-          label={full ? 'Show less' : 'Show full request'}
-          variant="text"
-          size="small"
-          onPress={() => setFull(!full)}
-        />
-      ) : null}
-      {pending ? (
-        <View style={styles.actions}>
+        <View style={styles.start}>
           <Button
-            label="Allow once"
-            size="small"
-            loading={busy === item.id}
-            disabled={busy !== undefined}
-            onPress={() => onDecide(item.targetProjectId, item.id, 'approve')}
-          />
-          {question ? (
-            <Button
-              label="Always allow"
-              size="small"
-              variant="secondary"
-              accessibilityLabel={`Always allow questions from ${source} to ${target}`}
-              disabled={busy !== undefined}
-              onPress={() => onDecide(item.targetProjectId, item.id, 'approve_always')}
-            />
-          ) : null}
-          <Button
-            label="Reject"
-            size="small"
+            label={full ? 'Show less' : 'Show full request'}
             variant="text"
-            disabled={busy !== undefined}
-            onPress={() => onDecide(item.targetProjectId, item.id, 'reject')}
+            size="small"
+            onPress={() => setFull(!full)}
           />
         </View>
       ) : null}
-      {/* The target session exists only once a request was allowed. */}
-      {sessionId !== item.targetSessionId &&
-      ['approved', 'queued', 'answered'].includes(item.status) ? (
-        <Button
-          label="Open target session"
-          variant="text"
-          onPress={() =>
-            router.push({ pathname: '/session/[id]', params: { id: item.targetSessionId } })
-          }
-        />
-      ) : null}
-    </Card>
+    </ApprovalCard>
   );
 }
 
@@ -320,5 +342,5 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.radius.md,
     backgroundColor: theme.colors.surfaceAlt,
   },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
+  start: { alignItems: 'flex-start' },
 }));

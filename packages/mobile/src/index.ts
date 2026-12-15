@@ -278,6 +278,20 @@ export {
 } from './ui/permissionSummary.js';
 export { permissionInputText } from './ui/permissionInput.js';
 export {
+  EXIT_PLAN_MODE_TITLE,
+  PUBLISH_PROGRESS_TITLE,
+  exitPlanModeSummary,
+  publishProgressSummary,
+  type PublishProgressSummary,
+} from './ui/agentToolSummaries.js';
+export {
+  readableFields,
+  readableLabel,
+  type ReadableField,
+  type ReadableFieldsOptions,
+  type ReadableValue,
+} from './ui/readableFields.js';
+export {
   knowledgePublishSummary,
   KNOWLEDGE_PUBLISH_EXPLANATION,
 } from './ui/knowledgePublishSummary.js';
@@ -802,6 +816,12 @@ export {
 } from './api.js';
 
 export { calendarChangeSummary, type CalendarChangeSummary } from './ui/calendarChangeSummary.js';
+export {
+  DIAGNOSTICS_APPROVAL_EXPLANATION,
+  DIAGNOSTICS_APPROVAL_TITLE,
+  diagnosticsApprovalSummary,
+  type DiagnosticsApprovalSummary,
+} from './ui/diagnosticsApprovalSummary.js';
 export {
   SCHEDULING_LANGUAGES,
   schedulingApprovalSummary,
