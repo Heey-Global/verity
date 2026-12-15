@@ -592,6 +592,69 @@ describe('safe session storage reclamation', () => {
     expect(f.service.lastReport?.recoveryHolds?.count).toBe(1);
     expect(f.service.lastReport?.worktreesRetired).toEqual([]);
   });
+  // A retired central inventory threw a raw ENOENT, which pinned the worktree.
+  it('compares an idle installation with the root one when its central inventory is gone', async () => {
+    const f = fixture();
+    const receipt = JSON.stringify({ identity: 'e'.repeat(64) });
+    for (const modules of [join(f.path, 'node_modules'), join(f.root, 'node_modules')])
+      writeFileSync(join(modules, '.verity-install.json'), receipt);
+    f.idleDays(4);
+    await f.service.runOnce();
+    expect(f.service.lastReport?.dependenciesRemoved).toEqual([join(f.path, 'node_modules')]);
+    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(false);
+  });
+  it('holds an idle installation by name when no reference exists', async () => {
+    const f = fixture();
+    rmSync(join(f.root, 'node_modules'), { recursive: true });
+    f.idleDays(4);
+    await f.service.runOnce();
+    const reasons = f.service.lastReport?.blockers.map((b) => b.reason) ?? [];
+    expect(reasons).toContain('Private dependency reference is unavailable');
+    expect(reasons.join('\n')).not.toContain('ENOENT');
+    expect(readFileSync(join(f.path, 'node_modules', 'dep', 'index.js'), 'utf8')).toBe(
+      'shared dependency',
+    );
+    expect(f.service.lastReport?.recoveryHolds?.count).toBe(1);
+  });
+  // One project waiting on an existing mutation used to consume the whole pass budget.
+  it('skips a project whose mutation wait reaches its cap and continues with the next', async () => {
+    const f = fixture();
+    const busyProject = { id: 'busy', kind: 'github', state: 'sleeping' } as ProjectRecord;
+    const waiting = ['x', 'y'].map((id) => ({
+      sessionId: id,
+      projectId: 'busy',
+      worktree: join(f.root, '.verity-sessions', id),
+    })) as SessionRecord[];
+    const waits: string[] = [];
+    const service = new SessionStorage({
+      ...f.deps,
+      projectWaitMs: 50,
+      listProjects: async () => [busyProject, { id: 'p', kind: 'github', state: 'active' }],
+      listSessions: async () => [...waiting, f.session],
+      mutate: async (projectId, sessionId, operation, signal) => {
+        waits.push(`${projectId}:${sessionId ?? 'orphans'}`);
+        if (projectId !== 'busy') return operation();
+        // Like the provisioner: the owner never finishes, only the signal ends the wait.
+        await new Promise<void>((_, reject) =>
+          signal?.addEventListener('abort', () =>
+            reject(new Error('storage maintenance timed out waiting for an existing mutation')),
+          ),
+        );
+      },
+    } as ConstructorParameters<typeof SessionStorage>[0]);
+    service.bind(
+      async (_, operation) => ({ ran: true, value: await operation() }),
+      () => false,
+    );
+    await service.runOnce();
+    // The busy project is left after its first capped wait; the next one is still collected.
+    expect(waits).toEqual(['busy:x', 'p:s', 'p:orphans']);
+    expect(service.lastReport?.blockers).toContainEqual({
+      path: waiting[0]!.worktree,
+      reason: 'storage maintenance timed out waiting for an existing mutation',
+    });
+    expect(service.lastReport?.completed).toBe(true);
+  });
   // A pass cut short at its budget used to restart from the first session, so
   // the same expensive entries consumed every budget and later ones never ran.
   it('continues after the session a cut-short pass was working on', async () => {
@@ -647,8 +710,8 @@ describe('safe session storage reclamation', () => {
     await f.service.runOnce();
     expect(f.service.lastReport?.blockers.map((b) => b.reason)).toEqual(
       expect.arrayContaining([
-        'Central installation for preserved dependencies is unavailable',
-        'Preserved dependencies have no installation receipt',
+        'Central installation for preserved dependencies is unavailable and no other reference matches',
+        'Preserved dependencies have no installation receipt and match no reference',
       ]),
     );
     f.active(2);

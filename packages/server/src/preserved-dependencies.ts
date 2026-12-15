@@ -37,6 +37,9 @@ async function dependencyEntries(
   return entries
     .filter((entry) => {
       if (skipNpmReceipt && entry.name === '.package-lock.json') return false;
+      // The installation receipt names a reference; it holds no package content.
+      // A copy that lost it, or one whose inventory is gone, can still match another.
+      if (preservedRoot && entry.isFile() && entry.name === '.verity-install.json') return false;
       return !(
         preservedRoot &&
         entry.isDirectory() &&
@@ -240,6 +243,8 @@ async function recoveryMetadata(
     return data && typeof data === 'object' ? data : {};
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    // A corrupt receipt names no reference; it never proves a copy redundant.
+    if (error instanceof SyntaxError) return {};
     throw error;
   }
 }
@@ -248,11 +253,93 @@ function dependencyIdentity(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
 }
 
-async function recoveryReference(
+/** A dependency tree a preserved copy may be proven redundant against. */
+interface RecoveryReference {
+  central: string;
+  inventoryTime: bigint | undefined;
+}
+
+/** Inventories compared with a copy that names none, newest first. Each costs a
+ *  tree walk, so the bound keeps a maintenance pass bounded. */
+export const MAX_CANDIDATE_INVENTORIES = 8;
+
+const UNAVAILABLE = 'Central installation for preserved dependencies is unavailable';
+
+/** The sealed central inventory `identity`: its own receipt names it. Undefined
+ *  when it is gone; a symlinked or mismatched inventory is refused outright. */
+async function centralInventory(
+  root: string,
+  identity: string,
+  treePath = 'node_modules',
+): Promise<RecoveryReference | undefined> {
+  const inventory = join(root, '.git', 'verity-dependencies', identity);
+  const central = join(inventory, treePath);
+  const inventoryModules = join(inventory, 'node_modules');
+  const [centralStat, modulesStat] = await Promise.all([
+    optionalStat(central),
+    optionalStat(inventoryModules),
+  ]);
+  if (!centralStat || !modulesStat) return;
+  if (!centralStat.isDirectory() || (await realpath(central)) !== central)
+    throw new Error(UNAVAILABLE);
+  const inventoryReceipt = join(inventoryModules, '.verity-install.json');
+  if (
+    (await realpath(inventoryModules)) !== inventoryModules ||
+    (await recoveryMetadata(inventoryReceipt)).identity !== identity
+  )
+    throw new Error(UNAVAILABLE);
+  const stamp = await lstat(inventoryReceipt, { bigint: true });
+  return { central, inventoryTime: stamp.mtimeNs };
+}
+
+/**
+ * References for a copy whose own reference is unknown or gone: the project
+ * root's `node_modules` and the newest sealed central inventories. A shared
+ * file is never proof against the root installation (no inventory time).
+ */
+async function candidateReferences(root: string): Promise<RecoveryReference[]> {
+  const references: RecoveryReference[] = [];
+  const rootModules = join(root, 'node_modules');
+  const rootStat = await optionalStat(rootModules);
+  if (rootStat?.isDirectory() && (await realpath(rootModules)) === rootModules)
+    references.push({ central: rootModules, inventoryTime: undefined });
+  const inventories = join(root, '.git', 'verity-dependencies');
+  let names: string[];
+  try {
+    names = (await readdir(inventories)).filter(dependencyIdentity);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return references;
+    throw error;
+  }
+  const stamped: Array<{ identity: string; at: number }> = [];
+  for (const identity of names) {
+    const receipt = await optionalStat(
+      join(inventories, identity, 'node_modules', '.verity-install.json'),
+    ).catch(() => undefined);
+    if (receipt?.isFile()) stamped.push({ identity, at: receipt.mtimeMs });
+  }
+  stamped.sort((a, b) => b.at - a.at);
+  let inventoriesFound = 0;
+  for (const { identity } of stamped) {
+    if (inventoriesFound >= MAX_CANDIDATE_INVENTORIES) break;
+    const reference = await centralInventory(root, identity).catch(() => undefined);
+    if (!reference) continue;
+    references.push(reference);
+    inventoriesFound++;
+  }
+  return references;
+}
+
+async function recoveryReferences(
   root: string,
   copy: string,
   evidence: string,
-): Promise<{ central: string; inventoryTime: bigint; linkCutoff: bigint | undefined }> {
+): Promise<{
+  references: RecoveryReference[];
+  /** Why nothing proves the copy redundant when no candidate matches. */
+  unmatched?: string;
+  linkCutoff: bigint | undefined;
+}> {
   const receipt = await recoveryMetadata(join(copy, '.verity-install.json'));
   let identity = receipt.identity;
   let treePath = 'node_modules';
@@ -272,20 +359,6 @@ async function recoveryReference(
       treePath = path;
     }
   }
-  if (!dependencyIdentity(identity))
-    throw new Error('Preserved dependencies have no installation receipt');
-  const inventory = join(root, '.git', 'verity-dependencies', identity);
-  const central = join(inventory, treePath);
-  if (!(await optionalStat(central))?.isDirectory() || (await realpath(central)) !== central)
-    throw new Error('Central installation for preserved dependencies is unavailable');
-  const inventoryModules = join(inventory, 'node_modules');
-  const inventoryReceipt = join(inventoryModules, '.verity-install.json');
-  if (
-    (await realpath(inventoryModules)) !== inventoryModules ||
-    (await recoveryMetadata(inventoryReceipt)).identity !== identity
-  )
-    throw new Error('Central installation for preserved dependencies is unavailable');
-  const stamp = await lstat(inventoryReceipt, { bigint: true });
   let linkCutoff: bigint | undefined;
   if (activation?.below !== undefined) {
     const stat = await lstat(copy, { bigint: true });
@@ -296,7 +369,21 @@ async function recoveryReference(
         ? BigInt(activation.below)
         : 0n;
   }
-  return { central, inventoryTime: stamp.mtimeNs, linkCutoff };
+  if (dependencyIdentity(identity)) {
+    const reference = await centralInventory(root, identity, treePath);
+    if (reference) return { references: [reference], linkCutoff };
+    // The named inventory is gone; only another reference's content can prove redundancy.
+    return {
+      references: await candidateReferences(root),
+      unmatched: UNAVAILABLE + ' and no other reference matches',
+      linkCutoff,
+    };
+  }
+  return {
+    references: await candidateReferences(root),
+    unmatched: 'Preserved dependencies have no installation receipt and match no reference',
+    linkCutoff,
+  };
 }
 
 /** A preserved tree is recovery data until comparison proves it redundant. */
@@ -337,8 +424,11 @@ export async function reclaimPreservedDependencies(
       let watchQuotaReached = false;
       const watchLimit = (error: unknown) =>
         ['ENOSPC', 'EMFILE', 'ENFILE'].includes((error as NodeJS.ErrnoException).code ?? '');
+      const watched = new Set<string>();
       const watchDirectory = (path: string) => {
-        if (watchQuotaReached) return;
+        // Several candidate references walk the same copy.
+        if (watchQuotaReached || watched.has(path)) return;
+        watched.add(path);
         try {
           watchers.push(
             watch(path, { persistent: false }, () => {
@@ -356,7 +446,7 @@ export async function reclaimPreservedDependencies(
       };
       try {
         const evidence = join(preserved + '-activation', entry.name + '.json');
-        const { central, inventoryTime, linkCutoff } = await recoveryReference(
+        const { references, unmatched, linkCutoff } = await recoveryReferences(
           root,
           copy,
           evidence,
@@ -365,21 +455,37 @@ export async function reclaimPreservedDependencies(
           const mount = dependencyTreeMount(copy, await readFile('/proc/self/mountinfo', 'utf8'));
           if (mount) throw new Error('Dependency tree contains a mount: ' + mount);
         }
-        const observedEntries = new Map<string, string>();
-        const bytes = await compareDependencyTrees(
-          copy,
-          central,
-          signal,
-          {
-            local: copy,
-            shared: central,
-            observed: observedEntries,
-            watchDirectory,
-            inventoryTime,
-            linkCutoff,
-          },
-          'content-free',
-        );
+        let observedEntries = new Map<string, string>();
+        let bytes: number | undefined;
+        for (const { central, inventoryTime } of references) {
+          signal.throwIfAborted();
+          observedEntries = new Map<string, string>();
+          try {
+            bytes = await compareDependencyTrees(
+              copy,
+              central,
+              signal,
+              {
+                local: copy,
+                shared: central,
+                observed: observedEntries,
+                watchDirectory,
+                ...(inventoryTime === undefined ? {} : { inventoryTime }),
+                linkCutoff,
+              },
+              'content-free',
+            );
+            break;
+          } catch (error) {
+            // The copy's own reference reports its difference as before; a
+            // candidate that differs only means the next one is tried.
+            if (!unmatched) throw error;
+            signal.throwIfAborted();
+          }
+        }
+        // Without a matching reference the copy may be the only one: a recovery
+        // hold, never deleted on age alone.
+        if (bytes === undefined) throw new Error(unmatched ?? UNAVAILABLE);
         // A nested in-place write leaves the recovery root's inode unchanged.
         const revalidate = async () => {
           for (const [path, stamp] of observedEntries) {
