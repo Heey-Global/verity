@@ -29,6 +29,8 @@ export function reclaimPackageCaches(
   sharedCachePruned: boolean;
   usageComplete: boolean;
   blockers: string[];
+  /** Homes retained because no requested session owns them; reported once per pass. */
+  unownedSessionHomes?: number;
 }>;
 export const SCRIPT_ISOLATION_UNAVAILABLE_ERROR: string;
 export type ScriptSandboxProbe = { available: true } | { available: false; reason: string };

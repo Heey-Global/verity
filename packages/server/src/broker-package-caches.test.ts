@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import {
   chmod,
@@ -414,6 +414,48 @@ describe('broker package caches', () => {
     expect(report).toMatchObject({ legacyBytes: null, removedBytes: 0, usageComplete: false });
     expect(report.blockers).toContain('session home ownership is unknown');
     expect((await lstat(path)).isDirectory()).toBe(true);
+  });
+
+  it('reclaims idle requested homes, retains a home whose lock a live child holds, and reports unowned homes once', async () => {
+    const idle = await legacy('idle-one');
+    const other = await legacy('idle-two');
+    const inUse = await legacy('in-use');
+    const strangers = [await legacy('stranger-one'), await legacy('stranger-two')];
+    // A turn's agent inherits its home's lock fd: a holder whose owner is unknown
+    // to the Server still fences that home.
+    const child = spawn('/usr/bin/flock', ['--exclusive', `${inUse.home}.lock`, 'sleep', '30'], {
+      stdio: 'ignore',
+      detached: true,
+    });
+    const closed = once(child, 'close');
+    try {
+      const deadline = Date.now() + 5_000;
+      // flock exits 0 while the lock is still free, i.e. before the holder has it.
+      while (
+        spawnSync('/usr/bin/flock', ['--nonblock', `${inUse.home}.lock`, 'true']).status === 0
+      ) {
+        if (Date.now() > deadline) throw new Error('lock holder did not start');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const report = await reclaimPackageCaches(
+        { sessionIds: ['idle-one', 'idle-two', 'in-use'], maxBytes: cap },
+        options,
+      );
+      await expect(lstat(idle.path)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(lstat(other.path)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect((await lstat(inUse.path)).isDirectory()).toBe(true);
+      for (const stranger of strangers)
+        expect((await lstat(stranger.path)).isDirectory()).toBe(true);
+      expect(report).toMatchObject({ legacyCachesRemoved: 2, unownedSessionHomes: 2 });
+      expect(
+        report.blockers.filter((blocker) => blocker === 'session home ownership is unknown'),
+      ).toHaveLength(1);
+      expect(report.blockers).toContainEqual(expect.stringContaining('already in use'));
+    } finally {
+      // The group, so `sleep` does not outlive the test holding the lock.
+      process.kill(-child.pid!, 'SIGKILL');
+      await closed;
+    }
   });
 
   it.each([1, cap])(

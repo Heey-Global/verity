@@ -441,6 +441,22 @@ describe('bounded runner cache failure diagnostics', () => {
     expect(storage.lastReport?.blockers[0]).toContain('[unclassified-cache-blocker]');
     expect(JSON.stringify(storage.lastReport)).not.toContain('/private/token');
   });
+  it('reports unowned session homes once per pass with their count', async () => {
+    const storage = new RunnerCacheStorage({
+      listRuntimes: async () => [{ projectId: 'one', sessionIds: [] }],
+      request: async () =>
+        response({
+          blockers: ['session home ownership is unknown'],
+          unownedSessionHomes: 3,
+          legacyBytes: null,
+          usageComplete: false,
+        }),
+    });
+    await storage.runOnce();
+    expect(storage.lastReport?.blockers).toEqual([
+      'Project one: session home ownership is unknown (3 session homes retained)',
+    ]);
+  });
 });
 
 describe('runner cache maintenance retry backoff', () => {

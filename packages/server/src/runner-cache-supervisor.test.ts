@@ -344,17 +344,21 @@ it.each([
   { turnOwners: [] },
   { turnOwners: [{ turnId: 'missing', sessionId: 'busy', conflict: true }] },
 ])(
-  'retains all legacy homes for unresolved ownership but permits leased shared maintenance: %j',
+  'keeps known idle homes reclaimable and busy ones retained beside an unowned turn: %j',
   async ({ turnOwners }) => {
     const { root, requests } = await fixture();
     await mkdir(join(root, 'turns', 'missing'), { recursive: true });
-    const pending = await handleSupervisorRequest(root, 'runner', pagedRequest);
+    await turn(root, 'busy-turn', 'busy', 'running');
+    const request = { ...pagedRequest, sessionIds: ['busy', 'idle', 'other'] };
+    const pending = await handleSupervisorRequest(root, 'runner', request);
     const response = await handleSupervisorRequest(root, 'runner', {
-      ...pagedRequest,
+      ...request,
       scanId: pending.scanId,
       turnOwners,
     });
-    expect(requests[0]?.sessionIds).toEqual([]);
+    // The unowned turn's home is protected by the broker's per-home flock; it no
+    // longer withholds every known idle session from reclamation.
+    expect(requests[0]?.sessionIds).toEqual(['idle', 'other']);
     expect(response).toMatchObject({
       report: {
         legacyBytes: null,
