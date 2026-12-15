@@ -207,7 +207,16 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     const clean = join(sibling, 'node_modules', 'private', 'package.json');
     expect(readFileSync(clean, 'utf8')).toContain('1.0.0');
     expect(statSync(clean).mode & 0o222).toBe(0);
-  }, 120_000);
+    chmodSync(clean, 0o644);
+    writeFileSync(clean, 'second edit');
+    const again = spawnSync(process.execPath, [helper, 'install'], {
+      cwd: sibling,
+      env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
+      encoding: 'utf8',
+    });
+    expect(again.stderr).toContain('central inventory was withdrawn');
+    expect(identities(f.root)).toEqual([]);
+  }, 150_000);
   it('copies files a filesystem cannot link and reports it', () => {
     const f = fixture();
     const preload = join(f.root, 'bin', 'no-links.mjs');

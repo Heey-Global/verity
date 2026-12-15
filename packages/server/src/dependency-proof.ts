@@ -98,6 +98,7 @@ async function fingerprint(
 ) {
   requireProof(!dependencyTreeMount(tree, await readFile('/proc/self/mountinfo', 'utf8')));
   const hash = createHash('sha256');
+  const modes = createHash('sha256');
   const seen = new Set<string>();
   const buffer = Buffer.alloc(64 * 1024);
   let bytes = 0;
@@ -114,6 +115,7 @@ async function fingerprint(
       else meter.allocated += size;
     }
     const mode = Number(stat.mode & 0o7777n);
+    modes.update(JSON.stringify([name, mode]));
     if (stat.isDirectory()) {
       hash.update(JSON.stringify(['d', name, central ? mode | 0o700 : mode]));
       await pinned(path, true, async (parent) => {
@@ -172,7 +174,7 @@ async function fingerprint(
   await visit(tree, '', 0);
   signal.throwIfAborted();
   meter.complete = true;
-  return { digest: hash.digest('hex'), bytes };
+  return { digest: hash.digest('hex'), modes: modes.digest('hex'), bytes };
 }
 
 function location(config: ProofConfig, root: string, tree: string) {
@@ -189,12 +191,14 @@ async function readProof(config: ProofConfig, root: string, tree: string, identi
     version: number;
     binding: string;
     digest: string;
+    modes: string;
     checked?: boolean;
   };
   requireProof(
     data.version === 1 &&
       data.binding === (await installation(tree, identity)) &&
-      identityPattern.test(data.digest),
+      identityPattern.test(data.digest) &&
+      identityPattern.test(data.modes),
   );
   return data;
 }
@@ -289,7 +293,7 @@ export async function witness(
     );
     requireProof(await authorized());
     signal.throwIfAborted();
-    await atomicJson(file, { version: 1, binding, digest: ticket.digest });
+    await atomicJson(file, { version: 1, binding, digest: ticket.digest, modes: activated.modes });
     return { proofVersion: 1 };
   } finally {
     writing.delete(root);
@@ -328,7 +332,8 @@ export async function verifyProof(
       if (stat.isDirectory())
         watchers.push(watch(path, { persistent: false }, invalidate).on('error', invalidate));
     });
-    if (local.digest !== proof.digest) throw new Error('Dependency contents changed');
+    if (local.digest !== proof.digest || local.modes !== proof.modes)
+      throw new Error('Dependency contents changed');
     await confirm?.();
     for (const [path, observed] of entries) {
       signal.throwIfAborted();

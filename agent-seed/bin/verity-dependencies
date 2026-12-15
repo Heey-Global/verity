@@ -35,6 +35,7 @@ import {
   dependencyReceipt,
   protectedDependencyIdentities,
   pinnedInstallations,
+  quarantinedGeneration,
   witnessInstallation,
   recordPreservedActivation,
   forgetPreservedActivation,
@@ -1158,7 +1159,7 @@ async function main(action, repository, root) {
     ready() &&
     sharedDrift(root) &&
     existsSync(cacheRoot) &&
-    readdirSync(cacheRoot).some((name) => name.startsWith('.quarantined-' + currentIdentity + '-'))
+    quarantinedGeneration(cacheRoot, currentIdentity, root)
   ) {
     await verify();
     await privateCopy(repository, root);

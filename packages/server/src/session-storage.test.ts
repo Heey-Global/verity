@@ -1254,7 +1254,7 @@ describe('retired dependency inventories', () => {
     expect(readFileSync(file, 'utf8')).toBe('late edit');
     expect(service.lastReport?.dependenciesRemoved).toEqual([]);
   });
-  it.each(['edit', 'extra', 'link', 'receipt', 'private', 'unknown', 'busy', 'recent'])(
+  it.each(['edit', 'chmod', 'extra', 'link', 'receipt', 'private', 'unknown', 'busy', 'recent'])(
     'keeps installations on %s',
     async (change) => {
       const { make, proofs, tree, f } = await activated();
@@ -1264,6 +1264,7 @@ describe('retired dependency inventories', () => {
         writeFileSync(file, 'edited');
         chmodSync(file, 0o444);
       }
+      if (change === 'chmod') chmodSync(file, 0o644);
       if (change === 'extra') writeFileSync(join(tree, 'extra'), 'extra');
       if (change === 'link') {
         rmSync(file);

@@ -80,7 +80,14 @@ it('keeps the only comparison inventory for a sibling without a trusted proof', 
   const next = f.run('install');
   expect(next.status, next.stderr).toBe(0);
   expect(existsSync(join(cache, name, 'node_modules'))).toBe(true);
-}, 150000);
+  writeFileSync(
+    join(f.root, '.git', 'worktrees', 'sibling', 'verity-dependencies-activation.json'),
+    '{',
+  );
+  change(f.worktree, '6.0.0');
+  expect(f.run('install').status).not.toBe(0);
+  expect(existsSync(join(cache, name, 'node_modules'))).toBe(true);
+}, 180000);
 
 it('pins a nested package when another worktree rolls its inventories', () => {
   const f = fixture(),

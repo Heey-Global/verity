@@ -265,6 +265,13 @@ export function protectedDependencyIdentities(common) {
         const record = readSmallJson(path, 1024 * 1024);
         const id = validDependencyIdentity(record?.identity);
         const key = record?.trees?.node_modules?.key;
+        if (
+          ![2, 3].includes(record?.version) ||
+          typeof key !== 'string' ||
+          (record.version === 3 && !id) ||
+          (!id && installed.has(key) && !installed.get(key))
+        )
+          throw recoveryInspectionError(path);
         // A missing or replaced receipt must not hide an ordinary installation.
         // Workspace-local trees rely on this record even without a root tree.
         if (
@@ -1130,4 +1137,22 @@ export async function witnessInstallation(identity, ticket) {
     // Older servers have no witness endpoint. Retirement remains disabled.
   }
   console.warn('Dependency comparison proof unavailable. The installation remains protected.');
+}
+
+export function quarantinedGeneration(cacheRoot, identity, root) {
+  const readGeneration = (tree) => {
+    const receipt = readSmallJson(join(tree, 'node_modules', '.verity-install.json'));
+    return receipt?.identity === identity && PRESERVED_COPY_ID.test(receipt.generation)
+      ? receipt.generation
+      : undefined;
+  };
+  const generation = readGeneration(root);
+  if (!generation) return false;
+  const prefix = '.quarantined-' + identity + '-';
+  return directoryEntries(cacheRoot).some(
+    (entry) =>
+      entry.isDirectory() &&
+      entry.name.startsWith(prefix) &&
+      readGeneration(join(cacheRoot, entry.name)) === generation,
+  );
 }
