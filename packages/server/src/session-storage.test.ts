@@ -471,13 +471,15 @@ describe('safe session storage reclamation', () => {
     };
     const identical = copy('11111111-1111-4111-8111-111111111111', 'shared dependency');
     const patched = copy('22222222-2222-4222-8222-222222222222', 'locally patched');
-    const unknown = copy('33333333-3333-4333-8333-333333333333', 'shared dependency', false);
+    // A copy that lost its receipt is compared with the inventories as well; a
+    // receipt that names nothing used to keep an identical copy forever.
+    const unnamed = copy('33333333-3333-4333-8333-333333333333', 'shared dependency', false);
     await f.service.runOnce();
     expect(existsSync(identical)).toBe(false);
     expect(existsSync(patched)).toBe(true);
-    expect(existsSync(unknown)).toBe(true);
+    expect(existsSync(unnamed)).toBe(false);
     expect(f.service.lastReport?.blockers.map((blocker) => blocker.path)).toEqual(
-      expect.arrayContaining([patched, unknown]),
+      expect.arrayContaining([patched]),
     );
   });
   // Root sessions keep their copies: root ignores read-only files.

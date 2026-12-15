@@ -9,11 +9,6 @@ import { redactCheckoutOutput } from './session-repositories.js';
 /** A stable reason beside the text, for clients that act on it. */
 export type RecreateRefusalCode = 'already_rebuilding' | 'project_active' | 'preview_conflict';
 
-export interface RecreateRefusal {
-  code: RecreateRefusalCode;
-  error: string;
-}
-
 /** How a project is named to the reader: its own name, never its ID alone. */
 export function projectLabel(project: Pick<ProjectRecord, 'id' | 'name'>): string {
   const name = project.name.trim();

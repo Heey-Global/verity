@@ -261,7 +261,7 @@ interface RecoveryReference {
 
 /** Inventories compared with a copy that names none, newest first. Each costs a
  *  tree walk, so the bound keeps a maintenance pass bounded. */
-export const MAX_CANDIDATE_INVENTORIES = 8;
+const MAX_CANDIDATE_INVENTORIES = 8;
 
 const UNAVAILABLE = 'Central installation for preserved dependencies is unavailable';
 
