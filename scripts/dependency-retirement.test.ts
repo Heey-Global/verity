@@ -1,0 +1,55 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { witness, verifyProof, usage } from '../packages/server/src/dependency-proof.js';
+import { it, expect } from 'vitest';
+import { fixture, env, helper } from './dependency-fixture.js';
+
+it('keeps the only comparison inventory for a sibling without a trusted proof', async ({
+  onTestFinished,
+}) => {
+  const f = fixture(),
+    sibling = f.sibling();
+  const change = (path: string, version: string) =>
+    writeFileSync(
+      join(path, 'package-lock.json'),
+      JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/private': { version } } }),
+    );
+  const config = {
+    mode: 'observe' as 'observe' | 'enforce',
+    directory: mkdtempSync(join(tmpdir(), 'proof-')),
+  };
+  onTestFinished(() => rmSync(config.directory, { recursive: true, force: true }));
+  change(f.worktree, '1.0.0');
+  expect(f.run('install').status).toBe(0);
+  const cache = join(f.root, '.git', 'verity-dependencies');
+  const name = readdirSync(cache).find((n) => /^[a-f0-9]{64}$/.test(n))!;
+  const ticket = { id: 'fixture', identity: name };
+  const signal = new AbortController().signal;
+  const auth = async () => true;
+  await witness(config, f.root, sibling, { ...ticket, action: 'inventory-begin' }, signal, auth);
+  change(sibling, '1.0.0');
+  const first = spawnSync(process.execPath, [helper, 'install'], {
+    cwd: sibling,
+    env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
+    encoding: 'utf8',
+  });
+  expect(first.status, first.stderr).toBe(0);
+  await witness(config, f.root, sibling, { ...ticket, action: 'inventory-witness' }, signal, auth);
+  const check = { ...ticket, action: 'inventory-check' as const, sessions: ['sibling'] };
+  await expect(witness(config, f.root, sibling, check, signal, auth)).rejects.toThrow();
+  for (const version of ['2.0.0', '3.0.0', '4.0.0']) {
+    change(f.worktree, version);
+    const r = f.run('install');
+    expect(r.status, r.stderr).toBe(0);
+    expect(existsSync(join(cache, name, 'node_modules'))).toBe(true);
+  }
+  config.mode = 'enforce';
+  expect(await witness(config, f.root, sibling, check, signal, auth)).toMatchObject({
+    retire: true,
+  });
+  await expect(
+    verifyProof(config, f.root, join(sibling, 'node_modules'), name, signal, usage()),
+  ).resolves.toBeGreaterThan(0);
+}, 150000);

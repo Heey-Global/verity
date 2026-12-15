@@ -34,6 +34,8 @@ import {
   dependencyFingerprint,
   dependencyReceipt,
   protectedDependencyIdentities,
+  pinnedInstallations,
+  witnessInstallation,
   recordPreservedActivation,
   forgetPreservedActivation,
   showDependencyRecovery,
@@ -790,17 +792,20 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
     (name) => /^[a-f0-9]{64}$/.test(name) && name !== currentIdentity,
   );
   if (names.length < 2) return;
-  let protectedIdentities;
+  let protectedIdentities, pins;
   try {
     protectedIdentities = protectedDependencyIdentities(dirname(cacheRoot));
+    pins = await pinnedInstallations(dirname(cacheRoot), names);
   } catch (error) {
     throw new DependencySnapshotSlotError(error.message, { cause: error });
   }
   // A recovery reference can outlive any number of healthy activations. It
   // occupies disk capacity, but must not consume one of the rolling slots.
-  const rolling = names.filter((name) => !protectedIdentities.has(name));
-  if (rolling.length < 2) return;
   const outgoing = new Set(pendingRecovery());
+  const rolling = names.filter(
+    (name) => !protectedIdentities.has(name) && (!pins.has(name) || outgoing.has(name)),
+  );
+  if (rolling.length < 2) return;
   const generated = rolling
     .filter((name) => !outgoing.has(name))
     .filter((name) => {
@@ -831,6 +836,11 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
     try {
       const directory = join(cacheRoot, name);
       if (read(join(directory, 'receipt.json')) !== name) continue;
+      if (
+        protectedDependencyIdentities(dirname(cacheRoot)).has(name) ||
+        (await pinnedInstallations(dirname(cacheRoot), [name])).has(name)
+      )
+        continue;
       // These are disposable generated copies, never active node_modules or
       // preserved recovery files. Rename before removal to withdraw atomically.
       const retired = join(cacheRoot, '.retired-' + randomUUID());
@@ -1381,6 +1391,8 @@ async function main(action, repository, root) {
           footprint,
         );
         copyLease = await beginCapacityLease('dependency-copy', footprint);
+        const proof =
+          !activationScope && !moduleProject && (await witnessInstallation(currentIdentity));
         const share = process.getuid?.() !== 0 && sealInventory(cache);
         const drifted = read(join(cache, 'sealed')) === 'v1' ? () => withdraw(cache) : undefined;
         const copied = { files: 0, bytes: 0 };
@@ -1442,6 +1454,7 @@ async function main(action, repository, root) {
           // copy is preserved as before, so its failure never fails activation.
           console.warn(`Could not record the activated dependencies: ${error.message}`);
         });
+        if (proof) await witnessInstallation(currentIdentity, proof);
         discardUnchanged();
         console.log(
           'Activated compatible central dependencies; copied independent files and restored session workspace links.',
@@ -1571,7 +1584,7 @@ async function main(action, repository, root) {
       checkInputs();
       writeFileSync(
         join(stage, 'node_modules', '.verity-install.json'),
-        JSON.stringify({ identity: currentIdentity }),
+        JSON.stringify({ identity: currentIdentity, generation: randomUUID() }),
       );
       sealInventory(stage);
       const publication = await lock(
@@ -1606,6 +1619,13 @@ async function main(action, repository, root) {
           if (read(join(cache, 'receipt.json')) !== currentIdentity)
             throw new Error(
               'Unrecognized central inventory blocks publication; existing files were preserved.',
+            );
+          if (
+            protectedDependencyIdentities(inventoryCommon).has(currentIdentity) ||
+            (await pinnedInstallations(inventoryCommon, [currentIdentity])).has(currentIdentity)
+          )
+            throw new DependencySnapshotSlotError(
+              'Existing dependency generation still has unresolved references.',
             );
           rmSync(cache, { recursive: true });
         }

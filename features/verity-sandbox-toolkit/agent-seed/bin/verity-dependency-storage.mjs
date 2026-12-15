@@ -1025,3 +1025,79 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
     process.exitCode = 1;
   }
 }
+
+// An ordinary installation can outlive both rolling slots. Only the server
+// can confirm that a comparison survives withdrawal of its central tree.
+function installationReferences(common) {
+  const root = dirname(common);
+  const references = new Map();
+  let visited = 0;
+  function inspect(path, session) {
+    if (++visited > 4096) throw new Error('Dependency reference scan limit reached');
+    const tree = join(path, 'node_modules');
+    const stat = lstatSync(tree, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink()) return;
+    if (!stat.isDirectory() || realpathSync(tree) !== tree)
+      throw new Error('Unsafe installation root');
+    const receipt = join(tree, '.verity-install.json');
+    if (!lstatSync(receipt, { throwIfNoEntry: false })) return;
+    const id = dependencyReceipt(tree);
+    if (!id) throw new Error('Unreadable installation receipt');
+    if (!references.has(id)) references.set(id, []);
+    references.get(id).push(session);
+  }
+  for (const entry of directoryEntries(join(root, '.verity-sessions'))) {
+    if (entry.isSymbolicLink()) throw new Error('Unsafe session directory');
+    if (entry.isDirectory()) inspect(join(root, '.verity-sessions', entry.name), entry.name);
+  }
+  const modules = join(root, '.verity-repositories');
+  for (const session of directoryEntries(modules)) {
+    if (!/^[a-f0-9]{20}$/u.test(session.name)) continue;
+    if (!session.isDirectory()) throw new Error('Unsafe module parent');
+    const parent = join(modules, session.name);
+    for (const entry of directoryEntries(parent)) {
+      if (!/^[a-f0-9]{20}$/u.test(entry.name)) continue;
+      if (!entry.isDirectory()) throw new Error('Unsafe module directory');
+      inspect(join(parent, entry.name), null);
+    }
+  }
+  return references;
+}
+
+export async function pinnedInstallations(common, candidates) {
+  const pins = new Set();
+  for (const [identity, sessions] of installationReferences(common)) {
+    if (!candidates.includes(identity)) continue;
+    pins.add(identity);
+    if (!process.env.VERITY_SESSION_ID || sessions.includes(null) || sessions.length > 128)
+      continue;
+    try {
+      const result = await dependencyStorageRequest({
+        action: 'inventory-check',
+        id: randomUUID(),
+        identity,
+        sessions,
+      });
+      if (result?.proofVersion === 1 && result.retire === true) pins.delete(identity);
+    } catch {
+      console.warn('Comparison proof unavailable. Keeping the referenced dependency inventory.');
+    }
+  }
+  return pins;
+}
+
+export async function witnessInstallation(identity, ticket) {
+  if (!process.env.VERITY_SESSION_ID) return;
+  try {
+    const id = ticket ?? randomUUID();
+    const result = await dependencyStorageRequest({
+      action: ticket ? 'inventory-witness' : 'inventory-begin',
+      id,
+      identity,
+    });
+    if (result?.proofVersion === 1) return id;
+  } catch {
+    // Older servers have no witness endpoint. Retirement remains disabled.
+  }
+  console.warn('Dependency comparison proof unavailable. The installation remains protected.');
+}

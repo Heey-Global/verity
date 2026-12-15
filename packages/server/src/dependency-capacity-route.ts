@@ -2,6 +2,7 @@ import type { EventStore } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { bearerToken } from './auth.js';
+import type { SessionStorage } from './session-storage.js';
 import type { DependencyCapacity } from './dependency-capacity.js';
 import type { GhTokenCapabilityRegistry } from './github-token-broker.js';
 import {
@@ -14,7 +15,16 @@ const common = {
   sessionId: z.string().min(1).max(256),
   id: z.uuid().transform((id) => id.toLowerCase()),
 };
+const proofFields = { ...common, identity: z.string().regex(/^[a-f0-9]{64}$/u) };
 const requestSchema = z.discriminatedUnion('action', [
+  z.object({ ...proofFields, action: z.enum(['inventory-witness', 'inventory-begin']) }).strict(),
+  z
+    .object({
+      ...proofFields,
+      action: z.literal('inventory-check'),
+      sessions: z.array(z.string().max(256)).min(1).max(128),
+    })
+    .strict(),
   z
     .object({
       ...common,
@@ -32,6 +42,7 @@ export function registerDependencyCapacityRoute(
   deps: {
     capabilities?: GhTokenCapabilityRegistry;
     capacity?: DependencyCapacity;
+    storage?: Pick<SessionStorage, 'inventoryProof'> | undefined;
     store: Pick<EventStore, 'getSession'>;
   },
 ): void {
@@ -68,6 +79,12 @@ export function registerDependencyCapacityRoute(
       return reply.code(404).send({ error: 'session not found in this project' });
     if (!(await authorized())) return reply.code(401).send({ error: 'unauthorized' });
     try {
+      if ('identity' in parsed.data) {
+        if (!deps.storage) return reply.code(409).send({ error: 'Comparison proofs unavailable' });
+        const proof = await deps.storage.inventoryProof(session, parsed.data, authorized);
+        if (!(await authorized())) return reply.code(401).send({ error: 'unauthorized' });
+        return proof;
+      }
       const result = await capacity.request(
         {
           projectId: binding.projectId,

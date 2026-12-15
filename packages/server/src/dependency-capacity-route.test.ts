@@ -150,3 +150,21 @@ it('names capacity refusals but never exposes arbitrary broker errors', async ()
   f.request.mockRejectedValueOnce(new Error('private credential detail'));
   expect((await f.post()).body).not.toContain('private credential detail');
 });
+
+it('rejects foreign, fabricated and unsupported comparison evidence', async () => {
+  const f = fixture();
+  const proof = {
+    version: 1,
+    action: 'inventory-begin',
+    id,
+    sessionId: 'session',
+    identity: 'a'.repeat(64),
+  };
+  expect((await f.post({ ...proof, digest: 'client-supplied' })).statusCode).toBe(400);
+  expect((await f.post({ ...proof, sessionId: 'foreign' })).statusCode).toBe(404);
+  expect((await f.post({ ...proof, action: 'inventory-check', sessions: [] })).statusCode).toBe(
+    400,
+  );
+  expect((await f.post(proof)).statusCode).toBe(409);
+  expect(f.request).not.toHaveBeenCalled();
+});
