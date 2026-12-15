@@ -161,7 +161,7 @@ export function NetworkApprovalPrompt({
               ? [
                   {
                     label: 'Allow for now',
-                    accessibilityHint: 'Until this session ends or the sandbox restarts',
+                    accessibilityHint: 'Whole project, until this session ends',
                     disabled: working,
                     onPress: () => void decide('for_now'),
                   },
@@ -233,7 +233,7 @@ export function NetworkApprovalPrompt({
           {sessionId ? (
             <ApprovalNote icon="rotate-cw">
               {request.sandboxGeneration
-                ? 'The agent retries automatically after approval. “Allow for now” ends when this session ends or the sandbox restarts.'
+                ? 'The agent retries automatically after approval. “Allow for now” covers the whole project until this session ends.'
                 : 'The agent retries automatically after approval.'}
             </ApprovalNote>
           ) : null}
