@@ -172,6 +172,10 @@ describe('dependency recovery', () => {
     expect(readFileSync(join(workspace, 'node_modules', 'nested', 'patch.js'), 'utf8')).toBe(
       'local patch',
     );
+    rmSync(join(workspace, 'node_modules'), { recursive: true });
+    f.install('5.0.0');
+    f.install('6.0.0');
+    expect(existsSync(join(f.central, first))).toBe(false);
   }, 200_000);
 
   it('retains the inventory for an edited workspace tree with no root receipt', () => {

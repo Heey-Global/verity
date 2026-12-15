@@ -53,6 +53,21 @@ export function statusTime(gitDir) {
     rmSync(probe, { force: true });
   }
 }
+function destinationAbsent(root, path) {
+  if (typeof path !== 'string') return false;
+  const parts = path.split('/');
+  if (parts.at(-1) !== 'node_modules' || parts.some((p) => !p || p === '.' || p === '..'))
+    return false;
+  let parent = root;
+  for (const part of parts) {
+    parent = join(parent, part);
+    const stat = lstatSync(parent, { throwIfNoEntry: false });
+    if (!stat) return true;
+    if (!stat.isDirectory()) return false;
+  }
+  return false;
+}
+
 export async function recordActivation(
   gitDir,
   root,
@@ -71,18 +86,9 @@ export async function recordActivation(
   // Transfer its reference before replacing the only journal that names it.
   const prior = readSmallJson(record, 1024 * 1024);
   const replaced = new Set([...trees.keys()].map((path) => relative(root, path)));
-  const omitted = Object.entries(prior?.trees ?? {}).filter(([path]) => {
-    if (replaced.has(path)) return false;
-    let parent = root;
-    for (const part of path.split('/')) {
-      if (!part || part === '.' || part === '..') return true;
-      parent = join(parent, part);
-      const stat = lstatSync(parent, { throwIfNoEntry: false });
-      if (!stat) return false;
-      if (!stat.isDirectory()) return true;
-    }
-    return true;
-  });
+  const omitted = Object.entries(prior?.trees ?? {}).filter(
+    ([path]) => !replaced.has(path) && !destinationAbsent(root, path),
+  );
   if (omitted.length) {
     const id = validDependencyIdentity(prior.identity);
     if (!id) throw new Error('Keeping legacy journal for unresolved workspace dependencies');
@@ -1269,7 +1275,9 @@ export function reconcileActivationPins(gitDir, scope, root, recorded) {
       trees.length &&
       trees.every(
         (tree) =>
-          replaced.has(tree?.destination) && typeof tree.key === 'string' && !kept.has(tree.key),
+          (replaced.has(tree?.destination) || destinationAbsent(root, tree?.destination)) &&
+          typeof tree.key === 'string' &&
+          !kept.has(tree.key),
       )
     )
       rmSync(path);
