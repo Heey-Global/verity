@@ -1246,3 +1246,50 @@ describe('low-disk release retention and diagnostics', () => {
     expect(diagnostics.freed).toMatchObject({ buildCacheBytes: 1234, volumesRemoved: 0 });
   });
 });
+
+describe('a refused build as explicit capacity pressure', () => {
+  const generations = () => ({
+    images: [
+      image({ id: 'newest', repoTags: ['verity-devc-example:c'], created: 300 }),
+      image({ id: 'previous', repoTags: ['verity-devc-example:b'], created: 200 }),
+      image({ id: 'oldest', repoTags: ['verity-devc-example:a'], created: 100 }),
+    ],
+  });
+
+  it('applies the low-disk retention although free space is above the periodic threshold', async () => {
+    // 500 GiB free: far above the 40 GiB threshold of the periodic pass. A build
+    // that was just refused needs more than is free, whatever that threshold says.
+    const scheduled = await runDockerGc(deps(fakeDocker(generations())));
+    expect(scheduled.lowDisk).toBe(false);
+    expect(scheduled.imagesRemoved).toEqual(['verity-devc-example:a']);
+
+    const refused = await runDockerGc(deps(fakeDocker(generations())), 'build-capacity');
+    // The measurement itself is reported as it is; only the retention changes.
+    expect(refused.lowDisk).toBe(false);
+    expect([...refused.imagesRemoved].sort()).toEqual([
+      'verity-devc-example:a',
+      'verity-devc-example:b',
+    ]);
+  });
+
+  it('prunes the whole unused build cache instead of only entries past the age limit', async () => {
+    const calls: Array<{ untilHours?: number } | undefined> = [];
+    const prune = (opts?: { untilHours?: number }) => {
+      calls.push(opts);
+      return Promise.resolve(0);
+    };
+    await runDockerGc(deps(fakeDocker({ images: [], pruneBuildCache: prune })));
+    await runDockerGc(deps(fakeDocker({ images: [], pruneBuildCache: prune })), 'build-capacity');
+    expect(calls).toEqual([{ untilHours: 72 }, {}]);
+  });
+
+  it('keeps an image a stopped container still needs for its wake', async () => {
+    const state = {
+      ...generations(),
+      containers: [{ id: 'sleeping', imageId: 'previous', state: 'exited' }],
+    };
+    const report = await runDockerGc(deps(fakeDocker(state)), 'build-capacity');
+    expect(report.imagesRemoved).toEqual(['verity-devc-example:a']);
+    expect(report.stoppedContainerPins.containers).toBe(1);
+  });
+});

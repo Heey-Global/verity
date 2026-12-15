@@ -1,9 +1,20 @@
 import { createUnmanagedBuildLease } from './unmanaged-build-storage.js';
-import { BuildStorageCapacityError, afterReclamation } from './build-storage-capacity-error.js';
+import {
+  BuildStorageCapacityError,
+  afterReclamation,
+  reclaimWithin,
+} from './build-storage-capacity-error.js';
 export { isBuildStorageCapacityRefusal } from './build-storage-capacity-error.js';
 import { readHostStorageEvidence } from './host-storage-evidence.js';
 export { readHostStorageEvidence } from './host-storage-evidence.js';
 import { buildStoragePolicy, estimateBuildStorageBytes } from './build-storage-policy.js';
+import {
+  admissionCovered,
+  admissionRefusal,
+  admissionRequiredBytes,
+  type AdmissionFigures,
+} from './build-storage-admission.js';
+import { BuildPeakTrace } from './build-peak-history.js';
 export { buildStoragePolicy, estimateBuildStorageBytes } from './build-storage-policy.js';
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -201,8 +212,11 @@ export interface BuildStorageLease {
   directory: string;
   /** Remote work may still use the context or archive; preserve both and admission. */
   readonly retainArtifacts: boolean;
-  reserveBuild(imageBytes?: number): void;
-  reserveBuildWithReclamation?(imageBytes?: number): Promise<void>;
+  /** `inputs` names what is built (image tag and cache mode): a successful build
+   *  records its peak under it, and the next build of the same inputs is admitted
+   *  for that measured peak instead of the image-size heuristic. */
+  reserveBuild(this: void, imageBytes?: number, inputs?: string): void;
+  reserveBuildWithReclamation?(this: void, imageBytes?: number, inputs?: string): Promise<void>;
   run(
     this: void,
     command: string,
@@ -288,7 +302,7 @@ export class BuildStorage {
           );
       }
     }
-    this.check(bytes + this.activeEstimate, true, inodes);
+    this.check(bytes, true, inodes, this.activeEstimate);
   }
   /** Builds waiting for this Server's one lease, first come first served. */
   private readonly waiting: Array<() => void> = [];
@@ -401,39 +415,41 @@ export class BuildStorage {
     }
   }
 
-  private check(bytes: number, host: boolean, requestedInodes = 0): void {
-    const unresolvedBytes = this.unresolved.reduce((sum, entry) => sum + entry.reservedBytes, 0);
+  /** Returns the measured capacity, so a build can record how far it drew it down. */
+  private check(requested: number, host: boolean, requestedInodes = 0, activeBuild = 0) {
     const dependencies = this.dependencyReservations?.() ?? { bytes: 0, inodes: 0 };
-    bytes += unresolvedBytes + dependencies.bytes;
-    const requiredInodes = this.policy.reserveInodes + requestedInodes + dependencies.inodes;
-    if (![bytes, requiredInodes].every((value) => Number.isSafeInteger(value) && value >= 0))
-      throw new Error('Storage reservation inventory is incomplete or exceeds safe limits.');
     const local = this.localDisk();
-    let available = local.availableBytes;
-    let inodes = local.freeInodes;
+    const figures: AdmissionFigures = {
+      availableBytes: local.availableBytes,
+      freeInodes: local.freeInodes,
+      requestedBytes: requested,
+      activeBuildBytes: activeBuild,
+      unresolvedBytes: this.unresolved.reduce((sum, entry) => sum + entry.reservedBytes, 0),
+      unresolvedAttempts: this.unresolved.map((entry) => entry.attempt),
+      dependencyBytes: dependencies.bytes,
+      dependencyInodes: dependencies.inodes,
+      reserveBytes: this.policy.reserveBytes,
+      requiredInodes: this.policy.reserveInodes + requestedInodes + dependencies.inodes,
+    };
+    const required = admissionRequiredBytes(figures);
+    if (![required, figures.requiredInodes].every((n) => Number.isSafeInteger(n) && n >= 0))
+      throw new Error('Storage reservation inventory is incomplete or exceeds safe limits.');
     if (host) {
       const evidence = readHostStorageEvidence(this.reportFile);
       if (evidence.availableBytes !== undefined)
-        available = Math.min(available, evidence.availableBytes);
-      if (evidence.freeInodes !== undefined) inodes = Math.min(inodes, evidence.freeInodes);
+        figures.availableBytes = Math.min(figures.availableBytes, evidence.availableBytes);
+      if (evidence.freeInodes !== undefined)
+        figures.freeInodes = Math.min(figures.freeInodes, evidence.freeInodes);
       this.reportEvidence(evidence.problems);
     }
-    if (![available, inodes].every((value) => Number.isSafeInteger(value) && value >= 0))
+    const measured = [figures.availableBytes, figures.freeInodes];
+    if (!measured.every((value) => Number.isSafeInteger(value) && value >= 0))
       throw new Error('Storage capacity measurement is unavailable or invalid.');
-    if (available < bytes + this.policy.reserveBytes || inodes < requiredInodes) {
-      throw new BuildStorageCapacityError(
-        `Build storage admission rejected: available ${Math.floor(available / GiB)} GiB and ${inodes} free inodes; requires ${Math.ceil(bytes / GiB)} GiB estimated growth plus ${Math.ceil(this.policy.reserveBytes / GiB)} GiB reserve and ${requiredInodes} free inodes.` +
-          (dependencies.bytes || dependencies.inodes
-            ? ` Dependency operations hold ${dependencies.bytes} bytes and ${dependencies.inodes} inodes.`
-            : '') +
-          (unresolvedBytes > 0
-            ? ` ${Math.ceil(unresolvedBytes / GiB)} GiB of that is held by ${this.unresolved.length} earlier build attempt(s) whose end is not yet confirmed (${this.unresolved.map((entry) => entry.attempt).join(', ')}); they are released automatically once the builder confirms they ended.`
-            : '') +
-          ' Retry after capacity is available or configure an estimate supported by bounded build measurements.' +
-          (this.capacityDescriber?.(Math.max(0, bytes + this.policy.reserveBytes - available)) ??
-            ''),
-      );
+    if (!admissionCovered(figures)) {
+      const short = Math.max(0, required + figures.reserveBytes - figures.availableBytes);
+      throw admissionRefusal(figures, this.capacityDescriber?.(short) ?? '');
     }
+    return figures;
   }
 
   // Logged when the set of evidence gaps changes, not on every two-second sample.
@@ -560,25 +576,10 @@ export class BuildStorage {
     }
   }
 
-  private async reclaimCapacity(): Promise<string | void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      return await Promise.race([
-        this.reclaimer?.(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error('Storage reclamation timed out; retry after cleanup finishes')),
-            120_000,
-          );
-          timer.unref();
-        }),
-      ]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+  private reclaimCapacity(): Promise<string | void> {
+    return reclaimWithin(this.reclaimer?.(), 120_000);
   }
 
-  /** The host-side refusals of {@link acquire}, without taking a lease or marker. */
   private refuseUnadmittableHost(): void {
     if (this.admissionDirectory === undefined) return;
     const admission = this.admissionState(this.admissionDirectory);
@@ -1243,10 +1244,15 @@ export class BuildStorage {
         closeSync(fd);
       }
     };
-    const reserveBuild = (imageBytes?: number) => {
+    // Beside the root, not in it: the root must read as empty once no attempt is left.
+    const peak = new BuildPeakTrace(`${this.root}-peaks.json`);
+    const sample = () => peak.observe(() => this.check(0, true).availableBytes);
+    const reserveBuild = (imageBytes?: number, inputs?: string) => {
       if (disposed) throw new Error('Build storage lease was released');
-      estimateBytes = estimateBuildStorageBytes(this.policy, imageBytes);
-      this.check(estimateBytes, true);
+      estimateBytes =
+        peak.estimate(this.holder?.projectId, inputs) ??
+        estimateBuildStorageBytes(this.policy, imageBytes);
+      peak.begin(this.check(estimateBytes, true).availableBytes);
       this.activeEstimate = estimateBytes;
       reserved = true;
     };
@@ -1256,14 +1262,14 @@ export class BuildStorage {
         return remotePending();
       },
       reserveBuild,
-      reserveBuildWithReclamation: async (imageBytes) => {
+      reserveBuildWithReclamation: async (imageBytes, inputs) => {
         try {
-          reserveBuild(imageBytes);
+          reserveBuild(imageBytes, inputs);
         } catch (error) {
           if (!(error instanceof BuildStorageCapacityError) || !this.reclaimer) throw error;
           const outcome = await this.reclaimCapacity();
           try {
-            reserveBuild(imageBytes);
+            reserveBuild(imageBytes, inputs);
           } catch (refusal) {
             throw afterReclamation(refusal, outcome);
           }
@@ -1400,7 +1406,7 @@ export class BuildStorage {
               const monitor = setInterval(() => {
                 if (!reserved) return;
                 try {
-                  this.check(0, true);
+                  sample();
                 } catch (error) {
                   failure ??= error;
                   terminate();
@@ -1443,6 +1449,7 @@ export class BuildStorage {
             rmSync(join(admissionMarker, 'remote-operation.json'), { force: true });
           return result;
         } catch (error) {
+          peak.fail();
           // A definitive failure is the remote side's own final answer: nothing of
           // the operation can still run, so it must not hold admission or files.
           const output = error as { stdout?: string; stderr?: string; [EXITED]?: boolean };
@@ -1468,6 +1475,7 @@ export class BuildStorage {
       dispose: () => {
         if (disposed) return;
         if (running) throw new Error('Cannot release storage while a build command is running');
+        if (commandIndex > 0 && !remotePending()) peak.finish(sample);
         if (!remotePending()) rmSync(directory, { recursive: true, force: true });
         if (remotePending()) retainAdmission();
         else releaseAdmission();

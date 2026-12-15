@@ -88,7 +88,7 @@ export function installEmbeddedDockerGc(
       const result = await retireStoppedContainers({
         docker: projectDocker,
         ...(cacheHelpersOnly || capacityOnly
-          ? boundedContainerRetirement(cacheHelpersOnly, cacheHelperProjectOffset)
+          ? boundedContainerRetirement(cacheHelpersOnly, cacheHelperProjectOffset, capacityOnly)
           : {}),
         listProjects: () => eventStore.listProjects(),
         withProjectMutation: (id, run) =>

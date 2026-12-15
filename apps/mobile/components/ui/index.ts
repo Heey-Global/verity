@@ -3,6 +3,7 @@
 export { ApprovalFlow, type ApprovalFlowNode } from './ApprovalFlow';
 export { Button, IconButton } from './Button';
 export { Card, CardHead, CardInset, Group, Row, ToggleRow } from './Card';
+export { CardHero } from './CardHero';
 export type { Leading } from './Card';
 export { FilterChips } from './FilterChips';
 export { OptionList } from './OptionList';

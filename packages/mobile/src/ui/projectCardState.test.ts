@@ -77,16 +77,25 @@ describe('projectCardState', () => {
     });
   });
 
-  // Right after a Server deploy every project converges at once; a card that
-  // changed for it would light up the whole list for nothing to do.
-  it('keeps background work on a running sandbox off the card', () => {
+  it('shows an image rebuild until the server clears the warning', () => {
+    const converging = { ...running, sandboxUpdate: update({}) };
+    expect(
+      projectCardState({ ...converging, provisionWarning: PROJECT_IMAGE_REBUILDING_WARNING }),
+    ).toEqual({
+      state: 'rebuilding',
+      note: { label: 'Rebuilding…', tone: 'muted', transient: true },
+    });
+    expect(projectCardState(converging)).toEqual({ state: 'running' });
+  });
+
+  it('preserves update warnings during an image rebuild', () => {
     expect(
       projectCardState({
         ...running,
         provisionWarning: PROJECT_IMAGE_REBUILDING_WARNING,
-        sandboxUpdate: update({}),
+        sandboxUpdate: update({ selfRepair: 'stalled' }),
       }),
-    ).toEqual({ state: 'running' });
+    ).toMatchObject({ state: 'rebuilding', warning: 'Update stuck' });
   });
 
   it('names what to check on a running project briefly', () => {

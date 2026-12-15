@@ -29,6 +29,7 @@ jest.mock('../components/useProjectReorder', () => ({
 }));
 
 import {
+  PROJECT_IMAGE_REBUILDING_WARNING,
   projectCardState,
   type ProjectLifecycleState,
   type ProjectRecord,
@@ -45,13 +46,21 @@ import type { SessionProjectGroup } from '../lib/projectGroups';
 import { makeClient, makeDetail } from './support/projectHarness';
 import { mockCreateVerityClient, resetSettingsHarness } from './support/settingsHarness';
 
-type Lifecycle = Pick<ProjectRecord, 'lifecycleState' | 'provisionError'>;
+type Lifecycle = Pick<ProjectRecord, 'lifecycleState' | 'provisionError' | 'provisionWarning'>;
 
-// One of each kind the card tells apart: running, on its way, resting, broken.
+// Include every distinct project tile colour.
 const CASES: readonly [string, Lifecycle][] = [
   ['running', { lifecycleState: 'active' satisfies ProjectLifecycleState, provisionError: null }],
   ['starting', { lifecycleState: 'container_starting', provisionError: null }],
   ['waking', { lifecycleState: 'waking', provisionError: null }],
+  [
+    'rebuilding',
+    {
+      lifecycleState: 'active',
+      provisionError: null,
+      provisionWarning: PROJECT_IMAGE_REBUILDING_WARNING,
+    },
+  ],
   ['asleep', { lifecycleState: 'sleeping', provisionError: null }],
   [
     'broken',

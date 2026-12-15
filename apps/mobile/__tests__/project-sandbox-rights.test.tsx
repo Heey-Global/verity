@@ -90,7 +90,7 @@ it('lets a manager who did not create the project start it, never pause it', asy
   expect(await screen.findByLabelText(label('Start project'))).toBeOnTheScreen();
   await screen.unmount();
   await renderSandbox(project('active', member({ manage: true })));
-  expect(await screen.findByText(/Sessions run inside this workspace/)).toBeOnTheScreen();
+  expect(await screen.findByText(/Agents work in here/)).toBeOnTheScreen();
   expect(screen.queryByLabelText(label('Pause project'))).toBeNull();
 });
 
@@ -100,7 +100,7 @@ it('lets the creator without manage pause the sandbox, and nothing else', async 
   expect(screen.queryByLabelText(label('Update project sandbox'))).toBeNull();
   await screen.unmount();
   await renderSandbox(project('failed', member({ creator: true })));
-  expect(await screen.findByText(/Sessions run|provisioning attempt failed/)).toBeOnTheScreen();
+  expect(await screen.findByText(/Agents work in here/)).toBeOnTheScreen();
   expect(screen.queryByLabelText(label('Repair project'))).toBeNull();
 });
 

@@ -14,6 +14,7 @@ import {
   retireCompletedUpdateContainers,
   retireStoppedContainers,
   boundedContainerRetirement,
+  CAPACITY_GRACE_MS,
 } from './stopped-container-gc.js';
 
 const now = Date.parse('2026-10-30T12:00:00Z');
@@ -835,4 +836,90 @@ it('capacity reaches image reclamation after a bounded generic-container batch',
   expect(f.docker.inspectContainer).toHaveBeenCalledTimes(options.maxStoppedContainers);
   expect(report.containersRemoved).toHaveLength(options.maxStoppedContainers);
   expect(removeImage).toHaveBeenCalledWith('verity-devc-spare:old');
+});
+
+describe('stopped container retirement under capacity pressure', () => {
+  const HOUR = 60 * 60_000;
+  const stoppedFor = (f: ReturnType<typeof fixture>, age: number, status = 'exited') =>
+    f.docker.inspectContainer.mockResolvedValue({
+      id: 'sandbox',
+      running: false,
+      status,
+      imageId: 'old',
+      finishedAt: new Date(now - age).toISOString(),
+      exitCode: 0,
+      labels: f.sandbox.labels,
+    });
+
+  it('shortens the wait for a superseded stopped sandbox to the capacity grace', async () => {
+    const f = fixture();
+    stoppedFor(f, 2 * HOUR);
+    // Without pressure the same container waits out its day.
+    expect((await retireStoppedContainers(f.input)).retained).toEqual([
+      { name: 'verity-p', reason: 'Stopped-container grace period (1 days)' },
+    ]);
+    expect((await retireStoppedContainers({ ...f.input, capacityPressure: true })).removed).toEqual(
+      ['verity-p'],
+    );
+    expect(CAPACITY_GRACE_MS).toBeLessThan(2 * HOUR);
+  });
+
+  it('still keeps a sandbox that stopped within the capacity grace', async () => {
+    const f = fixture();
+    stoppedFor(f, CAPACITY_GRACE_MS - 1000);
+    const result = await retireStoppedContainers({ ...f.input, capacityPressure: true });
+    expect(result.removed).toEqual([]);
+    expect(result.retained).toEqual([
+      { name: 'verity-p', reason: 'Stopped-container grace period (60 minutes)' },
+    ]);
+  });
+
+  it('never removes a sandbox whose image nothing newer replaces', async () => {
+    const f = fixture();
+    stoppedFor(f, 2 * HOUR);
+    // Its recreation would need this very image: removing the container would
+    // only unpin an image the next wake has to pull or build again.
+    (await f.docker.listImages()).pop();
+    const result = await retireStoppedContainers({ ...f.input, capacityPressure: true });
+    expect(result.removed).toEqual([]);
+    expect(result.retained).toEqual([
+      { name: 'verity-p', reason: 'No newer image in the managed repository' },
+    ]);
+  });
+
+  it('does not shorten the wait for a container that was only created', async () => {
+    const f = fixture();
+    f.sandbox.state = 'created';
+    f.sandbox.created = (now - 2 * HOUR) / 1000;
+    stoppedFor(f, 2 * HOUR, 'created');
+    // Between create and start a provision owns it; pressure is no evidence
+    // that the provision was abandoned.
+    const result = await retireStoppedContainers({ ...f.input, capacityPressure: true });
+    expect(result.removed).toEqual([]);
+    expect(result.retained[0]?.reason).toBe('Stopped-container grace period (1 days)');
+  });
+
+  it('keeps an active project and an explicit image override under pressure', async () => {
+    for (const record of [
+      { ...project, state: 'active' },
+      { ...project, imageOverrideRef: 'registry.example/custom:1' },
+    ] as ProjectRecord[]) {
+      const f = fixture();
+      stoppedFor(f, 2 * HOUR);
+      const result = await retireStoppedContainers({
+        ...f.input,
+        listProjects: async () => [record],
+        capacityPressure: true,
+      });
+      expect(result.removed).toEqual([]);
+    }
+  });
+
+  it('applies pressure only where the caller states it', () => {
+    // A bounded pass is not pressure by itself: only the pass a refused build
+    // asks for may shorten the wait.
+    expect(boundedContainerRetirement(false, 0).capacityPressure).toBe(false);
+    expect(boundedContainerRetirement(true, 0).capacityPressure).toBe(false);
+    expect(boundedContainerRetirement(false, 0, true).capacityPressure).toBe(true);
+  });
 });

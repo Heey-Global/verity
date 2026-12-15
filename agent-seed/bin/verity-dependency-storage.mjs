@@ -543,6 +543,71 @@ async function scanTrees(trees, limits, started) {
 
 export class DependencyStorageReserveError extends Error {}
 
+const PREPARATION_HISTORY = 'preparation-history.json';
+const PREPARATION_HISTORY_KEPT = 5;
+const PREPARATION_HISTORY_MAX_AGE_MS = 90 * 24 * 60 * 60_000;
+
+function preparationHistory(cacheRoot, now) {
+  try {
+    const input = readFileSync(join(cacheRoot, PREPARATION_HISTORY), 'utf8');
+    if (input.length > 16_384) return [];
+    const history = JSON.parse(input);
+    if (history?.version !== 1 || !Array.isArray(history.preparations)) return [];
+    return history.preparations.filter(
+      (entry) =>
+        [entry?.at, entry?.bytes, entry?.inodes].every(
+          (value) => Number.isSafeInteger(value) && value > 0,
+        ) &&
+        entry.at <= now + 60_000 &&
+        entry.at >= now - PREPARATION_HISTORY_MAX_AGE_MS,
+    );
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What the next central preparation of this project is expected to add: the
+ * largest of its recent preparations, staging tree and npm cache included, plus
+ * half again for dependencies that grew since. Zeros when no valid, recent
+ * measurement exists; the capacity broker then reserves its own conservative
+ * fallback, as it does for a helper without measurements.
+ */
+export function preparationEstimate(cacheRoot, now = Date.now()) {
+  const history = preparationHistory(cacheRoot, now).slice(-PREPARATION_HISTORY_KEPT);
+  if (history.length === 0) return { bytes: 0, inodes: 0 };
+  const estimate = {
+    bytes: Math.ceil(Math.max(...history.map((entry) => entry.bytes)) * 1.5),
+    inodes: Math.ceil(Math.max(...history.map((entry) => entry.inodes)) * 1.5),
+  };
+  return Number.isSafeInteger(estimate.bytes) && Number.isSafeInteger(estimate.inodes)
+    ? estimate
+    : { bytes: 0, inodes: 0 };
+}
+
+/** Records one finished preparation's measured staging tree. Best effort: a
+ * history that cannot be written only costs the next preparation the fallback. */
+export function recordPreparation(cacheRoot, measured, now = Date.now()) {
+  if (
+    ![measured?.bytes, measured?.inodes].every((value) => Number.isSafeInteger(value) && value > 0)
+  )
+    return;
+  const file = join(cacheRoot, PREPARATION_HISTORY);
+  const temporary = `${file}.${randomUUID()}`;
+  try {
+    const preparations = [
+      ...preparationHistory(cacheRoot, now),
+      { at: now, bytes: measured.bytes, inodes: measured.inodes },
+    ].slice(-PREPARATION_HISTORY_KEPT);
+    writeFileSync(temporary, JSON.stringify({ version: 1, preparations }));
+    renameSync(temporary, file);
+  } catch {
+    // The estimate is an optimization; preparation itself already succeeded.
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 /** A conservative full-copy bound; sharing may use less, never more by design. */
 export function admitCopy(
   destination,

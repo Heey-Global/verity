@@ -5,6 +5,12 @@ export interface BuildStoragePolicy {
   estimateBytes: number;
   reserveBytes: number;
   reserveInodes: number;
+  /**
+   * Reserved for a central dependency preparation that supplies no measurement
+   * of its own: a first preparation, or a helper that predates measurements.
+   * Defaults to {@link estimateBytes}.
+   */
+  dependencyEstimateBytes?: number;
 }
 
 export function buildStoragePolicy(
@@ -16,9 +22,14 @@ export function buildStoragePolicy(
     if (!/^[1-9]\d*$/.test(value) || value.length > maxDigits) throw new Error(`Invalid ${name}`);
     return Number(value);
   };
+  const estimateBytes = positive('VERITY_BUILD_ESTIMATE_GIB', 24) * GiB;
   return {
     // Used only when no valid project image measurement is available.
-    estimateBytes: positive('VERITY_BUILD_ESTIMATE_GIB', 24) * GiB,
+    estimateBytes,
+    dependencyEstimateBytes:
+      environment.VERITY_DEPENDENCY_ESTIMATE_GIB === undefined
+        ? estimateBytes
+        : positive('VERITY_DEPENDENCY_ESTIMATE_GIB', 24) * GiB,
     reserveBytes: positive('VERITY_BUILD_FREE_GIB', 10) * GiB,
     reserveInodes: positive('VERITY_BUILD_FREE_INODES', 1_000_000, 12),
   };
