@@ -50,6 +50,17 @@ export async function beginDatabaseExport(client: PoolClient): Promise<{
 }> {
   let closed = false;
   let activeStream: Readable | undefined;
+  let connectionError: Error | undefined;
+  // pg detaches its pool error listener during checkout. Keep this listener
+  // through disposal so late socket errors cannot escape as uncaught exceptions.
+  client.on('error', (error: Error) => {
+    if (closed) return;
+    connectionError ??= error;
+    activeStream?.destroy(connectionError);
+  });
+  const checkConnection = (): void => {
+    if (connectionError) throw connectionError;
+  };
   const close = (): Promise<void> => {
     if (!closed) {
       closed = true;
@@ -92,14 +103,16 @@ export async function beginDatabaseExport(client: PoolClient): Promise<{
       catalog.sequences.push({ name, ...state.rows[0]! });
     }
     async function* files(): AsyncGenerator<CaptureFile> {
-      if (closed) throw new Error('Backup database snapshot already closed');
       try {
+        checkConnection();
+        if (closed) throw new Error('Backup database snapshot already closed');
         yield {
           path: 'database/catalog.json',
           mode: 0o600,
           source: Readable.from([Buffer.from(JSON.stringify(catalog))]) as AsyncIterable<Buffer>,
         };
         for (const [index, table] of tables.entries()) {
+          checkConnection();
           const columns = table.columns
             .filter((column) => !column.generated)
             .map((column) => identifier(column.name))
@@ -122,6 +135,7 @@ export async function beginDatabaseExport(client: PoolClient): Promise<{
             activeStream = undefined;
           }
         }
+        checkConnection();
       } finally {
         await close();
       }

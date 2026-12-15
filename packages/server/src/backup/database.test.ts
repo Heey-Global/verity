@@ -124,6 +124,39 @@ describe.skipIf(!adminUrl)('real PostgreSQL backup COPY round trip', () => {
   });
 });
 
+it.skipIf(!adminUrl)('fails an expired backup snapshot and replaces its connection', async () => {
+  const admin = new pg.Pool({ connectionString: adminUrl!, max: 1 });
+  const name = 'verity_source_' + randomBytes(16).toString('hex');
+  try {
+    await admin.query(`CREATE DATABASE "${name}"`);
+    names.push(name);
+  } finally {
+    await admin.end();
+  }
+  const pool = new pg.Pool({ connectionString: databaseUrl(adminUrl!, name), max: 1 });
+  try {
+    const client = await pool.connect();
+    const exporter = await beginDatabaseExport(client);
+    try {
+      const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+      // Observe disconnect without installing an error listener that would mask the crash.
+      const disconnected = new Promise<void>((resolve) => client.once('end', resolve));
+      await client.query("SET LOCAL idle_in_transaction_session_timeout = '100ms'");
+      await disconnected;
+      await expect(exporter.files.next()).rejects.toMatchObject({ code: '25P03' });
+      const replacement = await pool.query<{ pid: number; healthy: number }>(
+        'SELECT pg_backend_pid() AS pid, 1 AS healthy',
+      );
+      expect(replacement.rows[0]).toMatchObject({ healthy: 1 });
+      expect(replacement.rows[0]!.pid).not.toBe(rows[0]!.pid);
+    } finally {
+      await exporter.close();
+    }
+  } finally {
+    await pool.end();
+  }
+});
+
 it.skipIf(!adminUrl)('rolls back a COPY interrupted by a probe cancellation', async () => {
   const admin = new pg.Pool({ connectionString: adminUrl!, max: 1 });
   const name = 'verity_probe_' + randomBytes(16).toString('hex');
