@@ -230,6 +230,11 @@ export async function witness(
         requireProof(/^[a-zA-Z0-9_-]+$/u.test(session));
         const tree = join(root, '.verity-sessions', session, 'node_modules');
         const proof = await readProof(config, root, tree, identity);
+        // Sharing can change the exact modes of fallback copies after activation.
+        // Keep the central comparison available whenever the witness is stale.
+        const current = await fingerprint(tree, signal, usage(), false);
+        requireProof(current.digest === proof.digest && current.modes === proof.modes);
+        requireProof(proof.binding === (await installation(tree, identity)));
         if (!proof.checked) approvals.push({ file: location(config, root, tree), proof });
       }
       requireProof(await authorized());

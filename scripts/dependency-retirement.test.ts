@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  chmodSync,
+  statSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -74,6 +76,11 @@ it('keeps the only comparison inventory for a sibling without a trusted proof', 
   await expect(
     verifyProof(config, f.root, join(sibling, 'node_modules'), name, signal, usage()),
   ).resolves.toBeGreaterThan(0);
+  const file = join(sibling, 'node_modules', 'private', 'package.json');
+  const mode = statSync(file).mode & 0o777;
+  chmodSync(file, mode ^ 0o200);
+  await expect(witness(config, f.root, sibling, check, signal, auth)).rejects.toThrow();
+  chmodSync(file, mode);
   // A journal can be the last evidence after a receipt disappears.
   rmSync(join(sibling, 'node_modules', '.verity-install.json'));
   change(f.worktree, '5.0.0');

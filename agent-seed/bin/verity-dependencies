@@ -1301,7 +1301,21 @@ async function main(action, repository, root) {
       if (!unchangedCopy) console.log(`Preserved previous dependency files at ${recovery}.`);
       return recovery;
     };
+    // Serialize the move into recovery with the entire reference scan,
+    // including asynchronous broker checks for another incoming identity.
+    const underPublicationLock = async (move) => {
+      const publication = await lock(
+        join(cacheRoot, 'publication.lock'),
+        'central dependency publication',
+      );
+      try {
+        move();
+      } finally {
+        publication.release();
+      }
+    };
     const preserveAll = () => {
+      checkInputs();
       const trees = [...workspaceModuleTrees(root), modules].filter(readlinkExists);
       // A mounted root must block activation before any workspace tree moves.
       for (const tree of trees) assertNoDependencyMounts(tree);
@@ -1361,7 +1375,7 @@ async function main(action, repository, root) {
       await verify();
       checkInputs();
       checkRecovery(ownTrees(base));
-      preserveAll();
+      await underPublicationLock(preserveAll);
       restoreWorkspaceLinks(root);
       discardUnchanged();
       return;
@@ -1422,7 +1436,7 @@ async function main(action, repository, root) {
         // Workspace-local packages take precedence over hoisted dependencies.
         // Preserve those trees too, even when the root receipt is already valid.
         // Validate at the final path; keep recovery files if activation ever fails.
-        preserveAll();
+        await underPublicationLock(preserveAll);
         recovery = true;
         // Entries below the activated roots must predate this; only the renames
         // into place and the checks below may follow it.
@@ -1488,7 +1502,7 @@ async function main(action, repository, root) {
           'Activated compatible central dependencies; copied independent files and restored session workspace links.',
         );
       } catch (error) {
-        if (recovery && readlinkExists(modules)) preserve();
+        if (recovery && readlinkExists(modules)) await underPublicationLock(() => preserve());
         for (const { recovery: kept } of unchanged.splice(0))
           console.log(`Preserved previous dependency files at ${kept}.`);
         throw error;
