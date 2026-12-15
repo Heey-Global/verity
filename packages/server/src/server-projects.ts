@@ -48,6 +48,13 @@ import {
   type SessionArtifactPurgeBudget,
 } from './server-types.js';
 import { createProjectViewerRights } from './project-viewer-rights.js';
+import {
+  activeRebuildRefusal,
+  alreadyProvisioning,
+  describeRecreateFailure,
+  projectLabel,
+  runningDevServerNames,
+} from './project-recreate-errors.js';
 import { reportedToolkitDrift } from './toolkit-drift.js';
 import { personalProjectOrder } from './personal-overview.js';
 import {
@@ -974,6 +981,11 @@ export function installProjects(
         reply.code(409);
         return { error: `project ${id} is already provisioning` };
       }
+      const rebuilding = activeRebuildRefusal(project);
+      if (rebuilding) {
+        reply.code(409);
+        return rebuilding;
+      }
       const body = parseRecreateContainerBody(request.body);
       let snapshot = await projectActivity(id);
       if (body?.cancelTurns === true) {
@@ -1009,7 +1021,14 @@ export function installProjects(
       );
       if (activity.length > 0) {
         reply.code(409);
-        return { error: recreateRefusalMessage(id, activity) };
+        const devServers =
+          activity.includes('dev_server') && deps.eventStore.managedDevServers
+            ? await runningDevServerNames(deps.eventStore.managedDevServers, id)
+            : [];
+        return {
+          code: 'project_active',
+          error: recreateRefusalMessage(projectLabel(project), activity, devServers),
+        };
       }
       let updated: ProjectRecord;
       try {
@@ -1027,9 +1046,19 @@ export function installProjects(
         }
         if (error instanceof ProvisioningError) {
           reply.code(409);
-          return { error: error.message };
+          return alreadyProvisioning(error)
+            ? {
+                code: 'already_rebuilding',
+                error: `${projectLabel(project)} is already being rebuilt or recreated. The sandbox keeps running until it is done.`,
+              }
+            : { error: error.message };
         }
-        throw error;
+        // Logged with the project, so a failure stays diagnosable after the
+        // container logs have rotated past it.
+        request.log.error({ err: error, projectId: id }, 'project sandbox recreate failed');
+        const failure = describeRecreateFailure(error, project);
+        reply.code(failure.status);
+        return failure.body;
       }
       return { project: updated };
     },
