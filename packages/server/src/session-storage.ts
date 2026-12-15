@@ -171,6 +171,15 @@ async function optionalFile(path: string): Promise<string | null> {
     throw error;
   }
 }
+async function matchesGeneration(central: string, generation: unknown) {
+  if (!(await exists(central))) return false;
+  if (generation === undefined) return true;
+  if ((await realpath(central)) !== central) throw new Error('Unsafe central dependency reference');
+  const current = (await readBoundedJson(join(central, '.verity-install.json'), 4096)) as {
+    generation?: unknown;
+  };
+  return current?.generation === generation;
+}
 async function exists(path: string): Promise<boolean> {
   try {
     await lstat(path);
@@ -349,11 +358,15 @@ export class SessionStorage {
       if (!(await lstat(modules)).isDirectory()) return false;
       const receipt = (await readBoundedJson(join(modules, '.verity-install.json'), 4096)) as {
         identity?: unknown;
+        generation?: unknown;
       };
       return (
         typeof receipt?.identity === 'string' &&
         /^[a-f0-9]{64}$/u.test(receipt.identity) &&
-        !(await exists(join(root, '.git', 'verity-dependencies', receipt.identity, 'node_modules')))
+        !(await matchesGeneration(
+          join(root, '.git', 'verity-dependencies', receipt.identity, 'node_modules'),
+          receipt.generation,
+        ))
       );
     } catch {
       return false;
@@ -1073,7 +1086,7 @@ export class SessionStorage {
         ? join(root, '.git', 'verity-dependencies', identity, 'node_modules')
         : join(root, 'node_modules');
     let bytes: number;
-    if (typeof identity === 'string' && !(await exists(central))) {
+    if (typeof identity === 'string' && !(await matchesGeneration(central, receipt?.generation))) {
       const observation: InventoryObservation = { identity, reason: 'unverified', usage: usage() };
       (report.inventoryProofs ??= []).push(observation);
       const config = this.deps.proofs;
@@ -1090,7 +1103,7 @@ export class SessionStorage {
             if (config.mode !== 'enforce') return;
             await confirm();
             if (
-              (await exists(central)) ||
+              (await matchesGeneration(central, receipt?.generation)) ||
               (await git(['-C', path, 'ls-files', '-z', '--', 'node_modules'])).trim()
             )
               throw new Error('Dependency comparison inputs changed');

@@ -1149,6 +1149,21 @@ async function main(action, repository, root) {
       console.log('Using existing compatible project dependencies; no install needed.');
     return;
   }
+  const cacheRoot = join(inventoryCommon, 'verity-dependencies');
+  // Quarantine preserves links to the original edit. Detach this worktree
+  // under the regular private-copy reservation before reusing its contents.
+  if (
+    action === 'install' &&
+    (root !== base || moduleProject) &&
+    ready() &&
+    sharedDrift(root) &&
+    existsSync(cacheRoot) &&
+    readdirSync(cacheRoot).some((name) => name.startsWith('.quarantined-' + currentIdentity + '-'))
+  ) {
+    await verify();
+    await privateCopy(repository, root);
+    return;
+  }
   if (
     canUseParentModules &&
     sharedReady(root, base) &&
@@ -1160,7 +1175,6 @@ async function main(action, repository, root) {
       console.log('Using compatible shared project dependencies; no private install needed.');
     return;
   }
-  const cacheRoot = join(inventoryCommon, 'verity-dependencies');
   if (action === 'status') {
     console.error(`Dependencies are not ready: ${readinessReason(root, currentIdentity)}.`);
     // A module checkout is its own repository; the project's installation is not its.
@@ -1434,6 +1448,18 @@ async function main(action, repository, root) {
           }
         })();
         for (const { copy, destination } of workspaceCopies) renameSync(copy, destination);
+        // Scoped installations have no checkout-root receipt. A crash before
+        // the normal activation journal is durable must leave a protective pin.
+        const scopePin =
+          activationScope &&
+          join(
+            gitDir,
+            'verity-dependency-pending-' +
+              currentIdentity +
+              '-' +
+              createHash('sha256').update(activationScope).digest('hex'),
+          );
+        if (scopePin && !existsSync(scopePin)) writeFileSync(scopePin, '', { flag: 'wx' });
         renameSync(candidate, modules);
         if (!ready()) throw new Error('Activated dependencies failed completeness validation.');
         await recordActivation(
@@ -1451,11 +1477,15 @@ async function main(action, repository, root) {
           },
           activationScope,
           currentIdentity,
-        ).catch((error) => {
-          // The record only lets a later change discard this copy; without it the
-          // copy is preserved as before, so its failure never fails activation.
-          console.warn(`Could not record the activated dependencies: ${error.message}`);
-        });
+        )
+          .then(() => {
+            if (scopePin && placed !== undefined) rmSync(scopePin, { force: true });
+          })
+          .catch((error) => {
+            // The record only lets a later change discard this copy; without it the
+            // copy is preserved as before, so its failure never fails activation.
+            console.warn(`Could not record the activated dependencies: ${error.message}`);
+          });
         if (proof) await witnessInstallation(currentIdentity, proof);
         discardUnchanged();
         console.log(

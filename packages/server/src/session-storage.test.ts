@@ -1148,7 +1148,7 @@ describe('regenerable output', () => {
 });
 
 describe('retired dependency inventories', () => {
-  async function activated() {
+  async function activated(approve = true) {
     const f = fixture();
     f.idleDays(4);
     const proofs = { mode: 'enforce' as 'observe' | 'enforce', directory: join(f.dir, 'proofs') };
@@ -1188,15 +1188,16 @@ describe('retired dependency inventories', () => {
     cpSync(shared, tree, { recursive: true });
     chmodSync(join(tree, '.verity-install.json'), 0o644);
     await server.inventoryProof(f.session, { ...request, action: 'inventory-witness' }, auth);
-    expect(
-      await server.inventoryProof(
-        f.session,
-        { ...request, action: 'inventory-check', sessions: ['session'] },
-        auth,
-      ),
-    ).toMatchObject({ retire: true });
+    if (approve)
+      expect(
+        await server.inventoryProof(
+          f.session,
+          { ...request, action: 'inventory-check', sessions: ['session'] },
+          auth,
+        ),
+      ).toMatchObject({ retire: true });
     rmSync(shared, { recursive: true });
-    return { f, make, proofs, tree };
+    return { f, make, proofs, tree, shared, identity };
   }
   it('restarts with durable evidence and keeps observation non-destructive', async () => {
     const { make, proofs, tree } = await activated();
@@ -1212,6 +1213,28 @@ describe('retired dependency inventories', () => {
       service.lastReport?.dependenciesRemoved,
       JSON.stringify(service.lastReport?.blockers),
     ).toContain(tree);
+  });
+  it('compares in observation mode before the first retirement approval', async () => {
+    const { make, proofs, tree } = await activated(false);
+    proofs.mode = 'observe';
+    const observer = make();
+    await observer.runOnce();
+    expect(observer.lastReport?.inventoryProofs?.[0]?.reason).toBe('verified');
+    proofs.mode = 'enforce';
+    await make().runOnce();
+    expect(existsSync(tree)).toBe(true);
+  });
+  it('uses the original proof after the identity is published again', async () => {
+    const { make, tree, shared, identity } = await activated();
+    mkdirSync(shared);
+    writeFileSync(
+      join(shared, '.verity-install.json'),
+      JSON.stringify({ identity, generation: 'c'.repeat(36) }),
+    );
+    const service = make();
+    await service.runOnce();
+    expect(service.lastReport?.dependenciesRemoved).toContain(tree);
+    expect(existsSync(shared)).toBe(true);
   });
   it('protects a late nested edit during the final activity check', async () => {
     const { make, tree, f } = await activated();

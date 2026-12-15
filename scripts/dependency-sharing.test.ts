@@ -192,6 +192,9 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     expect(
       readFileSync(join(cache, quarantined, 'node_modules', 'private', 'package.json'), 'utf8'),
     ).toBe('{"version":"edited"}');
+    const retry = f.run('install');
+    expect(retry.status, retry.stderr).toBe(0);
+    expect(statSync(file).nlink).toBe(1);
     expect(readFileSync(file, 'utf8')).toBe('{"version":"edited"}');
     const sibling = f.sibling();
     writeFileSync(join(sibling, 'package-lock.json'), lock('1.0.0'));

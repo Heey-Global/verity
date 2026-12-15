@@ -310,7 +310,7 @@ export async function verifyProof(
   let proof;
   try {
     proof = await readProof(config, root, tree, identity);
-    requireProof(proof.checked === true);
+    requireProof(config.mode === 'observe' || proof.checked === true);
   } catch (error) {
     await sampleUnresolved(tree, signal, meter);
     throw error;

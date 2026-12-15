@@ -255,6 +255,15 @@ export function protectedDependencyIdentities(common) {
   }
   const identities = new Map();
   for (const gitDir of gitDirs) {
+    for (const entry of directoryEntries(gitDir)) {
+      const pending = /^verity-dependency-pending-([a-f0-9]{64})-[a-f0-9]{64}$/u.exec(entry.name);
+      if (pending) identities.set(pending[1], join(gitDir, entry.name));
+      if (!/^verity-dependencies-activation\.json\.[a-f0-9]{64}$/u.test(entry.name)) continue;
+      const path = join(gitDir, entry.name);
+      const identity = validDependencyIdentity(readSmallJson(path)?.identity);
+      if (!identity) throw recoveryInspectionError(path);
+      identities.set(identity, path);
+    }
     for (const id of preservedCopies(gitDir)) {
       const copy = join(gitDir, PRESERVED_DEPENDENCIES, id);
       try {

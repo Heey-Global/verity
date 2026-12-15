@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+  mkdtempSync,
+  rmSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { witness, verifyProof, usage } from '../packages/server/src/dependency-proof.js';
@@ -66,4 +74,34 @@ it('keeps the only comparison inventory for a sibling without a trusted proof', 
   await expect(
     verifyProof(config, f.root, join(sibling, 'node_modules'), name, signal, usage()),
   ).resolves.toBeGreaterThan(0);
+}, 150000);
+
+it('pins a nested package when another worktree rolls its inventories', () => {
+  const f = fixture(),
+    sibling = f.sibling();
+  const app = join(f.worktree, 'app');
+  mkdirSync(app);
+  rmSync(join(f.worktree, 'package.json'));
+  rmSync(join(f.worktree, 'package-lock.json'));
+  writeFileSync(join(app, 'package.json'), '{"name":"app","version":"1.0.0"}');
+  const lock = (version: string) =>
+    JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/private': { version } } });
+  writeFileSync(join(app, 'package-lock.json'), lock('1.0.0'));
+  const activation = f.run('install', {}, '--package', 'app');
+  expect(activation.status, activation.stderr).toBe(0);
+  const receipt = JSON.parse(
+    readFileSync(join(app, 'node_modules', '.verity-install.json'), 'utf8'),
+  ) as { identity: string };
+  for (const version of ['2.0.0', '3.0.0']) {
+    writeFileSync(join(sibling, 'package-lock.json'), lock(version));
+    const result = spawnSync(process.execPath, [helper, 'install'], {
+      cwd: sibling,
+      env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
+      encoding: 'utf8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+  }
+  expect(
+    existsSync(join(f.root, '.git', 'verity-dependencies', receipt.identity, 'node_modules')),
+  ).toBe(true);
 }, 150000);
