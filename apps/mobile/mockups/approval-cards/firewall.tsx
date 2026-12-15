@@ -49,8 +49,8 @@ export default function FirewallMockup() {
             }}
           />
           <Explanation icon="rotate-cw">
-            The agent retries automatically after approval. “Allow for now” ends when this session
-            ends or the sandbox restarts.
+            The agent retries automatically after approval. “Allow for now” covers the whole project
+            until this session ends.
           </Explanation>
         </DraftApprovalCard>
       }

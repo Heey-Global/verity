@@ -332,7 +332,7 @@ export function ProjectDestinations({
                 leading={firewallLeading(grant.lifetime ? 'allowed_for_now' : 'allowed')}
                 subtitle={
                   grant.lifetime
-                    ? 'Until the session ends or the sandbox restarts'
+                    ? 'Whole project, until its session ends'
                     : grant.expiresAt === null
                       ? 'Always allowed'
                       : `Expires ${new Date(grant.expiresAt).toLocaleString()}`
