@@ -788,7 +788,7 @@ async function lock(path, operation, wait = true) {
 
 class DependencySnapshotSlotError extends Error {}
 
-async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
+async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery, deadline) {
   const names = readdirSync(cacheRoot).filter(
     (name) => /^[a-f0-9]{64}$/.test(name) && name !== currentIdentity,
   );
@@ -797,7 +797,7 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
   let protectedIdentities, pins;
   try {
     protectedIdentities = protectedDependencyIdentities(dirname(cacheRoot));
-    pins = await pinnedInstallations(dirname(cacheRoot), names);
+    pins = await pinnedInstallations(dirname(cacheRoot), names, deadline);
   } catch (error) {
     throw new DependencySnapshotSlotError(error.message, { cause: error });
   }
@@ -839,9 +839,11 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
       if (read(join(directory, 'receipt.json')) !== name) continue;
       if (
         protectedDependencyIdentities(dirname(cacheRoot)).has(name) ||
-        (await pinnedInstallations(dirname(cacheRoot), [name])).has(name)
-      )
+        (await pinnedInstallations(dirname(cacheRoot), [name], deadline)).has(name)
+      ) {
+        if (--remaining < 2) return;
         continue;
+      }
       // These are disposable generated copies, never active node_modules or
       // preserved recovery files. Rename before removal to withdraw atomically.
       const retired = join(cacheRoot, '.retired-' + randomUUID());
@@ -1653,7 +1655,10 @@ async function main(action, repository, root) {
               );
             }
           });
-        await snapshotSlot(cacheRoot, currentIdentity, outgoingIdentities);
+        // Share one broker budget across both scans and replacement. Each
+        // request has a 30s watchdog; leave headroom for lock contenders.
+        const deadline = performance.now() + 55_000;
+        await snapshotSlot(cacheRoot, currentIdentity, outgoingIdentities, deadline);
         // Under the publication lock, so no other inventory is retired meanwhile.
         const reused = dedupeInventory(stage, cacheRoot, currentIdentity);
         if (reused.files > 0)
@@ -1667,7 +1672,9 @@ async function main(action, repository, root) {
             );
           if (
             protectedDependencyIdentities(inventoryCommon).has(currentIdentity) ||
-            (await pinnedInstallations(inventoryCommon, [currentIdentity])).has(currentIdentity)
+            (await pinnedInstallations(inventoryCommon, [currentIdentity], deadline)).has(
+              currentIdentity,
+            )
           )
             throw new DependencySnapshotSlotError(
               'Existing dependency generation still has unresolved references.',

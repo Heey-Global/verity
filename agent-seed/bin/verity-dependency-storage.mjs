@@ -1169,11 +1169,21 @@ function installationReferences(common, installed) {
   return references;
 }
 
-export async function pinnedInstallations(common, candidates) {
+export async function pinnedInstallations(
+  common,
+  candidates,
+  deadline = performance.now() + 55_000,
+) {
   const pins = new Set();
   for (const [identity, sessions] of installationReferences(common)) {
     if (!candidates.includes(identity)) continue;
     pins.add(identity);
+    if (performance.now() + 30_000 > deadline) {
+      console.warn(
+        'Comparison time budget exhausted. Keeping the referenced dependency inventory.',
+      );
+      continue;
+    }
     if (!process.env.VERITY_SESSION_ID || sessions.includes(null) || sessions.length > 128)
       continue;
     try {
