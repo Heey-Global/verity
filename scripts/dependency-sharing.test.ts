@@ -187,8 +187,11 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     expect(failed.status).toBe(1);
     expect(failed.stderr).toMatch(/central inventory was withdrawn/u);
     expect(identities(f.root)).toEqual([]);
-    // Now unshared, the edit is this session's own, like any local edit.
-    expect(f.run('install').status).toBe(0);
+    const cache = join(f.root, '.git', 'verity-dependencies');
+    const quarantined = readdirSync(cache).find((name) => name.startsWith('.quarantined-'))!;
+    expect(
+      readFileSync(join(cache, quarantined, 'node_modules', 'private', 'package.json'), 'utf8'),
+    ).toBe('{"version":"edited"}');
     expect(readFileSync(file, 'utf8')).toBe('{"version":"edited"}');
     const sibling = f.sibling();
     writeFileSync(join(sibling, 'package-lock.json'), lock('1.0.0'));

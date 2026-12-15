@@ -138,10 +138,13 @@ async function fingerprint(
       const local = relative(tree, destination);
       if (local === '..' || local.startsWith('../')) {
         const workspace = relative(dirname(tree), destination);
+        const executable = /(?:^|\/)\.bin\/[^/]+$/u.test(name);
+        const source = /^(apps|packages)\/[^/]+/u.exec(workspace)?.[0];
         requireProof(
-          /^(apps|packages)\/[^/]+$/u.test(workspace) &&
-            (await realpath(destination)) === destination,
+          source && (executable ? workspace.startsWith(source + '/') : workspace === source),
         );
+        const workspaceRoot = join(dirname(tree), source);
+        requireProof((await realpath(workspaceRoot)) === workspaceRoot);
         requireProof(target === relative(dirname(join(tree, name)), destination));
         hash.update(JSON.stringify(['workspace', name, workspace]));
       } else hash.update(JSON.stringify(['link', name, target]));
@@ -282,6 +285,10 @@ export async function witness(
     const binding = await installation(tree, identity);
     requireProof((await lstat(tree, { bigint: true })).birthtimeNs > ticket.after);
     requireProof((await receipt(tree)).generation === (await receipt(shared)).generation);
+    const activated = await fingerprint(tree, signal, usage(), false);
+    requireProof(
+      activated.digest === ticket.digest && binding === (await installation(tree, identity)),
+    );
     requireProof(await authorized());
     signal.throwIfAborted();
     await atomicJson(file, { version: 1, binding, digest: ticket.digest });

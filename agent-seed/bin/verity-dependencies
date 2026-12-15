@@ -23,7 +23,7 @@ import {
   copyFileSync,
   linkSync,
 } from 'node:fs';
-import { dirname, join, resolve, isAbsolute, relative } from 'node:path';
+import { basename, dirname, join, resolve, isAbsolute, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -1393,6 +1393,8 @@ async function main(action, repository, root) {
         copyLease = await beginCapacityLease('dependency-copy', footprint);
         const proof =
           !activationScope && !moduleProject && (await witnessInstallation(currentIdentity));
+        // Let the filesystem clock advance before creating the witnessed root.
+        if (proof) await delay(25);
         const share = process.getuid?.() !== 0 && sealInventory(cache);
         const drifted = read(join(cache, 'sealed')) === 'v1' ? () => withdraw(cache) : undefined;
         const copied = { files: 0, bytes: 0 };
@@ -1586,6 +1588,9 @@ async function main(action, repository, root) {
         join(stage, 'node_modules', '.verity-install.json'),
         JSON.stringify({ identity: currentIdentity, generation: randomUUID() }),
       );
+      // Stage the same workspace command links that activation supplies when
+      // npm omitted an executable whose build output does not exist yet.
+      rewire(stage, join(stage, 'node_modules'));
       sealInventory(stage);
       const publication = await lock(
         join(cacheRoot, 'publication.lock'),
@@ -1836,9 +1841,10 @@ function shareTree(source, destination, copied, drifted, share) {
 }
 /** Retires an inventory whose shared files became writable; the next install prepares it afresh. */
 function withdraw(cache) {
-  const retired = join(dirname(cache), '.retired-' + randomUUID());
+  // A drifted inventory is unsafe for reuse or comparison. Quarantine it
+  // intact under the identity lock, even if reference discovery is unavailable.
+  const retired = join(dirname(cache), '.quarantined-' + basename(cache) + '-' + randomUUID());
   renameSync(cache, retired);
-  rmSync(retired, { recursive: true, force: true });
   throw new Error(
     'A shared dependency file was made writable and may have been edited, so this central inventory was withdrawn. Run verity dependencies install again to prepare it afresh.',
   );

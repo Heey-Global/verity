@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { witness, verifyProof, usage } from '../packages/server/src/dependency-proof.js';
@@ -11,10 +11,24 @@ it('keeps the only comparison inventory for a sibling without a trusted proof', 
 }) => {
   const f = fixture(),
     sibling = f.sibling();
+  for (const path of [sibling, f.worktree]) {
+    const source = join(path, 'packages', 'source');
+    mkdirSync(source, { recursive: true });
+    writeFileSync(
+      join(source, 'package.json'),
+      JSON.stringify({ name: 'source', bin: { 'test-cli': 'dist/main.js' } }),
+    );
+  }
   const change = (path: string, version: string) =>
     writeFileSync(
       join(path, 'package-lock.json'),
-      JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/private': { version } } }),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          'node_modules/private': { version },
+          'node_modules/source': { link: true, resolved: 'packages/source' },
+        },
+      }),
     );
   const config = {
     mode: 'observe' as 'observe' | 'enforce',
