@@ -105,6 +105,17 @@ it('pins a nested package when another worktree rolls its inventories', () => {
   const receipt = JSON.parse(
     readFileSync(join(app, 'node_modules', '.verity-install.json'), 'utf8'),
   ) as { identity: string };
+  const gitDir = join(f.root, '.git', 'worktrees', 'test');
+  const marker = readdirSync(gitDir).find((name) =>
+    name.startsWith('verity-dependencies-activation.json.'),
+  )!;
+  const record = JSON.parse(readFileSync(join(gitDir, marker), 'utf8')) as { trees: unknown };
+  writeFileSync(join(gitDir, marker), JSON.stringify({ version: 2, trees: record.trees }));
+  const pending = join(
+    gitDir,
+    'verity-dependency-pending-' + 'b'.repeat(64) + '-' + marker.split('.').at(-1)!,
+  );
+  writeFileSync(pending, JSON.stringify({ trees: [{ destination: 'node_modules', key: '1:2' }] }));
   for (const version of ['2.0.0', '3.0.0']) {
     writeFileSync(join(sibling, 'package-lock.json'), lock(version));
     const result = spawnSync(process.execPath, [helper, 'install'], {
@@ -117,4 +128,9 @@ it('pins a nested package when another worktree rolls its inventories', () => {
   expect(
     existsSync(join(f.root, '.git', 'verity-dependencies', receipt.identity, 'node_modules')),
   ).toBe(true);
+  expect(existsSync(pending)).toBe(true);
+  writeFileSync(join(app, 'package-lock.json'), lock('4.0.0'));
+  const replacement = f.run('install', {}, '--package', 'app');
+  expect(replacement.status, replacement.stderr).toBe(0);
+  expect(existsSync(pending)).toBe(false);
 }, 150000);

@@ -283,7 +283,20 @@ export function protectedDependencyIdentities(common) {
       }
       if (!/^verity-dependencies-activation\.json\.[a-f0-9]{64}$/u.test(entry.name)) continue;
       const path = join(gitDir, entry.name);
-      const identity = validDependencyIdentity(readSmallJson(path, 1024 * 1024)?.identity);
+      const legacy = readSmallJson(path, 1024 * 1024);
+      if (
+        legacy?.version === 2 &&
+        typeof legacy.trees?.node_modules?.key === 'string' &&
+        !legacy.identity
+      ) {
+        // Legacy scope hashes cannot be reversed. Preserve possible references
+        // without refusing admission of a different, capacity-checked identity.
+        for (const candidate of directoryEntries(join(common, 'verity-dependencies'))) {
+          if (validDependencyIdentity(candidate.name)) identities.set(candidate.name, path);
+        }
+        continue;
+      }
+      const identity = validDependencyIdentity(legacy?.identity);
       if (!identity) throw recoveryInspectionError(path);
       identities.set(identity, path);
     }
@@ -1155,4 +1168,36 @@ export function quarantinedGeneration(cacheRoot, identity, root) {
       entry.name.startsWith(prefix) &&
       readGeneration(join(cacheRoot, entry.name)) === generation,
   );
+}
+
+// A pending marker survives a crash between destination renames. Only a
+// successful activation of the same scope may reconcile its destinations.
+export function reconcileActivationPins(gitDir, scope, root, recorded) {
+  const suffix = '-' + createHash('sha256').update(scope).digest('hex');
+  const pending = directoryEntries(gitDir).filter(
+    (entry) =>
+      entry.isFile() &&
+      /^verity-dependency-pending-[a-f0-9]{64}-[a-f0-9]{64}$/u.test(entry.name) &&
+      entry.name.endsWith(suffix),
+  );
+  if (!pending.length) return;
+  const replaced = new Set([...recorded.keys()].map((path) => relative(root, path)));
+  const kept = new Set(
+    preservedCopies(gitDir).map((id) =>
+      treeKey(lstatSync(join(gitDir, PRESERVED_DEPENDENCIES, id), { bigint: true })),
+    ),
+  );
+  for (const entry of pending) {
+    const path = join(gitDir, entry.name);
+    const trees = readSmallJson(path, 1024 * 1024)?.trees;
+    if (
+      Array.isArray(trees) &&
+      trees.length &&
+      trees.every(
+        (tree) =>
+          replaced.has(tree?.destination) && typeof tree.key === 'string' && !kept.has(tree.key),
+      )
+    )
+      rmSync(path);
+  }
 }

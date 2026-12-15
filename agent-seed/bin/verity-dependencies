@@ -36,6 +36,7 @@ import {
   protectedDependencyIdentities,
   pinnedInstallations,
   quarantinedGeneration,
+  reconcileActivationPins,
   witnessInstallation,
   recordPreservedActivation,
   forgetPreservedActivation,
@@ -1459,7 +1460,15 @@ async function main(action, repository, root) {
               '-' +
               createHash('sha256').update(activationScope).digest('hex'),
           );
-        if (scopePin && !existsSync(scopePin)) writeFileSync(scopePin, '', { flag: 'wx' });
+        if (scopePin && !existsSync(scopePin)) {
+          const trees = [...workspaceCopies, { copy: candidate, destination: modules }].map(
+            ({ copy, destination }) => {
+              const stat = lstatSync(copy, { bigint: true });
+              return { destination: relative(root, destination), key: stat.dev + ':' + stat.ino };
+            },
+          );
+          writeFileSync(scopePin, JSON.stringify({ trees }), { flag: 'wx', flush: true });
+        }
         for (const { copy, destination } of workspaceCopies) renameSync(copy, destination);
         renameSync(candidate, modules);
         if (!ready()) throw new Error('Activated dependencies failed completeness validation.');
@@ -1480,7 +1489,8 @@ async function main(action, repository, root) {
           currentIdentity,
         )
           .then(() => {
-            if (scopePin && placed !== undefined) rmSync(scopePin, { force: true });
+            if (placed !== undefined)
+              reconcileActivationPins(gitDir, activationScope, root, recorded);
           })
           .catch((error) => {
             // The record only lets a later change discard this copy; without it the
