@@ -1,25 +1,14 @@
 {
   "schema": 1,
-  "version": "1.101.2",
-  "runtime": "1.101.0",
+  "version": "1.102.1",
+  "runtime": "1.102.0",
   "channel": "production",
-  "commit": "10f4f34503e34f50039ad678d22debc2b1212bd5",
-  "tag": "mobile-v1.101.2",
-  "branch": "staging-mobile-v1.101.2-10f4f34503e34f50039ad678d22debc2b1212bd5",
-  "baseline": "mobile-v1.101.0",
-  "group": "2ba607e4-b1a0-40e5-ba5a-6ed3316f5fa6",
+  "commit": "490c3f7baaba10d492ea1f1b239dfbc067594d9b",
+  "tag": "mobile-v1.102.1",
+  "branch": "staging-mobile-v1.102.1-490c3f7baaba10d492ea1f1b239dfbc067594d9b",
+  "baseline": "mobile-v1.102.0",
+  "group": "427f1515-a58c-44e4-b0fd-0b0ba562262a",
   "notes": [
-    "synchronize pull request merge status (#3490)",
-    "open file links directly (#3489)",
-    "start project sessions in the split pane on wide screens (#3487)",
-    "render links in bold Markdown text (#3485)",
-    "catch tokens pasted into a meeting's notes and questions (#3474)",
-    "catch tokens pasted into the chat before the agent sees them (#3472)",
-    "set up a trap secret per project and trip it on the attempt (#3471)",
-    "stop and resume a project's secrets from the app (#3470)",
-    "update dependency @expo-google-fonts/inter to v0.4.3 (#3465)",
-    "switch on secret protection and replace protected values with Face ID (#3462)",
-    "choose models per provider in one unified OpenCode flow (#3461)",
-    "approve protected secrets with Face ID (#3459)"
+    "admit builds and dependency installs for measured growth (#3499)"
   ]
 }
