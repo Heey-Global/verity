@@ -1,6 +1,7 @@
 import {
   usage,
   verifyProof,
+  readProof,
   witness,
   proofSummary,
   type ProofConfig,
@@ -351,7 +352,7 @@ export class SessionStorage {
     this.claim = claim;
     this.blocked = blocked;
   }
-  private async missingReference(project: ProjectRecord, path: string) {
+  private async needsProofExclusion(project: ProjectRecord, path: string) {
     try {
       const root = await this.safeRoot(project, path);
       const modules = join(path, 'node_modules');
@@ -366,7 +367,9 @@ export class SessionStorage {
         !(await matchesGeneration(
           join(root, '.git', 'verity-dependencies', receipt.identity, 'node_modules'),
           receipt.generation,
-        ))
+        )) &&
+        this.deps.proofs !== undefined &&
+        (await readProof(this.deps.proofs, root, modules, receipt.identity)).checked === true
       );
     } catch {
       return false;
@@ -733,7 +736,7 @@ export class SessionStorage {
           const proofCandidate =
             this.deps.proofs?.mode === 'enforce' &&
             now - activity >= IDLE_DEPENDENCIES &&
-            (await this.missingReference(project, session.worktree));
+            (await this.needsProofExclusion(project, session.worktree));
           const mutate =
             !proofCandidate && this.deps.mutateSession && project.state === 'active'
               ? this.deps.mutateSession

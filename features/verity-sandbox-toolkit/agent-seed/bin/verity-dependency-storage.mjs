@@ -1207,26 +1207,6 @@ export async function witnessInstallation(identity, ticket) {
   console.warn('Dependency comparison proof unavailable. The installation remains protected.');
 }
 
-export function quarantinedGeneration(cacheRoot, identity, root, linked) {
-  const readGeneration = (tree) => {
-    const receipt = readSmallJson(join(tree, 'node_modules', '.verity-install.json'));
-    if (receipt?.identity === identity && receipt.generation === undefined) return null;
-    return receipt?.identity === identity && PRESERVED_COPY_ID.test(receipt.generation)
-      ? receipt.generation
-      : undefined;
-  };
-  const generation = readGeneration(root);
-  if (generation === undefined) return false;
-  const prefix = '.quarantined-' + identity + '-';
-  return directoryEntries(cacheRoot).some(
-    (entry) =>
-      entry.isDirectory() &&
-      entry.name.startsWith(prefix) &&
-      readGeneration(join(cacheRoot, entry.name)) === generation &&
-      (generation !== null || linked(join(cacheRoot, entry.name))),
-  );
-}
-
 // A pending marker survives a crash between destination renames. Only a
 // successful activation of the same scope may reconcile its destinations.
 export function reconcileActivationPins(gitDir, scope, root, recorded) {

@@ -180,6 +180,17 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     writeFileSync(join(f.worktree, 'package-lock.json'), lock('1.0.0'));
     expect(f.run('install').status).toBe(0);
     const file = join(f.worktree, 'node_modules', 'private', 'package.json');
+    const sibling = f.sibling();
+    writeFileSync(join(sibling, 'package-lock.json'), lock('1.0.0'));
+    const installSibling = () =>
+      spawnSync(process.execPath, [helper, 'install'], {
+        cwd: sibling,
+        env: { ...env, PATH: join(f.root, 'bin') + ':' + process.env.PATH },
+        encoding: 'utf8',
+      });
+    expect(installSibling().status).toBe(0);
+    const clean = join(sibling, 'node_modules', 'private', 'package.json');
+    expect(statSync(clean).ino).toBe(statSync(file).ino);
     chmodSync(file, 0o644);
     writeFileSync(file, '{"version":"edited"}');
     // The edit went through the shared inode: the inventory carries it too and
@@ -193,26 +204,21 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     expect(
       readFileSync(join(cache, quarantined, 'node_modules', 'private', 'package.json'), 'utf8'),
     ).toBe('{"version":"edited"}');
-    const marker = join(f.worktree, 'node_modules', '.verity-private');
-    const target = join(f.root, 'sentinel');
-    writeFileSync(target, 'keep');
-    symlinkSync(target, marker);
-    expect(f.run('install').stderr).toContain('Unsafe private dependency marker');
-    expect(readFileSync(target, 'utf8')).toBe('keep');
-    rmSync(marker);
     const retry = f.run('install');
     expect(retry.status, retry.stderr).toBe(0);
-    expect(statSync(file).nlink).toBe(1);
-    expect(readFileSync(file, 'utf8')).toBe('{"version":"edited"}');
-    const sibling = f.sibling();
-    writeFileSync(join(sibling, 'package-lock.json'), lock('1.0.0'));
-    const fresh = spawnSync(process.execPath, [helper, 'install'], {
-      cwd: sibling,
-      env: { ...env, PATH: `${join(f.root, 'bin')}:${process.env.PATH}` },
-      encoding: 'utf8',
-    });
+    expect(readFileSync(file, 'utf8')).toContain('1.0.0');
+    const fresh = installSibling();
     expect(fresh.status, fresh.stderr).toBe(0);
-    const clean = join(sibling, 'node_modules', 'private', 'package.json');
+    for (const dir of ['test', 'sibling']) {
+      const recovery = join(f.root, '.git', 'worktrees', dir, 'verity-dependencies-preserved');
+      expect(
+        readdirSync(recovery).some(
+          (id) =>
+            readFileSync(join(recovery, id, 'private', 'package.json'), 'utf8') ===
+            '{"version":"edited"}',
+        ),
+      ).toBe(true);
+    }
     expect(readFileSync(clean, 'utf8')).toContain('1.0.0');
     expect(statSync(clean).mode & 0o222).toBe(0);
     const [id] = identities(f.root);
@@ -235,9 +241,25 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
       encoding: 'utf8',
     });
     expect(legacy.status, legacy.stderr).toBe(0);
-    expect(readFileSync(clean, 'utf8')).toBe('second edit');
-    expect(identities(f.root)).toEqual([]);
-  }, 150_000);
+    expect(readFileSync(clean, 'utf8')).toContain('1.0.0');
+    const recovery = join(f.root, '.git', 'worktrees', 'sibling', 'verity-dependencies-preserved');
+    expect(
+      readdirSync(recovery).some(
+        (id) =>
+          readFileSync(join(recovery, id, 'private', 'package.json'), 'utf8') === 'second edit',
+      ),
+    ).toBe(true);
+  }, 200_000);
+  it('refuses to follow a private marker symlink', () => {
+    const f = fixture();
+    writeFileSync(join(f.worktree, 'package-lock.json'), lock('1.0.0'));
+    expect(f.run('install').status).toBe(0);
+    const target = join(f.root, 'sentinel');
+    writeFileSync(target, 'keep');
+    symlinkSync(target, join(f.worktree, 'node_modules', '.verity-private'));
+    expect(f.run('install', {}, '--private').stderr).toContain('Unsafe private dependency marker');
+    expect(readFileSync(target, 'utf8')).toBe('keep');
+  }, 120000);
   it('copies files a filesystem cannot link and reports it', () => {
     const f = fixture();
     const preload = join(f.root, 'bin', 'no-links.mjs');

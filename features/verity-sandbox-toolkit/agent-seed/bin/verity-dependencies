@@ -35,7 +35,6 @@ import {
   dependencyReceipt,
   protectedDependencyIdentities,
   pinnedInstallations,
-  quarantinedGeneration,
   reconcileActivationPins,
   witnessInstallation,
   recordPreservedActivation,
@@ -1152,28 +1151,6 @@ async function main(action, repository, root) {
     return;
   }
   const cacheRoot = join(inventoryCommon, 'verity-dependencies');
-  // Quarantine preserves links to the original edit. Detach this worktree
-  // under the regular private-copy reservation before reusing its contents.
-  if (
-    action === 'install' &&
-    (root !== base || moduleProject) &&
-    ready() &&
-    sharedDrift(root) &&
-    existsSync(cacheRoot) &&
-    quarantinedGeneration(cacheRoot, currentIdentity, root, (retired) =>
-      ownTrees(root).some((tree) =>
-        eachFile(tree, (file, stat) => {
-          if (stat.nlink < 2 || !(stat.mode & 0o222)) return false;
-          const old = lstatSync(join(retired, relative(root, file)), { throwIfNoEntry: false });
-          return old?.isFile() && old.dev === stat.dev && old.ino === stat.ino;
-        }),
-      ),
-    )
-  ) {
-    await verify();
-    await privateCopy(repository, root);
-    return;
-  }
   if (
     canUseParentModules &&
     sharedReady(root, base) &&

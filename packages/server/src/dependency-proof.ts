@@ -185,7 +185,7 @@ function location(config: ProofConfig, root: string, tree: string) {
   );
   return join(config.directory, key(root, tree) + '.json');
 }
-async function readProof(config: ProofConfig, root: string, tree: string, identity: string) {
+export async function readProof(config: ProofConfig, root: string, tree: string, identity: string) {
   requireProof((await realpath(config.directory)) === config.directory);
   const data = (await readBoundedJson(location(config, root, tree), 4096)) as {
     version: number;
