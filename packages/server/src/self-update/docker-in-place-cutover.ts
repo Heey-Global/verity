@@ -560,15 +560,15 @@ export async function dockerStandbyPromotion(
      * runs, so an Updater that dies inside it resumes here and asks again.
      */
     quiesceOld: async (state) => {
-      if (options.standby)
-        await assertSinglePredecessor(
-          docker,
-          journal.deploymentId,
-          state.oldContainerId,
-          journal.candidate?.containerId ?? state.candidateContainerId,
-        );
       const wasInMaintenance = (await gateway.status()).maintenance;
       try {
+        if (options.standby)
+          await assertSinglePredecessor(
+            docker,
+            journal.deploymentId,
+            state.oldContainerId,
+            journal.candidate?.containerId ?? state.candidateContainerId,
+          );
         if (!wasInMaintenance) await gateway.enterMaintenance();
         await gateway.drain(gatewayDrainTimeoutMs);
         if (!(await awaitStandby('quiesced')))

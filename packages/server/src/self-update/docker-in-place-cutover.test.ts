@@ -760,6 +760,19 @@ describe('standby promotion against a Server that answers the directive', () => 
 
   /** The point of the whole exercise: the maintenance window no longer contains
    *  a container stop, so there is a live process for a rollback to return to. */
+  it('restores inherited maintenance when responder discovery fails', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await standbyCutover(root, daemon, following());
+    gateways.get(daemon)!.maintenance = true;
+    vi.mocked(daemon.docker.listContainers!).mockRejectedValueOnce(
+      new Error('inventory unavailable'),
+    );
+    await expect(deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'))).rejects.toThrow(
+      'inventory unavailable',
+    );
+    expect(gateways.get(daemon)?.maintenance).toBe(false);
+  });
+
   it('rejects a second running predecessor before accepting a shared acknowledgement', async () => {
     const { root, daemon, oldContainerId } = await prepared(9);
     const other = await daemon.docker.createContainer({

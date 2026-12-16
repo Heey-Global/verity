@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { generationOperationId } from './docker-update-preparation.js';
 import type { StandbyExchange } from './standby-directive.js';
 import type { DockerClient } from '../docker.js';
@@ -133,6 +134,7 @@ export async function retireServers(
       Number(match[1] ?? 0) >= journal.generation
     )
       continue;
+    let confirmedStart: string | undefined;
     const verify = async () => {
       const current = await readUpdateJournal(root);
       if (
@@ -188,6 +190,17 @@ export async function retireServers(
       ) {
         await assertSinglePredecessor(docker, journal.deploymentId, previous, liveId);
         const operation = generationOperationId(journal.generation);
+        if (confirmedStart === undefined) {
+          // An earlier answer might belong to a responder which has since
+          // disappeared. Require another poll after proving uniqueness.
+          if (standby.acknowledged(operation) !== 'quiesced') return;
+          standby.discard();
+          standby.request(operation, 'quiesced');
+          for (let n = 0; n < 10 && standby.acknowledged(operation) !== 'quiesced'; n++)
+            await delay(100);
+          confirmedStart = old.startedAt;
+        }
+        if (confirmedStart !== old.startedAt) return;
         const at = standby.acknowledgedAt?.(operation);
         if (
           standby.acknowledged(operation) === 'quiesced' &&

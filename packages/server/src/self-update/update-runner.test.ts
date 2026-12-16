@@ -861,6 +861,13 @@ describe('updater startup recovery', () => {
     }
     await recoverManagedUpdater(restarted);
     expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+    // Even a recent reply could have come from a vanished responder.
+    standby.acknowledge('generation-1', 'quiesced');
+    await recoverManagedUpdater(restarted);
+    expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+    vi.spyOn(standby, 'request').mockImplementation((operation, state) =>
+      standby.acknowledge(operation, state),
+    );
     standby.acknowledge('generation-1', 'quiesced');
     await recoverManagedUpdater(restarted);
     expect(daemon.names()).toEqual(['verity-managed-server-g1']);
