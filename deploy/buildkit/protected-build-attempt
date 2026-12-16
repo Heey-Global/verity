@@ -79,6 +79,40 @@ class ResolverSetupError(ValueError):
     pass
 
 
+def require_private_runtime():
+    # The unit must supply a private tmpfs before we write under /run.
+    mounts = [line.split() for line in Path('/proc/self/mountinfo').read_text().splitlines()]
+    if not any(len(fields) > 6 and fields[4] == str(RUN)
+               and fields[fields.index('-') + 1] == 'tmpfs'
+               and not any(value.startswith(('shared:', 'master:')) for value in fields[6:fields.index('-')])
+               for fields in mounts):
+        raise ResolverSetupError('private_runtime_missing')
+    trusted(RUN, True)
+
+
+def check_socket_path(role, path, limit):
+    length = len(os.fsencode(path))
+    if length > limit:
+        raise DaemonFailure(f'socket_path_too_long={role}:bytes={length}:limit={limit}')
+
+
+def daemon_socket_paths(directory):
+    socket_dir = RUN / 'verity-build-sockets'
+    exec_root = RUN / 'verity-buildkit/docker-exec'
+    docker, buildkit, otel = (socket_dir / name for name in ('d', 'b', 'o'))
+    containerd = exec_root / 'containerd/containerd.sock'
+    for role, path, limit in (
+        ('docker', docker, 104),
+        ('buildkit', buildkit, 104),
+        ('buildkit_otel', otel, 104),
+        ('containerd', containerd, 104),
+        ('containerd_ttrpc', containerd.with_suffix('.sock.ttrpc'), 104),
+        ('dns', directory / 'n', 107),
+    ):
+        check_socket_path(role, path, limit)
+    return socket_dir, exec_root, docker, buildkit, otel
+
+
 def resolver_target():
     """Only populate resolver targets hidden by the unit's private /run tmpfs."""
     info = RESOLVER.lstat()
@@ -95,15 +129,7 @@ def resolver_target():
     )}
     if target not in allowed:
         raise ResolverSetupError('unsupported_resolver_target')
-    # Never create a missing target on the host's /run. The launch contract
-    # supplies a private tmpfs; refuse if that contract is absent or shared.
-    mounts = [line.split() for line in Path('/proc/self/mountinfo').read_text().splitlines()]
-    if not any(len(fields) > 6 and fields[4] == str(RUN)
-               and fields[fields.index('-') + 1] == 'tmpfs'
-               and not any(value.startswith(('shared:', 'master:')) for value in fields[6:fields.index('-')])
-               for fields in mounts):
-        raise ResolverSetupError('private_runtime_missing')
-    trusted(RUN, True)
+    require_private_runtime()
     parent = RUN
     for component in target.relative_to(RUN).parts[:-1]:
         parent = parent / component
@@ -168,7 +194,7 @@ def daemon_diagnostic(name, tail, auth):
     return name.encode() + b' stderr:\n' + clean + b'\n' if clean else b''
 
 
-def wait_for_daemons(directory, daemons, timeout=60):
+def wait_for_daemons(docker_socket, buildkit_socket, daemons, timeout=60):
     deadline = time.monotonic() + timeout
     while True:
         for name, child in daemons:
@@ -176,7 +202,7 @@ def wait_for_daemons(directory, daemons, timeout=60):
             if code is not None:
                 status = 'exit=' + str(code) if code >= 0 else 'signal=' + str(-code)
                 raise DaemonFailure('daemon_exit=' + name + ':' + status)
-        if (directory / 'd').is_socket() and (directory / 'b').is_socket():
+        if docker_socket.is_socket() and buildkit_socket.is_socket():
             return
         if time.monotonic() >= deadline:
             raise DaemonFailure('daemon_timeout')
@@ -349,6 +375,10 @@ def run_attempt(directory, workspace, cache, request, feature, policy):
         expected_namespace = load(directory / 'namespace.json')
         if set(expected_namespace) != {'identity'} or os.readlink('/proc/self/ns/net') != expected_namespace['identity']:
             raise ValueError('Protected build namespace mismatch')
+        phase = 'socket_setup'
+        socket_dir, exec_root, docker_socket, buildkit_socket, otel_socket = daemon_socket_paths(directory)
+        require_private_runtime()
+        socket_dir.mkdir(mode=0o700)
         phase = 'runtime_mount'
         runtime = directory / 'run'
         runtime.mkdir(mode=0o700, exist_ok=True)
@@ -371,14 +401,14 @@ def run_attempt(directory, workspace, cache, request, feature, policy):
         auth['cliPluginsExtraDirs'] = [str(TOOLS)]
         write_json(config_dir / 'config.json', auth)
         env = {'PATH': str(TOOLS) + ':/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': str(config_dir),
-               'DOCKER_HOST': 'unix://' + str(directory / 'd'), 'DOCKER_CONFIG': str(config_dir),
+               'DOCKER_HOST': 'unix://' + str(docker_socket), 'DOCKER_CONFIG': str(config_dir),
                'DOCKER_BUILDKIT': '1', 'BUILDX_BUILDER': 'verity-protected'}
         # Separate metadata daemon: image/feature resolution cannot make the host
         # Engine perform unrestricted pulls on this attempt's behalf.
         write_json(directory / 'daemon.json', {})
         dockerd = ['/usr/bin/dockerd', '--config-file', str(directory / 'daemon.json'),
                    '--host', env['DOCKER_HOST'], '--data-root', str(cache / 'docker'),
-                   '--exec-root', '/run/verity-buildkit/docker-exec', '--pidfile', str(directory / 'docker.pid'),
+                   '--exec-root', str(exec_root), '--pidfile', str(directory / 'docker.pid'),
                    '--bridge=none', '--iptables=false', '--ip6tables=false', '--ip-forward=false',
                    '--ip-masq=false', '--userland-proxy=false']
         cni = load(directory / 'cni.json')
@@ -390,7 +420,7 @@ def run_attempt(directory, workspace, cache, request, feature, policy):
             {'type': 'loopback'}]}:
             raise ValueError('Invalid protected build CNI contract')
         toml = ('root = ' + json.dumps(str(cache / 'buildkit')) + '\ninsecure-entitlements = []\n'
-                '[grpc]\naddress = [' + json.dumps('unix://' + str(directory / 'b')) + ']\n'
+                '[grpc]\naddress = [' + json.dumps('unix://' + str(buildkit_socket)) + ']\n'
                 '[dns]\nnameservers = ["10.215.0.1"]\noptions = ["ndots:0"]\n'
                 '[worker.oci]\nenabled = true\nnetworkMode = "cni"\n'
                 'cniConfigPath = ' + json.dumps(str(directory / 'cni.json')) + '\n'
@@ -401,7 +431,7 @@ def run_attempt(directory, workspace, cache, request, feature, policy):
         (directory / 'buildkitd.toml').write_text(toml)
         os.chmod(directory / 'buildkitd.toml', 0o600)
         phase = 'daemon_start'
-        buildkitd = [str(LIB / 'buildkitd'), '--config', str(directory / 'buildkitd.toml'), '--otel-socket-path', str(directory / 'o')]
+        buildkitd = [str(LIB / 'buildkitd'), '--config', str(directory / 'buildkitd.toml'), '--otel-socket-path', str(otel_socket)]
         for name, command in [('dockerd', dockerd), ('buildkitd', buildkitd)]:
             try:
                 child = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
@@ -415,9 +445,9 @@ def run_attempt(directory, workspace, cache, request, feature, policy):
             reader.start()
             daemon_readers.append((name, reader, tail))
         phase = 'daemon_ready'
-        wait_for_daemons(directory, daemons)
+        wait_for_daemons(docker_socket, buildkit_socket, daemons)
         phase = 'buildx_prepare'
-        subprocess.run(['/usr/bin/docker', 'buildx', 'create', '--name', 'verity-protected', '--driver', 'remote', 'unix://' + str(directory / 'b')], env=env, check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(['/usr/bin/docker', 'buildx', 'create', '--name', 'verity-protected', '--driver', 'remote', 'unix://' + str(buildkit_socket)], env=env, check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(['/usr/bin/docker', 'buildx', 'inspect', 'verity-protected', '--bootstrap'], env=env, check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         phase = 'image_build'
         command = [str(TOOLS / 'node'), str(TOOLS / 'devcontainer.js'), 'build', '--workspace-folder', str(workspace), '--config', str(workspace / '.devcontainer/devcontainer.json'), '--image-name', request['image'], '--additional-features', json.dumps({policy['nodeFeature']: policy['nodeOptions'], feature: policy['toolkitOptions']}), '--output', 'type=docker,dest=' + str(directory / 'image.tar')]
