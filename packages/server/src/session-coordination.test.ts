@@ -50,7 +50,9 @@ function harness() {
     },
     getProject: vi.fn(async (id: string) => projects.get(id)),
     listProjects: vi.fn(async () => [...projects.values()]),
-    getSession: vi.fn(async (id: string) => sessions.get(id)),
+    getSession: vi.fn(async (id: string) =>
+      sessions.has(id) ? { ...sessions.get(id), model: 'codex/gpt-5.6' } : undefined,
+    ),
     listSessions: vi.fn(async () => [...sessions.values()]),
     createSessionLink: vi.fn(async (source: string, target: string, requestId?: string) => {
       links.add(target);

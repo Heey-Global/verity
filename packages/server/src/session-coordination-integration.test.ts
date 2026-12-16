@@ -185,6 +185,15 @@ it('does not restore a revoked link after its committed creation response is los
   expect(h.dispatchTurn).not.toHaveBeenCalled();
 });
 
+it('stops a retry if the created session changed models before delivery', async () => {
+  const h = await setup();
+  vi.spyOn(h.store, 'createSessionLink').mockRejectedValueOnce(new Error('offline'));
+  await expect(h.gateway.execute(h.caller)).rejects.toThrow('offline');
+  await h.store.setSessionModel(h.spawn.mock.calls[0]![0].sessionId!, 'claude-opus-5-5');
+  await expect(h.gateway.execute(h.caller)).rejects.toThrow(/changed.*link/i);
+  expect(h.dispatchTurn).not.toHaveBeenCalled();
+});
+
 it('reports unknown queue state after delivery succeeds but receipt persistence fails', async () => {
   const h = await setup();
   const update = h.store.sessionCoordination.update.bind(h.store.sessionCoordination);
