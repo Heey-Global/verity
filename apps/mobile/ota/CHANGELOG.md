@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.102.2](https://github.com/Heey-Global/verity/compare/mobile-v1.102.1...mobile-v1.102.2) (2026-12-16)
+
+
+### Features
+
+* **mobile:** one readable approval card for every request ([#3507](https://github.com/Heey-Global/verity/issues/3507)) ([06cf700](https://github.com/Heey-Global/verity/commit/06cf700b227c24dade512768719e13c3994f36e5))
+* **network:** approve sandbox destinations and resume sessions ([#3497](https://github.com/Heey-Global/verity/issues/3497)) ([41d043e](https://github.com/Heey-Global/verity/commit/41d043ed488885e53e55301106bdf1920f7ed7f1))
+* **sessions:** inherit linked models and make plans easier to read and copy ([#3517](https://github.com/Heey-Global/verity/issues/3517)) ([30a1771](https://github.com/Heey-Global/verity/commit/30a1771fb7715025221c50e0b8c74428dd31f55b))
+
+
+### Bug Fixes
+
+* **deps:** update dependency @fastify/compress to v9.4.2 ([#3516](https://github.com/Heey-Global/verity/issues/3516)) ([fd3d525](https://github.com/Heey-Global/verity/commit/fd3d5253accc0f3af752467b18e98376cb96cc2f))
+* **deps:** update dependency minimatch to v11.0.13 ([#3515](https://github.com/Heey-Global/verity/issues/3515)) ([41f9545](https://github.com/Heey-Global/verity/commit/41f9545869e40661725a12857548b33a293f6fb7))
+* **mobile:** clarify credential access and unify approval cards ([#3518](https://github.com/Heey-Global/verity/issues/3518)) ([ff6b647](https://github.com/Heey-Global/verity/commit/ff6b647c0bee884272e374db465f2d8fc8593d04))
+* **mobile:** keep the ExitPlanMode warning when its input is not summarised ([#3511](https://github.com/Heey-Global/verity/issues/3511)) ([2e32a12](https://github.com/Heey-Global/verity/commit/2e32a126f417bb7b3eda10c26eed7d36df9710dd))
+* **mobile:** say that "Allow for now" covers the whole project ([#3513](https://github.com/Heey-Global/verity/issues/3513)) ([e7912d9](https://github.com/Heey-Global/verity/commit/e7912d9720a5d441d23a632752da4cbc08d1d38c))
+* **storage:** reclaim under low disk and name the cause of refused rebuilds ([#3512](https://github.com/Heey-Global/verity/issues/3512)) ([aca47a5](https://github.com/Heey-Global/verity/commit/aca47a58adebe1eac1ca20962be03dd21709f83e))
+
 ## [1.102.1](https://github.com/Heey-Global/verity/compare/mobile-v1.102.0...mobile-v1.102.1) (2026-12-15)
 
 
