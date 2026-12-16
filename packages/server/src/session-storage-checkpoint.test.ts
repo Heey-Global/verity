@@ -301,6 +301,11 @@ it('counts linked allocation once across roots and samples dependency blockers',
     } as import('./session-storage.js').SessionStorageReport;
     await sampleUsage([other, workspace], report);
     expect(report.samples?.get(nested)?.complete).toBe(true);
+    report.blockers.push({ path: workspace, reason: 'held' });
+    const { blockerUsage } = await import('./session-storage-usage.js');
+    expect(blockerUsage(report).groups[0]!.sampledBytes).toBe(
+      report.samples!.get(workspace)!.bytes,
+    );
     expect(report.usageComplete).toBe(true);
     expect(report.dependencySampledBytes).toBe(
       (statSync(nested).blocks + statSync(join(nested, 'a')).blocks) * 512,
@@ -363,6 +368,69 @@ it('replaces stale checkpoint data when the saved set exceeds its budget', async
     expect(saved?.cycle?.passes).toBe(2);
     expect(saved?.truncated).toBe(true);
     expect(saved?.visited).toContain('latest');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('resumes past dropped visits across repeated checkpoint truncations', async () => {
+  const { saveSweep, restoreSweep } = await import('./session-storage-checkpoint.js');
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const checkpoint = join(root, 'checkpoint');
+    const seen: string[] = [];
+    for (const id of ['a', 'b']) {
+      const cycle = {
+        startedAt: new Date().toISOString(),
+        passes: 1,
+        sessionsVisited: 0,
+        dependenciesRemoved: 0,
+        worktreesRetired: 0,
+        dependencyBytesRemoved: 0,
+      };
+      await saveSweep(
+        checkpoint,
+        new Set(['x'.repeat(1048576)]),
+        cycle,
+        [],
+        false,
+        'p',
+        new Map([['p', id]]),
+      );
+      const service = new SessionStorage({
+        checkpoint,
+        continueAfterMs: 0,
+        sessionBudget: 1,
+        root: () => root,
+        listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
+        listSessions: async () =>
+          ['a', 'b', 'c'].map(
+            (sessionId) =>
+              ({
+                sessionId,
+                projectId: 'p',
+                worktree: join(root, '.verity-sessions', sessionId),
+              }) as SessionRecord,
+          ),
+        activity: async (session) => {
+          seen.push(session);
+          return null;
+        },
+        mutate: async () => {},
+        withGit: async () => {
+          throw new Error('unexpected');
+        },
+        pr: async () => null,
+      });
+      service.bind(
+        async () => ({ ran: false }),
+        () => false,
+      );
+      await service.runOnce();
+      await service.stop();
+      expect((await restoreSweep(checkpoint))?.cycle?.passes).toBe(2);
+    }
+    expect(seen).toEqual(['b', 'c']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

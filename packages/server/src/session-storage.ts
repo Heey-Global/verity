@@ -663,6 +663,8 @@ export class SessionStorage {
               this.cycle,
               this.earlier,
               this.truncated,
+              this.projectCursor,
+              this.sessionCursors,
             );
           } catch {
             report.blockers.push({
@@ -673,10 +675,6 @@ export class SessionStorage {
       }
       this.flight = undefined;
       if (report && this.deps.log) this.deps.log(summarizePass(report, Date.now() - startedAt));
-      // The daily maintenance pass alone reached only the sessions one budget
-      // covers, so a project with many sessions was collected over weeks. A
-      // pass cut short continues on its own, spaced so it stays a small share
-      // of the time, until one reaches every project.
       if (report && !report.completed && !this.shutdown.signal.aborted) this.scheduleContinuation();
     });
     return this.flight;
@@ -734,6 +732,8 @@ export class SessionStorage {
         const saved = await restoreSweep(checkpoint);
         if (saved?.cycle) {
           this.cycle = saved.cycle;
+          this.projectCursor = saved.project;
+          for (const [project, id] of saved.cursors ?? []) this.sessionCursors.set(project, id);
           this.earlier = saved.blockers ?? [];
           this.truncated = saved.truncated ?? false;
           for (const key of saved.visited) this.visited.add(key);

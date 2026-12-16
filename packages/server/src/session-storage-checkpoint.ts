@@ -7,6 +7,8 @@ const limit = 1024 * 1024;
 const count = z.number().int().nonnegative();
 const snapshot = z.object({
   version: z.literal(1),
+  project: z.string().optional(),
+  cursors: z.array(z.tuple([z.string(), z.string()])).optional(),
   visited: z.array(z.string()),
   blockers: z
     .array(z.object({ path: z.string(), reason: z.string() }))
@@ -41,8 +43,21 @@ export async function saveSweep(
   cycle: SessionStorageCycle | undefined,
   blockers: { path: string; reason: string }[],
   truncated: boolean,
+  project?: string,
+  sessions = new Map<string, string>(),
 ) {
-  const value = { version: 1, visited: [...visited], cycle, blockers, truncated };
+  const cursors = cycle
+    ? [...sessions].slice(-256).filter((pair) => Buffer.byteLength(JSON.stringify(pair)) <= 512)
+    : [];
+  const value = {
+    project: cycle && project && project.length < 512 ? project : undefined,
+    cursors,
+    version: 1,
+    visited: [...visited],
+    cycle,
+    blockers,
+    truncated,
+  };
   if (Buffer.byteLength(JSON.stringify(value)) > limit) {
     // Retain the newest scheduling hints. Dropped hints cause rechecks only.
     value.truncated = true;

@@ -22,6 +22,11 @@ export function blockerUsage(report: SessionStorageReport) {
         const sample = report.samples?.get(path);
         if (!sample) continue;
         if (sample.complete) measured++;
+        // Coverage counts paths, but a parent measurement includes its children.
+        let parent = dirname(path);
+        while (parent !== dirname(parent) && !(paths.has(parent) && report.samples?.has(parent)))
+          parent = dirname(parent);
+        if (paths.has(parent) && report.samples?.has(parent) && parent !== path) continue;
         sampledBytes += sample.bytes;
         linkedBytes += sample.linked;
       }
