@@ -28,7 +28,16 @@ const tempRoots: string[] = [];
  * the container rather than on the hook under test — and the seed `pre-commit`
  * in particular would drag gitleaks into a test about a pre-push message.
  */
-const hermeticGit = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+const hermeticGit = {
+  GIT_AUTHOR_NAME: undefined,
+  GIT_COMMITTER_NAME: undefined,
+  VERITY_TURN_CAPABILITY: undefined,
+  GIT_AUTHOR_EMAIL: undefined,
+  GIT_COMMITTER_EMAIL: undefined,
+  GIT_CONFIG_COUNT: undefined,
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_SYSTEM: '/dev/null',
+};
 
 function git(args: string[]): string {
   return execFileSync('git', args, {
@@ -122,6 +131,15 @@ function runHook(
     writeFileSync(
       join(fixtureSeed, 'bin/verity-dependencies'),
       `#!/bin/sh
+if [ -n "$VERITY_TEST_TIMEOUT" ]; then
+  echo "$1" >> .attempts
+  echo "broker unavailable" >&2
+  if [ "$VERITY_TEST_TIMEOUT" = legacy ]; then
+    echo "Reused dependency age verification failed or was interrupted; checks remain blocked." >&2
+    exit 1
+  fi
+  exit 2
+fi
 if [ "$1" = install ]; then
   echo install >> .install-log
   if [ "$VERITY_TEST_INSTALL_FAIL" = 1 ]; then
@@ -299,6 +317,18 @@ describe('pre-push lint gate', () => {
       expect(result.stderr).not.toContain('pre-push code review required');
       expect(() => readFileSync(join(repo, '.install-log'))).toThrow();
       expect(() => readFileSync(join(repo, '.npm-log'))).toThrow();
+    },
+  );
+
+  it.each(['current', 'legacy'])(
+    'does not repeat a timed-out dependency verification through install (%s)',
+    (version) => {
+      const repo = repoWithPendingReview('{"scripts":{"lint":"echo SHOULD_NOT_RUN >&2"}}');
+      const result = runHook(repo, { env: { ...reviewEnv(), VERITY_TEST_TIMEOUT: version } });
+      expect(result.status).toBe(2);
+      expect(readFileSync(join(repo, '.attempts'), 'utf8')).toBe('status\n');
+      expect(result.stderr).toContain('broker unavailable');
+      expect(result.stderr).not.toContain('SHOULD_NOT_RUN');
     },
   );
 

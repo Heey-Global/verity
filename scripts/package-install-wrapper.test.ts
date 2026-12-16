@@ -178,6 +178,24 @@ describe('package install wrapper', () => {
     ).toBe(0);
   });
 
+  it('names the existing release-age approval and never issues another request', async () => {
+    const f = await fixture(
+      (_body, reply) => {
+        reply.statusCode = 202;
+        reply.end(JSON.stringify({ status: 'awaiting_approval' }));
+      },
+      'npm',
+      '11.19.0',
+      '3',
+      true,
+    );
+    const result = await f.start(['ci', '--verity-verify-only']).exited;
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('npm release-age exception is awaiting approval');
+    expect(f.calls.map((call) => call.action)).toEqual(['verify']);
+    expect(existsSync(f.marker)).toBe(false);
+  });
+
   it('verifies reuse without configuration writes, lockfile resolution or installation', async () => {
     const f = await fixture((_body, reply) => answer(reply, 'configure'));
     const before = readFileSync(join(f.root, 'package-lock.json'), 'utf8');
@@ -383,7 +401,7 @@ describe('package install wrapper', () => {
       section,
       'toolkit no longer installs the package-manager interception shims',
     ).toBeDefined();
-    const managers = section?.match(/for PACKAGE_MANAGER in ([^;]+);/u)?.[1].split(' ');
+    const managers = section?.match(/for PACKAGE_MANAGER in ([^;]+);/u)?.[1]?.split(' ');
     expect(managers).toEqual(['npm', 'pnpm', 'yarn', 'bun', 'pip', 'uv']);
     const shimDirectory = join(root, 'shims');
     const libraryDirectory = join(root, 'lib');

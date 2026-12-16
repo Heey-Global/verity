@@ -13,7 +13,7 @@ import {
   dispatchTurnWhenIdle,
   emitMerged,
   isBusy,
-  runWhenIdle,
+  runExclusive,
 } from './server-fixture.test-helper.js';
 import { buildServer, type ServerDeps } from './server.js';
 
@@ -567,7 +567,8 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     async (deferred, failRead, failFingerprint) => {
       const worktree = await createExistingSession('s1');
       isBusy.mockReturnValue(deferred);
-      let status: PullRequestStatus = prStatus();
+      branchSvc.current.mockResolvedValue('feat/child');
+      let status: PullRequestStatus = prStatus({ baseRef: 'main' });
       let forgeUnavailable = false;
       let fingerprint: string | undefined = 'before-cleanup';
       await ctx.store.observeSessionPrVisibility('s1', worktree, status.url, fingerprint);
@@ -610,7 +611,7 @@ describe('POST /sessions/:id/pull-request/merge', () => {
             fingerprint: 'before-cleanup',
             hidden: false,
           });
-          const cleanup = runWhenIdle.mock.calls.at(-1)?.[1];
+          const cleanup = runExclusive.mock.calls.at(-1)?.[1];
           expect(cleanup).toBeTypeOf('function');
           await cleanup!();
         }
@@ -624,7 +625,7 @@ describe('POST /sessions/:id/pull-request/merge', () => {
           );
         }
         expect(await ctx.store.getSessionPrVisibility('s1', worktree, status.url)).toEqual({
-          fingerprint: 'settled-cleanup',
+          fingerprint: failRead ? 'before-cleanup' : 'settled-cleanup',
           hidden: false,
         });
         forgeUnavailable = false;
@@ -637,7 +638,7 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     },
   );
 
-  it('resets the worktree to the merged base without dispatching a post-merge turn', async () => {
+  it('preserves the worktree without a confirmed merge destination', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
     branchSvc.resetToMergedBase.mockResolvedValue({ base: 'main', deletedBranch: 'agent/s1' });
     const withMerge = buildServer({
@@ -655,15 +656,9 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    // No PR-status resolver is injected here, so there is no merge target to name
-    // and the service keeps the project's base branch.
-    expect(branchSvc.resetToMergedBase).toHaveBeenCalledWith('/wt/s1', {});
-    const notes = await ctx.store.consumePendingNotes('s1');
-    expect(notes).toEqual([expect.stringContaining('reset to main')]);
+    expect(branchSvc.resetToMergedBase).not.toHaveBeenCalled();
     expect(emitMerged).toHaveBeenCalledWith('s1', 119);
     expect(dispatchTurn).not.toHaveBeenCalled();
-    expect(notes[0]).toContain('agent/s1');
-    expect(notes[0]).not.toMatch(/create a (fresh|new) branch/i);
     await withMerge.close();
   });
 
@@ -672,6 +667,7 @@ describe('POST /sessions/:id/pull-request/merge', () => {
    *  on a commit without it. */
   it('resets the worktree to the branch the merged PR targeted', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
+    branchSvc.current.mockResolvedValue('feat/child');
     branchSvc.resetToMergedBase.mockResolvedValue({
       base: 'feat/parent',
       deletedBranch: 'feat/child',
@@ -684,7 +680,10 @@ describe('POST /sessions/:id/pull-request/merge', () => {
       branches: branchSvc as unknown as NonNullable<Parameters<typeof buildServer>[0]['branches']>,
       // Re-resolved at action time; the base comes from that same row, never from
       // the request payload.
-      branchPrStatus: vi.fn().mockResolvedValue(prStatus({ baseRef: 'feat/parent' })),
+      branchPrStatus: vi
+        .fn()
+        .mockResolvedValueOnce(prStatus({ baseRef: 'feat/parent' }))
+        .mockResolvedValue(prStatus({ phase: 'merged', baseRef: 'feat/parent' })),
     });
 
     const res = await withMerge.inject({
@@ -694,7 +693,10 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(branchSvc.resetToMergedBase).toHaveBeenCalledWith('/wt/s1', { base: 'feat/parent' });
+    expect(branchSvc.resetToMergedBase).toHaveBeenCalledWith(
+      '/wt/s1',
+      expect.objectContaining({ base: 'feat/parent' }),
+    );
     expect(await ctx.store.consumePendingNotes('s1')).toEqual([
       expect.stringContaining('reset to feat/parent'),
     ]);
@@ -706,6 +708,7 @@ describe('POST /sessions/:id/pull-request/merge', () => {
    *  merges somewhere else than the row that authorized it described. */
   it('resets to the base the PR carried once it was merged, not the one checked before', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
+    branchSvc.current.mockResolvedValue('feat/child');
     branchSvc.resetToMergedBase.mockResolvedValue({ base: 'feat/retargeted' });
     const withMerge = buildServer({
       eventStore: ctx.store,
@@ -726,13 +729,48 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(branchSvc.resetToMergedBase).toHaveBeenCalledWith('/wt/s1', { base: 'feat/retargeted' });
+    expect(branchSvc.resetToMergedBase).toHaveBeenCalledWith(
+      '/wt/s1',
+      expect.objectContaining({ base: 'feat/retargeted' }),
+    );
     await withMerge.close();
   });
 
+  it('keeps an unrelated branch at the same SHA as a historical PR', async () => {
+    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
+    branchSvc.current.mockResolvedValue('feat/new');
+    branchSvc.sessionBranches.mockResolvedValue(['feat/new', 'feat/old']);
+    let merged = false;
+    const server = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      branches: branchSvc as unknown as NonNullable<ServerDeps['branches']>,
+      branchPrStatusForBranches: async (branches) =>
+        branches.includes('feat/old')
+          ? prStatus({ phase: merged ? 'merged' : 'open', baseRef: 'main' })
+          : null,
+      mergePr: async () => {
+        merged = true;
+        return true;
+      },
+    });
+    try {
+      const response = await server.inject({
+        method: 'POST',
+        url: '/sessions/s1/pull-request/merge',
+        payload: { number: 119 },
+      });
+      expect(response.json()).toEqual({ merged: true });
+      expect(branchSvc.resetToMergedBase).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+
   /** GitHub deletes the head branch this looks a PR up by, so the merged row is not
-   *  always resolvable afterwards. The base read before the merge still describes it. */
-  it('keeps the pre-merge base when the merged PR no longer resolves', async () => {
+   *  always resolvable afterwards. A pre-merge base could have changed. */
+  it('does not assume the pre-merge base when the PR no longer resolves', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
     branchSvc.resetToMergedBase.mockResolvedValue({ base: 'feat/parent' });
     const withMerge = buildServer({
@@ -754,10 +792,7 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(branchSvc.resetToMergedBase).toHaveBeenCalledWith('/wt/s1', { base: 'feat/parent' });
-    expect(await ctx.store.consumePendingNotes('s1')).toEqual([
-      expect.stringContaining('reset to feat/parent'),
-    ]);
+    expect(branchSvc.resetToMergedBase).not.toHaveBeenCalled();
     expect(dispatchTurn).not.toHaveBeenCalled();
     await withMerge.close();
   });
@@ -867,7 +902,7 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     // The housekeeping is handed to the conductor to run once idle — NOT under the
     // running turn. The agent notification is inside that deferred action so it can
     // only run after the reset attempt, never on the old merged branch.
-    expect(runWhenIdle).toHaveBeenCalledWith('s1', expect.any(Function));
+    expect(runExclusive).toHaveBeenCalledWith('s1', expect.any(Function));
     expect(branchSvc.resetToMergedBase).not.toHaveBeenCalled();
     expect(await ctx.store.consumePendingNotes('s1')).toEqual([]);
     expect(emitMerged).not.toHaveBeenCalled();
@@ -877,11 +912,16 @@ describe('POST /sessions/:id/pull-request/merge', () => {
 
   it('still returns 200 when the post-merge reset fails (the GitHub merge stands)', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
+    branchSvc.current.mockResolvedValue('feat/child');
     branchSvc.resetToMergedBase.mockRejectedValue(new Error('git boom'));
     const withMerge = buildServer({
       eventStore: ctx.store,
       bus,
       conductor,
+      branchPrStatus: vi
+        .fn()
+        .mockResolvedValueOnce(prStatus())
+        .mockResolvedValue(prStatus({ phase: 'merged', baseRef: 'main' })),
       mergePr: vi.fn<(number: number, wt: string) => Promise<boolean>>().mockResolvedValue(true),
       branches: branchSvc as unknown as NonNullable<Parameters<typeof buildServer>[0]['branches']>,
     });

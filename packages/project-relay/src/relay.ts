@@ -461,6 +461,7 @@ async function relayBrokerRequest(
   parked: boolean,
   reserveCheckout: () => boolean,
 ): Promise<void> {
+  const started = Date.now();
   let repositoryOpen = false;
   try {
     const method = request.method ?? '';
@@ -526,6 +527,13 @@ async function relayBrokerRequest(
       mcpProxy || path.startsWith('/internal/package-artifacts/'),
     );
   } catch (error) {
+    if (!(error instanceof RelayLimitError)) {
+      console.warn('Broker relay failed', {
+        step: 'forward',
+        failure: error instanceof BrokerTimeoutError ? 'timeout' : 'connection',
+        durationMs: Date.now() - started,
+      });
+    }
     // `destroyed` covers the caller that hung up first: the failure it would be told about
     // is its own, and writing a status onto a dead response is how a proxy turns a client
     // disconnect into an unhandled write error of its own.

@@ -1,3 +1,4 @@
+import { cleanupFailure, type MergeResetOptions } from './merge-cleanup.js';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
@@ -273,7 +274,7 @@ export interface GitBranchService {
    * worktree was already on the base or on a detached/preview HEAD with no local
    * branch to delete). Best-effort by contract: the caller has already merged on
    * GitHub, so it must treat a rejection here as a warning, not a merge rollback.
-   * The detach uses `checkout -f`, discarding any uncommitted changes — call this
+   * The unforced detach preserves local changes. Call this
    * only when the session is idle (no in-flight turn), never mid-turn.
    *
    * `base` is the branch the pull request actually merged INTO, which is not
@@ -289,7 +290,7 @@ export interface GitBranchService {
    */
   resetToMergedBase(
     worktreePath: string,
-    opts?: { base?: string; expectedHead?: { branch: string; sha: string } },
+    opts?: MergeResetOptions,
   ): Promise<{ base: string; deletedBranch?: string; skipped?: true }>;
   /**
    * Merge a session branch into the project's base branch WITHOUT GitHub — the
@@ -601,7 +602,15 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
   }
 
   async function isDirty(worktreePath: string): Promise<boolean> {
-    const read = (runner: GitOutput) => runner(['-C', worktreePath, 'status', '--porcelain']);
+    const read = (runner: GitOutput) =>
+      runner([
+        '-C',
+        worktreePath,
+        ...untrustedRepo(worktreePath),
+        'status',
+        '--porcelain',
+        '--untracked-files=normal',
+      ]);
     const out = await (opts.withGit ? opts.withGit(worktreePath, read) : read(git));
     return out.trim().length > 0;
   }
@@ -799,7 +808,7 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
 
   async function resetToMergedBase(
     worktreePath: string,
-    opts: { base?: string; expectedHead?: { branch: string; sha: string } } = {},
+    opts: MergeResetOptions = {},
   ): Promise<{ base: string; deletedBranch?: string; skipped?: true }> {
     // The branch the merge actually landed on. It reaches argv of the commands
     // below, so an argument is checked against git's ref grammar first — every
@@ -816,19 +825,20 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
     // Capture the branch to delete BEFORE we move off it. A detached/preview HEAD
     // resolves to a remote name or short SHA (see `current`) — `branchExists`
     // below then finds no local branch and we skip the delete.
+    opts.trace?.next('recheck');
     const feature = await current(worktreePath);
     if (!isValidBranchName(feature)) return { base, skipped: true };
     const featureTip =
       feature !== base && feature !== baseBranch && (await branchExists(worktreePath, feature))
         ? (await git(['-C', worktreePath, 'rev-parse', `refs/heads/${feature}`])).trim()
         : undefined;
-    const expectedHead = opts.expectedHead;
+    const expectedHead = opts.expectedHead ?? opts.legacyHead;
     if (expectedHead && (feature !== expectedHead.branch || featureTip !== expectedHead.sha))
       return { base, skipped: true };
     // An idle observation can race a new turn. Refuse before changing HEAD when
     // tracked work has appeared, and let the unforced checkout below enforce the
     // same invariant across the remaining window.
-    if (await hasTrackedChanges(worktreePath, git)) return { base, skipped: true };
+    if (await isDirty(worktreePath)) return { base, skipped: true };
     // Pull the merged base tip into this worktree's object store. Both refs are
     // fully qualified so nothing in the name can be read as syntax: a bare
     // `fetch origin +foo` would parse the `+` as the refspec's force marker and
@@ -837,23 +847,41 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
     // the remote-tracking ref to follow a force-pushed base, as a clone's own
     // refspec does — plain `fetch origin <base>` updated it the same way.
     const remoteRef = `refs/remotes/origin/${base}`;
-    await git([
-      '-C',
-      worktreePath,
-      ...untrustedRepo(worktreePath),
-      'fetch',
-      'origin',
-      `+refs/heads/${base}:${remoteRef}`,
-    ]);
+    const original = (await git(['-C', worktreePath, 'rev-parse', 'HEAD'])).trim();
     if (
-      expectedHead &&
-      ((await attachedBranch(worktreePath, git)) !== expectedHead.branch ||
-        (await git(['-C', worktreePath, 'rev-parse', 'HEAD'])).trim() !== expectedHead.sha)
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(original) ||
+      (featureTip && original !== featureTip)
     )
       return { base, skipped: true };
+    const unchanged = async () =>
+      (await opts.confirm?.()) !== false &&
+      !(await isDirty(worktreePath)) &&
+      (await git(['-C', worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD'])).trim() === feature &&
+      (await git(['-C', worktreePath, 'rev-parse', 'HEAD'])).trim() === original;
+    for (let attempt = 0; ; attempt++) {
+      opts.trace?.next('fetch');
+      try {
+        await git([
+          '-C',
+          worktreePath,
+          ...untrustedRepo(worktreePath),
+          'fetch',
+          'origin',
+          `+refs/heads/${base}:${remoteRef}`,
+        ]);
+        break;
+      } catch (error) {
+        const kind = cleanupFailure(error);
+        if (attempt !== 0 || (kind !== 'timeout' && kind !== 'connection')) throw error;
+        opts.trace?.next('recheck', error);
+        if (!(await unchanged())) return { base, skipped: true };
+      }
+    }
+    opts.trace?.next('recheck');
+    if (!(await unchanged())) return { base, skipped: true };
+    opts.trace?.next('checkout');
     // Detach onto the merged tip: never claims the `base` branch name (so it can't
-    // block a parallel worktree), and `-f` discards the merged feature branch's now
-    // stale working tree. `current()` still reports "<base>" for this detached HEAD
+    // block a parallel worktree). Never force the checkout. `current()` still reports "<base>" for this detached HEAD
     // via its points-at lookup, so the cockpit shows the base.
     await git([
       '-C',
@@ -864,9 +892,10 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
       '--no-overwrite-ignore',
       remoteRef,
     ]);
+    opts.trace?.detached();
     // A scoped checkout can share refs with another worktree. Preserving the ref
     // avoids a compare-and-delete racing with a checkout of that same revision.
-    if (expectedHead) return { base };
+    if (opts.expectedHead) return { base };
     // Delete the merged local feature branch — only when it was a real local branch
     // (not a base, not a detached/preview label). Both bases are excluded: the merge
     // target because the worktree now sits on it, and the project base because it is
@@ -874,6 +903,7 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
     // merged, and a squash/rebase merge leaves the local tip un-merged by git's
     // ancestry check, which `-d` would refuse.
     if (featureTip !== undefined) {
+      opts.trace?.next('branch-delete');
       const deleted = await git([
         '-C',
         worktreePath,
