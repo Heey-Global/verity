@@ -753,9 +753,9 @@ describe('standby promotion cutover', () => {
     ).rejects.toThrow('readiness probe');
     expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
   });
-  it('rejects observation across a candidate process restart', async () => {
+  it.each([true, false])('rejects a restart (before observation %s)', async (early) => {
     const { root, daemon } = await prepared();
-    let restarted = false;
+    let restarted = early;
     const deps = await cutover(root, daemon, async () => {
       restarted = true;
     });
@@ -764,7 +764,6 @@ describe('standby promotion cutover', () => {
         ...deps,
         observeCandidate: async (state) => {
           const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
-
           vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
             const live = await inspect(id);
             return id === state.candidateContainerId && restarted

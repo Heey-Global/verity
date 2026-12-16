@@ -781,6 +781,7 @@ export async function dockerStandbyPromotion(
         if (
           !before.running ||
           !before.startedAt ||
+          (readyStart !== undefined && before.startedAt !== readyStart) ||
           before.status !== 'running' ||
           before.id !== state.candidateContainerId
         )

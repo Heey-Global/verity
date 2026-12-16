@@ -1,6 +1,6 @@
 import { mkdir, readdir, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { canRecoverCandidate, recoverObservation } from './recover-observation.js';
+import { fenceRecovery, canRecoverCandidate, recoverObservation } from './recover-observation.js';
 import { recoverRetirement, refreshRetirementFence } from './retirement.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DockerError, type DockerClient } from '../docker.js';
@@ -772,13 +772,7 @@ export async function recoverManagedUpdater(
             pendingReadiness = true;
           }
         }
-        if (pendingReadiness && !status.maintenance && status.backend.host === host) {
-          if (options.cutover?.gateway) await options.cutover.gateway.enterMaintenance();
-          else
-            await enterManagedGatewayMaintenance(
-              options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET,
-            );
-        }
+        if (pendingReadiness) await fenceRecovery(options, host);
         const reconciled = await reconcileManagedServer({
           managedRoot: options.managedRoot,
           allowDiagnosticMountMigration: pending === null,
@@ -1138,6 +1132,7 @@ async function restoreMissingIncumbent(
       : undefined;
     const pin = join(managedRoot, prefix + host);
     if (!pending.length) await mkdir(pin, { mode: 0o700 });
+    await fenceRecovery(options, host);
     const restored = await reconcileManagedServer({
       managedRoot,
       docker,

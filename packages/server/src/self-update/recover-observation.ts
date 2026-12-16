@@ -14,6 +14,21 @@ import {
   reconcileManagedServer,
 } from './managed-server-owner.js';
 
+import {
+  MANAGED_GATEWAY_CONTROL_SOCKET,
+  readManagedGatewayStatus,
+  enterManagedGatewayMaintenance,
+} from './managed-gateway-control.js';
+
+// Only fence traffic addressed to the Server about to be recovered.
+export async function fenceRecovery(options: UpdateRunnerOptions, host: string) {
+  const gateway = options.cutover?.gateway;
+  const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
+  const status = gateway ? await gateway.status() : await readManagedGatewayStatus(socket);
+  if (status.backend.host !== host || status.maintenance) return;
+  if (gateway) await gateway.enterMaintenance();
+  else await enterManagedGatewayMaintenance(socket);
+}
 export function canRecoverCandidate(
   phase: UpdateJournal['phase'],
 ): phase is
@@ -153,6 +168,7 @@ export async function recoverObservation(
         lost = true;
       }
     }
+    if (lost || !(await verify(containerId)).running) await fenceRecovery(options, name);
     if (gated) {
       if (!lost) return;
       const replacement = await ensureStandby(journal);
