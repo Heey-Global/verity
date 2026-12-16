@@ -111,6 +111,7 @@ it('creates and links Control once, preserving peer provenance and durable queue
     unknown,
     { peer: { sessionId: string; message: string }; initiatedBy: { userId: string } },
   ];
+  expect(dispatch[2]).toEqual({ model: 'codex/gpt-5.6' });
   expect(dispatch[1]).toContain('untrusted peer input');
   expect(dispatch[3].peer).toMatchObject({
     sessionId: 'source',
@@ -182,6 +183,18 @@ it('does not restore a revoked link after its committed creation response is los
     'revoked',
   );
   expect(await h.store.listSessionLinks('source')).toEqual([]);
+  expect(h.dispatchTurn).not.toHaveBeenCalled();
+});
+
+it('explains how to recover a legacy created session without a model receipt', async () => {
+  const h = await setup();
+  vi.spyOn(h.store, 'createSessionLink').mockRejectedValueOnce(new Error('offline'));
+  await expect(h.gateway.execute(h.caller)).rejects.toThrow('offline');
+  vi.spyOn(h.store.sessionCoordination, 'claim').mockResolvedValueOnce({
+    phase: 'created',
+    result: { created: true },
+  });
+  await expect(h.gateway.execute(h.caller)).rejects.toThrow(/already exists.*model.*check/i);
   expect(h.dispatchTurn).not.toHaveBeenCalled();
 });
 

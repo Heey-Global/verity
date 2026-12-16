@@ -4,6 +4,7 @@ import { ControlPlaneSessionAuthorityError } from './session-handoff-tool.js';
 import { sessionLinkProjectAvailable } from './session-link-routes.js';
 
 interface LinkedMessageInput {
+  model?: string;
   sourceSessionId: string;
   expectedSourceProjectId?: string;
   targetSessionId: string;
@@ -90,7 +91,7 @@ export function createLinkedSessionDelivery(
         delivered = await conductor.dispatchTurn(
           link.peerSessionId,
           prompt,
-          {},
+          input.model ? { model: input.model } : {},
           {
             displayPrompt: prompt,
             clientReplyId: `linked:${input.invocationId}`,

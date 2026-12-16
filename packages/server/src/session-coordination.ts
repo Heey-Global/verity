@@ -35,6 +35,7 @@ export interface SessionCoordinationDeps {
     model: string,
   ): Promise<void>;
   deliver(input: {
+    model?: string;
     sourceSessionId: string;
     targetSessionId: string;
     message: string;
@@ -224,6 +225,15 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
         );
         if (request.operation === 'start') {
           const existing = await deps.store.getSession(targetSessionId);
+          if (
+            existing &&
+            receipt.phase !== 'delivered' &&
+            request.message &&
+            !receipt.result?.startModel
+          )
+            throw new ControlPlaneSessionToolError(
+              'The target session already exists, but its original model was not recorded. Check the target session and its history before sending again.',
+            );
           if (!existing) {
             if (receipt.phase !== 'reserved') throw new Error('Created target session was deleted');
             const model = receipt.result?.startModel;
@@ -268,9 +278,9 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
             request.targetProjectId,
             targetSessionId,
           );
+          const expected = request.operation === 'start' ? receipt.result?.startModel : undefined;
           if (request.operation === 'start') {
-            const expected = receipt.result?.startModel;
-            if (!expected) throw modelRefusal('unknown');
+            if (typeof expected !== 'string') throw modelRefusal('unknown');
             if (destination.model !== expected)
               throw new ControlPlaneSessionToolError(
                 'The target model changed after creation. No message was sent. Check the linked session before sending again.',
@@ -278,6 +288,7 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
           }
           await validateSource();
           const delivery = await deps.deliver({
+            ...(typeof expected === 'string' ? { model: expected } : {}),
             sourceSessionId,
             targetSessionId,
             message: request.message,
