@@ -206,7 +206,13 @@ export async function retireServers(
         if (confirmedStart === undefined) {
           // An earlier answer might belong to a responder which has since
           // disappeared. Require another poll after proving uniqueness.
-          if (standby.acknowledged(operation) !== 'quiesced') return;
+          if (standby.acknowledged(operation) !== 'quiesced') {
+            if (!old.env?.includes('VERITY_EARLY_STANDBY=1'))
+              log(
+                'Server retirement pending: legacy predecessor has not confirmed standby. Verify the active Server before retiring the predecessor.',
+              );
+            return;
+          }
           standby.discard();
           standby.request(operation, 'quiesced');
           for (let n = 0; n < 10 && standby.acknowledged(operation) !== 'quiesced'; n++)

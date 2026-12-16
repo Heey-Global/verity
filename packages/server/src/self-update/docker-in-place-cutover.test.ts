@@ -295,7 +295,9 @@ describe('standby promotion cutover', () => {
     });
     expect(daemon.status('verity-managed-server-g7')).toBe('running');
     expect(daemon.docker.removeStoppedContainer).not.toHaveBeenCalledWith(leftover.id);
-    expect(daemon.docker.removeContainer).not.toHaveBeenCalledWith(leftover.id);
+    expect(vi.mocked(daemon.docker.removeContainer).mock.calls.map(([id]) => id)).not.toContain(
+      leftover.id,
+    );
   });
 
   it('never lets leftover log copies evict the retired generation logs', async () => {

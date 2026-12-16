@@ -832,10 +832,13 @@ export async function recoverManagedUpdater(
           if (pendingReadiness) await rmdir(readinessPath);
         }
         if (
-          journal?.phase === 'completed' &&
+          (journal?.phase === 'completed' ||
+            journal?.phase === 'committed' ||
+            journal?.phase === 'reconciling-companions') &&
           journal.candidate &&
           journal.candidate.containerId !== reconciled.containerId
         ) {
+          const verifiedPhase = journal.phase;
           await withUpdateJournalLease(options.managedRoot, async () => {
             const live = await options.docker.inspectContainer(reconciled.containerId);
             if (
@@ -852,7 +855,7 @@ export async function recoverManagedUpdater(
               )
             )
               throw new Error('Unverified promoted replacement');
-            await replaceRecoveredServer(options.managedRoot, journal, live.id, 'completed');
+            await replaceRecoveredServer(options.managedRoot, journal, live.id, verifiedPhase);
           });
         }
         if (rebuiltRollback)

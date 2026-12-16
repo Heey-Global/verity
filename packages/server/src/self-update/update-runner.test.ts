@@ -763,6 +763,9 @@ describe('updater startup recovery', () => {
       expect(failure).not.toHaveProperty('diagnostics');
       daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
       await recoverManagedUpdater(configured);
+      expect((await readUpdateJournal(root))?.candidate?.containerId).toBe(
+        daemon.find('verity-managed-server-g1'),
+      );
       expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
     },
   );
