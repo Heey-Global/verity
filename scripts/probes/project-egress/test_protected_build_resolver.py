@@ -16,7 +16,7 @@ HELPER = Path(__file__).resolve().parents[3] / 'deploy/buildkit/protected-build-
 
 class ResolverTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
+        self.temporary = tempfile.TemporaryDirectory(dir='/tmp')
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.runtime = self.root / 'run'
@@ -46,6 +46,32 @@ class ResolverTests(unittest.TestCase):
         patch.object(Path, 'read_text', read_text).start()
         self.commands = []
         patch.object(subprocess, 'run', lambda command, **kwargs: self.commands.append(command)).start()
+
+    def test_production_attempt_keeps_only_dns_socket_on_long_path(self):
+        directory = self.g['ROOT'] / 'attempts' / ('a' * 64)
+        self.assertEqual(len(os.fsencode(directory / 'b')), 107)
+        self.g['RUN'] = Path('/run')
+        socket_dir, exec_root, *sockets = self.g['daemon_socket_paths'](directory)
+        self.assertEqual(socket_dir.parent, Path('/run'))
+        self.assertEqual(exec_root.parent, Path('/run/verity-buildkit'))
+        self.assertTrue(all(path.parent == socket_dir and len(os.fsencode(path)) < 104 for path in sockets))
+        with self.assertRaisesRegex(self.g['DaemonFailure'], 'dns:bytes=108:limit=107'):
+            self.g['daemon_socket_paths'](directory.with_name(directory.name + 'a'))
+
+    def test_socket_limit_counts_filesystem_bytes(self):
+        self.g['check_socket_path']('buildkit', Path('/' + 'a' * 103), 104)
+        with self.assertRaisesRegex(self.g['DaemonFailure'], 'buildkit:bytes=105:limit=104'):
+            self.g['check_socket_path']('buildkit', Path('/' + 'é' * 52), 104)
+
+    def test_daemon_socket_directory_requires_private_tmpfs(self):
+        self.g['load'] = lambda path: {'identity': 'net:[fixture]'}
+        with patch.object(os, 'readlink', return_value='net:[fixture]'):
+            for mountinfo in ('', self.mountinfo.replace('rw -', 'rw shared:1 -')):
+                self.mountinfo = mountinfo
+                with self.assertRaisesRegex(ValueError, 'private_runtime_missing'):
+                    self.g['run_attempt'](self.attempt, self.root, self.root, {}, '', {})
+                self.assertFalse((self.runtime / 'verity-build-sockets').exists())
+                self.assertEqual(self.commands, [])
 
     def test_regular_resolver_is_not_written(self):
         self.resolver.write_text('host resolver unchanged\n')
@@ -188,7 +214,9 @@ class ResolverTests(unittest.TestCase):
             def terminate(self): self.stopped = True
             def wait(self, **kwargs): return 1 if self.client or self.exited else 0
         children = []
+        launches = []
         def popen(command, **kwargs):
+            launches.append((command, kwargs['env']))
             child = Child('devcontainer.js' in str(command))
             children.append(child)
             return child
@@ -201,6 +229,16 @@ class ResolverTests(unittest.TestCase):
                     {'nodeFeature': 'node', 'nodeOptions': {}, 'toolkitOptions': {}})
         self.assertFalse((self.attempt / 'registry.json').exists())
         self.assertFalse((self.attempt / 'docker-config/config.json').exists())
+        socket_dir = self.runtime / 'verity-build-sockets'
+        self.assertEqual(stat.S_IMODE(socket_dir.stat().st_mode), 0o700)
+        docker_url = 'unix://' + str(socket_dir / 'd')
+        self.assertEqual(launches[0][0][launches[0][0].index('--host') + 1], docker_url)
+        self.assertTrue(all(env['DOCKER_HOST'] == docker_url for _, env in launches))
+        buildkit_url = 'unix://' + str(socket_dir / 'b')
+        self.assertIn(buildkit_url, (self.attempt / 'buildkitd.toml').read_text())
+        self.assertEqual(launches[1][0][-1], str(socket_dir / 'o'))
+        if not daemon_exits:
+            self.assertTrue(any('create' in command and command[-1] == buildkit_url for command in self.commands))
         if diagnostic_write_fails:
             return
         log = (self.attempt / 'build.log').read_text()

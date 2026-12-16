@@ -428,7 +428,7 @@ describe('GET /sessions', () => {
 
   // Session servers hold their worktree; unknown project evidence holds orphan collection.
   it('holds storage collection for the session that serves, not its whole project', async () => {
-    let blocked: ((projectId: string, sessionId: string | null) => boolean) | undefined;
+    let blocked: Parameters<import('./session-storage.js').SessionStorage['bind']>[1] | undefined;
     const server = buildServer({
       eventStore: ctx.store,
       bus,
@@ -449,15 +449,15 @@ describe('GET /sessions', () => {
       } as unknown as import('./local-preview-manager.js').LocalPreviewManager,
     });
     try {
-      expect(blocked!('p1', 'serving')).toBe(true);
+      expect(blocked!('p1', 'serving')).toBe('Managed dev server is active');
       expect(blocked!('p1', 'idle')).toBe(false);
-      expect(blocked!('p2', 'previewing')).toBe(true);
+      expect(blocked!('p2', 'previewing')).toBe('Local preview is active');
       expect(blocked!('p2', 'idle')).toBe(false);
       // Orphaned registrations belong to no session; any server still defers them.
-      expect(blocked!('p1', null)).toBe(true);
-      expect(blocked!('p2', null)).toBe(true);
+      expect(blocked!('p1', null)).toBe('Managed dev server is active');
+      expect(blocked!('p2', null)).toBe('Local preview is active');
       expect(blocked!('p3', null)).toBe(false);
-      expect(blocked!('p4', null)).toBe(true);
+      expect(blocked!('p4', null)).toBe('Managed dev server status unknown');
     } finally {
       await server.close();
     }

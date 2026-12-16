@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -9,6 +9,7 @@ import { Card, CardHead, type Leading } from './Card';
 import { PinnedScroll } from './PinnedScroll';
 import { StatusTag, type StatusIntent } from './Status';
 
+export const RegisterPinnedApproval = createContext<(() => () => void) | undefined>(undefined);
 export const ApprovalHeight = createContext<number | undefined>(undefined);
 
 /** One decision on an approval card. The last one in a row is the main action. */
@@ -44,7 +45,7 @@ export function ApprovalCard({
   leading,
   title,
   subtitle,
-  status = { intent: 'needsSetup', label: 'Approval required' },
+  status,
   attention = true,
   pinned = false,
   maxHeight,
@@ -97,6 +98,8 @@ export function ApprovalCard({
   bodyTestID?: string | undefined;
   children?: ReactNode;
 }) {
+  const register = useContext(RegisterPinnedApproval);
+  useLayoutEffect(() => (pinned ? register?.() : undefined), [pinned, register]);
   const stackHeight = useContext(ApprovalHeight);
   const [ownExpanded, setOwnExpanded] = useState(historySummary === undefined);
   const expanded = controlledExpanded ?? ownExpanded;
@@ -130,14 +133,14 @@ export function ApprovalCard({
           foldedSummary={expanded ? undefined : historySummary}
           subtitle={expanded ? subtitle : historySummary === undefined ? subtitle : undefined}
           wrapTitle
-          trailing={<StatusTag intent={status.intent} label={status.label} />}
+          trailing={status ? <StatusTag intent={status.intent} label={status.label} /> : undefined}
           onDismiss={onDismiss}
           dismissLabel={dismissLabel}
           {...(collapsible
             ? {
                 expanded,
                 onPress: toggle,
-                accessibilityLabel: `${expanded ? 'Collapse' : 'Expand'} ${toggleNoun}${historySummary === undefined ? '' : ', ' + status.label + ', ' + historySummary}`,
+                accessibilityLabel: `${expanded ? 'Collapse' : 'Expand'} ${toggleNoun}${historySummary === undefined ? '' : ', ' + [status?.label, historySummary].filter(Boolean).join(', ')}`,
               }
             : {})}
         />

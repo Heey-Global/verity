@@ -87,9 +87,9 @@ else: raise AssertionError('empty whitelist falsely accepted')
   });
   it('uses a private metadata daemon endpoint and never imports through the host Engine', () => {
     const source = readFileSync(helper, 'utf8');
-    expect(source).toContain("'DOCKER_HOST': 'unix://' + str(directory / 'd')");
+    expect(source).toContain("'DOCKER_HOST': 'unix://' + str(docker_socket)");
     expect(source).toContain("'--host', env['DOCKER_HOST']");
-    expect(source).toContain("'unix://' + str(directory / 'b')");
+    expect(source).toContain("'unix://' + str(buildkit_socket)");
     expect(source).toContain("'type=docker,dest=' + str(directory / 'image.tar')");
     expect(source).not.toContain("['/usr/bin/docker', 'load'");
   });
@@ -180,7 +180,7 @@ import ast, pathlib
 source=ast.parse(pathlib.Path(${JSON.stringify(helper)}).read_text())
 run=next(node for node in source.body if isinstance(node,ast.FunctionDef) and node.name=='run_attempt')
 value=next(node.value for node in ast.walk(run) if isinstance(node,ast.Assign) and any(isinstance(target,ast.Name) and target.id=='env' for target in node.targets))
-env=eval(compile(ast.Expression(value),'<helper-env>','eval'),{'TOOLS':pathlib.Path('/fixed/toolchain'),'directory':pathlib.Path('/fixed/attempt'),'config_dir':pathlib.Path('/fixed/config')})
+env=eval(compile(ast.Expression(value),'<helper-env>','eval'),{'TOOLS':pathlib.Path('/fixed/toolchain'),'docker_socket':pathlib.Path('/fixed/runtime/d'),'config_dir':pathlib.Path('/fixed/config')})
 assert {'/usr/sbin','/sbin'}.issubset(set(env['PATH'].split(':')))
 for node in ast.walk(run):
     if isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute) and node.func.attr=='Popen':
@@ -193,18 +193,12 @@ print('network-tools-inherited')
   expect(output.trim()).toBe('network-tools-inherited');
 });
 
-it('keeps every native Unix socket pathname within the Linux address limit', () => {
+it('keeps the cross-namespace DNS socket in sync with the Linux address limit', () => {
   const directory = protectedBuildAttemptDirectory({
     projectId: 'a'.repeat(128),
     attemptId: 'b'.repeat(128),
   });
   const source = readFileSync(helper, 'utf8');
-  const sockets = [...source.matchAll(/directory \/ '([^']+)'/gu)]
-    .map((match) => match[1]!)
-    .filter((name) => ['n', 'd', 'b', 'o'].includes(name) || name.endsWith('.sock'));
-  expect(new Set(sockets).size).toBe(4);
-  for (const name of sockets)
-    expect(Buffer.byteLength(directory + '/' + name)).toBeLessThanOrEqual(107);
   const host = readFileSync(resolve('packages/server/src/project-egress-build-host.ts'), 'utf8');
   const dnsName = /const path = join\(folder\(request\), '([^']+)'\)/u.exec(host)![1]!;
   expect(source).toContain("start_dns(directory / '" + dnsName + "')");
@@ -251,7 +245,7 @@ with tempfile.TemporaryDirectory() as root:
     directory = Path(root)
     for daemons in [[('dockerd', child)], [('buildkitd', Signaled())], []]:
         try:
-            m['wait_for_daemons'](directory, daemons, timeout=0)
+            m['wait_for_daemons'](directory / 'd', directory / 'b', daemons, timeout=0)
         except m['DaemonFailure'] as error:
             details.append(error.detail)
             if len(details) == 1:

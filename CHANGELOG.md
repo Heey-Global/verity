@@ -6,6 +6,26 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.132.0](https://github.com/Heey-Global/verity/compare/v4.131.2...v4.132.0) (2026-12-16)
+
+
+### Features
+
+* **mobile:** one readable approval card for every request ([#3507](https://github.com/Heey-Global/verity/issues/3507)) ([06cf700](https://github.com/Heey-Global/verity/commit/06cf700b227c24dade512768719e13c3994f36e5))
+* **network:** approve sandbox destinations and resume sessions ([#3497](https://github.com/Heey-Global/verity/issues/3497)) ([41d043e](https://github.com/Heey-Global/verity/commit/41d043ed488885e53e55301106bdf1920f7ed7f1))
+* **sessions:** inherit linked models and make plans easier to read and copy ([#3517](https://github.com/Heey-Global/verity/issues/3517)) ([30a1771](https://github.com/Heey-Global/verity/commit/30a1771fb7715025221c50e0b8c74428dd31f55b))
+
+
+### Bug Fixes
+
+* avoid duplicate package checks and guard post-merge cleanup ([#3519](https://github.com/Heey-Global/verity/issues/3519)) ([00fc383](https://github.com/Heey-Global/verity/commit/00fc383d5449be901f13b81fcdd86bde51943823))
+* **backup:** handle PostgreSQL snapshot connection loss ([#3510](https://github.com/Heey-Global/verity/issues/3510)) ([9ef64af](https://github.com/Heey-Global/verity/commit/9ef64afd0977c1da395d7ee0ae209fc8770517ba))
+* **deps:** update dependency @fastify/compress to v9.4.2 ([#3516](https://github.com/Heey-Global/verity/issues/3516)) ([fd3d525](https://github.com/Heey-Global/verity/commit/fd3d5253accc0f3af752467b18e98376cb96cc2f))
+* **deps:** update dependency minimatch to v11.0.13 ([#3515](https://github.com/Heey-Global/verity/issues/3515)) ([41f9545](https://github.com/Heey-Global/verity/commit/41f9545869e40661725a12857548b33a293f6fb7))
+* **mobile:** clarify credential access and unify approval cards ([#3518](https://github.com/Heey-Global/verity/issues/3518)) ([ff6b647](https://github.com/Heey-Global/verity/commit/ff6b647c0bee884272e374db465f2d8fc8593d04))
+* **storage:** preserve dependency comparisons across inventory rotation ([#3514](https://github.com/Heey-Global/verity/issues/3514)) ([1f3a1b2](https://github.com/Heey-Global/verity/commit/1f3a1b2757e35c752b72bfbe1a918dae44b48f47))
+* **storage:** reclaim under low disk and name the cause of refused rebuilds ([#3512](https://github.com/Heey-Global/verity/issues/3512)) ([aca47a5](https://github.com/Heey-Global/verity/commit/aca47a58adebe1eac1ca20962be03dd21709f83e))
+
 ## [4.131.2](https://github.com/Heey-Global/verity/compare/v4.131.1...v4.131.2) (2026-12-15)
 
 

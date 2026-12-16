@@ -380,8 +380,17 @@ async function sampleUnresolved(tree: string, signal: AbortSignal, meter: ProofU
   }
   meter.complete = await visit(tree, 0);
 }
-export type InventoryObservation = { identity: string; reason: string; usage: ProofUsage };
-export function proofSummary(rows: InventoryObservation[]) {
+export type InventoryObservation = {
+  path?: string | undefined;
+  identity: string;
+  reason: string;
+  usage: ProofUsage;
+};
+export function latestProofs(rows: InventoryObservation[]) {
+  return [...new Map(rows.map((row, index) => [row.path ?? index, row] as const)).values()];
+}
+export function proofSummary(input: InventoryObservation[]) {
+  const rows = latestProofs(input);
   const groups = new Map<
     string,
     {
@@ -411,7 +420,9 @@ export function proofSummary(rows: InventoryObservation[]) {
   }
   return {
     visited: rows.length,
-    groups: [...groups.values()].slice(0, 100),
+    groups: [...groups.values()]
+      .slice(0, 100)
+      .map((group) => ({ ...group, unknown: group.count - group.measured })),
     truncated: groups.size > 100,
   };
 }
