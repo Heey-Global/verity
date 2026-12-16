@@ -18,7 +18,7 @@ function stepParts(step: string) {
       detail: step
         .slice(bold[0].length)
         .trim()
-        .replace(/^[—–:-]\s*/, ''),
+        .replace(/^(?:[—–:]\s*|-\s+)/, ''),
     };
   }
   const split = /\n|\s[—–]\s/.exec(step);

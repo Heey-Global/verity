@@ -218,6 +218,8 @@ it('measures its bound against the part of the window the keyboard leaves', asyn
   const { height } = Dimensions.get('window');
   const style = StyleSheet.flatten(screen.getByTestId('pinned-plan').props.style);
   expect(style.maxHeight).toBe(Math.round((height - 300) * PINNED_PLAN_MAX_HEIGHT_SHARE));
+  const scroll = within(getNativeHost(screen, 'RCTScrollView'));
+  expect(scroll.getByLabelText('Copy plan')).toBeOnTheScreen();
   // With the keyboard up, the first tap on an answer must select it.
   expect(getNativeHost(screen, 'RCTScrollView').props.keyboardShouldPersistTaps).toBe('handled');
 });
@@ -290,6 +292,12 @@ it('stays on the answered decision while a screen reader is running', async () =
   expect(screen.getByRole('radio', { name: 'Excl. VAT' })).toBeChecked();
   await fireEvent.press(screen.getByLabelText('Next decision'));
   expect(screen.getByText('Decision 2 of 3')).toBeOnTheScreen();
+});
+
+it.each(['-10°C', '--dry-run'])('preserves %s after a bold heading', async (value) => {
+  await render(<PinnedPlan {...props} markdown={`## Steps\n1. **Check** ${value}`} />);
+  await fireEvent.press(screen.getByText('Check'));
+  expect(screen.getByText(value)).toBeOnTheScreen();
 });
 
 it('keeps plain steps readable and reveals multiline details under a short heading', async () => {

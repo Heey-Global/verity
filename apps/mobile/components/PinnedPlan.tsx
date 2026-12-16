@@ -161,6 +161,17 @@ export function PinnedPlan({
         },
   ];
 
+  const tools = (
+    <PlanTools
+      markdown={markdown}
+      revision={revision}
+      full={expanded && details}
+      onToggle={() => {
+        setDetails(!expanded || !details);
+        setExpanded(true);
+      }}
+    />
+  );
   return (
     <View style={styles.pinned}>
       <ApprovalCard
@@ -185,35 +196,16 @@ export function PinnedPlan({
         actions={actions}
         footer={
           <>
-            <PlanTools
-              markdown={markdown}
-              revision={revision}
-              full={expanded && details}
-              onToggle={() => {
-                setDetails(!expanded || !details);
-                setExpanded(true);
-              }}
-            />
+            {!expanded ? tools : null}
             {error !== undefined ? (
               <Text variant="footnote" tone="attention">
                 {error}
               </Text>
             ) : null}
-            {undecided > 0 && expanded && answerable.length > 0 && !complete ? (
-              <Text variant="footnote" tone="muted">
-                Choose an answer for each decision to send them.
-              </Text>
-            ) : null}
-            {expanded && chatOnly > 0 && answerable.length > 0 ? (
-              <Text variant="footnote" tone="muted">
-                {chatOnly === 1
-                  ? 'One decision has no options: answer it in the chat.'
-                  : `${String(chatOnly)} decisions have no options: answer them in the chat.`}
-              </Text>
-            ) : null}
           </>
         }
       >
+        {tools}
         {details ? (
           renderMarkdown(markdown)
         ) : (
@@ -307,6 +299,18 @@ export function PinnedPlan({
               </View>
             ) : null}
           </View>
+        ) : null}
+        {undecided > 0 && expanded && answerable.length > 0 && !complete ? (
+          <Text variant="footnote" tone="muted">
+            Choose an answer for each decision to send them.
+          </Text>
+        ) : null}
+        {expanded && chatOnly > 0 && answerable.length > 0 ? (
+          <Text variant="footnote" tone="muted">
+            {chatOnly === 1
+              ? 'One decision has no options: answer it in the chat.'
+              : `${String(chatOnly)} decisions have no options: answer them in the chat.`}
+          </Text>
         ) : null}
       </ApprovalCard>
     </View>
