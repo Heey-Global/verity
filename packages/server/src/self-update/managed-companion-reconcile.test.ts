@@ -12,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { DockerError } from '../docker.js';
 import type {
   ContainerInspect,
@@ -32,12 +32,21 @@ import type { UpdateJournal } from './update-journal.js';
 const reconcileManagedCompanions = (options: Parameters<typeof reconcileWithCleanup>[0]) =>
   reconcileWithCleanup({
     ...options,
+    managedRoot: testRoot,
     cleanupSeeds: options.cleanupSeeds ?? (async () => undefined),
   });
 
+let testRoot: string;
+beforeEach(async () => {
+  testRoot = await mkdtemp(join(tmpdir(), 'companion-'));
+});
+afterEach(async () => {
+  await rm(testRoot, { recursive: true, force: true });
+});
 const oldImage = `ghcr.io/heey-global/verity/verity-server@sha256:${'a'.repeat(64)}`;
 const targetImage = `ghcr.io/heey-global/verity/verity-server@sha256:${'b'.repeat(64)}`;
 const journal = {
+  updateId: 'test-update',
   deploymentId: 'deployment-1',
   generation: 7,
   targetDigest: targetImage,
@@ -202,7 +211,7 @@ describe('managed companion reconciliation', () => {
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await reconcileWithCleanup({
-        managedRoot: '/managed',
+        managedRoot: testRoot,
         docker: state.docker,
         journal,
         reconcileRunner: async () => {
@@ -214,7 +223,7 @@ describe('managed companion reconciliation', () => {
         },
       });
       expect(order).toEqual(['companions', 'cleanup']);
-      expect(warning).toHaveBeenCalledWith('agent-seed cleanup skipped:', 'inventory unavailable');
+      expect(warning).toHaveBeenCalledWith('agent-seed cleanup skipped:', 'inventory-unavailable');
     } finally {
       warning.mockRestore();
     }
@@ -225,7 +234,7 @@ describe('managed companion reconciliation', () => {
     const cleanupSeeds = vi.fn(async () => undefined);
     await expect(
       reconcileWithCleanup({
-        managedRoot: '/managed',
+        managedRoot: testRoot,
         docker: state.docker,
         journal,
         reconcileRunner: async () => {
@@ -240,7 +249,7 @@ describe('managed companion reconciliation', () => {
   it('uses a disposable target-image helper without making the Updater seed mount writable', async () => {
     const state = fake({ gateway: targetImage, updater: targetImage });
     await reconcileWithCleanup({
-      managedRoot: '/managed',
+      managedRoot: testRoot,
       docker: state.docker,
       journal,
       reconcileRunner: async () => undefined,
@@ -279,15 +288,12 @@ describe('managed companion reconciliation', () => {
         ),
       };
       await reconcileWithCleanup({
-        managedRoot: '/managed',
+        managedRoot: testRoot,
         docker,
         journal,
         reconcileRunner: async () => undefined,
       });
-      expect(warning).toHaveBeenCalledWith(
-        'agent-seed cleanup skipped:',
-        'seed cleanup helper could not establish a complete, unambiguous inventory: a container still uses an ambiguous .current seed mount',
-      );
+      expect(warning).toHaveBeenCalledWith('agent-seed cleanup skipped:', 'ambiguous-mount');
       expect(state.removed).toEqual(['c'.repeat(64)]);
     } finally {
       warning.mockRestore();

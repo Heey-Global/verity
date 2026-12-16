@@ -1,3 +1,6 @@
+import { runSeedCleanup } from './cleanup-status.js';
+import { readManagedDeployment } from './managed-deployment.js';
+import { readUpdateJournal, withUpdateJournalLease } from './update-journal.js';
 import { constants } from 'node:fs';
 import {
   retireCompletedHostPreparationJobs,
@@ -17,7 +20,7 @@ import {
 } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { DockerError, type ContainerSpec, type DockerClient } from '../docker.js';
 import { hasNoNewPrivileges } from '../docker-security-options.js';
 import { withAgentSeedLease } from './agent-seed-lease.js';
@@ -505,15 +508,11 @@ async function reconcileManagedCompanionsOnce(
 
   // Reclamation runs only after every companion has reconciled successfully.
   // The Updater's own seed mount stays read-only; a short-lived helper owns writes.
-  try {
-    if (options.cleanupSeeds !== undefined) await options.cleanupSeeds();
-    else await cleanupManagedAgentSeeds(options, updaterInspect);
-  } catch (error) {
-    console.warn(
-      'agent-seed cleanup skipped:',
-      error instanceof Error ? error.message : 'cleanup failed',
-    );
-  }
+  await runSeedCleanup(
+    options.managedRoot,
+    options.journal.updateId,
+    options.cleanupSeeds ?? (() => cleanupManagedAgentSeeds(options, updaterInspect)),
+  );
 
   // Consumers and companions have completed their dependency checks. Remove
   // successful bootstrap jobs now; their volumes and failed jobs stay intact.
@@ -553,17 +552,60 @@ async function reconcileManagedCompanionsOnce(
   }
 }
 
+// A restart may have interrupted cleanup before its outcome reached disk.
+// Only a completed transaction proves that all companions were reconciled.
+export async function retrySeedCleanup(managedRoot: string, docker: CompanionDocker) {
+  await withUpdateJournalLease(managedRoot, async () => {
+    const journal = await readUpdateJournal(managedRoot);
+    if (journal?.phase !== 'completed') return;
+    const authority = await readManagedDeployment(managedRoot);
+    if (
+      !authority.managed ||
+      authority.spec.deploymentId !== journal.deploymentId ||
+      authority.spec.image !== journal.targetDigest
+    )
+      return;
+    await runSeedCleanup(managedRoot, journal.updateId, async () => {
+      if (!docker.listContainers) throw new Error('inventory unavailable');
+      const updater = await oneService(
+        docker,
+        await docker.listContainers(),
+        UPDATER_SERVICE,
+        UPDATER_ROLE,
+        journal.deploymentId,
+      );
+      if (
+        updater.inspect.id !== updater.item.id ||
+        !updater.inspect.running ||
+        updater.inspect.image !== journal.targetDigest
+      )
+        throw new Error('inventory unavailable');
+      await cleanupManagedAgentSeeds(
+        { managedRoot, docker, journal, environment: process.env },
+        updater.inspect,
+      );
+    });
+  });
+}
+
 async function cleanupManagedAgentSeeds(
   options: ReconcileManagedCompanionsOptions,
   updater: Awaited<ReturnType<DockerClient['inspectContainer']>>,
 ): Promise<void> {
   const wait = options.docker.waitContainer;
   if (wait === undefined) throw new Error('seed cleanup requires container completion reporting');
-  const seedMount = updater.mounts?.find(
-    (mount) =>
-      mount.type === 'bind' && mount.destination === '/opt/agent-seed' && mount.readWrite === false,
-  );
-  if (seedMount?.source === undefined) throw new Error('Updater seed root mount is unavailable');
+  const mounts = updater.mounts?.filter((mount) => mount.destination === '/opt/agent-seed');
+  const seedMount = mounts?.[0];
+  if (
+    mounts?.length !== 1 ||
+    seedMount?.type !== 'bind' ||
+    seedMount.readWrite !== false ||
+    !seedMount.source ||
+    seedMount.source === '/' ||
+    resolve(seedMount.source) !== seedMount.source ||
+    seedMount.source.includes(':')
+  )
+    throw new Error('ambiguous-mount');
   const socketPath = options.environment?.VERITY_DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
   const name = `verity-agent-seed-cleanup-g${String(options.journal.generation)}`;
   const helper = await options.docker.createContainer({
@@ -589,9 +631,7 @@ async function cleanupManagedAgentSeeds(
   try {
     await options.docker.startContainer(helper.id);
     if ((await wait(helper.id)) !== 0)
-      throw new Error(
-        `seed cleanup helper could not establish a complete, unambiguous inventory${await seedCleanupReason(options.docker, helper.id)}`,
-      );
+      throw new Error(await seedCleanupReason(options.docker, helper.id));
   } finally {
     await options.docker.removeContainer(helper.id);
   }
@@ -608,12 +648,13 @@ async function seedCleanupReason(
     if (start < 0) continue;
     try {
       const result = JSON.parse(line.slice(start)) as { skipped?: unknown };
-      if (typeof result.skipped === 'string') return `: ${result.skipped.slice(0, 300)}`;
+      if (typeof result.skipped === 'string' && /mount|seed alias|host root/u.test(result.skipped))
+        return 'ambiguous-mount';
     } catch {
       // Not the result line; keep looking.
     }
   }
-  return '';
+  return 'inventory unavailable';
 }
 
 export async function runManagedCompanionHandoff(

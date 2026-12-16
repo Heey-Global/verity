@@ -1,0 +1,143 @@
+import type { DockerClient } from '../docker.js';
+import { readManagedDeployment } from './managed-deployment.js';
+import { MANAGED_DEPLOYMENT_LABEL, MANAGED_ROLE_LABEL } from './managed-server-owner.js';
+import {
+  MANAGED_GATEWAY_CONTROL_SOCKET,
+  readManagedGatewayStatus,
+} from './managed-gateway-control.js';
+import { archiveRetiredServerLogs } from './retired-server-logs.js';
+import { readUpdateJournal, withUpdateJournalLease, type UpdateJournal } from './update-journal.js';
+
+type Engine = Pick<
+  DockerClient,
+  | 'listContainers'
+  | 'inspectContainer'
+  | 'containerLogs'
+  | 'removeStoppedContainer'
+  | 'removeContainer'
+>;
+type Gateway = () => Promise<{ maintenance: boolean; backend: { host: string } }>;
+const serverName = /^verity-managed-server(?:-g([1-9][0-9]{0,9}))?$/u;
+
+export async function recoverRetirement(
+  root: string,
+  docker: Engine,
+  status: Gateway = () => readManagedGatewayStatus(MANAGED_GATEWAY_CONTROL_SOCKET),
+) {
+  await withUpdateJournalLease(root, async () => {
+    const journal = await readUpdateJournal(root);
+    if (journal?.phase !== 'completed') return;
+    await retireServers(root, docker, journal, status, console.warn);
+  });
+}
+
+// Caller holds the update lease. Only the original cutover can prove that a
+// still-running predecessor acknowledged quiescence. Recovery never forces it.
+export async function retireServers(
+  root: string,
+  docker: Engine,
+  journal: UpdateJournal,
+  status: Gateway,
+  log: (message: string) => void,
+  quiesced?: () => boolean,
+) {
+  const active = journal.candidate;
+  if (
+    !active ||
+    !journal.deploymentId ||
+    !docker.listContainers ||
+    !docker.removeStoppedContainer ||
+    active.containerName !== 'verity-managed-server-g' + String(journal.generation)
+  )
+    return;
+  const owns = (labels?: Record<string, string>) =>
+    labels?.[MANAGED_DEPLOYMENT_LABEL] === journal.deploymentId &&
+    labels[MANAGED_ROLE_LABEL] === 'server';
+  const previous = journal.previousContainerId;
+  const inventory = await docker.listContainers();
+  // Archive the immediate predecessor last, so older evidence cannot displace it.
+  inventory.sort((a, b) => Number(a.id === previous) - Number(b.id === previous));
+  for (const item of inventory) {
+    const name = item.names?.[0];
+    const match = name && serverName.exec(name);
+    if (
+      !match ||
+      item.names?.length !== 1 ||
+      !owns(item.labels) ||
+      item.id === active.containerId ||
+      // A replacement created during or after this operation could be a
+      // repair, even if it subsequently exited under an older name.
+      (item.id !== previous &&
+        !(
+          item.created !== undefined &&
+          item.created > 0 &&
+          item.created < Math.floor(Date.parse(journal.createdAt) / 1000)
+        )) ||
+      Number(match[1] ?? 0) >= journal.generation
+    )
+      continue;
+    const verify = async () => {
+      const current = await readUpdateJournal(root);
+      if (
+        current?.checksum !== journal.checksum ||
+        !['completed', 'committed'].includes(current.phase)
+      )
+        return;
+      const authority = await readManagedDeployment(root);
+      if (
+        !authority.managed ||
+        authority.spec.deploymentId !== journal.deploymentId ||
+        authority.spec.image !== journal.targetDigest
+      )
+        return;
+      const gateway = await status();
+      if (gateway.maintenance || gateway.backend.host !== active.containerName) return;
+      const names = await docker.listContainers!();
+      if (
+        !names.some(
+          (c) => c.id === active.containerId && c.names?.includes(active.containerName),
+        ) ||
+        !names.some((c) => c.id === item.id && c.names?.includes(name))
+      )
+        return;
+      const live = await docker.inspectContainer(active.containerId);
+      if (
+        live.id !== active.containerId ||
+        !live.running ||
+        live.status !== 'running' ||
+        live.image !== journal.targetDigest ||
+        !owns(live.labels) ||
+        live.labels?.['verity.generation'] !== String(journal.generation)
+      )
+        return;
+      const old = await docker.inspectContainer(item.id);
+      if (
+        (item.id === previous && old.image !== journal.previousDigest) ||
+        old.id !== item.id ||
+        !owns(old.labels) ||
+        old.labels?.['verity.generation'] !== match[1]
+      )
+        return;
+      if (!old.running && (old.status === 'exited' || old.status === 'dead')) return 'stopped';
+      if (item.id === previous && old.running && old.status === 'running' && quiesced?.())
+        return 'quiesced';
+      return;
+    };
+    try {
+      const mode = await verify();
+      if (!mode) continue;
+      await archiveRetiredServerLogs({
+        managedRoot: root,
+        docker,
+        containerId: item.id,
+        containerName: name,
+        log,
+      });
+      if ((await verify()) !== mode) continue;
+      if (mode === 'quiesced') await docker.removeContainer(item.id, { preserveVolumes: true });
+      else await docker.removeStoppedContainer(item.id);
+    } catch {
+      log('Could not retire Server ' + name);
+    }
+  }
+}

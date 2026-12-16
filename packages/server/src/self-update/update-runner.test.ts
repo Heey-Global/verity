@@ -1,3 +1,5 @@
+import { retrySeedCleanup } from './managed-companion-reconcile.js';
+import { lastCleanup, runSeedCleanup } from './cleanup-status.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readUpdateAttempt } from './update-attempt.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -817,8 +819,23 @@ describe('updater startup recovery', () => {
     return { root, daemon, oldContainerId };
   }
 
+  it('leaves an unconfirmed running predecessor alone and retries only after it exits', async () => {
+    const { root, daemon, oldContainerId } = await killedDuringActivation();
+    const configured = options(root, daemon);
+    await recoverManagedUpdater(configured);
+    expect((await readUpdateJournal(root))?.phase).toBe('completed');
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
+    await daemon.docker.stopContainer(oldContainerId);
+    vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
+    await recoverManagedUpdater(configured);
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('exited');
+    await recoverManagedUpdater(configured);
+    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+  });
+
   it('finishes the interrupted operation before reconciling the Server', async () => {
     const { root, daemon, oldContainerId } = await killedDuringActivation();
+    await daemon.docker.stopContainer(oldContainerId);
     // Why the order is load-bearing: reconciliation alone cannot recover this.
     await expect(
       reconcileManagedServer({
@@ -915,4 +932,35 @@ describe('updater-side image attestation', () => {
         })(journal(newImage)),
       ).rejects.toThrow(/does not declare a released Verity Server version/);
   });
+});
+
+it('retries a skipped seed pass under the lease without a new update', async () => {
+  const { root, daemon } = await adoptedDeployment('seed-retry');
+  const journal = await journalled(root);
+  await retrySeedCleanup(root, daemon.docker);
+  expect(await lastCleanup(root)).toBeUndefined();
+  await createUpdateRunner(options(root, daemon)).run();
+  await runSeedCleanup(
+    root,
+    journal.updateId,
+    async () => {
+      throw new Error('inventory unavailable');
+    },
+    () => Date.now() - 31 * 60000,
+  );
+  const updater = await daemon.docker.createContainer({
+    image: newImage,
+    name: 'updater',
+    binds: ['/opt/agent-seed:/opt/agent-seed:ro'],
+    labels: { 'verity.managed-role': 'updater', 'verity.managed-deployment-id': DEPLOYMENT_ID },
+  });
+  await daemon.docker.startContainer(updater.id);
+  await retrySeedCleanup(root, daemon.docker);
+  await retrySeedCleanup(root, daemon.docker);
+  expect((await lastCleanup(root))?.outcome).toBe('completed');
+  expect(
+    vi
+      .mocked(daemon.docker.createContainer)
+      .mock.calls.filter(([spec]) => spec.command?.[0] === 'cleanup-agent-seed'),
+  ).toHaveLength(1);
 });

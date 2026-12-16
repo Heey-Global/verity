@@ -128,6 +128,7 @@ function fakeDaemon() {
         [...containers].map(([id, container]) => ({
           id,
           imageId: `sha256:${container.spec.image.slice(-64)}`,
+          created: 1,
           names: [container.spec.name],
           labels: container.spec.labels ?? {},
         })),

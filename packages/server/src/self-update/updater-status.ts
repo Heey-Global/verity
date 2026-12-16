@@ -1,3 +1,4 @@
+import { readMaintenanceReport } from './retired-server-logs.js';
 import {
   readHostPreparation,
   parseHostPreparation,
@@ -853,6 +854,7 @@ export const UPDATER_CONTROL_ROUTES = [
   'GET /v1/capabilities/forward-update-recovery',
   'GET /v1/deployment',
   'GET /v1/reconcile',
+  'GET /v1/maintenance-report',
   'GET /v1/update',
   'GET /v1/update-channel',
   'POST /v1/update-channel',
@@ -969,15 +971,13 @@ async function serveUpdaterRequest(
     }
     return;
   }
+  if (path === '/v1/maintenance-report') {
+    res.writeHead(200).end(JSON.stringify(await readMaintenanceReport(options.managedRoot)));
+    return;
+  }
+  // Separate from the exact-key deployment envelope for mixed-version cutovers.
+  // Drift names variables, never their values.
   if (path === '/v1/reconcile') {
-    // A separate route, and NOT a field on `/v1/deployment`, for the same reason
-    // `/v1/agent-seed` is separate: that payload is parsed with exact key counts
-    // on the Server side, and a cutover deliberately runs two Server generations
-    // at once — widening it would make the outgoing generation reject the
-    // authority it is handing over to.
-    //
-    // Values are never included. A drift report names `DATABASE_URL`; it does not
-    // say what either side thinks `DATABASE_URL` is.
     res.writeHead(200).end(JSON.stringify(options.reconcile ?? { status: 'unknown' }));
     return;
   }

@@ -1121,18 +1121,17 @@ describe('createDockerClient (#174)', () => {
     expect(fetch.calls[0]?.url).toContain('?force=true');
   });
 
-  it('removeContainer passes v=true so anonymous volumes die with the container', async () => {
-    // Regression guard for the host-disk leak: an image with a VOLUME instruction
-    // makes the daemon mint an anonymous volume per create. Removing without `v`
-    // orphans it, and `docker system prune` never reaches a volume — so a runner
-    // that provisions/tears down sandboxes leaks one per container until the disk
-    // is full. Named volumes (verity-data) are untouched by this flag.
+  it('removes anonymous volumes by default and preserves them for Server retirement', async () => {
+    // Default sandbox teardown must not leak image VOLUME allocations.
     const fetch = fakeFetch([
       { match: /\/containers\/abc\?force=true&v=true/, method: 'DELETE', resp: res('') },
+      { match: /\/containers\/old\?force=true&v=false/, method: 'DELETE', resp: res('') },
     ]);
     const docker = createDockerClient({ baseUrl: 'http://127.0.0.1:9234/v1.41', fetch });
     await docker.removeContainer('abc');
     expect(fetch.calls[0]?.url).toContain('v=true');
+    await docker.removeContainer('old', { preserveVolumes: true });
+    expect(fetch.calls[1]?.url).toContain('v=false');
   });
 
   it('listImages drops the <none>:<none> placeholder and tolerates a null RepoTags', async () => {

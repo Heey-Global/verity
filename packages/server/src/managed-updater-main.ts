@@ -1,3 +1,5 @@
+import { recoverRetirement } from './self-update/retirement.js';
+import { retrySeedCleanup } from './self-update/managed-companion-reconcile.js';
 import { offeredPostgresUpgrade } from './self-update/postgres-major-upgrade.js';
 import { reconcileInstalledProjectEgressHost } from './self-update/project-egress-provisioning.js';
 import { reassessProjectEgressPackageDrift } from './self-update/project-egress-drift.js';
@@ -216,6 +218,29 @@ export async function startManagedUpdaterMain(): Promise<void> {
       console.error('Automatic backup preparation could not be scheduled', error);
     });
   // After the control-boundary repair, so a re-assessment never runs ahead of it.
+  let cleaning = false;
+  const cleanup = (startup = false) => {
+    if (stopping || cleaning) return;
+    cleaning = true;
+    void runner
+      .enqueueExclusive(async () => {
+        if (!startup)
+          await recoverRetirement(MANAGED_DEPLOYMENT_ROOT, docker).catch(() =>
+            console.warn('Server retirement deferred'),
+          );
+        await retrySeedCleanup(MANAGED_DEPLOYMENT_ROOT, docker).catch(() =>
+          console.warn('Seed cleanup deferred'),
+        );
+      })
+      .catch(() => console.warn('Maintenance deferred'))
+      .finally(() => {
+        cleaning = false;
+      });
+  };
+  // Startup retirement already ran inside recoverManagedUpdater.
+  cleanup(true);
+  const cleanupWatch = setInterval(() => cleanup(), 30 * 60_000);
+  cleanupWatch.unref();
   checkEgressDrift();
   const egressDriftWatch = setInterval(checkEgressDrift, 30 * 60_000);
   egressDriftWatch.unref?.();
@@ -258,6 +283,7 @@ export async function startManagedUpdaterMain(): Promise<void> {
   const stop = async (): Promise<void> => {
     stopping = true;
     clearInterval(postgresWatch);
+    clearInterval(cleanupWatch);
     clearInterval(egressDriftWatch);
     if (matrixRetry !== undefined) clearTimeout(matrixRetry);
     await updater.close();

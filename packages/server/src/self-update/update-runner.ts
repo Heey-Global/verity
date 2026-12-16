@@ -1,3 +1,4 @@
+import { recoverRetirement } from './retirement.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DockerError, type DockerClient } from '../docker.js';
 import {
@@ -41,6 +42,7 @@ import { openActivationGate } from './activation-gate.js';
 import {
   MANAGED_GATEWAY_CONTROL_SOCKET,
   waitForManagedGatewayStatus,
+  readManagedGatewayStatus,
   switchManagedGatewayBackend,
 } from './managed-gateway-control.js';
 import { readManagedDeployment } from './managed-deployment.js';
@@ -605,6 +607,13 @@ export async function recoverManagedUpdater(
         }
         reconcile = verdict(reconciled);
         reportDrift(reconcile);
+        if (journal?.phase === 'completed') {
+          const gateway = options.cutover?.gateway;
+          const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
+          await recoverRetirement(options.managedRoot, options.docker, () =>
+            gateway ? gateway.status() : readManagedGatewayStatus(socket),
+          ).catch(() => (options.log ?? defaultLog)('Server retirement deferred'));
+        }
         await reconcileManagedControlPlaneRunner(companion);
         return;
       }
