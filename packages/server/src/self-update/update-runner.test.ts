@@ -934,33 +934,52 @@ describe('updater-side image attestation', () => {
   });
 });
 
-it('retries a skipped seed pass under the lease without a new update', async () => {
-  const { root, daemon } = await adoptedDeployment('seed-retry');
-  const journal = await journalled(root);
-  await retrySeedCleanup(root, daemon.docker);
-  expect(await lastCleanup(root)).toBeUndefined();
-  await createUpdateRunner(options(root, daemon)).run();
-  await runSeedCleanup(
-    root,
-    journal.updateId,
-    async () => {
-      throw new Error('inventory unavailable');
-    },
-    () => Date.now() - 31 * 60000,
-  );
-  const updater = await daemon.docker.createContainer({
-    image: newImage,
-    name: 'updater',
-    binds: ['/opt/agent-seed:/opt/agent-seed:ro'],
-    labels: { 'verity.managed-role': 'updater', 'verity.managed-deployment-id': DEPLOYMENT_ID },
-  });
-  await daemon.docker.startContainer(updater.id);
-  await retrySeedCleanup(root, daemon.docker);
-  await retrySeedCleanup(root, daemon.docker);
-  expect((await lastCleanup(root))?.outcome).toBe('completed');
-  expect(
-    vi
-      .mocked(daemon.docker.createContainer)
-      .mock.calls.filter(([spec]) => spec.command?.[0] === 'cleanup-agent-seed'),
-  ).toHaveLength(1);
-});
+it.each(['created', 'exited', 'running', 'foreign'])(
+  'handles a seed helper left across restart (%s)',
+  async (state) => {
+    const { root, daemon } = await adoptedDeployment('seed-retry');
+    const journal = await journalled(root);
+    await retrySeedCleanup(root, daemon.docker);
+    expect(await lastCleanup(root)).toBeUndefined();
+    await createUpdateRunner(options(root, daemon)).run();
+    await runSeedCleanup(
+      root,
+      journal.updateId,
+      async () => {
+        throw new Error('inventory unavailable');
+      },
+      () => Date.now() - 31 * 60000,
+    );
+    const updater = await daemon.docker.createContainer({
+      image: newImage,
+      name: 'updater',
+      binds: ['/opt/agent-seed:/opt/agent-seed:ro'],
+      labels: { 'verity.managed-role': 'updater', 'verity.managed-deployment-id': DEPLOYMENT_ID },
+    });
+    const orphan = await daemon.docker.createContainer({
+      image: newImage,
+      name: 'verity-agent-seed-cleanup-g1',
+      labels: {
+        'verity.managed-role': 'agent-seed-cleanup',
+        'verity.managed-deployment-id': state === 'foreign' ? 'other' : DEPLOYMENT_ID,
+      },
+    });
+    if (state === 'running') await daemon.docker.startContainer(orphan.id);
+    if (state === 'exited') await daemon.docker.stopContainer(orphan.id);
+    await daemon.docker.startContainer(updater.id);
+    await retrySeedCleanup(root, daemon.docker);
+    await retrySeedCleanup(root, daemon.docker);
+    if (state === 'running' || state === 'foreign') {
+      expect(daemon.find('verity-agent-seed-cleanup-g1')).toBe(orphan.id);
+      expect((await lastCleanup(root))?.outcome).toBe('helper-failed');
+      return;
+    }
+    expect(daemon.docker.removeStoppedContainer).toHaveBeenCalledWith(orphan.id);
+    expect((await lastCleanup(root))?.outcome).toBe('completed');
+    expect(
+      vi
+        .mocked(daemon.docker.createContainer)
+        .mock.calls.filter(([spec]) => spec.command?.[0] === 'cleanup-agent-seed'),
+    ).toHaveLength(1);
+  },
+);

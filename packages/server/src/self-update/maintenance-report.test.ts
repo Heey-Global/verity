@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import Fastify from 'fastify';
 import { link, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -128,4 +129,19 @@ it('leaves the admin report available with an offline or older updater', async (
   } finally {
     await app.close();
   }
+});
+
+it('retains the most recent complete lines when redaction expands the archive', async () => {
+  const raw = ('a'.repeat(50) + ' A=x\n').repeat(990) + line;
+  expect(Buffer.byteLength(raw)).toBeLessThan(65536);
+  await archiveRetiredServerLogs({
+    managedRoot: root,
+    docker: { containerLogs: async () => raw },
+    containerName: 'verity-managed-server',
+    containerId: 'old',
+  });
+  const kept = await readFile(join(root, 'server-logs', 'verity-managed-server.log'), 'utf8');
+  expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(65536);
+  expect(kept).not.toContain('A=x');
+  expect(kept).toContain('ENOSPC');
 });

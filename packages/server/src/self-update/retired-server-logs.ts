@@ -51,8 +51,12 @@ export async function archiveRetiredServerLogs(options: {
       await chmod(pinned, 0o700);
       const target = join(pinned, options.containerName + '.log');
       const temporary = target + '.' + randomUUID() + '.tmp';
-      const safe = sanitizeDiagnostic(raw);
-      if (Buffer.byteLength(safe) > 65536) return;
+      const bytes = Buffer.from(sanitizeDiagnostic(raw));
+      // Redaction may expand short credentials. Drop a partial leading line
+      // rather than splitting a UTF-8 character or a redaction marker.
+      const start = bytes.length > 65536 ? bytes.indexOf(10, bytes.length - 65536 - 1) + 1 : 0;
+      const safe = bytes.length <= 65536 ? bytes : bytes.subarray(start || bytes.length);
+      if (!safe.length) return;
       try {
         await fs.writeFile(temporary, safe, { mode: 0o600, flag: 'wx' });
         await rename(temporary, target);

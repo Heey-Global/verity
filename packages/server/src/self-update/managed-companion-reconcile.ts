@@ -608,6 +608,25 @@ async function cleanupManagedAgentSeeds(
     throw new Error('ambiguous-mount');
   const socketPath = options.environment?.VERITY_DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
   const name = `verity-agent-seed-cleanup-g${String(options.journal.generation)}`;
+  // The update lease excludes another owner, but a crash can leave the
+  // generation name occupied. Never adopt a running or foreign helper.
+  const existing = (await options.docker.listContainers?.())?.find((item) =>
+    item.names?.includes(name),
+  );
+  if (existing) {
+    const inspect = await options.docker.inspectContainer(existing.id);
+    if (
+      !options.docker.removeStoppedContainer ||
+      inspect.id !== existing.id ||
+      inspect.image !== options.journal.targetDigest ||
+      inspect.labels?.[MANAGED_DEPLOYMENT_LABEL] !== options.journal.deploymentId ||
+      inspect.labels[MANAGED_ROLE_LABEL] !== 'agent-seed-cleanup' ||
+      inspect.running ||
+      !['created', 'exited', 'dead'].includes(inspect.status ?? '')
+    )
+      throw new Error('seed helper unavailable');
+    await options.docker.removeStoppedContainer(existing.id);
+  }
   const helper = await options.docker.createContainer({
     image: options.journal.targetDigest,
     name,
