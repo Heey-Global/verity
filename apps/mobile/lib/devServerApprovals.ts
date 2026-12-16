@@ -24,7 +24,15 @@ const notify = () => listeners.forEach((_, listener) => listener());
 
 export function subscribeDevServerApprovals(listener: () => void, preview = false): () => void {
   listeners.set(listener, preview);
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (
+      current &&
+      Boolean(current.options.preview) === preview &&
+      ![...listeners.values()].includes(preview)
+    )
+      current.resolve(null);
+  };
 }
 
 export function currentDevServerApproval(): DevServerApprovalRequest | undefined {

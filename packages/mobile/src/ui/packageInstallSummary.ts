@@ -43,7 +43,12 @@ function releaseException(
   }
   // Round up so we never suggest the version is eligible a fraction too early.
   const date = new Date(Math.ceil(latest / 1000) * 1000);
-  const day = date.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  const day = date.toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
   return {
     command: command.slice(0, start),
     packages,

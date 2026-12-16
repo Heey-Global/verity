@@ -199,3 +199,24 @@ it('refuses to approve a server whose delivery it cannot read', async () => {
     alert.mockRestore();
   }
 });
+
+it('cancels a preview request when its host closes and releases the next request', async () => {
+  const current = server();
+  const approveManagedDevServer = jest.fn();
+  for (const preview of [true, false]) {
+    const host = await render(createElement(DevServerApprovalHost, { preview }));
+    let response!: ReturnType<typeof confirmAndApproveManagedServer>;
+    await act(async () => {
+      response = confirmAndApproveManagedServer(
+        { approveManagedDevServer },
+        'session',
+        current,
+        managedServerApproval(current),
+        { ...networkApproval(current.name), preview },
+      );
+    });
+    await host.unmount();
+    await expect(response).resolves.toBeNull();
+  }
+  expect(approveManagedDevServer).not.toHaveBeenCalled();
+});

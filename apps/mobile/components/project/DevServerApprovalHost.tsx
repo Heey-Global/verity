@@ -136,15 +136,18 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
     };
   }, [delivery, seen, server]);
   const submit = useCallback(
-    async (deviceApproval: DeviceSignedApproval, options: { plaintext?: boolean }) =>
+    async (deviceApproval: DeviceSignedApproval, options: { plaintext?: boolean }) => {
+      // Face ID may finish after the preview has closed.
+      if (currentDevServerApproval() !== request) return;
       resolve(
         await client.approveManagedDevServer(sessionId, server.id, seen, {
           ...approve,
           deviceApproval,
           ...(options.plaintext ? { plaintextAcknowledged: true as const } : {}),
         }),
-      ),
-    [approve, client, resolve, seen, server.id, sessionId],
+      );
+    },
+    [approve, client, request, resolve, seen, server.id, sessionId],
   );
   const signed = useSignedSecretApproval(card, use, submit);
   const deny = () => {
@@ -175,10 +178,11 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
                     : signed.unavailable
                 }`}
               />
-            ) : signed.error !== undefined ? (
-              <HintBox title="Not approved" message={signed.error} />
             ) : (
               <>
+                {signed.error !== undefined ? (
+                  <HintBox title="Not approved" message={signed.error} />
+                ) : null}
                 {request.options.warning ? (
                   <Text variant="subtitle" tone="attention">
                     {request.options.warning}

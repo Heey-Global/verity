@@ -264,7 +264,6 @@ export function SecretApprovalCard({
       : [];
   // The command is authoritative. Avoid guessing an intent from a tool name.
   const program = cli ? spellOutValue(cli.executable.split('/').pop() || cli.executable) : '';
-  const preview = cli && rawCommand === undefined ? commandPreview(cli) : undefined;
   const historySummary = pending
     ? undefined
     : cli
@@ -345,12 +344,7 @@ export function SecretApprovalCard({
           {pending ? (
             <ApprovalFact
               icon="terminal"
-              label={preview ?? spellOutValue(rawCommand ?? '')}
-              detail={
-                preview !== undefined && preview !== readableCommand(cli)
-                  ? `Program: ${program}`
-                  : undefined
-              }
+              label={rawCommand === undefined ? readableCommand(cli) : spellOutValue(rawCommand)}
               accessibilityLabel={toggleLabel}
               expanded={expanded}
               onPress={() => setExpanded(!expanded)}
@@ -515,18 +509,6 @@ export function SecretApprovalCard({
         <ApprovalNote>The program gets the secret itself, not just the result.</ApprovalNote>
       ) : null}
     </ApprovalCard>
-  );
-}
-
-// Keep short commands and ambiguous tokens exact. For long invocations the
-// disclosure shows the full path, quoted arguments and credential mappings.
-function commandPreview(cli: TrustedCliSummary): string {
-  const full = readableCommand(cli);
-  if (full.length <= 48 || !cli.command.every((token) => PLAIN_TOKEN.test(token))) return full;
-  const args = cli.command.slice(1);
-  if (!args.length) return full;
-  return spellOutValue(
-    args.slice(0, 2).join(' ') + (args.length > 2 ? ` … (+${args.length - 2})` : ''),
   );
 }
 

@@ -41,7 +41,7 @@ it('shows all allowed choices with the exact request one tap away', async () => 
   expect(deny).toHaveBeenCalledTimes(1);
   // The exact request stays one tap away before the decision.
   expect(screen.queryByText('GET staging.example.com/health')).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
   expect(screen.getByText('GET staging.example.com/health')).toBeTruthy();
 });
 
@@ -77,7 +77,7 @@ it('shows the full command and the plaintext hint before approval', async () => 
   // Renamed in the environment, so the mapping is spelled out.
   expect(screen.queryByText('GITHUB_TOKEN as GH_TOKEN')).toBeNull();
   expect(screen.getByText('The program gets the secret itself, not just the result.')).toBeTruthy();
-  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
   expect(screen.getByText('GITHUB_TOKEN as GH_TOKEN')).toBeTruthy();
   expect(screen.getByText('"gh" "api" "rate_limit"')).toBeTruthy();
 });
@@ -178,7 +178,7 @@ it.each([undefined, 'once'] as const)(
         fontSize: subtitle.fontSize,
       });
     if (!decision)
-      await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+      await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
     expect(screen.getByText('GET staging.example.com/health')).toHaveStyle({
       fontSize: subtitle.fontSize,
     });
@@ -196,7 +196,7 @@ it('keeps the decision buttons outside the scrolling request body', async () => 
     />,
   );
 
-  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
   const body = screen.getByTestId('secret-approval-body');
   expect(within(body).getByText('GET staging.example.com/health')).toBeTruthy();
   expect(within(body).queryByRole('button', { name: 'Allow once' })).toBeNull();
@@ -331,7 +331,7 @@ it('allows plaintext only once and only with the acknowledgement', async () => {
   expect(
     within(screen.getByTestId('secret-approval-body')).queryByText(/The program can read/),
   ).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
   expect(screen.getByText(/DATABASE_PASSWORD · This secret has no destinations/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Allow in project for 30 days' })).toBeNull();
@@ -356,7 +356,7 @@ it('names why the agent gets plaintext for a secret with destinations', async ()
   );
 
   expect(screen.getByText(/Direct access requested despite destination/)).toBeTruthy();
-  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
   expect(
     screen.getByText(/STRIPE_SECRET_KEY · The agent requested plaintext even though/),
   ).toBeTruthy();
@@ -413,9 +413,13 @@ it.each([
     expect(screen.getByText('STRIPE_SECRET_KEY\nDATABASE_PASSWORD')).toBeTruthy();
     expect(screen.getByText('One run')).toBeTruthy();
     expect(screen.getByText('The program can read both credentials and keep a copy.')).toBeTruthy();
-    expect(screen.queryByText(/maintenance/)).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
-    expect(screen.getByText(/maintenance/)).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: /maintenance\/sync-database verify production --dry-run/,
+      }),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
+    expect(screen.getByText(/maintenance.*"--dry-run"/)).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Share both once' }));
     expect(allowPlaintext).toHaveBeenCalledTimes(1);
     expect(allow).not.toHaveBeenCalled();

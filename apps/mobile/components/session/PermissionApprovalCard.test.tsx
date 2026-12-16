@@ -81,12 +81,12 @@ it('shows the scoped release and expiry before allowing just this install', asyn
   const decide = await installCard(exception);
   expect(screen.getByText('@org/app')).toBeTruthy();
   expect(screen.getByText('Version 2.15.0 · npm ci')).toBeTruthy();
-  expect(screen.getByText('Wait ends Dec 17 at 14:15:37 UTC')).toBeTruthy();
+  expect(screen.getByText('Wait ends Dec 17, 2026 at 14:15:37 UTC')).toBeTruthy();
   expect(screen.queryByText(/can't delay/)).toBeNull();
   expect(screen.queryByTestId('permission-request-details')).toBeNull();
-  await fireEvent.press(screen.getByLabelText('Show install details'));
+  await fireEvent.press(screen.getByLabelText(/^Show install details/));
   expect(screen.getByTestId('permission-request-details')).toBeTruthy();
-  await fireEvent.press(screen.getByLabelText('Hide install details'));
+  await fireEvent.press(screen.getByLabelText(/^Hide install details/));
   expect(screen.queryByTestId('permission-request-details')).toBeNull();
   expect(decide).not.toHaveBeenCalled();
   await fireEvent.press(screen.getByText('Cancel'));

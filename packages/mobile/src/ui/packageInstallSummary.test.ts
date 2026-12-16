@@ -75,11 +75,17 @@ describe('one-time npm exceptions', () => {
         command: 'npm ci',
         packages: request.packages,
         days: 7,
-        waitEnds: 'Dec 17 at 14:15:37 UTC',
+        waitEnds: 'Dec 17, 2026 at 14:15:37 UTC',
       },
       denyLabel: 'Cancel',
       allowLabel: 'Skip wait once',
     });
+  });
+  it('includes the year for multi-year delays', () => {
+    const command = request.command.replace('7 days', '730 days').replaceAll('2026-', '2028-');
+    expect(
+      packageInstallSummary({ ...request, command, minimumAgeDays: 730 })?.exception?.waitEnds,
+    ).toBe('Dec 17, 2028 at 14:15:37 UTC');
   });
   it('keeps the original command if a date does not match the structured packages', () => {
     const command = request.command.replace('one@2', 'different@2');

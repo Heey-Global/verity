@@ -63,8 +63,7 @@ export function ApprovalFact({
     <Pressable
       style={styles.line}
       accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityHint={[label, detail].filter(Boolean).join('. ')}
+      accessibilityLabel={[accessibilityLabel, label, detail].filter(Boolean).join('. ')}
       accessibilityState={{ expanded: expanded ?? false }}
       onPress={onPress}
     >
