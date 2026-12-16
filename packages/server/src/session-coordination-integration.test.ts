@@ -249,6 +249,17 @@ it('pins the model through provisioning retries and checks availability again', 
   expect(h.spawn.mock.calls[1]?.[0].model).toBe('codex/gpt-5.6');
 });
 
+it.each(['codex/default', 'codex/gpt-5.6'])(
+  'refuses a floating Codex default even when the catalog lists %s',
+  async (listed) => {
+    const h = await setup();
+    h.modelForTurn.mockReturnValue('codex/default');
+    h.deps.availableModels.mockResolvedValue({ models: [listed], default: listed });
+    await expect(h.gateway.execute(h.caller)).rejects.toThrow(/unknown.*Codex.*link/i);
+    expect(h.spawn).not.toHaveBeenCalled();
+  },
+);
+
 it('does not spawn with an unknown turn model', async () => {
   const h = await setup();
   h.modelForTurn.mockReturnValue(undefined);

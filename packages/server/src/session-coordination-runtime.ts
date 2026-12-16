@@ -4,7 +4,7 @@ import {
   CONTROL_PLANE_PROJECT_REPO,
 } from './control-plane-project.js';
 import type { EventStore } from '@verity/store';
-import type { Conductor } from '@verity/session';
+import { CODEX_DEFAULT_MODEL, type Conductor } from '@verity/session';
 import type { FastifyInstance } from 'fastify';
 import type { SpawnSession } from './session-create-route.js';
 import { ProjectAgentNotAllowedError } from './project-agent-policy.js';
@@ -33,6 +33,9 @@ export function createGatewaySessionCoordination(deps: {
     authorized: (userId, projectId) => deps.authorized(userId, projectId),
     requests: store.sessionCoordination,
     checkModel: async (projectId, userId, model) => {
+      // The CLI resolves this alias independently on each start.
+      if (model === CODEX_DEFAULT_MODEL)
+        throw modelRefusal('unknown because only the Codex default was recorded');
       const available = await deps.availableModels({
         viewer: userId ?? undefined,
         instanceControl: projectId === CONTROL_PLANE_PROJECT_ID,
