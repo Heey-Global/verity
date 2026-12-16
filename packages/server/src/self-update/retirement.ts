@@ -1,3 +1,5 @@
+import { generationOperationId } from './docker-update-preparation.js';
+import type { StandbyExchange } from './standby-directive.js';
 import type { DockerClient } from '../docker.js';
 import { readManagedDeployment } from './managed-deployment.js';
 import { MANAGED_DEPLOYMENT_LABEL, MANAGED_ROLE_LABEL } from './managed-server-owner.js';
@@ -19,20 +21,52 @@ type Engine = Pick<
 type Gateway = () => Promise<{ maintenance: boolean; backend: { host: string } }>;
 const serverName = /^verity-managed-server(?:-g([1-9][0-9]{0,9}))?$/u;
 
+// Standby replies identify an operation, not a container. A second outgoing
+// follower would make an acknowledgement ambiguous.
+export async function assertSinglePredecessor(
+  docker: Engine,
+  deploymentId: string,
+  previous: string,
+  candidate: string,
+) {
+  if (!docker.listContainers) throw new Error('Server inventory unavailable');
+  for (const item of await docker.listContainers()) {
+    if (
+      item.id === previous ||
+      item.id === candidate ||
+      item.labels?.[MANAGED_DEPLOYMENT_LABEL] !== deploymentId ||
+      item.labels[MANAGED_ROLE_LABEL] !== 'server'
+    )
+      continue;
+    const inspect = await docker.inspectContainer(item.id);
+    if (inspect.running || !['exited', 'dead', 'created'].includes(inspect.status ?? ''))
+      throw new Error('Multiple possible standby responders');
+  }
+}
+
 export async function recoverRetirement(
   root: string,
   docker: Engine,
   status: Gateway = () => readManagedGatewayStatus(MANAGED_GATEWAY_CONTROL_SOCKET),
+  standby?: StandbyExchange,
 ) {
   await withUpdateJournalLease(root, async () => {
     const journal = await readUpdateJournal(root);
     if (journal?.phase !== 'completed') return;
-    await retireServers(root, docker, journal, status, console.warn);
+    const operation = generationOperationId(journal.generation);
+    await retireServers(
+      root,
+      docker,
+      journal,
+      status,
+      console.warn,
+      () => standby?.acknowledged(operation) === 'quiesced',
+    );
   });
 }
 
-// Caller holds the update lease. Only the original cutover can prove that a
-// still-running predecessor acknowledged quiescence. Recovery never forces it.
+// Caller holds the update lease. After a restart a fresh acknowledgement is
+// required before a still-running predecessor can be retired.
 export async function retireServers(
   root: string,
   docker: Engine,
@@ -119,8 +153,10 @@ export async function retireServers(
       )
         return;
       if (!old.running && (old.status === 'exited' || old.status === 'dead')) return 'stopped';
-      if (item.id === previous && old.running && old.status === 'running' && quiesced?.())
-        return 'quiesced';
+      if (item.id === previous && old.running && old.status === 'running' && quiesced?.()) {
+        await assertSinglePredecessor(docker, journal.deploymentId, previous, active.containerId);
+        if (quiesced()) return 'quiesced';
+      }
       return;
     };
     try {

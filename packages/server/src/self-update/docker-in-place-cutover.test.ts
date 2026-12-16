@@ -755,6 +755,20 @@ describe('standby promotion against a Server that answers the directive', () => 
 
   /** The point of the whole exercise: the maintenance window no longer contains
    *  a container stop, so there is a live process for a rollback to return to. */
+  it('rejects a second running predecessor before accepting a shared acknowledgement', async () => {
+    const { root, daemon, oldContainerId } = await prepared(9);
+    const other = await daemon.docker.createContainer({
+      ...daemon.spec(MANAGED_SERVER_NAME)!,
+      name: 'verity-managed-server-g7',
+    });
+    await daemon.docker.startContainer(other.id);
+    const deps = await standbyCutover(root, daemon, following());
+    await expect(deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'))).rejects.toThrow(
+      'Multiple possible standby responders',
+    );
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
+  });
+
   it('leaves the old Server running once it gives up the control plane', async () => {
     const { root, daemon, oldContainerId } = await prepared();
     const standby = following();

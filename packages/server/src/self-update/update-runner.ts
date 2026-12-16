@@ -610,8 +610,11 @@ export async function recoverManagedUpdater(
         if (journal?.phase === 'completed') {
           const gateway = options.cutover?.gateway;
           const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
-          await recoverRetirement(options.managedRoot, options.docker, () =>
-            gateway ? gateway.status() : readManagedGatewayStatus(socket),
+          await recoverRetirement(
+            options.managedRoot,
+            options.docker,
+            () => (gateway ? gateway.status() : readManagedGatewayStatus(socket)),
+            options.cutover?.standby,
           ).catch(() => (options.log ?? defaultLog)('Server retirement deferred'));
         }
         await reconcileManagedControlPlaneRunner(companion);

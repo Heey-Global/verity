@@ -225,7 +225,7 @@ export async function startManagedUpdaterMain(): Promise<void> {
     void runner
       .enqueueExclusive(async () => {
         if (!startup)
-          await recoverRetirement(MANAGED_DEPLOYMENT_ROOT, docker).catch(() =>
+          await recoverRetirement(MANAGED_DEPLOYMENT_ROOT, docker, undefined, standby).catch(() =>
             console.warn('Server retirement deferred'),
           );
         await retrySeedCleanup(MANAGED_DEPLOYMENT_ROOT, docker).catch(() =>

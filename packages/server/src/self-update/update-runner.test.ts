@@ -1,3 +1,4 @@
+import { createStandbyExchange } from './standby-directive.js';
 import { retrySeedCleanup } from './managed-companion-reconcile.js';
 import { lastCleanup, runSeedCleanup } from './cleanup-status.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -818,6 +819,19 @@ describe('updater startup recovery', () => {
     });
     return { root, daemon, oldContainerId };
   }
+
+  it('retires a running predecessor only after its fresh standby acknowledgement', async () => {
+    const { root, daemon, oldContainerId } = await killedDuringActivation();
+    const configured = options(root, daemon);
+    await recoverManagedUpdater(configured);
+    const standby = createStandbyExchange();
+    const restarted = { ...configured, cutover: { ...configured.cutover, standby } };
+    await recoverManagedUpdater(restarted);
+    expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+    standby.acknowledge('generation-1', 'quiesced');
+    await recoverManagedUpdater(restarted);
+    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+  });
 
   it('leaves an unconfirmed running predecessor alone and retries only after it exits', async () => {
     const { root, daemon, oldContainerId } = await killedDuringActivation();
