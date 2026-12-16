@@ -1,4 +1,4 @@
-import { scanOrphans } from './session-storage-orphans.js';
+import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
 import { blockerUsage, sampleUsage } from './session-storage-usage.js';
 import { restoreSweep, saveSweep } from './session-storage-checkpoint.js';
 import {
@@ -909,8 +909,9 @@ export class SessionStorage {
           });
         return held;
       };
-      if (checkHold()) continue;
+      const before = this.visited.size;
       try {
+        if (checkHold()) continue;
         await this.deps.mutate(
           project.id,
           undefined,
@@ -949,6 +950,9 @@ export class SessionStorage {
           path: this.deps.root(project),
           reason: error instanceof Error ? error.message : String(error),
         });
+      } finally {
+        if (tracking && this.visited.size === before)
+          deferOrphans(this.visited, project.id, projectRoot, report.blockers);
       }
     }
     if (signal.aborted) return;

@@ -45,3 +45,26 @@ export async function scanOrphans(input: {
   }
   return current;
 }
+
+// A permanently held project must not keep all other sessions in the same
+// cycle forever. Count only attempts that made no progress.
+export function deferOrphans(
+  visited: Set<string>,
+  project: string,
+  root: string,
+  blockers: { path: string; reason: string }[],
+) {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const key = JSON.stringify([project, null, null, attempt]);
+    if (visited.has(key)) continue;
+    visited.add(key);
+    if (attempt === 3) {
+      visited.add(JSON.stringify([project, null]));
+      blockers.push({
+        path: root,
+        reason: 'Orphan scan deferred to next cycle after three blocked attempts',
+      });
+    }
+    return;
+  }
+}

@@ -236,3 +236,48 @@ it('resumes expensive orphan attempts without publishing a partial grace journal
   }
   expect(seen).toEqual(paths);
 });
+
+it('does not starve other sessions behind a persistent project hold', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    mkdirSync(join(root, 'held', '.git'), { recursive: true });
+    let visits = 0;
+    const service = new SessionStorage({
+      checkpoint: join(root, 'checkpoint'),
+      continueAfterMs: 0,
+      root: (p) => join(root, p.id),
+      listProjects: async () =>
+        ['held', 'other'].map((id) => ({ id, kind: 'github' }) as ProjectRecord),
+      listSessions: async () => [
+        {
+          sessionId: 's',
+          projectId: 'other',
+          worktree: join(root, 'other', '.verity-sessions', 's'),
+        } as SessionRecord,
+      ],
+      activity: async () => {
+        visits++;
+        return null;
+      },
+      mutate: async () => {
+        throw new Error('unexpected');
+      },
+      withGit: async () => {
+        throw new Error('unexpected');
+      },
+      pr: async () => null,
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      (id) => id === 'held',
+    );
+    for (let i = 0; i < 3; i++) await service.runOnce();
+    expect(service.lastReport?.completed).toBe(true);
+    expect(service.lastReport?.blockers.some((b) => b.reason.includes('deferred'))).toBe(true);
+    await service.runOnce();
+    expect(visits).toBe(2);
+    await service.stop();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
