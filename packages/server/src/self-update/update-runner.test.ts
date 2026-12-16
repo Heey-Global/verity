@@ -1055,8 +1055,10 @@ describe('updater startup recovery', () => {
     await daemon.docker.removeContainer(daemon.find(name)!);
     await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
     await recoverManagedUpdater(configured);
+    await configured.cutover.gateway.enterMaintenance();
+    await recoverManagedUpdater(configured);
     expect(daemon.status(name)).toBe('running');
-    expect((await configured.cutover.gateway.status()).backend.host).toBe(name);
+    expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
   });
 
   it('reconciles the bootstrap Server after a terminal preparation failure', async () => {
@@ -1071,9 +1073,7 @@ describe('updater startup recovery', () => {
     }).run();
     expect(await readUpdateJournal(root)).toMatchObject({ phase: 'failed' });
     await daemon.docker.removeContainer(oldContainerId);
-
     await recoverManagedUpdater(options(root, daemon));
-
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
   });
 

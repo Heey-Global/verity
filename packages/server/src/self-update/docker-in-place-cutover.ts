@@ -883,10 +883,10 @@ export async function dockerStandbyPromotion(
         toImage: journal.previousDigest,
       });
       await predecessorRestart(state, restart);
-      if (!(await awaitStandby('serving'))) {
-        const old = await docker.inspectContainer(state.oldContainerId);
-        if (!old.running) await docker.startContainer(state.oldContainerId);
-      }
+      await awaitStandby('serving');
+      // A prior readiness failure can stop an already acknowledged standby.
+      const old = await verifiedPredecessor(state);
+      if (!old.running) await docker.startContainer(old.id);
       try {
         await probe(
           state,

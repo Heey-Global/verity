@@ -553,7 +553,7 @@ export async function recoverManagedUpdater(
         journal?.phase === 'reconciling-companions' ||
         journal?.phase === 'completed' ||
         journal?.phase === 'rolled-back' ||
-        (journal?.phase === 'failed' && journal.generation > 1) ||
+        journal?.phase === 'failed' ||
         generationsExist
       ) {
         const status =
@@ -603,25 +603,25 @@ export async function recoverManagedUpdater(
           restoreSelection = true;
         }
         if (pinned && host !== pinned) throw new Error('Rollback recovery route changed');
-        if (
-          journal &&
-          (isPreparingPhase(journal.phase) || journal.phase === 'failed') &&
-          host === MANAGED_SERVER_NAME
-        ) {
-          const incumbent = await archivedIncumbent(options.managedRoot, journal);
-          if (incumbent && incumbent !== host) {
-            const sealed = await readManagedDeployment(options.managedRoot);
-            if (
-              !sealed.managed ||
-              sealed.spec.image !== journal.previousDigest ||
-              sealed.spec.deploymentId !== journal.deploymentId
-            )
-              throw new Error('Unverified archived incumbent');
-            host = incumbent;
-            restoreSelection = true;
-          }
+        const incumbent =
+          journal && (isPreparingPhase(journal.phase) || journal.phase === 'failed')
+            ? await archivedIncumbent(options.managedRoot, journal)
+            : undefined;
+        if (journal?.phase === 'failed' && !incumbent)
+          throw new Error('Unverified failed preparation history');
+        if (incumbent && journal) {
+          if (
+            !deployment.managed ||
+            deployment.spec.image !== journal.previousDigest ||
+            deployment.spec.deploymentId !== journal.deploymentId
+          )
+            throw new Error('Unverified archived incumbent');
+          if (host !== incumbent && host !== MANAGED_SERVER_NAME)
+            throw new Error('Unexpected incumbent route');
+          restoreSelection = host !== incumbent || status.maintenance;
+          host = incumbent;
         }
-        if (host === MANAGED_SERVER_NAME) {
+        if (host === MANAGED_SERVER_NAME && !incumbent) {
           const deployment = await readManagedDeployment(options.managedRoot);
           if (!deployment.managed) throw new Error('Managed Server authority is unavailable');
           const servers = (await options.docker.listContainers!()).filter(
@@ -766,6 +766,9 @@ export async function recoverManagedUpdater(
         const reconciled = await reconcileManagedServer({
           managedRoot: options.managedRoot,
           allowDiagnosticMountMigration: pending === null,
+          ...(journal && incumbent === MANAGED_SERVER_NAME
+            ? { preparedCandidate: { generation: journal.generation } }
+            : {}),
           ...(rollback && bootstrapRollback && journal.candidate && host === MANAGED_SERVER_NAME
             ? {
                 rejectedBootstrapCandidate: {

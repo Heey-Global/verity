@@ -1210,12 +1210,6 @@ describe('standby promotion against a Server that answers the directive', () => 
     expect(state.managed && state.spec.image).toBe(oldImage);
   });
 
-  /**
-   * "Answered the directive" is a weaker claim than "is serving", so the probe
-   * still has to pass. A standby that failed to come back is stopped here,
-   * which leaves the next recovery attempt the cold start it would have done
-   * all along.
-   */
   it('stops a standby that answered but does not serve', async () => {
     const { root, daemon, oldContainerId } = await prepared();
     const deps = await standbyCutover(root, daemon, following());
@@ -1226,6 +1220,9 @@ describe('standby promotion against a Server that answers the directive', () => 
       deps.activateOld(cutoverState(oldContainerId, 'rollback-activating-old')),
     ).rejects.toThrow(/readiness probe \(rollback-old\) failed/);
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('exited');
+    daemon.exitCodes.delete('verity-managed-probe-rollback-old-g1');
+    await deps.activateOld(cutoverState(oldContainerId, 'rollback-activating-old'));
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
   });
 
   /** End to end: a candidate that never serves gives the generation back to a
