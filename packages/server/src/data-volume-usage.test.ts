@@ -181,6 +181,27 @@ describe('data volume usage', () => {
       expect(usage.lastComplete?.unreadable).toBe(persistent ? 1 : 0);
     },
   );
+  it('retries separated validation delays independently', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'slow-volume-'));
+    directories.push(root);
+    const dir = join(root, 'dir');
+    mkdirSync(dir);
+    for (const name of ['one', 'two']) writeFileSync(join(dir, name), 'data');
+    let ticks = 0,
+      attempt = 0;
+    const usage = new DataVolumeUsage({
+      root,
+      entryBudget: 1,
+      timeBudgetMs: 5,
+      continueAfterMs: 0,
+      now: () => ticks,
+      lstat: (async (path: string) => {
+        if (path === dir && ++attempt % 2 === 0) ticks += 10;
+        return lstat(path);
+      }) as typeof lstat,
+    });
+    expect(await complete(usage, 6)).toMatchObject({ unreadable: 0, entries: 3 });
+  });
   it('stops at its time budget', async () => {
     const f = fixture();
     let clock = 0;
@@ -348,6 +369,13 @@ describe('data volume capacity description', () => {
     expect(text).not.toMatch(/0\.0 GiB/u);
   });
 
+  it('avoids definitive advice when the measurement is a lower bound', () => {
+    for (const patch of [{ approximate: true }, { unreadable: 1 }]) {
+      expect(
+        describeDataVolumeCapacity({ ...breakdown(2 * GiB, 40 * GiB), ...patch }, 10 * GiB),
+      ).not.toContain('cannot cover');
+    }
+  });
   it('says when reclaiming regenerable data cannot cover the shortfall', () => {
     const short = describeDataVolumeCapacity(breakdown(2 * GiB, 40 * GiB), 10 * GiB);
     expect(short).toContain('2.0 GiB regenerable');

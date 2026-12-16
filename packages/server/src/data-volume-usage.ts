@@ -247,6 +247,7 @@ export class DataVolumeUsage {
       const saved = round.stack[i]!;
       const current = await (this.deps.lstat ?? lstat)(saved.path).catch(() => undefined);
       const expired = now() >= deadline;
+      if (!expired) saved.slow = false;
       if (expired && !saved.slow) {
         saved.slow = true;
         round.durationMs += now() - started;
@@ -391,6 +392,8 @@ export function describeDataVolumeCapacity(
     (usage.unreadable > 0 ? `; ${String(usage.unreadable)} unreadable entries not measured` : '') +
     '.';
   if (
+    usage.approximate ||
+    usage.unreadable > 0 ||
     shortfallBytes === undefined ||
     shortfallBytes <= 0 ||
     usage.regenerableBytes >= shortfallBytes
