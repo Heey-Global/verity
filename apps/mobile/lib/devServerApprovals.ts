@@ -16,8 +16,8 @@ export interface DevServerApprovalRequest {
   delivery: readonly SecretDeliveryEntry[] | null;
   submitting: boolean;
   fail: (error: unknown) => void;
-  /** A signed response, an unsigned confirmation, or cancellation. */
-  resolve: (servers: ManagedDevServer[] | null | 'allow') => void;
+  /** The server response or cancellation. */
+  resolve: (servers: ManagedDevServer[] | null) => void;
 }
 
 let current: DevServerApprovalRequest | undefined;
@@ -51,7 +51,7 @@ export function currentDevServerApproval(): DevServerApprovalRequest | undefined
  */
 export function requestDevServerApproval(
   request: Omit<DevServerApprovalRequest, 'resolve' | 'fail' | 'submitting'>,
-): Promise<ManagedDevServer[] | null | 'allow'> {
+): Promise<ManagedDevServer[] | null> {
   if (current !== undefined)
     return Promise.reject(new Error('Another server approval is open. Finish it first.'));
   // Without the host nobody could answer, and the caller would wait forever.

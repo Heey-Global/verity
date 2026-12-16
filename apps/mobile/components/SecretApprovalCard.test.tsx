@@ -73,9 +73,8 @@ it('shows the full command and the plaintext hint before approval', async () => 
   );
 
   expect(screen.getByText('gh api rate_limit')).toBeTruthy();
-  expect(screen.getByText('GITHUB_TOKEN')).toBeTruthy();
   // Renamed in the environment, so the mapping is spelled out.
-  expect(screen.queryByText('GITHUB_TOKEN as GH_TOKEN')).toBeNull();
+  expect(screen.getByText('GITHUB_TOKEN as GH_TOKEN')).toBeTruthy();
   expect(screen.getByText('The program gets the secret itself, not just the result.')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: /^Show technical details/ }));
   expect(screen.getByText('GITHUB_TOKEN as GH_TOKEN')).toBeTruthy();
@@ -260,7 +259,7 @@ it('spells out line breaks inside a command binding instead of drawing extra lin
   );
 
   await fireEvent.press(screen.getByRole('button', { name: /^Expand request/ }));
-  const alias = screen.getByText('TOKEN<U+000A>Doppler · other / prd');
+  const alias = screen.getByText('TOKEN<U+000A>Doppler · other / prd as TOKEN');
   expect(alias.props.numberOfLines).toBeUndefined();
   expect(
     screen.getByText('/usr/local/bin/release-tool-with-a-long-name publish').props.numberOfLines,
@@ -325,9 +324,11 @@ it('allows plaintext only once and only with the acknowledgement', async () => {
   );
 
   expect(screen.getByText('Placeholder → api.stripe.com')).toBeTruthy();
-  expect(screen.getByText('DATABASE_PASSWORD')).toBeTruthy();
+  expect(screen.getByText('DATABASE_PASSWORD as PGPASSWORD')).toBeTruthy();
   expect(
-    within(screen.getByTestId('secret-approval-body')).queryByText('DATABASE_PASSWORD'),
+    within(screen.getByTestId('secret-approval-body')).queryByText(
+      'DATABASE_PASSWORD as PGPASSWORD',
+    ),
   ).toBeNull();
   expect(screen.getByText(/Direct access · Can be read/)).toBeTruthy();
   expect(screen.getByText(/The program can read the credential/)).toBeTruthy();
@@ -413,7 +414,7 @@ it.each([
       />,
     );
     expect(screen.getByText(label)).toBeTruthy();
-    expect(screen.getByText('STRIPE_SECRET_KEY\nDATABASE_PASSWORD')).toBeTruthy();
+    expect(screen.getByText('STRIPE_SECRET_KEY\nDATABASE_PASSWORD as PGPASSWORD')).toBeTruthy();
     expect(screen.getByText('One run')).toBeTruthy();
     expect(screen.getByText('The program can read both credentials and keep a copy.')).toBeTruthy();
     expect(

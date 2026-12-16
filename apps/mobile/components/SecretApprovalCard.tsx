@@ -10,7 +10,6 @@ import {
   secretGrantScopes,
   spellOutBidiControls,
   trustedCliCommandLine,
-  trustedCliInjectionSummary,
   trustedCliSummary,
   type PendingPermission,
   type SecretDeliveryEntry,
@@ -190,10 +189,24 @@ export function SecretApprovalCard({
   const sourceLabel = sourceDescription ?? secretSourceLabel(request.secretSource);
   const destination = http?.host;
   const transfer = http?.auth.kind === 'jwt' ? 'Signs with this key' : 'Signs in with this secret';
-  // Only a renamed or file-delivered secret needs its own line; "X as X" says nothing.
-  const renamed = cli?.secrets.some(
-    (secret) => secret.injection === 'file' || secret.env !== secret.secretAlias,
-  );
+  const bindingLabel = (alias: string) => {
+    const bindings = cli?.secrets.filter((secret) => secret.secretAlias === alias) ?? [];
+    const name = spellOutValue(alias);
+    if (
+      !bindings.length ||
+      bindings.every((secret) => secret.injection !== 'file' && secret.env === alias)
+    )
+      return name;
+    return (
+      name +
+      ' as ' +
+      bindings
+        .map(
+          (secret) => (secret.injection === 'file' ? 'a file at ' : '') + spellOutValue(secret.env),
+        )
+        .join(', ')
+    );
+  };
   const pinned = actions !== undefined;
   const subject = title ?? (isHttp ? 'a web request' : 'a program');
   const allowLabel = `${
@@ -319,7 +332,9 @@ export function SecretApprovalCard({
         <>
           {pending && rawCommand === undefined ? pendingDetails : null}
           {/* Outside the scrolling body, so a warning stays in view next to its button. */}
-          {pending && reported !== null ? <PlaintextWarning entries={reported} /> : null}
+          {pending && reported !== null ? (
+            <PlaintextWarning entries={reported} bindingLabel={bindingLabel} />
+          ) : null}
           {pending && unreadable ? (
             <HintBox
               title="Update the app"
@@ -362,7 +377,7 @@ export function SecretApprovalCard({
                 <ApprovalFact
                   key={entry.reference}
                   icon={entry.delivery === 'placeholder' ? 'shield' : 'lock'}
-                  label={spellOutValue(entry.reference)}
+                  label={bindingLabel(entry.reference)}
                   identifiers
                   detail={
                     entry.delivery === 'placeholder'
@@ -377,7 +392,7 @@ export function SecretApprovalCard({
             <ApprovalFact
               icon="lock"
               identifiers
-              label={[...new Set(aliases)].map(spellOutValue).join('\n')}
+              label={[...new Set(aliases)].map(bindingLabel).join('\n')}
               detail={sourceLabel && spellOutValue(sourceLabel)}
             />
           )}
@@ -489,11 +504,6 @@ export function SecretApprovalCard({
                       </Text>
                     ))
                   )}
-                  {renamed ? (
-                    <Text variant="subtitle" tone="default" selectable>
-                      {spellOutValue(trustedCliInjectionSummary(cli))}
-                    </Text>
-                  ) : null}
                   {cli.entryScript ? (
                     <Text variant="subtitle" tone="default" selectable>
                       {spellOutBidiControls(
@@ -515,7 +525,13 @@ export function SecretApprovalCard({
   );
 }
 
-function PlaintextWarning({ entries }: { entries: readonly SecretDeliveryEntry[] }) {
+function PlaintextWarning({
+  entries,
+  bindingLabel,
+}: {
+  bindingLabel: (alias: string) => string;
+  entries: readonly SecretDeliveryEntry[];
+}) {
   const exposed = secretPlaintextEntries(entries);
   if (!exposed.length) return null;
   const mixed = exposed.length !== entries.length;
@@ -529,7 +545,7 @@ function PlaintextWarning({ entries }: { entries: readonly SecretDeliveryEntry[]
           {exposed.map((entry) => (
             <View key={entry.reference}>
               <Text variant="footnote" selectable>
-                {spellOutValue(entry.reference)}
+                {bindingLabel(entry.reference)}
               </Text>
               <Text variant="footnote" tone="attention">
                 {entry.reason === 'requested'

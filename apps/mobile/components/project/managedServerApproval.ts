@@ -1,4 +1,8 @@
-import { requestDevServerApproval } from '../../lib/devServerApprovals';
+import {
+  requestDevServerApproval,
+  submitDevServerApproval,
+  type DevServerApprovalRequest,
+} from '../../lib/devServerApprovals';
 import { devServerProtectedCard, unreadableSecretApproval } from '../../lib/protectedSecrets';
 import {
   plaintextReasonSentence,
@@ -69,7 +73,7 @@ export async function confirmAndApproveManagedServer(
   if (unreadableSecretApproval({ secretApproval: server.secretApproval }))
     throw new Error('Update the app to approve this server. Nothing was approved.');
   const delivery = managedServerDelivery(server);
-  const result = await requestDevServerApproval({
+  return requestDevServerApproval({
     client,
     sessionId,
     server,
@@ -78,14 +82,23 @@ export async function confirmAndApproveManagedServer(
     options,
     delivery,
   });
-  if (result !== 'allow') return result;
-  if (devServerProtectedCard(server) !== undefined)
-    throw new Error('This server requires a signed approval.');
-  const plaintext = delivery?.some((entry) => entry.delivery === 'plaintext') === true;
-  return client.approveManagedDevServer(sessionId, server.id, seen, {
-    ...approve,
-    ...(plaintext ? { plaintextAcknowledged: true as const } : {}),
-  });
+}
+
+export async function submitUnsignedServerApproval(request: DevServerApprovalRequest) {
+  const { server, client, sessionId, seen, approve, delivery } = request;
+  try {
+    await submitDevServerApproval(request, async () => {
+      if (devServerProtectedCard(server) !== undefined)
+        throw new Error('This server requires a signed approval.');
+      const plaintext = delivery?.some((entry) => entry.delivery === 'plaintext') === true;
+      return client.approveManagedDevServer(sessionId, server.id, seen, {
+        ...approve,
+        ...(plaintext ? { plaintextAcknowledged: true as const } : {}),
+      });
+    });
+  } catch (error) {
+    request.fail(error);
+  }
 }
 
 /** Mirrors the Server's marker for built-in secrets among a managed server's sources. */

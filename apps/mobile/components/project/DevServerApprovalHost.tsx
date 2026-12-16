@@ -17,7 +17,7 @@ import {
   type DevServerApprovalRequest,
 } from '../../lib/devServerApprovals';
 import { SecretApprovalCard } from '../SecretApprovalCard';
-import { managedServerSources } from './managedServerApproval';
+import { managedServerSources, submitUnsignedServerApproval } from './managedServerApproval';
 import { ApprovalCard, ApprovalFact, ApprovalFacts, HintBox, Row, Text } from '../ui';
 
 /** Present from the active native modal when the preview sheet is open. */
@@ -41,7 +41,9 @@ export function DevServerApprovalHost({ preview = false }: { preview?: boolean }
 function UnsignedApproval({ request }: { request: DevServerApprovalRequest }) {
   const { height } = useWindowDimensions();
   const { seen, options, delivery, resolve } = request;
-  const cancel = () => resolve(null);
+  const cancel = () => {
+    if (!request.submitting) resolve(null);
+  };
   const bindings = new Map<string, string[]>();
   for (const { secretAlias, env } of seen.secretBindings ?? []) {
     const variables = bindings.get(secretAlias) ?? [];
@@ -59,11 +61,13 @@ function UnsignedApproval({ request }: { request: DevServerApprovalRequest }) {
           leading={{ icon: seen.secretBindings ? 'lock' : 'server' }}
           title={options.title}
           actions={[
-            { label: 'Cancel', onPress: cancel },
+            { label: 'Cancel', disabled: request.submitting, onPress: cancel },
             {
               label: exposed > 0 ? options.action + ' and share credentials' : options.action,
               variant: 'primary',
-              onPress: () => resolve('allow'),
+              disabled: request.submitting,
+              loading: request.submitting,
+              onPress: () => void submitUnsignedServerApproval(request),
             },
           ]}
           footer={

@@ -280,3 +280,32 @@ it('reports a failed submission only to its original preview after replacement',
     replacement();
   }
 });
+
+it('reserves the slot until the unsigned approval reaches the server', async () => {
+  const current = server();
+  let finish!: (servers: ManagedDevServer[]) => void;
+  const approveManagedDevServer = jest.fn(
+    () =>
+      new Promise<ManagedDevServer[]>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const host = await render(createElement(DevServerApprovalHost));
+  const open = () =>
+    confirmAndApproveManagedServer(
+      { approveManagedDevServer },
+      'session',
+      current,
+      managedServerApproval(current),
+      networkApproval(current.name),
+    );
+  let result!: ReturnType<typeof open>;
+  await act(async () => {
+    result = open();
+  });
+  await fireEvent.press(screen.getByRole('button', { name: 'Allow' }));
+  await host.unmount();
+  await expect(open()).rejects.toThrow('Another server approval is open');
+  finish([current]);
+  await expect(result).resolves.toEqual([current]);
+});
