@@ -987,7 +987,8 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
           ? item.id !== existing?.id
           : item.id !== candidate.id &&
             item.labels?.[MANAGED_DEPLOYMENT_LABEL] === journal.deploymentId &&
-            item.labels[MANAGED_ROLE_LABEL] === 'server',
+            item.labels[MANAGED_ROLE_LABEL] === 'server' &&
+            !item.names?.some((name) => /^verity-managed-server-g[1-9][0-9]*$/u.test(name)),
       )
     )
       throw new Error('Ambiguous standby recovery');
@@ -999,7 +1000,8 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
     const restored = await reconcileManagedServer({
       managedRoot,
       docker,
-      ...(identity ? { identity } : { preparedCandidateId: candidate.id }),
+      ...(identity ? { identity } : {}),
+      preparedCandidate: { id: candidate.id, generation: journal.generation },
       ...(options.environment ? { environment: options.environment } : {}),
       ...(options.readFile ? { readFile: options.readFile } : {}),
     });

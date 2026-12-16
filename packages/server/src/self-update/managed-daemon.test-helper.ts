@@ -194,14 +194,31 @@ function fakeDaemon() {
  *  from. `prefix` only names the temporary directory. */
 export async function adoptedDeployment(
   prefix: string,
+  versionSource = false,
 ): Promise<{ root: string; daemon: FakeDaemon; oldContainerId: string }> {
   const root = await mkdtemp(join(tmpdir(), `${prefix}-`));
   const daemon = fakeDaemon();
-  await initializeManagedDeployment({ root, deploymentId: DEPLOYMENT_ID, spec: sealedSpec() });
+  const spec = sealedSpec();
+  await initializeManagedDeployment({
+    root,
+    deploymentId: DEPLOYMENT_ID,
+    spec: versionSource
+      ? {
+          ...spec,
+          environment: [
+            ...spec.environment,
+            {
+              name: 'VERITY_SERVER_VERSION',
+              source: { kind: 'env', name: 'CURRENT_SERVER_VERSION' },
+            },
+          ],
+        }
+      : spec,
+  });
   const old = await reconcileManagedServer({
     managedRoot: root,
     docker: daemon.docker,
-    environment: ENVIRONMENT,
+    environment: { ...ENVIRONMENT, CURRENT_SERVER_VERSION: '10.5.0' },
   });
   return { root, daemon, oldContainerId: old.containerId };
 }

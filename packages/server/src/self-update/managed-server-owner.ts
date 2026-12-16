@@ -44,7 +44,7 @@ export interface ReconcileManagedServerOptions {
   readonly allowDiagnosticMountMigration?: boolean;
   /** Only the existing bootstrap container confirmed by a rolled-back journal may be reused. */
   readonly bootstrapRollbackContainerId?: string;
-  readonly preparedCandidateId?: string;
+  readonly preparedCandidate?: { id: string; generation: number };
   readonly rejectedBootstrapCandidate?: { id: string; image: string; generation: number };
   readonly identity?: {
     readonly name: string;
@@ -949,11 +949,13 @@ export async function reconcileManagedServer(
       container.labels?.[MANAGED_ROLE_LABEL] === MANAGED_ROLE &&
       container.names?.some((name) => /^verity-managed-server-g[1-9][0-9]*$/u.test(name)),
   );
-  let generationsExist = generations.some((item) => item.id !== options.preparedCandidateId);
-  const rejected = options.rejectedBootstrapCandidate;
+  const prepared = options.preparedCandidate;
+  let generationsExist = generations.length > 0;
+  const rejected = options.rejectedBootstrapCandidate ?? prepared;
   if (rejected) {
     generationsExist = false;
     for (const item of generations) {
+      if (item.id === prepared?.id || item.names?.includes(identity?.name ?? '')) continue;
       const old = await options.docker.inspectContainer(item.id);
       const label = old.labels?.['verity.generation'];
       if (
@@ -962,7 +964,7 @@ export async function reconcileManagedServer(
         !item.names?.includes('verity-managed-server-g' + label) ||
         Number(label) > rejected.generation ||
         (Number(label) === rejected.generation
-          ? old.id !== rejected.id || old.image !== rejected.image
+          ? old.id !== rejected.id || !('image' in rejected) || old.image !== rejected.image
           : old.id === rejected.id) ||
         old.id !== item.id ||
         old.running ||
@@ -988,6 +990,18 @@ export async function reconcileManagedServer(
   };
   if (!bootstrapRollbackExists) refuseBootstrapCreation();
 
+  let version: string | undefined;
+  if (identity && spec.environment.some((entry) => entry.name === 'VERITY_SERVER_VERSION')) {
+    let env = await options.docker.inspectImageEnv?.(spec.image);
+    if (!env && options.docker.pullImage) {
+      await options.docker.pullImage(spec.image);
+      env = await specImageEnvironment(options.docker, spec.image);
+    }
+    version = env
+      ?.find((entry) => entry.startsWith('VERITY_SERVER_VERSION='))
+      ?.slice('VERITY_SERVER_VERSION='.length);
+    if (!version) throw new Error('target Server image does not declare its version');
+  }
   const withIdentity = (base: ContainerSpec): ContainerSpec => {
     if (identity === undefined) {
       // A deployment sealed before the bootstrap stopped forwarding it still names the
@@ -1002,6 +1016,7 @@ export async function reconcileManagedServer(
       ['VERITY_EARLY_STANDBY', '1'],
       ['VERITY_UPDATE_ID', identity.operationId],
     ]);
+    if (version) overrides.set('VERITY_SERVER_VERSION', version);
     const env = (base.env ?? []).filter(
       (entry) => !overrides.has(entry.slice(0, entry.indexOf('='))),
     );

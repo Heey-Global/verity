@@ -583,6 +583,15 @@ describe('update runner', () => {
       );
       expect(await readUpdateJournal(root)).toMatchObject({ phase: 'standby' });
 
+      if (scenario === 'rollback') {
+        const spec = daemon.spec(name)!;
+        const leftover = await daemon.docker.createContainer({
+          ...spec,
+          name: 'verity-managed-server-g1',
+          labels: { ...spec.labels, 'verity.generation': '1' },
+        });
+        await daemon.docker.stopContainer(leftover.id);
+      }
       if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
       if (lost) {
         daemon.exitCodes.set('verity-managed-probe-incumbent-g' + String(generation || 1), 1);
@@ -596,7 +605,7 @@ describe('update runner', () => {
       expect(log[0]).toMatch(/resuming at standby/);
       expect(await readUpdateJournal(root)).toMatchObject({ phase: 'completed' });
       expect(daemon.spec(name)?.image).toBe(newImage);
-      expect(daemon.names()).toEqual([name]);
+      expect(daemon.names().filter((item) => daemon.status(item) === 'running')).toEqual([name]);
     },
   );
 
@@ -735,9 +744,12 @@ describe('updater startup recovery', () => {
   it.each([true, false])(
     'recreates the lost promoted generation (Gateway reset %s)',
     async (reset) => {
-      const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+      const { root, daemon } = await adoptedDeployment('update-runner-recovery', true);
       await journalled(root);
-      const configured = options(root, daemon);
+      const configured = {
+        ...options(root, daemon),
+        environment: { ...ENVIRONMENT, CURRENT_SERVER_VERSION: '10.5.0' },
+      };
       vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
       await createUpdateRunner(configured).run();
       await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
@@ -748,6 +760,9 @@ describe('updater startup recovery', () => {
 
       await recoverManagedUpdater(configured);
 
+      expect(daemon.spec('verity-managed-server-g1')?.env).toContain(
+        'VERITY_SERVER_VERSION=10.6.0',
+      );
       expect(daemon.status('verity-managed-server-g1')).toBe('running');
       expect(daemon.find('verity-managed-server-g1')).not.toBe(lost);
       expect((await configured.cutover.gateway.status()).backend.host).toBe(
