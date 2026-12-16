@@ -820,6 +820,11 @@ describe('updater startup recovery', () => {
       });
       expect(daemon.status(name)).not.toBe('running');
       if (missing) await daemon.docker.removeContainer(oldContainerId);
+      if (generation === 2) {
+        daemon.exitCodes.set('verity-managed-probe-recovery-g2', 1);
+        await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
+        daemon.exitCodes.set('verity-managed-probe-recovery-g2', 0);
+      }
       await recoverManagedUpdater(configured);
       if (missing) expect(daemon.find(MANAGED_SERVER_NAME)).not.toBe(oldContainerId);
       else expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
@@ -831,7 +836,7 @@ describe('updater startup recovery', () => {
     },
   );
 
-  it.each(['drift', 'missing', 'intact', 'rejected'])(
+  it.each(['drift', 'missing', 'intact', 'rejected', 'conflict'])(
     'leaves maintenance after rollback (%s)',
     async (mode) => {
       const rebuild = mode === 'drift';
@@ -846,11 +851,22 @@ describe('updater startup recovery', () => {
         idempotencyKey: 'second-update',
         previousDigest: newImage,
         targetDigest: oldImage,
-        currentGeneration: 1,
+        currentGeneration: mode === 'conflict' ? 2 : 1,
       });
-      daemon.exitCodes.set('verity-managed-probe-ready-g2', 1);
+      daemon.exitCodes.set(
+        mode === 'conflict' ? 'verity-managed-probe-ready-g3' : 'verity-managed-probe-ready-g2',
+        1,
+      );
       await createUpdateRunner(configured).run();
       expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+      if (mode === 'conflict') {
+        await daemon.docker.removeContainer(daemon.find('verity-managed-server-g1')!);
+        await configured.cutover.gateway.enterMaintenance();
+        await configured.cutover.gateway.switchBackend('verity-managed-server-g2');
+        await expect(recoverManagedUpdater(configured)).rejects.toThrow('Gateway conflicts');
+        expect(daemon.find('verity-managed-server-g2')).toBeUndefined();
+        return;
+      }
       if (mode === 'rejected') {
         const activate = vi.spyOn(configured.cutover, 'activate');
         await configured.cutover.gateway.enterMaintenance();

@@ -660,8 +660,8 @@ export async function dockerStandbyPromotion(
      *  generation that boots and then crashes on its first real work would pass
      *  the first probe and fail this one, which is the point of the phase. */
     observeCandidate: async (state) => {
-      await sleep(observeMs);
       const before = await docker.inspectContainer(state.candidateContainerId);
+      await sleep(observeMs);
       await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
       const route = await gateway.status();
       const candidate = await docker.inspectContainer(state.candidateContainerId);

@@ -677,6 +677,8 @@ export async function recoverManagedUpdater(
           host !== journal.candidate.containerName
         )
           throw new Error('Unexpected promoted generation');
+        if (target && host !== target)
+          throw new Error('Gateway conflicts with recorded rollback target');
         const original = rollback
           ? (await options.docker.listContainers!()).find(
               (item) => item.id === journal.previousContainerId,

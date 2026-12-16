@@ -88,7 +88,7 @@ const gatewayControl = (daemon: FakeDaemon) => {
   };
 };
 
-const cutover = (root: string, daemon: FakeDaemon) =>
+const cutover = (root: string, daemon: FakeDaemon, sleep = async () => Promise.resolve()) =>
   dockerStandbyPromotion({
     managedRoot: root,
     docker: daemon.docker,
@@ -96,7 +96,7 @@ const cutover = (root: string, daemon: FakeDaemon) =>
     readinessTimeoutMs: 5_000,
     observeMs: 100,
     observeTimeoutMs: 5_000,
-    sleep: async () => Promise.resolve(),
+    sleep,
     activate: async () => Promise.resolve(),
     gateway: gatewayControl(daemon),
   });
@@ -647,16 +647,19 @@ describe('standby promotion cutover', () => {
 
   it('rejects observation across a candidate process restart', async () => {
     const { root, daemon } = await prepared();
-    const deps = await cutover(root, daemon);
+    let restarted = false;
+    const deps = await cutover(root, daemon, async () => {
+      restarted = true;
+    });
     await expect(
       resumeUpdateCutover({
         ...deps,
         observeCandidate: async (state) => {
           const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
-          let reads = 0;
+
           vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
             const live = await inspect(id);
-            return id === state.candidateContainerId && ++reads > 1
+            return id === state.candidateContainerId && restarted
               ? { ...live, startedAt: new Date(5000).toISOString() }
               : live;
           });
@@ -766,6 +769,7 @@ describe('standby promotion cutover', () => {
     const before = timers();
     gateways.get(daemon)!.backend = 'verity-managed-server-g1';
     const observing = deps.observeCandidate(state);
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(timers()).toBe(before + 1);
     await observing;
