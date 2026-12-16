@@ -50,7 +50,9 @@ function harness() {
     },
     getProject: vi.fn(async (id: string) => projects.get(id)),
     listProjects: vi.fn(async () => [...projects.values()]),
-    getSession: vi.fn(async (id: string) => sessions.get(id)),
+    getSession: vi.fn(async (id: string) =>
+      sessions.has(id) ? { ...sessions.get(id), model: 'codex/gpt-5.6' } : undefined,
+    ),
     listSessions: vi.fn(async () => [...sessions.values()]),
     createSessionLink: vi.fn(async (source: string, target: string, requestId?: string) => {
       links.add(target);
@@ -68,13 +70,26 @@ function harness() {
       ? { summary: 'Expo export fails', stale: false, updatedAt: '2026-01-01T00:00:00Z' }
       : {},
   );
-  const claim = vi.fn(async (source: string, requestId: string, fingerprint: string) => {
-    const key = `${source}:${requestId}`;
-    const existing = receipts.get(key);
-    if (existing && existing.fingerprint !== fingerprint) throw new Error('request changed');
-    if (!existing) receipts.set(key, { phase: 'reserved', fingerprint });
-    return { ...receipts.get(key)! };
-  });
+  const claim = vi.fn(
+    async (
+      source: string,
+      requestId: string,
+      fingerprint: string,
+      _target: string,
+      startModel?: string,
+    ) => {
+      const key = `${source}:${requestId}`;
+      const existing = receipts.get(key);
+      if (existing && existing.fingerprint !== fingerprint) throw new Error('request changed');
+      if (!existing)
+        receipts.set(key, {
+          phase: 'reserved',
+          fingerprint,
+          ...(startModel ? { result: { startModel } } : {}),
+        });
+      return { ...receipts.get(key)! };
+    },
+  );
   const update = vi.fn(
     async (source: string, requestId: string, receipt: CoordinationRequestReceipt) => {
       Object.assign(receipts.get(`${source}:${requestId}`)!, receipt);
@@ -83,6 +98,7 @@ function harness() {
   const deps = {
     store: store as unknown as EventStore,
     authorized: async (_userId: string | null, projectId: string) => granted.has(projectId),
+    checkModel: async () => {},
     spawn,
     deliver,
     readProgress,
@@ -91,7 +107,7 @@ function harness() {
   };
   const execute = createSessionCoordination(deps);
   const call = (request: unknown) =>
-    execute({ sourceSessionId: 'source', userId: 'user', request });
+    execute({ sourceSessionId: 'source', userId: 'user', request, startModel: 'codex/gpt-5.6' });
   return {
     projects,
     links,
@@ -136,6 +152,7 @@ describe('user-requested session coordination', () => {
         sourceSessionId: 'source',
         userId: 'user',
         request: start,
+        startModel: 'codex/gpt-5.6',
         validateCaller: async () => {
           if (planning) throw new Error('planning active');
         },
@@ -228,6 +245,7 @@ describe('user-requested session coordination', () => {
         result.targetSessionId,
         'Investigate',
         'user',
+        'codex/gpt-5.6',
       );
       expect(h.deliver).toHaveBeenCalledWith(
         expect.objectContaining({

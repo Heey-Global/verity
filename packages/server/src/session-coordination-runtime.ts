@@ -4,10 +4,12 @@ import {
   CONTROL_PLANE_PROJECT_REPO,
 } from './control-plane-project.js';
 import type { EventStore } from '@verity/store';
-import type { Conductor } from '@verity/session';
+import { CODEX_DEFAULT_MODEL, type Conductor } from '@verity/session';
 import type { FastifyInstance } from 'fastify';
 import type { SpawnSession } from './session-create-route.js';
-import { createSessionCoordination } from './session-coordination.js';
+import { ProjectAgentNotAllowedError } from './project-agent-policy.js';
+import type { ServerModels } from './server-models.js';
+import { createSessionCoordination, modelRefusal } from './session-coordination.js';
 import { createLinkedSessionDelivery } from './session-linked-delivery.js';
 import { currentPublishedProgress, redactSessionObservationText } from './session-observation.js';
 import { ControlPlaneSessionAuthorityError } from './session-handoff-tool.js';
@@ -20,6 +22,7 @@ export function createGatewaySessionCoordination(deps: {
   conductor: Conductor;
   app: FastifyInstance;
   spawn: () => SpawnSession;
+  availableModels: ServerModels['availableModels'];
   authorized(userId: string | null | undefined, projectId: string | null): Promise<boolean>;
   initiator(sessionId: string, turnId: string): Promise<{ userId: string } | undefined>;
 }) {
@@ -29,16 +32,31 @@ export function createGatewaySessionCoordination(deps: {
     store,
     authorized: (userId, projectId) => deps.authorized(userId, projectId),
     requests: store.sessionCoordination,
-    spawn: async (projectId, sessionId, name, userId) => {
+    checkModel: async (projectId, userId, model) => {
+      // The CLI resolves this alias independently on each start.
+      if (model === CODEX_DEFAULT_MODEL)
+        throw modelRefusal('unknown because only the Codex default was recorded');
+      const available = await deps.availableModels({
+        viewer: userId ?? undefined,
+        instanceControl: projectId === CONTROL_PLANE_PROJECT_ID,
+        allowLegacyCodexFallback: true,
+      });
+      if (!available.models.includes(model)) throw modelRefusal('unavailable for this account');
+    },
+    spawn: async (projectId, sessionId, name, userId, model) => {
       const target =
         projectId === CONTROL_PLANE_PROJECT_ID
           ? { project: `${CONTROL_PLANE_PROJECT_OWNER}/${CONTROL_PLANE_PROJECT_REPO}` }
           : { projectId };
       const spawned = await deps.spawn()(
-        { ...target, sessionId, name },
+        { ...target, sessionId, name, model },
         deps.app.log,
         userId ?? undefined,
       );
+      if (spawned.statusCode === 400 && 'error' in spawned.result) {
+        if (spawned.result.error === new ProjectAgentNotAllowedError(model).message)
+          throw modelRefusal('not allowed in the target project');
+      }
       if (
         spawned.statusCode >= 300 ||
         !('sessionId' in spawned.result) ||
@@ -140,6 +158,12 @@ export function createGatewaySessionCoordination(deps: {
           'Session creation and linking require approval of the exact target and assignment',
         );
       return execute({
+        // The live handle is bound to this turn before approval. Session
+        // settings may have changed by the time the user answers the card.
+        startModel:
+          (input.request as { operation?: string }).operation === 'start'
+            ? conductor.modelForTurn(input.sessionId, input.turnId)
+            : undefined,
         sourceSessionId: input.sessionId,
         userId: user?.userId ?? null,
         request: input.request,

@@ -231,7 +231,7 @@ describe('CHOICES_SYSTEM_PROMPT', () => {
   it('states that approval question choices are mandatory', () => {
     expect(CHOICES_SYSTEM_PROMPT).toContain('mandatory for yes/no approval questions');
     expect(CHOICES_SYSTEM_PROMPT).toContain('Soll ich ...?');
-    expect(CHOICES_SYSTEM_PROMPT).toContain('Push + PR');
+    expect(CHOICES_SYSTEM_PROMPT).not.toContain('Push + PR');
   });
 
   it('makes selected actions executable without redundant confirmation', () => {

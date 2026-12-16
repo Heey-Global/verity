@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { isSessionLinkProject, type EventStore, type ProjectRecord } from '@verity/store';
 import { sessionCoordinationRequestSchema } from './session-coordination-request.js';
+import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
+
+export function modelRefusal(reason: string) {
+  return new ControlPlaneSessionToolError(
+    `The source model is ${reason}. No session was started. Choose an available model explicitly when creating a session and link it instead.`,
+  );
+}
 
 export interface CoordinationRequestReceipt {
   phase: 'reserved' | 'created' | 'linked' | 'delivered';
@@ -19,8 +26,16 @@ export interface SessionCoordinationDeps {
     | 'projectInquiries'
   >;
   authorized(userId: string | null, projectId: string): Promise<boolean>;
-  spawn(projectId: string, sessionId: string, name: string, userId: string | null): Promise<void>;
+  checkModel(projectId: string, userId: string | null, model: string): Promise<void>;
+  spawn(
+    projectId: string,
+    sessionId: string,
+    name: string,
+    userId: string | null,
+    model: string,
+  ): Promise<void>;
   deliver(input: {
+    model?: string;
     sourceSessionId: string;
     targetSessionId: string;
     message: string;
@@ -40,6 +55,7 @@ export interface SessionCoordinationDeps {
       requestId: string,
       fingerprint: string,
       targetSessionId: string,
+      startModel?: string,
     ): Promise<CoordinationRequestReceipt>;
     update(
       sourceSessionId: string,
@@ -86,6 +102,7 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
     sourceSessionId: string;
     userId: string | null;
     request: unknown;
+    startModel?: string | undefined;
     approvedByCard?: boolean;
     validateCaller?: () => Promise<void>;
   }) => {
@@ -203,15 +220,29 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
           request.requestId,
           fingerprint,
           targetSessionId,
+          request.operation === 'start' ? input.startModel : undefined,
         );
         if (request.operation === 'start') {
           const existing = await deps.store.getSession(targetSessionId);
+          if (
+            existing &&
+            receipt.phase !== 'delivered' &&
+            request.message &&
+            !receipt.result?.startModel
+          )
+            throw new ControlPlaneSessionToolError(
+              'The target session already exists, but its original model was not recorded. Check the target session and its history before sending again.',
+            );
           if (!existing) {
             if (receipt.phase !== 'reserved') throw new Error('Created target session was deleted');
+            const model = receipt.result?.startModel;
+            if (typeof model !== 'string' || !model.trim()) throw modelRefusal('unknown');
+            await deps.checkModel(request.targetProjectId, userId, model);
+            // Account discovery can outlive a permission or the source turn.
             await validateSource();
             await available(userId, request.targetProjectId);
             await validateSource();
-            await deps.spawn(request.targetProjectId, targetSessionId, request.name, userId);
+            await deps.spawn(request.targetProjectId, targetSessionId, request.name, userId, model);
           }
           await validateSource();
           await target(sourceSessionId, userId, request.targetProjectId, targetSessionId);
@@ -219,7 +250,7 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
             await deps.requests.update(sourceSessionId, request.requestId, {
               phase: 'created',
               // Kept through later phases, so the header can tell a handover from a question.
-              result: { created: true },
+              result: { created: true, startModel: receipt.result?.startModel },
             });
         }
         await validateSource();
@@ -241,8 +272,13 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
         if (request.message) {
           await validateSource();
           await target(sourceSessionId, userId, request.targetProjectId, targetSessionId);
+          const expected = request.operation === 'start' ? receipt.result?.startModel : undefined;
+          if (request.operation === 'start') {
+            if (typeof expected !== 'string') throw modelRefusal('unknown');
+          }
           await validateSource();
           const delivery = await deps.deliver({
+            ...(typeof expected === 'string' ? { model: expected } : {}),
             sourceSessionId,
             targetSessionId,
             message: request.message,

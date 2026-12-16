@@ -72,7 +72,7 @@ When the plan is complete, or the user asks to see it, submit it with \`${PRESEN
 # Short plan title
 
 ## Goal
-One sentence.
+One short sentence.
 
 ## Out of scope
 What the plan deliberately leaves out, in one or two lines.

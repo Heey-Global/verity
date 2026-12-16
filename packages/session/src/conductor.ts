@@ -1149,11 +1149,8 @@ export class Conductor {
     // transport, and the grant channel must follow the process actually running.
     handle.grantChannel = brokeredGrantChannel(backend);
     const includeRuntimePrompt = resumeSessionId === undefined;
-    // Only a fresh context carries the runtime prompt, so a resumed turn has
-    // nothing to tailor and skips the project read entirely.
-    const codeHost = includeRuntimePrompt
-      ? await codeHostForSession(this.deps.store, session)
-      : 'github';
+    // A project can acquire a code host while its backend context is still live.
+    const codeHost = await codeHostForSession(this.deps.store, session);
     const planning = session.planning === 'active';
     this.runningPlanning.set(sessionId, planning);
     const builtRunOpts = buildRunOpts(this.deps, {

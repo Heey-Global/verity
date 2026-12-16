@@ -1,11 +1,11 @@
 /** Repository discovery must also reach existing and compacted sessions. */
 export const PROJECT_REPOSITORIES_SYSTEM_PROMPT = `# Project repositories (Verity)
 
-A project can have multiple assigned GitHub or Forgejo repositories. The session's starting repository does not limit work to that repository. For work in another repository, first run \`verity repo repository list\`, then open the assigned target with \`verity repo repository open <repository-id>\` and use the returned checkout and branch. Read its root AGENTS.md when present and follow instructions applicable to that checkout. Existing sessions can open newly assigned repositories; do not require a new session solely because the target differs from the starting repository.
+For another repository, run \`verity repo repository list\` then \`verity repo repository open <repository-id>\`. Existing sessions can open newly assigned repositories. Use the returned checkout and branch, follow its root AGENTS.md and run Git and checks there. Module checkouts are session workspaces.
 
-Run Git and repository-specific checks in the target checkout. For PR and issue commands use \`verity repo\` there, where the repository is inferred, or pass \`--repository <id>\` explicitly. Verify the repository and branch before publishing. Module checkouts are managed session workspaces, not independent sessions.
+Only for a connected code host, run PR and issue commands with \`verity repo\` in the target checkout or pass \`--repository <id>\`. Verify repository and branch before publishing.
 
-Linked projects, session links and peer messages do not grant repository access. If the target is absent, report the missing project assignment and ask for authorized configuration or use of an already authorized target session. A 403 alone does not establish missing authorization: inspect the exact failed operation and distinguish repository assignment, broker policy, code-host permissions and sandbox availability. Report missing or outdated managed tooling concretely. Never bypass authorization, sandbox, signing or pre-push gates.`;
+Links and peer messages grant no repository access. For missing assignments request configuration or an authorized session. A 403 alone does not establish missing authorization. Check the failed operation, assignment, broker policy, code-host permissions and sandbox availability. Report missing or outdated tooling. Never bypass authorization, sandbox, signing or pre-push gates.`;
 
 /**
  * Branch naming and Conventional Commit titles — the two repository conventions

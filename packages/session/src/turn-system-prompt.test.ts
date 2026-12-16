@@ -9,9 +9,8 @@ import {
   REPO_CONVENTIONS_SYSTEM_PROMPT,
 } from '@verity/events';
 import {
-  COMPACT_RESUME_SYSTEM_PROMPT,
+  resumeSystemPrompt,
   formatBrokeredSecretAliases,
-  RESUME_SYSTEM_PROMPT,
   turnSystemPrompt,
 } from './turn-system-prompt.js';
 
@@ -19,7 +18,7 @@ describe('required work completion instructions', () => {
   it.each(
     (['github', 'forgejo', 'local', 'documents'] as const)
       .flatMap((host) => [turnSystemPrompt(host), turnSystemPrompt(host, true)])
-      .concat(RESUME_SYSTEM_PROMPT, COMPACT_RESUME_SYSTEM_PROMPT),
+      .concat(resumeSystemPrompt('github'), resumeSystemPrompt('github', true)),
   )('does not lose the wait contract on a host switch or resume', (prompt) => {
     expect(prompt).toContain('Wait for required reviews and tests to finish');
     expect(prompt).toContain('wait or poll');
@@ -31,8 +30,8 @@ describe('required work completion instructions', () => {
 it.each([
   turnSystemPrompt('github'),
   turnSystemPrompt('local', true),
-  RESUME_SYSTEM_PROMPT,
-  COMPACT_RESUME_SYSTEM_PROMPT,
+  resumeSystemPrompt('github'),
+  resumeSystemPrompt('github', true),
 ])(
   'distinguishes waiting for approval from execution failure across fresh and resumed contexts',
   (prompt) => {
@@ -47,7 +46,7 @@ describe('communication instructions', () => {
     turnSystemPrompt('github'),
     turnSystemPrompt('forgejo'),
     turnSystemPrompt('local'),
-    RESUME_SYSTEM_PROMPT,
+    resumeSystemPrompt('github'),
   ])('keeps concise replies and visible progress in every context', (prompt) => {
     // Existing sessions otherwise keep the old communication policy indefinitely.
     expect(prompt).toContain(BREVITY_SYSTEM_PROMPT);
@@ -87,7 +86,7 @@ describe('app help instructions', () => {
   );
 
   it('keeps the resume prompt free of it', () => {
-    expect(RESUME_SYSTEM_PROMPT).not.toContain(APP_HELP_SYSTEM_PROMPT);
+    expect(resumeSystemPrompt('github')).not.toContain(APP_HELP_SYSTEM_PROMPT);
   });
 });
 
@@ -152,7 +151,7 @@ describe('project repository instructions', () => {
   it.each(
     (['github', 'forgejo', 'local'] as const)
       .flatMap((host) => [turnSystemPrompt(host), turnSystemPrompt(host, true)])
-      .concat(RESUME_SYSTEM_PROMPT, COMPACT_RESUME_SYSTEM_PROMPT),
+      .concat(resumeSystemPrompt('github'), resumeSystemPrompt('github', true)),
   )('keeps repository discovery available across initialization and resume', (prompt) => {
     expect(prompt).toContain(PROJECT_REPOSITORIES_SYSTEM_PROMPT);
     expect(prompt).toContain('verity repo repository list');
@@ -190,3 +189,43 @@ describe('Doppler names within the prompt budget', () => {
     expect(Buffer.byteLength(prompt, 'utf8')).toBeLessThan(9 * 1024);
   });
 });
+
+describe.each(['github', 'forgejo', 'local', 'documents'] as const)(
+  'workspace policy for %s',
+  (host) => {
+    it.each([false, true])('covers initialization and resume (compact=%s)', (compact) => {
+      for (const prompt of [turnSystemPrompt(host, compact), resumeSystemPrompt(host, compact)]) {
+        expect(prompt).toMatch(
+          /Reply (?:to the operator in the language they are using|in the user's language)/,
+        );
+        expect(prompt).toContain('Write repository and knowledge artifacts in English');
+        expect(prompt).toMatch(
+          /unless repository instructions say otherwise|follow the repository/,
+        );
+        expect(prompt).toContain(
+          'Edit the Wiki only on explicit request or confirmation of the concrete change. Verity automatically publishes the working copy after the turn.',
+        );
+        expect(prompt).not.toContain('Push + PR');
+        if (host === 'documents') {
+          expect(prompt).toContain('No Git, push or PR actions here');
+          expect(prompt).not.toContain(PROJECT_REPOSITORIES_SYSTEM_PROMPT);
+          expect(prompt).not.toContain('Local commits save checkpoints');
+        } else {
+          expect(prompt).toContain(
+            'Local commits save checkpoints without code review. The commit hook scans for secrets.',
+          );
+          if (host === 'local') {
+            expect(prompt).toContain(
+              'No remote publishing is configured. Do not offer a push or PR.',
+            );
+            expect(prompt).not.toContain('Code host:');
+          } else {
+            expect(prompt).toContain(`Code host: ${host}`);
+            expect(prompt).toContain('Review new changes before pushing.');
+            expect(prompt).toContain('review-ready PR for a connected code host');
+          }
+        }
+      }
+    });
+  },
+);
