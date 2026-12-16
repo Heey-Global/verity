@@ -18,6 +18,7 @@ import {
 
 type Engine = Pick<
   DockerClient,
+  | 'setContainerRestartPolicy'
   | 'listContainers'
   | 'inspectContainer'
   | 'containerLogs'
@@ -189,6 +190,12 @@ export async function retireServers(
         old.startedAt
       ) {
         await assertSinglePredecessor(docker, journal.deploymentId, previous, liveId);
+        // Older updaters could commit without disabling predecessor restarts.
+        // Leave the running process untouched until it confirms standby.
+        if (old.restartPolicy !== 'no' && docker.setContainerRestartPolicy) {
+          await docker.setContainerRestartPolicy(previous, { name: 'no', maximumRetryCount: 0 });
+          if ((await docker.inspectContainer(previous)).restartPolicy !== 'no') return;
+        }
         const operation = generationOperationId(journal.generation);
         if (confirmedStart === undefined) {
           // An earlier answer might belong to a responder which has since

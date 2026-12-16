@@ -1,3 +1,4 @@
+import { recoverObservation } from './recover-observation.js';
 import { recoverRetirement, refreshRetirementFence } from './retirement.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DockerError, type DockerClient } from '../docker.js';
@@ -233,6 +234,7 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
       log(`operation ${journal.updateId} prepared ${prepared.targetDigest}; starting cutover`);
     }
     let phase = journal.phase;
+    if (phase === 'observing-candidate') await recoverObservation(options, journal);
     if (phase !== 'committed' && phase !== 'reconciling-companions') {
       const state = await resumeUpdateCutover(
         await dockerStandbyPromotion({ ...shared, log, ...(options.cutover ?? {}) }),
@@ -505,6 +507,7 @@ export async function recoverManagedUpdater(
         await refreshRetirementFence(options.managedRoot, options.docker, pinned);
       });
     }
+    if (journal?.phase === 'observing-candidate') return;
     const pending =
       journal !== null && !isTerminalOperationState(projectUpdateOperation(journal).state)
         ? journal

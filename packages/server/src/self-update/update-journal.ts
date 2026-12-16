@@ -739,3 +739,32 @@ export function journalBusy(error: unknown) {
     (error instanceof Error && error.message.includes('owns the update journal'))
   );
 }
+
+// Caller holds the journal lease through Docker reconciliation and verification.
+export async function replaceObservedCandidate(
+  rootPath: string,
+  expected: UpdateJournal,
+  id: string,
+) {
+  const directory = await openRoot(rootPath);
+  try {
+    const root = `/proc/self/fd/${directory.fd}`;
+    const current = await readPinned(root);
+    if (
+      current?.phase !== 'observing-candidate' ||
+      current.checksum !== expected.checksum ||
+      !current.candidate ||
+      id === current.previousContainerId
+    )
+      throw new Error('Observation changed during recovery');
+    const next = seal({
+      ...bodyOf(current),
+      candidate: { ...current.candidate, containerId: id },
+      updatedAt: new Date().toISOString(),
+    });
+    if (!parseUpdateJournal(next)) throw new Error('Invalid replacement identity');
+    await replacePinned(root, next);
+  } finally {
+    await directory.close();
+  }
+}

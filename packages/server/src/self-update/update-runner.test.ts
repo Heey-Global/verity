@@ -838,6 +838,42 @@ describe('updater startup recovery', () => {
     return { root, daemon, oldContainerId };
   }
 
+  it.each([false, true])(
+    'recovers observation after both containers disappear (foreign replacement %s)',
+    async (foreign) => {
+      const { root, daemon, oldContainerId } = await killedDuringActivation();
+      const store = createUpdateJournalCutoverStore(root, oldContainerId);
+      await store.runExclusive(async () => {
+        await store.transition('activating-candidate', 'checking-candidate');
+        await store.transition('checking-candidate', 'draining-gateway');
+        await store.transition('draining-gateway', 'switching-gateway');
+        await store.transition('switching-gateway', 'observing-candidate');
+      });
+      const name = 'verity-managed-server-g1';
+      const spec = daemon.spec(name)!;
+      const lost = daemon.find(name)!;
+      await daemon.docker.removeContainer(oldContainerId);
+      await daemon.docker.removeContainer(lost);
+      if (foreign)
+        await daemon.docker.createContainer({
+          ...spec,
+          labels: { ...spec.labels, 'verity.generation': '2' },
+        });
+      const configured = options(root, daemon);
+      await recoverManagedUpdater(configured);
+      const current = await readUpdateJournal(root);
+      expect(daemon.find(MANAGED_SERVER_NAME)).toBeUndefined();
+      if (foreign) {
+        expect(current?.candidate?.containerId).toBe(lost);
+        expect(current?.phase).toBe('observing-candidate');
+        return;
+      }
+      expect(current?.phase).toBe('completed');
+      expect(current?.candidate?.containerId).toBe(daemon.find(name));
+      expect(current?.candidate?.containerId).not.toBe(lost);
+      expect((await configured.cutover.gateway.status()).backend.host).toBe(name);
+    },
+  );
   it('fences an older unfenced companion journal even when reconciliation stalls again', async () => {
     const { root, daemon } = await killedDuringActivation();
     const stalled = {
@@ -873,7 +909,12 @@ describe('updater startup recovery', () => {
     await recoverManagedUpdater(configured);
     const standby = createStandbyExchange();
     const restarted = { ...configured, cutover: { ...configured.cutover, standby } };
+    await daemon.docker.setContainerRestartPolicy!(oldContainerId, {
+      name: 'unless-stopped',
+      maximumRetryCount: 0,
+    });
     await recoverManagedUpdater(restarted);
+    expect(daemon.spec(MANAGED_SERVER_NAME)?.restartPolicy).toBe('no');
     expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
     await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(500);
