@@ -81,6 +81,8 @@ const options = (root: string, daemon: FakeDaemon, log: string[] = []) => {
         },
         drain: async () => undefined,
         switchBackend: async (host: string) => {
+          if (host !== MANAGED_SERVER_NAME && !gateway.maintenance)
+            throw new Error('Switch requires maintenance');
           gateway.backend = host;
         },
       },
@@ -838,9 +840,10 @@ describe('updater startup recovery', () => {
     return { root, daemon, oldContainerId };
   }
 
-  it.each([false, true])(
-    'recovers observation after both containers disappear (foreign replacement %s)',
-    async (foreign) => {
+  it.each(['missing', 'stopped', 'foreign'])(
+    'recovers observation with a missing predecessor and %s candidate',
+    async (mode) => {
+      const foreign = mode === 'foreign';
       const { root, daemon, oldContainerId } = await killedDuringActivation();
       const store = createUpdateJournalCutoverStore(root, oldContainerId);
       await store.runExclusive(async () => {
@@ -853,7 +856,8 @@ describe('updater startup recovery', () => {
       const spec = daemon.spec(name)!;
       const lost = daemon.find(name)!;
       await daemon.docker.removeContainer(oldContainerId);
-      await daemon.docker.removeContainer(lost);
+      if (mode === 'stopped') await daemon.docker.stopContainer(lost);
+      else await daemon.docker.removeContainer(lost);
       if (foreign)
         await daemon.docker.createContainer({
           ...spec,
@@ -870,7 +874,8 @@ describe('updater startup recovery', () => {
       }
       expect(current?.phase).toBe('completed');
       expect(current?.candidate?.containerId).toBe(daemon.find(name));
-      expect(current?.candidate?.containerId).not.toBe(lost);
+      if (mode === 'stopped') expect(current?.candidate?.containerId).toBe(lost);
+      else expect(current?.candidate?.containerId).not.toBe(lost);
       expect((await configured.cutover.gateway.status()).backend.host).toBe(name);
     },
   );

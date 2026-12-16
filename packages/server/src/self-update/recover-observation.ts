@@ -14,7 +14,7 @@ import {
   reconcileManagedServer,
 } from './managed-server-owner.js';
 
-// Only recover after activation sealed the target and both recorded IDs are gone.
+// Only recover after activation sealed the target and the predecessor is gone.
 // Reconciliation also checks a replacement left by a crash before journal write.
 export async function recoverObservation(options: UpdateRunnerOptions, expected: UpdateJournal) {
   const { managedRoot, docker } = options;
@@ -37,7 +37,9 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     )
       throw new Error('Observation changed');
     const { containerId, containerName: name } = journal.candidate;
-    if (!(await absent(containerId)) || !(await absent(journal.previousContainerId))) return;
+    if (!(await absent(journal.previousContainerId))) return;
+    const lost = await absent(containerId);
+    if (!lost && (await docker.inspectContainer(containerId)).running) return;
     const deployment = await readManagedDeployment(managedRoot);
     const { generation, deploymentId, targetDigest } = journal;
     const operationId = generationOperationId(generation);
@@ -69,15 +71,23 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
         live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== deploymentId ||
         live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
         live.labels['verity.generation'] !== String(generation) ||
-        live.labels['verity.update-id'] !== operationId ||
+        // A previously adopted replacement retains its generation operation label.
+        (live.labels['verity.update-id'] !== operationId &&
+          (id !== containerId || live.labels['verity.update-id'] !== journal.updateId)) ||
         !live.env?.includes('VERITY_UPDATE_ID=' + operationId)
       )
         throw new Error('Unverified replacement Server');
       return live;
     };
     const existing = await inventory();
+    if (!lost && existing !== containerId) throw new Error('Candidate identity changed');
     if (existing) await verify(existing);
     await (options.cutover?.activate ?? openActivationGate)(operationId, deployment.spec.user.gid);
+    if (!lost) {
+      await docker.startContainer(containerId);
+      if (!(await verify(containerId)).running) throw new Error('Candidate failed to restart');
+      return;
+    }
     const result = await reconcileManagedServer({
       managedRoot,
       docker,
@@ -89,10 +99,11 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
       (await inventory()) !== result.containerId ||
       !(await verify(result.containerId)).running ||
       result.drift?.length ||
-      !(await absent(containerId)) ||
+      (result.containerId !== containerId && !(await absent(containerId))) ||
       !(await absent(journal.previousContainerId))
     )
       throw new Error('Replacement Server changed during recovery');
-    await replaceObservedCandidate(managedRoot, journal, result.containerId);
+    if (result.containerId !== containerId)
+      await replaceObservedCandidate(managedRoot, journal, result.containerId);
   });
 }

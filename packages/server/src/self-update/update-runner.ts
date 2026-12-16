@@ -44,6 +44,8 @@ import {
   MANAGED_GATEWAY_CONTROL_SOCKET,
   waitForManagedGatewayStatus,
   readManagedGatewayStatus,
+  enterManagedGatewayMaintenance,
+  leaveManagedGatewayMaintenance,
   switchManagedGatewayBackend,
 } from './managed-gateway-control.js';
 import { readManagedDeployment } from './managed-deployment.js';
@@ -628,13 +630,21 @@ export async function recoverManagedUpdater(
           ...(bootstrapRollbackContainerId === undefined ? {} : { bootstrapRollbackContainerId }),
         });
         if (restoreSelection) {
-          if (options.cutover?.gateway !== undefined)
-            await options.cutover.gateway.switchBackend(host);
-          else
-            await switchManagedGatewayBackend(
-              options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET,
-              { host, publicPort: 8082, internalPort: 8083 },
-            );
+          const gateway = options.cutover?.gateway;
+          const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
+          if (gateway) {
+            await gateway.enterMaintenance();
+            await gateway.switchBackend(host);
+            await gateway.leaveMaintenance();
+          } else {
+            await enterManagedGatewayMaintenance(socket);
+            await switchManagedGatewayBackend(socket, {
+              host,
+              publicPort: 8082,
+              internalPort: 8083,
+            });
+            await leaveManagedGatewayMaintenance(socket);
+          }
         }
         reconcile = verdict(reconciled);
         reportDrift(reconcile);
