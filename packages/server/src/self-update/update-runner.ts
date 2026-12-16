@@ -554,7 +554,24 @@ export async function recoverManagedUpdater(
               item.labels?.[MANAGED_ROLE_LABEL] === 'server' &&
               item.names?.some((name) => /^verity-managed-server-g[1-9][0-9]*$/u.test(name)),
           );
-          if (generations.length > 0) {
+          // A reset Gateway and a lost promoted container can coincide. A
+          // bootstrap replacement would obey the outgoing standby directive.
+          if (
+            journal?.candidate &&
+            ['committed', 'reconciling-companions', 'completed'].includes(journal.phase) &&
+            journal.candidate.containerName ===
+              `verity-managed-server-g${String(journal.generation)}` &&
+            !servers.some((item) => item.names?.includes(journal.candidate!.containerName))
+          ) {
+            if (
+              deployment.spec.image !== journal.targetDigest ||
+              deployment.spec.deploymentId !== journal.deploymentId ||
+              servers.some((item) => item.id === journal.candidate!.containerId)
+            )
+              throw new Error('Cannot verify missing promoted Server identity');
+            host = journal.candidate.containerName;
+            restoreSelection = true;
+          } else if (generations.length > 0) {
             // The journal, not the highest container number, owns the serving generation.
             // A newer retained standby must never be promoted by startup recovery.
             const selected = servers.filter((item) =>

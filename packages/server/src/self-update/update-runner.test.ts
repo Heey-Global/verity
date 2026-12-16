@@ -706,24 +706,34 @@ describe('updater startup recovery', () => {
     expect(daemon.status('verity-managed-server-g1')).toBe('running');
   });
 
-  it('recreates the Gateway-selected promoted generation after Docker loses it', async () => {
-    const { root, daemon } = await adoptedDeployment('update-runner-recovery');
-    await journalled(root);
-    const configured = options(root, daemon);
-    vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
-    await createUpdateRunner(configured).run();
-    await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
-    const lost = daemon.find('verity-managed-server-g1');
-    expect(lost).toBeDefined();
-    await daemon.docker.removeContainer(lost!);
+  it.each([true, false])(
+    'recreates the lost promoted generation (Gateway reset %s)',
+    async (reset) => {
+      const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+      await journalled(root);
+      const configured = options(root, daemon);
+      vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
+      await createUpdateRunner(configured).run();
+      await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
+      const lost = daemon.find('verity-managed-server-g1');
+      expect(lost).toBeDefined();
+      await daemon.docker.removeContainer(lost!);
+      if (reset) await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
 
-    await recoverManagedUpdater(configured);
+      await recoverManagedUpdater(configured);
 
-    expect(daemon.status('verity-managed-server-g1')).toBe('running');
-    expect(daemon.find('verity-managed-server-g1')).not.toBe(lost);
-    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
-    await expect(archiveUpdateJournal(root)).resolves.toMatchObject({ phase: 'completed' });
-  });
+      expect(daemon.status('verity-managed-server-g1')).toBe('running');
+      expect(daemon.find('verity-managed-server-g1')).not.toBe(lost);
+      expect((await configured.cutover.gateway.status()).backend.host).toBe(
+        'verity-managed-server-g1',
+      );
+      expect(daemon.spec('verity-managed-server-g1')?.labels?.['verity.update-id']).toBe(
+        'generation-1',
+      );
+      expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+      await expect(archiveUpdateJournal(root)).resolves.toMatchObject({ phase: 'completed' });
+    },
+  );
 
   it('restores the journal-owned generation when the Gateway reports its bootstrap default', async () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
