@@ -244,7 +244,7 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
         return;
       }
       journal = prepared;
-      if (await restoreMissingIncumbent(options, prepared)) return;
+      await restoreMissingIncumbent(options, prepared, true);
       log(`operation ${journal.updateId} prepared ${prepared.targetDigest}; starting cutover`);
     }
     let phase = journal.phase;
@@ -945,7 +945,11 @@ export async function recoverManagedUpdater(
 
 // Before cutover records a predecessor, only the routed older generation or
 // the first deployment's bootstrap name establishes the incumbent identity.
-async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: UpdateJournal) {
+async function restoreMissingIncumbent(
+  options: UpdateRunnerOptions,
+  journal: UpdateJournal,
+  justPrepared = false,
+) {
   const { managedRoot, docker } = options;
   const route = async () =>
     options.cutover?.gateway
@@ -957,7 +961,35 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
   const prefix = '.standby-recovery-g' + String(journal.generation) + '-';
   const pending = (await readdir(managedRoot)).filter((n) => n.startsWith(prefix));
   const inventory = await docker.listContainers!();
-  if (!pending.length && inventory.some((item) => item.names?.includes(routed))) return;
+  const prepared = journal.candidate;
+  if (!prepared) throw new Error('Missing standby identity');
+  const present = inventory.some(
+    (item) => item.id === prepared.containerId && item.names?.includes(prepared.containerName),
+  );
+  // Leave the journal resumable for the runner's bounded retry loop.
+  if (justPrepared && !present) throw new Error('Standby disappeared after preparation');
+  if (!pending.length && inventory.some((item) => item.names?.includes(routed))) {
+    if (present) return;
+    return withUpdateJournalLease(managedRoot, async () => {
+      await docker.inspectContainer(prepared.containerId).then(
+        () => {
+          throw new Error('Standby identity changed');
+        },
+        (error: unknown) => {
+          if ((error as { kind?: string })?.kind !== 'container_not_found') throw error;
+        },
+      );
+      const fresh = await docker.listContainers!();
+      if (
+        fresh.some(
+          (item) =>
+            item.id === prepared.containerId || item.names?.includes(prepared.containerName),
+        )
+      )
+        throw new Error('Ambiguous standby identity');
+      return repeatLostPreparation(managedRoot, journal);
+    });
+  }
   const host = await archivedIncumbent(managedRoot, journal);
   if (
     !host ||
@@ -1077,6 +1109,7 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
         throw new Error('Incumbent route not restored');
     }
     if (!candidate) {
+      if (justPrepared) throw new Error('Standby disappeared during incumbent recovery');
       const fresh = await docker.listContainers!();
       if (
         fresh.some(
