@@ -27,6 +27,7 @@ import {
 import { resumeUpdateCutover } from './update-cutover.js';
 import {
   archivedIncumbent,
+  repeatLostPreparation,
   rollbackTargetPrefix,
   replaceRecoveredServer,
   advanceCompanionReconciliation,
@@ -229,6 +230,8 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
     log(
       `operation ${journal.updateId} (generation ${String(journal.generation)}) resuming at ${journal.phase}`,
     );
+    if (journal.phase === 'standby')
+      journal = (await restoreMissingIncumbent(options, journal)) ?? journal;
     if (isPreparingPhase(journal.phase)) {
       const prepared = await resumeUpdatePreparation(
         options.managedRoot,
@@ -241,10 +244,11 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
         return;
       }
       journal = prepared;
+      if (await restoreMissingIncumbent(options, prepared)) return;
       log(`operation ${journal.updateId} prepared ${prepared.targetDigest}; starting cutover`);
     }
     let phase = journal.phase;
-    if (phase === 'standby') await restoreMissingIncumbent(options, journal);
+
     if (afterActivation(phase)) await recoverObservation(options, journal);
     if (phase !== 'committed' && phase !== 'reconciling-companions') {
       const state = await resumeUpdateCutover(
@@ -962,7 +966,7 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
   )
     throw new Error('Pending standby recovery route changed');
   const existing = inventory.find((item) => item.names?.includes(host));
-  await withUpdateJournalLease(managedRoot, async () => {
+  return withUpdateJournalLease(managedRoot, async () => {
     const current = await readUpdateJournal(managedRoot);
     const deployment = await readManagedDeployment(managedRoot);
     const match = /^verity-managed-server-g([1-9][0-9]*)$/u.exec(host);
@@ -976,24 +980,36 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
       generation >= journal.generation
     )
       throw new Error('Unverified standby predecessor');
-    const candidate = await docker.inspectContainer(journal.candidate.containerId);
+    const candidate = await docker
+      .inspectContainer(journal.candidate.containerId)
+      .catch((error: unknown) => {
+        if ((error as { kind?: string })?.kind === 'container_not_found') return undefined;
+        throw error;
+      });
     const items = await docker.listContainers!();
     if (
-      candidate.id !== journal.candidate.containerId ||
-      candidate.image !== journal.targetDigest ||
-      candidate.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
-      candidate.labels[MANAGED_ROLE_LABEL] !== 'server' ||
-      candidate.labels['verity.update-id'] !== journal.updateId ||
-      candidate.labels['verity.generation'] !== String(journal.generation) ||
-      !candidate.env?.includes('VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION=1') ||
-      !items.some(
-        (item) =>
-          item.id === candidate.id && item.names?.includes(journal.candidate!.containerName),
-      ) ||
+      (!candidate &&
+        items.some(
+          (item) =>
+            item.id === journal.candidate!.containerId ||
+            item.names?.includes(journal.candidate!.containerName),
+        )) ||
+      (candidate &&
+        (candidate.id !== journal.candidate.containerId ||
+          candidate.image !== journal.targetDigest ||
+          candidate.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+          candidate.labels[MANAGED_ROLE_LABEL] !== 'server' ||
+          candidate.labels['verity.update-id'] !== journal.updateId ||
+          candidate.labels['verity.generation'] !== String(journal.generation) ||
+          !candidate.env?.includes('VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION=1') ||
+          !items.some(
+            (item) =>
+              item.id === candidate.id && item.names?.includes(journal.candidate!.containerName),
+          ))) ||
       items.some((item) =>
         item.names?.includes(host)
           ? item.id !== existing?.id
-          : item.id !== candidate.id &&
+          : item.id !== candidate?.id &&
             item.labels?.[MANAGED_DEPLOYMENT_LABEL] === journal.deploymentId &&
             item.labels[MANAGED_ROLE_LABEL] === 'server' &&
             !item.names?.some((name) => /^verity-managed-server-g[1-9][0-9]*$/u.test(name)),
@@ -1009,7 +1025,9 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
       managedRoot,
       docker,
       ...(identity ? { identity } : {}),
-      preparedCandidate: { id: candidate.id, generation: journal.generation },
+      ...(candidate
+        ? { preparedCandidate: { id: candidate.id, generation: journal.generation } }
+        : {}),
       ...(options.environment ? { environment: options.environment } : {}),
       ...(options.readFile ? { readFile: options.readFile } : {}),
     });
@@ -1058,6 +1076,21 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
       if ((await route()).backend.host !== host || (await route()).maintenance)
         throw new Error('Incumbent route not restored');
     }
+    if (!candidate) {
+      const fresh = await docker.listContainers!();
+      if (
+        fresh.some(
+          (item) =>
+            item.id === journal.candidate!.containerId ||
+            item.names?.includes(journal.candidate!.containerName),
+        )
+      )
+        throw new Error('Lost standby reappeared');
+      const next = await repeatLostPreparation(managedRoot, journal);
+      await rmdir(pin);
+      return next;
+    }
     await rmdir(pin);
+    return undefined;
   });
 }

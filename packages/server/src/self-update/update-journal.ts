@@ -811,3 +811,26 @@ export async function replaceRecoveredServer(
     await directory.close();
   }
 }
+
+// Called under the journal lease after the incumbent is serving again.
+// Repeat digest verification and preflight before accepting a new standby.
+export async function repeatLostPreparation(rootPath: string, expected: UpdateJournal) {
+  const directory = await openRoot(rootPath);
+  try {
+    const root = '/proc/self/fd/' + String(directory.fd);
+    const current = await readPinned(root);
+    if (current?.phase !== 'standby' || current.checksum !== expected.checksum)
+      throw new Error('Standby changed during recovery');
+    const next = seal({
+      ...bodyOf(current),
+      phase: 'pulling',
+      candidate: null,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!parseUpdateJournal(next)) throw new Error('Invalid preparation retry');
+    await replacePinned(root, next);
+    return next;
+  } finally {
+    await directory.close();
+  }
+}

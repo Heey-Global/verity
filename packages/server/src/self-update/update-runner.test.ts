@@ -553,10 +553,10 @@ describe('update runner', () => {
 
   // Preparation and cutover are one journal, and a restarted Updater enters
   // through the same call whatever phase it comes back to.
-  it.each([0, 1, 2, 'rollback'] as const)(
+  it.each([0, 1, 2, 'both', 'rollback'] as const)(
     'resumes a prepared operation after %s',
     async (scenario) => {
-      const generation = scenario === 'rollback' ? 2 : scenario;
+      const generation = scenario === 'rollback' ? 2 : scenario === 'both' ? 1 : scenario;
       const lost = generation !== 0;
       const { root, daemon } = await adoptedDeployment('update-runner');
       if (generation === 2) {
@@ -592,6 +592,7 @@ describe('update runner', () => {
         });
         await daemon.docker.stopContainer(leftover.id);
       }
+      if (scenario === 'both') await daemon.docker.removeContainer(daemon.find(name)!);
       if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
       if (lost) {
         daemon.exitCodes.set('verity-managed-probe-incumbent-g' + String(generation || 1), 1);
