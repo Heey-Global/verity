@@ -219,15 +219,14 @@ export async function startManagedUpdaterMain(): Promise<void> {
     });
   // After the control-boundary repair, so a re-assessment never runs ahead of it.
   let cleaning = false;
-  const cleanup = (startup = false) => {
+  const cleanup = () => {
     if (stopping || cleaning) return;
     cleaning = true;
     void runner
       .enqueueExclusive(async () => {
-        if (!startup)
-          await recoverRetirement(MANAGED_DEPLOYMENT_ROOT, docker, undefined, standby).catch(() =>
-            console.warn('Server retirement deferred'),
-          );
+        await recoverRetirement(MANAGED_DEPLOYMENT_ROOT, docker, undefined, standby).catch(() =>
+          console.warn('Server retirement deferred'),
+        );
         await retrySeedCleanup(MANAGED_DEPLOYMENT_ROOT, docker).catch(() =>
           console.warn('Seed cleanup deferred'),
         );
@@ -237,8 +236,10 @@ export async function startManagedUpdaterMain(): Promise<void> {
         cleaning = false;
       });
   };
-  // Startup retirement already ran inside recoverManagedUpdater.
-  cleanup(true);
+  // Startup recovery predates the socket. Allow two idle follower polls to
+  // acknowledge the journal directive before retrying a running predecessor.
+  const afterSocket = setTimeout(cleanup, 5000);
+  afterSocket.unref();
   const cleanupWatch = setInterval(() => cleanup(), 30 * 60_000);
   cleanupWatch.unref();
   checkEgressDrift();
@@ -283,6 +284,7 @@ export async function startManagedUpdaterMain(): Promise<void> {
   const stop = async (): Promise<void> => {
     stopping = true;
     clearInterval(postgresWatch);
+    clearTimeout(afterSocket);
     clearInterval(cleanupWatch);
     clearInterval(egressDriftWatch);
     if (matrixRetry !== undefined) clearTimeout(matrixRetry);

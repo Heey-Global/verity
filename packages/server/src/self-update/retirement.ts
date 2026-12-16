@@ -99,6 +99,17 @@ export async function retireServers(
     labels[MANAGED_ROLE_LABEL] === 'server';
   const previous = journal.previousContainerId;
   const inventory = await docker.listContainers();
+  // The owner can rebuild a stopped generation from the sealed spec. Pin
+  // its new ID for both verification passes, never follow a rename mid-sweep.
+  const selected = inventory.filter((item) => item.names?.includes(active.containerName));
+  const liveId = selected[0]?.id;
+  if (selected.length !== 1 || !liveId) return;
+  const rebuilt = liveId !== active.containerId;
+  if (
+    rebuilt &&
+    (journal.phase !== 'completed' || inventory.some((item) => item.id === active.containerId))
+  )
+    return;
   // Archive the immediate predecessor last, so older evidence cannot displace it.
   inventory.sort((a, b) => Number(a.id === previous) - Number(b.id === previous));
   for (const item of inventory) {
@@ -108,7 +119,7 @@ export async function retireServers(
       !match ||
       item.names?.length !== 1 ||
       !owns(item.labels) ||
-      item.id === active.containerId ||
+      item.id === liveId ||
       // A replacement created during or after this operation could be a
       // repair, even if it subsequently exited under an older name.
       (item.id !== previous &&
@@ -138,15 +149,18 @@ export async function retireServers(
       if (gateway.maintenance || gateway.backend.host !== active.containerName) return;
       const names = await docker.listContainers!();
       if (
-        !names.some(
-          (c) => c.id === active.containerId && c.names?.includes(active.containerName),
-        ) ||
+        !names.some((c) => c.id === liveId && c.names?.includes(active.containerName)) ||
         !names.some((c) => c.id === item.id && c.names?.includes(name))
       )
         return;
-      const live = await docker.inspectContainer(active.containerId);
+      const live = await docker.inspectContainer(liveId);
       if (
-        live.id !== active.containerId ||
+        live.id !== liveId ||
+        (rebuilt &&
+          (live.labels?.['verity.update-id'] !== generationOperationId(journal.generation) ||
+            !live.env?.includes(
+              'VERITY_UPDATE_ID=' + generationOperationId(journal.generation),
+            ))) ||
         !live.running ||
         live.status !== 'running' ||
         live.image !== journal.targetDigest ||
@@ -170,7 +184,7 @@ export async function retireServers(
         standby &&
         old.startedAt
       ) {
-        await assertSinglePredecessor(docker, journal.deploymentId, previous, active.containerId);
+        await assertSinglePredecessor(docker, journal.deploymentId, previous, liveId);
         const operation = generationOperationId(journal.generation);
         const at = standby.acknowledgedAt?.(operation);
         if (

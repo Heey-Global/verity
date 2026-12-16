@@ -705,7 +705,9 @@ describe('updater startup recovery', () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);
     const configured = options(root, daemon);
+    vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
     await createUpdateRunner(configured).run();
+    await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
     const lost = daemon.find('verity-managed-server-g1');
     expect(lost).toBeDefined();
     await daemon.docker.removeContainer(lost!);
@@ -715,6 +717,7 @@ describe('updater startup recovery', () => {
     expect(daemon.status('verity-managed-server-g1')).toBe('running');
     expect(daemon.find('verity-managed-server-g1')).not.toBe(lost);
     expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+    await expect(archiveUpdateJournal(root)).resolves.toMatchObject({ phase: 'completed' });
   });
 
   it('restores the journal-owned generation when the Gateway reports its bootstrap default', async () => {
