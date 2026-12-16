@@ -40,7 +40,10 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
   const deadline = AbortSignal.timeout(3000);
   const samples = new Map<string, Sample>();
   report.samples = samples;
-  const linked = new Set<string>();
+  const linked = new Map<string, boolean>();
+  const targets = new Set(
+    [...(report.earlierBlockers ?? []), ...report.blockers].map((b) => b.path),
+  );
   let dependencies = 0,
     total = 0;
   const walk = async (path: string, inDependencies: boolean, sample: Sample): Promise<void> => {
@@ -51,20 +54,38 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
       // Count linked names separately, outside all potentially exclusive totals.
       sample.linked += bytes;
       const key = String(stat.dev) + ':' + String(stat.ino);
-      if (linked.has(key)) return;
+      const counted = linked.get(key);
+      if (counted !== undefined) {
+        if (inDependencies && !counted) {
+          dependencies += bytes;
+          linked.set(key, true);
+        }
+        return;
+      }
       if (linked.size >= 100000) {
         report.usageComplete = false;
         return;
       }
-      linked.add(key);
+      linked.set(key, inDependencies);
     } else sample.bytes += bytes;
     total += bytes;
 
     if (inDependencies) dependencies += bytes;
     if (stat.isDirectory()) {
       const directory = await opendir(path);
-      for await (const entry of directory)
-        await walk(join(path, entry.name), inDependencies || entry.name === 'node_modules', sample);
+      for await (const entry of directory) {
+        const child = join(path, entry.name);
+        const measure = targets.has(child);
+        const startBytes = sample.bytes;
+        const startLinked = sample.linked;
+        await walk(child, inDependencies || entry.name === 'node_modules', sample);
+        if (measure)
+          samples.set(child, {
+            bytes: sample.bytes - startBytes,
+            linked: sample.linked - startLinked,
+            complete: true,
+          });
+      }
     }
   };
   report.usageComplete = true;

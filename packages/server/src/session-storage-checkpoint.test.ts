@@ -282,21 +282,28 @@ it('does not starve other sessions behind a persistent project hold', async () =
   }
 });
 
-it('counts linked allocation once even without blockers', async () => {
+it('counts linked allocation once across roots and samples dependency blockers', async () => {
   const { sampleUsage } = await import('./session-storage-usage.js');
   const { linkSync, statSync } = await import('node:fs');
   const root = mkdtempSync(join(tmpdir(), 'cycle-'));
   try {
-    const modules = join(root, 'node_modules');
-    mkdirSync(modules);
-    const file = join(modules, 'a');
+    const workspace = join(root, 'workspace');
+    const nested = join(workspace, 'node_modules');
+    const other = join(root, 'outside');
+    mkdirSync(nested, { recursive: true });
+    mkdirSync(other);
+    const file = join(nested, 'a');
     writeFileSync(file, 'linked');
-    linkSync(file, join(modules, 'b'));
-    const report = {} as import('./session-storage.js').SessionStorageReport;
-    await sampleUsage([root], report);
+    linkSync(file, join(nested, 'b'));
+    linkSync(file, join(other, 'link'));
+    const report = {
+      blockers: [{ path: nested, reason: 'held' }],
+    } as import('./session-storage.js').SessionStorageReport;
+    await sampleUsage([other, workspace], report);
+    expect(report.samples?.get(nested)?.complete).toBe(true);
     expect(report.usageComplete).toBe(true);
     expect(report.dependencySampledBytes).toBe(
-      (statSync(modules).blocks + statSync(file).blocks) * 512,
+      (statSync(nested).blocks + statSync(join(nested, 'a')).blocks) * 512,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
