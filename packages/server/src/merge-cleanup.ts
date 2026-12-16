@@ -10,6 +10,16 @@ export interface MergeResetOptions {
 // Never forward a command, remote URL, exception message or stderr to the log.
 export function cleanupFailure(error: unknown) {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  // execFile timeout kills the child locally. Explicit aborts have a separate code.
+  if (
+    code == null &&
+    error instanceof Error &&
+    'killed' in error &&
+    error.killed === true &&
+    'signal' in error &&
+    error.signal === 'SIGTERM'
+  )
+    return 'timeout';
   if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT') return 'timeout';
   if (code === 'ECONNRESET' || code === 'EAI_AGAIN') return 'connection';
   // git and docker exec usually return a numeric process status and a transport diagnostic.

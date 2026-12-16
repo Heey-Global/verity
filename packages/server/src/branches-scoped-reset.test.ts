@@ -1,8 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mergeCleanupTrace } from './merge-cleanup.js';
+import { promisify } from 'node:util';
+import { cleanupFailure, mergeCleanupTrace } from './merge-cleanup.js';
 import { expect, it, vi } from 'vitest';
 import { createGitBranchService } from './branches.js';
 
@@ -20,6 +21,16 @@ it('retains the shared ref after a scoped checkout reset', async () => {
   ).toEqual({ base: 'main' });
 
   const calls = git.mock.calls.map(([args]) => args);
+  const checks = calls.filter((args) => args.includes('status'));
+  expect(checks).toHaveLength(2);
+  for (const args of checks)
+    expect(args).toEqual(
+      expect.arrayContaining([
+        '--work-tree=/wt',
+        'core.fsmonitor=false',
+        '--untracked-files=normal',
+      ]),
+    );
   expect(calls.some((args) => args.includes('checkout'))).toBe(true);
   expect(calls.some((args) => args.includes('update-ref'))).toBe(false);
 });
@@ -166,4 +177,18 @@ it('records a ten-minute timeout separately from a successful retry', () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('recognizes a real execFile timeout without retrying unrelated cancellations', async () => {
+  const failure: unknown = await promisify(execFile)(
+    process.execPath,
+    ['-e', 'setTimeout(()=>{},10000)'],
+    { timeout: 100 },
+  ).catch((error: unknown) => error);
+  expect(cleanupFailure(failure)).toBe('timeout');
+  expect(
+    cleanupFailure(
+      Object.assign(new Error(), { killed: true, signal: 'SIGTERM', code: 'ABORT_ERR' }),
+    ),
+  ).toBe('unknown');
 });

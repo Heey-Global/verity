@@ -327,7 +327,7 @@ describe('createGitBranchService', () => {
       const { git, calls } = fakeGit({ 'status --porcelain': () => '\n' });
       const svc = createGitBranchService({ repoDir: '/repo', git });
       expect(await svc.isDirty('/wt')).toBe(false);
-      expect(calls[0]).toEqual(['-C', '/wt', 'status', '--porcelain']);
+      expect(calls[0]?.slice(-3)).toEqual(['status', '--porcelain', '--untracked-files=normal']);
     });
   });
 
