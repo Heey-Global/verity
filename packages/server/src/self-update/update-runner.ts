@@ -26,7 +26,7 @@ import {
 } from './managed-server-owner.js';
 import { resumeUpdateCutover } from './update-cutover.js';
 import {
-  bootstrapStillIncumbent,
+  archivedIncumbent,
   rollbackTargetPrefix,
   replaceRecoveredServer,
   advanceCompanionReconciliation,
@@ -697,7 +697,7 @@ export async function recoverManagedUpdater(
               !deployment.managed ||
               deployment.spec.image !== journal.previousDigest ||
               deployment.spec.deploymentId !== journal.deploymentId ||
-              (host === MANAGED_SERVER_NAME && !bootstrapRollback) ||
+              (!target && (await archivedIncumbent(options.managedRoot, journal)) !== host) ||
               (status.backend.host !== host && target !== host) ||
               (identity && identity.generation >= journal.generation) ||
               inventory.some(
@@ -945,13 +945,19 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
       : waitForManagedGatewayStatus(
           options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET,
         );
-  const host = (await route()).backend.host;
+  const routed = (await route()).backend.host;
   const prefix = '.standby-recovery-g' + String(journal.generation) + '-';
   const pending = (await readdir(managedRoot)).filter((n) => n.startsWith(prefix));
-  if (pending.some((n) => n !== prefix + host))
+  const inventory = await docker.listContainers!();
+  if (!pending.length && inventory.some((item) => item.names?.includes(routed))) return;
+  const host = await archivedIncumbent(managedRoot, journal);
+  if (
+    !host ||
+    pending.some((n) => n !== prefix + host) ||
+    (routed !== host && routed !== MANAGED_SERVER_NAME)
+  )
     throw new Error('Pending standby recovery route changed');
-  const existing = (await docker.listContainers!()).find((item) => item.names?.includes(host));
-  if (existing && !pending.length) return;
+  const existing = inventory.find((item) => item.names?.includes(host));
   await withUpdateJournalLease(managedRoot, async () => {
     const current = await readUpdateJournal(managedRoot);
     const deployment = await readManagedDeployment(managedRoot);
@@ -963,9 +969,7 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
       !deployment.managed ||
       deployment.spec.image !== journal.previousDigest ||
       deployment.spec.deploymentId !== journal.deploymentId ||
-      (generation === 0
-        ? host !== MANAGED_SERVER_NAME || !(await bootstrapStillIncumbent(managedRoot, journal))
-        : generation >= journal.generation)
+      generation >= journal.generation
     )
       throw new Error('Unverified standby predecessor');
     const candidate = await docker.inspectContainer(journal.candidate.containerId);
@@ -1029,12 +1033,27 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
       !live.running ||
       live.status !== 'running' ||
       live.image !== journal.previousDigest ||
-      (await route()).backend.host !== host ||
+      (await route()).backend.host !== routed ||
       !(await docker.listContainers!()).some(
         (item) => item.id === restored.containerId && item.names?.includes(host),
       )
     )
       throw new Error('Standby route changed');
+    if (routed !== host || (await route()).maintenance) {
+      const gateway = options.cutover?.gateway;
+      const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
+      if (gateway) {
+        await gateway.enterMaintenance();
+        await gateway.switchBackend(host);
+        await gateway.leaveMaintenance();
+      } else {
+        await enterManagedGatewayMaintenance(socket);
+        await switchManagedGatewayBackend(socket, { host, publicPort: 8082, internalPort: 8083 });
+        await leaveManagedGatewayMaintenance(socket);
+      }
+      if ((await route()).backend.host !== host || (await route()).maintenance)
+        throw new Error('Incumbent route not restored');
+    }
     await rmdir(pin);
   });
 }

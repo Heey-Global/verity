@@ -446,7 +446,13 @@ export async function dockerStandbyPromotion(
     // A resumed observation can still verify the selected candidate when
     // Docker confirms that retirement has already happened.
     const gone =
-      journal.phase === 'observing-candidate' &&
+      [
+        'activating-candidate',
+        'checking-candidate',
+        'draining-gateway',
+        'switching-gateway',
+        'observing-candidate',
+      ].includes(journal.phase) &&
       (await docker.inspectContainer(previousContainerId).then(() => false, missing));
     if (!gone) throw new Error('cutover cannot resolve the old Server identity');
   }
@@ -610,7 +616,7 @@ export async function dockerStandbyPromotion(
 
     /** Advance durable authority and ensure the prepared candidate is running. */
     activateCandidate: async (state) => {
-      await predecessorRestart(state, 'no');
+      await ignoreMissing(() => predecessorRestart(state, 'no'));
       await postgresUpgrade.activate(
         () => databaseUrlOf(state.candidateContainerId),
         state.candidateGeneration,

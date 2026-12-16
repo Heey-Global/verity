@@ -332,23 +332,28 @@ async function openRoot(root: string): Promise<FileHandle> {
   return directory;
 }
 
-export async function bootstrapStillIncumbent(rootPath: string, current: UpdateJournal) {
+export async function archivedIncumbent(rootPath: string, current: UpdateJournal) {
   const directory = await openRoot(rootPath);
   try {
     const root = `/proc/self/fd/${directory.fd}`;
     for (let g = current.generation - 1; g > 0; g--) {
       const prior = await readPinned(root, 'update-journal-g' + String(g) + '.json');
+      if (!prior || prior.generation !== g || prior.deploymentId !== current.deploymentId)
+        return undefined;
+      if (['completed', 'committed', 'reconciling-companions'].includes(prior.phase)) {
+        const name = 'verity-managed-server-g' + String(g);
+        return prior.targetDigest === current.previousDigest &&
+          prior.candidate?.containerName === name
+          ? name
+          : undefined;
+      }
       if (
-        // Neither a failed preparation nor a completed rollback promotes
-        // a generation. Require uninterrupted history back to bootstrap.
-        (prior?.phase !== 'failed' && prior?.phase !== 'rolled-back') ||
-        prior.generation !== g ||
-        prior.deploymentId !== current.deploymentId ||
+        !['failed', 'rolled-back'].includes(prior.phase) ||
         prior.previousDigest !== current.previousDigest
       )
-        return false;
+        return undefined;
     }
-    return true;
+    return 'verity-managed-server';
   } finally {
     await directory.close();
   }

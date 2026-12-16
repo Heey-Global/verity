@@ -1185,6 +1185,44 @@ describe('updater startup recovery', () => {
     expect(daemon.docker.removeStoppedContainer).toHaveBeenCalledWith(oldContainerId);
     expect(daemon.find(MANAGED_SERVER_NAME)).toBeUndefined();
   });
+  it('resumes activation after the predecessor disappears following handoff', async () => {
+    const { root, daemon, oldContainerId } = await killedDuringActivation();
+    await daemon.docker.removeContainer(oldContainerId);
+    await runner(root, daemon).run();
+    expect((await readUpdateJournal(root))?.phase).toBe('completed');
+  });
+  it('restores a pinned standby incumbent after the Gateway resets between probes', async () => {
+    const { root, daemon } = await adoptedDeployment('standby-recovery');
+    const configured = options(root, daemon);
+    await journalled(root);
+    await createUpdateRunner(configured).run();
+    await archiveUpdateJournal(root);
+    await beginUpdate({
+      root,
+      deploymentId: DEPLOYMENT_ID,
+      idempotencyKey: 'next',
+      previousDigest: newImage,
+      targetDigest: oldImage,
+      currentGeneration: 1,
+    });
+    await resumeUpdatePreparation(
+      root,
+      await dockerUpdatePreparation({
+        managedRoot: root,
+        docker: daemon.docker,
+        environment: ENVIRONMENT,
+        verifyImage: async () => undefined,
+      }),
+    );
+    await daemon.docker.removeContainer(daemon.find('verity-managed-server-g1')!);
+    daemon.exitCodes.set('verity-managed-probe-incumbent-g2', 1);
+    await createUpdateRunner(configured).run();
+    expect((await readUpdateJournal(root))?.phase).toBe('standby');
+    await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
+    daemon.exitCodes.set('verity-managed-probe-incumbent-g2', 0);
+    await createUpdateRunner(configured).run();
+    expect((await readUpdateJournal(root))?.phase).toBe('completed');
+  });
   it('fences an older unfenced companion journal even when reconciliation stalls again', async () => {
     const { root, daemon } = await killedDuringActivation();
     const stalled = {
