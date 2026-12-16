@@ -81,6 +81,12 @@ it('keeps the only comparison inventory for a sibling without a trusted proof', 
   chmodSync(file, mode ^ 0o200);
   await expect(witness(config, f.root, sibling, check, signal, auth)).rejects.toThrow();
   chmodSync(file, mode);
+  // A malformed receipt still has a matching inode in the activation journal.
+  writeFileSync(join(sibling, 'node_modules', '.verity-install.json'), '{');
+  change(f.worktree, '4.1.0');
+  const malformed = f.run('install');
+  expect(malformed.status, malformed.stderr).toBe(0);
+  expect(existsSync(join(cache, name, 'node_modules'))).toBe(true);
   // A journal can be the last evidence after a receipt disappears.
   rmSync(join(sibling, 'node_modules', '.verity-install.json'));
   change(f.worktree, '5.0.0');
@@ -123,7 +129,7 @@ it('pins a nested package when another worktree rolls its inventories', () => {
     'verity-dependency-pending-' + 'b'.repeat(64) + '-' + marker.split('.').at(-1)!,
   );
   writeFileSync(pending, JSON.stringify({ trees: [{ destination: 'node_modules', key: '1:2' }] }));
-  for (const version of ['2.0.0', '3.0.0']) {
+  for (const version of ['2.0.0', '3.0.0', '4.0.0', '5.0.0']) {
     writeFileSync(join(sibling, 'package-lock.json'), lock(version));
     const result = spawnSync(process.execPath, [helper, 'install'], {
       cwd: sibling,
@@ -136,7 +142,11 @@ it('pins a nested package when another worktree rolls its inventories', () => {
     existsSync(join(f.root, '.git', 'verity-dependencies', receipt.identity, 'node_modules')),
   ).toBe(true);
   expect(existsSync(pending)).toBe(true);
-  writeFileSync(join(app, 'package-lock.json'), lock('4.0.0'));
+  const inventories = readdirSync(join(f.root, '.git', 'verity-dependencies')).filter((name) =>
+    /^[a-f0-9]{64}$/.test(name),
+  );
+  expect(inventories).toHaveLength(3);
+  writeFileSync(join(app, 'package-lock.json'), lock('6.0.0'));
   const replacement = f.run('install', {}, '--package', 'app');
   expect(replacement.status, replacement.stderr).toBe(0);
   expect(existsSync(pending)).toBe(false);

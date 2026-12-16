@@ -312,7 +312,7 @@ function destinationsGone(common, gitDir, path, record) {
   });
 }
 
-export function protectedDependencyIdentities(common) {
+export function protectedDependencyIdentities(common, scan) {
   const worktrees = join(common, 'worktrees');
   const gitDirs = directoryEntries(worktrees)
     .filter((entry) => entry.isDirectory())
@@ -328,12 +328,25 @@ export function protectedDependencyIdentities(common) {
   }
   const identities = new Map();
   const protectLegacy = (path) => {
-    for (const candidate of directoryEntries(join(common, 'verity-dependencies'))) {
-      if (validDependencyIdentity(candidate.name)) identities.set(candidate.name, path);
+    const journal = lstatSync(path, { bigint: true });
+    const cache = join(common, 'verity-dependencies');
+    for (const candidate of directoryEntries(cache)) {
+      if (!validDependencyIdentity(candidate.name)) continue;
+      // A generation created after the journal cannot be its original.
+      // Unknown birth times, different devices and ties stay protected.
+      const directory = join(cache, candidate.name);
+      const stat = lstatSync(directory, { bigint: true });
+      if (stat.isDirectory() && stat.dev === journal.dev && stat.birthtimeNs > journal.ctimeNs) {
+        const receipt = readSmallJson(join(directory, 'node_modules', '.verity-install.json'));
+        if (receipt?.identity === candidate.name && typeof receipt.generation === 'string')
+          continue;
+      }
+      identities.set(candidate.name, path);
     }
   };
-  const installed = new Map();
-  installationReferences(common, installed);
+  const installed = scan?.installed ?? new Map();
+  const invalid = scan?.invalid ?? new Map();
+  if (!scan) installationReferences(common, installed, invalid);
   for (const gitDir of gitDirs) {
     for (const entry of directoryEntries(gitDir)) {
       const pending = /^verity-dependency-pending-([a-f0-9]{64})-[a-f0-9]{64}$/u.exec(entry.name);
@@ -361,6 +374,7 @@ export function protectedDependencyIdentities(common) {
           (!id && installed.has(key) && !installed.get(key))
         )
           throw recoveryInspectionError(path);
+        if (record.version === 3 && id) invalid.delete(key);
         // A missing or replaced receipt must not hide an ordinary installation.
         // Workspace-local trees rely on this record even without a root tree.
         if (
@@ -406,6 +420,8 @@ export function protectedDependencyIdentities(common) {
       }
     }
   }
+  for (const path of invalid.values())
+    throw new Error('Unreadable installation receipt at ' + path);
   return identities;
 }
 
@@ -1161,7 +1177,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
 
 // An ordinary installation can outlive both rolling slots. Only the server
 // can confirm that a comparison survives withdrawal of its central tree.
-function installationReferences(common, installed) {
+function installationReferences(common, installed, invalid) {
   const root = dirname(common);
   const references = new Map();
   let visited = 0;
@@ -1180,7 +1196,12 @@ function installationReferences(common, installed) {
     }
     const id = dependencyReceipt(tree);
     installed?.set(key, id);
-    if (!id) throw new Error('Unreadable installation receipt');
+    if (!id) {
+      // Only a matching activation journal can account for an invalid receipt.
+      // A second scan must include its pins even if the first scan saw a valid receipt.
+      invalid.set(key, receipt);
+      return;
+    }
     if (!references.has(id)) references.set(id, []);
     references.get(id).push(session);
   }
@@ -1208,7 +1229,15 @@ export async function pinnedInstallations(
   deadline = performance.now() + 55_000,
 ) {
   const pins = new Set();
-  for (const [identity, sessions] of installationReferences(common)) {
+  const installed = new Map();
+  const invalid = new Map();
+  const references = installationReferences(common, installed, invalid);
+  if (invalid.size) {
+    for (const identity of protectedDependencyIdentities(common, { installed, invalid }).keys())
+      pins.add(identity);
+  }
+  for (const [identity, sessions] of references) {
+    if (pins.has(identity)) continue;
     if (!candidates.includes(identity)) continue;
     pins.add(identity);
     if (performance.now() + 30_000 > deadline) {
