@@ -873,6 +873,18 @@ export async function recoverManagedUpdater(
             )
           )
             throw new Error('Recovered Server changed during readiness probe');
+          const route = options.cutover?.gateway
+            ? await options.cutover.gateway.status()
+            : await readManagedGatewayStatus(
+                options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET,
+              );
+          if (
+            route.backend.host !== host &&
+            route.backend.host !== status.backend.host &&
+            route.backend.host !== MANAGED_SERVER_NAME
+          )
+            throw new Error('Gateway changed during recovery');
+          restoreSelection = route.maintenance || route.backend.host !== host;
           if (pendingReadiness) await rmdir(readinessPath);
         }
         if (

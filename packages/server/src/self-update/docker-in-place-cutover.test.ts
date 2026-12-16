@@ -1212,7 +1212,8 @@ describe('standby promotion against a Server that answers the directive', () => 
 
   it('stops a standby that answered but does not serve', async () => {
     const { root, daemon, oldContainerId } = await prepared();
-    const deps = await standbyCutover(root, daemon, following());
+    const standby = following();
+    const deps = await standbyCutover(root, daemon, standby);
     daemon.exitCodes.set('verity-managed-probe-rollback-old-g1', 1);
     await deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'));
 
@@ -1220,6 +1221,7 @@ describe('standby promotion against a Server that answers the directive', () => 
       deps.activateOld(cutoverState(oldContainerId, 'rollback-activating-old')),
     ).rejects.toThrow(/readiness probe \(rollback-old\) failed/);
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('exited');
+    expect(standby.requested(OPERATION)).toBe('quiesced');
     daemon.exitCodes.delete('verity-managed-probe-rollback-old-g1');
     await deps.activateOld(cutoverState(oldContainerId, 'rollback-activating-old'));
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');

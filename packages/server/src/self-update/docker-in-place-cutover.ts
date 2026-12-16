@@ -888,11 +888,10 @@ export async function dockerStandbyPromotion(
         toImage: journal.previousDigest,
       });
       await predecessorRestart(state, restart);
-      await awaitStandby('serving');
-      // A prior readiness failure can stop an already acknowledged standby.
-      const old = await verifiedPredecessor(state);
-      if (!old.running) await docker.startContainer(old.id);
       try {
+        await awaitStandby('serving');
+        const old = await verifiedPredecessor(state);
+        if (!old.running) await docker.startContainer(old.id);
         await probe(
           state,
           'rollback-old',
@@ -902,6 +901,7 @@ export async function dockerStandbyPromotion(
           rollbackProbeUrl,
         );
       } catch (error) {
+        options.standby?.request(generationOperationId(journal.generation), 'quiesced');
         // Suppress `unless-stopped` restart churn while durable rollback remains
         // incomplete. A later recovery attempt starts this exact container again.
         await ignoreMissing(() => docker.stopContainer(state.oldContainerId));
