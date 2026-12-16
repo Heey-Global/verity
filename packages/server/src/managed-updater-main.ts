@@ -69,21 +69,11 @@ export async function startManagedUpdaterMain(): Promise<void> {
       console.log(`[self-update] ${message}`);
     },
   });
-  // An Updater that died mid-update left durable intent behind, and the
-  // journal is the only thing that knows how far it got. Finish that, then
-  // reconcile — both before the boundary opens, so a restart continues the
-  // operation instead of stranding it, and so the single slot is free again
-  // by the time a device retries.
-  // Shared between the control boundary, which publishes the directive and
-  // collects what the outgoing Server reports, and the cutover, which asks and
-  // then waits for it before promoting a candidate (ADR 0008 D9). Created here
-  // because it is the one thing both halves of this process look at.
+  // Publish standby before recovery so restarting Servers can establish
+  // lock eligibility. Keep new work closed until recovery finishes.
   const standby = createStandbyExchange();
-  const runner = await recoverManagedUpdater({
-    managedRoot: MANAGED_DEPLOYMENT_ROOT,
-    docker,
-    cutover: { standby },
-  });
+  let runner: Awaited<ReturnType<typeof recoverManagedUpdater>>;
+  let recovering = true;
   const peerGid = updaterPeerGid(await readManagedDeployment(MANAGED_DEPLOYMENT_ROOT));
   let matrixReconcilePending = false;
   let matrixReconcileRequested = false;
@@ -139,7 +129,10 @@ export async function startManagedUpdaterMain(): Promise<void> {
     // What the reconcile above concluded. An Updater that tolerated a running
     // Server on a drifted environment has to be able to say so, or the
     // tolerance is indistinguishable from not having looked.
-    reconcile: runner.reconcile,
+    recovering: () => recovering,
+    get reconcile() {
+      return recovering ? { status: 'unknown' as const } : runner.reconcile;
+    },
     // Read fresh on every request rather than captured once: the digest this
     // answers for changes underneath the boundary — a cutover swaps it — and a
     // value taken at startup would keep reporting the state that existed
@@ -170,6 +163,17 @@ export async function startManagedUpdaterMain(): Promise<void> {
       scheduleMatrixReconcile();
     },
   });
+  try {
+    runner = await recoverManagedUpdater({
+      managedRoot: MANAGED_DEPLOYMENT_ROOT,
+      docker,
+      cutover: { standby },
+    });
+    recovering = false;
+  } catch (error) {
+    await updater.close();
+    throw error;
+  }
   // Connector failures must not keep the update control socket offline.
   scheduleMatrixReconcile();
   // A successor can complete the predecessor's pending Staging provisioning
@@ -236,7 +240,7 @@ export async function startManagedUpdaterMain(): Promise<void> {
         cleaning = false;
       });
   };
-  // Startup recovery predates the socket. Allow two idle follower polls to
+  // Allow two idle follower polls to
   // acknowledge the journal directive before retrying a running predecessor.
   const afterSocket = setTimeout(cleanup, 5000);
   afterSocket.unref();

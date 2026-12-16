@@ -509,7 +509,15 @@ export async function recoverManagedUpdater(
         await refreshRetirementFence(options.managedRoot, options.docker, pinned);
       });
     }
-    if (journal?.phase === 'observing-candidate') return;
+    // Only the cutover state machine may route or start a generation mid-switch.
+    if (
+      journal &&
+      !['committed', 'reconciling-companions', 'completed', 'rolled-back', 'failed'].includes(
+        journal.phase,
+      ) &&
+      !isPreparingPhase(journal.phase)
+    )
+      return;
     const pending =
       journal !== null && !isTerminalOperationState(projectUpdateOperation(journal).state)
         ? journal

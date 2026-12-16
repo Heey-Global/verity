@@ -190,7 +190,7 @@ describe('opening the control-plane process lock', () => {
     const acknowledge = vi.fn(async () => true);
     const hold = vi
       .fn()
-      .mockRejectedValueOnce(new PostgresAdvisoryLockHeldError())
+
       .mockImplementation(async () => {
         expect(read).toHaveBeenCalledTimes(5);
         return lock;
@@ -205,7 +205,7 @@ describe('opening the control-plane process lock', () => {
     ).resolves.toBe(lock);
     expect(acknowledge).toHaveBeenCalledTimes(2);
     expect(acknowledge).toHaveBeenCalledWith(operationId, 'quiesced');
-    expect(hold).toHaveBeenCalledTimes(2);
+    expect(hold).toHaveBeenCalledTimes(1);
   });
 
   it('does not park the incoming generation on its own standby directive', async () => {

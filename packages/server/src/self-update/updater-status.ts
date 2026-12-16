@@ -274,6 +274,7 @@ export interface UpdaterStatusServerOptions {
    * records the answer and nothing can ask mid-`quiescing-old`, so the cutover
    * falls back to stopping the container.
    */
+  readonly recovering?: () => boolean;
   readonly standby?: StandbyExchange;
   /**
    * Host directory holding the agent-seed toolkit, mounted read-only. The
@@ -737,18 +738,8 @@ async function serveHandoffRequest(
 }
 
 /**
- * The standby directive (ADR 0008 D9), derived from the journal on every read.
- *
- * Almost nothing is stored: the phase already says whether the old generation is
- * supposed to be the control plane, so an Updater that crashed mid-cutover and
- * resumed republishes the same directive without reconciling anything. A
- * deployment with no journal at all has no cutover under way and therefore no
- * directive — which the Server reads as "serve", the state it is already in.
- *
- * The exception is the drain (see `standbyDirectiveForPhase`), and losing that
- * request to a restart is safe in the only direction that matters: the phase
- * alone reads as `serving`, so a standby resumes and the resumed cutover drains
- * and asks again.
+ * Derive standby from the durable journal and the live drain request.
+ * See standbyDirectiveForPhase for restart semantics.
  */
 async function resolveStandbyDirective(
   options: UpdaterStatusServerOptions,
@@ -892,6 +883,15 @@ async function serveUpdaterRequest(
   }
   if (!authorized(req.headers.authorization, options.token)) {
     res.writeHead(401).end(JSON.stringify({ error: 'unauthorized' }));
+    return;
+  }
+  if (
+    options.recovering?.() &&
+    req.method === 'POST' &&
+    path !== '/v1/standby' &&
+    !path.startsWith('/v1/handoff')
+  ) {
+    res.writeHead(503).end(JSON.stringify({ error: 'unavailable' }));
     return;
   }
   if (path === '/v1/update-channel') {

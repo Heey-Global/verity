@@ -156,7 +156,7 @@ export async function openControlPlaneProcessLock(
           await standby.client.acknowledge(parked, 'quiesced').catch(() => false);
         } else if (state.operationId === parked) parked = undefined;
       }
-      if (parked) {
+      if (state === undefined || parked) {
         await sleep(options.activationIntervalMs ?? 250);
         continue;
       }

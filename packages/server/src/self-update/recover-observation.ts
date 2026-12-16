@@ -39,7 +39,7 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     const { containerId, containerName: name } = journal.candidate;
     if (!(await absent(journal.previousContainerId))) return;
     const lost = await absent(containerId);
-    if (!lost && (await docker.inspectContainer(containerId)).running) return;
+
     const deployment = await readManagedDeployment(managedRoot);
     const { generation, deploymentId, targetDigest } = journal;
     const operationId = generationOperationId(generation);
@@ -105,7 +105,7 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     if (existing) await verify(existing);
     await (options.cutover?.activate ?? openActivationGate)(operationId, deployment.spec.user.gid);
     if (!lost) {
-      await docker.startContainer(containerId);
+      if (!(await verify(containerId)).running) await docker.startContainer(containerId);
       if (!(await verify(containerId)).running) throw new Error('Candidate failed to restart');
       return;
     }
