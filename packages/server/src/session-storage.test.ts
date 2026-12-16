@@ -875,7 +875,7 @@ describe('safe session storage reclamation', () => {
     });
     service.bind(
       async () => ({ ran: false }),
-      () => 'Managed dev server is active',
+      (_, id) => id !== null && 'Managed dev server is active',
     );
     await service.runOnce();
     const summary = sessionStorageDiagnostics(service.lastReport!);

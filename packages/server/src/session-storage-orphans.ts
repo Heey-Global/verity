@@ -36,6 +36,14 @@ export async function scanOrphans(input: {
       await input.reclaim(path);
     } catch (error) {
       input.blockers.push({ path, reason: error instanceof Error ? error.message : String(error) });
+      if (signal.aborted) {
+        const retry = JSON.stringify([projectId, null, path, 'retry']);
+        if (!visited.has(retry)) {
+          visited.add(retry);
+          return;
+        }
+        input.blockers.push({ path, reason: 'Orphan deferred after repeated interruptions' });
+      }
     }
     visited.add(key);
     if (signal.aborted) {

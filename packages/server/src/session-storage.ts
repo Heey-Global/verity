@@ -905,7 +905,7 @@ export class SessionStorage {
         if (held)
           report.blockers.push({
             path: projectRoot,
-            reason: typeof held === 'string' ? held : 'Project held',
+            reason: typeof held === 'string' ? 'Orphan scan held: ' + held : 'Project held',
           });
         return held;
       };

@@ -43,7 +43,19 @@ export async function saveSweep(
   truncated: boolean,
 ) {
   const value = { version: 1, visited: [...visited], cycle, blockers, truncated };
-  if (Buffer.byteLength(JSON.stringify(value)) > limit)
-    throw new Error('Storage checkpoint exceeds limit');
+  if (Buffer.byteLength(JSON.stringify(value)) > limit) {
+    // Retain the newest scheduling hints. Dropped hints cause rechecks only.
+    value.truncated = true;
+    value.blockers = [];
+    let remaining = limit - Buffer.byteLength(JSON.stringify({ ...value, visited: [] }));
+    const recent: string[] = [];
+    for (const key of value.visited.reverse()) {
+      const bytes = Buffer.byteLength(JSON.stringify(key)) + 1;
+      if (bytes > remaining) continue;
+      recent.push(key);
+      remaining -= bytes;
+    }
+    value.visited = recent.reverse();
+  }
   await atomicJson(path, value);
 }

@@ -302,3 +302,61 @@ it('counts linked allocation once even without blockers', async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('retries an orphan when cancellation threw during reclamation', async () => {
+  const { scanOrphans } = await import('./session-storage-orphans.js');
+  const path = '/repo/.verity-sessions/a';
+  const visited = new Set<string>();
+  let attempts = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const controller = new AbortController();
+    await scanOrphans({
+      root: '/repo',
+      projectId: 'p',
+      now: 100,
+      grace: 10,
+      old: { [path]: 1 },
+      paths: [path],
+      sessions: [],
+      visited,
+      signal: controller.signal,
+      blockers: [],
+      reclaim: async () => {
+        attempts++;
+        if (!pass) controller.abort();
+        controller.signal.throwIfAborted();
+      },
+    });
+  }
+  expect(attempts).toBe(2);
+});
+
+it('replaces stale checkpoint data when the saved set exceeds its budget', async () => {
+  const { saveSweep, restoreSweep } = await import('./session-storage-checkpoint.js');
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const file = join(root, 'checkpoint');
+    const cycle = {
+      startedAt: new Date().toISOString(),
+      passes: 1,
+      sessionsVisited: 0,
+      dependenciesRemoved: 0,
+      worktreesRetired: 0,
+      dependencyBytesRemoved: 0,
+    };
+    await saveSweep(file, new Set(['old']), cycle, [], false);
+    await saveSweep(
+      file,
+      new Set(['x'.repeat(1048576), 'latest']),
+      { ...cycle, passes: 2 },
+      [],
+      false,
+    );
+    const saved = await restoreSweep(file);
+    expect(saved?.cycle?.passes).toBe(2);
+    expect(saved?.truncated).toBe(true);
+    expect(saved?.visited).toContain('latest');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
