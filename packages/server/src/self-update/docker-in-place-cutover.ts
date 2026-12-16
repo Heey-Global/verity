@@ -539,8 +539,14 @@ export async function dockerStandbyPromotion(
   const store = createUpdateJournalCutoverStore(options.managedRoot, previousContainerId);
   const candidateHost = `verity-managed-server-g${String(journal.generation)}`;
   const resolvedOldHost = await nameOfContainer(docker, previousContainerId);
-  if (resolvedOldHost === undefined && journal.phase !== 'committed')
-    throw new Error('cutover cannot resolve the old Server identity');
+  if (resolvedOldHost === undefined && journal.phase !== 'committed') {
+    // A resumed observation can still verify the selected candidate when
+    // Docker confirms that retirement has already happened.
+    const gone =
+      journal.phase === 'observing-candidate' &&
+      (await docker.inspectContainer(previousContainerId).then(() => false, missing));
+    if (!gone) throw new Error('cutover cannot resolve the old Server identity');
+  }
   const oldHost = resolvedOldHost ?? 'verity-managed-server';
 
   // The outgoing process retains its key for rollback. Once observed, it
@@ -745,7 +751,7 @@ export async function dockerStandbyPromotion(
       const route = await gateway.status();
       if (route.maintenance || route.backend.host !== candidateHost)
         throw new Error('Candidate route changed during observation');
-      await predecessorRestart(state, 'no');
+      await ignoreMissing(() => predecessorRestart(state, 'no'));
     },
     retireOld: async () => {
       try {

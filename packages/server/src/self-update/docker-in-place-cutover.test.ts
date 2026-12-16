@@ -617,6 +617,29 @@ describe('standby promotion cutover', () => {
     expect(daemon.names()).toEqual([MANAGED_SERVER_NAME]);
   });
 
+  it.each([true, false])(
+    'commits when the predecessor disappears during observation (resume %s)',
+    async (resume) => {
+      const { root, daemon, oldContainerId } = await prepared();
+      const deps = await cutover(root, daemon);
+      await expect(
+        resumeUpdateCutover({
+          ...deps,
+          observeCandidate: async (state) => {
+            await daemon.docker.removeContainer(oldContainerId);
+            const current = resume ? await cutover(root, daemon) : deps;
+            await current.observeCandidate(state);
+          },
+        }),
+      ).resolves.toMatchObject({ phase: 'committed' });
+      expect(daemon.status('verity-managed-server-g1')).toBe('running');
+      expect(gateways.get(daemon)).toMatchObject({
+        maintenance: false,
+        backend: 'verity-managed-server-g1',
+      });
+    },
+  );
+
   it('refuses to start when the running Server cannot be identified', async () => {
     const { root, daemon, oldContainerId } = await prepared();
     await daemon.docker.removeContainer(oldContainerId);
