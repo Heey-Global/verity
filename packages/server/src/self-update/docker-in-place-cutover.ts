@@ -451,6 +451,7 @@ export async function dockerStandbyPromotion(
     const old = await docker.inspectContainer(state.oldContainerId);
     if (
       old.id !== previousContainerId ||
+      (await findNamed(docker, oldHost)) !== old.id ||
       old.id === state.candidateContainerId ||
       old.image !== journal.previousDigest ||
       old.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
@@ -650,11 +651,19 @@ export async function dockerStandbyPromotion(
         throw new Error('Predecessor cannot resume');
     },
     switchGatewayToOld: async (state) => {
+      const confirm = async () => {
+        const live = await verifiedPredecessor(state);
+        if (!live.running || live.status !== 'running')
+          throw new Error('Rollback Server unavailable');
+      };
+      await confirm();
       await rememberTarget();
       const status = await gateway.status();
       if (status.backend.host !== oldHost || status.maintenance) {
         if (!status.maintenance) await gateway.enterMaintenance();
+        await confirm();
         await gateway.switchBackend(oldHost);
+        await confirm();
         await gateway.leaveMaintenance();
       }
       await ignoreMissing(() => docker.removeContainer(state.candidateContainerId));
@@ -685,6 +694,8 @@ export async function dockerStandbyPromotion(
           before.id !== candidate.id ||
           candidate.id !== state.candidateContainerId ||
           !candidate.running ||
+          candidate.status !== 'running' ||
+          before.status !== 'running' ||
           candidate.image !== journal.targetDigest ||
           candidate.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
           candidate.labels[MANAGED_ROLE_LABEL] !== 'server' ||
@@ -768,7 +779,7 @@ export async function dockerStandbyPromotion(
       // A forward migration can outgrow the retained image while it is quiesced.
       // Never restore authority or resume its writers until that image proves
       // it can read the actual database, including after an interrupted rollback.
-      const retained = await docker.inspectContainer(state.oldContainerId);
+      const retained = await verifiedPredecessor(state);
       const database = retained.env?.find((entry) => entry.startsWith('DATABASE_URL='));
       if (!database || database === 'DATABASE_URL=')
         throw new Error('rollback schema proof requires the retained Server database');

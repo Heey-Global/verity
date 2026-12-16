@@ -720,11 +720,8 @@ export async function recoverManagedUpdater(
           const named = (await options.docker.listContainers!()).find((item) =>
             item.names?.includes(host),
           );
-          if (
-            !pendingReadiness &&
-            named &&
-            !(await options.docker.inspectContainer(named.id)).running
-          ) {
+          const initial = named ? await options.docker.inspectContainer(named.id) : undefined;
+          if (!pendingReadiness && initial && (!initial.running || initial.status !== 'running')) {
             await mkdir(readinessPath, { mode: 0o700 });
             pendingReadiness = true;
           }
@@ -762,6 +759,7 @@ export async function recoverManagedUpdater(
             deployment.spec.deploymentId !== journal.deploymentId ||
             live.image !== (rollback ? journal.previousDigest : journal.targetDigest) ||
             !live.running ||
+            live.status !== 'running' ||
             live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
             live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
             (rollback
@@ -822,6 +820,7 @@ export async function recoverManagedUpdater(
           const after = await options.docker.inspectContainer(reconciled.containerId);
           if (
             !after.running ||
+            after.status !== 'running' ||
             after.id !== before.id ||
             after.startedAt !== before.startedAt ||
             !(await options.docker.listContainers!()).some(
@@ -844,6 +843,7 @@ export async function recoverManagedUpdater(
             if (
               !identity ||
               !live.running ||
+              live.status !== 'running' ||
               live.image !== journal.targetDigest ||
               live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
               live.labels[MANAGED_ROLE_LABEL] !== 'server' ||

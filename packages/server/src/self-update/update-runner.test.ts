@@ -769,6 +769,23 @@ describe('updater startup recovery', () => {
       expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
     },
   );
+  it.each(['paused', 'restarting'])(
+    'does not accept a %s Server even with the Docker running flag',
+    async (status) => {
+      const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+      await journalled(root);
+      const configured = options(root, daemon);
+      await createUpdateRunner(configured).run();
+      const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+      vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+        const live = await inspect(id);
+        return id === daemon.find('verity-managed-server-g1')
+          ? { ...live, running: true, status }
+          : live;
+      });
+      await expect(recoverManagedUpdater(configured)).rejects.toThrow();
+    },
+  );
   it('retries failed readiness after a same-ID restart', async () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);

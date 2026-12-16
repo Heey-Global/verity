@@ -684,6 +684,26 @@ describe('standby promotion cutover', () => {
     ).resolves.toMatchObject({ phase: 'committed' });
     expect(gateways.get(daemon)?.backend).toBe('verity-managed-server-g2');
   });
+  it('preserves the candidate when the rollback hostname changes owners', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await cutover(root, daemon);
+    const list = vi.mocked(daemon.docker.listContainers!).getMockImplementation()!;
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async () => {
+          vi.mocked(daemon.docker.listContainers!).mockImplementation(async () =>
+            (await list()).map((item) =>
+              item.id === oldContainerId ? { ...item, id: 'f'.repeat(64) } : item,
+            ),
+          );
+          throw new Error('failed observation');
+        },
+      }),
+    ).rejects.toThrow('failed observation');
+    expect((await readUpdateJournal(root))?.phase).toBe('observing-candidate');
+    expect(daemon.status('verity-managed-server-g1')).toBe('running');
+  });
   it('observes under restored traffic before committing', async () => {
     const { root, daemon } = await prepared();
     let observing = false;
