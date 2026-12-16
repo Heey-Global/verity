@@ -881,6 +881,7 @@ export function createManagedProbe(
     });
     const deadlineMs = timeoutMs + probeGraceMs;
     const diagnostics = async (): Promise<string> => {
+      if (role === 'recovery') return 'Recovery probe failed';
       const probeLogs = await docker.containerLogs!(created.id, 50).catch(
         () => 'the probe container produced no logs',
       );

@@ -160,7 +160,7 @@ function project(server: string, raw: string) {
   return {
     server,
     entries: entries.slice(-250),
-    truncated: raw.startsWith(TRUNCATED) || entries.length > 250,
+    truncated: raw.startsWith(TRUNCATED) || raw.endsWith('\n[truncated]\n') || entries.length > 250,
   };
 }
 

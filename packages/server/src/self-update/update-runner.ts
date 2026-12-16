@@ -770,7 +770,7 @@ export async function recoverManagedUpdater(
           deployment.managed &&
           (restoreSelection ||
             rebuiltRollback ||
-            (journal.phase === 'completed' &&
+            (['completed', 'committed', 'reconciling-companions'].includes(journal.phase) &&
               ((await options.docker.listContainers!()).some(
                 (item) => item.id === journal.previousContainerId,
               ) ||
@@ -793,7 +793,9 @@ export async function recoverManagedUpdater(
             options.cutover?.readinessTimeoutMs ?? 120000,
             host,
             deployment.spec.image,
-          );
+          ).catch(() => {
+            throw new Error('Recovered Server readiness probe failed');
+          });
           const after = await options.docker.inspectContainer(reconciled.containerId);
           if (
             !after.running ||

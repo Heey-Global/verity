@@ -742,23 +742,30 @@ describe('updater startup recovery', () => {
     },
   );
 
-  it('retries readiness during stalled companion reconciliation instead of leaving maintenance stranded', async () => {
-    const { root, daemon } = await adoptedDeployment('update-runner-recovery');
-    await journalled(root);
-    const configured = {
-      ...options(root, daemon),
-      reconcileCompanions: async () => {
-        throw new Error('stalled');
-      },
-    };
-    await createUpdateRunner(configured).run();
-    await configured.cutover.gateway.enterMaintenance();
-    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
-    await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
-    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
-    await recoverManagedUpdater(configured);
-    expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
-  });
+  it.each([true, false])(
+    'retries readiness during stalled companion reconciliation (maintenance %s)',
+    async (maintenance) => {
+      const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+      await journalled(root);
+      const configured = {
+        ...options(root, daemon),
+        reconcileCompanions: async () => {
+          throw new Error('stalled');
+        },
+      };
+      await createUpdateRunner(configured).run();
+      if (maintenance) await configured.cutover.gateway.enterMaintenance();
+      else await daemon.docker.removeContainer(daemon.find('verity-managed-server-g1')!);
+      daemon.logs.set('verity-managed-server-g1', 'private startup log');
+      daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
+      const failure = await recoverManagedUpdater(configured).catch((error: unknown) => error);
+      expect(failure).toEqual(new Error('Recovered Server readiness probe failed'));
+      expect(failure).not.toHaveProperty('diagnostics');
+      daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
+      await recoverManagedUpdater(configured);
+      expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
+    },
+  );
   it('keeps maintenance until the recovered generation passes readiness', async () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);
