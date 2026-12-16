@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { EventStore } from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -81,7 +82,22 @@ export function registerDependencyCapacityRoute(
     try {
       if ('identity' in parsed.data) {
         if (!deps.storage) return reply.code(409).send({ error: 'Comparison proofs unavailable' });
-        const proof = await deps.storage.inventoryProof(session, parsed.data, authorized);
+        // Both halves of a witness must originate from the same broker binding.
+        const id = createHash('sha256')
+          .update(
+            JSON.stringify([
+              binding.projectId,
+              binding.containerGeneration,
+              parsed.data.sessionId,
+              parsed.data.id,
+            ]),
+          )
+          .digest('hex');
+        const proof = await deps.storage.inventoryProof(
+          session,
+          { ...parsed.data, id },
+          authorized,
+        );
         if (!(await authorized())) return reply.code(401).send({ error: 'unauthorized' });
         return proof;
       }

@@ -1480,7 +1480,7 @@ async function main(action, repository, root) {
         for (const { copy, destination } of workspaceCopies) renameSync(copy, destination);
         renameSync(candidate, modules);
         if (!ready()) throw new Error('Activated dependencies failed completeness validation.');
-        await recordActivation(
+        const journaled = await recordActivation(
           gitDir,
           root,
           placed,
@@ -1496,10 +1496,7 @@ async function main(action, repository, root) {
           activationScope,
           currentIdentity,
         )
-          .then(() => {
-            if (placed !== undefined)
-              reconcileActivationPins(gitDir, activationScope, root, recorded);
-          })
+          .then(() => true)
           .catch((error) => {
             // The record only lets a later change discard this copy; without it the
             // copy is preserved as before, so its failure never fails activation.
@@ -1507,6 +1504,13 @@ async function main(action, repository, root) {
           });
         if (proof) await witnessInstallation(currentIdentity, proof);
         discardUnchanged();
+        if (journaled) {
+          try {
+            reconcileActivationPins(gitDir, activationScope, root, recorded);
+          } catch (error) {
+            console.warn('Could not reconcile dependency pins: ' + error.message);
+          }
+        }
         console.log(
           'Activated compatible central dependencies; copied independent files and restored session workspace links.',
         );
