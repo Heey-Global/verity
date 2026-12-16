@@ -5,7 +5,7 @@ import {
   type SecretUse,
 } from '@verity/mobile';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import { Modal, Platform, View } from 'react-native';
+import { Modal, Platform, useWindowDimensions, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useSignedSecretApproval } from '../../hooks/useSignedSecretApproval';
@@ -39,6 +39,7 @@ export function DevServerApprovalHost({ preview = false }: { preview?: boolean }
 }
 
 function UnsignedApproval({ request }: { request: DevServerApprovalRequest }) {
+  const { height } = useWindowDimensions();
   const { seen, options, delivery, resolve } = request;
   const cancel = () => resolve(null);
   const bindings = new Map<string, string[]>();
@@ -53,6 +54,7 @@ function UnsignedApproval({ request }: { request: DevServerApprovalRequest }) {
       <View style={styles.backdrop} accessibilityViewIsModal onAccessibilityEscape={cancel}>
         <ApprovalCard
           pinned
+          maxHeight={height * 0.9}
           collapsible={false}
           leading={{ icon: seen.secretBindings ? 'lock' : 'server' }}
           title={options.title}
@@ -123,6 +125,7 @@ function UnsignedApproval({ request }: { request: DevServerApprovalRequest }) {
 }
 
 function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
+  const { height } = useWindowDimensions();
   const { server, seen, client, sessionId, approve, resolve } = request;
   const card = useMemo(() => devServerProtectedCard(server), [server]);
   const delivery = request.delivery;
@@ -160,6 +163,7 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
     <Modal transparent animationType="fade" onRequestClose={deny}>
       <View style={styles.backdrop} accessibilityViewIsModal onAccessibilityEscape={deny}>
         <SecretApprovalCard
+          maxHeight={height * 0.9}
           rawCommand={seen.command}
           sourceDescription={managedServerSources(seen)}
           title={`Start ${server.name}`}

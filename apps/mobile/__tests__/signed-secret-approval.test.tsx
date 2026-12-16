@@ -5,7 +5,7 @@ jest.mock('../lib/approvalDevices', () => ({
   signSecretUse: jest.fn(),
   enrollFirstApprovalDevice: jest.fn(),
 }));
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ManagedDevServer } from '@verity/mobile';
 import { Alert } from 'react-native';
 
@@ -287,4 +287,42 @@ it('says when a dev server needs Face ID again', async () => {
     block(devServer({ instance: ran, deviceApprovalExpiresAt: '2026-12-12T22:00:00Z' })),
   );
   expect(screen.getByText('Starts the server on your network')).toBeTruthy();
+});
+
+it('keeps server retry details scrollable and direct credentials beside the action', async () => {
+  readiness.mockResolvedValue({ state: 'ready' });
+  sign.mockRejectedValueOnce(new Error('Signing failed'));
+  const server = devServer({
+    secretBindings: [
+      ...devServer().secretBindings,
+      { secretAlias: 'EXPO_TOKEN', env: 'EXPO_TOKEN' },
+    ],
+    secretDelivery: [
+      { reference: 'STRIPE_SECRET_KEY', delivery: 'placeholder', destinations: ['api.stripe.com'] },
+      { reference: 'EXPO_TOKEN', delivery: 'plaintext', reason: 'no_destinations' },
+    ],
+  });
+  await render(<DevServerApprovalHost />);
+  let result!: ReturnType<typeof confirmAndApproveManagedServer>;
+  await act(async () => {
+    result = confirmAndApproveManagedServer(
+      { approveManagedDevServer: jest.fn() },
+      'session-1',
+      server,
+      managedServerApproval(server),
+      { title: 'Allow?', action: 'Allow', warning: 'Network access warning' },
+    );
+  });
+  const retry = () => screen.getByRole('button', { name: 'Share credentials with Face ID' });
+  await fireEvent.press(retry());
+  const body = within(screen.getByTestId('secret-approval-body'));
+  expect(body.getByText('Not approved')).toBeTruthy();
+  expect(body.getByText('Network access warning')).toBeTruthy();
+  expect(body.getByText('Starts and restarts for 12 hours')).toBeTruthy();
+  expect(body.getByText(server.command)).toBeTruthy();
+  expect(body.queryByText('EXPO_TOKEN')).toBeNull();
+  expect(screen.getByText('EXPO_TOKEN')).toBeTruthy();
+  expect(retry()).toBeEnabled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
+  await expect(result).resolves.toBeNull();
 });
