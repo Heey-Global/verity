@@ -135,7 +135,8 @@ export async function recoverObservation(
         live.labels['verity.generation'] !== String(generation) ||
         // A previously adopted replacement retains its generation operation label.
         (live.labels['verity.update-id'] !== operationId &&
-          (id !== containerId || live.labels['verity.update-id'] !== journal.updateId)) ||
+          ((!gated && id !== containerId) ||
+            live.labels['verity.update-id'] !== journal.updateId)) ||
         !live.env?.includes('VERITY_UPDATE_ID=' + operationId)
       )
         throw new Error('Unverified replacement Server');

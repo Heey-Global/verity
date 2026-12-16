@@ -753,7 +753,7 @@ export async function recoverManagedUpdater(
         let pendingReadiness = false;
         if (
           journal &&
-          ['completed', 'committed', 'reconciling-companions', 'rolled-back'].includes(
+          ['failed', 'completed', 'committed', 'reconciling-companions', 'rolled-back'].includes(
             journal.phase,
           )
         ) {
@@ -762,7 +762,7 @@ export async function recoverManagedUpdater(
             item.names?.includes(host),
           );
           const initial = named ? await options.docker.inspectContainer(named.id) : undefined;
-          if (!pendingReadiness && initial && (!initial.running || initial.status !== 'running')) {
+          if (!pendingReadiness && (!initial?.running || initial.status !== 'running')) {
             await mkdir(readinessPath, { mode: 0o700 });
             pendingReadiness = true;
           }
