@@ -568,6 +568,12 @@ describe('update runner', () => {
     expect(await readUpdateJournal(root)).toMatchObject({ phase: 'standby' });
 
     if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
+    if (lost) {
+      daemon.exitCodes.set('verity-managed-probe-incumbent-g1', 1);
+      await runner(root, daemon).run();
+      expect((await readUpdateJournal(root))?.phase).toBe('standby');
+      daemon.exitCodes.set('verity-managed-probe-incumbent-g1', 0);
+    }
     const log: string[] = [];
     await runner(root, daemon, log).run();
 

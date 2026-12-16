@@ -543,7 +543,13 @@ export async function dockerStandbyPromotion(
         // routing to it would send every request into a process that answers
         // none. So the directive is taken back first, and only a standby that
         // says it serves again reopens the Gateway.
-        if (old?.running === true && (await withdrawQuiesceRequest())) {
+        if (
+          old?.running === true &&
+          old.status === 'running' &&
+          (wasInMaintenance && options.standby
+            ? await awaitStandby('serving')
+            : await withdrawQuiesceRequest())
+        ) {
           try {
             if (old.restartPolicy !== restart) await predecessorRestart(state, restart);
             await gateway.leaveMaintenance();

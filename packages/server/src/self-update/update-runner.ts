@@ -945,7 +945,12 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
           options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET,
         );
   const host = (await route()).backend.host;
-  if ((await docker.listContainers!()).some((item) => item.names?.includes(host))) return;
+  const prefix = '.standby-recovery-g' + String(journal.generation) + '-';
+  const pending = (await readdir(managedRoot)).filter((n) => n.startsWith(prefix));
+  if (pending.some((n) => n !== prefix + host))
+    throw new Error('Pending standby recovery route changed');
+  const existing = (await docker.listContainers!()).find((item) => item.names?.includes(host));
+  if (existing && !pending.length) return;
   await withUpdateJournalLease(managedRoot, async () => {
     const current = await readUpdateJournal(managedRoot);
     const deployment = await readManagedDeployment(managedRoot);
@@ -976,18 +981,20 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
         (item) =>
           item.id === candidate.id && item.names?.includes(journal.candidate!.containerName),
       ) ||
-      items.some(
-        (item) =>
-          item.names?.includes(host) ||
-          (item.id !== candidate.id &&
+      items.some((item) =>
+        item.names?.includes(host)
+          ? item.id !== existing?.id
+          : item.id !== candidate.id &&
             item.labels?.[MANAGED_DEPLOYMENT_LABEL] === journal.deploymentId &&
-            item.labels[MANAGED_ROLE_LABEL] === 'server'),
+            item.labels[MANAGED_ROLE_LABEL] === 'server',
       )
     )
       throw new Error('Ambiguous standby recovery');
     const identity = generation
       ? { generation, name: host, operationId: generationOperationId(generation) }
       : undefined;
+    const pin = join(managedRoot, prefix + host);
+    if (!pending.length) await mkdir(pin, { mode: 0o700 });
     const restored = await reconcileManagedServer({
       managedRoot,
       docker,
@@ -1000,6 +1007,8 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
         identity.operationId,
         deployment.spec.user.gid,
       );
+    await options.recoverPostgres?.();
+    const before = await docker.inspectContainer(restored.containerId);
     await createManagedProbe(docker, deployment, journal)(
       { candidateContainerId: restored.containerId, candidateGeneration: journal.generation },
       'incumbent',
@@ -1009,12 +1018,20 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
     ).catch(() => {
       throw new Error('Incumbent readiness probe failed');
     });
+    const live = await docker.inspectContainer(restored.containerId);
     if (
+      !before.running ||
+      !before.startedAt ||
+      before.startedAt !== live.startedAt ||
+      !live.running ||
+      live.status !== 'running' ||
+      live.image !== journal.previousDigest ||
       (await route()).backend.host !== host ||
       !(await docker.listContainers!()).some(
         (item) => item.id === restored.containerId && item.names?.includes(host),
       )
     )
       throw new Error('Standby route changed');
+    await rmdir(pin);
   });
 }
