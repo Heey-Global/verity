@@ -37,7 +37,20 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     )
       throw new Error('Observation changed');
     const { containerId, containerName: name } = journal.candidate;
-    if (!(await absent(journal.previousContainerId))) return;
+    const previous = journal.previousContainerId;
+    const unavailable = async () => {
+      if (await absent(previous)) return true;
+      const old = await docker.inspectContainer(previous);
+      return (
+        old.id === previous &&
+        !old.running &&
+        old.status === 'dead' &&
+        old.image === journal.previousDigest &&
+        old.labels?.[MANAGED_DEPLOYMENT_LABEL] === journal.deploymentId &&
+        old.labels[MANAGED_ROLE_LABEL] === 'server'
+      );
+    };
+    if (!(await unavailable())) return;
     const lost = await absent(containerId);
 
     const deployment = await readManagedDeployment(managedRoot);
@@ -121,7 +134,7 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
       !(await verify(result.containerId)).running ||
       result.drift?.length ||
       (result.containerId !== containerId && !(await absent(containerId))) ||
-      !(await absent(journal.previousContainerId))
+      !(await unavailable())
     )
       throw new Error('Replacement Server changed during recovery');
     if (result.containerId !== containerId)

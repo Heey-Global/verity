@@ -657,7 +657,25 @@ export async function recoverManagedUpdater(
         if (rollback && original && !original.names?.includes(host))
           throw new Error('Rollback route differs from predecessor');
         const pin = join(options.managedRoot, prefix + host);
-        if (rollback && original && !pinned) await mkdir(pin, { mode: 0o700 });
+        if (rollback && !pinned) {
+          if (!original) {
+            // A persisted rollback route can identify an absent predecessor. Never
+            // infer ownership of an existing same-name replacement from the route.
+            const inventory = await options.docker.listContainers!();
+            if (
+              !deployment.managed ||
+              deployment.spec.image !== journal.previousDigest ||
+              deployment.spec.deploymentId !== journal.deploymentId ||
+              status.backend.host !== host ||
+              (identity && identity.generation >= journal.generation) ||
+              inventory.some(
+                (item) => item.names?.includes(host) || item.id === journal.previousContainerId,
+              )
+            )
+              throw new Error('Unverified missing rollback predecessor');
+          }
+          await mkdir(pin, { mode: 0o700 });
+        }
         const reconciled = await reconcileManagedServer({
           managedRoot: options.managedRoot,
           allowDiagnosticMountMigration: pending === null,
@@ -686,7 +704,7 @@ export async function recoverManagedUpdater(
             live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
             (rollback
               ? (rebuiltRollback &&
-                  ((!pinned && (!original || reconciled.action !== 'created')) ||
+                  ((!pinned && reconciled.action !== 'created') ||
                     live.id !== reconciled.containerId ||
                     (identity !== undefined &&
                       (live.labels['verity.update-id'] !== identity.operationId ||
@@ -708,7 +726,7 @@ export async function recoverManagedUpdater(
             });
           restoreSelection = status.maintenance || restoreSelection;
         }
-        if (rollback && (original || pinned)) await rmdir(pin);
+        if (rollback) await rmdir(pin);
         if (restoreSelection) {
           const gateway = options.cutover?.gateway;
           const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;

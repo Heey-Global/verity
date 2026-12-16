@@ -223,7 +223,11 @@ describe('standby promotion cutover', () => {
     });
     await daemon.docker.stopContainer(leftover.id);
     // Created but never started: possibly a concurrent repair's, so it stays.
-    await daemon.docker.createContainer({ ...serverSpec, name: 'verity-managed-server-g6' });
+    await daemon.docker.createContainer({
+      ...serverSpec,
+      name: 'verity-managed-server-g6',
+      labels: { ...serverSpec.labels, 'verity.generation': '6' },
+    });
     // A running Server under another name is not this cutover's to stop.
     const running = await daemon.docker.createContainer({
       ...serverSpec,
