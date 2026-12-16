@@ -783,7 +783,7 @@ describe('updater startup recovery', () => {
     expect(daemon.names().sort()).toEqual([MANAGED_SERVER_NAME, 'verity-managed-server-g1'].sort());
   });
 
-  it('leaves maintenance after switching back to a numbered predecessor', async () => {
+  it.each([true, false])('leaves maintenance after rollback (rebuild %s)', async (rebuild) => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);
     const configured = options(root, daemon);
@@ -800,8 +800,24 @@ describe('updater startup recovery', () => {
     daemon.exitCodes.set('verity-managed-probe-ready-g2', 1);
     await createUpdateRunner(configured).run();
     expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+    if (rebuild) {
+      await daemon.docker.stopContainer(daemon.find('verity-managed-server-g1')!);
+      configured.environment = { ...ENVIRONMENT, DATABASE_URL: 'postgres://changed' };
+      await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
+    }
     await configured.cutover.gateway.enterMaintenance();
+    if (rebuild) {
+      const start = vi.mocked(daemon.docker.startContainer).getMockImplementation()!;
+      vi.mocked(daemon.docker.startContainer).mockImplementationOnce(async (id) => {
+        await start(id);
+        throw new Error('interrupted after start');
+      });
+      await expect(recoverManagedUpdater(configured)).rejects.toThrow('interrupted after start');
+    }
     await recoverManagedUpdater(configured);
+    expect((await readUpdateJournal(root))?.previousContainerId).toBe(
+      daemon.find('verity-managed-server-g1'),
+    );
     expect(await configured.cutover.gateway.status()).toMatchObject({
       maintenance: false,
       backend: { host: 'verity-managed-server-g1' },

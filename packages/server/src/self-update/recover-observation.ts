@@ -1,7 +1,7 @@
 import type { UpdateRunnerOptions } from './update-runner.js';
 import {
   readUpdateJournal,
-  replaceObservedCandidate,
+  replaceRecoveredServer,
   withUpdateJournalLease,
   type UpdateJournal,
 } from './update-journal.js';
@@ -125,6 +125,6 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     )
       throw new Error('Replacement Server changed during recovery');
     if (result.containerId !== containerId)
-      await replaceObservedCandidate(managedRoot, journal, result.containerId);
+      await replaceRecoveredServer(managedRoot, journal, result.containerId, 'observing-candidate');
   });
 }

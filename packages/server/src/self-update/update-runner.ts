@@ -1,3 +1,5 @@
+import { mkdir, readdir, rmdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { recoverObservation } from './recover-observation.js';
 import { recoverRetirement, refreshRetirementFence } from './retirement.js';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -23,6 +25,7 @@ import {
 } from './managed-server-owner.js';
 import { resumeUpdateCutover } from './update-cutover.js';
 import {
+  replaceRecoveredServer,
   advanceCompanionReconciliation,
   failUpdate,
   readUpdateJournal,
@@ -553,6 +556,24 @@ export async function recoverManagedUpdater(
         let host = status.backend.host;
         let restoreSelection = false;
         let bootstrapRollbackContainerId: string | undefined;
+        // Pin the verified rollback name across a crash between Docker
+        // replacement and the journal ID update. A new checksum invalidates it.
+        const rollback = journal?.phase === 'rolled-back';
+        const prefix = '.rollback-' + (journal?.checksum ?? '') + '-';
+        const pins = rollback
+          ? (await readdir(options.managedRoot)).filter((n) => n.startsWith(prefix))
+          : [];
+        const pinned = pins[0]?.slice(prefix.length);
+        if (
+          pins.length > 1 ||
+          (pinned && !/^verity-managed-server(?:-g[1-9][0-9]*)?$/u.test(pinned))
+        )
+          throw new Error('Invalid rollback recovery pin');
+        if (pinned && host === MANAGED_SERVER_NAME && host !== pinned) {
+          host = pinned;
+          restoreSelection = true;
+        }
+        if (pinned && host !== pinned) throw new Error('Rollback recovery route changed');
         if (host === MANAGED_SERVER_NAME) {
           const deployment = await readManagedDeployment(options.managedRoot);
           if (!deployment.managed) throw new Error('Managed Server authority is unavailable');
@@ -628,6 +649,15 @@ export async function recoverManagedUpdater(
             deployment.spec.user.gid,
           );
         }
+        const original = rollback
+          ? (await options.docker.listContainers!()).find(
+              (item) => item.id === journal.previousContainerId,
+            )
+          : undefined;
+        if (rollback && original && !original.names?.includes(host))
+          throw new Error('Rollback route differs from predecessor');
+        const pin = join(options.managedRoot, prefix + host);
+        if (rollback && original && !pinned) await mkdir(pin, { mode: 0o700 });
         const reconciled = await reconcileManagedServer({
           managedRoot: options.managedRoot,
           allowDiagnosticMountMigration: pending === null,
@@ -638,9 +668,9 @@ export async function recoverManagedUpdater(
           ...(bootstrapRollbackContainerId === undefined ? {} : { bootstrapRollbackContainerId }),
         });
         // Restore only the journal-selected side of an interrupted switch.
-        const rollback = journal?.phase === 'rolled-back';
+        const rebuiltRollback = rollback && reconciled.containerId !== journal.previousContainerId;
         if (
-          (status.maintenance || restoreSelection) &&
+          (status.maintenance || restoreSelection || rebuiltRollback) &&
           journal &&
           (rollback ||
             (journal.candidate?.containerName === host &&
@@ -655,14 +685,30 @@ export async function recoverManagedUpdater(
             live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
             live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
             (rollback
-              ? live.id !== journal.previousContainerId ||
+              ? (rebuiltRollback &&
+                  ((!pinned && (!original || reconciled.action !== 'created')) ||
+                    live.id !== reconciled.containerId ||
+                    (identity !== undefined &&
+                      (live.labels['verity.update-id'] !== identity.operationId ||
+                        !live.env?.includes('VERITY_UPDATE_ID=' + identity.operationId))))) ||
                 live.labels['verity.generation'] !== match?.[1]
               : live.labels['verity.generation'] !== String(journal.generation) ||
                 host !== 'verity-managed-server-g' + String(journal.generation))
           )
             throw new Error('Unverified maintenance recovery');
-          restoreSelection = true;
+          if (rebuiltRollback)
+            await withUpdateJournalLease(options.managedRoot, async () => {
+              const items = await options.docker.listContainers!();
+              if (
+                items.some((item) => item.id === journal.previousContainerId) ||
+                !items.some((item) => item.id === live.id && item.names?.includes(host))
+              )
+                throw new Error('Rollback replacement changed');
+              await replaceRecoveredServer(options.managedRoot, journal, live.id, 'rolled-back');
+            });
+          restoreSelection = status.maintenance || restoreSelection;
         }
+        if (rollback && (original || pinned)) await rmdir(pin);
         if (restoreSelection) {
           const gateway = options.cutover?.gateway;
           const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;

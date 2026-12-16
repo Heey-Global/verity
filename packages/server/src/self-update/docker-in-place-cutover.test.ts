@@ -641,14 +641,21 @@ describe('standby promotion cutover', () => {
     },
   );
 
-  it('keeps the candidate running and observation retryable when gateway repair fails without a predecessor', async () => {
+  it.each(['gone', 'dead'])('keeps observation retryable with a %s predecessor', async (mode) => {
     const { root, daemon, oldContainerId } = await prepared();
     const deps = await cutover(root, daemon);
     await expect(
       resumeUpdateCutover({
         ...deps,
         observeCandidate: async (state) => {
-          await daemon.docker.removeContainer(oldContainerId);
+          if (mode === 'gone') await daemon.docker.removeContainer(oldContainerId);
+          else {
+            const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+            vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+              const live = await inspect(id);
+              return id === oldContainerId ? { ...live, running: false, status: 'dead' } : live;
+            });
+          }
           gateways.get(daemon)!.backend = 'unknown';
           await deps.observeCandidate(state);
         },

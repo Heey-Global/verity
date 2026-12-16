@@ -738,7 +738,9 @@ export async function dockerStandbyPromotion(
     },
     switchGatewayToCandidate,
     verifyRollbackTarget: async (state) => {
-      await verifiedPredecessor(state);
+      const old = await verifiedPredecessor(state);
+      if (!['running', 'exited', 'created'].includes(old.status ?? ''))
+        throw new Error('Predecessor cannot resume');
     },
     switchGatewayToOld: async (state) => {
       const status = await gateway.status();
