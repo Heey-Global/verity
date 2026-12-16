@@ -538,6 +538,11 @@ export async function dockerStandbyPromotion(
         throw new Error('Unconfirmed candidate route');
     }
   };
+  const verifyRollbackTarget = async (state: CutoverState) => {
+    const old = await verifiedPredecessor(state);
+    if (!['running', 'exited', 'created'].includes(old.status ?? ''))
+      throw new Error('Predecessor cannot resume');
+  };
   const switchGatewayToCandidate = async (state: CutoverState) => {
     await confirmCandidate(state, readyStart);
     const status = await gateway.status();
@@ -726,11 +731,7 @@ export async function dockerStandbyPromotion(
       if (!status.maintenance) await gateway.enterMaintenance();
     },
     switchGatewayToCandidate,
-    verifyRollbackTarget: async (state) => {
-      const old = await verifiedPredecessor(state);
-      if (!['running', 'exited', 'created'].includes(old.status ?? ''))
-        throw new Error('Predecessor cannot resume');
-    },
+    verifyRollbackTarget,
     switchGatewayToOld: async (state) => {
       // The phase is entered only after schema proof and resealing. An
       // interrupted switch can nevertheless leave the restored process down.
@@ -842,6 +843,7 @@ export async function dockerStandbyPromotion(
         inspect.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId
       )
         return;
+      await verifyRollbackTarget(state);
       await ignoreMissing(() => docker.stopContainer(inspect.id));
     },
 

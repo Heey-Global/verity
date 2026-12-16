@@ -575,6 +575,7 @@ export async function recoverManagedUpdater(
             : await options.cutover.gateway.status();
         let host = status.backend.host;
         let restoreSelection = false;
+        let verifiedStart: string | undefined;
         let bootstrapRollbackContainerId: string | undefined;
         // Pin the verified rollback name across a crash between Docker
         // replacement and the journal ID update. The operation ID survives journal replacement.
@@ -890,6 +891,7 @@ export async function recoverManagedUpdater(
             route.backend.host !== MANAGED_SERVER_NAME
           )
             throw new Error('Gateway changed during recovery');
+          verifiedStart = before.startedAt;
           restoreSelection = route.maintenance || route.backend.host !== host;
           if (pendingReadiness) await rmdir(readinessPath);
         }
@@ -939,23 +941,8 @@ export async function recoverManagedUpdater(
             );
           });
         if (rollback) await rmdir(pin);
-        if (restoreSelection) {
-          const gateway = options.cutover?.gateway;
-          const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
-          if (gateway) {
-            await gateway.enterMaintenance();
-            await gateway.switchBackend(host);
-            await gateway.leaveMaintenance();
-          } else {
-            await enterManagedGatewayMaintenance(socket);
-            await switchManagedGatewayBackend(socket, {
-              host,
-              publicPort: 8082,
-              internalPort: 8083,
-            });
-            await leaveManagedGatewayMaintenance(socket);
-          }
-        }
+        if (restoreSelection)
+          await restoreVerifiedRoute(options, host, reconciled.containerId, verifiedStart);
         reconcile = verdict(reconciled);
         reportDrift(reconcile);
         if (journal?.phase === 'completed') {
@@ -1176,21 +1163,8 @@ async function restoreMissingIncumbent(
       )
     )
       throw new Error('Standby route changed');
-    if (routed !== host || (await route()).maintenance) {
-      const gateway = options.cutover?.gateway;
-      const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
-      if (gateway) {
-        await gateway.enterMaintenance();
-        await gateway.switchBackend(host);
-        await gateway.leaveMaintenance();
-      } else {
-        await enterManagedGatewayMaintenance(socket);
-        await switchManagedGatewayBackend(socket, { host, publicPort: 8082, internalPort: 8083 });
-        await leaveManagedGatewayMaintenance(socket);
-      }
-      if ((await route()).backend.host !== host || (await route()).maintenance)
-        throw new Error('Incumbent route not restored');
-    }
+    if (routed !== host || (await route()).maintenance)
+      await restoreVerifiedRoute(options, host, restored.containerId, before.startedAt);
     if (!candidate) {
       if (justPrepared) throw new Error('Standby disappeared during incumbent recovery');
       const fresh = await docker.listContainers!();
@@ -1209,4 +1183,43 @@ async function restoreMissingIncumbent(
     await rmdir(pin);
     return undefined;
   });
+}
+
+async function restoreVerifiedRoute(
+  options: UpdateRunnerOptions,
+  host: string,
+  id: string,
+  startedAt: string | undefined,
+) {
+  const gateway = options.cutover?.gateway;
+  const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
+  const route = () => (gateway ? gateway.status() : readManagedGatewayStatus(socket));
+  const verify = async () => {
+    const current = await options.docker.inspectContainer(id);
+    if (
+      !startedAt ||
+      current.startedAt !== startedAt ||
+      current.id !== id ||
+      !current.running ||
+      current.status !== 'running' ||
+      !(await options.docker.listContainers!()).some(
+        (item) => item.id === id && item.names?.includes(host),
+      )
+    )
+      throw new Error('Recovered Server changed during routing');
+  };
+  if (gateway) await gateway.enterMaintenance();
+  else await enterManagedGatewayMaintenance(socket);
+  await verify();
+  if (gateway) await gateway.switchBackend(host);
+  else await switchManagedGatewayBackend(socket, { host, publicPort: 8082, internalPort: 8083 });
+  const selected = await route();
+  if (!selected.maintenance || selected.backend.host !== host)
+    throw new Error('Unconfirmed recovery route');
+  await verify();
+  if (gateway) await gateway.leaveMaintenance();
+  else await leaveManagedGatewayMaintenance(socket);
+  const final = await route();
+  if (final.maintenance || final.backend.host !== host)
+    throw new Error('Incumbent route not restored');
 }
