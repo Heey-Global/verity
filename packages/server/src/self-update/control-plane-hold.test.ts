@@ -178,6 +178,55 @@ describe('opening the control-plane process lock', () => {
     expect(hold).toHaveBeenCalledTimes(1);
   });
 
+  it('acknowledges a newer promotion before obtaining the lock and stays parked until rollback', async () => {
+    const operationId = 'generation-2';
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('socket starting'))
+      .mockResolvedValueOnce({ operationId, directive: 'quiesced' })
+      .mockRejectedValueOnce(new Error('socket restarting'))
+      .mockResolvedValueOnce({ operationId, directive: 'quiesced' })
+      .mockResolvedValue({ operationId, directive: 'serving' });
+    const acknowledge = vi.fn(async () => true);
+    const hold = vi
+      .fn()
+      .mockRejectedValueOnce(new PostgresAdvisoryLockHeldError())
+      .mockImplementation(async () => {
+        expect(read).toHaveBeenCalledTimes(5);
+        return lock;
+      });
+    await expect(
+      openControlPlaneProcessLock({
+        ...base(),
+        hold,
+        waitForActivation: true,
+        startupStandby: { client: { read, acknowledge }, operationId: 'generation-1' },
+      }),
+    ).resolves.toBe(lock);
+    expect(acknowledge).toHaveBeenCalledTimes(2);
+    expect(acknowledge).toHaveBeenCalledWith(operationId, 'quiesced');
+    expect(hold).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not park the incoming generation on its own standby directive', async () => {
+    const operationId = 'generation-2';
+    const read = vi.fn(async () => ({
+      operationId,
+      directive: 'quiesced' as const,
+      acknowledged: null,
+    }));
+    const acknowledge = vi.fn(async () => true);
+    await expect(
+      openControlPlaneProcessLock({
+        ...base(),
+        hold: async () => lock as PostgresAdvisoryLock,
+        waitForActivation: true,
+        startupStandby: { client: { read, acknowledge }, operationId },
+      }),
+    ).resolves.toBe(lock);
+    expect(acknowledge).not.toHaveBeenCalled();
+  });
+
   it('waits an incumbent out while waiting for activation', async () => {
     let calls = 0;
     const hold = vi.fn(() => {

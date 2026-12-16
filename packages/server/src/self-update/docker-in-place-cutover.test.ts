@@ -686,6 +686,7 @@ describe('standby promotion cutover', () => {
       process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
 
     const before = timers();
+    gateways.get(daemon)!.backend = 'verity-managed-server-g1';
     const observing = deps.observeCandidate(state);
 
     expect(timers()).toBe(before + 1);
@@ -908,6 +909,46 @@ describe('standby promotion against a Server that answers the directive', () => 
 
   /** The whole forward path, with the old Server's container never touched
    *  until it is retired outright. */
+  it('prevents a retained standby from auto-starting against the successor after a host restart', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await standbyCutover(root, daemon, following());
+    const remove = daemon.docker.removeContainer;
+    daemon.docker.removeContainer = async (id) => {
+      if (id === oldContainerId) throw new Error('busy');
+      await remove(id);
+    };
+    await resumeUpdateCutover(deps);
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
+    expect(daemon.spec(MANAGED_SERVER_NAME)?.restartPolicy).toBe('no');
+    expect(daemon.spec('verity-managed-server-g1')?.restartPolicy).toBe('unless-stopped');
+    await advanceCompanionReconciliation(root, 'committed', 'reconciling-companions');
+    await advanceCompanionReconciliation(root, 'reconciling-companions', 'completed');
+    await daemon.docker.stopContainer(oldContainerId);
+    await recoverRetirement(root, daemon.docker, gatewayControl(daemon).status);
+    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+  });
+
+  it('restores automatic restart on rollback after policy change', async () => {
+    const { root, daemon } = await prepared();
+    const deps = await standbyCutover(root, daemon, following());
+    const transition = deps.store.transition;
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        store: {
+          ...deps.store,
+          transition: async (from, to) => {
+            if (to === 'committed') throw new Error('journal unavailable');
+            return transition(from, to);
+          },
+        },
+      }),
+    ).rejects.toThrow('journal unavailable');
+    expect(daemon.docker.setContainerRestartPolicy).toHaveBeenCalledTimes(2);
+    expect(daemon.spec(MANAGED_SERVER_NAME)?.restartPolicy).toBe('unless-stopped');
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+  });
+
   it('promotes the candidate without ever stopping the old container', async () => {
     const { root, daemon, oldContainerId } = await prepared();
 

@@ -81,6 +81,7 @@ export type StandbyPromotionDocker = Pick<
   | 'removeContainer'
   | 'removeStoppedContainer'
   | 'replaceContainerImage'
+  | 'setContainerRestartPolicy'
   | 'startContainer'
   | 'stopContainer'
   | 'waitContainer'
@@ -542,6 +543,27 @@ export async function dockerStandbyPromotion(
     throw new Error('cutover cannot resolve the old Server identity');
   const oldHost = resolvedOldHost ?? 'verity-managed-server';
 
+  // The outgoing process retains its key for rollback. Once observed, it
+  // must not boot beside its successor if retirement fails or power is lost.
+  const restart = deployment.spec.restart;
+  const predecessorRestart = async (state: CutoverState, policy: typeof restart) => {
+    const old = await docker.inspectContainer(state.oldContainerId);
+    if (
+      old.id !== previousContainerId ||
+      old.id === state.candidateContainerId ||
+      old.image !== journal.previousDigest ||
+      old.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+      old.labels[MANAGED_ROLE_LABEL] !== 'server'
+    )
+      throw new Error('Unconfirmed predecessor restart policy owner');
+    if (old.restartPolicy === policy) return;
+    if (!docker.setContainerRestartPolicy)
+      throw new Error('Server restart policy control unavailable');
+    await docker.setContainerRestartPolicy(old.id, { name: policy, maximumRetryCount: 0 });
+    if ((await docker.inspectContainer(old.id)).restartPolicy !== policy)
+      throw new Error('Server restart policy change not confirmed');
+  };
+
   return {
     store,
 
@@ -720,6 +742,10 @@ export async function dockerStandbyPromotion(
     observeCandidate: async (state) => {
       await sleep(observeMs);
       await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
+      const route = await gateway.status();
+      if (route.maintenance || route.backend.host !== candidateHost)
+        throw new Error('Candidate route changed during observation');
+      await predecessorRestart(state, 'no');
     },
     retireOld: async () => {
       try {
@@ -805,6 +831,7 @@ export async function dockerStandbyPromotion(
         fromImage: journal.targetDigest,
         toImage: journal.previousDigest,
       });
+      await predecessorRestart(state, restart);
       if (!(await awaitStandby('serving'))) {
         const old = await docker.inspectContainer(state.oldContainerId);
         if (!old.running) await docker.startContainer(state.oldContainerId);

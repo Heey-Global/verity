@@ -147,6 +147,12 @@ function fakeDaemon() {
       const container = get(id);
       return Promise.resolve(inspectFromSpec(id, container.spec, container.status));
     }),
+    setContainerRestartPolicy: vi.fn(
+      async (id: string, policy: { name: NonNullable<ContainerSpec['restartPolicy']> }) => {
+        const container = get(id);
+        container.spec = { ...container.spec, restartPolicy: policy.name };
+      },
+    ),
     startContainer: vi.fn(async (id: string) => {
       get(id).status = 'running';
       return Promise.resolve();
