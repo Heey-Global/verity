@@ -941,13 +941,25 @@ exec "${flock}" "$@"
     const directory = join(f.root, '.git', 'verity-dependencies');
     const snapshot = readdirSync(directory).find((name) => /^[a-f0-9]{64}$/.test(name))!;
     rmSync(join(directory, snapshot, 'node_modules', 'private', 'package.json'));
-    const result = spawnSync(process.execPath, [helper, 'install'], {
-      cwd: sibling,
-      env: { ...env, PATH: `${join(f.root, 'bin')}:${process.env.PATH}` },
-      encoding: 'utf8',
-    });
-    expect(result.status, result.stderr).toBe(0);
+    const prepare = () =>
+      spawnSync(process.execPath, [helper, 'install'], {
+        cwd: sibling,
+        env: { ...env, PATH: `${join(f.root, 'bin')}:${process.env.PATH}` },
+        encoding: 'utf8',
+      });
+    const blocked = prepare();
+    expect(blocked.status).toBe(1);
+    expect(blocked.stderr).toContain('unresolved references');
+    expect(existsSync(join(sibling, 'node_modules'))).toBe(false);
+    expect(existsSync(join(directory, snapshot, 'node_modules', 'private', 'package.json'))).toBe(
+      false,
+    );
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(2);
+    // Once the last local reference is gone, preparation can replace the damaged generation.
+    rmSync(join(f.worktree, 'node_modules'), { recursive: true });
+    const result = prepare();
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(3);
   });
   it('invalidates managed packed file dependencies when local source bytes change', () => {
     const f = fixture();

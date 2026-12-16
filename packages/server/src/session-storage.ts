@@ -1,7 +1,18 @@
+import {
+  usage,
+  verifyProof,
+  readProof,
+  witness,
+  proofSummary,
+  type ProofConfig,
+  type ProofRequest,
+  type InventoryObservation,
+} from './dependency-proof.js';
 import { workspaceDependencyLinks } from './dependency-workspace-links.js';
 import { dependencyInputIdentity } from './dependency-inputs.js';
 import {
   recordRecoveryHolds,
+  readBoundedJson,
   readDependencyCopyObservation,
   type RecoveryHolds,
   type DependencyCopyObservation,
@@ -77,6 +88,7 @@ export function sessionStorageDiagnostics(report: SessionStorageReport) {
     sharedDependencyBytes: report.sharedDependencyBytes,
     recoveryHolds: report.recoveryHolds,
     dependencyCopies: report.dependencyCopies,
+    inventoryProofs: proofSummary(report.inventoryProofs ?? []),
     worktreeSampledBytes: report.worktreeSampledBytes,
     dependencySampledBytes: report.dependencySampledBytes,
     usageComplete: report.usageComplete,
@@ -118,6 +130,7 @@ export interface SessionStorageCycle {
 
 export interface SessionStorageReport {
   cycle?: SessionStorageCycle;
+  inventoryProofs?: InventoryObservation[];
   recoveryHolds?: RecoveryHolds;
   dependencyCopies?: DependencyCopyObservation[];
   observedAt: string;
@@ -161,6 +174,15 @@ async function optionalFile(path: string): Promise<string | null> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
+}
+async function matchesGeneration(central: string, generation: unknown) {
+  if (!(await exists(central))) return false;
+  if (generation === undefined) return true;
+  if ((await realpath(central)) !== central) throw new Error('Unsafe central dependency reference');
+  const current = (await readBoundedJson(join(central, '.verity-install.json'), 4096)) as {
+    generation?: unknown;
+  };
+  return current?.generation === generation;
 }
 async function exists(path: string): Promise<boolean> {
   try {
@@ -289,6 +311,7 @@ export class SessionStorage {
   lastReport?: SessionStorageReport;
   constructor(
     private readonly deps: {
+      proofs?: ProofConfig;
       listProjects: () => Promise<ProjectRecord[]>;
       listSessions: () => Promise<SessionRecord[]>;
       activity: (id: string) => Promise<number | null>;
@@ -333,6 +356,47 @@ export class SessionStorage {
   ): void {
     this.claim = claim;
     this.blocked = blocked;
+  }
+  private async needsProofExclusion(project: ProjectRecord, path: string) {
+    try {
+      const root = await this.safeRoot(project, path);
+      const modules = join(path, 'node_modules');
+      if (!(await lstat(modules)).isDirectory()) return false;
+      const receipt = (await readBoundedJson(join(modules, '.verity-install.json'), 4096)) as {
+        identity?: unknown;
+        generation?: unknown;
+      };
+      return (
+        typeof receipt?.identity === 'string' &&
+        /^[a-f0-9]{64}$/u.test(receipt.identity) &&
+        !(await matchesGeneration(
+          join(root, '.git', 'verity-dependencies', receipt.identity, 'node_modules'),
+          receipt.generation,
+        )) &&
+        this.deps.proofs !== undefined &&
+        (await readProof(this.deps.proofs, root, modules, receipt.identity)).checked === true
+      );
+    } catch {
+      return false;
+    }
+  }
+  async inventoryProof(
+    session: SessionRecord,
+    request: ProofRequest,
+    authorized: () => Promise<boolean>,
+  ) {
+    const config = this.deps.proofs;
+    const project = (await this.deps.listProjects()).find((p) => p.id === session.projectId);
+    if (!config || this.deps.dryRun || !project) throw new Error('Comparison proofs unavailable');
+    const root = await this.safeRoot(project, session.worktree);
+    return witness(
+      config,
+      root,
+      session.worktree,
+      request,
+      AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(25000)]),
+      authorized,
+    );
   }
   private async safeRoot(project: ProjectRecord, path: string): Promise<string> {
     const root = resolve(this.deps.root(project));
@@ -679,8 +743,12 @@ export class SessionStorage {
           // The project-wide barrier needs every other session idle, which a busy
           // project never is: behind it, a project whose sessions always work
           // somewhere never gave up an installation or retired a worktree.
+          const proofCandidate =
+            this.deps.proofs?.mode === 'enforce' &&
+            now - activity >= IDLE_DEPENDENCIES &&
+            (await this.needsProofExclusion(project, session.worktree));
           const mutate =
-            this.deps.mutateSession && project.state === 'active'
+            !proofCandidate && this.deps.mutateSession && project.state === 'active'
               ? this.deps.mutateSession
               : this.deps.mutate;
           const wait = waitSignal();
@@ -707,6 +775,7 @@ export class SessionStorage {
                     signal,
                     now - latest >= WEEK,
                     now - latest >= IDLE_DEPENDENCIES,
+                    mutate === this.deps.mutate,
                   ),
                 );
               },
@@ -762,7 +831,7 @@ export class SessionStorage {
                     typeof since === 'number' && Number.isFinite(since) && since > 0 ? since : now;
                   if (now - current[path] < WEEK) continue;
                   try {
-                    await this.reclaim(project, path, null, git, report, signal, true, true);
+                    await this.reclaim(project, path, null, git, report, signal, true, true, true);
                   } catch (error) {
                     report.blockers.push({
                       path,
@@ -838,6 +907,7 @@ export class SessionStorage {
     report: SessionStorageReport,
     signal: AbortSignal,
     idleDependencies: boolean,
+    confirm: () => Promise<void>,
   ): Promise<void> {
     // Separate steps: a preserved copy that fails must not keep the private
     // installation of an idle session in place, nor the other way round.
@@ -845,7 +915,8 @@ export class SessionStorage {
       () => this.reclaimPreservedDependencies(root, path, git, report, signal),
       // An idle session gives its installation up; an active one shares it.
       async () => {
-        if (idleDependencies) await this.removeIdleDependencies(root, path, git, report, signal);
+        if (idleDependencies)
+          await this.removeIdleDependencies(root, path, git, report, signal, confirm);
         else
           report.sharedDependencyBytes += (
             await shareDependencyFiles(root, path, signal, this.deps.dryRun)
@@ -871,12 +942,50 @@ export class SessionStorage {
     signal: AbortSignal,
     retireWorktree = true,
     idleDependencies = false,
+    exclusive = false,
   ): Promise<void> {
     const root = await this.safeRoot(project, path);
     const firstRemoval = report.dependenciesRemoved.length;
     const firstBlocker = report.blockers.length;
     try {
-      await this.reclaimDependencies(root, path, git, report, signal, idleDependencies);
+      await this.reclaimDependencies(
+        root,
+        path,
+        git,
+        report,
+        signal,
+        idleDependencies,
+        async () => {
+          if (!exclusive || this.blocked(project.id, sessionId))
+            throw new Error('Dependency writer exclusion unavailable');
+          if (sessionId === null) {
+            // Orphans already passed the week-long registration grace period
+            // under the project-wide fence. Check ownership again after hashing.
+            const owners = await this.deps.listSessions();
+            if (
+              owners.some(
+                (s) =>
+                  s.worktree === path || legacySessionCodePath(s.worktree, s.sessionId) === path,
+              ) ||
+              (await this.safeRoot(project, path)) !== root ||
+              !(await this.registrations(root, git)).has(path) ||
+              this.blocked(project.id, null)
+            )
+              throw new Error('Orphan registration or owner changed');
+            return;
+          }
+          const latest = await this.deps.activity(sessionId);
+          const fresh = (await this.deps.listSessions()).find((s) => s.sessionId === sessionId);
+          if (
+            latest === null ||
+            this.passStartedAt - latest < IDLE_DEPENDENCIES ||
+            fresh?.worktree !== path ||
+            fresh.projectId !== project.id ||
+            (await this.safeRoot(project, path)) !== root
+          )
+            throw new Error('Dependency activity or owner changed');
+        },
+      );
       if (!(await exists(path))) return;
       const holds = report.blockers.slice(firstBlocker).map((hold) => ({
         ...hold,
@@ -984,6 +1093,7 @@ export class SessionStorage {
     git: GitOutput,
     report: SessionStorageReport,
     signal: AbortSignal,
+    confirm: () => Promise<void>,
   ): Promise<void> {
     if (!(await exists(path))) return;
     const modules = join(path, 'node_modules');
@@ -994,9 +1104,12 @@ export class SessionStorage {
     if (await linksOnly(modules)) return;
     if ((await git(['-C', path, 'ls-files', '-z', '--', 'node_modules'])).trim())
       throw new Error('Tracked dependency files');
-    const receipt = JSON.parse(
-      (await optionalFile(join(modules, '.verity-install.json'))) ?? 'null',
-    ) as { identity?: unknown } | null;
+    const receiptPath = join(modules, '.verity-install.json');
+    const receipt = (await exists(receiptPath))
+      ? ((await readBoundedJson(receiptPath, 4096)) as { identity?: unknown; generation?: unknown })
+      : null;
+    if (receipt === undefined || (receipt === null && (await exists(receiptPath))))
+      throw new Error('Invalid dependency receipt');
     const identity = receipt?.identity;
     if (
       identity !== undefined &&
@@ -1004,33 +1117,80 @@ export class SessionStorage {
     )
       throw new Error('Private dependencies have an invalid installation receipt');
     const rootModules = join(root, 'node_modules');
-    // A retired central inventory falls back to the project root's installation;
-    // without either the private copy may be the only one, so it stays.
-    let central: string | undefined;
-    for (const reference of typeof identity === 'string'
-      ? [join(root, '.git', 'verity-dependencies', identity, 'node_modules'), rootModules]
-      : [rootModules]) {
-      const resolved = await realpath(reference).catch((error: unknown) => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-        throw error;
-      });
-      if (resolved === undefined) continue;
-      if (resolved !== reference)
+    const central =
+      typeof identity === 'string'
+        ? join(root, '.git', 'verity-dependencies', identity, 'node_modules')
+        : rootModules;
+    const missing =
+      typeof identity === 'string' && !(await matchesGeneration(central, receipt?.generation));
+    // Legacy receipts can still use the project's matching installation. A
+    // generation-bound receipt must never fall back to a later installation.
+    let reference = central;
+    if (missing && receipt?.generation === undefined && (await exists(rootModules))) {
+      if ((await realpath(rootModules)) !== rootModules)
         throw new Error('Private dependency reference is unavailable or symlinked');
-      central = reference;
-      break;
+      const project = (await readBoundedJson(join(rootModules, '.verity-install.json'), 4096).catch(
+        (error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+          throw error;
+        },
+      )) as { identity?: unknown; generation?: unknown } | undefined;
+      if (project?.identity === identity && project?.generation === undefined)
+        reference = rootModules;
     }
-    if (!central) throw new Error('Private dependency reference is unavailable');
-    const workspaceLinks = await workspaceDependencyLinks(path, dirname(central), root);
-    const bytes = await compareDependencyTrees(modules, central, signal, {
-      local: modules,
-      shared: central,
-      workspaceLinks,
-    });
+    let bytes: number;
+    if (missing && reference === central) {
+      const observation: InventoryObservation = { identity, reason: 'unverified', usage: usage() };
+      (report.inventoryProofs ??= []).push(observation);
+      const config = this.deps.proofs;
+      if (!config) throw new Error('Dependency reference missing, comparison unavailable');
+      try {
+        bytes = await verifyProof(
+          config,
+          root,
+          modules,
+          identity,
+          signal,
+          observation.usage,
+          async () => {
+            if (config.mode !== 'enforce') return;
+            await confirm();
+            if (
+              (await matchesGeneration(central, receipt?.generation)) ||
+              (await git(['-C', path, 'ls-files', '-z', '--', 'node_modules'])).trim()
+            )
+              throw new Error('Dependency comparison inputs changed');
+          },
+        );
+      } catch (error) {
+        observation.reason =
+          error instanceof Error && error.message === 'Dependency contents changed'
+            ? 'different'
+            : 'unverified';
+        throw new Error('Dependency reference missing, no matching trusted proof', {
+          cause: error,
+        });
+      }
+      observation.reason = 'verified';
+      if (config.mode !== 'enforce')
+        throw new Error('Dependency proof verified in observation mode');
+    } else {
+      if (!(await exists(reference)))
+        throw new Error('Private dependency reference is unavailable');
+      if ((await realpath(reference)) !== reference)
+        throw new Error('Private dependency reference is unavailable or symlinked');
+      const workspaceLinks = await workspaceDependencyLinks(path, dirname(reference), root);
+      bytes = await compareDependencyTrees(modules, reference, signal, {
+        local: modules,
+        shared: reference,
+        workspaceLinks,
+      });
+    }
     signal.throwIfAborted();
     const latest = await lstat(modules);
     if (latest.ino !== stat.ino || latest.dev !== stat.dev)
       throw new Error('Dependency root changed');
+    signal.throwIfAborted();
     report.comparedDependencyBytes += bytes;
     if (!this.deps.dryRun) await rm(modules, { recursive: true });
     report.dependenciesRemoved.push(modules);

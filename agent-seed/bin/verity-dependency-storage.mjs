@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -52,6 +53,44 @@ export function statusTime(gitDir) {
     rmSync(probe, { force: true });
   }
 }
+// Keep the same filename for older readers. Under the activation lock, publish
+// every attempt's tree keys together before any of its destinations move.
+export function recordActivationPin(path, trees) {
+  const prior = lstatSync(path, { throwIfNoEntry: false })
+    ? readSmallJson(path, 1024 * 1024)?.trees
+    : [];
+  if (!Array.isArray(prior)) throw new Error('Cannot extend unreadable activation pin');
+  writeActivationPin(path, [...prior, ...trees]);
+}
+
+function writeActivationPin(path, trees) {
+  const unique = new Map(trees.map((tree) => [JSON.stringify(tree), tree]));
+  const data = JSON.stringify({ trees: [...unique.values()] });
+  if (Buffer.byteLength(data) > 1024 * 1024) throw new Error('Activation pin limit reached');
+  const temporary = path + '.' + randomUUID();
+  writeFileSync(temporary, data, { flag: 'wx', flush: true });
+  try {
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+function destinationAbsent(root, path) {
+  if (typeof path !== 'string') return false;
+  const parts = path.split('/');
+  if (parts.at(-1) !== 'node_modules' || parts.some((p) => !p || p === '.' || p === '..'))
+    return false;
+  let parent = root;
+  for (const part of parts) {
+    parent = join(parent, part);
+    const stat = lstatSync(parent, { throwIfNoEntry: false });
+    if (!stat) return true;
+    if (!stat.isDirectory()) return false;
+  }
+  return false;
+}
+
 export async function recordActivation(
   gitDir,
   root,
@@ -66,6 +105,29 @@ export async function recordActivation(
   // record's; a timestamp granularity coarser than this only keeps copies.
   await delay(25);
   const record = activationPath(gitDir, scope);
+  // A workspace dropped from the new lockfile can still have local packages.
+  // Transfer its reference before replacing the only journal that names it.
+  const hadRecord = lstatSync(record, { throwIfNoEntry: false });
+  const prior = readSmallJson(record, 1024 * 1024);
+  if (
+    hadRecord &&
+    (![2, 3].includes(prior?.version) || typeof prior?.trees?.node_modules?.key !== 'string')
+  )
+    throw recoveryInspectionError(record);
+  const replaced = new Set([...trees.keys()].map((path) => relative(root, path)));
+  const omitted = Object.entries(prior?.trees ?? {}).filter(
+    ([path]) => !replaced.has(path) && !destinationAbsent(root, path),
+  );
+  if (omitted.length) {
+    const id = validDependencyIdentity(prior.identity);
+    if (!id) throw new Error('Keeping legacy journal for unresolved workspace dependencies');
+    const suffix = createHash('sha256')
+      .update(scope ?? '')
+      .digest('hex');
+    const pin = join(gitDir, `verity-dependency-pending-${id}-${suffix}`);
+    const pending = omitted.map(([destination, entry]) => ({ destination, key: entry?.key }));
+    recordActivationPin(pin, pending);
+  }
   const temporary = `${record}.${randomUUID()}`;
   try {
     // Stored as well: a later chmod or chown of the record moves its own status
@@ -76,6 +138,7 @@ export async function recordActivation(
       temporary,
       JSON.stringify({
         version: 3,
+        scope: scope ?? '',
         identity,
         copyAdmission,
         at: String(at),
@@ -193,15 +256,15 @@ function directoryEntries(path) {
   return readdirSync(path, { withFileTypes: true });
 }
 
-function readSmallJson(path) {
+function readSmallJson(path, limit = 4096) {
   let fd;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > 4096) return;
-    const buffer = Buffer.alloc(4097);
+    if (!stat.isFile() || stat.size > limit) return;
+    const buffer = Buffer.alloc(limit + 1);
     const size = readSync(fd, buffer, 0, buffer.length, 0);
-    if (size <= 4096) return JSON.parse(buffer.subarray(0, size).toString('utf8'));
+    if (size <= limit) return JSON.parse(buffer.subarray(0, size).toString('utf8'));
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== 'ENOENT') throw error;
   } finally {
@@ -239,7 +302,46 @@ function preservedCopies(gitDir, includeLinks = false) {
   }
 }
 
-export function protectedDependencyIdentities(common) {
+// A journal alone does not pin an inventory once all recorded destinations
+// are gone. Legacy scope hashes and unknown host layouts remain protective.
+function destinationsGone(common, gitDir, path, record) {
+  const scope = record?.scope ?? (basename(path) === ACTIVATION_RECORD ? '' : undefined);
+  if (typeof scope !== 'string' || activationPath(gitDir, scope) !== path) return false;
+  let checkout = dirname(gitDir);
+  if (dirname(gitDir) === join(common, 'worktrees')) {
+    const marker = join(gitDir, 'gitdir');
+    if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) return false;
+    const target = readFileSync(marker, 'utf8').trim();
+    if (basename(target) !== '.git' || basename(dirname(dirname(target))) !== '.verity-sessions')
+      return false;
+    checkout = join(dirname(common), '.verity-sessions', basename(dirname(target)));
+  }
+  if (
+    !lstatSync(checkout, { throwIfNoEntry: false })?.isDirectory() ||
+    realpathSync(checkout) !== checkout
+  )
+    return false;
+  const trees = Object.keys(record?.trees ?? {});
+  if (!trees.includes('node_modules')) return false;
+  return trees.every((tree) => {
+    const parts = [...(scope ? scope.split('/') : []), ...tree.split('/')];
+    if (
+      parts.at(-1) !== 'node_modules' ||
+      parts.some((part) => !part || part === '.' || part === '..')
+    )
+      return false;
+    let parent = checkout;
+    for (const part of parts) {
+      parent = join(parent, part);
+      const stat = lstatSync(parent, { throwIfNoEntry: false });
+      if (!stat) return true;
+      if (!stat.isDirectory()) return false;
+    }
+    return false;
+  });
+}
+
+export function protectedDependencyIdentities(common, scan) {
   const worktrees = join(common, 'worktrees');
   const gitDirs = directoryEntries(worktrees)
     .filter((entry) => entry.isDirectory())
@@ -254,7 +356,81 @@ export function protectedDependencyIdentities(common) {
     }
   }
   const identities = new Map();
+  const protectLegacy = (path) => {
+    const journal = lstatSync(path, { bigint: true });
+    const cache = join(common, 'verity-dependencies');
+    for (const candidate of directoryEntries(cache)) {
+      if (!validDependencyIdentity(candidate.name)) continue;
+      // A generation created after the journal cannot be its original.
+      // Unknown birth times, different devices and ties stay protected.
+      const directory = join(cache, candidate.name);
+      const stat = lstatSync(directory, { bigint: true });
+      if (stat.isDirectory() && stat.dev === journal.dev && stat.birthtimeNs > journal.ctimeNs) {
+        const receipt = readSmallJson(join(directory, 'node_modules', '.verity-install.json'));
+        if (receipt?.identity === candidate.name && typeof receipt.generation === 'string')
+          continue;
+      }
+      identities.set(candidate.name, path);
+    }
+  };
+  const installed = scan?.installed ?? new Map();
+  const invalid = scan?.invalid ?? new Map();
+  if (!scan) installationReferences(common, installed, invalid);
   for (const gitDir of gitDirs) {
+    for (const entry of directoryEntries(gitDir)) {
+      const pending = /^verity-dependency-pending-([a-f0-9]{64})-[a-f0-9]{64}$/u.exec(entry.name);
+      if (pending) identities.set(pending[1], join(gitDir, entry.name));
+      if (entry.name === ACTIVATION_RECORD) {
+        const path = join(gitDir, entry.name);
+        const record = readSmallJson(path, 1024 * 1024);
+        if (destinationsGone(common, gitDir, path, record)) continue;
+        const key = record?.trees?.node_modules?.key;
+        const id =
+          validDependencyIdentity(record?.identity) ??
+          (record?.version === 2 ? installed.get(key) : undefined);
+        if (
+          record?.version === 2 &&
+          !id &&
+          Object.keys(record.trees ?? {}).some((tree) => tree !== 'node_modules')
+        ) {
+          protectLegacy(path);
+          continue;
+        }
+        if (
+          ![2, 3].includes(record?.version) ||
+          typeof key !== 'string' ||
+          (record.version === 3 && !id) ||
+          (!id && installed.has(key) && !installed.get(key))
+        )
+          throw recoveryInspectionError(path);
+        if (record.version === 3 && id) invalid.delete(key);
+        // A missing or replaced receipt must not hide an ordinary installation.
+        // Workspace-local trees rely on this record even without a root tree.
+        if (
+          id &&
+          ((installed.has(key) && installed.get(key) !== id) ||
+            Object.keys(record.trees ?? {}).some((tree) => tree !== 'node_modules'))
+        )
+          identities.set(id, path);
+      }
+      if (!/^verity-dependencies-activation\.json\.[a-f0-9]{64}$/u.test(entry.name)) continue;
+      const path = join(gitDir, entry.name);
+      const legacy = readSmallJson(path, 1024 * 1024);
+      if (destinationsGone(common, gitDir, path, legacy)) continue;
+      if (
+        legacy?.version === 2 &&
+        typeof legacy.trees?.node_modules?.key === 'string' &&
+        !legacy.identity
+      ) {
+        // Legacy scope hashes cannot be reversed. Preserve possible references
+        // without refusing admission of a different, capacity-checked identity.
+        protectLegacy(path);
+        continue;
+      }
+      const identity = validDependencyIdentity(legacy?.identity);
+      if (!identity) throw recoveryInspectionError(path);
+      identities.set(identity, path);
+    }
     for (const id of preservedCopies(gitDir)) {
       const copy = join(gitDir, PRESERVED_DEPENDENCIES, id);
       try {
@@ -273,6 +449,8 @@ export function protectedDependencyIdentities(common) {
       }
     }
   }
+  for (const path of invalid.values())
+    throw new Error('Unreadable installation receipt at ' + path);
   return identities;
 }
 
@@ -1023,5 +1201,144 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === '-
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
+  }
+}
+
+// An ordinary installation can outlive both rolling slots. Only the server
+// can confirm that a comparison survives withdrawal of its central tree.
+function installationReferences(common, installed, invalid) {
+  const root = dirname(common);
+  const references = new Map();
+  let visited = 0;
+  function inspect(path, session) {
+    if (++visited > 4096) throw new Error('Dependency reference scan limit reached');
+    const tree = join(path, 'node_modules');
+    const stat = lstatSync(tree, { throwIfNoEntry: false });
+    if (!stat || stat.isSymbolicLink()) return;
+    if (!stat.isDirectory() || realpathSync(tree) !== tree)
+      throw new Error('Unsafe installation root');
+    const receipt = join(tree, '.verity-install.json');
+    const key = treeKey(lstatSync(tree, { bigint: true }));
+    if (!lstatSync(receipt, { throwIfNoEntry: false })) {
+      installed?.set(key, null);
+      return;
+    }
+    const id = dependencyReceipt(tree);
+    installed?.set(key, id);
+    if (!id) {
+      // Only a matching activation journal can account for an invalid receipt.
+      // A second scan must include its pins even if the first scan saw a valid receipt.
+      invalid.set(key, receipt);
+      return;
+    }
+    if (!references.has(id)) references.set(id, []);
+    references.get(id).push(session);
+  }
+  for (const entry of directoryEntries(join(root, '.verity-sessions'))) {
+    if (entry.isSymbolicLink()) throw new Error('Unsafe session directory');
+    if (entry.isDirectory()) inspect(join(root, '.verity-sessions', entry.name), entry.name);
+  }
+  const modules = join(root, '.verity-repositories');
+  for (const session of directoryEntries(modules)) {
+    if (!/^[a-f0-9]{20}$/u.test(session.name)) continue;
+    if (!session.isDirectory()) throw new Error('Unsafe module parent');
+    const parent = join(modules, session.name);
+    for (const entry of directoryEntries(parent)) {
+      if (!/^[a-f0-9]{20}$/u.test(entry.name)) continue;
+      if (!entry.isDirectory()) throw new Error('Unsafe module directory');
+      inspect(join(parent, entry.name), null);
+    }
+  }
+  return references;
+}
+
+export async function pinnedInstallations(
+  common,
+  candidates,
+  deadline = performance.now() + 55_000,
+) {
+  const pins = new Set();
+  const installed = new Map();
+  const invalid = new Map();
+  const references = installationReferences(common, installed, invalid);
+  // The receipt may have disappeared since the caller's previous scan.
+  for (const identity of protectedDependencyIdentities(common, { installed, invalid }).keys())
+    pins.add(identity);
+  // Vary the starting point so a slow first session cannot monopolize every pass.
+  const entries = [...references];
+  const start = entries.length ? randomInt(entries.length) : 0;
+  for (let index = 0; index < entries.length; index++) {
+    const [identity, sessions] = entries[(start + index) % entries.length];
+    if (pins.has(identity)) continue;
+    if (!candidates.includes(identity)) continue;
+    pins.add(identity);
+    if (performance.now() + 30_000 > deadline) {
+      console.warn(
+        'Comparison time budget exhausted. Keeping the referenced dependency inventory.',
+      );
+      continue;
+    }
+    if (!process.env.VERITY_SESSION_ID || sessions.includes(null) || sessions.length > 128)
+      continue;
+    try {
+      const result = await dependencyStorageRequest({
+        action: 'inventory-check',
+        id: randomUUID(),
+        identity,
+        sessions,
+      });
+      if (result?.proofVersion === 1 && result.retire === true) pins.delete(identity);
+    } catch {
+      console.warn('Comparison proof unavailable. Keeping the referenced dependency inventory.');
+    }
+  }
+  return pins;
+}
+
+export async function witnessInstallation(identity, ticket) {
+  if (!process.env.VERITY_SESSION_ID) return;
+  try {
+    const id = ticket ?? randomUUID();
+    const result = await dependencyStorageRequest({
+      action: ticket ? 'inventory-witness' : 'inventory-begin',
+      id,
+      identity,
+    });
+    if (result?.proofVersion === 1) return id;
+  } catch {
+    // Older servers have no witness endpoint. Retirement remains disabled.
+  }
+  console.warn('Dependency comparison proof unavailable. The installation remains protected.');
+}
+
+// A pending marker survives a crash between destination renames. Only a
+// successful activation of the same scope may reconcile its destinations.
+export function reconcileActivationPins(gitDir, scope, root, recorded) {
+  const suffix = '-' + createHash('sha256').update(scope).digest('hex');
+  const pending = directoryEntries(gitDir).filter(
+    (entry) =>
+      entry.isFile() &&
+      /^verity-dependency-pending-[a-f0-9]{64}-[a-f0-9]{64}$/u.test(entry.name) &&
+      entry.name.endsWith(suffix),
+  );
+  if (!pending.length) return;
+  const replaced = new Set([...recorded.keys()].map((path) => relative(root, path)));
+  const kept = new Set(
+    preservedCopies(gitDir).map((id) =>
+      treeKey(lstatSync(join(gitDir, PRESERVED_DEPENDENCIES, id), { bigint: true })),
+    ),
+  );
+  for (const entry of pending) {
+    const path = join(gitDir, entry.name);
+    const trees = readSmallJson(path, 1024 * 1024)?.trees;
+    if (!Array.isArray(trees) || !trees.length) continue;
+    const unresolved = trees.filter(
+      (tree) =>
+        typeof tree?.key !== 'string' ||
+        kept.has(tree.key) ||
+        (!replaced.has(tree.destination) && !destinationAbsent(root, tree.destination)),
+    );
+    if (!unresolved.length) rmSync(path);
+    else if (unresolved.length !== trees.length) writeActivationPin(path, unresolved);
   }
 }

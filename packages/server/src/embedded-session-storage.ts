@@ -65,6 +65,17 @@ export function createEmbeddedSessionStorage(ctx: {
     config.hostCloneRoot && projectDocker && provisioner?.withProjectExclusiveMutation
       ? new SessionStorage({
           gitRoot: '/work',
+          ...(dataVolumeRoot
+            ? {
+                proofs: {
+                  directory: join(dataVolumeRoot, 'dependency-proofs'),
+                  mode:
+                    process.env.VERITY_DEPENDENCY_PROOFS === 'enforce'
+                      ? ('enforce' as const)
+                      : ('observe' as const),
+                },
+              }
+            : {}),
           log: (summary) => ctx.log().info(summary, 'session storage pass complete'),
           listProjects: () => eventStore.listProjects(),
           listSessions: () => eventStore.listSessions(),

@@ -20,6 +20,7 @@ export function installRepositoryTools(
 ): void {
   const { deps, conductor } = ctx;
   registerDependencyCapacityRoute(app, {
+    storage: deps.sessionStorage,
     store: deps.eventStore,
     ...(deps.dependencyCapacity ? { capacity: deps.dependencyCapacity } : {}),
     ...(deps.ghTokenCapabilities ? { capabilities: deps.ghTokenCapabilities } : {}),

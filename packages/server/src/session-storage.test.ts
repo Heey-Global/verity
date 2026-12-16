@@ -605,6 +605,27 @@ describe('safe session storage reclamation', () => {
     expect(f.service.lastReport?.dependenciesRemoved).toEqual([join(f.path, 'node_modules')]);
     expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(false);
   });
+  it('keeps an idle installation with a generation even when the project copy matches', async () => {
+    const f = fixture();
+    const receipt = JSON.stringify({ identity: 'e'.repeat(64), generation: 'a'.repeat(36) });
+    for (const modules of [join(f.path, 'node_modules'), join(f.root, 'node_modules')])
+      writeFileSync(join(modules, '.verity-install.json'), receipt);
+    f.idleDays(4);
+    await f.service.runOnce();
+    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(true);
+    expect(f.service.lastReport?.inventoryProofs?.[0]?.reason).toBe('unverified');
+  });
+  it('reports an idle installation when the fallback has no receipt', async () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.path, 'node_modules', '.verity-install.json'),
+      JSON.stringify({ identity: 'e'.repeat(64) }),
+    );
+    f.idleDays(4);
+    await f.service.runOnce();
+    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(true);
+    expect(f.service.lastReport?.inventoryProofs?.[0]?.reason).toBe('unverified');
+  });
   it('holds an idle installation by name when no reference exists', async () => {
     const f = fixture();
     rmSync(join(f.root, 'node_modules'), { recursive: true });
@@ -1210,4 +1231,163 @@ describe('regenerable output', () => {
     for (const path of ['.env', 'secret.txt', 'notes/dist', 'data/build.json'])
       expect(regenerableOutput(path)).toBe(false);
   });
+});
+
+describe('retired dependency inventories', () => {
+  async function activated(approve = true) {
+    const f = fixture();
+    f.idleDays(4);
+    const proofs = { mode: 'enforce' as 'observe' | 'enforce', directory: join(f.dir, 'proofs') };
+    const make = () => {
+      const service = new SessionStorage({ ...f.deps, proofs });
+      service.bind(
+        async (_, operation) => ({ ran: true, value: await operation() }),
+        () => false,
+      );
+      return service;
+    };
+    const server = make();
+    const identity = 'a'.repeat(64);
+    const tree = join(f.path, 'node_modules');
+    const shared = join(f.root, '.git', 'verity-dependencies', identity, 'node_modules');
+    cpSync(tree, shared, { recursive: true });
+    writeFileSync(
+      join(shared, '.verity-install.json'),
+      JSON.stringify({ identity, generation: 'b'.repeat(36) }),
+    );
+    writeFileSync(join(shared, '..', 'receipt.json'), identity);
+    writeFileSync(join(shared, '..', 'sealed'), 'v1');
+    chmodSync(join(shared, '.verity-install.json'), 0o444);
+    chmodSync(join(shared, 'dep', 'index.js'), 0o444);
+    const request = { identity, id: 'ticket' };
+    const auth = async () => true;
+    await server.inventoryProof(f.session, { ...request, action: 'inventory-begin' }, auth);
+    await expect(
+      server.inventoryProof(
+        f.session,
+        { ...request, action: 'inventory-check', sessions: ['session'] },
+        auth,
+      ),
+    ).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    rmSync(tree, { recursive: true });
+    cpSync(shared, tree, { recursive: true });
+    chmodSync(join(tree, '.verity-install.json'), 0o644);
+    await server.inventoryProof(f.session, { ...request, action: 'inventory-witness' }, auth);
+    if (approve)
+      expect(
+        await server.inventoryProof(
+          f.session,
+          { ...request, action: 'inventory-check', sessions: ['session'] },
+          auth,
+        ),
+      ).toMatchObject({ retire: true });
+    rmSync(shared, { recursive: true });
+    return { f, make, proofs, tree, shared, identity };
+  }
+  it('restarts with durable evidence and keeps observation non-destructive', async () => {
+    const { make, proofs, tree } = await activated();
+    proofs.mode = 'observe';
+    const observer = make();
+    await observer.runOnce();
+    expect(observer.lastReport?.inventoryProofs?.[0]?.reason).toBe('verified');
+    expect(existsSync(tree)).toBe(true);
+    proofs.mode = 'enforce';
+    const service = make();
+    await service.runOnce();
+    expect(
+      service.lastReport?.dependenciesRemoved,
+      JSON.stringify(service.lastReport?.blockers),
+    ).toContain(tree);
+  });
+  it('compares in observation mode before the first retirement approval', async () => {
+    const { make, proofs, tree } = await activated(false);
+    proofs.mode = 'observe';
+    const observer = make();
+    await observer.runOnce();
+    expect(observer.lastReport?.inventoryProofs?.[0]?.reason).toBe('verified');
+    proofs.mode = 'enforce';
+    await make().runOnce();
+    expect(existsSync(tree)).toBe(true);
+  });
+  it('uses the original proof after the identity is published again', async () => {
+    const { make, tree, shared, identity } = await activated();
+    mkdirSync(shared);
+    writeFileSync(
+      join(shared, '.verity-install.json'),
+      JSON.stringify({ identity, generation: 'c'.repeat(36) }),
+    );
+    const service = make();
+    await service.runOnce();
+    expect(service.lastReport?.dependenciesRemoved).toContain(tree);
+    expect(existsSync(shared)).toBe(true);
+  });
+  it('uses checked proofs for registered orphans only after the grace period', async () => {
+    const { make, tree, f } = await activated();
+    f.orphan();
+    const service = make();
+    await service.runOnce();
+    expect(existsSync(tree)).toBe(true);
+    f.advance();
+    await service.runOnce();
+    expect(service.lastReport?.dependenciesRemoved).toContain(tree);
+  });
+  it('protects a late nested edit during the final activity check', async () => {
+    const { make, tree, f } = await activated();
+    const file = join(tree, 'dep', 'index.js');
+    const activity = f.deps.activity;
+    let reads = 0;
+    f.deps.activity = async () => {
+      if (++reads === 3) {
+        chmodSync(file, 0o644);
+        writeFileSync(file, 'late edit');
+        chmodSync(file, 0o444);
+      }
+      return activity();
+    };
+    const service = make();
+    await service.runOnce();
+    expect(readFileSync(file, 'utf8')).toBe('late edit');
+    expect(service.lastReport?.dependenciesRemoved).toEqual([]);
+  });
+  it.each(['edit', 'chmod', 'extra', 'link', 'receipt', 'private', 'unknown', 'busy', 'recent'])(
+    'keeps installations on %s',
+    async (change) => {
+      const { make, proofs, tree, f } = await activated();
+      const file = join(tree, 'dep', 'index.js');
+      if (change === 'edit') {
+        chmodSync(file, 0o644);
+        writeFileSync(file, 'edited');
+        chmodSync(file, 0o444);
+      }
+      if (change === 'chmod') chmodSync(file, 0o644);
+      if (change === 'extra') writeFileSync(join(tree, 'extra'), 'extra');
+      if (change === 'link') {
+        rmSync(file);
+        symlinkSync('../.verity-install.json', file);
+      }
+      if (change === 'receipt')
+        writeFileSync(
+          join(tree, '.verity-install.json'),
+          JSON.stringify({ identity: 'a'.repeat(64), generation: 'c'.repeat(36) }),
+        );
+      if (change === 'private') writeFileSync(join(tree, '.verity-private'), '');
+      if (change === 'unknown') rmSync(proofs.directory, { recursive: true });
+      if (change === 'recent') f.recent();
+      const service = make();
+      if (change === 'busy')
+        service.bind(
+          async () => ({ ran: false }),
+          () => false,
+        );
+      await service.runOnce();
+      expect(service.lastReport?.dependenciesRemoved).toEqual([]);
+      expect(existsSync(file)).toBe(true);
+      if (change === 'unknown')
+        expect(service.lastReport?.inventoryProofs?.[0]).toMatchObject({
+          reason: 'unverified',
+          usage: { complete: true },
+        });
+    },
+  );
 });

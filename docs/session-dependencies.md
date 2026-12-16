@@ -193,3 +193,57 @@ Admission estimates and live free-space checks are conservative safeguards,
 not filesystem quotas or a guarantee against unrelated writers consuming the
 reserve afterward. Existing installations and recovery files are never removed
 to manufacture capacity for an admission.
+
+## Comparison after inventory retirement
+
+An installation in a different session can still use the oldest rolling
+inventory. The helper checks ordinary session and module receipts in addition
+to recovery references. An unresolved installation pins its comparison tree.
+Recovery copies and module installations always keep their reference. These
+pins still count against storage admission. A failed reservation never grants
+permission to remove one.
+
+The Server observes new managed activations by default when its private data
+volume is available. The project broker checks the requesting session and
+container generation. Before copying, the Server reads the central inventory
+itself and hashes its entries. After activation it binds the observation to
+the new root's path, device, inode, birth time, installation generation and
+identity. A restart during activation loses the pending observation and keeps
+the reference. Completed records live under the server data volume in
+`dependency-proofs`, outside the clone. Each root has one current record.
+Never rebuild missing evidence from a private installation or from agreement
+between sessions.
+
+Keep observation enabled during an upgrade. Only after verifying every
+publishing helper and the Server support version 1, set
+`VERITY_DEPENDENCY_PROOFS=enforce` on the Server to allow retirement with
+broker confirmation. Unset it before rolling back or mixing versions. Older
+helpers cannot enforce the new pin checks. Without enforcement the Server
+never removes an installation using a stored proof. Existing direct
+comparisons and recovery checks continue independently.
+
+Inspect `worktrees.inventoryProofs` in runtime diagnostics for the most recent
+pass. Counts cover visited missing-reference cases only. Sampled bytes exclude
+files with multiple links, which are reported separately and may overlap
+between trees. Compare measured and total counts before interpreting a
+sample. A missing proof leaves the installation protected. A new activation
+can establish evidence for its own generation only.
+
+For rollout validation record the live image digests, follow distinct session
+coverage for two complete cycles across a managed restart, and reconcile
+each outcome with claims and holds. Check capacity over the retention window.
+A pass counter or a fall in free-space use cannot establish eligibility.
+
+### Recovering a withdrawn inventory
+
+If a shared file becomes writable, the helper moves the suspect inventory into
+a `.quarantined-<identity>-<uuid>` directory in the central dependency cache.
+Retry the managed installation to prepare clean packages. Use
+`verity dependencies recovery` in each affected checkout to locate preserved
+edits. Compare them with the withdrawn contents before restoring changes to a
+private installation. A successful reinstall alone cannot establish that all
+edits survived. Quarantine can consume additional capacity and is excluded
+from automatic rotation. Keep the directory until an administrator has
+verified independent recovery of every private change and checked all
+references. Disposal requires separate authorization. Discarding a checkout's
+recovery copy does not release the quarantined directory.

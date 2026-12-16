@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Prepare dependencies centrally; activate independent files in each worktree.
+import { performance } from 'node:perf_hooks';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -23,7 +24,7 @@ import {
   copyFileSync,
   linkSync,
 } from 'node:fs';
-import { dirname, join, resolve, isAbsolute, relative } from 'node:path';
+import { basename, dirname, join, resolve, isAbsolute, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -34,6 +35,10 @@ import {
   dependencyFingerprint,
   dependencyReceipt,
   protectedDependencyIdentities,
+  pinnedInstallations,
+  reconcileActivationPins,
+  recordActivationPin,
+  witnessInstallation,
   recordPreservedActivation,
   forgetPreservedActivation,
   showDependencyRecovery,
@@ -785,22 +790,30 @@ async function lock(path, operation, wait = true) {
 
 class DependencySnapshotSlotError extends Error {}
 
-async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
+async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery, deadline) {
   const names = readdirSync(cacheRoot).filter(
     (name) => /^[a-f0-9]{64}$/.test(name) && name !== currentIdentity,
   );
   if (names.length < 2) return;
-  let protectedIdentities;
+  const outgoing = new Set(pendingRecovery());
+  let protectedIdentities, pins;
   try {
     protectedIdentities = protectedDependencyIdentities(dirname(cacheRoot));
+    // Reserve a full request for the final check under the identity lock.
+    pins = await pinnedInstallations(
+      dirname(cacheRoot),
+      names.filter((name) => !outgoing.has(name) && !protectedIdentities.has(name)),
+      deadline - 30_000,
+    );
   } catch (error) {
     throw new DependencySnapshotSlotError(error.message, { cause: error });
   }
   // A recovery reference can outlive any number of healthy activations. It
   // occupies disk capacity, but must not consume one of the rolling slots.
-  const rolling = names.filter((name) => !protectedIdentities.has(name));
+  const rolling = names.filter(
+    (name) => !protectedIdentities.has(name) && (!pins.has(name) || outgoing.has(name)),
+  );
   if (rolling.length < 2) return;
-  const outgoing = new Set(pendingRecovery());
   const generated = rolling
     .filter((name) => !outgoing.has(name))
     .filter((name) => {
@@ -831,6 +844,13 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery) {
     try {
       const directory = join(cacheRoot, name);
       if (read(join(directory, 'receipt.json')) !== name) continue;
+      if (
+        protectedDependencyIdentities(dirname(cacheRoot)).has(name) ||
+        (await pinnedInstallations(dirname(cacheRoot), [name], deadline)).has(name)
+      ) {
+        if (--remaining < 2) return;
+        continue;
+      }
       // These are disposable generated copies, never active node_modules or
       // preserved recovery files. Rename before removal to withdraw atomically.
       const retired = join(cacheRoot, '.retired-' + randomUUID());
@@ -1139,6 +1159,7 @@ async function main(action, repository, root) {
       console.log('Using existing compatible project dependencies; no install needed.');
     return;
   }
+  const cacheRoot = join(inventoryCommon, 'verity-dependencies');
   if (
     canUseParentModules &&
     sharedReady(root, base) &&
@@ -1150,7 +1171,6 @@ async function main(action, repository, root) {
       console.log('Using compatible shared project dependencies; no private install needed.');
     return;
   }
-  const cacheRoot = join(inventoryCommon, 'verity-dependencies');
   if (action === 'status') {
     console.error(`Dependencies are not ready: ${readinessReason(root, currentIdentity)}.`);
     // A module checkout is its own repository; the project's installation is not its.
@@ -1290,7 +1310,21 @@ async function main(action, repository, root) {
       if (!unchangedCopy) console.log(`Preserved previous dependency files at ${recovery}.`);
       return recovery;
     };
+    // Serialize the move into recovery with the entire reference scan,
+    // including asynchronous broker checks for another incoming identity.
+    const underPublicationLock = async (move) => {
+      const publication = await lock(
+        join(cacheRoot, 'publication.lock'),
+        'central dependency publication',
+      );
+      try {
+        move();
+      } finally {
+        publication.release();
+      }
+    };
     const preserveAll = () => {
+      checkInputs();
       const trees = [...workspaceModuleTrees(root), modules].filter(readlinkExists);
       // A mounted root must block activation before any workspace tree moves.
       for (const tree of trees) assertNoDependencyMounts(tree);
@@ -1350,7 +1384,7 @@ async function main(action, repository, root) {
       await verify();
       checkInputs();
       checkRecovery(ownTrees(base));
-      preserveAll();
+      await underPublicationLock(preserveAll);
       restoreWorkspaceLinks(root);
       discardUnchanged();
       return;
@@ -1381,6 +1415,10 @@ async function main(action, repository, root) {
           footprint,
         );
         copyLease = await beginCapacityLease('dependency-copy', footprint);
+        const proof =
+          !activationScope && !moduleProject && (await witnessInstallation(currentIdentity));
+        // Let the filesystem clock advance before creating the witnessed root.
+        if (proof) await delay(25);
         const share = process.getuid?.() !== 0 && sealInventory(cache);
         const drifted = read(join(cache, 'sealed')) === 'v1' ? () => withdraw(cache) : undefined;
         const copied = { files: 0, bytes: 0 };
@@ -1407,7 +1445,7 @@ async function main(action, repository, root) {
         // Workspace-local packages take precedence over hoisted dependencies.
         // Preserve those trees too, even when the root receipt is already valid.
         // Validate at the final path; keep recovery files if activation ever fails.
-        preserveAll();
+        await underPublicationLock(preserveAll);
         recovery = true;
         // Entries below the activated roots must predate this; only the renames
         // into place and the checks below may follow it.
@@ -1419,10 +1457,30 @@ async function main(action, repository, root) {
             return undefined;
           }
         })();
+        // Scoped and workspace trees have no root receipt. A crash before
+        // the normal activation journal is durable must leave a protective pin.
+        const scopePin =
+          (activationScope || workspaceCopies.length) &&
+          join(
+            gitDir,
+            'verity-dependency-pending-' +
+              currentIdentity +
+              '-' +
+              createHash('sha256').update(activationScope).digest('hex'),
+          );
+        if (scopePin) {
+          const trees = [...workspaceCopies, { copy: candidate, destination: modules }].map(
+            ({ copy, destination }) => {
+              const stat = lstatSync(copy, { bigint: true });
+              return { destination: relative(root, destination), key: stat.dev + ':' + stat.ino };
+            },
+          );
+          recordActivationPin(scopePin, trees);
+        }
         for (const { copy, destination } of workspaceCopies) renameSync(copy, destination);
         renameSync(candidate, modules);
         if (!ready()) throw new Error('Activated dependencies failed completeness validation.');
-        await recordActivation(
+        const journaled = await recordActivation(
           gitDir,
           root,
           placed,
@@ -1437,17 +1495,27 @@ async function main(action, repository, root) {
           },
           activationScope,
           currentIdentity,
-        ).catch((error) => {
-          // The record only lets a later change discard this copy; without it the
-          // copy is preserved as before, so its failure never fails activation.
-          console.warn(`Could not record the activated dependencies: ${error.message}`);
-        });
+        )
+          .then(() => true)
+          .catch((error) => {
+            // The record only lets a later change discard this copy; without it the
+            // copy is preserved as before, so its failure never fails activation.
+            console.warn(`Could not record the activated dependencies: ${error.message}`);
+          });
+        if (proof) await witnessInstallation(currentIdentity, proof);
         discardUnchanged();
+        if (journaled) {
+          try {
+            reconcileActivationPins(gitDir, activationScope, root, recorded);
+          } catch (error) {
+            console.warn('Could not reconcile dependency pins: ' + error.message);
+          }
+        }
         console.log(
           'Activated compatible central dependencies; copied independent files and restored session workspace links.',
         );
       } catch (error) {
-        if (recovery && readlinkExists(modules)) preserve();
+        if (recovery && readlinkExists(modules)) await underPublicationLock(() => preserve());
         for (const { recovery: kept } of unchanged.splice(0))
           console.log(`Preserved previous dependency files at ${kept}.`);
         throw error;
@@ -1571,8 +1639,11 @@ async function main(action, repository, root) {
       checkInputs();
       writeFileSync(
         join(stage, 'node_modules', '.verity-install.json'),
-        JSON.stringify({ identity: currentIdentity }),
+        JSON.stringify({ identity: currentIdentity, generation: randomUUID() }),
       );
+      // Stage the same workspace command links that activation supplies when
+      // npm omitted an executable whose build output does not exist yet.
+      rewire(stage, join(stage, 'node_modules'));
       sealInventory(stage);
       const publication = await lock(
         join(cacheRoot, 'publication.lock'),
@@ -1595,7 +1666,10 @@ async function main(action, repository, root) {
               );
             }
           });
-        await snapshotSlot(cacheRoot, currentIdentity, outgoingIdentities);
+        // Share one broker budget across both scans and replacement. Each
+        // request has a 30s watchdog; leave headroom for lock contenders.
+        const deadline = performance.now() + 65_000;
+        await snapshotSlot(cacheRoot, currentIdentity, outgoingIdentities, deadline);
         // Under the publication lock, so no other inventory is retired meanwhile.
         const reused = dedupeInventory(stage, cacheRoot, currentIdentity);
         if (reused.files > 0)
@@ -1606,6 +1680,15 @@ async function main(action, repository, root) {
           if (read(join(cache, 'receipt.json')) !== currentIdentity)
             throw new Error(
               'Unrecognized central inventory blocks publication; existing files were preserved.',
+            );
+          if (
+            protectedDependencyIdentities(inventoryCommon).has(currentIdentity) ||
+            (await pinnedInstallations(inventoryCommon, [currentIdentity], deadline)).has(
+              currentIdentity,
+            )
+          )
+            throw new DependencySnapshotSlotError(
+              'Existing dependency generation still has unresolved references.',
             );
           rmSync(cache, { recursive: true });
         }
@@ -1816,9 +1899,10 @@ function shareTree(source, destination, copied, drifted, share) {
 }
 /** Retires an inventory whose shared files became writable; the next install prepares it afresh. */
 function withdraw(cache) {
-  const retired = join(dirname(cache), '.retired-' + randomUUID());
+  // A drifted inventory is unsafe for reuse or comparison. Quarantine it
+  // intact under the identity lock, even if reference discovery is unavailable.
+  const retired = join(dirname(cache), '.quarantined-' + basename(cache) + '-' + randomUUID());
   renameSync(cache, retired);
-  rmSync(retired, { recursive: true, force: true });
   throw new Error(
     'A shared dependency file was made writable and may have been edited, so this central inventory was withdrawn. Run verity dependencies install again to prepare it afresh.',
   );
@@ -1832,8 +1916,17 @@ function sharedDrift(root) {
 /** `install --private`: own copies of shared files, marked first so storage collection keeps them. */
 function privatize(root) {
   let files = 0;
-  if (ownTrees(root).includes(join(root, 'node_modules')))
-    writeFileSync(join(root, 'node_modules', '.verity-private'), '');
+  if (ownTrees(root).includes(join(root, 'node_modules'))) {
+    const marker = join(root, 'node_modules', '.verity-private');
+    try {
+      writeFileSync(marker, '', { flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const existing = lstatSync(marker);
+      if (!existing.isFile() || existing.nlink !== 1 || existing.size !== 0)
+        throw new Error('Unsafe private dependency marker', { cause: error });
+    }
+  }
   for (const tree of ownTrees(root))
     eachFile(tree, (path, stat) => {
       if (stat.nlink < 2 && stat.mode & 0o200) return;
