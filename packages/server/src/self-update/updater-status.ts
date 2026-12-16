@@ -25,6 +25,7 @@ import {
 import { parseServerDeploymentSpec } from './deployment-spec.js';
 import {
   archiveUpdateJournal,
+  journalBusy,
   beginUpdate,
   readHighestGeneration,
   readUpdateJournal,
@@ -570,8 +571,7 @@ async function acceptUpdateRequest(
     journal = await withUpdateJournalLease(journalRoot, begin);
   } catch (error) {
     if (error instanceof UpdaterRequestError) throw error;
-    if ((error as Error).message.includes('owns the update journal'))
-      throw new UpdaterRequestError(409, 'operation-in-progress');
+    if (journalBusy(error)) throw new UpdaterRequestError(409, 'operation-in-progress');
     throw error;
   }
   return { operation: projectUpdateOperation(journal), accepted: journal };
@@ -925,7 +925,7 @@ async function serveUpdaterRequest(
           ? error.status
           : error instanceof SyntaxError
             ? 400
-            : (error as Error).message.includes('owns the update journal')
+            : journalBusy(error)
               ? 409
               : 503;
       res.writeHead(status).end(
@@ -975,8 +975,7 @@ async function serveUpdaterRequest(
     res.writeHead(200).end(JSON.stringify(await readMaintenanceReport(options.managedRoot)));
     return;
   }
-  // Separate from the exact-key deployment envelope for mixed-version cutovers.
-  // Drift names variables, never their values.
+  // Keep drift names separate from the exact-key deployment envelope.
   if (path === '/v1/reconcile') {
     res.writeHead(200).end(JSON.stringify(options.reconcile ?? { status: 'unknown' }));
     return;

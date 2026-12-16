@@ -663,7 +663,7 @@ export async function archiveUpdateJournal(
     if (!TERMINAL_PHASES.includes(current.phase) && !options.supersede?.includes(current.phase))
       throw new Error(`update operation is still in progress: ${current.phase}`);
     if ((await readdir(root)).includes(retirementFence(current.generation)))
-      throw new Error('Server retirement is pending');
+      throw new RetirementPendingError('Server retirement is pending');
     await rename(
       join(root, UPDATE_JOURNAL_FILE),
       join(root, `update-journal-g${String(current.generation)}.json`),
@@ -730,4 +730,12 @@ export async function failUpdate(
   } finally {
     await directory.close();
   }
+}
+
+export class RetirementPendingError extends Error {}
+export function journalBusy(error: unknown) {
+  return (
+    error instanceof RetirementPendingError ||
+    (error instanceof Error && error.message.includes('owns the update journal'))
+  );
 }

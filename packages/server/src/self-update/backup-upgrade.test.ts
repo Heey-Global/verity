@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { backupProvisionPlan } from './backup-provisioning.js';
-import { scheduleLegacyBackupUpgrade } from './backup-upgrade.js';
+import { legacyBackupScheduler, scheduleLegacyBackupUpgrade } from './backup-upgrade.js';
 import type { UpdatePreparationDocker } from './docker-update-preparation.js';
 import { initializeManagedDeployment } from './managed-deployment.js';
 import {
+  setRetirementPending,
   advanceUpdate,
   advanceCutover,
   advanceCompanionReconciliation,
@@ -181,4 +182,17 @@ it('does not race the installer during the first boot of a newly sealed installa
   expect(await scheduleLegacyBackupUpgrade(options)).toBe(false);
   expect(await readUpdateJournal(options.managedRoot)).toBeNull();
   expect(backupProvisionPlan).not.toHaveBeenCalled();
+});
+
+it('retries automatic backup preparation after the retirement fence clears', async () => {
+  const options = await setup();
+  await completed(options.managedRoot);
+  await setRetirementPending(options.managedRoot, 8, true);
+  const schedule = legacyBackupScheduler(options);
+  expect(await schedule()).toBe(false);
+  expect((await readUpdateJournal(options.managedRoot))?.generation).toBe(8);
+  await setRetirementPending(options.managedRoot, 8, false);
+  expect(await schedule()).toBe(true);
+  expect(await schedule()).toBe(false);
+  expect((await readUpdateJournal(options.managedRoot))?.generation).toBe(9);
 });

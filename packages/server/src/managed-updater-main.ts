@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { AGENT_SEED_MOUNT_PATH } from './self-update/agent-seed-stamp.js';
 import { createDockerClient } from './docker.js';
 import { recoverManagedUpdater } from './self-update/update-runner.js';
-import { scheduleLegacyBackupUpgrade } from './self-update/backup-upgrade.js';
+import { legacyBackupScheduler } from './self-update/backup-upgrade.js';
 import {
   enableManagedMatrixConnector,
   reconcileManagedMatrixConnector,
@@ -209,14 +209,13 @@ export async function startManagedUpdaterMain(): Promise<void> {
   };
   // Open the control boundary first: the repair uses the normal standby and
   // quiesce exchange. It never recreates a live Server outside that lifecycle.
-  void runner
-    .enqueueExclusive(async () => {
-      if (await scheduleLegacyBackupUpgrade({ managedRoot: MANAGED_DEPLOYMENT_ROOT, docker }))
-        runner.start();
-    })
-    .catch((error: unknown) => {
-      console.error('Automatic backup preparation could not be scheduled', error);
-    });
+  const prepareBackup = legacyBackupScheduler({ managedRoot: MANAGED_DEPLOYMENT_ROOT, docker });
+  const scheduleBackup = async () => {
+    if (await prepareBackup()) runner.start();
+  };
+  void runner.enqueueExclusive(scheduleBackup).catch((error: unknown) => {
+    console.error('Automatic backup preparation could not be scheduled', error);
+  });
   // After the control-boundary repair, so a re-assessment never runs ahead of it.
   let cleaning = false;
   const cleanup = () => {
@@ -230,6 +229,7 @@ export async function startManagedUpdaterMain(): Promise<void> {
         await retrySeedCleanup(MANAGED_DEPLOYMENT_ROOT, docker).catch(() =>
           console.warn('Seed cleanup deferred'),
         );
+        await scheduleBackup();
       })
       .catch(() => console.warn('Maintenance deferred'))
       .finally(() => {

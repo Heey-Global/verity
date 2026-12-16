@@ -27,6 +27,7 @@ import {
   sealUnlockedKey,
 } from './secret-key-handoff.js';
 import {
+  setRetirementPending,
   advanceUpdate,
   advanceCutover,
   advanceCompanionReconciliation,
@@ -575,28 +576,22 @@ describe('managed Updater update action', () => {
 
   it('supersedes a terminal operation with a forward-fenced generation', async () => {
     const { socketPath, token, managedRoot } = await fixture({ managed: true });
-    await requestUpdaterOperation({
-      socketPath,
-      token,
-      idempotencyKey: 'k1',
-      targetDigest: image('b'),
-    });
+    const channel = { socketPath, token };
+    await requestUpdaterOperation({ ...channel, idempotencyKey: 'k1', targetDigest: image('b') });
     await advanceUpdate(managedRoot, 'requested', 'pulling');
     await failUpdate(managedRoot, 'pulling', 'pulling-failed');
 
-    const next = await requestUpdaterOperation({
-      socketPath,
-      token,
-      idempotencyKey: 'k2',
-      targetDigest: image('c'),
-    });
+    const request = () =>
+      requestUpdaterOperation({ ...channel, idempotencyKey: 'k2', targetDigest: image('c') });
+    await setRetirementPending(managedRoot, 1, true);
+    await expect(request()).rejects.toMatchObject({ status: 409, code: 'operation-in-progress' });
+    await setRetirementPending(managedRoot, 1, false);
+    const next = await request();
     expect(next).toMatchObject({ state: 'preparing', generation: 2, targetDigest: image('c') });
     expect(await readdir(managedRoot)).toContain('update-journal-g1.json');
   });
 
-  // The single journal slot may only be superseded once its operation is
-  // terminal, so an accepted request nothing can execute would sit at
-  // `requested` and block every later update on that deployment.
+  // An accepted request without an executor blocks all later updates.
   it('refuses a request when no executor is configured to carry it out', async () => {
     const root = await mkdtemp(join(tmpdir(), 'verity-updater-status-'));
     const managedRoot = join(root, 'managed-deployment');
