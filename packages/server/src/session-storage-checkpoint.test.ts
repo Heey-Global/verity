@@ -56,11 +56,20 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
       path: join(root, 'a', '.verity-sessions', 'a', 'node_modules'),
       reason: 'earlier hold',
     });
-    writeFileSync(checkpoint, JSON.stringify(state));
+    const proofs = [
+      {
+        path: join(root, 'a', '.verity-sessions', 'a', 'node_modules'),
+        identity: 'a'.repeat(64),
+        reason: 'unverified',
+        usage: { allocated: 0, linked: 0, entries: 0, complete: false },
+      },
+    ];
+    writeFileSync(checkpoint, JSON.stringify({ ...state, proofs }));
     const second = start(false);
     await second.runOnce();
     expect(second.lastReport?.completed).toBe(true);
     expect(second.lastReport?.earlierBlockers).toEqual([]);
+    expect(second.lastReport?.inventoryProofs).toEqual([]);
     expect(second.lastReport?.usageComplete).toBe(true);
     expect(seen).toEqual(['a', 'b', 'a']);
     const target = join(root, 'original');

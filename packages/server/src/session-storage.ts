@@ -690,6 +690,10 @@ export class SessionStorage {
     return this.flight;
   }
   private clearEarlier(report: SessionStorageReport, path: string, tree = true) {
+    if (tree && report.inventoryProofs)
+      report.inventoryProofs = report.inventoryProofs.filter(
+        (row) => row.path !== join(path, 'node_modules'),
+      );
     if (!this.earlier.length) return;
     this.earlier = this.earlier.filter(
       (b) => b.path !== path && (!tree || !b.path.startsWith(path + '/')),
