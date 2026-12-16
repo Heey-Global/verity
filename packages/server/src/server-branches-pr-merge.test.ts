@@ -736,6 +736,38 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     await withMerge.close();
   });
 
+  it('keeps an unrelated branch at the same SHA as a historical PR', async () => {
+    await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
+    branchSvc.current.mockResolvedValue('feat/new');
+    branchSvc.sessionBranches.mockResolvedValue(['feat/new', 'feat/old']);
+    let merged = false;
+    const server = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      branches: branchSvc as unknown as NonNullable<ServerDeps['branches']>,
+      branchPrStatusForBranches: async (branches) =>
+        branches.includes('feat/old')
+          ? prStatus({ phase: merged ? 'merged' : 'open', baseRef: 'main' })
+          : null,
+      mergePr: async () => {
+        merged = true;
+        return true;
+      },
+    });
+    try {
+      const response = await server.inject({
+        method: 'POST',
+        url: '/sessions/s1/pull-request/merge',
+        payload: { number: 119 },
+      });
+      expect(response.json()).toEqual({ merged: true });
+      expect(branchSvc.resetToMergedBase).not.toHaveBeenCalled();
+    } finally {
+      await server.close();
+    }
+  });
+
   /** GitHub deletes the head branch this looks a PR up by, so the merged row is not
    *  always resolvable afterwards. A pre-merge base could have changed. */
   it('does not assume the pre-merge base when the PR no longer resolves', async () => {

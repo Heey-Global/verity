@@ -467,10 +467,16 @@ export function registerSessionMergeRoutes(
             if (branches && (await readyForReset(branches, worktree))) {
               trace.next('destination');
               // A stacked PR may be retargeted while merging. Never guess its destination.
+              // Session-wide discovery can return a historical PR at the same SHA.
+              const legacyStatus = async () => {
+                if (!legacyBranch) return null;
+                if (deps.branchPrStatus) return deps.branchPrStatus(legacyBranch, worktree);
+                return deps.branchPrStatusForBranches?.([legacyBranch], worktree);
+              };
               const confirmedBase = async () => {
                 const settled = target?.head
                   ? await deps.projectPullRequests?.status(target.project, target.head, number)
-                  : await readStatus();
+                  : await legacyStatus();
                 return settled?.number === number &&
                   settled.phase === 'merged' &&
                   settled.observationFailed !== true &&
