@@ -173,6 +173,7 @@ export async function openControlPlaneProcessLock(
         warned = true;
       }
       if (blocked || parked) {
+        deadline = undefined;
         await sleep(options.activationIntervalMs ?? 250);
         continue;
       }

@@ -1173,6 +1173,7 @@ async function restoreMissingIncumbent(
       throw new Error('Standby route changed');
     if (routed !== host || (await route()).maintenance)
       await restoreVerifiedRoute(options, host, restored.containerId, before.startedAt);
+    await rmdir(pin);
     if (!candidate) {
       if (justPrepared) throw new Error('Standby disappeared during incumbent recovery');
       const fresh = await docker.listContainers!();
@@ -1186,7 +1187,6 @@ async function restoreMissingIncumbent(
         throw new Error('Lost standby reappeared');
       await replaceMissing();
     }
-    await rmdir(pin);
     return undefined;
   });
 }
