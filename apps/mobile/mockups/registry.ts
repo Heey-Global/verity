@@ -1,3 +1,4 @@
+import { compactApprovalsSpec } from './compact-approvals';
 import { assistantHandoffResultsSpec } from './assistant-handoff-results';
 import { permissionOverviewSpec } from './permission-overview';
 import { nativeMcpAppsSpec } from './native-mcp-apps';
@@ -52,6 +53,7 @@ import { wikiMaintenanceSpec } from './wiki-maintenance';
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
   approvalCardsSpec,
+  compactApprovalsSpec,
   chatSecretPasteSpec,
   replacedRepositorySpec,
   accountSignInSpec,

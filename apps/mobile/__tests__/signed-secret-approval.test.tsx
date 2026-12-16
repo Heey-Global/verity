@@ -5,7 +5,7 @@ jest.mock('../lib/approvalDevices', () => ({
   signSecretUse: jest.fn(),
   enrollFirstApprovalDevice: jest.fn(),
 }));
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ManagedDevServer } from '@verity/mobile';
 import { Alert } from 'react-native';
 
@@ -193,7 +193,18 @@ it('approves a protected dev server on its card, for its starts', async () => {
   readiness.mockResolvedValue({ state: 'ready' });
   const alert = jest.spyOn(Alert, 'alert');
   const approveManagedDevServer = jest.fn(async () => []);
-  const server = devServer();
+  const server = devServer({
+    command: 'npm  run "dev mode"',
+    providerSnapshot: {
+      provider: 'doppler',
+      project: 'shop',
+      config: 'dev',
+      sources: [
+        { connectionId: 'verity-safe', project: 'Verity', config: 'STRIPE_SECRET_KEY' },
+        { connectionId: 'team', project: 'shop', config: 'dev' },
+      ],
+    },
+  });
   await render(<DevServerApprovalHost />);
   let approved: unknown;
   await act(async () => {
@@ -210,6 +221,10 @@ it('approves a protected dev server on its card, for its starts', async () => {
   });
   expect(alert).not.toHaveBeenCalled();
   expect(screen.getByText('Start Shop Preview')).toBeTruthy();
+  expect(screen.getByText(server.command, { normalizer: (text) => text })).toBeTruthy();
+  expect(
+    screen.getByText(/Stored in Verity, Doppler · shop \/ dev · Connection \(team\)/),
+  ).toBeTruthy();
   expect(screen.getByText('Starts and restarts for 12 hours')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Approve with Face ID' }));
   await act(async () => undefined);
@@ -217,7 +232,7 @@ it('approves a protected dev server on its card, for its starts', async () => {
     kind: 'dev-server',
     request: {
       serverId: 'shop-preview',
-      command: 'npm run dev',
+      command: server.command,
       workdir: 'apps/shop',
       secretBindings: [{ secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_KEY' }],
       delivery: server.secretDelivery,
@@ -272,4 +287,42 @@ it('says when a dev server needs Face ID again', async () => {
     block(devServer({ instance: ran, deviceApprovalExpiresAt: '2026-12-12T22:00:00Z' })),
   );
   expect(screen.getByText('Starts the server on your network')).toBeTruthy();
+});
+
+it('keeps server retry details scrollable and direct credentials beside the action', async () => {
+  readiness.mockResolvedValue({ state: 'ready' });
+  sign.mockRejectedValueOnce(new Error('Signing failed'));
+  const server = devServer({
+    secretBindings: [
+      ...devServer().secretBindings,
+      { secretAlias: 'EXPO_TOKEN', env: 'EXPO_TOKEN' },
+    ],
+    secretDelivery: [
+      { reference: 'STRIPE_SECRET_KEY', delivery: 'placeholder', destinations: ['api.stripe.com'] },
+      { reference: 'EXPO_TOKEN', delivery: 'plaintext', reason: 'no_destinations' },
+    ],
+  });
+  await render(<DevServerApprovalHost />);
+  let result!: ReturnType<typeof confirmAndApproveManagedServer>;
+  await act(async () => {
+    result = confirmAndApproveManagedServer(
+      { approveManagedDevServer: jest.fn() },
+      'session-1',
+      server,
+      managedServerApproval(server),
+      { title: 'Allow?', action: 'Allow', warning: 'Network access warning' },
+    );
+  });
+  const retry = () => screen.getByRole('button', { name: 'Share credentials with Face ID' });
+  await fireEvent.press(retry());
+  const body = within(screen.getByTestId('secret-approval-body'));
+  expect(body.getByText('Not approved')).toBeTruthy();
+  expect(body.getByText('Network access warning')).toBeTruthy();
+  expect(body.getByText('Starts and restarts for 12 hours')).toBeTruthy();
+  expect(body.getByText(server.command)).toBeTruthy();
+  expect(body.queryByText('EXPO_TOKEN')).toBeNull();
+  expect(screen.getByText('EXPO_TOKEN')).toBeTruthy();
+  expect(retry()).toBeEnabled();
+  await fireEvent.press(screen.getByRole('button', { name: 'Deny' }));
+  await expect(result).resolves.toBeNull();
 });

@@ -1,3 +1,5 @@
+jest.mock('../lib/approvalDevices', () => ({}));
+jest.mock('../lib/client', () => ({ createVerityClient: jest.fn(() => null) }));
 import { getNativeHost } from './support/nativeHosts';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
@@ -1072,7 +1074,6 @@ describe('managed dev servers', () => {
     const secretBindings = [{ secretAlias: 'ATTENDEE_API_KEY', env: 'API_KEY' }];
     const approveManagedDevServer = jest.fn(async () => []);
     const setManagedDevServerLocal = jest.fn(async () => demo());
-    const alert = answer('Allow');
     await renderSheet(
       managedClient([demo({ approved: false, instance: null, secretBindings, providerSnapshot })], {
         approveManagedDevServer,
@@ -1080,14 +1081,15 @@ describe('managed dev servers', () => {
       }),
     );
     await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    expect(await screen.findByText('node server.mjs --port {port}')).toBeTruthy();
+    expect(screen.getByText('In curtis-voice')).toBeTruthy();
+    expect(screen.getByText('ATTENDEE_API_KEY → API_KEY')).toBeTruthy();
+    expect(screen.getByText('Doppler · demo / staging')).toBeTruthy();
+    expect(screen.getByText(/without a PIN/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Allow' }));
     await waitFor(() =>
       expect(setManagedDevServerLocal).toHaveBeenCalledWith('session-one', 'srv-1', true),
     );
-    expect(alert.mock.calls[0]?.[1]).toContain('node server.mjs --port {port}');
-    expect(alert.mock.calls[0]?.[1]).toContain('curtis-voice');
-    expect(alert.mock.calls[0]?.[1]).toContain('ATTENDEE_API_KEY → API_KEY');
-    expect(alert.mock.calls[0]?.[1]).toContain('Doppler · demo / staging');
-    expect(alert.mock.calls[0]?.[1]).toContain('without a PIN');
     expect(approveManagedDevServer).toHaveBeenCalledWith(
       'session-one',
       'srv-1',
@@ -1148,7 +1150,6 @@ describe('managed dev servers', () => {
         new Error('The secret provider changed. Refresh and review it again.'),
       );
     const controlManagedDevServer = jest.fn(async () => demo());
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     await renderSheet(
       managedClient([server], {
         listManagedDevServers,
@@ -1158,13 +1159,10 @@ describe('managed dev servers', () => {
     );
     await fireEvent.press(await screen.findByRole('button', { name: /Curtis Demo, Crashed/u }));
     await fireEvent.press(await screen.findByRole('button', { name: 'Start again' }));
-    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
-    expect(alert.mock.calls[0]?.[1]).toContain('p / c');
+    expect(await screen.findByText('Doppler · p / c')).toBeTruthy();
     // The visible project and config can stay the same after a connection changes.
     server = { ...server, providerSnapshot: { ...snapshot, authority: 'b' } };
-    await act(async () =>
-      alert.mock.calls[0]?.[2]?.find((button) => button.text === 'Allow and start')?.onPress?.(),
-    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Allow and start' }));
     expect(
       await screen.findByText('The secret provider changed. Refresh and review it again.'),
     ).toBeTruthy();
@@ -1175,11 +1173,8 @@ describe('managed dev servers', () => {
     await waitFor(() => expect(listManagedDevServers.mock.calls.length).toBeGreaterThan(1));
     expect(approveManagedDevServer).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByRole('button', { name: 'Start again' }));
-    await waitFor(() => expect(alert).toHaveBeenCalledTimes(2));
-    expect(alert.mock.calls[1]?.[1]).toContain('p / c');
-    await act(async () =>
-      alert.mock.calls[1]?.[2]?.find((button) => button.text === 'Allow and start')?.onPress?.(),
-    );
+    expect(await screen.findByText('Doppler · p / c')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Allow and start' }));
     await waitFor(() => expect(controlManagedDevServer).toHaveBeenCalledTimes(1));
     expect(approveManagedDevServer.mock.calls[1]?.[2]).toEqual(
       expect.objectContaining({ providerSnapshot: server.providerSnapshot }),
@@ -1188,12 +1183,11 @@ describe('managed dev servers', () => {
 
   it('does not turn Local on when the operator cancels the approval', async () => {
     const setManagedDevServerLocal = jest.fn();
-    answer('Cancel');
     await renderSheet(
       managedClient([demo({ approved: false, instance: null })], { setManagedDevServerLocal }),
     );
     await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
-    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+    await fireEvent.press(await screen.findByRole('button', { name: 'Cancel' }));
     expect(setManagedDevServerLocal).not.toHaveBeenCalled();
   });
 
@@ -1300,7 +1294,7 @@ describe('managed dev servers', () => {
 
   it('approves for Online sharing without opening the server locally', async () => {
     const approveManagedDevServer = jest.fn(async () => []);
-    answer('1 hour', 'Share');
+    answer('1 hour');
     await renderSheet(
       managedClient(
         [
@@ -1316,6 +1310,7 @@ describe('managed dev servers', () => {
       ),
     );
     await toggleCurtisOnlineSharing();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Share' }));
     await waitFor(() =>
       expect(approveManagedDevServer).toHaveBeenCalledWith(
         'session-one',
@@ -1471,7 +1466,7 @@ describe('managed dev servers', () => {
     });
     const controlManagedDevServer = jest.fn(async () => server);
     const createSessionPortPreviewShare = jest.fn();
-    answer('1 hour', 'Share');
+    answer('1 hour');
     await renderSheet(
       managedClient([server], {
         approveManagedDevServer,
@@ -1480,6 +1475,7 @@ describe('managed dev servers', () => {
       }),
     );
     await toggleCurtisOnlineSharing();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Share' }));
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'stop', {
         onlyIfUnshared: true,
@@ -1740,7 +1736,6 @@ describe('managed dev servers', () => {
   it('approves and starts without the Local field on an older Core', async () => {
     const approveManagedDevServer = jest.fn(async () => []);
     const controlManagedDevServer = jest.fn(async () => demo());
-    answer('Allow');
     await renderSheet(
       managedClient([demo({ accessSwitches: undefined, approved: false, instance: null })], {
         approveManagedDevServer,
@@ -1748,6 +1743,7 @@ describe('managed dev servers', () => {
       }),
     );
     await fireEvent.press(await screen.findByRole('switch', { name: 'Local for Curtis Demo' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Allow' }));
     await waitFor(() =>
       expect(controlManagedDevServer).toHaveBeenCalledWith('session-one', 'srv-1', 'start'),
     );

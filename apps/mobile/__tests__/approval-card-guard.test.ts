@@ -19,11 +19,18 @@ function files(dir: string): string[] {
 const all = files(join(MOBILE_ROOT, 'components'));
 
 /** A component that decides a request, found by name, so a new one is guarded from its first line. */
-const DECIDING = /(?:Approval(?:Card|Prompt)|PinnedPlan|InquiryCards)\.tsx$/;
+const DECIDING = /(?:Approval(?:Card|Prompt|Host)|PinnedPlan|InquiryCards)\.tsx$/;
 /** What such a component shows of a request. */
 const SHOWING = /PermissionRequest(?:Details|Preview)\.tsx$/;
 
-const deciding = all.filter((path) => DECIDING.test(path) && basename(path) !== 'ApprovalCard.tsx');
+const source = (path: string) => readFileSync(path, 'utf8');
+// Settings and assistant cards decide the same requests without "Approval" in the filename.
+const DECISION_CALL = /\b(?:decideVerityApproval|decideProjectEgress|decideQAApproval)\s*\(/;
+const deciding = all.filter(
+  (path) =>
+    basename(path) !== 'ApprovalCard.tsx' &&
+    (DECIDING.test(path) || (path.endsWith('.tsx') && DECISION_CALL.test(source(path)))),
+);
 const approvalPath = [
   ...deciding,
   ...all.filter((path) => SHOWING.test(path)),
@@ -31,7 +38,6 @@ const approvalPath = [
 ];
 
 const rel = (path: string) => relative(MOBILE_ROOT, path).split(sep).join('/');
-const source = (path: string) => readFileSync(path, 'utf8');
 
 it('finds the approval components it guards', () => {
   // A rename that hid them from the pattern would leave nothing guarded.
@@ -41,8 +47,11 @@ it('finds the approval components it guards', () => {
       'components/NetworkApprovalPrompt.tsx',
       'components/PinnedPlan.tsx',
       'components/QAApprovalCard.tsx',
+      'components/project/DevServerApprovalHost.tsx',
       'components/SecretApprovalCard.tsx',
       'components/session/PermissionApprovalCard.tsx',
+      'components/settings/ProjectDestinations.tsx',
+      'components/verity/HandoffCard.tsx',
     ]),
   );
 });
@@ -64,9 +73,14 @@ it('draws decisions only through ApprovalCard', () => {
   const frameless = deciding
     .filter((path) => {
       const text = source(path);
-      if (/\bApprovalCard\b[^;]*from '(?:\.\/|\.\.\/)*(?:ui|components\/ui)'/s.test(text))
+      if (
+        /<ApprovalCard\b/.test(text) &&
+        /\bApprovalCard\b[^;]*from '(?:\.\/|\.\.\/)*(?:ui|components\/ui)'/s.test(text)
+      )
         return false;
-      return ![...guarded].some((name) => new RegExp(`<${name}\\b`).test(text));
+      return ![...guarded].some(
+        (name) => name !== basename(path, '.tsx') && new RegExp(`<${name}\\b`).test(text),
+      );
     })
     .map(rel);
   expect(frameless).toEqual([]);

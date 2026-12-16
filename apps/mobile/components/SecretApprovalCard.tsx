@@ -10,7 +10,6 @@ import {
   secretGrantScopes,
   spellOutBidiControls,
   trustedCliCommandLine,
-  trustedCliInjectionSummary,
   trustedCliSummary,
   type PendingPermission,
   type SecretDeliveryEntry,
@@ -29,10 +28,11 @@ import type { ReopenableStatus } from '../hooks/useReopenableSecretApprovals';
 import {
   ApprovalCard,
   ApprovalFlow,
+  ApprovalFact,
+  ApprovalFacts,
   ApprovalNote,
   Button,
   HintBox,
-  Row,
   Text,
   type ApprovalAction,
 } from './ui';
@@ -97,7 +97,12 @@ export function SecretApprovalCard({
   onDismiss,
   pendingDetails,
   title,
+  rawCommand,
+  sourceDescription,
 }: {
+  /** Keep a managed server’s literal command intact, including quoting. */
+  rawCommand?: string;
+  sourceDescription?: string | undefined;
   pendingDetails?: ReactNode;
   /** A program Verity starts for itself, such as a dev server, names what it starts. */
   title?: string;
@@ -157,7 +162,19 @@ export function SecretApprovalCard({
   // A report this app cannot read may hold plaintext it would not warn about: deny only.
   const unreadable = delivery === 'unreadable';
   const reported = delivery === 'unreadable' ? null : delivery;
-  const plaintext = secretPlaintextEntries(delivery).length > 0;
+  const exposed = secretPlaintextEntries(delivery);
+  const plaintext = exposed.length > 0;
+  const mixed = plaintext && exposed.length !== reported?.length;
+  const separate =
+    reported?.some((entry) => entry.delivery === 'placeholder') ||
+    new Set(exposed.map((entry) => entry.reason)).size > 1;
+  const share = mixed
+    ? 'Share once'
+    : exposed.length === 2
+      ? 'Share both once'
+      : exposed.length === 1
+        ? 'Share once'
+        : 'Share all once';
   // Remembering is a one-off approval of its own, and plaintext is only ever allowed once;
   // otherwise the usual choices stay.
   const scopes =
@@ -167,20 +184,34 @@ export function SecretApprovalCard({
   const aliases = http
     ? [http.secretAlias]
     : (cli?.secrets.map((secret) => secret.secretAlias) ?? []);
-  const sourceLabel = secretSourceLabel(request.secretSource);
-  const destination = http?.host ?? (cli ? readableCommand(cli) : undefined);
+  const sourceLabel = sourceDescription ?? secretSourceLabel(request.secretSource);
+  const destination = http?.host;
   const transfer = http?.auth.kind === 'jwt' ? 'Signs with this key' : 'Signs in with this secret';
-  // Only a renamed or file-delivered secret needs its own line; "X as X" says nothing.
-  const renamed = cli?.secrets.some(
-    (secret) => secret.injection === 'file' || secret.env !== secret.secretAlias,
-  );
+  const bindingLabel = (alias: string) => {
+    const bindings = cli?.secrets.filter((secret) => secret.secretAlias === alias) ?? [];
+    const name = spellOutValue(alias);
+    if (
+      !bindings.length ||
+      bindings.every((secret) => secret.injection !== 'file' && secret.env === alias)
+    )
+      return name;
+    return (
+      name +
+      ' as ' +
+      bindings
+        .map(
+          (secret) => (secret.injection === 'file' ? 'a file at ' : '') + spellOutValue(secret.env),
+        )
+        .join(', ')
+    );
+  };
   const pinned = actions !== undefined;
   const subject = title ?? (isHttp ? 'a web request' : 'a program');
   const allowLabel = `${
     plaintext
       ? actions?.signed && actions.allowLabel !== undefined
-        ? `${actions.allowLabel} plaintext`
-        : 'Allow plaintext once'
+        ? 'Share credentials'
+        : share
       : remembering
         ? 'Allow and remember'
         : (actions?.allowLabel ?? 'Allow once')
@@ -244,8 +275,21 @@ export function SecretApprovalCard({
             : []),
         ]
       : [];
+  // The command is authoritative. Avoid guessing an intent from a tool name.
+  const historySummary = pending
+    ? undefined
+    : cli
+      ? readableCommand(cli)
+      : http
+        ? spellOutValue(`${http.method} ${http.host}${http.path}`)
+        : undefined;
+  const technical = expanded || !pending;
+  const toggleLabel = expanded ? 'Hide technical details' : 'Show technical details';
   return (
     <ApprovalCard
+      key={pending ? 'pending' : 'answered'}
+      historySummary={historySummary}
+      collapsible={pending ? pinned && !cli : historySummary !== undefined}
       leading={
         pending
           ? approvalLeading(request.tool)
@@ -254,26 +298,28 @@ export function SecretApprovalCard({
               decision === 'denied' || decision === 'save_failed' ? 'denied' : 'allowed',
             )
       }
-      title={title ?? permissionSummary(request.tool, request.input).title}
+      title={title ?? (cli ? 'Credentials' : permissionSummary(request.tool, request.input).title)}
       subtitle={
         http
           ? spellOutValue(`Web request · ${http.host}`)
           : cli
-            ? 'Runs a program with project secrets'
+            ? undefined
             : sourceLabel !== undefined
               ? spellOutValue(sourceLabel)
               : undefined
       }
       status={
         pending
-          ? undefined
+          ? plaintext && !title
+            ? { intent: 'needsSetup', label: 'One run' }
+            : undefined
           : {
               intent: decision === 'denied' || decision === 'save_failed' ? 'needsSetup' : 'ready',
               label: reopen?.status === 'expired' ? 'Not used in time' : labels[decision],
             }
       }
       attention={pending}
-      pinned={pinned}
+      pinned={pinned && rawCommand === undefined}
       bodyTestID={pinned ? 'secret-approval-body' : undefined}
       alertLabel={pending ? `Approval required for ${subject}` : undefined}
       onDismiss={onDismiss}
@@ -281,9 +327,11 @@ export function SecretApprovalCard({
       moreActions={wider}
       footer={
         <>
-          {pending && pendingDetails !== undefined ? pendingDetails : null}
+          {pending && rawCommand === undefined ? pendingDetails : null}
           {/* Outside the scrolling body, so a warning stays in view next to its button. */}
-          {pending && reported !== null ? <PlaintextWarning entries={reported} /> : null}
+          {pending && reported !== null ? (
+            <PlaintextWarning entries={reported} bindingLabel={bindingLabel} />
+          ) : null}
           {pending && unreadable ? (
             <HintBox
               title="Update the app"
@@ -303,7 +351,55 @@ export function SecretApprovalCard({
         </>
       }
     >
-      {destination === undefined ? (
+      {pending && rawCommand !== undefined ? pendingDetails : null}
+      {cli ? (
+        <ApprovalFacts>
+          {pending ? (
+            <ApprovalFact
+              icon="terminal"
+              label={rawCommand === undefined ? readableCommand(cli) : spellOutValue(rawCommand)}
+              accessibilityLabel={toggleLabel}
+              expanded={expanded}
+              onPress={() => setExpanded(!expanded)}
+            />
+          ) : (
+            <Text variant="code" selectable>
+              {readableCommand(cli)}
+            </Text>
+          )}
+          {separate && reported ? (
+            reported
+              .filter((entry) => !pending || !pinned || !mixed || entry.delivery === 'placeholder')
+              .map((entry) => (
+                <ApprovalFact
+                  key={entry.reference}
+                  icon={entry.delivery === 'placeholder' ? 'shield' : 'lock'}
+                  label={bindingLabel(entry.reference)}
+                  identifiers
+                  detail={
+                    entry.delivery === 'placeholder'
+                      ? spellOutValue(`Placeholder → ${entry.destinations.join(', ')}`)
+                      : entry.reason === 'requested'
+                        ? 'Direct access requested despite destination limits'
+                        : 'Direct access · Can be read and copied'
+                  }
+                />
+              ))
+          ) : (
+            <ApprovalFact
+              icon="lock"
+              identifiers
+              label={[...new Set(aliases)].map(bindingLabel).join('\n')}
+              detail={sourceLabel && spellOutValue(sourceLabel)}
+            />
+          )}
+          {sourceLabel && separate && reported ? (
+            <Text variant="footnote" tone="muted">
+              {spellOutValue(sourceLabel)}
+            </Text>
+          ) : null}
+        </ApprovalFacts>
+      ) : destination === undefined ? (
         <>
           {sourceLabel !== undefined ? (
             <Text variant="footnote" tone="muted" selectable>
@@ -329,14 +425,10 @@ export function SecretApprovalCard({
               ) : undefined,
           }}
           to={{
-            icon: isHttp ? 'globe' : 'terminal',
+            icon: 'globe',
             title: (
-              <Text
-                variant={isHttp ? 'bodySmall' : 'code'}
-                style={isHttp ? styles.emphasis : styles.compactCode}
-                selectable
-              >
-                {isHttp ? spellOutValue(destination) : destination}
+              <Text variant="bodySmall" style={styles.emphasis} selectable>
+                {spellOutValue(destination)}
               </Text>
             ),
             detail: http ? (
@@ -347,7 +439,7 @@ export function SecretApprovalCard({
           }}
         />
       )}
-      {destination !== undefined ? (
+      {http || (cli && technical) ? (
         <View style={styles.details}>
           {pending && http ? (
             <Text variant="subtitle" tone="default">
@@ -356,19 +448,17 @@ export function SecretApprovalCard({
               )}
             </Text>
           ) : null}
-          {pending && cli && renamed ? (
-            <Text variant="subtitle" tone="default" selectable>
-              {spellOutBidiControls(trustedCliInjectionSummary(cli))}
-            </Text>
+
+          {!cli && pending ? (
+            <Button
+              label={toggleLabel}
+              variant="text"
+              size="small"
+              icon={expanded ? 'chevron-up' : 'chevron-down'}
+              onPress={() => setExpanded(!expanded)}
+            />
           ) : null}
-          <Button
-            label={expanded ? 'Hide technical details' : 'Show technical details'}
-            variant="text"
-            size="small"
-            icon={expanded ? 'chevron-up' : 'chevron-down'}
-            onPress={() => setExpanded(!expanded)}
-          />
-          {expanded ? (
+          {technical ? (
             <DetailsBox pinned={actions !== undefined}>
               {http ? (
                 <>
@@ -387,12 +477,30 @@ export function SecretApprovalCard({
                 </>
               ) : cli ? (
                 <>
-                  <Text variant="code" style={styles.compactCode} selectable>
-                    {trustedCliCommandLine(cli)}
-                  </Text>
-                  <Text variant="subtitle" tone="default" selectable>
-                    {spellOutBidiControls(trustedCliInjectionSummary(cli))}
-                  </Text>
+                  {pending ? (
+                    <Text variant="code" style={styles.compactCode} selectable>
+                      {spellOutValue(rawCommand ?? trustedCliCommandLine(cli))}
+                    </Text>
+                  ) : null}
+                  {!separate && exposed[0] ? (
+                    <Text variant="subtitle" tone="muted">
+                      {exposed.length === 1
+                        ? plaintextReasonSentence(exposed[0].reason)
+                        : exposed[0].reason === 'requested'
+                          ? 'The agent requested direct access despite destination limits.'
+                          : exposed[0].reason === 'no_destinations'
+                            ? 'No destinations are set for these credentials.'
+                            : 'The request gives the program direct access to these credentials.'}
+                    </Text>
+                  ) : (
+                    exposed.map((entry) => (
+                      <Text key={entry.reference} variant="subtitle" tone="muted">
+                        {spellOutValue(
+                          `${entry.reference} · ${plaintextReasonSentence(entry.reason)}`,
+                        )}
+                      </Text>
+                    ))
+                  )}
                   {cli.entryScript ? (
                     <Text variant="subtitle" tone="default" selectable>
                       {spellOutBidiControls(
@@ -406,7 +514,7 @@ export function SecretApprovalCard({
           ) : null}
         </View>
       ) : null}
-      {pending && reported !== null ? <PlaceholderRows entries={reported} /> : null}
+
       {pending && cli && delivery === null && pendingDetails === undefined ? (
         <ApprovalNote>The program gets the secret itself, not just the result.</ApprovalNote>
       ) : null}
@@ -414,33 +522,51 @@ export function SecretApprovalCard({
   );
 }
 
-/** One row per placeholder with the hosts it is bound to. */
-function PlaceholderRows({ entries }: { entries: readonly SecretDeliveryEntry[] }) {
-  return entries.map((entry, index) =>
-    entry.delivery === 'placeholder' ? (
-      <Row
-        key={`${index}:${entry.reference}`}
-        leading={{ icon: 'shield' }}
-        title={spellOutValue(`Placeholder → ${entry.destinations.join(', ')}`)}
-        subtitle={spellOutValue(entry.reference)}
-        wrap
-      />
-    ) : null,
-  );
-}
-
-/** One warning for every secret the program receives in plaintext, with each reason. */
-function PlaintextWarning({ entries }: { entries: readonly SecretDeliveryEntry[] }) {
-  const plaintext = secretPlaintextEntries(entries);
-  if (plaintext.length === 0) return null;
-  const reasons = plaintext.map((entry) =>
-    spellOutValue(`${entry.reference} · ${plaintextReasonSentence(entry.reason)}`),
-  );
+function PlaintextWarning({
+  entries,
+  bindingLabel,
+}: {
+  bindingLabel: (alias: string) => string;
+  entries: readonly SecretDeliveryEntry[];
+}) {
+  const exposed = secretPlaintextEntries(entries);
+  if (!exposed.length) return null;
+  const mixed = exposed.length !== entries.length;
+  if (mixed)
+    return (
+      <>
+        <Text variant="subtitle" tone="attention" accessibilityRole="alert">
+          The program can read the credentials below and keep a copy.
+        </Text>
+        <ScrollView nestedScrollEnabled style={styles.accessList}>
+          {exposed.map((entry) => (
+            <View key={entry.reference}>
+              <Text variant="footnote" selectable>
+                {bindingLabel(entry.reference)}
+              </Text>
+              <Text variant="footnote" tone="attention">
+                {entry.reason === 'requested'
+                  ? 'Direct access requested despite destination limits'
+                  : 'Direct access · Can be read and copied'}
+              </Text>
+            </View>
+          ))}
+        </ScrollView>
+      </>
+    );
+  const what =
+    exposed.length === 1
+      ? 'this credential'
+      : exposed.length === 2
+        ? 'both credentials'
+        : 'all credentials';
   return (
-    <HintBox
-      title="Plaintext access"
-      message={`${reasons.join('\n')}\n\nThe program receives the actual secret value and can read, copy, and save it.`}
-    />
+    <Text variant="subtitle" tone="attention" accessibilityRole="alert">
+      {exposed.some((entry) => entry.reason === 'requested')
+        ? 'Direct access requested despite destination limits. '
+        : ''}
+      {`The program can read ${what} and keep a copy.`}
+    </Text>
   );
 }
 
@@ -469,6 +595,7 @@ const styles = StyleSheet.create((theme) => ({
     lineHeight: theme.typography.subtitle.lineHeight,
   },
   details: { alignItems: 'flex-start', gap: theme.spacing.sm },
+  accessList: { maxHeight: 100, flexGrow: 0 },
   detailScroll: { alignSelf: 'stretch', maxHeight: 220 },
   detailInline: { alignSelf: 'stretch' },
   detailContent: { gap: theme.spacing.sm },

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -8,6 +8,8 @@ import { Button } from './Button';
 import { Card, CardHead, type Leading } from './Card';
 import { PinnedScroll } from './PinnedScroll';
 import { StatusTag, type StatusIntent } from './Status';
+
+export const ApprovalHeight = createContext<number | undefined>(undefined);
 
 /** One decision on an approval card. The last one in a row is the main action. */
 export interface ApprovalAction {
@@ -46,7 +48,8 @@ export function ApprovalCard({
   attention = true,
   pinned = false,
   maxHeight,
-  collapsible = pinned,
+  historySummary,
+  collapsible = pinned || historySummary !== undefined,
   expanded: controlledExpanded,
   onExpandedChange,
   onDismiss,
@@ -72,6 +75,8 @@ export function ApprovalCard({
   maxHeight?: number | undefined;
   /** Folds on a tap on the head. On by default for a pinned card. */
   collapsible?: boolean;
+  /** A decided request starts folded. Its summary and header share one touch target. */
+  historySummary?: string | undefined;
   /** For a caller that folds the card itself (the plan card after a send). */
   expanded?: boolean | undefined;
   onExpandedChange?: ((expanded: boolean) => void) | undefined;
@@ -92,7 +97,8 @@ export function ApprovalCard({
   bodyTestID?: string | undefined;
   children?: ReactNode;
 }) {
-  const [ownExpanded, setOwnExpanded] = useState(true);
+  const stackHeight = useContext(ApprovalHeight);
+  const [ownExpanded, setOwnExpanded] = useState(historySummary === undefined);
   const expanded = controlledExpanded ?? ownExpanded;
   const toggle = () => {
     setOwnExpanded(!expanded);
@@ -107,7 +113,13 @@ export function ApprovalCard({
       </View>
     );
   return (
-    <Card stacked attention={attention} pinned={pinned} maxHeight={maxHeight} testID={testID}>
+    <Card
+      stacked
+      attention={attention}
+      pinned={pinned}
+      maxHeight={maxHeight ?? (pinned ? stackHeight : undefined)}
+      testID={testID}
+    >
       <View
         accessibilityRole={alertLabel !== undefined ? 'alert' : undefined}
         accessibilityLabel={alertLabel}
@@ -115,7 +127,8 @@ export function ApprovalCard({
         <CardHead
           leading={leading}
           title={title}
-          subtitle={subtitle}
+          foldedSummary={expanded ? undefined : historySummary}
+          subtitle={expanded ? subtitle : historySummary === undefined ? subtitle : undefined}
           wrapTitle
           trailing={<StatusTag intent={status.intent} label={status.label} />}
           onDismiss={onDismiss}
@@ -124,7 +137,7 @@ export function ApprovalCard({
             ? {
                 expanded,
                 onPress: toggle,
-                accessibilityLabel: `${expanded ? 'Collapse' : 'Expand'} ${toggleNoun}`,
+                accessibilityLabel: `${expanded ? 'Collapse' : 'Expand'} ${toggleNoun}${historySummary === undefined ? '' : ', ' + status.label + ', ' + historySummary}`,
               }
             : {})}
         />

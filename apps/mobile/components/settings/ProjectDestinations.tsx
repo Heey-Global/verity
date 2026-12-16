@@ -1,12 +1,14 @@
 import { type ProjectEgressPolicy, type VerityClient, VerityApiError } from '@verity/mobile';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { View } from 'react-native';
+import { StyleSheet } from 'react-native-unistyles';
 
 import { portLabel } from '../../lib/networkEgressTarget';
-import { Button, Row, StatusDot, Text, useConfirm } from '../ui';
+import { ApprovalCard, Button, Row, StatusDot, Text, useConfirm } from '../ui';
 import { firewallLeading } from '../network/firewallLeading';
 import { ProjectNetworkActivity } from './ProjectNetworkActivity';
-import { SettingsGroup, SettingsListPanel, SettingsPanel } from './SettingsChrome';
+import { SettingsGroup, SettingsListPanel } from './SettingsChrome';
 
 /** Destination rules are project settings; saving one never activates the host fence.
  *  Deciding, reopening and revoking need manage; anyone else sees the rules only. */
@@ -241,61 +243,70 @@ export function ProjectDestinations({
       {!policy && loading ? <Text tone="muted">Loading network rules…</Text> : null}
       {policy && pending.length ? (
         <SettingsGroup title="Waiting for you">
-          {pending.map((request) => {
-            const target = `${request.target.host} · ${portLabel(request.target)}`;
-            return (
-              <SettingsPanel key={request.id}>
-                <Row
-                  title={request.target.host}
-                  subtitle={portLabel(request.target)}
+          <View style={styles.requests}>
+            {pending.map((request) => {
+              const port = portLabel(request.target);
+              const target = `${request.target.host} · ${port}`;
+              const decide = (allow: boolean) =>
+                void change(() =>
+                  client.decideProjectEgress(projectId, {
+                    requestId: request.id,
+                    revision: policy.revision,
+                    ...(allow ? { allow: true, duration: 'always' } : { allow: false }),
+                  }),
+                );
+              return (
+                <ApprovalCard
+                  key={request.id}
+                  title="Network"
                   leading={firewallLeading('requested')}
-                />
-                <Text variant="subtitle" tone="muted">
-                  {request.expiresAt !== null
-                    ? `Request expires ${new Date(request.expiresAt).toLocaleString()}`
-                    : !canDecide
-                      ? 'Waiting for a project manager'
-                      : request.sandboxGeneration
-                        ? 'To allow it only for now, answer in the session.'
-                        : 'Waiting for your decision'}
-                </Text>
-                {canDecide ? (
-                  <Button
-                    label="Always allow"
-                    accessibilityLabel={`Always allow ${target}`}
-                    disabled={disabled}
-                    onPress={() =>
-                      void change(() =>
-                        client.decideProjectEgress(projectId, {
-                          requestId: request.id,
-                          revision: policy.revision,
-                          allow: true,
-                          duration: 'always',
-                        }),
-                      )
-                    }
-                  />
-                ) : null}
-                {canDecide ? (
-                  <Button
-                    label="Deny"
-                    accessibilityLabel={`Deny ${target}`}
-                    variant="secondary"
-                    disabled={disabled}
-                    onPress={() =>
-                      void change(() =>
-                        client.decideProjectEgress(projectId, {
-                          requestId: request.id,
-                          revision: policy.revision,
-                          allow: false,
-                        }),
-                      )
-                    }
-                  />
-                ) : null}
-              </SettingsPanel>
-            );
-          })}
+                  status={
+                    canDecide
+                      ? { intent: 'needsSetup', label: 'Review' }
+                      : { intent: 'action', label: 'Pending' }
+                  }
+                  attention={canDecide}
+                  actions={
+                    canDecide
+                      ? [
+                          {
+                            label: 'Deny',
+                            icon: 'x',
+                            accessibilityLabel: `Deny ${target}`,
+                            disabled,
+                            onPress: () => decide(false),
+                          },
+                          {
+                            label: 'Always allow',
+                            icon: 'check',
+                            variant: 'primary',
+                            accessibilityLabel: `Always allow ${target}`,
+                            disabled,
+                            onPress: () => decide(true),
+                          },
+                        ]
+                      : []
+                  }
+                >
+                  <View>
+                    <Text variant="row" selectable>
+                      {request.target.host}
+                    </Text>
+                    <Text variant="subtitle">{port}</Text>
+                  </View>
+                  <Text variant="subtitle" tone="muted">
+                    {request.expiresAt !== null
+                      ? `Request expires ${new Date(request.expiresAt).toLocaleString()}`
+                      : !canDecide
+                        ? 'Waiting for a project manager'
+                        : request.sandboxGeneration
+                          ? 'To allow it only for now, answer in the session.'
+                          : 'Waiting for your decision'}
+                  </Text>
+                </ApprovalCard>
+              );
+            })}
+          </View>
         </SettingsGroup>
       ) : null}
       {policy && grants.length === 0 && pending.length === 0 && !previous.length ? (
@@ -443,3 +454,7 @@ export function ProjectDestinations({
     </>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  requests: { gap: theme.spacing.md },
+}));

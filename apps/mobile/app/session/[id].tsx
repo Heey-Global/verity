@@ -190,12 +190,7 @@ import {
   runningServerHints,
 } from '../../components/project/RunningServerCard';
 import { StaticPreviewSheet } from '../../components/project/StaticPreviewSheet';
-import {
-  pinnedCardLayout,
-  SystemNotice,
-  SystemNoticeIndicator,
-  useConfirm,
-} from '../../components/ui';
+import { SystemNotice, SystemNoticeIndicator, useConfirm } from '../../components/ui';
 import { deleteSessionRequest } from '../../lib/deleteSessionRequest';
 import { ResizableSheetPanel } from '../../components/files/ResizableSheet';
 import { KNOWLEDGE_ICON } from '../../components/files/knowledgeIcon';
@@ -3682,6 +3677,7 @@ export const SessionChat = memo(function SessionChat({
         data={data}
         keyExtractor={rowKey}
         renderItem={renderItem}
+        ItemSeparatorComponent={Requests.TranscriptApprovalSeparator}
         getItemType={getItemType}
         // Render further beyond the viewport (default ~250px) so rows above are
         // MEASURED before a scroll-up reveals them — their height correction then
@@ -3765,6 +3761,7 @@ export const SessionChat = memo(function SessionChat({
 
   const waiting = session.pendingPermission;
   const pendingId = waiting?.toolUseId;
+  const linked = pendingLinkedMessages.find((item) => item.id !== pendingId);
   const requests = Requests.useSessionRequests(
     client,
     sessionId,
@@ -4322,32 +4319,31 @@ export const SessionChat = memo(function SessionChat({
           </Pressable>
         </Animated.View>
       ) : null}
-      {projectId && !session.pendingPermission ? (
-        <NetworkApprovalPrompt key={projectId} {...{ client, projectId, sessionId }} />
-      ) : null}
-      {hidden ? null : permissionPrompt}
-      {pendingLinkedMessages
-        .filter((item) => item.id !== session.pendingPermission?.toolUseId)
-        .slice(0, 1)
-        .map((item) => (
+      <Requests.PinnedApprovalStack>
+        {projectId && !session.pendingPermission ? (
+          <NetworkApprovalPrompt key={projectId} {...{ client, projectId, sessionId }} />
+        ) : null}
+        {hidden ? null : permissionPrompt}
+        {linked ? (
           <PermissionPrompt
             sessionId={sessionId}
-            key={item.id}
+            key={linked.id}
             pending={{
-              toolUseId: item.id,
+              toolUseId: linked.id,
               tool: 'verity_send_session_message',
-              input: { targetSessionId: item.targetSessionId, message: item.message },
+              input: { targetSessionId: linked.targetSessionId, message: linked.message },
               riskClass: 'ask',
-              createdAt: Date.parse(item.createdAt),
+              createdAt: Date.parse(linked.createdAt),
               grantChannel: 'acp',
             }}
-            deciding={decidingLinkedMessage === item.id}
+            deciding={decidingLinkedMessage === linked.id}
             dead={false}
             canAnswer={access.known ? !readOnly : null}
-            approvedForDelivery={item.approved}
+            approvedForDelivery={linked.approved}
             onDecide={decideLinkedMessage}
           />
-        ))}
+        ) : null}
+      </Requests.PinnedApprovalStack>
       <Requests.PinnedProjectRequests requests={requests} />
       {waitingMessages.length > 0 ? (
         <QueuedMessages

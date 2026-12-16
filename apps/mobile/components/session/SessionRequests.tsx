@@ -1,6 +1,7 @@
 import {
   parseProjectInquiryAnswerTurn,
   type ProjectInquiry,
+  type Row,
   type VerityClient,
 } from '@verity/mobile';
 import { router } from 'expo-router';
@@ -13,7 +14,13 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { View, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  ScrollView,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useProjectInquiries } from '../../hooks/useProjectInquiries';
@@ -23,7 +30,8 @@ import {
 } from '../../hooks/useReopenableSecretApprovals';
 import { DismissedInquiryCards, SessionInquiryRow } from '../project/ProjectInquiryCards';
 import { SecretApprovalCard } from '../SecretApprovalCard';
-import { Button, Card, CardHead, StatusTag, Text } from '../ui';
+import { ApprovalHeight } from '../ui/ApprovalCard';
+import { Button, Card, CardHead, pinnedCardLayout, StatusTag, Text } from '../ui';
 
 /**
  * Requests in a session live in its transcript. A request still waiting for
@@ -130,6 +138,23 @@ export function SessionRequestsProvider({
   );
 }
 
+// Keep each prompt mounted when siblings arrive. Bound the group against the
+// session column, but measure each card independently of the scroll content.
+export function PinnedApprovalStack({ children }: { children: ReactNode }) {
+  const { height } = useWindowDimensions();
+  return (
+    <ScrollView
+      testID="pinned-approval-stack"
+      nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
+      style={[pinnedCardLayout, styles.viewport]}
+      contentContainerStyle={styles.stack}
+    >
+      <ApprovalHeight.Provider value={height * 0.6}>{children}</ApprovalHeight.Provider>
+    </ScrollView>
+  );
+}
+
 /** The waiting project requests above the composer, with the X that hides them. */
 export function PinnedProjectRequests({ requests }: { requests: SessionRequests }) {
   return (
@@ -157,11 +182,34 @@ export function TranscriptRequestTail({ style }: { style: StyleProp<ViewStyle> }
     />
   );
   return (
-    <View style={[styles.tail, style]}>
+    <View style={[styles.stack, style]}>
       {tail}
       {inquiries}
     </View>
   );
+}
+
+function isApproval(row: Row): boolean {
+  return (
+    row.kind === 'message' &&
+    row.message.kind === 'agent-event' &&
+    row.message.event.t === 'notice' &&
+    row.message.event.secretApproval !== undefined
+  );
+}
+
+// FlashList positions cells independently, so a gap on its content container
+// cannot separate consecutive approvals. Measure the space with the cell.
+export function TranscriptApprovalSeparator({
+  leadingItem,
+  trailingItem,
+}: {
+  leadingItem: Row;
+  trailingItem: Row;
+}) {
+  return isApproval(leadingItem) && isApproval(trailingItem) ? (
+    <View testID="transcript-approval-gap" style={styles.separator} />
+  ) : null;
 }
 
 type SecretRequest = ComponentProps<typeof SecretApprovalCard>['request'] & {
@@ -175,6 +223,7 @@ export function TranscriptSecretApproval({ request }: { request: SecretRequest }
   const status = secrets?.statuses.get(request.id);
   return (
     <SecretApprovalCard
+      key={request.id}
       request={request}
       decision={request.decision}
       reopen={
@@ -245,5 +294,7 @@ function InquiryAnswerCard({ inquiry }: { inquiry: ProjectInquiry }) {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  tail: { gap: theme.spacing.lg },
+  viewport: { flexGrow: 0 },
+  stack: { gap: theme.spacing.md },
+  separator: { height: theme.spacing.md },
 }));

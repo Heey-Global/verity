@@ -1,4 +1,9 @@
-import { managedServerApproval, confirmAndApproveManagedServer } from './managedServerApproval';
+import { DevServerApprovalHost } from './DevServerApprovalHost';
+import {
+  previewApprovalOptions,
+  managedServerApproval,
+  confirmAndApproveManagedServer,
+} from './managedServerApproval';
 import { APP_HELP_TOPICS } from '@verity/events';
 import { useFeatureHint } from '../FeatureHint';
 import { PremiumBadge } from '../premium/PremiumBadge';
@@ -310,15 +315,6 @@ export function StaticPreviewSheet({
     };
   }, [client, managedId, sessionId]);
 
-  const confirmOptions = (server: ManagedDevServer, action: string, mode: 'local' | 'online') => ({
-    title: mode === 'local' ? `Allow ${server.name} locally?` : `Share ${server.name} online?`,
-    action,
-    warning:
-      mode === 'local'
-        ? 'Anyone on your network can open it without a PIN while it runs.'
-        : 'Anyone with the public link and its PIN can open it while it runs.',
-  });
-
   const [managedSwitch, setManagedSwitch] = useState<{ id: string; kind: 'local' | 'online' }>();
   const sheetOpen = useRef(true);
   useEffect(
@@ -360,7 +356,7 @@ export function StaticPreviewSheet({
       sessionId,
       server,
       seen,
-      confirmOptions(server, action, mode),
+      previewApprovalOptions(server, action, mode),
       // Approved for a public link only: the server must not also open locally.
       mode === 'online' && server.accessSwitches && !managedLocalOn(server) ? { local: false } : {},
     );
@@ -2100,6 +2096,7 @@ export function StaticPreviewSheet({
           </View>
         </View>
       </KeyboardAvoidingView>
+      <DevServerApprovalHost preview />
       {hint.sheet}
     </Modal>
   );

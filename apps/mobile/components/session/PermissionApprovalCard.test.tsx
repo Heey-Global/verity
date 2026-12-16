@@ -1,5 +1,5 @@
 import { EXIT_PLAN_MODE_CAVEAT, EXIT_PLAN_MODE_TITLE } from '@verity/mobile';
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { PermissionApprovalCard } from './PermissionApprovalCard';
 
@@ -35,4 +35,84 @@ it.each([
   expect(screen.queryByText('Allow once')).toBeNull();
   // A field nothing words (it may widen what the agent can do) stays in view.
   if (unread) expect(screen.getByText(/run tests/)).toBeTruthy();
+});
+
+const setup = { command: 'npm ci', manager: 'npm', supported: true, configFile: '.npmrc' };
+const exception = {
+  manager: 'npm',
+  command:
+    'npm ci\nRelease-age exception for this installation only (3 days):\n@org/app@2.15.0: available 2026-12-17T14:15:36.924Z',
+  packages: ['@org/app@2.15.0'],
+  minimumAgeDays: 3,
+  supported: false,
+};
+async function installCard(input: unknown, canAnswer = true) {
+  const onDecide = jest.fn();
+  await render(
+    <PermissionApprovalCard
+      sessionId="s1"
+      pending={{ ...exitPlan(input), tool: 'verity_package_install' }}
+      deciding={false}
+      dead={false}
+      canAnswer={canAnswer}
+      onDecide={onDecide}
+    />,
+  );
+  return onDecide;
+}
+
+it('keeps a saved project preference distinct from cancelling an installation', async () => {
+  const decide = await installCard(setup);
+  expect(screen.getByText('npm ci')).toBeTruthy();
+  expect(screen.getByText('npm safety')).toBeTruthy();
+  expect(screen.getByText('For new package versions across this project')).toBeTruthy();
+  expect(
+    screen.getByText(/“No delay” stops future delay setup prompts for all package managers/),
+  ).toBeTruthy();
+  await fireEvent.press(screen.getByText('No delay'));
+  expect(decide).toHaveBeenCalledWith('toolu_1', {
+    behavior: 'allow',
+    updatedInput: { action: 'skip' },
+  });
+  await fireEvent.press(screen.getByText('Use 3-day delay'));
+  expect(decide).toHaveBeenCalledWith('toolu_1', {
+    behavior: 'allow',
+    updatedInput: { action: 'configure' },
+  });
+});
+
+it('shows the scoped release and expiry before allowing just this install', async () => {
+  const decide = await installCard(exception);
+  expect(screen.getByText('@org/app')).toBeTruthy();
+  expect(screen.queryByText(/stops future delay setup prompts/)).toBeNull();
+  expect(screen.getByText('Version 2.15.0 · npm ci')).toBeTruthy();
+  expect(screen.getByText('Wait ends Dec 17, 2026 at 14:15:37 UTC')).toBeTruthy();
+  expect(screen.queryByText(/can't delay/)).toBeNull();
+  expect(screen.queryByTestId('permission-request-details')).toBeNull();
+  await fireEvent.press(screen.getByLabelText(/^Show install details/));
+  expect(screen.getByTestId('permission-request-details')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText(/^Hide install details/));
+  expect(screen.queryByTestId('permission-request-details')).toBeNull();
+  expect(decide).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByText('Cancel'));
+  expect(decide).toHaveBeenCalledWith('toolu_1', { behavior: 'deny' });
+  await fireEvent.press(screen.getByText('Skip wait once'));
+  expect(decide).toHaveBeenCalledWith('toolu_1', {
+    behavior: 'allow',
+    updatedInput: { action: 'install' },
+  });
+});
+
+it('shows the package without offering a decision to a viewer', async () => {
+  await installCard(exception, false);
+  expect(screen.getByText('@org/app')).toBeTruthy();
+  expect(screen.queryByText('Skip wait once')).toBeNull();
+  expect(screen.queryByText('Cancel')).toBeNull();
+});
+
+it('discloses a saved project-wide skip for unsupported package managers', async () => {
+  await installCard({ ...setup, supported: false, manager: 'other' });
+  expect(
+    screen.getByText(/“Install anyway” stops future delay setup prompts for all package managers/),
+  ).toBeTruthy();
 });
