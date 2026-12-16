@@ -159,7 +159,7 @@ export async function openControlPlaneProcessLock(
         if (state.directive === 'quiesced') {
           parked = state.operationId;
           await standby.client.acknowledge(parked, 'quiesced').catch(() => false);
-        } else if (state.operationId === parked) parked = undefined;
+        } else if (state.directive === 'serving') parked = undefined;
       }
       // Without a directive an activated predecessor and a live successor
       // are indistinguishable. A timeout cannot establish lock ownership.

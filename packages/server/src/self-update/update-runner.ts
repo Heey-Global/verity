@@ -151,6 +151,7 @@ export function createOfficialImageVerifier(
 export type UpdateRunnerDocker = StandbyPromotionDocker & UpdatePreparationDocker;
 
 export interface UpdateRunnerOptions {
+  readonly recoverPostgres?: () => Promise<void>;
   /** Host capability receipt directory; defaults to the installed status bind. */
   readonly hostRuntimeDir?: string;
   /** Updater-owned root holding both the sealed spec and the update journal. */
@@ -737,6 +738,15 @@ export async function recoverManagedUpdater(
                 reconciled.action !== 'unchanged' ||
                 reconciled.containerId !== journal.candidate?.containerId)))
         ) {
+          // The periodic database check is armed only after startup returns.
+          // Run it in the same exclusive queue before depending on healthz.
+          await options
+            .recoverPostgres?.()
+            .catch(() =>
+              (options.log ?? defaultLog)(
+                'PostgreSQL recovery check failed; checking Server readiness',
+              ),
+            );
           const before = await options.docker.inspectContainer(reconciled.containerId);
           await createManagedProbe(options.docker, deployment, journal)(
             { candidateContainerId: before.id, candidateGeneration: journal.generation },

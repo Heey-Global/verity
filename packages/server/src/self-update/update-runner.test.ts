@@ -746,8 +746,11 @@ describe('updater startup recovery', () => {
     daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
     await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
     expect((await configured.cutover.gateway.status()).maintenance).toBe(true);
-    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
-    await recoverManagedUpdater(configured);
+    const recoverPostgres = vi.fn(async () => {
+      daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
+    });
+    await recoverManagedUpdater({ ...configured, recoverPostgres });
+    expect(recoverPostgres).toHaveBeenCalledOnce();
     expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
   });
   it('leaves maintenance after a crash following backend selection', async () => {

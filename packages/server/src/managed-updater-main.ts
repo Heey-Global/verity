@@ -163,11 +163,33 @@ export async function startManagedUpdaterMain(): Promise<void> {
       scheduleMatrixReconcile();
     },
   });
+  let lastPostgresOutcome: PostgresRecoveryOutcome | undefined;
+  const recoverPostgres = async () => {
+    const state = await readManagedDeployment(MANAGED_DEPLOYMENT_ROOT);
+    if (!state.managed) return;
+    const outcome = await recoverStoppedControlPlanePostgres({
+      docker,
+      network: state.spec.network,
+      freeBytesFor: async (dataSource) => {
+        // The Updater measures the deployment volume it mounts; its host
+        // source tells whether the database volume lives beside it.
+        const self = await docker.inspectContainer(hostname()).catch(() => undefined);
+        const measuredSource = self?.mounts?.find(
+          (mount) => mount.destination === MANAGED_DEPLOYMENT_ROOT,
+        )?.source;
+        return freeBytesBesideVolume(dataSource, MANAGED_DEPLOYMENT_ROOT, measuredSource);
+      },
+    });
+    if (outcome !== lastPostgresOutcome && outcome !== 'running')
+      console.warn(`[self-update] control-plane PostgreSQL: ${outcome}`);
+    lastPostgresOutcome = outcome;
+  };
   try {
     runner = await recoverManagedUpdater({
       managedRoot: MANAGED_DEPLOYMENT_ROOT,
       docker,
       cutover: { standby },
+      recoverPostgres,
     });
     recovering = false;
   } catch (error) {
@@ -252,31 +274,11 @@ export async function startManagedUpdaterMain(): Promise<void> {
   // A crashed database whose own restart failed stays down until someone starts
   // it; through the exclusive queue this never races a cutover's deliberate stop.
   let postgresCheckPending = false;
-  let lastPostgresOutcome: PostgresRecoveryOutcome | undefined;
   const postgresWatch = setInterval(() => {
     if (stopping || postgresCheckPending) return;
     postgresCheckPending = true;
     void runner
-      .enqueueExclusive(async () => {
-        const state = await readManagedDeployment(MANAGED_DEPLOYMENT_ROOT);
-        if (!state.managed) return;
-        const outcome = await recoverStoppedControlPlanePostgres({
-          docker,
-          network: state.spec.network,
-          freeBytesFor: async (dataSource) => {
-            // The Updater measures the deployment volume it mounts; its host
-            // source tells whether the database volume lives beside it.
-            const self = await docker.inspectContainer(hostname()).catch(() => undefined);
-            const measuredSource = self?.mounts?.find(
-              (mount) => mount.destination === MANAGED_DEPLOYMENT_ROOT,
-            )?.source;
-            return freeBytesBesideVolume(dataSource, MANAGED_DEPLOYMENT_ROOT, measuredSource);
-          },
-        });
-        if (outcome !== lastPostgresOutcome && outcome !== 'running')
-          console.warn(`[self-update] control-plane PostgreSQL: ${outcome}`);
-        lastPostgresOutcome = outcome;
-      })
+      .enqueueExclusive(recoverPostgres)
       .catch((error: unknown) => {
         console.error('Control-plane PostgreSQL check failed', error);
       })
