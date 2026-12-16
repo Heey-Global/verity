@@ -331,6 +331,27 @@ describe('standby promotion cutover', () => {
     expect(kept).not.toContain('verity-managed-server-g7.log');
   });
 
+  it('preserves a prior archive when older leftovers and the predecessor arrive together', async () => {
+    const { root, daemon } = await prepared(9);
+    const logs = join(root, 'server-logs');
+    await mkdir(logs);
+    await writeFile(join(logs, 'verity-managed-server-g8.log'), 'recent');
+    const spec = daemon.spec(MANAGED_SERVER_NAME)!;
+    const name = 'verity-managed-server-g5';
+    const old = await daemon.docker.createContainer({
+      ...spec,
+      name,
+      labels: { ...spec.labels, 'verity.generation': '5' },
+    });
+    await daemon.docker.stopContainer(old.id);
+    daemon.logs.set(name, 'older');
+    daemon.logs.set(MANAGED_SERVER_NAME, 'latest');
+    await resumeUpdateCutover(await cutover(root, daemon));
+    expect((await readdir(logs)).sort()).toEqual([
+      'verity-managed-server-g8.log',
+      'verity-managed-server.log',
+    ]);
+  });
   it('keeps only the two most recent retired Server logs', async () => {
     const { root, daemon } = await prepared();
     daemon.logs.set(MANAGED_SERVER_NAME, 'retired\n');
@@ -1081,7 +1102,14 @@ describe('standby promotion against a Server that answers the directive', () => 
       if (id === oldContainerId) throw new Error('busy');
       await remove(id);
     };
-    await resumeUpdateCutover(deps);
+    await resumeUpdateCutover({
+      ...deps,
+      handoffKey: async (state) => {
+        expect(daemon.spec(MANAGED_SERVER_NAME)?.restartPolicy).toBe('no');
+        await deps.handoffKey(state);
+      },
+    });
+
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
     expect(daemon.spec(MANAGED_SERVER_NAME)?.restartPolicy).toBe('no');
     expect(daemon.spec('verity-managed-server-g1')?.restartPolicy).toBe('unless-stopped');
@@ -1369,7 +1397,11 @@ it('isolates removal failures and protects future or inconsistently labelled gen
         ? { ...item, created: Math.ceil(Date.now() / 1000) }
         : item,
     );
-  vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
+  const remove = vi.mocked(daemon.docker.removeStoppedContainer!).getMockImplementation()!;
+  vi.mocked(daemon.docker.removeStoppedContainer!).mockImplementation(async (id) => {
+    if (id === daemon.find('verity-managed-server-g2')) throw new Error('busy');
+    await remove(id);
+  });
   await resumeUpdateCutover(await cutover(root, daemon));
   expect(daemon.names().sort()).toEqual(
     [10, 11, 2, 4, 5].map((n) => 'verity-managed-server-g' + String(n)),

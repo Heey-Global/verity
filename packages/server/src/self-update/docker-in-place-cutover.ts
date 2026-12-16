@@ -518,6 +518,9 @@ export async function dockerStandbyPromotion(
         await rememberTarget();
         if (!wasInMaintenance) await gateway.enterMaintenance();
         await gateway.drain(gatewayDrainTimeoutMs);
+        // Bootstrap and legacy predecessors cannot check standby on boot.
+        // Fence restarts before asking them to surrender authority.
+        await predecessorRestart(state, 'no');
         if (!(await awaitStandby('quiesced')))
           await ignoreMissing(() => docker.stopContainer(state.oldContainerId));
       } catch (error) {
@@ -534,6 +537,7 @@ export async function dockerStandbyPromotion(
         // says it serves again reopens the Gateway.
         if (old?.running === true && (await withdrawQuiesceRequest())) {
           try {
+            await predecessorRestart(state, restart);
             await gateway.leaveMaintenance();
           } catch (restoreError) {
             throw new AggregateError(
@@ -573,6 +577,7 @@ export async function dockerStandbyPromotion(
      * component it did not change.
      */
     handoffKey: async (state) => {
+      await predecessorRestart(state, 'no');
       // A guided major upgrade takes the place of the digest reconcile, and unlike it
       // fails the cutover when it cannot finish: the operation exists only for it.
       if (
@@ -588,6 +593,7 @@ export async function dockerStandbyPromotion(
 
     /** Advance durable authority and ensure the prepared candidate is running. */
     activateCandidate: async (state) => {
+      await predecessorRestart(state, 'no');
       await postgresUpgrade.activate(
         () => databaseUrlOf(state.candidateContainerId),
         state.candidateGeneration,

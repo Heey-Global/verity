@@ -114,8 +114,12 @@ export async function retireServers(
     (journal.phase === 'committed' || inventory.some((item) => item.id === active.containerId))
   )
     return;
-  // Archive the immediate predecessor last, so older evidence cannot displace it.
-  inventory.sort((a, b) => Number(a.id === previous) - Number(b.id === previous));
+  // Reserve the newest slot before allowing leftovers to fill empty slots.
+  inventory.sort(
+    (a, b) =>
+      Number(b.id === previous) - Number(a.id === previous) ||
+      Number(b.labels?.['verity.generation'] ?? 0) - Number(a.labels?.['verity.generation'] ?? 0),
+  );
   for (const item of inventory) {
     const name = item.names?.[0];
     const match = name && serverName.exec(name);
