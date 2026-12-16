@@ -128,9 +128,11 @@ function PackageFacts({
           detail={spellOutBidiControls(`For new ${manager} versions in this project`)}
         />
         <ApprovalFact icon="shield" label="Why wait?" detail="More time to spot unsafe packages." />
-        {command !== 'npm ci' ? (
-          <ApprovalFact icon="terminal" label={spellOutBidiControls(command)} />
-        ) : null}
+        <ApprovalFact
+          icon="terminal"
+          label={spellOutBidiControls(command)}
+          detail="Either choice allows this installation."
+        />
       </ApprovalFacts>
     );
   return (

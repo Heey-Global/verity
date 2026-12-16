@@ -13,6 +13,7 @@ import { devServerProtectedCard } from '../../lib/protectedSecrets';
 import {
   currentDevServerApproval,
   subscribeDevServerApprovals,
+  submitDevServerApproval,
   type DevServerApprovalRequest,
 } from '../../lib/devServerApprovals';
 import { SecretApprovalCard } from '../SecretApprovalCard';
@@ -141,21 +142,19 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
   }, [delivery, seen, server]);
   const submit = useCallback(
     async (deviceApproval: DeviceSignedApproval, options: { plaintext?: boolean }) => {
-      // Face ID may finish after the preview has closed.
-      if (currentDevServerApproval() !== request) return;
-      resolve(
-        await client.approveManagedDevServer(sessionId, server.id, seen, {
+      await submitDevServerApproval(request, () =>
+        client.approveManagedDevServer(sessionId, server.id, seen, {
           ...approve,
           deviceApproval,
           ...(options.plaintext ? { plaintextAcknowledged: true as const } : {}),
         }),
       );
     },
-    [approve, client, request, resolve, seen, server.id, sessionId],
+    [approve, client, request, seen, server.id, sessionId],
   );
   const signed = useSignedSecretApproval(card, use, submit);
   const deny = () => {
-    if (!signed.deciding) resolve(null);
+    if (!signed.deciding && !request.submitting) resolve(null);
   };
   return (
     <Modal transparent animationType="fade" onRequestClose={deny}>
@@ -206,8 +205,8 @@ function DevServerApproval({ request }: { request: DevServerApprovalRequest }) {
             allowLabel: 'Approve',
             allowUnavailable: signed.unavailable !== undefined,
             // Signed and on its way: a Deny now would not stop the approval.
-            disabled: signed.deciding,
-            deciding: signed.deciding,
+            disabled: signed.deciding || request.submitting,
+            deciding: signed.deciding || request.submitting,
             allow: () => signed.allow(),
             allowPlaintext: () => signed.allow({ plaintext: true }),
             deny,

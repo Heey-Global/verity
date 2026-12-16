@@ -63,6 +63,7 @@ async function installCard(input: unknown, canAnswer = true) {
 
 it('keeps a saved project preference distinct from cancelling an installation', async () => {
   const decide = await installCard(setup);
+  expect(screen.getByText('npm ci')).toBeTruthy();
   expect(screen.getByText('npm safety')).toBeTruthy();
   expect(screen.getByText('For new npm versions in this project')).toBeTruthy();
   await fireEvent.press(screen.getByText('No delay'));

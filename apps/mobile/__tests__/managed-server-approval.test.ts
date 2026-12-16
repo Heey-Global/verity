@@ -1,6 +1,11 @@
 jest.mock('../lib/approvalDevices', () => ({}));
 jest.mock('../lib/client', () => ({ createVerityClient: jest.fn(() => null) }));
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  subscribeDevServerApprovals,
+  currentDevServerApproval,
+  submitDevServerApproval,
+} from '../lib/devServerApprovals';
 import { createElement } from 'react';
 import { DevServerApprovalHost } from '../components/project/DevServerApprovalHost';
 import { Alert } from 'react-native';
@@ -221,4 +226,32 @@ it('cancels a preview request when its host closes and releases the next request
     await expect(response).resolves.toBeNull();
   }
   expect(approveManagedDevServer).not.toHaveBeenCalled();
+});
+
+it('waits for a dispatched approval after the preview closes', async () => {
+  const current = server();
+  const close = subscribeDevServerApprovals(() => {}, true);
+  const open = () =>
+    confirmAndApproveManagedServer(
+      { approveManagedDevServer: jest.fn() },
+      'session',
+      current,
+      managedServerApproval(current),
+      { ...networkApproval(current.name), preview: true },
+    );
+  const result = open();
+  let finish!: (servers: ManagedDevServer[]) => void;
+  const sending = submitDevServerApproval(
+    currentDevServerApproval()!,
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  close();
+  await expect(open()).rejects.toThrow('Another server approval is open');
+  finish([current]);
+  await sending;
+  await expect(result).resolves.toEqual([current]);
+  expect(currentDevServerApproval()).toBeUndefined();
 });

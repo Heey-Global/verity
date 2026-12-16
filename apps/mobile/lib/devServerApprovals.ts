@@ -14,6 +14,8 @@ export interface DevServerApprovalRequest {
   approve: { local?: boolean };
   options: { title: string; action: string; warning: string; preview?: boolean };
   delivery: readonly SecretDeliveryEntry[] | null;
+  submitting: boolean;
+  fail: (error: unknown) => void;
   /** A signed response, an unsigned confirmation, or cancellation. */
   resolve: (servers: ManagedDevServer[] | null | 'allow') => void;
 }
@@ -28,6 +30,7 @@ export function subscribeDevServerApprovals(listener: () => void, preview = fals
     listeners.delete(listener);
     if (
       current &&
+      !current.submitting &&
       Boolean(current.options.preview) === preview &&
       ![...listeners.values()].includes(preview)
     )
@@ -44,16 +47,22 @@ export function currentDevServerApproval(): DevServerApprovalRequest | undefined
  * this one fails: replacing it could hide an approval that the Server still records.
  */
 export function requestDevServerApproval(
-  request: Omit<DevServerApprovalRequest, 'resolve'>,
+  request: Omit<DevServerApprovalRequest, 'resolve' | 'fail' | 'submitting'>,
 ): Promise<ManagedDevServer[] | null | 'allow'> {
   if (current !== undefined)
     return Promise.reject(new Error('Another server approval is open. Finish it first.'));
   // Without the host nobody could answer, and the caller would wait forever.
   if (![...listeners.values()].includes(request.options.preview === true))
     return Promise.reject(new Error('Approving this server is not available here.'));
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     current = {
       ...request,
+      submitting: false,
+      fail: (error) => {
+        if (current?.resolve === wrapped) current = undefined;
+        notify();
+        reject(error);
+      },
       resolve: (servers) => {
         if (current?.resolve === wrapped) current = undefined;
         notify();
@@ -63,4 +72,26 @@ export function requestDevServerApproval(
     const wrapped = current.resolve;
     notify();
   });
+}
+
+// Once dispatched, only the server can determine the outcome. Keep the slot
+// occupied even if the native sheet disappears during the request.
+export async function submitDevServerApproval(
+  request: DevServerApprovalRequest,
+  send: () => Promise<ManagedDevServer[]>,
+) {
+  if (current !== request || current.submitting) return;
+  current = { ...request, submitting: true };
+  notify();
+  try {
+    request.resolve(await send());
+  } catch (error) {
+    if (![...listeners.values()].includes(Boolean(request.options.preview))) {
+      request.fail(error);
+      return;
+    }
+    current = request;
+    notify();
+    throw error;
+  }
 }
