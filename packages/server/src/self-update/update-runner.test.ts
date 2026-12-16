@@ -1217,38 +1217,47 @@ describe('updater startup recovery', () => {
     await runner(root, daemon).run();
     expect((await readUpdateJournal(root))?.phase).toBe('completed');
   });
-  it('restores a pinned standby incumbent after the Gateway resets between probes', async () => {
-    const { root, daemon } = await adoptedDeployment('standby-recovery');
-    const configured = options(root, daemon);
-    await journalled(root);
-    await createUpdateRunner(configured).run();
-    await archiveUpdateJournal(root);
-    await beginUpdate({
-      root,
-      deploymentId: DEPLOYMENT_ID,
-      idempotencyKey: 'next',
-      previousDigest: newImage,
-      targetDigest: oldImage,
-      currentGeneration: 1,
-    });
-    await resumeUpdatePreparation(
-      root,
-      await dockerUpdatePreparation({
-        managedRoot: root,
-        docker: daemon.docker,
-        environment: ENVIRONMENT,
-        verifyImage: async () => undefined,
-      }),
-    );
-    await daemon.docker.removeContainer(daemon.find('verity-managed-server-g1')!);
-    daemon.exitCodes.set('verity-managed-probe-incumbent-g2', 1);
-    await createUpdateRunner(configured).run();
-    expect((await readUpdateJournal(root))?.phase).toBe('standby');
-    await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
-    daemon.exitCodes.set('verity-managed-probe-incumbent-g2', 0);
-    await createUpdateRunner(configured).run();
-    expect((await readUpdateJournal(root))?.phase).toBe('completed');
-  });
+  it.each([true, false])(
+    'restores the standby incumbent after Gateway reset (leftover %s)',
+    async (leftover) => {
+      const { root, daemon } = await adoptedDeployment('standby-recovery');
+      const configured = options(root, daemon);
+      const bootstrap = daemon.spec(MANAGED_SERVER_NAME)!;
+      await journalled(root);
+      await createUpdateRunner(configured).run();
+      await archiveUpdateJournal(root);
+      await beginUpdate({
+        root,
+        deploymentId: DEPLOYMENT_ID,
+        idempotencyKey: 'next',
+        previousDigest: newImage,
+        targetDigest: oldImage,
+        currentGeneration: 1,
+      });
+      await resumeUpdatePreparation(
+        root,
+        await dockerUpdatePreparation({
+          managedRoot: root,
+          docker: daemon.docker,
+          environment: ENVIRONMENT,
+          verifyImage: async () => undefined,
+        }),
+      );
+      if (leftover) {
+        const old = await daemon.docker.createContainer(bootstrap);
+        await daemon.docker.stopContainer(old.id);
+      } else {
+        await daemon.docker.removeContainer(daemon.find('verity-managed-server-g1')!);
+        daemon.exitCodes.set('verity-managed-probe-incumbent-g2', 1);
+        await createUpdateRunner(configured).run();
+        expect((await readUpdateJournal(root))?.phase).toBe('standby');
+      }
+      await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
+      daemon.exitCodes.set('verity-managed-probe-incumbent-g2', 0);
+      await createUpdateRunner(configured).run();
+      expect((await readUpdateJournal(root))?.phase).toBe('completed');
+    },
+  );
   it('fences an older unfenced companion journal even when reconciliation stalls again', async () => {
     const { root, daemon } = await killedDuringActivation();
     const stalled = {

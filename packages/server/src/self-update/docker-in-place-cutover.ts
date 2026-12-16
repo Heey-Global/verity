@@ -496,11 +496,32 @@ export async function dockerStandbyPromotion(
         },
       ).catch(() => log('Unable to persist rollback target; restoring the verified Server'));
   };
-  const switchGatewayToCandidate = async () => {
+  let readyStart: string | undefined;
+  const confirmCandidate = async (state: CutoverState, expected?: string) => {
+    const live = await docker.inspectContainer(state.candidateContainerId);
+    if (
+      !live.running ||
+      live.status !== 'running' ||
+      !live.startedAt ||
+      (expected && live.startedAt !== expected) ||
+      live.id !== state.candidateContainerId ||
+      live.image !== journal.targetDigest ||
+      live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+      live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
+      live.labels[GENERATION_LABEL] !== String(journal.generation) ||
+      (await findNamed(docker, candidateHost)) !== live.id
+    )
+      throw new Error('Unconfirmed candidate route');
+    return live.startedAt;
+  };
+  const switchGatewayToCandidate = async (state: CutoverState) => {
+    await confirmCandidate(state, readyStart);
     const status = await gateway.status();
     if (status.backend.host === candidateHost && !status.maintenance) return;
     if (!status.maintenance) await gateway.enterMaintenance();
+    await confirmCandidate(state, readyStart);
     await gateway.switchBackend(candidateHost);
+    await confirmCandidate(state, readyStart);
     await gateway.leaveMaintenance();
   };
   return {
@@ -634,7 +655,9 @@ export async function dockerStandbyPromotion(
     },
 
     candidateReady: async (state) => {
+      const start = await confirmCandidate(state);
       await probe(state, 'ready', readinessTimeoutMs, candidateHost, journal.targetDigest);
+      readyStart = await confirmCandidate(state, start);
       const deployment = await readManagedDeployment(options.managedRoot);
       if (!deployment.managed) throw new Error(deployment.reason);
       const diagnosticMount = deployment.spec.mounts.find(
@@ -733,31 +756,27 @@ export async function dockerStandbyPromotion(
       const check = async () => {
         await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
         const route = await gateway.status();
-        const candidate = await docker.inspectContainer(state.candidateContainerId);
         if (
-          (route.backend.host !== candidateHost &&
-            route.backend.host !== 'verity-managed-server' &&
-            route.backend.host !== previous) ||
           !before.running ||
           !before.startedAt ||
-          before.startedAt !== candidate.startedAt ||
-          before.id !== candidate.id ||
-          candidate.id !== state.candidateContainerId ||
-          !candidate.running ||
-          candidate.status !== 'running' ||
           before.status !== 'running' ||
-          candidate.image !== journal.targetDigest ||
-          candidate.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
-          candidate.labels[MANAGED_ROLE_LABEL] !== 'server' ||
-          candidate.labels[GENERATION_LABEL] !== String(journal.generation) ||
-          (await findNamed(docker, candidateHost)) !== candidate.id
+          before.id !== state.candidateContainerId
         )
           throw new Error('Unconfirmed candidate route');
+        await confirmCandidate(state, before.startedAt);
+        if (route.backend.host !== candidateHost && route.backend.host !== previous) {
+          if (route.backend.host !== 'verity-managed-server')
+            throw new Error('Unconfirmed candidate route');
+          const bootstrap = await findNamed(docker, route.backend.host);
+          if (bootstrap && (await docker.inspectContainer(bootstrap)).running)
+            throw new Error('Unconfirmed candidate route');
+        }
         return route;
       };
       const initial = await check();
       if (initial.maintenance || initial.backend.host !== candidateHost) {
-        await switchGatewayToCandidate();
+        readyStart = before.startedAt;
+        await switchGatewayToCandidate(state);
         const restored = await gateway.status();
         if (restored.maintenance || restored.backend.host !== candidateHost)
           throw new Error('Candidate route not restored');

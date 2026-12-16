@@ -968,7 +968,12 @@ async function restoreMissingIncumbent(
   );
   // Leave the journal resumable for the runner's bounded retry loop.
   if (justPrepared && !present) throw new Error('Standby disappeared after preparation');
-  if (!pending.length && inventory.some((item) => item.names?.includes(routed))) {
+  const host = await archivedIncumbent(managedRoot, journal);
+  if (
+    (!host || host === routed) &&
+    !pending.length &&
+    inventory.some((item) => item.names?.includes(routed))
+  ) {
     if (present) return;
     return withUpdateJournalLease(managedRoot, async () => {
       await docker.inspectContainer(prepared.containerId).then(
@@ -990,7 +995,7 @@ async function restoreMissingIncumbent(
       return repeatLostPreparation(managedRoot, journal);
     });
   }
-  const host = await archivedIncumbent(managedRoot, journal);
+
   if (
     !host ||
     pending.some((n) => n !== prefix + host) ||
@@ -1019,6 +1024,20 @@ async function restoreMissingIncumbent(
         throw error;
       });
     const items = await docker.listContainers!();
+    const bootstrap = generation
+      ? items.find((item) => item.names?.includes(MANAGED_SERVER_NAME))
+      : undefined;
+    if (bootstrap) {
+      const old = await docker.inspectContainer(bootstrap.id);
+      if (
+        old.id !== bootstrap.id ||
+        old.running ||
+        !['dead', 'exited', 'created'].includes(old.status ?? '') ||
+        old.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+        old.labels[MANAGED_ROLE_LABEL] !== 'server'
+      )
+        throw new Error('Unverified bootstrap leftover');
+    }
     if (
       (!candidate &&
         items.some(
@@ -1041,7 +1060,8 @@ async function restoreMissingIncumbent(
       items.some((item) =>
         item.names?.includes(host)
           ? item.id !== existing?.id
-          : item.id !== candidate?.id &&
+          : item.id !== bootstrap?.id &&
+            item.id !== candidate?.id &&
             item.labels?.[MANAGED_DEPLOYMENT_LABEL] === journal.deploymentId &&
             item.labels[MANAGED_ROLE_LABEL] === 'server' &&
             !item.names?.some((name) => /^verity-managed-server-g[1-9][0-9]*$/u.test(name)),
