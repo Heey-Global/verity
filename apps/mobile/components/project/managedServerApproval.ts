@@ -1,4 +1,3 @@
-import { Alert } from 'react-native';
 import { requestDevServerApproval } from '../../lib/devServerApprovals';
 import { devServerProtectedCard, unreadableSecretApproval } from '../../lib/protectedSecrets';
 import {
@@ -62,17 +61,26 @@ export async function confirmAndApproveManagedServer(
   sessionId: string,
   server: ManagedDevServer,
   seen: ReturnType<typeof managedServerApproval>,
-  options: { title: string; action: string; warning: string },
+  options: { title: string; action: string; warning: string; preview?: boolean },
   approve: { local?: boolean } = {},
 ) {
   // Protected secrets are approved on their card with Face ID (ADR 0038); a card this
   // app cannot read may hide one.
   if (unreadableSecretApproval({ secretApproval: server.secretApproval }))
     throw new Error('Update the app to approve this server. Nothing was approved.');
-  if (devServerProtectedCard(server) !== undefined)
-    return requestDevServerApproval({ client, sessionId, server, seen, approve });
   const delivery = managedServerDelivery(server);
-  if (!(await confirmManagedServerApproval(seen, options, delivery))) return null;
+  const result = await requestDevServerApproval({
+    client,
+    sessionId,
+    server,
+    seen,
+    approve,
+    options,
+    delivery,
+  });
+  if (result !== 'allow') return result;
+  if (devServerProtectedCard(server) !== undefined)
+    throw new Error('This server requires a signed approval.');
   const plaintext = delivery?.some((entry) => entry.delivery === 'plaintext') === true;
   return client.approveManagedDevServer(sessionId, server.id, seen, {
     ...approve,
@@ -83,12 +91,14 @@ export async function confirmAndApproveManagedServer(
 /** Mirrors the Server's marker for built-in secrets among a managed server's sources. */
 const BUILTIN_SOURCE_CONNECTION_ID = 'verity-safe';
 
-export function managedServerSecretDescription(
-  seen: ReturnType<typeof managedServerApproval>,
-  delivery: readonly SecretDeliveryEntry[] | null = null,
-) {
+export function managedServerSources(seen: ReturnType<typeof managedServerApproval>) {
   if (!seen.secretBindings?.length) return '';
   const snapshot = seen.providerSnapshot!;
+  const onlyBuiltin = snapshot.sources?.every(
+    ({ connectionId, project }) =>
+      connectionId === BUILTIN_SOURCE_CONNECTION_ID && project === 'Verity',
+  );
+  if (onlyBuiltin && snapshot.sources?.length) return 'Stored in Verity';
   const sources =
     snapshot.sources?.map(({ project, config, connectionId, connectionLabel, workplaceSlug }) => {
       const clean = (value: string) => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim();
@@ -107,7 +117,16 @@ export function managedServerSecretDescription(
           : `Doppler · ${snapshot.project} / ${snapshot.config}`,
       ),
     );
-  const from = `From: ${[...sources].join(', ')}`;
+  return [...sources].join(', ');
+}
+
+export function managedServerSecretDescription(
+  seen: ReturnType<typeof managedServerApproval>,
+  delivery: readonly SecretDeliveryEntry[] | null = null,
+) {
+  if (!seen.secretBindings?.length) return '';
+  const sources = managedServerSources(seen);
+  const from = `From: ${sources}`;
   if (delivery !== null) {
     // One line per secret saying how it reaches the program, then who can read what.
     const lines = seen.secretBindings.map(({ secretAlias, env }) => {
@@ -129,32 +148,19 @@ export function managedServerSecretDescription(
         : ''
     }`;
   }
-  return `\n\nSecrets: ${seen.secretBindings.map((binding) => `${binding.secretAlias} → ${binding.env}`).join(', ')}\nFrom: ${[...sources].join(', ')}`;
+  return `\n\nSecrets: ${seen.secretBindings.map((binding) => `${binding.secretAlias} → ${binding.env}`).join(', ')}\nFrom: ${sources}`;
 }
 
-/** Both entry points use the same displayed snapshot and native confirmation. */
-export function confirmManagedServerApproval(
-  seen: ReturnType<typeof managedServerApproval>,
-  options: { title: string; action: string; warning: string },
-  delivery: readonly SecretDeliveryEntry[] | null = null,
-): Promise<boolean> {
-  const plaintext = delivery?.some((entry) => entry.delivery === 'plaintext') === true;
-  return new Promise((resolve) =>
-    Alert.alert(
-      options.title,
-      `It runs:\n\n${seen.command}${seen.workdir !== '.' ? `\n\nin ${seen.workdir}` : ''}${managedServerSecretDescription(seen, delivery)}\n\n${options.warning}`,
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-        {
-          text: plaintext
-            ? options.action === 'Allow'
-              ? 'Allow plaintext'
-              : `${options.action} with plaintext`
-            : options.action,
-          onPress: () => resolve(true),
-        },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    ),
-  );
-}
+export const previewApprovalOptions = (
+  server: ManagedDevServer,
+  action: string,
+  mode: 'local' | 'online',
+) => ({
+  preview: true,
+  title: mode === 'local' ? `Allow ${server.name} locally?` : `Share ${server.name} online?`,
+  action,
+  warning:
+    mode === 'local'
+      ? 'Anyone on your network can open it without a PIN while it runs.'
+      : 'Anyone with the public link and its PIN can open it while it runs.',
+});

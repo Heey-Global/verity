@@ -1,10 +1,12 @@
 # Dependency release delay
 
-When an agent first installs dependencies in a project, Verity pauses the command and offers **Skip** or **Set up delay**. The delay keeps newly selected registry versions out of dependency resolution until they are at least three days old. It reduces the risk of installing a compromised new release; it is not a guarantee of package safety.
+When an agent first installs dependencies in a project, Verity pauses the command and offers **No delay** or **Use 3-day delay**. The delay keeps newly selected registry versions out of dependency resolution until they are at least three days old. It reduces the risk of installing a compromised new release; it is not a guarantee of package safety.
 
-**Set up delay** adds the package manager's setting to its existing configuration, preserving unrelated settings and stronger delays. Verity checks the installed version before offering setup, verifies the written setting, and only then resumes installation. An existing three-day or stronger setting is detected without a prompt. A short confirmation appears in the conversation, such as `3-day delay set up · .npmrc`.
+**Use 3-day delay** adds the package manager's setting to its existing configuration, preserving unrelated settings and stronger delays. Verity checks the installed version before offering setup, verifies the written setting, and only then resumes installation. An existing three-day or stronger setting is detected without a prompt. A short confirmation appears in the conversation, such as `3-day delay set up · .npmrc`.
 
-**Skip** saves your choice for this project and continues installation. The choice applies across sessions, including projects created before this feature. There is no separate settings screen: ask the agent to configure the release delay later if you skipped it. Leaving an unanswered card does not save a choice or allow installation.
+**No delay** saves your choice for this project and continues installation. The choice applies across sessions, including projects created before this feature. There is no separate settings screen: ask the agent to configure the release delay later if you skipped it. Leaving an unanswered card does not save a choice or allow installation.
+
+When a managed npm installation requests a release-age exception, **Skip wait once** allows only the listed versions for that installation. **Cancel** stops it. Neither answer changes the project setting.
 
 ## Supported package managers
 

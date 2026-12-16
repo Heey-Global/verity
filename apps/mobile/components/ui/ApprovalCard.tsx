@@ -46,7 +46,8 @@ export function ApprovalCard({
   attention = true,
   pinned = false,
   maxHeight,
-  collapsible = pinned,
+  historySummary,
+  collapsible = pinned || historySummary !== undefined,
   expanded: controlledExpanded,
   onExpandedChange,
   onDismiss,
@@ -72,6 +73,8 @@ export function ApprovalCard({
   maxHeight?: number | undefined;
   /** Folds on a tap on the head. On by default for a pinned card. */
   collapsible?: boolean;
+  /** A decided request starts folded. Its summary and header share one touch target. */
+  historySummary?: string | undefined;
   /** For a caller that folds the card itself (the plan card after a send). */
   expanded?: boolean | undefined;
   onExpandedChange?: ((expanded: boolean) => void) | undefined;
@@ -92,7 +95,7 @@ export function ApprovalCard({
   bodyTestID?: string | undefined;
   children?: ReactNode;
 }) {
-  const [ownExpanded, setOwnExpanded] = useState(true);
+  const [ownExpanded, setOwnExpanded] = useState(historySummary === undefined);
   const expanded = controlledExpanded ?? ownExpanded;
   const toggle = () => {
     setOwnExpanded(!expanded);
@@ -115,7 +118,8 @@ export function ApprovalCard({
         <CardHead
           leading={leading}
           title={title}
-          subtitle={subtitle}
+          foldedSummary={expanded ? undefined : historySummary}
+          subtitle={expanded ? subtitle : historySummary === undefined ? subtitle : undefined}
           wrapTitle
           trailing={<StatusTag intent={status.intent} label={status.label} />}
           onDismiss={onDismiss}
@@ -124,7 +128,7 @@ export function ApprovalCard({
             ? {
                 expanded,
                 onPress: toggle,
-                accessibilityLabel: `${expanded ? 'Collapse' : 'Expand'} ${toggleNoun}`,
+                accessibilityLabel: `${expanded ? 'Collapse' : 'Expand'} ${toggleNoun}${historySummary === undefined ? '' : ', ' + status.label + ', ' + historySummary}`,
               }
             : {})}
         />

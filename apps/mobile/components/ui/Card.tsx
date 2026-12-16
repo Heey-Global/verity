@@ -93,6 +93,7 @@ export function CardHead({
   leading,
   actionable = false,
   wrapTitle = false,
+  foldedSummary,
   trailing,
   onDismiss,
   dismissLabel = 'Dismiss',
@@ -112,6 +113,7 @@ export function CardHead({
   actionable?: boolean;
   /** Approval subjects must remain readable in full beside an inline decision. */
   wrapTitle?: boolean;
+  foldedSummary?: string | undefined;
   trailing?: ReactNode;
   /** Draws an X after the trailing status that dismisses the card. */
   onDismiss?: (() => void) | undefined;
@@ -132,29 +134,47 @@ export function CardHead({
         color={theme.colors.textMuted}
       />
     );
+  const heading = (
+    <Text style={styles.title} numberOfLines={wrapTitle ? undefined : 2} accessibilityRole="header">
+      {title}
+    </Text>
+  );
+  const context = subtitle ? (
+    <Text style={styles.subtitle} numberOfLines={2}>
+      {subtitle}
+    </Text>
+  ) : null;
+  const verdict =
+    trailing !== undefined || chevron !== null ? (
+      <View
+        style={[styles.headTrailing, wrapTitle && styles.fitVerdict]}
+        testID="card-head-trailing"
+      >
+        {trailing}
+        {chevron}
+      </View>
+    ) : null;
+  // Move the status to its own line before squeezing an approval into a column of words.
   const content = (
     <>
       {leading !== undefined ? <LeadingTile leading={leading} acts={actionable} /> : null}
-      <View style={styles.body}>
-        <Text
-          style={styles.title}
-          numberOfLines={wrapTitle ? undefined : 2}
-          accessibilityRole="header"
-        >
-          {title}
-        </Text>
-        {subtitle ? (
-          <Text style={styles.subtitle} numberOfLines={2}>
-            {subtitle}
-          </Text>
-        ) : null}
-      </View>
-      {trailing !== undefined || chevron !== null ? (
-        <View style={styles.headTrailing} testID="card-head-trailing">
-          {trailing}
-          {chevron}
+      {wrapTitle ? (
+        <View style={styles.body}>
+          <View style={styles.approvalHeading}>
+            <View style={styles.subject}>{heading}</View>
+            {verdict}
+          </View>
+          {context}
         </View>
-      ) : null}
+      ) : (
+        <>
+          <View style={styles.body}>
+            {heading}
+            {context}
+          </View>
+          {verdict}
+        </>
+      )}
     </>
   );
   const dismiss =
@@ -172,13 +192,22 @@ export function CardHead({
   return (
     <View style={styles.head}>
       <Pressable
-        style={styles.headToggle}
+        style={foldedSummary !== undefined ? styles.foldedToggle : styles.headToggle}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel ?? title}
         accessibilityState={expanded === undefined ? undefined : { expanded }}
         onPress={onPress}
       >
-        {content}
+        {foldedSummary !== undefined ? (
+          <>
+            <View style={styles.head}>{content}</View>
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {foldedSummary}
+            </Text>
+          </>
+        ) : (
+          content
+        )}
       </Pressable>
       {dismiss}
     </View>
@@ -652,6 +681,16 @@ const styles = StyleSheet.create((theme) => ({
   },
   divider: { height: 1, backgroundColor: theme.colors.border },
   head: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md },
+  approvalHeading: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: theme.spacing.sm,
+    rowGap: theme.spacing.xs,
+  },
+  subject: { flexGrow: 1, flexShrink: 1, maxWidth: '100%' },
+  fitVerdict: { maxWidth: '100%' },
+  foldedToggle: { flex: 1, minWidth: 0, gap: theme.spacing.md },
   headToggle: {
     flex: 1,
     minWidth: 0,

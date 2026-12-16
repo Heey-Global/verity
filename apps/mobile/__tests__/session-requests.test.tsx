@@ -1,15 +1,17 @@
 // The card reads the approver's rights only when it offers a destination to remember.
 jest.mock('../lib/client', () => ({ createVerityClient: jest.fn(() => null) }));
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
-import type { VerityClient } from '@verity/mobile';
+import type { Row, VerityClient } from '@verity/mobile';
 import { formatProjectInquiryAnswerTurn } from '@verity/events';
 import { AppState, Text } from 'react-native';
 
 import { SecretApprovalCard } from '../components/SecretApprovalCard';
 import {
   InquiryAnswerTurn,
+  PinnedApprovalStack,
   PinnedProjectRequests,
   SessionRequestsProvider,
+  TranscriptApprovalSeparator,
   TranscriptRequestTail,
   TranscriptSecretApproval,
   useDecisionNotice,
@@ -107,6 +109,49 @@ function Screen({
     </SessionRequestsProvider>
   );
 }
+
+it('gives pinned siblings one gap without shrinking a lone prompt into a second height cap', async () => {
+  const { rerender } = await render(
+    <PinnedApprovalStack linked={false}>
+      <Text>Permission</Text>
+    </PinnedApprovalStack>,
+  );
+  expect(screen.getByTestId('pinned-approval-stack')).toHaveStyle({ display: 'contents' });
+  await rerender(
+    <PinnedApprovalStack linked>
+      <Text>Permission</Text>
+      <Text>Linked message</Text>
+    </PinnedApprovalStack>,
+  );
+  expect(screen.getByTestId('pinned-approval-stack')).toHaveStyle({ gap: 12 });
+});
+
+it('separates adjacent approval cells without adding space next to ordinary messages', async () => {
+  const notice = (id: string, decision?: 'denied' | 'once'): Row => ({
+    kind: 'message',
+    message: {
+      kind: 'agent-event',
+      id,
+      createdAt: 1,
+      event: {
+        t: 'notice',
+        text: 'Notice',
+        ...(decision && { secretApproval: decided(id, decision) }),
+      },
+    },
+  });
+  const denied = notice('a1', 'denied');
+  const allowed = notice('a2', 'once');
+  const ordinary = notice('a3');
+  const { rerender } = await render(
+    <TranscriptApprovalSeparator leadingItem={allowed} trailingItem={denied} />,
+  );
+  expect(screen.getByTestId('transcript-approval-gap')).toHaveStyle({ height: 12 });
+  await rerender(<TranscriptApprovalSeparator leadingItem={ordinary} trailingItem={denied} />);
+  expect(screen.queryByTestId('transcript-approval-gap')).toBeNull();
+  await rerender(<TranscriptApprovalSeparator leadingItem={allowed} trailingItem={ordinary} />);
+  expect(screen.queryByTestId('transcript-approval-gap')).toBeNull();
+});
 
 describe('Review again on a decided secret card', () => {
   // The card and the server share the approval id; offering the button for an

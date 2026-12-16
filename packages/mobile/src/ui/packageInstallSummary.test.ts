@@ -28,8 +28,8 @@ describe('packageInstallSummary', () => {
       expect(summary).toMatchObject({
         command: `${manager} install example`,
         supported: true,
-        allowLabel: 'Set up delay',
-        denyLabel: 'Skip',
+        allowLabel: 'Use 3-day delay',
+        denyLabel: 'No delay',
       });
       expect(summary?.explanation).toContain('at least 3 days');
     },
@@ -55,4 +55,44 @@ describe('packageInstallSummary', () => {
       expect(packageInstallSummary(input)).toBeNull();
     },
   );
+});
+
+describe('one-time npm exceptions', () => {
+  const request = {
+    manager: 'npm',
+    supported: false,
+    command:
+      'npm ci\nRelease-age exception for this installation only (7 days):\n' +
+      'one@2: available 2026-12-17T14:15:36.924Z\n@org/two@1: available 2026-12-16T12:15:10.000Z',
+    packages: ['one@2', '@org/two@1'],
+    minimumAgeDays: 7,
+  };
+
+  it('only considers the whole install eligible after the last package clears the wait', () => {
+    expect(packageInstallSummary(request)).toMatchObject({
+      command: request.command,
+      exception: {
+        command: 'npm ci',
+        packages: request.packages,
+        days: 7,
+        waitEnds: 'Dec 17 at 14:15:37 UTC',
+      },
+      denyLabel: 'Cancel',
+      allowLabel: 'Skip wait once',
+    });
+  });
+  it('keeps the original command if a date does not match the structured packages', () => {
+    const command = request.command.replace('one@2', 'different@2');
+    expect(packageInstallSummary({ ...request, command })?.exception).toMatchObject({
+      command,
+      packages: request.packages,
+      waitEnds: null,
+    });
+  });
+  it('does not infer an exception from command text alone', () => {
+    expect(packageInstallSummary({ ...request, packages: undefined })).toMatchObject({
+      exception: null,
+      allowLabel: 'Install anyway',
+    });
+  });
 });

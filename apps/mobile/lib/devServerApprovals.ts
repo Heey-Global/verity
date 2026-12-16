@@ -1,10 +1,6 @@
-import type { ManagedDevServer, VerityClient } from '@verity/mobile';
+import type { ManagedDevServer, SecretDeliveryEntry, VerityClient } from '@verity/mobile';
 
-/**
- * Approvals of managed dev servers with protected secrets (ADR 0038). They are signed on
- * the approval card rather than in a native dialog; whoever asks waits for the card's
- * answer, which `DevServerApprovalHost` shows once for the whole app.
- */
+/** One outstanding approval, presented inside the preview modal or at app level. */
 export interface DevServerApprovalRequest {
   client: Pick<VerityClient, 'approveManagedDevServer'>;
   sessionId: string;
@@ -13,19 +9,21 @@ export interface DevServerApprovalRequest {
     command: string;
     workdir: string;
     secretBindings?: { secretAlias: string; env: string }[];
-    providerSnapshot?: ManagedDevServer['providerSnapshot'];
+    providerSnapshot?: NonNullable<ManagedDevServer['providerSnapshot']>;
   };
   approve: { local?: boolean };
-  /** The servers after approval, or null when the person did not approve. */
-  resolve: (servers: ManagedDevServer[] | null) => void;
+  options: { title: string; action: string; warning: string; preview?: boolean };
+  delivery: readonly SecretDeliveryEntry[] | null;
+  /** A signed response, an unsigned confirmation, or cancellation. */
+  resolve: (servers: ManagedDevServer[] | null | 'allow') => void;
 }
 
 let current: DevServerApprovalRequest | undefined;
-const listeners = new Set<() => void>();
-const notify = () => listeners.forEach((listener) => listener());
+const listeners = new Map<() => void, boolean>();
+const notify = () => listeners.forEach((_, listener) => listener());
 
-export function subscribeDevServerApprovals(listener: () => void): () => void {
-  listeners.add(listener);
+export function subscribeDevServerApprovals(listener: () => void, preview = false): () => void {
+  listeners.set(listener, preview);
   return () => listeners.delete(listener);
 }
 
@@ -39,11 +37,11 @@ export function currentDevServerApproval(): DevServerApprovalRequest | undefined
  */
 export function requestDevServerApproval(
   request: Omit<DevServerApprovalRequest, 'resolve'>,
-): Promise<ManagedDevServer[] | null> {
+): Promise<ManagedDevServer[] | null | 'allow'> {
   if (current !== undefined)
     return Promise.reject(new Error('Another server approval is open. Finish it first.'));
   // Without the host nobody could answer, and the caller would wait forever.
-  if (listeners.size === 0)
+  if (![...listeners.values()].includes(request.options.preview === true))
     return Promise.reject(new Error('Approving this server is not available here.'));
   return new Promise((resolve) => {
     current = {

@@ -39,7 +39,16 @@ import { StyleSheet } from 'react-native-unistyles';
 
 import { approvalLeading } from '../approval/approvalLeading';
 import { SchedulingApprovalEditor } from '../SchedulingApprovalEditor';
-import { ApprovalCard, ApprovalFlow, ApprovalNote, Button, Text, type ApprovalAction } from '../ui';
+import {
+  ApprovalCard,
+  ApprovalFacts,
+  ApprovalFact,
+  ApprovalFlow,
+  ApprovalNote,
+  Button,
+  Text,
+  type ApprovalAction,
+} from '../ui';
 import { MatrixSendPreview } from '../ui/MatrixSendPreview';
 import { GmailSendPreview } from './GmailSendPreview';
 import { PermissionRequestDetails } from './PermissionRequestDetails';
@@ -51,6 +60,84 @@ function Line({ children, muted = false }: { children: ReactNode; muted?: boolea
     <Text variant={muted ? 'subtitle' : 'bodySmall'} tone={muted ? 'muted' : undefined} selectable>
       {children}
     </Text>
+  );
+}
+
+type PackageSummary = NonNullable<ReturnType<typeof packageInstallSummary>>;
+
+function PackageRequest({ request, input }: { request: PackageSummary; input: unknown }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <PackageFacts request={request} expanded={open} onPress={() => setOpen(!open)} />
+      {open ? <PermissionRequestDetails input={input} inline /> : null}
+    </>
+  );
+}
+
+function PackageFacts({
+  request,
+  expanded,
+  onPress,
+}: {
+  request: PackageSummary;
+  expanded: boolean;
+  onPress: () => void;
+}) {
+  const disclosure = {
+    expanded,
+    onPress,
+    accessibilityLabel: expanded ? 'Hide install details' : 'Show install details',
+  };
+  const { exception, manager, command } = request;
+  if (exception !== null) {
+    const single = exception.packages.length === 1 ? exception.packages[0] : undefined;
+    const at = single?.lastIndexOf('@') ?? -1;
+    const split = single !== undefined && at > 0 && at < single.length - 1;
+    const label = split ? single.slice(0, at) : exception.packages.join('\n');
+    const detail = split
+      ? `Version ${single.slice(at + 1)} · ${exception.command}`
+      : exception.command;
+    return (
+      <ApprovalFacts>
+        <ApprovalFact
+          icon="box"
+          {...disclosure}
+          label={spellOutBidiControls(label)}
+          detail={spellOutBidiControls(detail)}
+        />
+        <ApprovalFact
+          icon="clock"
+          label={`Released less than ${exception.days} days ago`}
+          detail={
+            exception.waitEnds === null
+              ? 'This installation only'
+              : `Wait ends ${exception.waitEnds}`
+          }
+        />
+      </ApprovalFacts>
+    );
+  }
+  if (request.supported)
+    return (
+      <ApprovalFacts>
+        <ApprovalFact
+          icon="clock"
+          {...disclosure}
+          label="Wait 3 days after release"
+          detail={spellOutBidiControls(`For new ${manager} versions in this project`)}
+        />
+        <ApprovalFact icon="shield" label="Why wait?" detail="More time to spot unsafe packages." />
+        {command !== 'npm ci' ? (
+          <ApprovalFact icon="terminal" label={spellOutBidiControls(command)} />
+        ) : null}
+      </ApprovalFacts>
+    );
+  return (
+    <ApprovalFacts>
+      <ApprovalFact icon="terminal" {...disclosure} label={spellOutBidiControls(command)} />
+      <ApprovalFact icon="alert-circle" label={spellOutBidiControls(request.explanation)} />
+    </ApprovalFacts>
   );
 }
 
@@ -218,7 +305,7 @@ export function PermissionApprovalCard({
   const readable = useMemo(() => readableFields(input), [input]);
   const subtitle =
     packageInstall !== null
-      ? 'Safety check'
+      ? undefined
       : linked !== null
         ? spellOutBidiControls(`To ${linked.target}`)
         : handoff !== null
@@ -302,7 +389,7 @@ export function PermissionApprovalCard({
       ? [
           {
             label: denyLabel,
-            icon: 'x',
+            ...(packageInstall === null ? { icon: 'x' as const } : {}),
             disabled: !active,
             accessibilityLabel:
               packageInstall?.denyLabel ??
@@ -338,13 +425,22 @@ export function PermissionApprovalCard({
       key={pending.toolUseId}
       pinned
       leading={approvalLeading(tool)}
+      collapsible={packageInstall === null}
       title={summary.title}
       subtitle={subtitle}
       status={
         approvedForDelivery
           ? { intent: 'transient', label: 'Delivery pending' }
           : packageInstall !== null
-            ? { intent: 'needsSetup', label: 'Safety' }
+            ? {
+                intent: 'needsSetup',
+                label:
+                  packageInstall.exception !== null
+                    ? 'Once'
+                    : packageInstall.supported
+                      ? 'Project'
+                      : 'Safety',
+              }
             : undefined
       }
       onDismiss={onDismiss}
@@ -375,12 +471,7 @@ export function PermissionApprovalCard({
           <ApprovalNote icon="alert-circle">{EXIT_PLAN_MODE_CAVEAT}</ApprovalNote>
         </>
       ) : packageInstall !== null ? (
-        <>
-          <Text variant="code" style={styles.code} selectable>
-            {spellOutBidiControls(packageInstall.command)}
-          </Text>
-          <Line>{spellOutBidiControls(packageInstall.explanation)}</Line>
-        </>
+        <PackageRequest request={packageInstall} input={input} />
       ) : knowledge !== null ? (
         <>
           <ApprovalFlow
@@ -536,15 +627,11 @@ export function PermissionApprovalCard({
       )}
       {/* A summary words what matters; every field stays one tap away. The
           fallbacks below already list them all. */}
-      {worded ? <AllDetails input={input} /> : null}
+      {worded && packageInstall === null ? <AllDetails input={input} /> : null}
     </ApprovalCard>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
   details: { alignItems: 'flex-start', alignSelf: 'stretch', gap: theme.spacing.sm },
-  code: {
-    fontSize: theme.typography.subtitle.fontSize,
-    lineHeight: theme.typography.subtitle.lineHeight,
-  },
 }));

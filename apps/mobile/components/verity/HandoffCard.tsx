@@ -10,8 +10,9 @@ import { Alert, ScrollView, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { decideVerityApproval } from '../../lib/verityConversation';
+import { approvalLeading } from '../approval/approvalLeading';
 import { Icon } from '../Icon';
-import { Button, Card, CardHead, StatusDot, StatusTag, Text } from '../ui';
+import { ApprovalCard, Button, Card, StatusDot, StatusTag, Text, type ApprovalAction } from '../ui';
 import { Disclosure } from '../ui/Disclosure';
 import { tint } from '../ui/tint';
 import { VerityMark } from '../VerityMark';
@@ -69,29 +70,24 @@ function WaitingHandoff({
   // title could belong to another handoff, and a bare session target has no project.
   const project = summary !== null ? summary.destination.project : item.project;
   return (
-    <View testID="handoff-card">
-      <Card stacked selected>
-        <KindLine
-          label="Handoff to another project"
-          trailing={<StatusTag intent="action" label="Waiting for you" />}
-        />
-        <Route project={project} session={summary?.destination.session ?? null} />
-        <Task title={summary?.title ?? item.title} />
-        {summary !== null ? (
-          <>
-            <Briefing summary={summary} />
-            <Text variant="footnote">{handOverSentence(summary)}</Text>
-          </>
-        ) : null}
-        <Decision
-          approval={approval}
-          allowLabel={project === null ? 'Hand over' : `Hand over to ${shortProject(project)}`}
-          denyLabel="Don't hand over"
-          decidable={summary !== null}
-          onReview={onReview}
-        />
-      </Card>
-    </View>
+    <PanelRequest
+      testID="handoff-card"
+      title="Handoff"
+      approval={approval}
+      allowLabel={project === null ? 'Hand over' : `Hand over to ${shortProject(project)}`}
+      denyLabel="Don't hand over"
+      decidable={summary !== null}
+      onReview={onReview}
+    >
+      <Route project={project} session={summary?.destination.session ?? null} />
+      <Task title={summary?.title ?? item.title} />
+      {summary !== null ? (
+        <>
+          <Briefing summary={summary} />
+          <Text variant="footnote">{handOverSentence(summary)}</Text>
+        </>
+      ) : null}
+    </PanelRequest>
   );
 }
 
@@ -111,49 +107,50 @@ export function VerityApprovalCard({
   // Offered only with something to read: never an Allow next to an empty card.
   const decidable = overview?.decidable === true && (overview.lines?.length ?? 0) > 0;
   return (
-    <View testID="verity-approval">
-      <Card stacked selected>
-        <CardHead
-          title={overview?.title ?? 'Verity needs your approval'}
-          wrapTitle
-          trailing={<StatusTag intent="action" label="Waiting for you" />}
-        />
-        {decidable
-          ? overview?.lines?.map((line, index) => (
-              <Text
-                key={index}
-                variant={line.kind === 'code' ? 'code' : 'bodySmall'}
-                tone={line.kind === 'code' ? undefined : 'muted'}
-                selectable
-              >
-                {line.text}
-              </Text>
-            ))
-          : overview?.message !== undefined && (
-              <Text variant="bodySmall" tone="muted" numberOfLines={3}>
-                {overview.message}
-              </Text>
-            )}
-        <Decision
-          approval={approval}
-          allowLabel="Allow"
-          denyLabel="Deny"
-          decidable={decidable}
-          onReview={onReview}
-        />
-      </Card>
-    </View>
+    <PanelRequest
+      testID="verity-approval"
+      title="Request"
+      approval={approval}
+      allowLabel="Allow"
+      denyLabel="Deny"
+      decidable={decidable}
+      onReview={onReview}
+    >
+      {overview !== null && <Text variant="row">{overview.title}</Text>}
+      {decidable
+        ? overview?.lines?.map((line, index) => (
+            <Text
+              key={index}
+              variant={line.kind === 'code' ? 'code' : 'bodySmall'}
+              tone={line.kind === 'code' ? undefined : 'muted'}
+              selectable
+            >
+              {line.text}
+            </Text>
+          ))
+        : overview?.message !== undefined && (
+            <Text variant="bodySmall" tone="muted" numberOfLines={3}>
+              {overview.message}
+            </Text>
+          )}
+    </PanelRequest>
   );
 }
 
-/** The two answers, or the way to the session when this card cannot show enough to decide. */
-function Decision({
+/** Only a fully readable request may be answered directly in the panel. */
+function PanelRequest({
+  testID,
+  title,
+  children,
   approval,
   allowLabel,
   denyLabel,
   decidable,
   onReview,
 }: {
+  testID: string;
+  title: string;
+  children: ReactNode;
   approval: AssistantApproval;
   allowLabel: string;
   denyLabel: string;
@@ -177,40 +174,49 @@ function Decision({
         setDeciding(null);
       });
   };
-  // Without Verity's session (onReview null) there is nothing to decide against either.
-  if (onReview === null) return null;
-  if (!decidable)
-    return (
-      <View style={styles.actions}>
-        <Text variant="footnote" style={styles.flex}>
-          Too much to show here; the full request is in Verity&apos;s session.
-        </Text>
-        <Button
-          label="Review in session"
-          size="compact"
-          onPress={onReview}
-          accessibilityHint="Opens Verity's session with this request"
-        />
-      </View>
-    );
+  // A stale panel without a backing session can neither answer nor navigate.
+  const actions: ApprovalAction[] =
+    onReview === null
+      ? []
+      : !decidable
+        ? [
+            {
+              label: 'Review in session',
+              variant: 'primary',
+              onPress: onReview,
+              accessibilityHint: "Opens Verity's session with this request",
+            },
+          ]
+        : [
+            {
+              label: denyLabel,
+              icon: 'x',
+              loading: deciding === 'deny',
+              disabled: deciding !== null,
+              onPress: () => decide(false),
+            },
+            {
+              label: allowLabel,
+              icon: 'check',
+              variant: 'primary',
+              loading: deciding === 'allow',
+              disabled: deciding !== null,
+              onPress: () => decide(true),
+            },
+          ];
   return (
-    <View style={styles.actions}>
-      <Button
-        label={denyLabel}
-        variant="secondary"
-        size="compact"
-        loading={deciding === 'deny'}
-        disabled={deciding !== null}
-        onPress={() => decide(false)}
-      />
-      <Button
-        label={allowLabel}
-        size="compact"
-        loading={deciding === 'allow'}
-        disabled={deciding !== null}
-        onPress={() => decide(true)}
-      />
-    </View>
+    <ApprovalCard
+      testID={testID}
+      title={title}
+      leading={approvalLeading(approval.tool)}
+      status={{ intent: 'needsSetup', label: 'Review' }}
+      actions={actions}
+    >
+      {children}
+      {!decidable && onReview !== null && (
+        <Text variant="footnote">Open Verity&apos;s session to review the full request.</Text>
+      )}
+    </ApprovalCard>
   );
 }
 

@@ -104,7 +104,7 @@ const SCENES = [
     viewport: PHONE,
     cropsOnly: true,
     steps: [{ click: 'Offline order notes' }],
-    crops: [{ name: 'release-delay', text: ['install dependencies', 'Set up delay'], pad: 12 }],
+    crops: [{ name: 'release-delay', text: ['npm safety', 'Use 3-day delay'], pad: 12 }],
   },
   {
     name: 'phone-secret',

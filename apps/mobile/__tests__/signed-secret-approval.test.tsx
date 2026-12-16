@@ -193,7 +193,18 @@ it('approves a protected dev server on its card, for its starts', async () => {
   readiness.mockResolvedValue({ state: 'ready' });
   const alert = jest.spyOn(Alert, 'alert');
   const approveManagedDevServer = jest.fn(async () => []);
-  const server = devServer();
+  const server = devServer({
+    command: 'npm  run "dev mode"',
+    providerSnapshot: {
+      provider: 'doppler',
+      project: 'shop',
+      config: 'dev',
+      sources: [
+        { connectionId: 'verity-safe', project: 'Verity', config: 'STRIPE_SECRET_KEY' },
+        { connectionId: 'team', project: 'shop', config: 'dev' },
+      ],
+    },
+  });
   await render(<DevServerApprovalHost />);
   let approved: unknown;
   await act(async () => {
@@ -210,6 +221,10 @@ it('approves a protected dev server on its card, for its starts', async () => {
   });
   expect(alert).not.toHaveBeenCalled();
   expect(screen.getByText('Start Shop Preview')).toBeTruthy();
+  expect(screen.getByText(server.command, { normalizer: (text) => text })).toBeTruthy();
+  expect(
+    screen.getByText(/Stored in Verity, Doppler · shop \/ dev · Connection \(team\)/),
+  ).toBeTruthy();
   expect(screen.getByText('Starts and restarts for 12 hours')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Approve with Face ID' }));
   await act(async () => undefined);
@@ -217,7 +232,7 @@ it('approves a protected dev server on its card, for its starts', async () => {
     kind: 'dev-server',
     request: {
       serverId: 'shop-preview',
-      command: 'npm run dev',
+      command: server.command,
       workdir: 'apps/shop',
       secretBindings: [{ secretAlias: 'STRIPE_SECRET_KEY', env: 'STRIPE_KEY' }],
       delivery: server.secretDelivery,

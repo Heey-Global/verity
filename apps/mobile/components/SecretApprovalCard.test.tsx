@@ -49,11 +49,13 @@ it('renders the answered card with the original binding and without approval con
   await render(<SecretApprovalCard request={request} decision="once" />);
 
   expect(screen.getByText('Allowed once')).toBeTruthy();
+  expect(screen.queryByText('HEALTH_TOKEN')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: /^Expand request/ }));
   expect(screen.getByText('HEALTH_TOKEN')).toBeTruthy();
   expect(screen.getByText('From Doppler · example, stg')).toBeTruthy();
   expect(screen.queryByText(/The agent sees the answer/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Show technical details' })).toBeTruthy();
+  expect(screen.getByText('GET staging.example.com/health')).toBeTruthy();
 });
 
 it('shows the full command and the plaintext hint before approval', async () => {
@@ -73,9 +75,10 @@ it('shows the full command and the plaintext hint before approval', async () => 
   expect(screen.getByText('gh api rate_limit')).toBeTruthy();
   expect(screen.getByText('GITHUB_TOKEN')).toBeTruthy();
   // Renamed in the environment, so the mapping is spelled out.
-  expect(screen.getByText('GITHUB_TOKEN as GH_TOKEN')).toBeTruthy();
+  expect(screen.queryByText('GITHUB_TOKEN as GH_TOKEN')).toBeNull();
   expect(screen.getByText('The program gets the secret itself, not just the result.')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  expect(screen.getByText('GITHUB_TOKEN as GH_TOKEN')).toBeTruthy();
   expect(screen.getByText('"gh" "api" "rate_limit"')).toBeTruthy();
 });
 
@@ -161,6 +164,7 @@ it.each([undefined, 'once'] as const)(
   async (decision) => {
     await render(<SecretApprovalCard request={request} decision={decision} />);
 
+    if (decision) await fireEvent.press(screen.getByRole('button', { name: /^Expand request/ }));
     const { bodySmall, footnote, subtitle } = darkTheme.typography;
     // The shared approval head: the question as its title, the kind and host under it.
     expect(screen.getByRole('header', { name: 'Use secret HEALTH_TOKEN?' })).toBeTruthy();
@@ -169,10 +173,12 @@ it.each([undefined, 'once'] as const)(
     expect(screen.getByText('From Doppler · example, stg')).toHaveStyle({
       fontSize: footnote.fontSize,
     });
-    expect(screen.getByText('Show technical details')).toHaveStyle({
-      fontSize: subtitle.fontSize,
-    });
-    await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+    if (!decision)
+      expect(screen.getByText('Show technical details')).toHaveStyle({
+        fontSize: subtitle.fontSize,
+      });
+    if (!decision)
+      await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
     expect(screen.getByText('GET staging.example.com/health')).toHaveStyle({
       fontSize: subtitle.fontSize,
     });
@@ -230,6 +236,7 @@ it('never shortens the secret, its source or the destination', async () => {
     />,
   );
 
+  await fireEvent.press(screen.getByRole('button', { name: /^Expand request/ }));
   for (const text of [alias, 'From Doppler · example-project, stg_mobile_release', host]) {
     expect(screen.getByText(text).props.numberOfLines).toBeUndefined();
   }
@@ -252,6 +259,7 @@ it('spells out line breaks inside a command binding instead of drawing extra lin
     />,
   );
 
+  await fireEvent.press(screen.getByRole('button', { name: /^Expand request/ }));
   const alias = screen.getByText('TOKEN<U+000A>Doppler · other / prd');
   expect(alias.props.numberOfLines).toBeUndefined();
   expect(
@@ -317,19 +325,17 @@ it('allows plaintext only once and only with the acknowledgement', async () => {
   );
 
   expect(screen.getByText('Placeholder → api.stripe.com')).toBeTruthy();
-  expect(screen.getByText('Plaintext access')).toBeTruthy();
-  // Inside the scrolling body the warning can sit below the fold, under the button.
+  expect(screen.getByText('DATABASE_PASSWORD')).toBeTruthy();
+  expect(screen.getByText(/Direct access · Can be read/)).toBeTruthy();
+  expect(screen.getByText(/The program can read the credential/)).toBeTruthy();
   expect(
-    within(screen.getByTestId('secret-approval-body')).queryByText('Plaintext access'),
+    within(screen.getByTestId('secret-approval-body')).queryByText(/The program can read/),
   ).toBeNull();
-  expect(
-    screen.getByText(
-      'DATABASE_PASSWORD · This secret has no destinations.\n\nThe program receives the actual secret value and can read, copy, and save it.',
-    ),
-  ).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+  expect(screen.getByText(/DATABASE_PASSWORD · This secret has no destinations/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Allow in project for 30 days' })).toBeNull();
-  await fireEvent.press(screen.getByRole('button', { name: 'Allow plaintext once' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Share once' }));
   expect(allowPlaintext).toHaveBeenCalledTimes(1);
   expect(allow).not.toHaveBeenCalled();
 });
@@ -349,11 +355,13 @@ it('names why the agent gets plaintext for a secret with destinations', async ()
     />,
   );
 
+  expect(screen.getByText(/Direct access requested despite destination/)).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
   expect(
     screen.getByText(/STRIPE_SECRET_KEY · The agent requested plaintext even though/),
   ).toBeTruthy();
   // A caller that cannot send the acknowledgement cannot allow plaintext at all.
-  expect(screen.getByRole('button', { name: 'Allow plaintext once' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Share once' })).toBeDisabled();
 });
 
 // Read as absent, a report this app cannot parse would drop the plaintext warning it may
@@ -372,3 +380,48 @@ it('cannot allow a command whose delivery it cannot read', async () => {
   expect(screen.queryByRole('button', { name: 'Allow this session' })).toBeNull();
   expect(screen.queryByText(/gets the secret itself/)).toBeNull();
 });
+
+it.each([
+  [{ project: '', config: '', builtin: true }, 'Stored in Verity'],
+  [request.secretSource, 'From Doppler · example, stg'],
+] as const)(
+  'groups matching direct access from %j and resets after a decision',
+  async (secretSource, label) => {
+    const example = run(
+      ['STRIPE_SECRET_KEY', 'DATABASE_PASSWORD'].map((reference) => ({
+        reference,
+        delivery: 'plaintext',
+        reason: 'no_destinations',
+      })),
+    );
+    example.input.command = [
+      '/project/scripts/maintenance/sync-database',
+      'verify',
+      'production',
+      '--dry-run',
+    ];
+    const req = { ...example, secretSource };
+    const allow = jest.fn();
+    const allowPlaintext = jest.fn();
+    const view = await render(
+      <SecretApprovalCard
+        request={req}
+        actions={{ allow, allowPlaintext, deny: jest.fn(), disabled: false, deciding: false }}
+      />,
+    );
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.getByText('STRIPE_SECRET_KEY\nDATABASE_PASSWORD')).toBeTruthy();
+    expect(screen.getByText('One run')).toBeTruthy();
+    expect(screen.getByText('The program can read both credentials and keep a copy.')).toBeTruthy();
+    expect(screen.queryByText(/maintenance/)).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show technical details' }));
+    expect(screen.getByText(/maintenance/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Share both once' }));
+    expect(allowPlaintext).toHaveBeenCalledTimes(1);
+    expect(allow).not.toHaveBeenCalled();
+    await view.rerender(<SecretApprovalCard request={req} decision="once" />);
+    expect(screen.queryByText(label)).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: /^Expand request/ }));
+    expect(screen.getByText(label)).toBeTruthy();
+  },
+);

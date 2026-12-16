@@ -73,8 +73,8 @@ beforeEach(() => jest.clearAllMocks());
 
 it('shows a waiting handoff as the approval itself: where it goes, the task, the answers', async () => {
   const screen = await waiting();
-  expect(screen.getByText('Handoff to another project')).toBeTruthy();
-  expect(screen.getByText('Waiting for you')).toBeTruthy();
+  expect(screen.getByText('Handoff')).toBeTruthy();
+  expect(screen.getByText('Review')).toBeTruthy();
   expect(screen.getByTestId('handoff-route').props.accessibilityLabel).toBe(
     'From Verity to heey-global/verity, New session',
   );
@@ -164,6 +164,25 @@ it('decides another approval inline when its summary carries the whole request',
     { id: 'p-1', tool: 'WebFetch', input: { url: 'https://api.exa.ai' } },
     true,
   );
+});
+
+it('keeps installation decisions in the session even when the panel has the full input', async () => {
+  const screen = await show({
+    state: 'needs_you',
+    approvals: [
+      {
+        id: 'p-2',
+        tool: 'verity_package_install',
+        input: { manager: 'npm', command: 'npm ci', supported: true },
+      },
+    ],
+  });
+  expect(screen.getByTestId('verity-approval')).toBeTruthy();
+  expect(screen.queryByText('Allow')).toBeNull();
+  expect(screen.queryByText('Deny')).toBeNull();
+  await fireEvent.press(screen.getByText('Review in session'));
+  expect(router.push).toHaveBeenCalledWith('/session/assistant');
+  expect(decideVerityApproval).not.toHaveBeenCalled();
 });
 
 // The approval is linked to its card by title, so the card's own project may belong to

@@ -1,8 +1,13 @@
+jest.mock('../lib/approvalDevices', () => ({}));
+jest.mock('../lib/client', () => ({ createVerityClient: jest.fn(() => null) }));
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { createElement } from 'react';
+import { DevServerApprovalHost } from '../components/project/DevServerApprovalHost';
 import { Alert } from 'react-native';
 import type { ManagedDevServer } from '@verity/mobile';
 import {
   confirmAndApproveManagedServer,
-  confirmManagedServerApproval,
+  managedServerSources,
   networkApproval,
   managedServerApproval,
   managedServerSecretDescription,
@@ -57,24 +62,6 @@ it('keeps secret-free servers compatible with older Cores', () => {
   expect(managedServerSecretDescription(seen)).toBe('');
 });
 
-it.each(['Allow API locally?', 'Allow API on your network?'])(
-  'confirms the captured provider in %s',
-  async (title) => {
-    const seen = managedServerApproval(server());
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-    const result = confirmManagedServerApproval(seen, {
-      title,
-      action: 'Allow',
-      warning: 'Anyone on your network can open it while it runs.',
-    });
-    expect(alert.mock.calls[0]?.[0]).toBe(title);
-    expect(alert.mock.calls[0]?.[1]).toContain('Doppler · demo / staging');
-    alert.mock.calls[0]?.[2]?.find((button) => button.text === 'Allow')?.onPress?.();
-    expect(await result).toBe(true);
-    alert.mockRestore();
-  },
-);
-
 it('carries both displayed sources and the captured authority into approval', async () => {
   const current = server();
   current.providerSnapshot = {
@@ -88,24 +75,13 @@ it('carries both displayed sources and the captured authority into approval', as
   const seen = managedServerApproval(current);
   current.providerSnapshot.authority = 'changed';
   current.providerSnapshot.sources![1]!.config = 'prd';
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  try {
-    const confirmed = confirmManagedServerApproval(seen, {
-      title: 'Allow API locally?',
-      action: 'Allow',
-      warning: 'The API will run locally.',
-    });
-    expect(alert.mock.calls[0]?.[1]).toContain('demo / staging · Platform (platform)');
-    expect(alert.mock.calls[0]?.[1]).toContain('billing / dev · Connection (workplace payments)');
-    alert.mock.calls[0]?.[2]?.find((button) => button.text === 'Allow')?.onPress?.();
-    await expect(confirmed).resolves.toBe(true);
-    expect(seen.providerSnapshot).toMatchObject({
-      authority: 'approved-sources',
-      sources: [{ config: 'staging' }, { config: 'dev' }],
-    });
-  } finally {
-    alert.mockRestore();
-  }
+  const sources = managedServerSources(seen);
+  expect(sources).toContain('demo / staging · Platform (platform)');
+  expect(sources).toContain('billing / dev · Connection (workplace payments)');
+  expect(seen.providerSnapshot).toMatchObject({
+    authority: 'approved-sources',
+    sources: [{ config: 'staging' }, { config: 'dev' }],
+  });
 });
 
 // The Server keeps the Doppler shape for built-in secrets so older apps can show them;
@@ -127,6 +103,31 @@ it('names a secret stored in Verity as such, next to a Doppler source', () => {
   expect(description).not.toContain('Doppler · Verity');
 });
 
+it('lists a credential only once even with two injection variables', async () => {
+  const current = server();
+  current.secretBindings.push({ secretAlias: 'ATTENDEE_API_KEY', env: 'SECOND' });
+  current.providerSnapshot!.sources = [
+    { project: 'Verity', config: 'ATTENDEE_API_KEY', connectionId: 'verity-safe' },
+  ];
+  const approve = jest.fn();
+  await render(createElement(DevServerApprovalHost));
+  let response!: ReturnType<typeof confirmAndApproveManagedServer>;
+  await act(async () => {
+    response = confirmAndApproveManagedServer(
+      { approveManagedDevServer: approve },
+      'session',
+      current,
+      managedServerApproval(current),
+      networkApproval(current.name),
+    );
+  });
+  expect(screen.getByText('ATTENDEE_API_KEY → API_KEY, SECOND')).toBeTruthy();
+  expect(screen.getByText('Stored in Verity')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+  await expect(response).resolves.toBeNull();
+  expect(approve).not.toHaveBeenCalled();
+});
+
 const placeholderEntry = {
   reference: 'ATTENDEE_API_KEY',
   delivery: 'placeholder',
@@ -138,53 +139,44 @@ const plaintextEntry = {
   reason: 'no_destinations',
 };
 
-/** Runs the dialog, presses its confirming button and returns the approval body. */
-async function approveThroughDialog(secretDelivery: unknown) {
-  const current = { ...server(), secretDelivery };
-  const approve = jest.fn().mockResolvedValue([]);
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  try {
-    const approved = confirmAndApproveManagedServer(
-      { approveManagedDevServer: approve },
-      'session',
-      current,
-      managedServerApproval(current),
-      networkApproval(current.name),
-    );
-    const [, message, buttons] = alert.mock.calls[0]!;
-    const confirm = buttons?.find((button) => button.style !== 'cancel');
-    confirm?.onPress?.();
-    await approved;
-    return { message, label: confirm?.text, options: approve.mock.calls[0]?.[3] };
-  } finally {
-    alert.mockRestore();
-  }
-}
-
-// The acknowledgement is the Server's proof that the warning was on screen; sent without
-// one, an older Server refuses the whole approval for the unknown field.
-it('acknowledges plaintext only after the dialog warned about it', async () => {
-  const warned = await approveThroughDialog([plaintextEntry]);
-  expect(warned.message).toContain('Plaintext · This secret has no destinations.');
-  expect(warned.message).toContain(
-    'The program can read, copy, and save the actual value of ATTENDEE_API_KEY.',
-  );
-  expect(warned.label).toBe('Allow plaintext');
-  expect(warned.options).toEqual({ plaintextAcknowledged: true });
-
-  const placeholder = await approveThroughDialog([placeholderEntry]);
-  expect(placeholder.message).toContain(
-    'ATTENDEE_API_KEY → API_KEY\nPlaceholder → api.attendee.dev',
-  );
-  expect(placeholder.message).not.toContain('read, copy, and save');
-  expect(placeholder.label).toBe('Allow');
-  expect(placeholder.options).toEqual({});
-
-  // An older Server reports no delivery: the dialog and the answer stay as before.
-  const older = await approveThroughDialog(undefined);
-  expect(older.message).toContain('Secrets: ATTENDEE_API_KEY → API_KEY');
-  expect(older.options).toEqual({});
-});
+it.each([
+  {
+    secretDelivery: [plaintextEntry],
+    plaintext: true,
+    detail: 'Direct access · This secret has no destinations.',
+  },
+  {
+    secretDelivery: [placeholderEntry],
+    plaintext: false,
+    detail: 'Placeholder → api.attendee.dev',
+  },
+  { secretDelivery: undefined, plaintext: false, detail: undefined },
+])(
+  'acknowledges direct access only after warning about it ($detail)',
+  async ({ secretDelivery, plaintext, detail }) => {
+    const current = { ...server(), secretDelivery, command: 'node  "my script.mjs"' };
+    const approve = jest.fn().mockResolvedValue([]);
+    await render(createElement(DevServerApprovalHost));
+    let response!: ReturnType<typeof confirmAndApproveManagedServer>;
+    await act(async () => {
+      response = confirmAndApproveManagedServer(
+        { approveManagedDevServer: approve },
+        'session',
+        current,
+        managedServerApproval(current),
+        networkApproval(current.name),
+      );
+    });
+    expect(screen.getByText(current.command, { normalizer: (text) => text })).toBeTruthy();
+    expect(screen.getByText('ATTENDEE_API_KEY → API_KEY')).toBeTruthy();
+    if (detail) expect(screen.getByText(detail)).toBeTruthy();
+    expect(!!screen.queryByText(/read, copy, and save/)).toBe(plaintext);
+    expect(approve).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Allow' }));
+    await expect(response).resolves.toEqual([]);
+    expect(approve.mock.calls[0]?.[3]).toEqual(plaintext ? { plaintextAcknowledged: true } : {});
+  },
+);
 
 it('refuses to approve a server whose delivery it cannot read', async () => {
   // The report leaves the server's ATTENDEE_API_KEY out.

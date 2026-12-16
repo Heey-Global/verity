@@ -1,6 +1,7 @@
 // The shared building blocks of docs/design-system.md § 5. Screens import from
 // here rather than styling their own buttons, rows, fields, statuses or sheets.
 export { ApprovalCard, ApprovalNote, type ApprovalAction } from './ApprovalCard';
+export { ApprovalFact, ApprovalFacts } from './ApprovalFacts';
 export { ApprovalFlow, type ApprovalFlowNode } from './ApprovalFlow';
 export { Button, IconButton } from './Button';
 export { Card, CardHead, CardInset, Group, Row, ToggleRow } from './Card';

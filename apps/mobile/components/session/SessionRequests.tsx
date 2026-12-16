@@ -1,6 +1,7 @@
 import {
   parseProjectInquiryAnswerTurn,
   type ProjectInquiry,
+  type Row,
   type VerityClient,
 } from '@verity/mobile';
 import { router } from 'expo-router';
@@ -23,7 +24,7 @@ import {
 } from '../../hooks/useReopenableSecretApprovals';
 import { DismissedInquiryCards, SessionInquiryRow } from '../project/ProjectInquiryCards';
 import { SecretApprovalCard } from '../SecretApprovalCard';
-import { Button, Card, CardHead, StatusTag, Text } from '../ui';
+import { Button, Card, CardHead, pinnedCardLayout, StatusTag, Text } from '../ui';
 
 /**
  * Requests in a session live in its transcript. A request still waiting for
@@ -130,6 +131,26 @@ export function SessionRequestsProvider({
   );
 }
 
+// A queued linked message can sit beside a permission or a network request.
+// Keep a single card's percentage height relative to the session column and
+// keep the mounted prompt (including its pending decision) when a sibling arrives.
+export function PinnedApprovalStack({
+  linked,
+  children,
+}: {
+  linked: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <View
+      testID="pinned-approval-stack"
+      style={linked ? [pinnedCardLayout, styles.stack] : styles.transparent}
+    >
+      {children}
+    </View>
+  );
+}
+
 /** The waiting project requests above the composer, with the X that hides them. */
 export function PinnedProjectRequests({ requests }: { requests: SessionRequests }) {
   return (
@@ -157,11 +178,34 @@ export function TranscriptRequestTail({ style }: { style: StyleProp<ViewStyle> }
     />
   );
   return (
-    <View style={[styles.tail, style]}>
+    <View style={[styles.stack, style]}>
       {tail}
       {inquiries}
     </View>
   );
+}
+
+function isApproval(row: Row): boolean {
+  return (
+    row.kind === 'message' &&
+    row.message.kind === 'agent-event' &&
+    row.message.event.t === 'notice' &&
+    row.message.event.secretApproval !== undefined
+  );
+}
+
+// FlashList positions cells independently, so a gap on its content container
+// cannot separate consecutive approvals. Measure the space with the cell.
+export function TranscriptApprovalSeparator({
+  leadingItem,
+  trailingItem,
+}: {
+  leadingItem: Row;
+  trailingItem: Row;
+}) {
+  return isApproval(leadingItem) && isApproval(trailingItem) ? (
+    <View testID="transcript-approval-gap" style={styles.separator} />
+  ) : null;
 }
 
 type SecretRequest = ComponentProps<typeof SecretApprovalCard>['request'] & {
@@ -175,6 +219,7 @@ export function TranscriptSecretApproval({ request }: { request: SecretRequest }
   const status = secrets?.statuses.get(request.id);
   return (
     <SecretApprovalCard
+      key={request.id}
       request={request}
       decision={request.decision}
       reopen={
@@ -245,5 +290,7 @@ function InquiryAnswerCard({ inquiry }: { inquiry: ProjectInquiry }) {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  tail: { gap: theme.spacing.lg },
+  transparent: { display: 'contents' },
+  stack: { gap: theme.spacing.md },
+  separator: { height: theme.spacing.md },
 }));
