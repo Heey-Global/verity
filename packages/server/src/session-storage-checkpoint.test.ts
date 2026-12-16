@@ -281,3 +281,24 @@ it('does not starve other sessions behind a persistent project hold', async () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('counts linked allocation once even without blockers', async () => {
+  const { sampleUsage } = await import('./session-storage-usage.js');
+  const { linkSync, statSync } = await import('node:fs');
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const modules = join(root, 'node_modules');
+    mkdirSync(modules);
+    const file = join(modules, 'a');
+    writeFileSync(file, 'linked');
+    linkSync(file, join(modules, 'b'));
+    const report = {} as import('./session-storage.js').SessionStorageReport;
+    await sampleUsage([root], report);
+    expect(report.usageComplete).toBe(true);
+    expect(report.dependencySampledBytes).toBe(
+      (statSync(modules).blocks + statSync(file).blocks) * 512,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

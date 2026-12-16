@@ -639,13 +639,13 @@ export class SessionStorage {
       // Only a report this pass produced: one that failed before starting its
       // own would otherwise count the previous pass twice.
       if (report && report !== previous) this.foldCycle(report);
+      if (report?.completed) this.visited.clear();
       if (
         report &&
         report !== previous &&
         (this.deps.checkpoint || this.deps.sessionBudget !== undefined)
       ) {
         if (report.completed) {
-          this.visited.clear();
           this.earlier = [];
           this.truncated = false;
         } else {
@@ -932,7 +932,7 @@ export class SessionStorage {
                 old,
                 sessions: await this.deps.listSessions(),
                 paths: (await this.registrations(root, git)).keys(),
-                visited: tracking ? this.visited : new Set<string>(),
+                visited: this.visited,
                 signal,
                 reclaim: (path) =>
                   this.reclaim(project, path, null, git, report, signal, true, true, true),

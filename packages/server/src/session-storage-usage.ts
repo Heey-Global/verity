@@ -40,6 +40,7 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
   const deadline = AbortSignal.timeout(3000);
   const samples = new Map<string, Sample>();
   report.samples = samples;
+  const linked = new Set<string>();
   let dependencies = 0,
     total = 0;
   const walk = async (path: string, inDependencies: boolean, sample: Sample): Promise<void> => {
@@ -49,10 +50,16 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
     if (!stat.isDirectory() && stat.nlink > 1n) {
       // Count linked names separately, outside all potentially exclusive totals.
       sample.linked += bytes;
-      return;
-    }
+      const key = String(stat.dev) + ':' + String(stat.ino);
+      if (linked.has(key)) return;
+      if (linked.size >= 100000) {
+        report.usageComplete = false;
+        return;
+      }
+      linked.add(key);
+    } else sample.bytes += bytes;
     total += bytes;
-    sample.bytes += bytes;
+
     if (inDependencies) dependencies += bytes;
     if (stat.isDirectory()) {
       const directory = await opendir(path);
