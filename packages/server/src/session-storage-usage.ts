@@ -69,7 +69,14 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
     const sample = { bytes: 0, linked: 0, complete: false };
     samples.set(path, sample);
     try {
-      if ((await realpath(dirname(path))) !== dirname(path) || !(await lstat(path)).isDirectory()) {
+      // Retired sessions keep their rows. Only an absent root is expected;
+      // a disappearing descendant still makes the sample incomplete.
+      const root = await lstat(path).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        return undefined;
+      });
+      if (!root) continue;
+      if ((await realpath(dirname(path))) !== dirname(path) || !root.isDirectory()) {
         report.usageComplete = false;
         continue;
       }

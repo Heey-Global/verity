@@ -52,6 +52,7 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
     const second = start(false);
     await second.runOnce();
     expect(second.lastReport?.completed).toBe(true);
+    expect(second.lastReport?.usageComplete).toBe(true);
     expect(seen).toEqual(['a', 'b']);
     const target = join(root, 'original');
     writeFileSync(target, 'keep');
@@ -81,7 +82,7 @@ it('samples earlier holds without repeating finished project scans after restart
     );
     for (const s of sessions) {
       mkdirSync(s.worktree, { recursive: true });
-      mkdirSync(join(root, s.projectId, '.git'));
+      mkdirSync(join(root, s.sessionId, '.git'));
     }
     const scans: string[] = [];
     for (let pass = 0; pass < 2; pass++) {
