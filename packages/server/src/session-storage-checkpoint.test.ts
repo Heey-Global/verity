@@ -463,7 +463,10 @@ it('ends an incompressible checkpoint as partial and preserves the next cursor',
     };
     const result = await saveSweep(
       file,
-      new Set([randomBytes(1100000).toString('base64')]),
+      new Set([
+        randomBytes(1100000).toString('base64'),
+        JSON.stringify(['p', null, '/repo/.verity-sessions/a']),
+      ]),
       cycle,
       [],
       false,
@@ -474,6 +477,25 @@ it('ends an incompressible checkpoint as partial and preserves the next cursor',
     expect(result).toBe('partial');
     expect(saved?.cycle).toBeUndefined();
     expect(saved?.cursors).toEqual([['p', 'last']]);
+    const { scanOrphans } = await import('./session-storage-orphans.js');
+    const paths = ['a', 'b'].map((id) => join('/repo', '.verity-sessions', id));
+    const seen: string[] = [];
+    await scanOrphans({
+      root: '/repo',
+      projectId: 'p',
+      now: 100,
+      grace: 10,
+      old: Object.fromEntries(paths.map((path) => [path, 1])),
+      paths,
+      sessions: [],
+      visited: new Set(saved?.visited),
+      signal: new AbortController().signal,
+      blockers: [],
+      reclaim: async (path) => {
+        seen.push(path);
+      },
+    });
+    expect(seen).toEqual([...paths].reverse());
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

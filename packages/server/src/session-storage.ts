@@ -672,7 +672,6 @@ export class SessionStorage {
               this.priorProofs,
             );
             if (result === 'partial') {
-              this.visited.clear();
               this.cycle = undefined;
               this.earlier = [];
               this.priorProofs = [];

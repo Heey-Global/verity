@@ -242,9 +242,11 @@ export class DataVolumeUsage {
     const round = this.round;
     // Validate saved ancestors in order before using any cached child names.
     for (let i = 1; i < round.stack.length; i++) {
+      if (this.shutdown.signal.aborted) return;
       const saved = round.stack[i]!;
       const current = await (this.deps.lstat ?? lstat)(saved.path).catch(() => undefined);
       if (
+        now() >= deadline ||
         !current?.isDirectory() ||
         current.dev !== round.device ||
         current.ino !== saved.inode ||

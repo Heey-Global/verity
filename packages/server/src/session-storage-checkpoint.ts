@@ -89,13 +89,41 @@ export async function saveSweep(
     }
     // A partial visited set cannot prove completion. End this cycle explicitly
     // and carry only scheduling cursors into a new one, including on restart.
+    const positions = new Map<string, string>();
+    let budget = limit / 2;
+    for (const key of value.visited.reverse()) {
+      if (!key.startsWith('[')) continue;
+      let entry: unknown;
+      try {
+        entry = JSON.parse(key);
+      } catch {
+        continue;
+      }
+      if (
+        !Array.isArray(entry) ||
+        entry.length !== 3 ||
+        typeof entry[0] !== 'string' ||
+        entry[1] !== null ||
+        typeof entry[2] !== 'string' ||
+        positions.has(entry[0])
+      )
+        continue;
+      const marker = 'resume:' + key;
+      const bytes = Buffer.byteLength(JSON.stringify(marker)) + 1;
+      if (bytes > budget) continue;
+      positions.set(entry[0], marker);
+      budget -= bytes;
+    }
+    const resume = [...positions.values()];
     await atomicJson(path, {
       version: 1,
       project: value.project,
       cursors,
-      visited: [],
+      visited: resume,
       truncated: true,
     });
+    visited.clear();
+    for (const marker of resume) visited.add(marker);
     return 'partial' as const;
   }
   await atomicJson(path, value);

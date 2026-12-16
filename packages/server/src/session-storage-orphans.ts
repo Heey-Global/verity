@@ -25,7 +25,14 @@ export async function scanOrphans(input: {
       return code ? [s.worktree, code] : [s.worktree];
     }),
   );
-  for (const path of input.paths) {
+  // Resume only from a path in the current Git inventory, wrapping around
+  // so an overflow marker can change order but never exclude a candidate.
+  const paths = [...input.paths];
+  const cursor = paths.findIndex((path) =>
+    visited.has('resume:' + JSON.stringify([projectId, null, path])),
+  );
+  for (let offset = 1; offset <= paths.length; offset++) {
+    const path = paths[(cursor + offset) % paths.length]!;
     if (signal.aborted) return;
     if (dirname(path) !== join(root, '.verity-sessions') || live.has(path)) continue;
     const since = old[path];
