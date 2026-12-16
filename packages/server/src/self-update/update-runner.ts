@@ -5,6 +5,7 @@ import { recoverRetirement, refreshRetirementFence } from './retirement.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DockerError, type DockerClient } from '../docker.js';
 import {
+  createManagedProbe,
   dockerStandbyPromotion,
   type DockerStandbyPromotionOptions,
   type StandbyPromotionDocker,
@@ -733,6 +734,37 @@ export async function recoverManagedUpdater(
             identity.operationId,
             deployment.spec.user.gid,
           );
+        }
+        if (
+          journal &&
+          deployment.managed &&
+          (restoreSelection ||
+            rebuiltRollback ||
+            (journal.phase === 'completed' &&
+              ((await options.docker.listContainers!()).some(
+                (item) => item.id === journal.previousContainerId,
+              ) ||
+                reconciled.action !== 'unchanged' ||
+                reconciled.containerId !== journal.candidate?.containerId)))
+        ) {
+          const before = await options.docker.inspectContainer(reconciled.containerId);
+          await createManagedProbe(options.docker, deployment, journal)(
+            { candidateContainerId: before.id, candidateGeneration: journal.generation },
+            'recovery',
+            options.cutover?.readinessTimeoutMs ?? 120000,
+            host,
+            deployment.spec.image,
+          );
+          const after = await options.docker.inspectContainer(reconciled.containerId);
+          if (
+            !after.running ||
+            after.id !== before.id ||
+            after.startedAt !== before.startedAt ||
+            !(await options.docker.listContainers!()).some(
+              (item) => item.id === before.id && item.names?.includes(host),
+            )
+          )
+            throw new Error('Recovered Server changed during readiness probe');
         }
         if (rollback) await rmdir(pin);
         if (restoreSelection) {

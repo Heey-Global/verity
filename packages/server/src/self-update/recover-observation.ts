@@ -51,7 +51,7 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
       );
     };
     if (!(await unavailable())) return;
-    const lost = await absent(containerId);
+    let lost = await absent(containerId);
 
     const deployment = await readManagedDeployment(managedRoot);
     const { generation, deploymentId, targetDigest } = journal;
@@ -115,7 +115,15 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     };
     const existing = await inventory();
     if (!lost && existing !== containerId) throw new Error('Candidate identity changed');
-    if (existing) await verify(existing);
+    if (existing) {
+      const current = await verify(existing);
+      if (current.status === 'dead' && !current.running) {
+        if (!docker.removeStoppedContainer) throw new Error('Safe removal unavailable');
+        await docker.removeStoppedContainer(existing);
+        if (!(await absent(existing))) throw new Error('Dead candidate remains');
+        lost = true;
+      }
+    }
     await (options.cutover?.activate ?? openActivationGate)(operationId, deployment.spec.user.gid);
     if (!lost) {
       if (!(await verify(containerId)).running) await docker.startContainer(containerId);

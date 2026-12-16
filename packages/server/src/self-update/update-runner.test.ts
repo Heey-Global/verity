@@ -737,6 +737,19 @@ describe('updater startup recovery', () => {
     },
   );
 
+  it('keeps maintenance until the recovered generation passes readiness', async () => {
+    const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+    await journalled(root);
+    const configured = options(root, daemon);
+    await createUpdateRunner(configured).run();
+    await configured.cutover.gateway.enterMaintenance();
+    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
+    await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
+    expect((await configured.cutover.gateway.status()).maintenance).toBe(true);
+    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
+    await recoverManagedUpdater(configured);
+    expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
+  });
   it('leaves maintenance after a crash following backend selection', async () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);
@@ -908,7 +921,7 @@ describe('updater startup recovery', () => {
     return { root, daemon, oldContainerId };
   }
 
-  it.each(['missing', 'stopped', 'foreign', 'older', 'running', 'dead'])(
+  it.each(['missing', 'stopped', 'foreign', 'older', 'running', 'dead', 'dead-candidate'])(
     'recovers observation with a missing predecessor and %s candidate',
     async (mode) => {
       const foreign = mode === 'foreign';
@@ -936,7 +949,14 @@ describe('updater startup recovery', () => {
           return id === oldContainerId ? { ...live, running: false, status: 'dead' } : live;
         });
       } else await daemon.docker.removeContainer(oldContainerId);
-      if (mode === 'running') await daemon.docker.startContainer(lost);
+      if (mode === 'dead-candidate') {
+        await daemon.docker.stopContainer(lost);
+        const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+        vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+          const live = await inspect(id);
+          return id === lost ? { ...live, running: false, status: 'dead' } : live;
+        });
+      } else if (mode === 'running') await daemon.docker.startContainer(lost);
       else if (mode === 'stopped') await daemon.docker.stopContainer(lost);
       else await daemon.docker.removeContainer(lost);
       if (mode === 'older') {

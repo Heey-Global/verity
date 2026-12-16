@@ -1,6 +1,10 @@
 import type { DockerClient } from '../docker.js';
 import { readHostDiagnosticsCapability } from './host-diagnostics.js';
-import { advanceManagedDeploymentImage, readManagedDeployment } from './managed-deployment.js';
+import {
+  type ManagedDeploymentState,
+  advanceManagedDeploymentImage,
+  readManagedDeployment,
+} from './managed-deployment.js';
 import { MANAGED_DEPLOYMENT_LABEL, MANAGED_ROLE_LABEL } from './managed-server-owner.js';
 import {
   DEFAULT_READINESS_PROBE_URL,
@@ -21,7 +25,7 @@ import {
   type CutoverState,
   type UpdateCutoverDeps,
 } from './update-cutover.js';
-import { readUpdateJournal } from './update-journal.js';
+import { type UpdateJournal, readUpdateJournal } from './update-journal.js';
 import { assertSinglePredecessor, retireServers } from './retirement.js';
 import { openActivationGate } from './activation-gate.js';
 import { generationOperationId } from './docker-update-preparation.js';
@@ -337,119 +341,7 @@ export async function dockerStandbyPromotion(
       });
     },
   };
-  /**
-   * Run the readiness verdict in a throwaway container on the managed network.
-   *
-   * The Updater is `network_mode: none`, so it cannot make the HTTP call
-   * itself; this borrows the target image's own `readiness-probe` entrypoint and
-   * reads the verdict off the exit code. The container carries no environment,
-   * no mounts, and no capabilities — only the URL and its budget.
-   */
-  const probe = async (
-    state: CutoverState,
-    role: string,
-    timeoutMs: number,
-    host: string,
-    image: string,
-    baseUrl: string = probeUrl,
-    schemaDatabaseUrl?: string,
-  ): Promise<void> => {
-    const name = `verity-managed-probe-${role}-g${String(state.candidateGeneration)}`;
-    const labels = {
-      [MANAGED_DEPLOYMENT_LABEL]: journal.deploymentId,
-      [MANAGED_ROLE_LABEL]: `${PROBE_ROLE_PREFIX}${role}`,
-      [UPDATE_ID_LABEL]: journal.updateId,
-      [GENERATION_LABEL]: String(state.candidateGeneration),
-    };
-    const stale = await findNamed(docker, name);
-    if (stale !== undefined) {
-      // A crash can leave a previous attempt's probe behind. Reclaim only our
-      // own: a foreign container on this name is a conflict to report, not
-      // something to delete.
-      const existing = await docker.inspectContainer(stale);
-      if (
-        existing.labels?.[MANAGED_DEPLOYMENT_LABEL] !== labels[MANAGED_DEPLOYMENT_LABEL] ||
-        existing.labels[MANAGED_ROLE_LABEL] !== labels[MANAGED_ROLE_LABEL] ||
-        existing.labels[UPDATE_ID_LABEL] !== labels[UPDATE_ID_LABEL]
-      )
-        throw new Error(`reserved readiness probe name is occupied: ${name}`);
-      await ignoreMissing(() => docker.removeContainer(existing.id));
-    }
-    const created = await docker.createContainer({
-      image,
-      name,
-      labels,
-      ...(schemaDatabaseUrl === undefined
-        ? { command: ['readiness-probe'] }
-        : {
-            entrypoint: ['node'],
-            command: [
-              '--input-type=module',
-              '--eval',
-              "import { createPostgresDb } from '/app/packages/store/dist/index.js'; import { SERVER_COMPAT } from '/app/packages/server/dist/self-update/compat.js'; const db = createPostgresDb(process.env.DATABASE_URL); try { const rows = await db.selectFrom('kysely_migration').select('name').execute(); const current = rows.map(row => row.name).sort().at(-1); process.exitCode = typeof current === 'string' && current >= SERVER_COMPAT.schema.min && current <= SERVER_COMPAT.schema.max ? 0 : 1; } catch { process.exitCode = 1; } finally { await db.destroy(); }",
-            ],
-          }),
-      env:
-        schemaDatabaseUrl === undefined
-          ? [
-              `${READINESS_PROBE_URL_ENV}=${(() => {
-                const url = new URL(baseUrl);
-                url.hostname = host;
-                return url.toString();
-              })()}`,
-              `${READINESS_PROBE_TIMEOUT_ENV}=${String(timeoutMs)}`,
-            ]
-          : [`DATABASE_URL=${schemaDatabaseUrl}`],
-      user: `${String(deployment.spec.user.uid)}:${String(deployment.spec.user.gid)}`,
-      groupAdd: [],
-      binds: [],
-      volumeMounts: [],
-      restartPolicy: 'no',
-      network: deployment.spec.network,
-      platform: `linux/${deployment.spec.platform.architecture}`,
-      readOnlyRootfs: true,
-      securityOpt: ['no-new-privileges=true'],
-      capAdd: [],
-    });
-    const deadlineMs = timeoutMs + probeGraceMs;
-    const diagnostics = async (): Promise<string> => {
-      const probeLogs = await docker.containerLogs!(created.id, 50).catch(
-        () => 'the probe container produced no logs',
-      );
-      const candidateLogs = await docker.containerLogs!(state.candidateContainerId, 100).catch(
-        () => 'the candidate Server logs were unavailable',
-      );
-      return `${probeLogs}\nCandidate Server logs:\n${candidateLogs}`;
-    };
-    try {
-      await docker.startContainer(created.id);
-      let exitCode: number;
-      try {
-        exitCode = await withDeadline(docker.waitContainer!(created.id), deadlineMs);
-      } catch (error) {
-        if (!(error instanceof ProbeDeadlineError)) throw error;
-        // Treated as "not ready", not as an infrastructure error: a probe that
-        // never returns a verdict has not shown the new generation serving, and
-        // the caller must roll back either way.
-        throw new CandidateReadinessError(
-          `candidate readiness probe (${role}) did not finish within ${String(deadlineMs)}ms`,
-          schemaDatabaseUrl === undefined
-            ? await diagnostics()
-            : 'The retained image could not verify the database schema; maintenance remains active.',
-        );
-      }
-      if (exitCode !== 0)
-        throw new CandidateReadinessError(
-          `candidate readiness probe (${role}) failed with exit code ${String(exitCode)}`,
-          schemaDatabaseUrl === undefined
-            ? await diagnostics()
-            : 'The retained image rejected the database schema or could not reach the database; maintenance remains active.',
-        );
-    } finally {
-      await ignoreMissing(() => docker.removeContainer(created.id));
-    }
-  };
-
+  const probe = createManagedProbe(docker, deployment, journal, probeUrl, probeGraceMs);
   /**
    * Ask the old Server for a state, and wait until it reports having reached it.
    *
@@ -887,5 +779,126 @@ export async function dockerStandbyPromotion(
         throw error;
       }
     },
+  };
+}
+
+export function createManagedProbe(
+  docker: StandbyPromotionDocker,
+  deployment: Extract<ManagedDeploymentState, { managed: true }>,
+  journal: UpdateJournal,
+  probeUrl = DEFAULT_READINESS_PROBE_URL,
+  probeGraceMs = 30000,
+) {
+  /**
+   * Run the readiness verdict in a throwaway container on the managed network.
+   *
+   * The Updater is `network_mode: none`, so it cannot make the HTTP call
+   * itself; this borrows the target image's own `readiness-probe` entrypoint and
+   * reads the verdict off the exit code. The container carries no environment,
+   * no mounts, and no capabilities — only the URL and its budget.
+   */
+  return async (
+    state: Pick<CutoverState, 'candidateGeneration' | 'candidateContainerId'>,
+    role: string,
+    timeoutMs: number,
+    host: string,
+    image: string,
+    baseUrl: string = probeUrl,
+    schemaDatabaseUrl?: string,
+  ): Promise<void> => {
+    const name = `verity-managed-probe-${role}-g${String(state.candidateGeneration)}`;
+    const labels = {
+      [MANAGED_DEPLOYMENT_LABEL]: journal.deploymentId,
+      [MANAGED_ROLE_LABEL]: `${PROBE_ROLE_PREFIX}${role}`,
+      [UPDATE_ID_LABEL]: journal.updateId,
+      [GENERATION_LABEL]: String(state.candidateGeneration),
+    };
+    const stale = await findNamed(docker, name);
+    if (stale !== undefined) {
+      // A crash can leave a previous attempt's probe behind. Reclaim only our
+      // own: a foreign container on this name is a conflict to report, not
+      // something to delete.
+      const existing = await docker.inspectContainer(stale);
+      if (
+        existing.labels?.[MANAGED_DEPLOYMENT_LABEL] !== labels[MANAGED_DEPLOYMENT_LABEL] ||
+        existing.labels[MANAGED_ROLE_LABEL] !== labels[MANAGED_ROLE_LABEL] ||
+        existing.labels[UPDATE_ID_LABEL] !== labels[UPDATE_ID_LABEL]
+      )
+        throw new Error(`reserved readiness probe name is occupied: ${name}`);
+      await ignoreMissing(() => docker.removeContainer(existing.id));
+    }
+    const created = await docker.createContainer({
+      image,
+      name,
+      labels,
+      ...(schemaDatabaseUrl === undefined
+        ? { command: ['readiness-probe'] }
+        : {
+            entrypoint: ['node'],
+            command: [
+              '--input-type=module',
+              '--eval',
+              "import { createPostgresDb } from '/app/packages/store/dist/index.js'; import { SERVER_COMPAT } from '/app/packages/server/dist/self-update/compat.js'; const db = createPostgresDb(process.env.DATABASE_URL); try { const rows = await db.selectFrom('kysely_migration').select('name').execute(); const current = rows.map(row => row.name).sort().at(-1); process.exitCode = typeof current === 'string' && current >= SERVER_COMPAT.schema.min && current <= SERVER_COMPAT.schema.max ? 0 : 1; } catch { process.exitCode = 1; } finally { await db.destroy(); }",
+            ],
+          }),
+      env:
+        schemaDatabaseUrl === undefined
+          ? [
+              `${READINESS_PROBE_URL_ENV}=${(() => {
+                const url = new URL(baseUrl);
+                url.hostname = host;
+                return url.toString();
+              })()}`,
+              `${READINESS_PROBE_TIMEOUT_ENV}=${String(timeoutMs)}`,
+            ]
+          : [`DATABASE_URL=${schemaDatabaseUrl}`],
+      user: `${String(deployment.spec.user.uid)}:${String(deployment.spec.user.gid)}`,
+      groupAdd: [],
+      binds: [],
+      volumeMounts: [],
+      restartPolicy: 'no',
+      network: deployment.spec.network,
+      platform: `linux/${deployment.spec.platform.architecture}`,
+      readOnlyRootfs: true,
+      securityOpt: ['no-new-privileges=true'],
+      capAdd: [],
+    });
+    const deadlineMs = timeoutMs + probeGraceMs;
+    const diagnostics = async (): Promise<string> => {
+      const probeLogs = await docker.containerLogs!(created.id, 50).catch(
+        () => 'the probe container produced no logs',
+      );
+      const candidateLogs = await docker.containerLogs!(state.candidateContainerId, 100).catch(
+        () => 'the candidate Server logs were unavailable',
+      );
+      return `${probeLogs}\nCandidate Server logs:\n${candidateLogs}`;
+    };
+    try {
+      await docker.startContainer(created.id);
+      let exitCode: number;
+      try {
+        exitCode = await withDeadline(docker.waitContainer!(created.id), deadlineMs);
+      } catch (error) {
+        if (!(error instanceof ProbeDeadlineError)) throw error;
+        // Treated as "not ready", not as an infrastructure error: a probe that
+        // never returns a verdict has not shown the new generation serving, and
+        // the caller must roll back either way.
+        throw new CandidateReadinessError(
+          `candidate readiness probe (${role}) did not finish within ${String(deadlineMs)}ms`,
+          schemaDatabaseUrl === undefined
+            ? await diagnostics()
+            : 'The retained image could not verify the database schema; maintenance remains active.',
+        );
+      }
+      if (exitCode !== 0)
+        throw new CandidateReadinessError(
+          `candidate readiness probe (${role}) failed with exit code ${String(exitCode)}`,
+          schemaDatabaseUrl === undefined
+            ? await diagnostics()
+            : 'The retained image rejected the database schema or could not reach the database; maintenance remains active.',
+        );
+    } finally {
+      await ignoreMissing(() => docker.removeContainer(created.id));
+    }
   };
 }
