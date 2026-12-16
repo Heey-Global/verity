@@ -566,6 +566,7 @@ export async function dockerStandbyPromotion(
   };
   const predecessorRestart = async (state: CutoverState, policy: typeof restart) => {
     const old = await verifiedPredecessor(state);
+    if (policy === 'no' && !old.running && old.status === 'dead') return;
     if (old.restartPolicy === policy) return;
     if (!docker.setContainerRestartPolicy)
       throw new Error('Server restart policy control unavailable');

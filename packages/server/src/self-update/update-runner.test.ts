@@ -783,7 +783,7 @@ describe('updater startup recovery', () => {
     expect(daemon.names().sort()).toEqual([MANAGED_SERVER_NAME, 'verity-managed-server-g1'].sort());
   });
 
-  it.each(['drift', 'missing', 'intact'])(
+  it.each(['drift', 'missing', 'intact', 'rejected'])(
     'leaves maintenance after rollback (%s)',
     async (mode) => {
       const rebuild = mode === 'drift';
@@ -803,6 +803,16 @@ describe('updater startup recovery', () => {
       daemon.exitCodes.set('verity-managed-probe-ready-g2', 1);
       await createUpdateRunner(configured).run();
       expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+      if (mode === 'rejected') {
+        const activate = vi.spyOn(configured.cutover, 'activate');
+        await configured.cutover.gateway.enterMaintenance();
+        await configured.cutover.gateway.switchBackend('verity-managed-server-g2');
+        await expect(recoverManagedUpdater(configured)).rejects.toThrow(
+          'Rejected rollback generation',
+        );
+        expect(activate).not.toHaveBeenCalled();
+        return;
+      }
       if (mode === 'missing')
         await daemon.docker.removeContainer(daemon.find('verity-managed-server-g1')!);
       if (rebuild) {
@@ -916,6 +926,9 @@ describe('updater startup recovery', () => {
       const spec = daemon.spec(name)!;
       const lost = daemon.find(name)!;
       if (mode === 'dead') {
+        vi.mocked(daemon.docker.setContainerRestartPolicy!).mockRejectedValue(
+          new Error('Cannot update dead container'),
+        );
         await daemon.docker.stopContainer(oldContainerId);
         const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
         vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {

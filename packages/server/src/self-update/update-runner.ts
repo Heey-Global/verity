@@ -640,15 +640,14 @@ export async function recoverManagedUpdater(
                 operationId: generationOperationId(Number(match[1])),
                 generation: Number(match[1]),
               };
-        if (identity !== undefined) {
-          const deployment = await readManagedDeployment(options.managedRoot);
-          if (!deployment.managed)
-            throw new Error(`managed Server authority unavailable: ${deployment.reason}`);
-          await (options.cutover?.activate ?? openActivationGate)(
-            identity.operationId,
-            deployment.spec.user.gid,
-          );
-        }
+        if (rollback && identity && identity.generation >= journal.generation)
+          throw new Error('Rejected rollback generation');
+        if (
+          journal?.candidate &&
+          ['committed', 'reconciling-companions', 'completed'].includes(journal.phase) &&
+          host !== journal.candidate.containerName
+        )
+          throw new Error('Unexpected promoted generation');
         const original = rollback
           ? (await options.docker.listContainers!()).find(
               (item) => item.id === journal.previousContainerId,
@@ -725,6 +724,15 @@ export async function recoverManagedUpdater(
               await replaceRecoveredServer(options.managedRoot, journal, live.id, 'rolled-back');
             });
           restoreSelection = status.maintenance || restoreSelection;
+        }
+        if (identity !== undefined) {
+          const deployment = await readManagedDeployment(options.managedRoot);
+          if (!deployment.managed)
+            throw new Error(`managed Server authority unavailable: ${deployment.reason}`);
+          await (options.cutover?.activate ?? openActivationGate)(
+            identity.operationId,
+            deployment.spec.user.gid,
+          );
         }
         if (rollback) await rmdir(pin);
         if (restoreSelection) {
