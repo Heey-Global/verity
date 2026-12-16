@@ -127,6 +127,7 @@ async function resumeRollback(
 ): Promise<CutoverState> {
   let state = initial;
   if (state.phase === 'rollback-quiescing-candidate') {
+    await deps.verifyRollbackTarget?.(state);
     await deps.quiesceCandidate(state);
     state = await deps.store.transition(state.phase, 'rollback-activating-old');
   }

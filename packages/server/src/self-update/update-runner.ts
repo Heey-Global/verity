@@ -666,6 +666,14 @@ export async function recoverManagedUpdater(
             else restoreSelection = true;
           }
         }
+        if (
+          journal &&
+          (isPreparingPhase(journal.phase) || journal.phase === 'failed') &&
+          host !== MANAGED_SERVER_NAME &&
+          (host === 'verity-managed-server-g' + String(journal.generation) ||
+            host !== (await archivedIncumbent(options.managedRoot, journal)))
+        )
+          throw new Error('Cannot activate an uncommitted Server during preparation');
         const match = /^verity-managed-server-g([1-9][0-9]{0,9})$/.exec(host);
         if (host !== MANAGED_SERVER_NAME && match === null)
           throw new Error('Gateway selected an invalid managed Server identity');
@@ -969,10 +977,17 @@ async function restoreMissingIncumbent(
   // Leave the journal resumable for the runner's bounded retry loop.
   if (justPrepared && !present) throw new Error('Standby disappeared after preparation');
   const host = await archivedIncumbent(managedRoot, journal);
+  const routedItem = inventory.find((item) => item.names?.includes(routed));
+  const live = routedItem ? await docker.inspectContainer(routedItem.id) : undefined;
   if (
     (!host || host === routed) &&
     !pending.length &&
-    inventory.some((item) => item.names?.includes(routed))
+    live?.running &&
+    live.status === 'running' &&
+    live.id === routedItem?.id &&
+    live.image === journal.previousDigest &&
+    live.labels?.[MANAGED_DEPLOYMENT_LABEL] === journal.deploymentId &&
+    live.labels[MANAGED_ROLE_LABEL] === 'server'
   ) {
     if (present) return;
     return withUpdateJournalLease(managedRoot, async () => {

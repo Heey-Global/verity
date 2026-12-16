@@ -553,7 +553,7 @@ describe('update runner', () => {
 
   // Preparation and cutover are one journal, and a restarted Updater enters
   // through the same call whatever phase it comes back to.
-  it.each([0, 1, 2, 'both', 'candidate', 'rollback', 'rollback-both'] as const)(
+  it.each([0, 1, 2, 'stopped', 'both', 'candidate', 'rollback', 'rollback-both'] as const)(
     'resumes a prepared operation after %s',
     async (scenario) => {
       const rollback = scenario === 'rollback' || scenario === 'rollback-both';
@@ -592,7 +592,14 @@ describe('update runner', () => {
         });
         await daemon.docker.stopContainer(leftover.id);
       }
-      if (scenario === 'both' || scenario === 'candidate' || scenario === 'rollback-both')
+      if (scenario === 'stopped')
+        await daemon.docker.stopContainer(daemon.find(MANAGED_SERVER_NAME)!);
+      if (
+        scenario === 'stopped' ||
+        scenario === 'both' ||
+        scenario === 'candidate' ||
+        scenario === 'rollback-both'
+      )
         await daemon.docker.removeContainer(daemon.find(name)!);
       if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
       if (lost) {

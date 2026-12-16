@@ -100,6 +100,18 @@ describe('update cutover orchestration', () => {
       expect(run.deps.candidateReady).toHaveBeenCalledBefore(run.deps.switchGatewayToCandidate);
   });
 
+  it('keeps the candidate when a resumed rollback has lost its target', async () => {
+    const run = fixture('rollback-quiescing-candidate');
+    await expect(
+      resumeUpdateCutover({
+        ...run.deps,
+        verifyRollbackTarget: async () => {
+          throw new Error('lost target');
+        },
+      }),
+    ).rejects.toThrow('lost target');
+    expect(run.deps.quiesceCandidate).not.toHaveBeenCalled();
+  });
   it('forward-fences and restores the old generation when readiness fails', async () => {
     const run = fixture();
     vi.mocked(run.deps.candidateReady).mockRejectedValueOnce(new Error('not ready'));
