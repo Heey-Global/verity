@@ -653,7 +653,7 @@ describe('standby promotion cutover', () => {
           await deps.observeCandidate(state);
         },
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow('Unconfirmed candidate route');
     expect(daemon.status('verity-managed-server-g1')).toBe('running');
     expect((await readUpdateJournal(root))?.phase).toBe('observing-candidate');
     gateways.get(daemon)!.backend = MANAGED_SERVER_NAME;
@@ -727,6 +727,7 @@ describe('standby promotion cutover', () => {
       gateway: gatewayControl(daemon),
     });
     const state = await createUpdateJournalCutoverStore(root, oldContainerId).read();
+    await daemon.docker.startContainer(state.candidateContainerId);
     const timers = (): number =>
       process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
 

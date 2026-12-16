@@ -757,22 +757,21 @@ export async function dockerStandbyPromotion(
       await sleep(observeMs);
       await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
       const route = await gateway.status();
+      const candidate = await docker.inspectContainer(state.candidateContainerId);
+      if (
+        (route.backend.host !== candidateHost && route.backend.host !== 'verity-managed-server') ||
+        candidate.id !== state.candidateContainerId ||
+        !candidate.running ||
+        candidate.image !== journal.targetDigest ||
+        candidate.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+        candidate.labels[MANAGED_ROLE_LABEL] !== 'server' ||
+        candidate.labels[GENERATION_LABEL] !== String(journal.generation) ||
+        (await findNamed(docker, candidateHost)) !== candidate.id
+      )
+        throw new Error('Unconfirmed candidate route');
       if (route.maintenance || route.backend.host !== candidateHost) {
         // A reboot can reset the Gateway to bootstrap. Only restore the
         // just-probed generation if its journal identity still matches.
-        const candidate = await docker.inspectContainer(state.candidateContainerId);
-        if (
-          (route.backend.host !== candidateHost &&
-            route.backend.host !== 'verity-managed-server') ||
-          candidate.id !== state.candidateContainerId ||
-          !candidate.running ||
-          candidate.image !== journal.targetDigest ||
-          candidate.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
-          candidate.labels[MANAGED_ROLE_LABEL] !== 'server' ||
-          candidate.labels[GENERATION_LABEL] !== String(journal.generation) ||
-          (await findNamed(docker, candidateHost)) !== candidate.id
-        )
-          throw new Error('Unconfirmed candidate route');
         await switchGatewayToCandidate();
         const restored = await gateway.status();
         if (restored.maintenance || restored.backend.host !== candidateHost)

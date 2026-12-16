@@ -189,7 +189,14 @@ async function resumeExclusive(deps: UpdateCutoverDeps): Promise<CutoverState> {
     const current = await deps.store.read();
     validateState(current);
     if (current.phase === 'standby' || current.phase === 'quiescing-old') throw error;
-    if (current.phase === 'observing-candidate') await deps.verifyRollbackTarget?.(current);
+    if (current.phase === 'observing-candidate') {
+      try {
+        await deps.verifyRollbackTarget?.(current);
+      } catch {
+        // Keep the original observation failure visible while rollback is unsafe.
+        throw error;
+      }
+    }
     const rollback = await beginRollback(deps.store, current);
     try {
       await resumeRollback(deps, rollback);
