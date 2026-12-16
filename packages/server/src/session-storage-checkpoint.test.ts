@@ -49,9 +49,18 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
     await first.runOnce();
     expect(first.lastReport?.completed).not.toBe(true);
     expect(first.lastReport?.blockers[0]?.reason).toMatch(/interrupted/);
+    const state = JSON.parse(readFileSync(checkpoint, 'utf8')) as {
+      blockers: { path: string; reason: string }[];
+    };
+    state.blockers.push({
+      path: join(root, 'a', '.verity-sessions', 'a', 'node_modules'),
+      reason: 'earlier hold',
+    });
+    writeFileSync(checkpoint, JSON.stringify(state));
     const second = start(false);
     await second.runOnce();
     expect(second.lastReport?.completed).toBe(true);
+    expect(second.lastReport?.earlierBlockers).toEqual([]);
     expect(second.lastReport?.usageComplete).toBe(true);
     expect(seen).toEqual(['a', 'b', 'a']);
     const target = join(root, 'original');
@@ -487,6 +496,15 @@ it('ends an incompressible checkpoint as partial and preserves the next cursor',
     );
     const saved = await restoreSweep(file);
     expect(result).toBe('partial');
+    await saveSweep(
+      file,
+      new Set([...(saved?.visited ?? []), randomBytes(1100000).toString('base64')]),
+      cycle,
+      [],
+      false,
+      'other',
+    );
+    expect((await restoreSweep(file))?.visited).toEqual(saved?.visited);
     expect(saved?.cycle).toBeUndefined();
     expect(saved?.cursors).toEqual([['p', 'last']]);
     const { scanOrphans } = await import('./session-storage-orphans.js');

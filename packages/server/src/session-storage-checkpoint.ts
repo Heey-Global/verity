@@ -95,7 +95,8 @@ export async function saveSweep(
     // and carry only scheduling cursors into a new one, including on restart.
     const positions = new Map<string, string>();
     let budget = limit / 2;
-    for (const key of value.visited.reverse()) {
+    for (const raw of value.visited.reverse()) {
+      const key = raw.startsWith('resume:') ? raw.slice(7) : raw;
       if (!key.startsWith('[')) continue;
       let entry: unknown;
       try {

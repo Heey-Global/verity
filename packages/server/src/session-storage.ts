@@ -689,9 +689,11 @@ export class SessionStorage {
     });
     return this.flight;
   }
-  private clearEarlier(report: SessionStorageReport, path: string) {
+  private clearEarlier(report: SessionStorageReport, path: string, tree = true) {
     if (!this.earlier.length) return;
-    this.earlier = this.earlier.filter((b) => b.path !== path);
+    this.earlier = this.earlier.filter(
+      (b) => b.path !== path && (!tree || !b.path.startsWith(path + '/')),
+    );
     report.earlierBlockers = this.earlier;
   }
   private foldCycle(report: SessionStorageReport): void {
@@ -899,7 +901,7 @@ export class SessionStorage {
       // project) has no registrations: asking Git only produced a failure.
       if (signal.aborted || skipped) continue;
       const projectRoot = resolve(this.deps.root(project));
-      this.clearEarlier(report, projectRoot);
+      this.clearEarlier(report, projectRoot, false);
       if (!(await exists(join(projectRoot, '.git')).catch(() => true))) {
         if (tracking) this.visited.add(orphanKey);
         continue;
