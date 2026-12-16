@@ -178,6 +178,32 @@ describe('opening the control-plane process lock', () => {
     expect(hold).toHaveBeenCalledTimes(1);
   });
 
+  it('reports persistent standby failure once and never guesses lock ownership', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const hold = vi.fn(async () => lock as PostgresAdvisoryLock);
+    let attempts = 0;
+    await expect(
+      openControlPlaneProcessLock({
+        ...base(),
+        hold,
+        waitForActivation: true,
+        sleep: async () => {
+          if (++attempts === 100) throw new Error('test stopped');
+        },
+        startupStandby: {
+          operationId: 'generation-1',
+          client: {
+            read: async () => {
+              throw new Error('unavailable');
+            },
+            acknowledge: async () => false,
+          },
+        },
+      }),
+    ).rejects.toThrow('test stopped');
+    expect(hold).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
   it('acknowledges a newer promotion before obtaining the lock and stays parked until rollback', async () => {
     const operationId = 'generation-2';
     const read = vi

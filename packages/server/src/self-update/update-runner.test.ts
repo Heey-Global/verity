@@ -783,6 +783,30 @@ describe('updater startup recovery', () => {
     expect(daemon.names().sort()).toEqual([MANAGED_SERVER_NAME, 'verity-managed-server-g1'].sort());
   });
 
+  it('leaves maintenance after switching back to a numbered predecessor', async () => {
+    const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+    await journalled(root);
+    const configured = options(root, daemon);
+    await createUpdateRunner(configured).run();
+    await archiveUpdateJournal(root);
+    await beginUpdate({
+      root,
+      deploymentId: DEPLOYMENT_ID,
+      idempotencyKey: 'second-update',
+      previousDigest: newImage,
+      targetDigest: oldImage,
+      currentGeneration: 1,
+    });
+    daemon.exitCodes.set('verity-managed-probe-ready-g2', 1);
+    await createUpdateRunner(configured).run();
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+    await configured.cutover.gateway.enterMaintenance();
+    await recoverManagedUpdater(configured);
+    expect(await configured.cutover.gateway.status()).toMatchObject({
+      maintenance: false,
+      backend: { host: 'verity-managed-server-g1' },
+    });
+  });
   it('keeps the routed generation after a later update fails preparation', async () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);
@@ -919,6 +943,20 @@ describe('updater startup recovery', () => {
     await recoverManagedUpdater(configured);
     expect(daemon.status('verity-managed-server-g1')).toBe('exited');
     expect((await configured.cutover.gateway.status()).backend.host).toBe(MANAGED_SERVER_NAME);
+  });
+  it('retires a never-started predecessor without forcing removal', async () => {
+    const { root, daemon, oldContainerId } = await killedDuringActivation();
+    const configured = options(root, daemon);
+    await createUpdateRunner(configured).run();
+    const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+    vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+      const live = await inspect(id);
+      return id === oldContainerId ? { ...live, running: false, status: 'created' } : live;
+    });
+    await daemon.docker.stopContainer(oldContainerId);
+    await recoverManagedUpdater(configured);
+    expect(daemon.docker.removeStoppedContainer).toHaveBeenCalledWith(oldContainerId);
+    expect(daemon.find(MANAGED_SERVER_NAME)).toBeUndefined();
   });
   it('fences an older unfenced companion journal even when reconciliation stalls again', async () => {
     const { root, daemon } = await killedDuringActivation();

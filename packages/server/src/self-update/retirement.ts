@@ -181,7 +181,8 @@ export async function retireServers(
         old.labels?.['verity.generation'] !== match[1]
       )
         return;
-      if (!old.running && (old.status === 'exited' || old.status === 'dead')) return 'stopped';
+      if (!old.running && ['exited', 'dead', 'created'].includes(old.status ?? ''))
+        return 'stopped';
       if (
         item.id === previous &&
         old.running &&

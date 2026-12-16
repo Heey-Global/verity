@@ -637,22 +637,28 @@ export async function recoverManagedUpdater(
           ...(identity === undefined ? {} : { identity }),
           ...(bootstrapRollbackContainerId === undefined ? {} : { bootstrapRollbackContainerId }),
         });
-        // A crash can leave the persisted promoted route in maintenance.
+        // Restore only the journal-selected side of an interrupted switch.
+        const rollback = journal?.phase === 'rolled-back';
         if (
-          status.maintenance &&
-          journal?.candidate?.containerName === host &&
-          ['committed', 'reconciling-companions', 'completed'].includes(journal.phase)
+          (status.maintenance || restoreSelection) &&
+          journal &&
+          (rollback ||
+            (journal.candidate?.containerName === host &&
+              ['committed', 'reconciling-companions', 'completed'].includes(journal.phase)))
         ) {
           const live = await options.docker.inspectContainer(reconciled.containerId);
           if (
             !deployment.managed ||
             deployment.spec.deploymentId !== journal.deploymentId ||
-            live.image !== journal.targetDigest ||
+            live.image !== (rollback ? journal.previousDigest : journal.targetDigest) ||
             !live.running ||
             live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
             live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
-            live.labels['verity.generation'] !== String(journal.generation) ||
-            host !== 'verity-managed-server-g' + String(journal.generation)
+            (rollback
+              ? live.id !== journal.previousContainerId ||
+                live.labels['verity.generation'] !== match?.[1]
+              : live.labels['verity.generation'] !== String(journal.generation) ||
+                host !== 'verity-managed-server-g' + String(journal.generation))
           )
             throw new Error('Unverified maintenance recovery');
           restoreSelection = true;

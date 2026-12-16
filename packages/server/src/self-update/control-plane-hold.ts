@@ -141,6 +141,7 @@ export async function openControlPlaneProcessLock(
   // re-thrown instead of waited out — the Server would die on precisely the
   // restart this function exists to survive, and only on the slow hand-overs
   // where the window matters most.
+  let warned = false;
   let parked: string | undefined;
   let deadline: number | undefined;
   for (;;) {
@@ -155,6 +156,14 @@ export async function openControlPlaneProcessLock(
           parked = state.operationId;
           await standby.client.acknowledge(parked, 'quiesced').catch(() => false);
         } else if (state.operationId === parked) parked = undefined;
+      }
+      // Without a directive an activated predecessor and a live successor
+      // are indistinguishable. A timeout cannot establish lock ownership.
+      if (state === undefined && !warned) {
+        console.warn(
+          'Waiting for Updater standby authority before claiming PostgreSQL lock. Check the Updater control socket and token permissions.',
+        );
+        warned = true;
       }
       if (state === undefined || parked) {
         await sleep(options.activationIntervalMs ?? 250);
