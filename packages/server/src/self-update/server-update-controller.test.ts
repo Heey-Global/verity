@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createStandbyDirectiveClient,
   createServerUpdateController,
   notifyManagedMatrixConfigured,
 } from './server-update-controller.js';
@@ -183,4 +184,13 @@ describe('server update controller', () => {
     );
     await expect(controller?.readOperation()).resolves.toBeNull();
   });
+});
+it('retries a missing required standby mount instead of disabling the lock check', async () => {
+  const { root, managedRoot } = await mounted();
+  const socketPath = join(root, 'late', 'updater.sock');
+  const client = await createStandbyDirectiveClient(socketPath, true);
+  await expect(client!.read()).rejects.toThrow('directory unavailable');
+  servers.push(await startUpdaterStatusServer({ socketPath, managedRoot, token: 'a'.repeat(32) }));
+  await writeFile(updaterControlTokenPath(socketPath), 'a'.repeat(32));
+  await expect(client!.read()).resolves.toBeNull();
 });

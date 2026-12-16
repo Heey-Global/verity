@@ -607,6 +607,17 @@ export async function recoverManagedUpdater(
               throw new Error('Cannot verify missing promoted Server identity');
             host = journal.candidate.containerName;
             restoreSelection = true;
+          } else if (
+            rollback &&
+            journal.generation === 1 &&
+            journal.candidate &&
+            generations.length === 1 &&
+            generations[0]?.id === journal.candidate.containerId &&
+            !servers.some((item) => item.id === journal.previousContainerId)
+          ) {
+            // Generation one can only roll back to bootstrap. The owner checks
+            // the rejected generation is inactive before creating its replacement.
+            host = MANAGED_SERVER_NAME;
           } else if (generations.length > 0) {
             // The journal, not the highest container number, owns the serving generation.
             // A newer retained standby must never be promoted by startup recovery.
@@ -680,6 +691,17 @@ export async function recoverManagedUpdater(
         const reconciled = await reconcileManagedServer({
           managedRoot: options.managedRoot,
           allowDiagnosticMountMigration: pending === null,
+          ...(rollback &&
+          journal.generation === 1 &&
+          journal.candidate &&
+          host === MANAGED_SERVER_NAME
+            ? {
+                rejectedBootstrapCandidate: {
+                  id: journal.candidate.containerId,
+                  image: journal.targetDigest,
+                },
+              }
+            : {}),
           docker: options.docker,
           ...(options.environment === undefined ? {} : { environment: options.environment }),
           ...(options.readFile === undefined ? {} : { readFile: options.readFile }),

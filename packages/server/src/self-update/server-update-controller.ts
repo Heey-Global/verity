@@ -232,9 +232,15 @@ export interface StandbyDirectiveClient {
 
 export async function createStandbyDirectiveClient(
   socketPath: string = UPDATER_CONTROL_SOCKET,
+  required = process.env.VERITY_EARLY_STANDBY === '1',
 ): Promise<StandbyDirectiveClient | undefined> {
-  const channel = await openControlChannel(socketPath);
-  if (channel === undefined) return undefined;
+  const initial = await openControlChannel(socketPath);
+  if (!initial && !required) return undefined;
+  const channel = async () => {
+    const current = initial ?? (await openControlChannel(socketPath));
+    if (!current) throw new Error('Standby control directory unavailable');
+    return current();
+  };
   return {
     async read() {
       return readUpdaterStandby(await channel());

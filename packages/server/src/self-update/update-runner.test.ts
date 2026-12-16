@@ -778,26 +778,36 @@ describe('updater startup recovery', () => {
     expect(daemon.names()).toEqual(['verity-managed-server-g1']);
   });
 
-  it('reuses the journal-owned bootstrap rollback beside a retained stopped candidate', async () => {
-    const { root, daemon, oldContainerId } = await adoptedDeployment('update-runner-recovery');
-    await journalled(root);
-    daemon.exitCodes.set('verity-managed-probe-ready-g1', 1);
-    const remove = vi.mocked(daemon.docker.removeContainer).getMockImplementation()!;
-    vi.spyOn(daemon.docker, 'removeContainer').mockImplementation(async (id) => {
-      if (id !== daemon.find('verity-managed-server-g1')) await remove(id);
-    });
-    const configured = options(root, daemon);
-    await createUpdateRunner(configured).run();
-    expect(await readUpdateJournal(root)).toMatchObject({
-      phase: 'rolled-back',
-      previousContainerId: oldContainerId,
-    });
-    expect(daemon.status('verity-managed-server-g1')).not.toBe('running');
-    await recoverManagedUpdater(configured);
-    expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
-    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
-    expect(daemon.names().sort()).toEqual([MANAGED_SERVER_NAME, 'verity-managed-server-g1'].sort());
-  });
+  it.each([true, false])(
+    'restores bootstrap rollback beside a retained stopped candidate (missing %s)',
+    async (missing) => {
+      const { root, daemon, oldContainerId } = await adoptedDeployment('update-runner-recovery');
+      await journalled(root);
+      daemon.exitCodes.set('verity-managed-probe-ready-g1', 1);
+      const remove = vi.mocked(daemon.docker.removeContainer).getMockImplementation()!;
+      vi.spyOn(daemon.docker, 'removeContainer').mockImplementation(async (id) => {
+        if (id !== daemon.find('verity-managed-server-g1')) await remove(id);
+      });
+      const configured = options(root, daemon);
+      await createUpdateRunner(configured).run();
+      expect(await readUpdateJournal(root)).toMatchObject({
+        phase: 'rolled-back',
+        previousContainerId: oldContainerId,
+      });
+      expect(daemon.status('verity-managed-server-g1')).not.toBe('running');
+      if (missing) await daemon.docker.removeContainer(oldContainerId);
+      await recoverManagedUpdater(configured);
+      if (missing) expect(daemon.find(MANAGED_SERVER_NAME)).not.toBe(oldContainerId);
+      else expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+      expect((await readUpdateJournal(root))?.previousContainerId).toBe(
+        daemon.find(MANAGED_SERVER_NAME),
+      );
+      expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
+      expect(daemon.names().sort()).toEqual(
+        [MANAGED_SERVER_NAME, 'verity-managed-server-g1'].sort(),
+      );
+    },
+  );
 
   it.each(['drift', 'missing', 'intact', 'rejected'])(
     'leaves maintenance after rollback (%s)',
