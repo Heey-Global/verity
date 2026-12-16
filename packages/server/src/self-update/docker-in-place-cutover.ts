@@ -447,6 +447,7 @@ export async function dockerStandbyPromotion(
     // Docker confirms that retirement has already happened.
     const gone =
       [
+        'quiescing-old',
         'handing-off-key',
         'activating-candidate',
         'checking-candidate',

@@ -1078,8 +1078,7 @@ describe('updater startup recovery', () => {
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
   });
 
-  /** Simulate a crash after sealing the image but before retiring the predecessor. */
-  async function killedDuringActivation(generation = 0, handoff = false) {
+  async function killedDuringActivation(generation = 0, phase = '') {
     const { root, daemon, oldContainerId } = await adoptedDeployment('update-runner-recovery');
     await journalled(root, 'request-1', generation);
     await resumeUpdatePreparation(
@@ -1094,10 +1093,11 @@ describe('updater startup recovery', () => {
     const store = createUpdateJournalCutoverStore(root, oldContainerId);
     await store.runExclusive(async () => {
       await store.transition('standby', 'quiescing-old');
+      if (phase === 'quiescing') return;
       await store.transition('quiescing-old', 'handing-off-key');
-      if (!handoff) await store.transition('handing-off-key', 'activating-candidate');
+      if (!phase) await store.transition('handing-off-key', 'activating-candidate');
     });
-    if (!handoff)
+    if (!phase)
       await advanceManagedDeploymentImage({
         root,
         deploymentId: DEPLOYMENT_ID,
@@ -1109,15 +1109,15 @@ describe('updater startup recovery', () => {
 
   it.each([
     ...'missing stopped foreign older running dead dead-candidate'.split(' '),
-    ...'handoff activating checking draining switching'.split(' '),
+    ...'quiescing handoff activating checking draining switching'.split(' '),
   ])('recovers observation with a missing predecessor and %s candidate', async (mode) => {
     const { root, daemon, oldContainerId } = await killedDuringActivation(
       mode === 'older' ? 1 : 0,
-      mode === 'handoff',
+      ['handoff', 'quiescing'].includes(mode) ? mode : '',
     );
     const store = createUpdateJournalCutoverStore(root, oldContainerId);
     await store.runExclusive(async () => {
-      if (mode === 'activating' || mode === 'handoff') return;
+      if (['activating', 'handoff', 'quiescing'].includes(mode)) return;
       await store.transition('activating-candidate', 'checking-candidate');
       if (mode === 'checking') return;
       await store.transition('checking-candidate', 'draining-gateway');

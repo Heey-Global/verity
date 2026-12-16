@@ -779,6 +779,7 @@ export async function replaceRecoveredServer(
   id: string,
   phase:
     | 'standby'
+    | 'quiescing-old'
     | 'handing-off-key'
     | 'activating-candidate'
     | 'checking-candidate'

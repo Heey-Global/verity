@@ -32,6 +32,7 @@ export async function fenceRecovery(options: UpdateRunnerOptions, host: string) 
 export function canRecoverCandidate(
   phase: UpdateJournal['phase'],
 ): phase is
+  | 'quiescing-old'
   | 'handing-off-key'
   | 'activating-candidate'
   | 'checking-candidate'
@@ -39,6 +40,7 @@ export function canRecoverCandidate(
   | 'switching-gateway'
   | 'observing-candidate' {
   return [
+    'quiescing-old',
     'handing-off-key',
     'activating-candidate',
     'checking-candidate',
@@ -94,6 +96,7 @@ export async function recoverObservation(
     const deployment = await readManagedDeployment(managedRoot);
     const { generation, deploymentId, targetDigest } = journal;
     const gated =
+      journal.phase === 'quiescing-old' ||
       journal.phase === 'handing-off-key' ||
       (journal.phase === 'activating-candidate' &&
         deployment.managed &&
