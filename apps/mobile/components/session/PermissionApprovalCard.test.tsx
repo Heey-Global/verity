@@ -65,7 +65,10 @@ it('keeps a saved project preference distinct from cancelling an installation', 
   const decide = await installCard(setup);
   expect(screen.getByText('npm ci')).toBeTruthy();
   expect(screen.getByText('npm safety')).toBeTruthy();
-  expect(screen.getByText('For new npm package versions in this project')).toBeTruthy();
+  expect(screen.getByText('For new package versions across this project')).toBeTruthy();
+  expect(
+    screen.getByText(/“No delay” stops future delay setup prompts for all package managers/),
+  ).toBeTruthy();
   await fireEvent.press(screen.getByText('No delay'));
   expect(decide).toHaveBeenCalledWith('toolu_1', {
     behavior: 'allow',
@@ -81,6 +84,7 @@ it('keeps a saved project preference distinct from cancelling an installation', 
 it('shows the scoped release and expiry before allowing just this install', async () => {
   const decide = await installCard(exception);
   expect(screen.getByText('@org/app')).toBeTruthy();
+  expect(screen.queryByText(/stops future delay setup prompts/)).toBeNull();
   expect(screen.getByText('Version 2.15.0 · npm ci')).toBeTruthy();
   expect(screen.getByText('Wait ends Dec 17, 2026 at 14:15:37 UTC')).toBeTruthy();
   expect(screen.queryByText(/can't delay/)).toBeNull();
@@ -104,4 +108,11 @@ it('shows the package without offering a decision to a viewer', async () => {
   expect(screen.getByText('@org/app')).toBeTruthy();
   expect(screen.queryByText('Skip wait once')).toBeNull();
   expect(screen.queryByText('Cancel')).toBeNull();
+});
+
+it('discloses a saved project-wide skip for unsupported package managers', async () => {
+  await installCard({ ...setup, supported: false, manager: 'other' });
+  expect(
+    screen.getByText(/“Install anyway” stops future delay setup prompts for all package managers/),
+  ).toBeTruthy();
 });

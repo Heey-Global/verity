@@ -89,7 +89,7 @@ function PackageFacts({
     onPress,
     accessibilityLabel: expanded ? 'Hide install details' : 'Show install details',
   };
-  const { exception, manager, command } = request;
+  const { exception, command } = request;
   if (exception !== null) {
     const single = exception.packages.length === 1 ? exception.packages[0] : undefined;
     const at = single?.lastIndexOf('@') ?? -1;
@@ -125,7 +125,7 @@ function PackageFacts({
           icon="clock"
           {...disclosure}
           label="Wait 3 days after release"
-          detail={spellOutBidiControls(`For new ${manager} package versions in this project`)}
+          detail="For new package versions across this project"
         />
         <ApprovalFact icon="shield" label="Why wait?" detail="More time to spot unsafe packages." />
         <ApprovalFact
@@ -459,6 +459,11 @@ export function PermissionApprovalCard({
         canAnswer === false ? (
           <Text variant="subtitle" tone="muted">
             Someone who can run sessions in this project answers this.
+          </Text>
+        ) : packageInstall && packageInstall.exception === null ? (
+          <Text variant="subtitle" tone="muted">
+            {packageInstall.supported ? '“No delay”' : '“Install anyway”'} stops future delay setup
+            prompts for all package managers in this project.
           </Text>
         ) : undefined
       }
