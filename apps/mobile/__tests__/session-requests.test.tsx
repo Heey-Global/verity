@@ -117,7 +117,14 @@ it('scrolls the stack while bounding each approval independently of its siblings
       <Text>Details</Text>
     </ApprovalCard>
   );
-  const { rerender } = await render(<PinnedApprovalStack>{first}</PinnedApprovalStack>);
+  const IdleNetworkPrompt = () => null;
+  const alone = (
+    <PinnedApprovalStack>
+      {first}
+      <IdleNetworkPrompt />
+    </PinnedApprovalStack>
+  );
+  const { rerender } = await render(alone);
   expect(
     StyleSheet.flatten(screen.getByTestId('pinned-approval-stack').props.contentContainerStyle),
   ).toMatchObject({ flexShrink: 1 });
@@ -133,10 +140,15 @@ it('scrolls the stack while bounding each approval independently of its siblings
   );
   const stack = screen.getByTestId('pinned-approval-stack');
   expect(stack.props.nestedScrollEnabled).toBe(true);
+  expect(StyleSheet.flatten(stack.props.contentContainerStyle).flexShrink).toBeUndefined();
   expect(stack.props.contentContainerStyle).toMatchObject({ gap: 12 });
   expect(stack).toHaveStyle({ maxHeight: '60%' });
   for (const id of ['first', 'second'])
     expect(screen.getByTestId(id)).toHaveStyle({ maxHeight: cap });
+  await rerender(alone);
+  expect(
+    StyleSheet.flatten(screen.getByTestId('pinned-approval-stack').props.contentContainerStyle),
+  ).toMatchObject({ flexShrink: 1 });
 });
 
 it('separates adjacent approval cells without adding space next to ordinary messages', async () => {
