@@ -287,7 +287,6 @@ export class SessionStorage {
   private proofsTruncated = false;
   private priorProofs: InventoryObservation[] = [];
   private restored = false;
-  private deferred = false;
   private projectCursor: string | undefined;
   private passStartedAt = 0;
   private continuation: ReturnType<typeof setTimeout> | undefined;
@@ -614,13 +613,8 @@ export class SessionStorage {
       // own would otherwise count the previous pass twice.
       if (report && report !== previous) this.foldCycle(report);
       if (report?.completed) this.visited.clear();
-      if (
-        report &&
-        report !== previous &&
-        (this.deferred || this.deps.checkpoint || this.deps.sessionBudget !== undefined)
-      ) {
+      if (report && report !== previous) {
         if (report.completed) {
-          this.deferred = false;
           this.earlier = [];
           this.priorProofs = [];
           this.truncated = false;
@@ -724,7 +718,6 @@ export class SessionStorage {
     };
     this.lastReport = report;
     const checkpoint = this.deps.checkpoint;
-    let tracking = this.deferred || Boolean(checkpoint) || this.deps.sessionBudget !== undefined;
     if (checkpoint && !this.restored) {
       this.restored = true;
       try {
@@ -777,7 +770,7 @@ export class SessionStorage {
       for (const session of owned) {
         if (signal.aborted) return;
         const key = JSON.stringify([project.id, session.sessionId]);
-        if (tracking && this.visited.has(key)) continue;
+        if (this.visited.has(key)) continue;
         if (report.sessions.visited >= (this.deps.sessionBudget ?? Infinity)) return;
         this.clearEarlier(report, session.worktree);
         this.sessionCursors.set(project.id, session.sessionId);
@@ -873,29 +866,26 @@ export class SessionStorage {
             report.sessions.busy++;
             report.blockers.push({ path: session.worktree, reason: 'Session claim unavailable' });
           }
-          if (skipped) {
-            this.deferred = true;
-            tracking = true;
-            break;
-          }
+          if (skipped) break;
         } catch (error) {
-          if (!tracking) throw error;
+          if (!checkpoint && !this.visited.has('retry:' + key)) {
+            skipped = true;
+            throw error;
+          }
           report.blockers.push({
             path: session.worktree,
             reason: error instanceof Error ? error.message : String(error),
           });
         } finally {
-          if (tracking) {
-            if (signal.aborted)
-              report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
-            const retry = 'retry:' + key;
-            this.visited.add((skipped || signal.aborted) && !this.visited.has(retry) ? retry : key);
-          }
+          if (signal.aborted)
+            report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
+          const retry = 'retry:' + key;
+          this.visited.add((skipped || signal.aborted) && !this.visited.has(retry) ? retry : key);
         }
       }
       if (!signal.aborted && !skipped) this.sessionCursors.delete(project.id);
       const orphanKey = JSON.stringify([project.id, null]);
-      if (tracking && this.visited.has(orphanKey)) continue;
+      if (this.visited.has(orphanKey)) continue;
       // Orphans are registered Git worktrees, never directory-name guesses. A
       // project whose checkout has no Git directory (a Documents-only local
       // project) has no registrations: asking Git only produced a failure.
@@ -903,7 +893,7 @@ export class SessionStorage {
       const projectRoot = resolve(this.deps.root(project));
       this.clearEarlier(report, projectRoot, false);
       if (!(await exists(join(projectRoot, '.git')).catch(() => true))) {
-        if (tracking) this.visited.add(orphanKey);
+        this.visited.add(orphanKey);
         continue;
       }
       const checkHold = () => {
@@ -950,7 +940,7 @@ export class SessionStorage {
               });
               if (!current) return;
               if (!this.deps.dryRun) await atomicJson(journal, current);
-              if (tracking) this.visited.add(orphanKey);
+              this.visited.add(orphanKey);
             });
           },
           waitSignal(),
@@ -961,21 +951,20 @@ export class SessionStorage {
           reason: error instanceof Error ? error.message : String(error),
         });
       } finally {
-        if (tracking && this.visited.size === before)
+        if (this.visited.size === before)
           deferOrphans(this.visited, project.id, projectRoot, report.blockers);
       }
     }
     if (signal.aborted) return;
     if (
-      tracking &&
-      (projects.some(
+      projects.some(
         (p) => p.kind !== 'control_plane' && !this.visited.has(JSON.stringify([p.id, null])),
       ) ||
-        sessions.some(
-          (s) =>
-            projects.some((p) => p.kind !== 'control_plane' && p.id === s.projectId) &&
-            !this.visited.has(JSON.stringify([s.projectId, s.sessionId])),
-        ))
+      sessions.some(
+        (s) =>
+          projects.some((p) => p.kind !== 'control_plane' && p.id === s.projectId) &&
+          !this.visited.has(JSON.stringify([s.projectId, s.sessionId])),
+      )
     )
       return;
     report.completed = true;

@@ -740,7 +740,8 @@ describe('safe session storage reclamation', () => {
     visited.length = 0;
     stopAt = '';
     await service.runOnce();
-    expect(visited).toEqual(['c', 'a', 'b']);
+    expect(visited).toEqual(['c', 'b']);
+    expect(service.lastReport?.cycle?.sessionsVisited).toBe(3);
   });
   // Retired inventories prevent comparison. Time passing cannot establish that
   // a backup contains no unique edits, even after the collector restarts.

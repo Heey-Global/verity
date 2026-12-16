@@ -189,44 +189,47 @@ it.each([true, false])('completes deferred orphan work with persistence %s', asy
   }
 });
 
-it('retries held and failed orphan scans before completing a cycle', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
-  try {
-    mkdirSync(join(root, '.git'));
-    let held = true,
-      attempts = 0;
-    const service = new SessionStorage({
-      checkpoint: join(root, 'checkpoint'),
-      continueAfterMs: 0,
-      root: () => root,
-      listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
-      listSessions: async () => [],
-      activity: async () => null,
-      mutate: async (_, __, op) => {
-        if (!attempts++) throw new Error('mutation timeout');
-        await op();
-      },
-      withGit: async (_, run) => run(async () => ''),
-      pr: async () => null,
-    });
-    service.bind(
-      async () => ({ ran: false }),
-      () => held,
-    );
-    await service.runOnce();
-    expect(service.lastReport?.completed).not.toBe(true);
-    held = false;
-    await service.runOnce();
-    expect(service.lastReport?.completed).not.toBe(true);
-    await service.runOnce();
-    expect(service.lastReport?.completed).toBe(true);
-    expect(sessionStorageDiagnostics(service.lastReport!).blockerUsage.groups).toEqual([]);
-    expect(attempts).toBe(2);
-    await service.stop();
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+it.each([true, false])(
+  'retries held and failed orphan scans before completing a cycle (persistent %s)',
+  async (persist) => {
+    const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+    try {
+      mkdirSync(join(root, '.git'));
+      let held = true,
+        attempts = 0;
+      const service = new SessionStorage({
+        ...(persist ? { checkpoint: join(root, 'checkpoint') } : {}),
+        continueAfterMs: 0,
+        root: () => root,
+        listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
+        listSessions: async () => [],
+        activity: async () => null,
+        mutate: async (_, __, op) => {
+          if (!attempts++) throw new Error('mutation timeout');
+          await op();
+        },
+        withGit: async (_, run) => run(async () => ''),
+        pr: async () => null,
+      });
+      service.bind(
+        async () => ({ ran: false }),
+        () => held,
+      );
+      await service.runOnce();
+      expect(service.lastReport?.completed).not.toBe(true);
+      held = false;
+      await service.runOnce();
+      expect(service.lastReport?.completed).not.toBe(true);
+      await service.runOnce();
+      expect(service.lastReport?.completed).toBe(true);
+      expect(sessionStorageDiagnostics(service.lastReport!).blockerUsage.groups).toEqual([]);
+      expect(attempts).toBe(2);
+      await service.stop();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it('resumes expensive orphan attempts without publishing a partial grace journal', async () => {
   const { scanOrphans } = await import('./session-storage-orphans.js');
