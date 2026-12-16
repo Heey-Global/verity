@@ -553,29 +553,22 @@ describe('update runner', () => {
 
   // Preparation and cutover are one journal, and a restarted Updater enters
   // through the same call whatever phase it comes back to.
-  it.each([0, 1, 2, 'both', 'candidate', 'rollback'] as const)(
+  it.each([0, 1, 2, 'both', 'candidate', 'rollback', 'rollback-both'] as const)(
     'resumes a prepared operation after %s',
     async (scenario) => {
+      const rollback = scenario === 'rollback' || scenario === 'rollback-both';
       const generation =
-        scenario === 'rollback'
-          ? 2
-          : scenario === 'both'
-            ? 1
-            : scenario === 'candidate'
-              ? 0
-              : scenario;
+        typeof scenario === 'number' ? scenario : rollback ? 2 : scenario === 'both' ? 1 : 0;
       const lost = generation !== 0;
       const { root, daemon } = await adoptedDeployment('update-runner');
       if (generation === 2) {
         await journalled(root);
         daemon.exitCodes.set(
-          scenario === 'rollback' ? 'verity-managed-probe-ready-g1' : 'verity-managed-preflight-g1',
+          rollback ? 'verity-managed-probe-ready-g1' : 'verity-managed-preflight-g1',
           3,
         );
         await runner(root, daemon).run();
-        expect((await archiveUpdateJournal(root))?.phase).toBe(
-          scenario === 'rollback' ? 'rolled-back' : 'failed',
-        );
+        expect((await archiveUpdateJournal(root))?.phase).toBe(rollback ? 'rolled-back' : 'failed');
       }
       await journalled(root, 'resumed', generation === 2 ? 1 : 0);
       const name = 'verity-managed-server-g' + String(generation || 1);
@@ -590,7 +583,7 @@ describe('update runner', () => {
       );
       expect(await readUpdateJournal(root)).toMatchObject({ phase: 'standby' });
 
-      if (scenario === 'rollback') {
+      if (rollback) {
         const spec = daemon.spec(name)!;
         const leftover = await daemon.docker.createContainer({
           ...spec,
@@ -599,7 +592,7 @@ describe('update runner', () => {
         });
         await daemon.docker.stopContainer(leftover.id);
       }
-      if (scenario === 'both' || scenario === 'candidate')
+      if (scenario === 'both' || scenario === 'candidate' || scenario === 'rollback-both')
         await daemon.docker.removeContainer(daemon.find(name)!);
       if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
       if (lost) {

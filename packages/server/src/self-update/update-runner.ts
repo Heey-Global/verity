@@ -1057,9 +1057,12 @@ async function restoreMissingIncumbent(
       managedRoot,
       docker,
       ...(identity ? { identity } : {}),
-      ...(candidate
-        ? { preparedCandidate: { id: candidate.id, generation: journal.generation } }
-        : {}),
+      // A missing standby still bounds the generations allowed to remain.
+      // Only a verified present candidate may bypass the stopped-state check.
+      preparedCandidate: {
+        generation: journal.generation,
+        ...(candidate ? { id: candidate.id } : {}),
+      },
       ...(options.environment ? { environment: options.environment } : {}),
       ...(options.readFile ? { readFile: options.readFile } : {}),
     });

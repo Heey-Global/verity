@@ -45,7 +45,7 @@ export interface ReconcileManagedServerOptions {
   readonly allowDiagnosticMountMigration?: boolean;
   /** Only the existing bootstrap container confirmed by a rolled-back journal may be reused. */
   readonly bootstrapRollbackContainerId?: string;
-  readonly preparedCandidate?: { id: string; generation: number };
+  readonly preparedCandidate?: { id?: string; generation: number };
   readonly rejectedBootstrapCandidate?: { id: string; image: string; generation: number };
   readonly identity?: {
     readonly name: string;
