@@ -552,6 +552,14 @@ async function reconcileManagedCompanionsOnce(
   }
 }
 
+async function seedInventory<T>(read: () => Promise<T>) {
+  try {
+    return await read();
+  } catch {
+    throw new Error('inventory unavailable');
+  }
+}
+
 // A restart may have interrupted cleanup before its outcome reached disk.
 // Only a completed transaction proves that all companions were reconciled.
 export async function retrySeedCleanup(managedRoot: string, docker: CompanionDocker) {
@@ -567,12 +575,14 @@ export async function retrySeedCleanup(managedRoot: string, docker: CompanionDoc
       return;
     await runSeedCleanup(managedRoot, journal.updateId, async () => {
       if (!docker.listContainers) throw new Error('inventory unavailable');
-      const updater = await oneService(
-        docker,
-        await docker.listContainers(),
-        UPDATER_SERVICE,
-        UPDATER_ROLE,
-        journal.deploymentId,
+      const updater = await seedInventory(async () =>
+        oneService(
+          docker,
+          await docker.listContainers!(),
+          UPDATER_SERVICE,
+          UPDATER_ROLE,
+          journal.deploymentId,
+        ),
       );
       if (
         updater.inspect.id !== updater.item.id ||
@@ -610,11 +620,11 @@ async function cleanupManagedAgentSeeds(
   const name = `verity-agent-seed-cleanup-g${String(options.journal.generation)}`;
   // The update lease excludes another owner, but a crash can leave the
   // generation name occupied. Never adopt a running or foreign helper.
-  const existing = (await options.docker.listContainers?.())?.find((item) =>
+  const existing = (await seedInventory(() => options.docker.listContainers!())).find((item) =>
     item.names?.includes(name),
   );
   if (existing) {
-    const inspect = await options.docker.inspectContainer(existing.id);
+    const inspect = await seedInventory(() => options.docker.inspectContainer(existing.id));
     if (
       !options.docker.removeStoppedContainer ||
       inspect.id !== existing.id ||

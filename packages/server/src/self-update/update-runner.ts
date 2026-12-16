@@ -247,8 +247,9 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
     await withUpdateJournalLease(options.managedRoot, async () => {
       let current = await readUpdateJournal(options.managedRoot);
       if (current === null) throw new Error('update journal disappeared before companion handoff');
-      if (current.phase === 'committed') {
+      if (current.phase === 'committed' || current.phase === 'reconciling-companions')
         await refreshRetirementFence(options.managedRoot, options.docker, current);
+      if (current.phase === 'committed') {
         current = await advanceCompanionReconciliation(
           options.managedRoot,
           'committed',

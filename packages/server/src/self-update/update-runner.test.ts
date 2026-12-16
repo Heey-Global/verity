@@ -16,7 +16,12 @@ import {
 } from './managed-deployment.js';
 import { MANAGED_SERVER_NAME, reconcileManagedServer } from './managed-server-owner.js';
 import { createUpdateJournalCutoverStore } from './update-cutover.js';
-import { archiveUpdateJournal, beginUpdate, readUpdateJournal } from './update-journal.js';
+import {
+  setRetirementPending,
+  archiveUpdateJournal,
+  beginUpdate,
+  readUpdateJournal,
+} from './update-journal.js';
 import { resumeUpdatePreparation } from './update-preparation.js';
 import {
   createOfficialImageVerifier,
@@ -823,6 +828,22 @@ describe('updater startup recovery', () => {
     return { root, daemon, oldContainerId };
   }
 
+  it('fences an older unfenced companion journal even when reconciliation stalls again', async () => {
+    const { root, daemon } = await killedDuringActivation();
+    const stalled = {
+      ...options(root, daemon),
+      reconcileCompanions: async () => {
+        throw new Error('daemon unavailable');
+      },
+    };
+    await createUpdateRunner(stalled).run();
+    await setRetirementPending(root, 1, false);
+    await recoverManagedUpdater(stalled);
+    await expect(
+      archiveUpdateJournal(root, { supersede: ['reconciling-companions'] }),
+    ).rejects.toThrow('Server retirement is pending');
+  });
+
   it('retires a running predecessor only after its fresh standby acknowledgement', async () => {
     const { root, daemon, oldContainerId } = await killedDuringActivation();
     const configured = options(root, daemon);
@@ -961,7 +982,7 @@ describe('updater-side image attestation', () => {
   });
 });
 
-it.each(['created', 'exited', 'running', 'foreign'])(
+it.each(['created', 'exited', 'running', 'foreign', 'inventory', 'orphan-read'])(
   'handles a seed helper left across restart (%s)',
   async (state) => {
     const { root, daemon } = await adoptedDeployment('seed-retry');
@@ -994,6 +1015,15 @@ it.each(['created', 'exited', 'running', 'foreign'])(
     if (state === 'running') await daemon.docker.startContainer(orphan.id);
     if (state === 'exited') await daemon.docker.stopContainer(orphan.id);
     await daemon.docker.startContainer(updater.id);
+    if (state === 'inventory' || state === 'orphan-read') {
+      const list = vi.mocked(daemon.docker.listContainers!);
+      if (state === 'orphan-read') list.mockResolvedValueOnce(await list());
+      list.mockRejectedValueOnce(new Error('private daemon error'));
+      await retrySeedCleanup(root, daemon.docker);
+      expect((await lastCleanup(root))?.outcome).toBe('inventory-unavailable');
+      expect(daemon.find('verity-agent-seed-cleanup-g1')).toBe(orphan.id);
+      return;
+    }
     await retrySeedCleanup(root, daemon.docker);
     await retrySeedCleanup(root, daemon.docker);
     if (state === 'running' || state === 'foreign') {
