@@ -46,14 +46,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const journalled = (root: string, idempotencyKey = 'request-1') =>
+const journalled = (root: string, idempotencyKey = 'request-1', currentGeneration = 0) =>
   beginUpdate({
     root,
     deploymentId: DEPLOYMENT_ID,
     idempotencyKey,
     previousDigest: oldImage,
     targetDigest: newImage,
-    currentGeneration: 0,
+    currentGeneration,
   });
 
 const options = (root: string, daemon: FakeDaemon, log: string[] = []) => {
@@ -737,6 +737,18 @@ describe('updater startup recovery', () => {
     },
   );
 
+  it('leaves maintenance after a crash following backend selection', async () => {
+    const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+    await journalled(root);
+    const configured = options(root, daemon);
+    await createUpdateRunner(configured).run();
+    await configured.cutover.gateway.enterMaintenance();
+    await recoverManagedUpdater(configured);
+    expect(await configured.cutover.gateway.status()).toMatchObject({
+      maintenance: false,
+      backend: { host: 'verity-managed-server-g1' },
+    });
+  });
   it('restores the journal-owned generation when the Gateway reports its bootstrap default', async () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);
@@ -813,9 +825,9 @@ describe('updater startup recovery', () => {
 
   /** Preparation done, sealed image advanced, standby disposed — and then the
    *  Updater dies before the old container is removed. */
-  async function killedDuringActivation() {
+  async function killedDuringActivation(generation = 0) {
     const { root, daemon, oldContainerId } = await adoptedDeployment('update-runner-recovery');
-    await journalled(root);
+    await journalled(root, 'request-1', generation);
     await resumeUpdatePreparation(
       root,
       await dockerUpdatePreparation({
@@ -840,11 +852,13 @@ describe('updater startup recovery', () => {
     return { root, daemon, oldContainerId };
   }
 
-  it.each(['missing', 'stopped', 'foreign'])(
+  it.each(['missing', 'stopped', 'foreign', 'older'])(
     'recovers observation with a missing predecessor and %s candidate',
     async (mode) => {
       const foreign = mode === 'foreign';
-      const { root, daemon, oldContainerId } = await killedDuringActivation();
+      const { root, daemon, oldContainerId } = await killedDuringActivation(
+        mode === 'older' ? 1 : 0,
+      );
       const store = createUpdateJournalCutoverStore(root, oldContainerId);
       await store.runExclusive(async () => {
         await store.transition('activating-candidate', 'checking-candidate');
@@ -852,12 +866,20 @@ describe('updater startup recovery', () => {
         await store.transition('draining-gateway', 'switching-gateway');
         await store.transition('switching-gateway', 'observing-candidate');
       });
-      const name = 'verity-managed-server-g1';
+      const name = mode === 'older' ? 'verity-managed-server-g2' : 'verity-managed-server-g1';
       const spec = daemon.spec(name)!;
       const lost = daemon.find(name)!;
       await daemon.docker.removeContainer(oldContainerId);
       if (mode === 'stopped') await daemon.docker.stopContainer(lost);
       else await daemon.docker.removeContainer(lost);
+      if (mode === 'older') {
+        const old = await daemon.docker.createContainer({
+          ...spec,
+          name: 'verity-managed-server-g1',
+          labels: { ...spec.labels, 'verity.generation': '1' },
+        });
+        await daemon.docker.stopContainer(old.id);
+      }
       if (foreign)
         await daemon.docker.createContainer({
           ...spec,

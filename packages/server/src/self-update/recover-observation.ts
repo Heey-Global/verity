@@ -59,9 +59,30 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
           (item.labels?.[MANAGED_DEPLOYMENT_LABEL] === deploymentId &&
             item.labels[MANAGED_ROLE_LABEL] === 'server'),
       );
-      if (servers.length > 1 || (servers.length === 1 && !servers[0]?.names?.includes(name)))
-        throw new Error('Ambiguous observation recovery');
-      return servers[0]?.id;
+      const selected = servers.filter((item) => item.names?.includes(name));
+      if (selected.length > 1) throw new Error('Ambiguous observation recovery');
+      for (const item of servers) {
+        if (item === selected[0]) continue;
+        const old = await docker.inspectContainer(item.id);
+        const label = old.labels?.['verity.generation'];
+        const older =
+          label === undefined
+            ? item.names?.[0] === 'verity-managed-server'
+            : /^[1-9][0-9]*$/u.test(label) &&
+              Number(label) < generation &&
+              item.names?.[0] === 'verity-managed-server-g' + label;
+        if (
+          !older ||
+          item.names?.length !== 1 ||
+          old.id !== item.id ||
+          old.running ||
+          !['dead', 'exited', 'created'].includes(old.status ?? '') ||
+          old.labels?.[MANAGED_DEPLOYMENT_LABEL] !== deploymentId ||
+          old.labels[MANAGED_ROLE_LABEL] !== 'server'
+        )
+          throw new Error('Ambiguous observation recovery');
+      }
+      return selected[0]?.id;
     };
     const verify = async (id: string) => {
       const live = await docker.inspectContainer(id);

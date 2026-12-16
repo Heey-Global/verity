@@ -629,6 +629,26 @@ export async function recoverManagedUpdater(
           ...(identity === undefined ? {} : { identity }),
           ...(bootstrapRollbackContainerId === undefined ? {} : { bootstrapRollbackContainerId }),
         });
+        // A crash can leave the persisted promoted route in maintenance.
+        if (
+          status.maintenance &&
+          journal?.candidate?.containerName === host &&
+          ['committed', 'reconciling-companions', 'completed'].includes(journal.phase)
+        ) {
+          const live = await options.docker.inspectContainer(reconciled.containerId);
+          if (
+            !deployment.managed ||
+            deployment.spec.deploymentId !== journal.deploymentId ||
+            live.image !== journal.targetDigest ||
+            !live.running ||
+            live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+            live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
+            live.labels['verity.generation'] !== String(journal.generation) ||
+            host !== 'verity-managed-server-g' + String(journal.generation)
+          )
+            throw new Error('Unverified maintenance recovery');
+          restoreSelection = true;
+        }
         if (restoreSelection) {
           const gateway = options.cutover?.gateway;
           const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
