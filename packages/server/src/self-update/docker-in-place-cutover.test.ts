@@ -31,8 +31,7 @@ import {
   type FakeDaemon,
 } from './managed-daemon.test-helper.js';
 
-/** A deployment that has already been adopted, is serving the old digest, and
- *  has a prepared standby waiting — the exact state a cutover starts from. */
+/** An adopted deployment serving the old digest with its standby prepared. */
 async function prepared(currentGeneration = 0) {
   const { root, daemon, oldContainerId } = await adoptedDeployment('docker-in-place-cutover');
   await beginUpdate({
@@ -717,16 +716,17 @@ describe('standby promotion cutover', () => {
     await expect(
       resumeUpdateCutover({
         ...deps,
-        observeCandidate: async () => {
+        observeCandidate: async (state) => {
           vi.mocked(daemon.docker.listContainers!).mockImplementation(async () =>
             (await list()).map((item) =>
               item.id === oldContainerId ? { ...item, id: 'f'.repeat(64) } : item,
             ),
           );
-          throw new Error('failed observation');
+          gateways.get(daemon)!.backend = MANAGED_SERVER_NAME;
+          await deps.observeCandidate(state);
         },
       }),
-    ).rejects.toThrow('failed observation');
+    ).rejects.toThrow('Unconfirmed candidate route');
     expect((await readUpdateJournal(root))?.phase).toBe('observing-candidate');
     expect(daemon.status('verity-managed-server-g1')).toBe('running');
   });

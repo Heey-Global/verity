@@ -764,6 +764,11 @@ export async function dockerStandbyPromotion(
         )
           throw new Error('Unconfirmed candidate route');
         await confirmCandidate(state, before.startedAt);
+        if (route.backend.host === previous) {
+          const owner = await findNamed(docker, previous);
+          if (owner && owner !== previousContainerId)
+            throw new Error('Unconfirmed candidate route');
+        }
         if (route.backend.host !== candidateHost && route.backend.host !== previous) {
           if (route.backend.host !== 'verity-managed-server')
             throw new Error('Unconfirmed candidate route');

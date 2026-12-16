@@ -551,8 +551,6 @@ describe('update runner', () => {
     expect(daemon.find('verity-managed-server-g1')).not.toBe(oldContainerId);
   });
 
-  // Preparation and cutover are one journal, and a restarted Updater enters
-  // through the same call whatever phase it comes back to.
   it.each([0, 1, 2, 'stopped', 'both', 'candidate', 'rollback', 'rollback-both'] as const)(
     'resumes a prepared operation after %s',
     async (scenario) => {
@@ -594,12 +592,7 @@ describe('update runner', () => {
       }
       if (scenario === 'stopped')
         await daemon.docker.stopContainer(daemon.find(MANAGED_SERVER_NAME)!);
-      if (
-        scenario === 'stopped' ||
-        scenario === 'both' ||
-        scenario === 'candidate' ||
-        scenario === 'rollback-both'
-      )
+      if (['stopped', 'both', 'candidate', 'rollback-both'].includes(String(scenario)))
         await daemon.docker.removeContainer(daemon.find(name)!);
       if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
       if (lost) {
@@ -1058,9 +1051,12 @@ describe('updater startup recovery', () => {
     daemon.exitCodes.set('verity-managed-preflight-g2', 3);
     await createUpdateRunner(configured).run();
     expect(await readUpdateJournal(root)).toMatchObject({ phase: 'failed' });
+    await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
     await recoverManagedUpdater(configured);
     expect(daemon.status('verity-managed-server-g1')).toBe('running');
-    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+    expect((await configured.cutover.gateway.status()).backend.host).toBe(
+      'verity-managed-server-g1',
+    );
   });
 
   it('reconciles the bootstrap Server after a terminal preparation failure', async () => {

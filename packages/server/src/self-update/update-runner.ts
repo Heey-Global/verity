@@ -602,6 +602,24 @@ export async function recoverManagedUpdater(
           restoreSelection = true;
         }
         if (pinned && host !== pinned) throw new Error('Rollback recovery route changed');
+        if (
+          journal &&
+          (isPreparingPhase(journal.phase) || journal.phase === 'failed') &&
+          host === MANAGED_SERVER_NAME
+        ) {
+          const incumbent = await archivedIncumbent(options.managedRoot, journal);
+          if (incumbent && incumbent !== host) {
+            const sealed = await readManagedDeployment(options.managedRoot);
+            if (
+              !sealed.managed ||
+              sealed.spec.image !== journal.previousDigest ||
+              sealed.spec.deploymentId !== journal.deploymentId
+            )
+              throw new Error('Unverified archived incumbent');
+            host = incumbent;
+            restoreSelection = true;
+          }
+        }
         if (host === MANAGED_SERVER_NAME) {
           const deployment = await readManagedDeployment(options.managedRoot);
           if (!deployment.managed) throw new Error('Managed Server authority is unavailable');
