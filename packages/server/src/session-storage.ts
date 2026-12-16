@@ -1,5 +1,5 @@
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
-import { blockerUsage, measure } from './session-storage-usage.js';
+import { summarizePass, blockerUsage, measure } from './session-storage-usage.js';
 import {
   rotateAfter,
   accumulateCycle,
@@ -62,26 +62,6 @@ export interface SessionStoragePassSummary {
   sessions: SessionCoverage;
   /** The most frequent blocker reasons, most frequent first. */
   topBlockers: Array<{ reason: string; count: number }>;
-}
-
-function summarizePass(
-  report: SessionStorageReport,
-  durationMs: number,
-): SessionStoragePassSummary {
-  const counts = new Map<string, number>();
-  for (const { reason } of report.blockers) counts.set(reason, (counts.get(reason) ?? 0) + 1);
-  return {
-    durationMs,
-    completed: report.completed === true,
-    dependenciesRemoved: report.dependenciesRemoved.length,
-    worktreesRetired: report.worktreesRetired.length,
-    blockers: report.blockers.length,
-    sessions: { ...report.sessions },
-    topBlockers: [...counts]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([reason, count]) => ({ reason, count })),
-  };
 }
 
 /** The bounded projection of a pass that runtime diagnostics expose. */

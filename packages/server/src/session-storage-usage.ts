@@ -1,7 +1,7 @@
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { lstat, opendir, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import type { SessionStorageReport } from './session-storage.js';
+import type { SessionStorageReport, SessionStoragePassSummary } from './session-storage.js';
 
 type Sample = { bytes: number; linked: number; complete: boolean };
 // Groups may overlap. These are associated worktree sizes, never deletion estimates.
@@ -149,4 +149,24 @@ export async function measure(
       .map((s) => s.worktree),
     report,
   );
+}
+
+export function summarizePass(
+  report: SessionStorageReport,
+  durationMs: number,
+): SessionStoragePassSummary {
+  const counts = new Map<string, number>();
+  for (const { reason } of report.blockers) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  return {
+    durationMs,
+    completed: report.completed === true,
+    dependenciesRemoved: report.dependenciesRemoved.length,
+    worktreesRetired: report.worktreesRetired.length,
+    blockers: report.blockers.length,
+    sessions: { ...report.sessions },
+    topBlockers: [...counts]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([reason, count]) => ({ reason, count })),
+  };
 }
