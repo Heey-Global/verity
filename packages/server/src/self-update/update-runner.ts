@@ -575,7 +575,10 @@ export async function recoverManagedUpdater(
         )
           throw new Error('Invalid rollback target');
         const bootstrapRollback =
-          rollback && (journal.generation === 1 || target === MANAGED_SERVER_NAME);
+          rollback &&
+          (target === MANAGED_SERVER_NAME ||
+            (!target &&
+              (await archivedIncumbent(options.managedRoot, journal)) === MANAGED_SERVER_NAME));
         if (target && host === MANAGED_SERVER_NAME && target !== host) {
           host = target;
           restoreSelection = true;

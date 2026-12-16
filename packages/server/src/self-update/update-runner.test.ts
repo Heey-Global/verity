@@ -758,6 +758,7 @@ describe('updater startup recovery', () => {
       await daemon.docker.removeContainer(lost!);
       if (reset) await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
 
+      if (reset) Reflect.deleteProperty(configured.environment, 'CURRENT_SERVER_VERSION');
       await recoverManagedUpdater(configured);
 
       expect(daemon.spec('verity-managed-server-g1')?.env).toContain(
@@ -886,6 +887,12 @@ describe('updater startup recovery', () => {
       const missing = generation !== 0;
       const name = 'verity-managed-server-g' + String(generation || 1);
       const { root, daemon, oldContainerId } = await adoptedDeployment('update-runner-recovery');
+      if (generation === 2) {
+        await journalled(root, 'prior');
+        daemon.exitCodes.set('verity-managed-preflight-g1', 3);
+        await runner(root, daemon).run();
+        expect((await archiveUpdateJournal(root))?.phase).toBe('failed');
+      }
       await journalled(root, 'request-1', generation === 2 ? 1 : 0);
       daemon.exitCodes.set('verity-managed-probe-ready-g' + String(generation || 1), 1);
       const remove = vi.mocked(daemon.docker.removeContainer).getMockImplementation()!;
@@ -901,6 +908,7 @@ describe('updater startup recovery', () => {
       expect(daemon.status(name)).not.toBe('running');
       if (missing) await daemon.docker.removeContainer(oldContainerId);
       if (generation === 2) {
+        await rm(join(root, '.rollback-target-g2-verity-managed-server'), { recursive: true });
         const spec = daemon.spec(name)!;
         const older = await daemon.docker.createContainer({
           ...spec,

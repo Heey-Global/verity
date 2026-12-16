@@ -1043,8 +1043,17 @@ export async function reconcileManagedServer(
   // Resolving the REST rather than stopping at the first failure is what lets the
   // drift report name every sealed value that has moved, instead of only the one
   // that happened to fail first.
+  const sources = (authority: ServerDeploymentSpec) =>
+    version === undefined
+      ? authority
+      : {
+          ...authority,
+          environment: authority.environment.filter(
+            (entry) => entry.name !== 'VERITY_SERVER_VERSION',
+          ),
+        };
   const resolution = await resolveEnvironment(
-    spec,
+    sources(spec),
     options.environment ?? process.env,
     options.readFile ?? ((path) => readFile(path, 'utf8')),
     'lenient',
@@ -1102,7 +1111,7 @@ export async function reconcileManagedServer(
         // Migrations may add environment sources as well as mounts. Judge the
         // retained generation against its own authority, without new defaults.
         const previousResolution = await resolveEnvironment(
-          previous.spec,
+          sources(previous.spec),
           options.environment ?? process.env,
           options.readFile ?? ((path) => readFile(path, 'utf8')),
           'lenient',
