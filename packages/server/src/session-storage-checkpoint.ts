@@ -10,9 +10,11 @@ const limit = 1024 * 1024;
 const count = z.number().int().nonnegative();
 const snapshot = z.object({
   version: z.literal(1),
+  proofsTruncated: z.boolean().optional(),
   proofs: z
     .array(
       z.object({
+        path: z.string().optional(),
         identity: z.string().max(64),
         reason: z.string().max(80),
         usage: z.object({ allocated: count, linked: count, entries: count, complete: z.boolean() }),
@@ -66,6 +68,7 @@ export async function saveSweep(
   project?: string,
   sessions = new Map<string, string>(),
   proofs: InventoryObservation[] = [],
+  proofsTruncated = false,
 ) {
   const cursors = cycle
     ? [...sessions].slice(-256).filter((pair) => Buffer.byteLength(JSON.stringify(pair)) <= 512)
@@ -74,6 +77,7 @@ export async function saveSweep(
     project: cycle && project && project.length < 512 ? project : undefined,
     cursors,
     proofs,
+    proofsTruncated,
     version: 1,
     visited: [...visited],
     cycle,
@@ -121,6 +125,7 @@ export async function saveSweep(
       cursors,
       visited: resume,
       truncated: true,
+      proofsTruncated: proofsTruncated || proofs.length > 0,
     });
     visited.clear();
     for (const marker of resume) visited.add(marker);

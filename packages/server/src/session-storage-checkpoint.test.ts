@@ -505,10 +505,31 @@ it('ends an incompressible checkpoint as partial and preserves the next cursor',
 });
 it('marks prior proof truncation in inventory diagnostics', () => {
   const summary = sessionStorageDiagnostics({
-    earlierTruncated: true,
+    proofsTruncated: true,
     blockers: [],
     dependenciesRemoved: [],
     worktreesRetired: [],
   } as unknown as import('./session-storage.js').SessionStorageReport);
   expect(summary.inventoryProofs.truncated).toBe(true);
+});
+it('reports only the latest proof for a retried installation independently of blocker truncation', () => {
+  const observation = {
+    path: '/a/node_modules',
+    identity: 'a'.repeat(64),
+    reason: 'unverified',
+    usage: { allocated: 100, entries: 1, complete: true, linked: 0 },
+  };
+  const summary = sessionStorageDiagnostics({
+    earlierTruncated: true,
+    inventoryProofs: [observation, { ...observation, reason: 'verified' }],
+    blockers: [],
+    dependenciesRemoved: [],
+    worktreesRetired: [],
+  } as unknown as import('./session-storage.js').SessionStorageReport);
+  expect(summary.inventoryProofs).toMatchObject({
+    visited: 1,
+    truncated: false,
+    groups: [{ reason: 'verified', sampledBytes: 100 }],
+  });
+  expect(summary.blockerUsage.truncated).toBe(true);
 });

@@ -12,6 +12,7 @@ import {
   readProof,
   witness,
   proofSummary,
+  latestProofs,
   type ProofConfig,
   type ProofRequest,
   type InventoryObservation,
@@ -86,7 +87,7 @@ function summarizePass(
 /** The bounded projection of a pass that runtime diagnostics expose. */
 export function sessionStorageDiagnostics(report: SessionStorageReport) {
   const inventoryProofs = proofSummary(report.inventoryProofs ?? []);
-  inventoryProofs.truncated ||= report.earlierTruncated === true;
+  inventoryProofs.truncated ||= report.proofsTruncated === true;
   return {
     observedAt: report.observedAt,
     completed: report.completed === true,
@@ -142,6 +143,7 @@ export interface SessionStorageCycle {
 export interface SessionStorageReport {
   earlierBlockers?: { path: string; reason: string }[];
   earlierTruncated?: boolean;
+  proofsTruncated?: boolean;
   samples?: Map<string, { bytes: number; linked: number; complete: boolean }>;
   cycle?: SessionStorageCycle;
   inventoryProofs?: InventoryObservation[];
@@ -313,6 +315,7 @@ export class SessionStorage {
   private readonly visited = new Set<string>();
   private earlier: { path: string; reason: string }[] = [];
   private truncated = false;
+  private proofsTruncated = false;
   private priorProofs: InventoryObservation[] = [];
   private restored = false;
   private projectCursor: string | undefined;
@@ -650,9 +653,11 @@ export class SessionStorage {
           this.earlier = [];
           this.priorProofs = [];
           this.truncated = false;
+          this.proofsTruncated = false;
         } else {
-          this.priorProofs = (report.inventoryProofs ?? []).slice(0, 500);
-          this.truncated ||= (report.inventoryProofs?.length ?? 0) > 500;
+          const unique = latestProofs(report.inventoryProofs ?? []);
+          this.priorProofs = unique.slice(-500);
+          this.proofsTruncated ||= unique.length > 500;
           const all = [...this.earlier, ...report.blockers];
           this.truncated ||= all.length > 500;
           this.earlier = all
@@ -670,10 +675,12 @@ export class SessionStorage {
               this.projectCursor,
               this.sessionCursors,
               this.priorProofs,
+              this.proofsTruncated,
             );
             if (result === 'partial') {
               this.cycle = undefined;
               this.earlier = [];
+              this.proofsTruncated ||= this.priorProofs.length > 0;
               this.priorProofs = [];
               this.truncated = true;
               report.earlierTruncated = true;
@@ -742,6 +749,7 @@ export class SessionStorage {
         const saved = await restoreSweep(checkpoint);
         if (saved) {
           this.cycle = saved.cycle;
+          this.proofsTruncated = saved.proofsTruncated ?? false;
           this.priorProofs = saved.proofs ?? [];
           this.projectCursor = saved.project;
           for (const [project, id] of saved.cursors ?? []) this.sessionCursors.set(project, id);
@@ -755,6 +763,7 @@ export class SessionStorage {
     }
     if (this.priorProofs.length) report.inventoryProofs = [...this.priorProofs];
     report.earlierBlockers = this.earlier;
+    report.proofsTruncated = this.proofsTruncated;
     report.earlierTruncated = this.truncated;
     this.passStartedAt = now;
     const projects = await this.deps.listProjects();
@@ -791,12 +800,7 @@ export class SessionStorage {
         this.sessionCursors.set(project.id, session.sessionId);
         report.sessions.visited++;
         try {
-          // Documents sessions and other layouts live outside `.verity-sessions`;
-          // `safeRoot` refuses them anyway. Claiming the session, waking Git and
-          // then reporting a blocker for each spent the pass budget on worktrees
-          // this collector may never touch.
-          // Resolved first: a path that merely is not normalized still belongs
-          // here and reaches `safeRoot`, which reports it rather than hiding it.
+          // Reject unmanaged layouts before claiming the session.
           if ((await canonical(dirname(session.worktree))) !== managedRoot) {
             report.sessions.unmanaged = (report.sessions.unmanaged ?? 0) + 1;
             // Documents sessions are expected there; any other layout (or a root
@@ -984,8 +988,6 @@ export class SessionStorage {
     report.completed = true;
     await measure(this.deps.root, report, projects, sessions);
   }
-  /** The dependency steps of {@link reclaim}: preserved copies, then either
-   *  removal of an idle session's installation or sharing of an active one's. */
   private async reclaimDependencies(
     root: string,
     path: string,
@@ -1226,7 +1228,12 @@ export class SessionStorage {
     }
     let bytes: number;
     if (missing && reference === central) {
-      const observation: InventoryObservation = { identity, reason: 'unverified', usage: usage() };
+      const observation: InventoryObservation = {
+        path: modules,
+        identity,
+        reason: 'unverified',
+        usage: usage(),
+      };
       (report.inventoryProofs ??= []).push(observation);
       const config = this.deps.proofs;
       if (!config) throw new Error('Dependency reference missing, comparison unavailable');
