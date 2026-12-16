@@ -265,13 +265,10 @@ export function SecretApprovalCard({
         ]
       : [];
   // The command is authoritative. Avoid guessing an intent from a tool name.
-  const program = cli ? spellOutValue(cli.executable.split('/').pop() || cli.executable) : '';
   const historySummary = pending
     ? undefined
     : cli
-      ? cli.command.every((token) => PLAIN_TOKEN.test(token))
-        ? [program, ...cli.command.slice(1)].join(' ')
-        : readableCommand(cli)
+      ? readableCommand(cli)
       : http
         ? spellOutValue(`${http.method} ${http.host}${http.path}`)
         : undefined;

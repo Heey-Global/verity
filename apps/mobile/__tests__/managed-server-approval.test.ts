@@ -255,3 +255,28 @@ it('waits for a dispatched approval after the preview closes', async () => {
   await expect(result).resolves.toEqual([current]);
   expect(currentDevServerApproval()).toBeUndefined();
 });
+
+it('reports a failed submission only to its original preview after replacement', async () => {
+  const current = server();
+  const close = subscribeDevServerApprovals(() => {}, true);
+  const result = confirmAndApproveManagedServer(
+    { approveManagedDevServer: jest.fn() },
+    'session',
+    current,
+    managedServerApproval(current),
+    { ...networkApproval(current.name), preview: true },
+  );
+  const sending = submitDevServerApproval(currentDevServerApproval()!, async () => {
+    throw new Error('Rejected by server');
+  });
+  close();
+  const replacement = subscribeDevServerApprovals(() => {}, true);
+  try {
+    expect(currentDevServerApproval()).toBeUndefined();
+    await sending;
+    await expect(result).rejects.toThrow('Rejected by server');
+    expect(currentDevServerApproval()).toBeUndefined();
+  } finally {
+    replacement();
+  }
+});

@@ -21,6 +21,8 @@ export interface DevServerApprovalRequest {
 }
 
 let current: DevServerApprovalRequest | undefined;
+// A new preview must never inherit an in-flight request after its owner closes.
+let detached = false;
 const listeners = new Map<() => void, boolean>();
 const notify = () => listeners.forEach((_, listener) => listener());
 
@@ -30,16 +32,17 @@ export function subscribeDevServerApprovals(listener: () => void, preview = fals
     listeners.delete(listener);
     if (
       current &&
-      !current.submitting &&
       Boolean(current.options.preview) === preview &&
       ![...listeners.values()].includes(preview)
-    )
-      current.resolve(null);
+    ) {
+      if (current.submitting) detached = true;
+      else current.resolve(null);
+    }
   };
 }
 
 export function currentDevServerApproval(): DevServerApprovalRequest | undefined {
-  return current;
+  return detached ? undefined : current;
 }
 
 /**
@@ -55,6 +58,7 @@ export function requestDevServerApproval(
   if (![...listeners.values()].includes(request.options.preview === true))
     return Promise.reject(new Error('Approving this server is not available here.'));
   return new Promise((resolve, reject) => {
+    detached = false;
     current = {
       ...request,
       submitting: false,
@@ -86,7 +90,7 @@ export async function submitDevServerApproval(
   try {
     request.resolve(await send());
   } catch (error) {
-    if (![...listeners.values()].includes(Boolean(request.options.preview))) {
+    if (detached) {
       request.fail(error);
       return;
     }
