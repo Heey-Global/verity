@@ -156,28 +156,31 @@ describe('data volume usage', () => {
     expect(restarted.categories).toEqual(baseline.categories);
     expect(restarted.sharedBytes).toBe(baseline.sharedBytes);
   });
-  it('reports an unreadable branch if validation exhausts every continuation', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'slow-volume-'));
-    directories.push(root);
-    mkdirSync(join(root, 'dir'));
-    writeFileSync(join(root, 'dir', 'file'), 'data');
-    let ticks = 0;
-    const usage = new DataVolumeUsage({
-      root,
-      entryBudget: 1,
-      timeBudgetMs: 5,
-      continueAfterMs: 0,
-      now: () => ticks,
-      lstat: (async (path: string) => {
-        if (path !== root) ticks += 10;
-        return lstat(path);
-      }) as typeof lstat,
-    });
-    await usage.runOnce();
-    await usage.runOnce();
-    await usage.runOnce();
-    expect(usage.lastComplete?.unreadable).toBe(1);
-  });
+  it.each([true, false])(
+    'retries slow validation before omitting a branch (persistent %s)',
+    async (persistent) => {
+      const root = mkdtempSync(join(tmpdir(), 'slow-volume-'));
+      directories.push(root);
+      mkdirSync(join(root, 'dir'));
+      writeFileSync(join(root, 'dir', 'file'), 'data');
+      let ticks = 0;
+      const usage = new DataVolumeUsage({
+        root,
+        entryBudget: 1,
+        timeBudgetMs: 5,
+        continueAfterMs: 0,
+        now: () => ticks,
+        lstat: (async (path: string) => {
+          if (path !== root && (persistent || ticks < 20)) ticks += 10;
+          return lstat(path);
+        }) as typeof lstat,
+      });
+      await usage.runOnce();
+      await usage.runOnce();
+      await usage.runOnce();
+      expect(usage.lastComplete?.unreadable).toBe(persistent ? 1 : 0);
+    },
+  );
   it('stops at its time budget', async () => {
     const f = fixture();
     let clock = 0;

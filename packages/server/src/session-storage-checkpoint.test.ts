@@ -53,7 +53,7 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
     await second.runOnce();
     expect(second.lastReport?.completed).toBe(true);
     expect(second.lastReport?.usageComplete).toBe(true);
-    expect(seen).toEqual(['a', 'b']);
+    expect(seen).toEqual(['a', 'b', 'a']);
     const target = join(root, 'original');
     writeFileSync(target, 'keep');
     rmSync(checkpoint);
@@ -62,7 +62,7 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
     await third.runOnce();
     expect(readFileSync(target, 'utf8')).toBe('keep');
     expect(third.lastReport?.blockers[0]?.reason).toMatch(/Cannot restore/);
-    expect(seen).toEqual(['a', 'b', 'a', 'b']);
+    expect(seen).toEqual(['a', 'b', 'a', 'a', 'b']);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -310,6 +310,9 @@ it('counts linked allocation once across roots and samples dependency blockers',
     expect(report.dependencySampledBytes).toBe(
       (statSync(nested).blocks + statSync(join(nested, 'a')).blocks) * 512,
     );
+    await sampleUsage([workspace], report, 0);
+    expect(report.samples?.get(nested)?.complete).toBe(false);
+    expect(report.samples?.get(workspace)?.complete).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

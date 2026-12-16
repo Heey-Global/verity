@@ -106,6 +106,7 @@ interface Pending {
   next: number;
   inode?: number;
   born?: number;
+  slow?: boolean;
 }
 
 interface Round {
@@ -245,8 +246,14 @@ export class DataVolumeUsage {
       if (this.shutdown.signal.aborted) return;
       const saved = round.stack[i]!;
       const current = await (this.deps.lstat ?? lstat)(saved.path).catch(() => undefined);
+      const expired = now() >= deadline;
+      if (expired && !saved.slow) {
+        saved.slow = true;
+        round.durationMs += now() - started;
+        return;
+      }
       if (
-        now() >= deadline ||
+        expired ||
         !current?.isDirectory() ||
         current.dev !== round.device ||
         current.ino !== saved.inode ||

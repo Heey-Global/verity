@@ -42,10 +42,15 @@ export function blockerUsage(report: SessionStorageReport) {
     }),
   };
 }
-export async function sampleUsage(paths: string[], report: SessionStorageReport) {
+export async function sampleUsage(
+  paths: string[],
+  report: SessionStorageReport,
+  linkedLimit = 100000,
+) {
   const deadline = AbortSignal.timeout(3000);
   const samples = new Map<string, Sample>();
   report.samples = samples;
+  let omitted = 0;
   const linked = new Map<string, boolean>();
   const targets = new Set(
     [...(report.earlierBlockers ?? []), ...report.blockers].map((b) => b.path),
@@ -68,7 +73,8 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
         }
         return;
       }
-      if (linked.size >= 100000) {
+      if (linked.size >= linkedLimit) {
+        omitted++;
         report.usageComplete = false;
         return;
       }
@@ -83,13 +89,14 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
         const child = join(path, entry.name);
         const measure = targets.has(child);
         const startBytes = sample.bytes;
+        const startOmitted = omitted;
         const startLinked = sample.linked;
         await walk(child, inDependencies || entry.name === 'node_modules', sample);
         if (measure)
           samples.set(child, {
             bytes: sample.bytes - startBytes,
             linked: sample.linked - startLinked,
-            complete: true,
+            complete: startOmitted === omitted,
           });
       }
     }
@@ -100,6 +107,7 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
       report.usageComplete = false;
       break;
     }
+    const before = omitted;
     const sample = { bytes: 0, linked: 0, complete: false };
     samples.set(path, sample);
     try {
@@ -115,7 +123,7 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
         continue;
       }
       await walk(path, false, sample);
-      sample.complete = true;
+      sample.complete = before === omitted;
     } catch {
       report.usageComplete = false;
     }

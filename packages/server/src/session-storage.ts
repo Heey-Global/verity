@@ -896,7 +896,8 @@ export class SessionStorage {
           if (tracking) {
             if (signal.aborted)
               report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
-            this.visited.add(key);
+            const retry = 'retry:' + key;
+            this.visited.add(signal.aborted && !this.visited.has(retry) ? retry : key);
           }
         }
       }
