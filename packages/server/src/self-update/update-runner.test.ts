@@ -1,3 +1,6 @@
+import { createStandbyExchange } from './standby-directive.js';
+import { retrySeedCleanup } from './managed-companion-reconcile.js';
+import { lastCleanup, runSeedCleanup } from './cleanup-status.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readUpdateAttempt } from './update-attempt.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -13,7 +16,12 @@ import {
 } from './managed-deployment.js';
 import { MANAGED_SERVER_NAME, reconcileManagedServer } from './managed-server-owner.js';
 import { createUpdateJournalCutoverStore } from './update-cutover.js';
-import { archiveUpdateJournal, beginUpdate, readUpdateJournal } from './update-journal.js';
+import {
+  setRetirementPending,
+  archiveUpdateJournal,
+  beginUpdate,
+  readUpdateJournal,
+} from './update-journal.js';
 import { resumeUpdatePreparation } from './update-preparation.js';
 import {
   createOfficialImageVerifier,
@@ -702,7 +710,9 @@ describe('updater startup recovery', () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);
     const configured = options(root, daemon);
+    vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
     await createUpdateRunner(configured).run();
+    await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
     const lost = daemon.find('verity-managed-server-g1');
     expect(lost).toBeDefined();
     await daemon.docker.removeContainer(lost!);
@@ -712,6 +722,7 @@ describe('updater startup recovery', () => {
     expect(daemon.status('verity-managed-server-g1')).toBe('running');
     expect(daemon.find('verity-managed-server-g1')).not.toBe(lost);
     expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+    await expect(archiveUpdateJournal(root)).resolves.toMatchObject({ phase: 'completed' });
   });
 
   it('restores the journal-owned generation when the Gateway reports its bootstrap default', async () => {
@@ -817,8 +828,69 @@ describe('updater startup recovery', () => {
     return { root, daemon, oldContainerId };
   }
 
+  it('fences an older unfenced companion journal even when reconciliation stalls again', async () => {
+    const { root, daemon } = await killedDuringActivation();
+    const stalled = {
+      ...options(root, daemon),
+      reconcileCompanions: async () => {
+        throw new Error('daemon unavailable');
+      },
+    };
+    await createUpdateRunner(stalled).run();
+    await setRetirementPending(root, 1, false);
+    await recoverManagedUpdater(stalled);
+    await expect(
+      archiveUpdateJournal(root, { supersede: ['reconciling-companions'] }),
+    ).rejects.toThrow('Server retirement is pending');
+  });
+
+  it('retires a running predecessor only after its fresh standby acknowledgement', async () => {
+    const { root, daemon, oldContainerId } = await killedDuringActivation();
+    const configured = options(root, daemon);
+    await recoverManagedUpdater(configured);
+    const standby = createStandbyExchange();
+    const restarted = { ...configured, cutover: { ...configured.cutover, standby } };
+    await recoverManagedUpdater(restarted);
+    expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+    await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(500);
+    try {
+      standby.acknowledge('generation-1', 'quiesced');
+    } finally {
+      clock.mockRestore();
+    }
+    await recoverManagedUpdater(restarted);
+    expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+    // Even a recent reply could have come from a vanished responder.
+    standby.acknowledge('generation-1', 'quiesced');
+    await recoverManagedUpdater(restarted);
+    expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+    vi.spyOn(standby, 'request').mockImplementation((operation, state) =>
+      standby.acknowledge(operation, state),
+    );
+    standby.acknowledge('generation-1', 'quiesced');
+    await recoverManagedUpdater(restarted);
+    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+    await expect(archiveUpdateJournal(root)).resolves.toMatchObject({ phase: 'completed' });
+  });
+
+  it('leaves an unconfirmed running predecessor alone and retries only after it exits', async () => {
+    const { root, daemon, oldContainerId } = await killedDuringActivation();
+    const configured = options(root, daemon);
+    await recoverManagedUpdater(configured);
+    expect((await readUpdateJournal(root))?.phase).toBe('completed');
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
+    await daemon.docker.stopContainer(oldContainerId);
+    vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
+    await recoverManagedUpdater(configured);
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('exited');
+    await recoverManagedUpdater(configured);
+    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+  });
+
   it('finishes the interrupted operation before reconciling the Server', async () => {
     const { root, daemon, oldContainerId } = await killedDuringActivation();
+    await daemon.docker.stopContainer(oldContainerId);
     // Why the order is load-bearing: reconciliation alone cannot recover this.
     await expect(
       reconcileManagedServer({
@@ -916,3 +988,62 @@ describe('updater-side image attestation', () => {
       ).rejects.toThrow(/does not declare a released Verity Server version/);
   });
 });
+
+it.each(['created', 'exited', 'running', 'foreign', 'inventory', 'orphan-read'])(
+  'handles a seed helper left across restart (%s)',
+  async (state) => {
+    const { root, daemon } = await adoptedDeployment('seed-retry');
+    const journal = await journalled(root);
+    await retrySeedCleanup(root, daemon.docker);
+    expect(await lastCleanup(root)).toBeUndefined();
+    await createUpdateRunner(options(root, daemon)).run();
+    await runSeedCleanup(
+      root,
+      journal.updateId,
+      async () => {
+        throw new Error('inventory unavailable');
+      },
+      () => Date.now() - 31 * 60000,
+    );
+    const updater = await daemon.docker.createContainer({
+      image: newImage,
+      name: 'updater',
+      binds: ['/opt/agent-seed:/opt/agent-seed:ro'],
+      labels: { 'verity.managed-role': 'updater', 'verity.managed-deployment-id': DEPLOYMENT_ID },
+    });
+    const orphan = await daemon.docker.createContainer({
+      image: newImage,
+      name: 'verity-agent-seed-cleanup-g1',
+      labels: {
+        'verity.managed-role': 'agent-seed-cleanup',
+        'verity.managed-deployment-id': state === 'foreign' ? 'other' : DEPLOYMENT_ID,
+      },
+    });
+    if (state === 'running') await daemon.docker.startContainer(orphan.id);
+    if (state === 'exited') await daemon.docker.stopContainer(orphan.id);
+    await daemon.docker.startContainer(updater.id);
+    if (state === 'inventory' || state === 'orphan-read') {
+      const list = vi.mocked(daemon.docker.listContainers!);
+      if (state === 'orphan-read') list.mockResolvedValueOnce(await list());
+      list.mockRejectedValueOnce(new Error('private daemon error'));
+      await retrySeedCleanup(root, daemon.docker);
+      expect((await lastCleanup(root))?.outcome).toBe('inventory-unavailable');
+      expect(daemon.find('verity-agent-seed-cleanup-g1')).toBe(orphan.id);
+      return;
+    }
+    await retrySeedCleanup(root, daemon.docker);
+    await retrySeedCleanup(root, daemon.docker);
+    if (state === 'running' || state === 'foreign') {
+      expect(daemon.find('verity-agent-seed-cleanup-g1')).toBe(orphan.id);
+      expect((await lastCleanup(root))?.outcome).toBe('helper-failed');
+      return;
+    }
+    expect(daemon.docker.removeStoppedContainer).toHaveBeenCalledWith(orphan.id);
+    expect((await lastCleanup(root))?.outcome).toBe('completed');
+    expect(
+      vi
+        .mocked(daemon.docker.createContainer)
+        .mock.calls.filter(([spec]) => spec.command?.[0] === 'cleanup-agent-seed'),
+    ).toHaveLength(1);
+  },
+);

@@ -124,7 +124,7 @@ export interface DockerClient {
    *  in the named `verity-data` volume ({@link ContainerSpec.volumeMounts}) and
    *  named volumes are unaffected by `v` — so taking them down with the
    *  container is both safe and the only correct lifetime. */
-  removeContainer(id: string): Promise<void>;
+  removeContainer(id: string, options?: { preserveVolumes: true }): Promise<void>;
   /** GC only: never stop a running container and never delete attached volumes. */
   removeStoppedContainer?(id: string): Promise<void>;
   /** Replace one host-infrastructure container with the same Docker config and
@@ -455,6 +455,7 @@ export interface ContainerInspect {
   id: string;
   /** True while the container's state reports `Running: true`. */
   running: boolean;
+  startedAt?: string;
   finishedAt?: string;
   exitCode?: number;
   /** Whether Docker keeps stdin open when no attach client is currently connected. */
@@ -1837,16 +1838,15 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
       );
       if (!res.ok && res.status !== 404) throw await toDockerError(res, id);
     },
-    removeContainer: async (id) => {
+    removeContainer: async (id, options) => {
       // `v=true` removes the anonymous volumes the daemon minted for this
-      // container's image `VOLUME` instructions. Without it every teardown
-      // orphans one (see the interface doc) and the host slowly fills with
+      // image VOLUME declarations. Without it the host slowly fills with
       // dangling volumes that `docker system prune` does not touch. Named
       // volumes — including `verity-data`, where all durable per-project state
-      // lives — are NOT affected by this flag.
+      // lives — are NOT affected. Server retirement explicitly preserves all mounts.
       const res = await callDocker(
         doFetch,
-        `${base}/containers/${id}?force=true&v=true`,
+        `${base}/containers/${id}?force=true&v=${options?.preserveVolumes ? 'false' : 'true'}`,
         'DELETE',
         timeoutMs,
       );
@@ -2118,6 +2118,7 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
         Image?: unknown;
         RestartCount?: unknown;
         State?: {
+          StartedAt?: string;
           FinishedAt?: string;
           ExitCode?: number;
           Running?: unknown;
@@ -2211,9 +2212,8 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
           : {}),
         id: json.Id,
         running: json.State?.Running === true,
-        ...(typeof json.State?.FinishedAt === 'string'
-          ? { finishedAt: json.State.FinishedAt }
-          : {}),
+        ...(json.State?.StartedAt ? { startedAt: json.State.StartedAt } : {}),
+        ...(json.State?.FinishedAt ? { finishedAt: json.State.FinishedAt } : {}),
         ...(typeof json.State?.ExitCode === 'number' ? { exitCode: json.State.ExitCode } : {}),
         ...(typeof json.Config?.Image === 'string' ? { image: json.Config.Image } : {}),
         ...(typeof json.Image === 'string' ? { imageId: json.Image } : {}),

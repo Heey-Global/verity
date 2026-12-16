@@ -11,6 +11,7 @@ import {
 import { clearUpdateAttempt } from './update-attempt.js';
 import {
   archiveUpdateJournal,
+  journalBusy,
   beginUpdate,
   readHighestGeneration,
   readUpdateJournal,
@@ -175,8 +176,7 @@ export async function acceptPostgresUpgrade(
     journal = await withUpdateJournalLease(root, begin);
   } catch (error) {
     if (error instanceof RequestError) throw error;
-    if ((error as Error).message.includes('owns the update journal'))
-      throw new RequestError(409, 'operation-in-progress');
+    if (journalBusy(error)) throw new RequestError(409, 'operation-in-progress');
     throw error;
   }
   return { operation: projectUpdateOperation(journal), accepted: journal };

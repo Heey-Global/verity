@@ -67,6 +67,7 @@ function inspectFromSpec(id: string, spec: ContainerSpec, status: string): Conta
   return {
     id,
     running: status === 'running',
+    startedAt: new Date(1000).toISOString(),
     status,
     image: spec.image,
     labels: spec.labels,
@@ -128,6 +129,7 @@ function fakeDaemon() {
         [...containers].map(([id, container]) => ({
           id,
           imageId: `sha256:${container.spec.image.slice(-64)}`,
+          created: 1,
           names: [container.spec.name],
           labels: container.spec.labels ?? {},
         })),

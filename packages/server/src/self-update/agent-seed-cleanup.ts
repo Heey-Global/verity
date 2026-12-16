@@ -46,15 +46,19 @@ export async function cleanupAgentSeedVersions(options: {
       }
       if (!candidates.includes(current) || !candidates.includes(previous))
         throw new Error('seed selection is missing');
-      const list = options.docker.listContainers;
-      if (list === undefined) throw new Error('container inventory is unavailable');
+      const inventory = options.docker.listContainers;
+      const unavailable = (): never => {
+        throw new Error('container inventory is unavailable');
+      };
+      if (inventory === undefined) return unavailable();
+      const list = () => inventory().catch(unavailable);
       // A container that exits and is removed between listing and inspection can
       // reference nothing any more; skipping it is exact, not a guess.
       const inspectExisting = async (id: string) =>
         options.docker.inspectContainer(id).catch((error: unknown) => {
           if (error instanceof DockerError && error.kind === 'container_not_found')
             return undefined;
-          throw error;
+          return unavailable();
         });
       const collect = async (id: string): Promise<void> => {
         const state = await inspectExisting(id);

@@ -52,8 +52,8 @@ export interface StandbyDirectiveState {
  * whatever else is true.
  *
  * The list starts one phase AFTER the quiesce is asked for and runs to the end
- * of the forward path, including `committed` — the old container is removed
- * there, and asking a Server to serve again in the instant before it is retired
+ * of the forward path, including completion — removal of the old container can fail
+ * after commit, and asking a Server to serve again in the instant before it is retired
  * would be an outage, not a rescue. `rolled-back`, `standby`, and everything
  * before it are absent on purpose: those are the states in which the old
  * generation is, or is becoming, the live one again.
@@ -66,6 +66,8 @@ const QUIESCED_PHASES: ReadonlySet<string> = new Set([
   'switching-gateway',
   'observing-candidate',
   'committed',
+  'reconciling-companions',
+  'completed',
   'rollback-quiescing-candidate',
 ]);
 
@@ -113,6 +115,7 @@ export interface StandbyExchange {
   /** Ask the Server of `operationId`'s predecessor to reach `directive`. */
   request(operationId: string, directive: StandbyDirective): void;
   requested(operationId: string): StandbyDirective | null;
+  acknowledgedAt?(operationId: string): number | undefined;
   acknowledged(operationId: string): StandbyDirective | null;
   acknowledge(operationId: string, state: StandbyDirective): void;
   /** Forget everything; used when the control boundary closes. */
@@ -120,6 +123,7 @@ export interface StandbyExchange {
 }
 
 interface ExchangeRecord {
+  at?: number;
   readonly operationId: string;
   requested: StandbyDirective | null;
   acknowledged: StandbyDirective | null;
@@ -147,10 +151,14 @@ export function createStandbyExchange(): StandbyExchange {
       record.requested = directive;
     },
     requested: (operationId) => (current?.operationId === operationId ? current.requested : null),
+    acknowledgedAt: (operationId) =>
+      current?.operationId === operationId ? current.at : undefined,
     acknowledged: (operationId) =>
       current?.operationId === operationId ? current.acknowledged : null,
     acknowledge: (operationId, state) => {
-      select(operationId).acknowledged = state;
+      const record = select(operationId);
+      record.at = Date.now();
+      record.acknowledged = state;
     },
     discard: () => {
       current = undefined;

@@ -1,3 +1,4 @@
+import { readMaintenanceReport } from './retired-server-logs.js';
 import {
   readHostPreparation,
   parseHostPreparation,
@@ -24,6 +25,7 @@ import {
 import { parseServerDeploymentSpec } from './deployment-spec.js';
 import {
   archiveUpdateJournal,
+  journalBusy,
   beginUpdate,
   readHighestGeneration,
   readUpdateJournal,
@@ -569,8 +571,7 @@ async function acceptUpdateRequest(
     journal = await withUpdateJournalLease(journalRoot, begin);
   } catch (error) {
     if (error instanceof UpdaterRequestError) throw error;
-    if ((error as Error).message.includes('owns the update journal'))
-      throw new UpdaterRequestError(409, 'operation-in-progress');
+    if (journalBusy(error)) throw new UpdaterRequestError(409, 'operation-in-progress');
     throw error;
   }
   return { operation: projectUpdateOperation(journal), accepted: journal };
@@ -853,6 +854,7 @@ export const UPDATER_CONTROL_ROUTES = [
   'GET /v1/capabilities/forward-update-recovery',
   'GET /v1/deployment',
   'GET /v1/reconcile',
+  'GET /v1/maintenance-report',
   'GET /v1/update',
   'GET /v1/update-channel',
   'POST /v1/update-channel',
@@ -923,7 +925,7 @@ async function serveUpdaterRequest(
           ? error.status
           : error instanceof SyntaxError
             ? 400
-            : (error as Error).message.includes('owns the update journal')
+            : journalBusy(error)
               ? 409
               : 503;
       res.writeHead(status).end(
@@ -969,15 +971,12 @@ async function serveUpdaterRequest(
     }
     return;
   }
+  if (path === '/v1/maintenance-report') {
+    res.writeHead(200).end(JSON.stringify(await readMaintenanceReport(options.managedRoot)));
+    return;
+  }
+  // Keep drift names separate from the exact-key deployment envelope.
   if (path === '/v1/reconcile') {
-    // A separate route, and NOT a field on `/v1/deployment`, for the same reason
-    // `/v1/agent-seed` is separate: that payload is parsed with exact key counts
-    // on the Server side, and a cutover deliberately runs two Server generations
-    // at once — widening it would make the outgoing generation reject the
-    // authority it is handing over to.
-    //
-    // Values are never included. A drift report names `DATABASE_URL`; it does not
-    // say what either side thinks `DATABASE_URL` is.
     res.writeHead(200).end(JSON.stringify(options.reconcile ?? { status: 'unknown' }));
     return;
   }

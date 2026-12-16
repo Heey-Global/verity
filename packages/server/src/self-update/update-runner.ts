@@ -1,3 +1,4 @@
+import { recoverRetirement, refreshRetirementFence } from './retirement.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DockerError, type DockerClient } from '../docker.js';
 import {
@@ -41,6 +42,7 @@ import { openActivationGate } from './activation-gate.js';
 import {
   MANAGED_GATEWAY_CONTROL_SOCKET,
   waitForManagedGatewayStatus,
+  readManagedGatewayStatus,
   switchManagedGatewayBackend,
 } from './managed-gateway-control.js';
 import { readManagedDeployment } from './managed-deployment.js';
@@ -245,6 +247,8 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
     await withUpdateJournalLease(options.managedRoot, async () => {
       let current = await readUpdateJournal(options.managedRoot);
       if (current === null) throw new Error('update journal disappeared before companion handoff');
+      if (current.phase === 'committed' || current.phase === 'reconciling-companions')
+        await refreshRetirementFence(options.managedRoot, options.docker, current);
       if (current.phase === 'committed') {
         current = await advanceCompanionReconciliation(
           options.managedRoot,
@@ -605,6 +609,16 @@ export async function recoverManagedUpdater(
         }
         reconcile = verdict(reconciled);
         reportDrift(reconcile);
+        if (journal?.phase === 'completed') {
+          const gateway = options.cutover?.gateway;
+          const socket = options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET;
+          await recoverRetirement(
+            options.managedRoot,
+            options.docker,
+            () => (gateway ? gateway.status() : readManagedGatewayStatus(socket)),
+            options.cutover?.standby,
+          ).catch(() => (options.log ?? defaultLog)('Server retirement deferred'));
+        }
         await reconcileManagedControlPlaneRunner(companion);
         return;
       }

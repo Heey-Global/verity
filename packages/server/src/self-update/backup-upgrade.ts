@@ -3,6 +3,7 @@ import type { UpdatePreparationDocker } from './docker-update-preparation.js';
 import { readManagedDeployment } from './managed-deployment.js';
 import { createOfficialImageVerifier } from './update-runner.js';
 import {
+  RetirementPendingError,
   archiveUpdateJournal,
   beginUpdate,
   readHighestGeneration,
@@ -60,4 +61,21 @@ export async function scheduleLegacyBackupUpgrade(options: {
     });
     return true;
   });
+}
+
+// Called on the exclusive runner queue at startup and after retirement passes.
+// Only an outstanding retirement should defer the one-time startup decision.
+export function legacyBackupScheduler(options: Parameters<typeof scheduleLegacyBackupUpgrade>[0]) {
+  let pending = true;
+  return async () => {
+    if (!pending) return false;
+    pending = false;
+    try {
+      return await scheduleLegacyBackupUpgrade(options);
+    } catch (error) {
+      if (!(error instanceof RetirementPendingError)) throw error;
+      pending = true;
+      return false;
+    }
+  };
 }

@@ -1,3 +1,4 @@
+import { standbyDirectiveForPhase } from './standby-directive.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { StandbyDirectiveClient } from './server-update-controller.js';
 import type { StandbyDirective, StandbyDirectiveState } from './standby-directive.js';
@@ -274,3 +275,17 @@ describe('startStandbyFollower', () => {
     }
   });
 });
+
+it.each(['committed', 'reconciling-companions', 'completed'])(
+  'keeps the predecessor quiesced after updater restart at %s',
+  async (phase) => {
+    const lifecycle = fakeLifecycle('quiesced');
+    const client = fakeClient(directive(standbyDirectiveForPhase(phase, false)));
+    await createStandbyFollower({ client, lifecycle }).step();
+    expect(lifecycle.calls).toEqual([]);
+    expect(client.acknowledged).toEqual([{ operationId: 'generation-2', state: 'quiesced' }]);
+    const active = fakeLifecycle('serving');
+    await createStandbyFollower({ client, lifecycle: active, operationId: 'generation-2' }).step();
+    expect(active.calls).toEqual([]);
+  },
+);
