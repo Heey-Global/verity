@@ -79,7 +79,11 @@ export function installEmbeddedDockerGc(
   if (projectDocker !== undefined && config.dockerGc !== false) {
     let nativeMaintenanceRequested: string | null = null;
     let cacheHelperProjectOffset = 0;
-    const retireProjectContainers = async (cacheHelpersOnly: boolean, capacityOnly = false) => {
+    const retireProjectContainers = async (
+      cacheHelpersOnly: boolean,
+      capacityOnly = false,
+      lowDisk = false,
+    ) => {
       const removed =
         cacheHelpersOnly || capacityOnly
           ? []
@@ -89,7 +93,9 @@ export function installEmbeddedDockerGc(
         docker: projectDocker,
         ...(cacheHelpersOnly || capacityOnly
           ? boundedContainerRetirement(cacheHelpersOnly, cacheHelperProjectOffset, capacityOnly)
-          : {}),
+          : // The periodic pass found the disk low: without this it kept every
+            // superseded stopped sandbox for a full day while reporting lowDisk.
+            { capacityPressure: lowDisk }),
         listProjects: () => eventStore.listProjects(),
         withProjectMutation: (id, run) =>
           provisioner.withProjectExclusiveMutation(id, () =>
@@ -145,7 +151,7 @@ export function installEmbeddedDockerGc(
         report.nativeRequestedAt = nativeMaintenanceRequested;
         onReport(report);
       },
-      retireContainers: () => retireProjectContainers(false),
+      retireContainers: (lowDisk) => retireProjectContainers(false, false, lowDisk === true),
       retireCacheHelpers: () => retireProjectContainers(true),
       retireCapacityContainers: () => retireProjectContainers(false, true),
       imageReferences,

@@ -629,6 +629,28 @@ describe('runDockerGc', () => {
     expect(docker.removedVolumes).toEqual([]);
   });
 
+  // Observed: a pass reported lowDisk and removed nothing, because stopped-
+  // container retirement never learned about the pressure and kept every
+  // superseded sandbox for its full day.
+  it.each([
+    [1, true],
+    [500, false],
+  ])('tells container retirement whether the disk is low (%i GiB free)', async (free, low) => {
+    const retireContainers = vi.fn<NonNullable<DockerGcDeps['retireContainers']>>(async () => ({
+      removed: [],
+      errors: [],
+    }));
+    const report = await runDockerGc(
+      deps(fakeDocker({}), {
+        retireContainers,
+        freeBytes: () => Promise.resolve(free * 1024 ** 3),
+        policy: { lowDiskFreeBytes: 40 * 1024 ** 3 },
+      }),
+    );
+    expect(report.lowDisk).toBe(low);
+    expect(retireContainers).toHaveBeenCalledWith(low);
+  });
+
   it('skips a resource that fails and still sweeps the rest', async () => {
     const docker = fakeDocker({
       images: [
@@ -1053,8 +1075,34 @@ it('reports unique managed image pins from stopped containers without counting f
     ],
   });
   const report = await runDockerGc(deps(docker));
-  expect(report.stoppedContainerPins).toEqual({ images: 1, containers: 2, estimatedBytes: 123 });
+  expect(report.stoppedContainerPins).toEqual({
+    images: 1,
+    containers: 2,
+    estimatedBytes: 123,
+    // The project's newest image is kept with or without its stopped container.
+    reclaimableBytes: 0,
+  });
   expect(report.keptImageReasons[0]?.containers).toEqual(['one', 'two']);
+});
+
+// Observed: 24 GB "pinned" read as space the pass failed to free, although most
+// of it was each project's current image, which retention keeps regardless.
+it('separates superseded pinned images from current ones', async () => {
+  const docker = fakeDocker({
+    images: [
+      image({ id: 'new', repoTags: ['verity-devc-org-repo:new'], created: 300, size: 10 }),
+      image({ id: 'old', repoTags: ['verity-devc-org-repo:old'], created: 100, size: 7 }),
+      image({ id: 'solo', repoTags: ['verity-devc-org-other:a'], created: 100, size: 5 }),
+    ],
+    containers: [
+      { id: 'stale', imageId: 'old', state: 'exited' },
+      { id: 'current', imageId: 'solo', state: 'exited' },
+      { id: 'live', imageId: 'new', state: 'running' },
+    ],
+  });
+  const report = await runDockerGc(deps(docker, { policy: { keepImagesPerRepo: 1 } }));
+  expect(report.stoppedContainerPins).toMatchObject({ estimatedBytes: 12, reclaimableBytes: 7 });
+  expect(docker.removedImages).toEqual([]);
 });
 
 it('retires cache helpers before capacity image inventory without full maintenance', async () => {

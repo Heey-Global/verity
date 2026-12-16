@@ -121,3 +121,53 @@ describe('runDockerGc kept image reasons', () => {
     expect(schema.parse(report.keptImageReasons)).toEqual(report.keptImageReasons);
   });
 });
+
+// Observed: under disk pressure a 5.9 GB build stayed as a "generation" although
+// its project selected and ran another image of the same repository.
+describe('unselected generations under disk pressure', () => {
+  const HOUR = 3_600;
+  const now = 10 * HOUR * 1000;
+  const repo = (id: string, tag: string, created: number) =>
+    image({ id, repoTags: [`verity-devc-acme-web:${tag}`], created, size: 6 });
+  const plan = (
+    images: DockerImageSummary[],
+    selected: string[],
+    pressure: boolean,
+    projectImages = true,
+  ) =>
+    planImageRetention({
+      images,
+      inUseImageIds: new Set(),
+      keepPerRepo: 1,
+      ...(projectImages
+        ? {
+            projectImages: {
+              refs: new Set(selected),
+              repositories: new Set(['verity-devc-acme-web']),
+            },
+          }
+        : {}),
+      dropUnselectedGenerations: pressure,
+      now,
+    }).plan.map((entry) => entry.imageId);
+
+  const built = [repo('newest', 'n', 8 * HOUR), repo('chosen', 'c', 2 * HOUR)];
+
+  it('drops the newest build when the project selects an older one', () => {
+    expect(plan(built, ['verity-devc-acme-web:c'], true)).toEqual(['newest']);
+    expect(plan(built, ['verity-devc-acme-web:c'], false)).toEqual([]);
+  });
+
+  it('keeps a build younger than an hour, which may be on its way to the project', () => {
+    const young = [repo('newest', 'n', 10 * HOUR - 60), repo('chosen', 'c', 2 * HOUR)];
+    expect(plan(young, ['verity-devc-acme-web:c'], true)).toEqual([]);
+  });
+
+  it('keeps the only generation of a repository nothing selects', () => {
+    expect(plan(built, [], true)).toEqual(['chosen']);
+  });
+
+  it('keeps it without the projects’ selections', () => {
+    expect(plan(built, [], true, false)).toEqual(['chosen']);
+  });
+});

@@ -305,6 +305,110 @@ it('uses a workspace recovery reference to release an unchanged copy and its inv
   await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
+/** The project root's own installation, identical to the fixture's package content. */
+async function rootInstallation(f: Awaited<ReturnType<typeof fixture>>, content = 'baseline') {
+  const modules = join(dirname(dirname(dirname(dirname(dirname(f.copy))))), 'node_modules');
+  await mkdir(join(modules, 'package'), { recursive: true });
+  await writeFile(join(modules, 'package', 'file.js'), content);
+  return modules;
+}
+
+it('releases a receipt-less copy identical to the root installation', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, '.verity-install.json'));
+  await rm(dirname(f.central), { recursive: true });
+  await rootInstallation(f);
+  await f.reclaim();
+  expect(f.report.blockers).toEqual([]);
+  expect(f.report.dependenciesRemoved).toEqual([f.copy]);
+});
+
+it('releases a receipt-less copy identical to a sealed central inventory', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, '.verity-install.json'));
+  await rootInstallation(f, 'a different root installation');
+  await f.reclaim();
+  expect(f.report.blockers).toEqual([]);
+  expect(f.report.dependenciesRemoved).toEqual([f.copy]);
+});
+
+it('holds a receipt-less copy that matches no reference by name', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, '.verity-install.json'));
+  await writeFile(join(f.copy, 'package', 'file.js'), 'local patch');
+  await rootInstallation(f);
+  await f.reclaim();
+  expect(f.report.dependenciesRemoved).toEqual([]);
+  expect(f.report.blockers).toEqual([
+    {
+      path: f.copy,
+      reason: 'Preserved dependencies have no installation receipt and match no reference',
+    },
+  ]);
+  expect(await readFile(join(f.copy, 'package', 'file.js'), 'utf8')).toBe('local patch');
+});
+
+it('compares only the newest sealed inventories with a receipt-less copy', async () => {
+  const f = await fixture();
+  await rm(join(f.copy, '.verity-install.json'));
+  const old = new Date(Date.now() - 86_400_000);
+  await utimes(join(f.central, '.verity-install.json'), old, old);
+  for (let i = 0; i < 8; i++) {
+    const identity = String(i).repeat(64);
+    const modules = join(dirname(dirname(f.central)), identity, 'node_modules');
+    await mkdir(join(modules, 'package'), { recursive: true });
+    await writeFile(join(modules, 'package', 'file.js'), 'another version');
+    await writeFile(join(modules, '.verity-install.json'), JSON.stringify({ identity }));
+  }
+  await f.reclaim();
+  expect(f.report.dependenciesRemoved).toEqual([]);
+  expect(f.report.blockers).toEqual([
+    {
+      path: f.copy,
+      reason: 'Preserved dependencies have no installation receipt and match no reference',
+    },
+  ]);
+});
+
+it('falls back to the root installation when the receipted inventory is gone', async () => {
+  const f = await fixture();
+  await rm(dirname(f.central), { recursive: true });
+  await rootInstallation(f);
+  await f.reclaim();
+  expect(f.report.blockers).toEqual([]);
+  expect(f.report.dependenciesRemoved).toEqual([f.copy]);
+});
+
+it.each([false, true])(
+  'holds a copy by name when its inventory and the root installation are gone (nested=%s)',
+  async (nested) => {
+    const f = await fixture();
+    if (nested) {
+      // The sidecar's workspace tree remains while the inventory's own tree is gone.
+      const treePath = 'packages/source/node_modules';
+      await mkdir(join(dirname(f.central), treePath), { recursive: true });
+      await rm(join(f.copy, '.verity-install.json'));
+      const directory = dirname(f.copy) + '-activation';
+      await mkdir(directory);
+      await writeFile(
+        join(directory, basename(f.copy) + '.json'),
+        JSON.stringify({ identity: 'a'.repeat(64), treePath }),
+      );
+    }
+    await rm(f.central, { recursive: true });
+    await f.reclaim();
+    expect(f.report.dependenciesRemoved).toEqual([]);
+    expect(f.report.blockers).toEqual([
+      {
+        path: f.copy,
+        reason:
+          'Central installation for preserved dependencies is unavailable and no other reference matches',
+      },
+    ]);
+    expect(await readFile(join(f.copy, 'package', 'file.js'), 'utf8')).toBe('baseline');
+  },
+);
+
 it('records successful collection when the diagnostic marker cannot be removed', async () => {
   const f = await fixture();
   const marker = join(dirname(f.copy) + '-activation', basename(f.copy) + '.json');

@@ -57,6 +57,10 @@ export function publishProgressSummary(input: unknown): PublishProgressSummary |
 }
 
 export const EXIT_PLAN_MODE_TITLE = 'Approve this plan and start implementing?';
+/** Shown on every `ExitPlanMode` card, including one whose input no summariser reads:
+ *  approving it still ends plan mode. */
+export const EXIT_PLAN_MODE_CAVEAT =
+  'Approving ends plan mode: the agent starts implementing this plan and may change files.';
 
 /** Claude Code's `ExitPlanMode`: approving it ends plan mode, so the agent starts
  *  implementing the plan and may change files. The plan is Markdown. */

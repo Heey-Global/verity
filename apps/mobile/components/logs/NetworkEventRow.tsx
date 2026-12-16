@@ -72,7 +72,7 @@ export function NetworkEventRow({
               title="Valid"
               subtitle={
                 event.payload.duration === 'for_now'
-                  ? 'Until the session ends or the sandbox restarts'
+                  ? 'Whole project, until its session ends'
                   : 'Until someone removes it'
               }
             />

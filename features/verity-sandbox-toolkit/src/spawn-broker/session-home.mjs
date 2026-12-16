@@ -400,6 +400,8 @@ export async function reclaimPackageCaches(request, options) {
   };
   const budget = { entries: 0, deadline: Date.now() + 15_000 };
   let safeHomes = true;
+  // One blocker per pass, not one identical line per retained home.
+  let unownedHomes = 0;
   try {
     const directory = join(options.runtimeDir ?? DEFAULT_RUNTIME_DIR, 'session-homes');
     const metadata = await lstat(directory).catch((error) => {
@@ -420,16 +422,19 @@ export async function reclaimPackageCaches(request, options) {
       for await (const entry of entries) {
         if (++budget.entries > 100_000 || Date.now() > budget.deadline)
           throw new Error('package cache inventory limit');
-        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join(directory, entry.name))) {
-          report.legacyBytes = null;
-          block('session home ownership is unknown');
-        }
+        if (/^[a-f0-9]{64}$/u.test(entry.name) && !owned.has(join(directory, entry.name)))
+          unownedHomes++;
       }
     }
   } catch (error) {
     safeHomes = false;
     report.legacyBytes = null;
     block(error.message);
+  }
+  if (unownedHomes > 0) {
+    report.legacyBytes = null;
+    report.unownedSessionHomes = unownedHomes;
+    block('session home ownership is unknown');
   }
   for (const home of safeHomes ? homes : []) {
     let lease;

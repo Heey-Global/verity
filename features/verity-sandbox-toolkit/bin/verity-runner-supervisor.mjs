@@ -1424,7 +1424,7 @@ async function reclaimPackageCachesPage(runtimeDir, request) {
         return await brokerStorageRequest({
           protocolVersion: 1,
           kind: "reclaim-package-caches",
-          sessionIds: unknown ? [] : request.sessionIds.filter((id) => !scan.busy.has(id)),
+          sessionIds: request.sessionIds.filter((id) => !scan.busy.has(id)),
           maxBytes: request.maxBytes
         });
       });

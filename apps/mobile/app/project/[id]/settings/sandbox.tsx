@@ -520,7 +520,8 @@ function SandboxSection({
       icon: 'refresh-cw',
       accessibilityLabel: 'Rebuild project image',
       loading: working === 'rebuild',
-      disabled: working !== undefined,
+      // Also a rebuild another device started: the server would only refuse it.
+      disabled: working !== undefined || rebuilding,
       onPress: rebuild,
     });
 

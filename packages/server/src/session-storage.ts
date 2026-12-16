@@ -38,6 +38,9 @@ const WEEK = 7 * 24 * 60 * 60_000;
 const IDLE_DEPENDENCIES = 3 * 24 * 60 * 60_000;
 /** Spacing of the follow-up passes after one stopped at its 60-second budget. */
 const CONTINUE_AFTER = 15 * 60_000;
+/** How long one project's mutation may wait for an existing owner before the
+ *  pass skips that project; the pass budget alone let one busy project use it all. */
+const PROJECT_WAIT = 10_000;
 const inputs =
   /(^|\/)(package.json|package-lock.json|npm-shrinkwrap.json|yarn.lock|pnpm-lock.yaml|pnpm-workspace.yaml|\.npmrc)$/;
 export interface SessionStoragePassSummary {
@@ -340,6 +343,8 @@ export class SessionStorage {
       /** Delay before a pass cut short at its budget continues on its own;
        *  0 disables continuation. */
       continueAfterMs?: number;
+      /** Cap on one project's wait for its mutation; defaults to 10 s. */
+      projectWaitMs?: number;
       /** One line per pass. Without it a pass that removes nothing and one that
        *  never finishes look the same from outside. */
       log?: (summary: SessionStoragePassSummary) => void;
@@ -698,6 +703,11 @@ export class SessionStorage {
       // directory differently from the stored worktree path.
       const canonical = (path: string) => realpath(path).catch(() => resolve(path));
       const managedRoot = await canonical(join(this.deps.root(project), '.verity-sessions'));
+      // Each mutation waits for an existing owner under its own cap, inside the
+      // pass budget. A wait that reaches it skips the rest of this project.
+      const projectWait = this.deps.projectWaitMs ?? PROJECT_WAIT;
+      const waitSignal = () => AbortSignal.any([signal, AbortSignal.timeout(projectWait)]);
+      let skipped = false;
       for (const session of owned) {
         if (signal.aborted) return;
         this.sessionCursors.set(project.id, session.sessionId);
@@ -741,11 +751,14 @@ export class SessionStorage {
             !proofCandidate && this.deps.mutateSession && project.state === 'active'
               ? this.deps.mutateSession
               : this.deps.mutate;
+          const wait = waitSignal();
+          let started = false;
           try {
             await mutate(
               project.id,
               session.sessionId,
               async () => {
+                started = true;
                 if (this.blocked(project.id, session.sessionId)) return;
                 const fresh = (await this.deps.listSessions()).find(
                   (s) => s.sessionId === session.sessionId,
@@ -766,9 +779,10 @@ export class SessionStorage {
                   ),
                 );
               },
-              signal,
+              wait,
             );
           } catch (error) {
+            if (!started && wait.aborted && !signal.aborted) skipped = true;
             report.blockers.push({
               path: session.worktree,
               reason: error instanceof Error ? error.message : String(error),
@@ -776,13 +790,15 @@ export class SessionStorage {
           }
         });
         if (!claimed.ran) report.sessions.busy++;
+        if (skipped) break;
       }
-      if (!signal.aborted) this.sessionCursors.delete(project.id);
+      if (!signal.aborted && !skipped) this.sessionCursors.delete(project.id);
       // Orphans are registered Git worktrees, never directory-name guesses. A
       // project whose checkout has no Git directory (a Documents-only local
       // project) has no registrations: asking Git only produced a failure.
       if (
         !signal.aborted &&
+        !skipped &&
         !this.blocked(project.id, null) &&
         (await exists(join(resolve(this.deps.root(project)), '.git')).catch(() => true))
       )
@@ -826,7 +842,7 @@ export class SessionStorage {
                 if (!this.deps.dryRun) await atomicJson(journal, current);
               });
             },
-            signal,
+            waitSignal(),
           );
         } catch (error) {
           report.blockers.push({
@@ -1100,12 +1116,26 @@ export class SessionStorage {
       (typeof identity !== 'string' || !/^[a-f0-9]{64}$/u.test(identity))
     )
       throw new Error('Private dependencies have an invalid installation receipt');
+    const rootModules = join(root, 'node_modules');
     const central =
       typeof identity === 'string'
         ? join(root, '.git', 'verity-dependencies', identity, 'node_modules')
-        : join(root, 'node_modules');
+        : rootModules;
+    const missing =
+      typeof identity === 'string' && !(await matchesGeneration(central, receipt?.generation));
+    // Legacy receipts can still use the project's matching installation. A
+    // generation-bound receipt must never fall back to a later installation.
+    let reference = central;
+    if (missing && receipt?.generation === undefined && (await exists(rootModules))) {
+      if ((await realpath(rootModules)) !== rootModules)
+        throw new Error('Private dependency reference is unavailable or symlinked');
+      const project = (await readBoundedJson(join(rootModules, '.verity-install.json'), 4096)) as
+        { identity?: unknown; generation?: unknown } | undefined;
+      if (project?.identity === identity && project?.generation === undefined)
+        reference = rootModules;
+    }
     let bytes: number;
-    if (typeof identity === 'string' && !(await matchesGeneration(central, receipt?.generation))) {
+    if (missing && reference === central) {
       const observation: InventoryObservation = { identity, reason: 'unverified', usage: usage() };
       (report.inventoryProofs ??= []).push(observation);
       const config = this.deps.proofs;
@@ -1141,12 +1171,14 @@ export class SessionStorage {
       if (config.mode !== 'enforce')
         throw new Error('Dependency proof verified in observation mode');
     } else {
-      if ((await realpath(central)) !== central)
+      if (!(await exists(reference)))
+        throw new Error('Private dependency reference is unavailable');
+      if ((await realpath(reference)) !== reference)
         throw new Error('Private dependency reference is unavailable or symlinked');
-      const workspaceLinks = await workspaceDependencyLinks(path, dirname(central), root);
-      bytes = await compareDependencyTrees(modules, central, signal, {
+      const workspaceLinks = await workspaceDependencyLinks(path, dirname(reference), root);
+      bytes = await compareDependencyTrees(modules, reference, signal, {
         local: modules,
-        shared: central,
+        shared: reference,
         workspaceLinks,
       });
     }
