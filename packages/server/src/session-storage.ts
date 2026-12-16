@@ -1,3 +1,4 @@
+import { scanOrphans } from './session-storage-orphans.js';
 import { blockerUsage, sampleUsage } from './session-storage-usage.js';
 import { restoreSweep, saveSweep } from './session-storage-checkpoint.js';
 import {
@@ -893,61 +894,62 @@ export class SessionStorage {
       // Orphans are registered Git worktrees, never directory-name guesses. A
       // project whose checkout has no Git directory (a Documents-only local
       // project) has no registrations: asking Git only produced a failure.
-      if (
-        !signal.aborted &&
-        !skipped &&
-        !this.blocked(project.id, null) &&
-        (await exists(join(resolve(this.deps.root(project)), '.git')).catch(() => true))
-      )
-        try {
-          await this.deps.mutate(
-            project.id,
-            undefined,
-            async () => {
-              if (this.blocked(project.id, null)) return;
-              await this.deps.withGit(project, async (git) => {
-                const root = resolve(this.deps.root(project));
-                const journal = join(root, '.git', 'verity-storage', 'orphans.json');
-                const old = JSON.parse((await optionalFile(journal)) ?? '{}') as Record<
-                  string,
-                  number
-                >;
-                const current: Record<string, number> = {};
-                // A legacy Documents session's code lives in a sibling that no row names
-                // until the session is converted; it is never an orphan.
-                const live = new Set(
-                  (await this.deps.listSessions()).flatMap((s) => {
-                    const code = legacySessionCodePath(s.worktree, s.sessionId);
-                    return code ? [s.worktree, code] : [s.worktree];
-                  }),
-                );
-                for (const path of (await this.registrations(root, git)).keys()) {
-                  if (dirname(path) !== join(root, '.verity-sessions') || live.has(path)) continue;
-                  const since = old[path];
-                  current[path] =
-                    typeof since === 'number' && Number.isFinite(since) && since > 0 ? since : now;
-                  if (now - current[path] < WEEK) continue;
-                  try {
-                    await this.reclaim(project, path, null, git, report, signal, true, true, true);
-                  } catch (error) {
-                    report.blockers.push({
-                      path,
-                      reason: error instanceof Error ? error.message : String(error),
-                    });
-                  }
-                }
-                if (!this.deps.dryRun) await atomicJson(journal, current);
-              });
-            },
-            waitSignal(),
-          );
-        } catch (error) {
+      if (signal.aborted || skipped) continue;
+      const projectRoot = resolve(this.deps.root(project));
+      if (!(await exists(join(projectRoot, '.git')).catch(() => true))) {
+        if (tracking) this.visited.add(orphanKey);
+        continue;
+      }
+      const checkHold = () => {
+        const held = this.blocked(project.id, null);
+        if (held)
           report.blockers.push({
-            path: this.deps.root(project),
-            reason: error instanceof Error ? error.message : String(error),
+            path: projectRoot,
+            reason: typeof held === 'string' ? held : 'Project held',
           });
-        }
-      if (tracking && !skipped && !signal.aborted) this.visited.add(orphanKey);
+        return held;
+      };
+      if (checkHold()) continue;
+      try {
+        await this.deps.mutate(
+          project.id,
+          undefined,
+          async () => {
+            if (checkHold()) return;
+            await this.deps.withGit(project, async (git) => {
+              const root = resolve(this.deps.root(project));
+              const journal = join(root, '.git', 'verity-storage', 'orphans.json');
+              const old = JSON.parse((await optionalFile(journal)) ?? '{}') as Record<
+                string,
+                number
+              >;
+              const current = await scanOrphans({
+                root,
+                projectId: project.id,
+                now,
+                grace: WEEK,
+                old,
+                sessions: await this.deps.listSessions(),
+                paths: (await this.registrations(root, git)).keys(),
+                visited: tracking ? this.visited : new Set<string>(),
+                signal,
+                reclaim: (path) =>
+                  this.reclaim(project, path, null, git, report, signal, true, true, true),
+                blockers: report.blockers,
+              });
+              if (!current) return;
+              if (!this.deps.dryRun) await atomicJson(journal, current);
+              if (tracking) this.visited.add(orphanKey);
+            });
+          },
+          waitSignal(),
+        );
+      } catch (error) {
+        report.blockers.push({
+          path: this.deps.root(project),
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
     if (signal.aborted) return;
     if (

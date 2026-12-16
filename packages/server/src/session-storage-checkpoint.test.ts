@@ -169,3 +169,70 @@ it.each([true, false])('completes deferred orphan work with persistence %s', asy
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('retries held and failed orphan scans before completing a cycle', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    mkdirSync(join(root, '.git'));
+    let held = true,
+      attempts = 0;
+    const service = new SessionStorage({
+      checkpoint: join(root, 'checkpoint'),
+      continueAfterMs: 0,
+      root: () => root,
+      listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
+      listSessions: async () => [],
+      activity: async () => null,
+      mutate: async (_, __, op) => {
+        if (!attempts++) throw new Error('mutation timeout');
+        await op();
+      },
+      withGit: async (_, run) => run(async () => ''),
+      pr: async () => null,
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      () => held,
+    );
+    await service.runOnce();
+    expect(service.lastReport?.completed).not.toBe(true);
+    held = false;
+    await service.runOnce();
+    expect(service.lastReport?.completed).not.toBe(true);
+    await service.runOnce();
+    expect(service.lastReport?.completed).toBe(true);
+    expect(attempts).toBe(2);
+    await service.stop();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('resumes expensive orphan attempts without publishing a partial grace journal', async () => {
+  const { scanOrphans } = await import('./session-storage-orphans.js');
+  const paths = ['a', 'b'].map((id) => join('/repo', '.verity-sessions', id));
+  const old = Object.fromEntries(paths.map((path) => [path, 1]));
+  const visited = new Set<string>();
+  const seen: string[] = [];
+  for (let pass = 0; pass < 2; pass++) {
+    const controller = new AbortController();
+    const journal = await scanOrphans({
+      root: '/repo',
+      projectId: 'p',
+      now: 100,
+      grace: 10,
+      old,
+      paths,
+      sessions: [],
+      visited,
+      signal: controller.signal,
+      blockers: [],
+      reclaim: async (path) => {
+        seen.push(path);
+        if (!pass) controller.abort();
+      },
+    });
+    expect(journal).toEqual(pass ? old : undefined);
+  }
+  expect(seen).toEqual(paths);
+});
