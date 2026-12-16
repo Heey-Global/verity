@@ -233,3 +233,17 @@ For rollout validation record the live image digests, follow distinct session
 coverage for two complete cycles across a managed restart, and reconcile
 each outcome with claims and holds. Check capacity over the retention window.
 A pass counter or a fall in free-space use cannot establish eligibility.
+
+### Recovering a withdrawn inventory
+
+If a shared file becomes writable, the helper moves the suspect inventory into
+a `.quarantined-<identity>-<uuid>` directory in the central dependency cache.
+Retry the managed installation to prepare clean packages. Use
+`verity dependencies recovery` in each affected checkout to locate preserved
+edits. Compare them with the withdrawn contents before restoring changes to a
+private installation. A successful reinstall alone cannot establish that all
+edits survived. Quarantine can consume additional capacity and is excluded
+from automatic rotation. Keep the directory until an administrator has
+verified independent recovery of every private change and checked all
+references. Disposal requires separate authorization. Discarding a checkout's
+recovery copy does not release the quarantined directory.

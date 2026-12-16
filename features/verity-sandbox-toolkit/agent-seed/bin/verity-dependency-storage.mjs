@@ -102,7 +102,13 @@ export async function recordActivation(
   const record = activationPath(gitDir, scope);
   // A workspace dropped from the new lockfile can still have local packages.
   // Transfer its reference before replacing the only journal that names it.
+  const hadRecord = lstatSync(record, { throwIfNoEntry: false });
   const prior = readSmallJson(record, 1024 * 1024);
+  if (
+    hadRecord &&
+    (![2, 3].includes(prior?.version) || typeof prior?.trees?.node_modules?.key !== 'string')
+  )
+    throw recoveryInspectionError(record);
   const replaced = new Set([...trees.keys()].map((path) => relative(root, path)));
   const omitted = Object.entries(prior?.trees ?? {}).filter(
     ([path]) => !replaced.has(path) && !destinationAbsent(root, path),
