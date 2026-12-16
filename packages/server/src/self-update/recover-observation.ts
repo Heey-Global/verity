@@ -17,8 +17,13 @@ import {
 export function afterActivation(
   phase: UpdateJournal['phase'],
 ): phase is
-  'checking-candidate' | 'draining-gateway' | 'switching-gateway' | 'observing-candidate' {
+  | 'activating-candidate'
+  | 'checking-candidate'
+  | 'draining-gateway'
+  | 'switching-gateway'
+  | 'observing-candidate' {
   return [
+    'activating-candidate',
     'checking-candidate',
     'draining-gateway',
     'switching-gateway',
@@ -67,6 +72,13 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
 
     const deployment = await readManagedDeployment(managedRoot);
     const { generation, deploymentId, targetDigest } = journal;
+    // Before the seal changes, activation still owns the previous image.
+    if (
+      journal.phase === 'activating-candidate' &&
+      deployment.managed &&
+      deployment.spec.image !== targetDigest
+    )
+      return;
     const operationId = generationOperationId(generation);
     if (
       !deployment.managed ||
@@ -141,7 +153,7 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     if (!lost) {
       if (!(await verify(containerId)).running) await docker.startContainer(containerId);
       if (!(await verify(containerId)).running) throw new Error('Candidate failed to restart');
-      await activate();
+      if (journal.phase !== 'activating-candidate') await activate();
       return;
     }
     const result = await reconcileManagedServer({
@@ -159,7 +171,7 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
       !(await unavailable())
     )
       throw new Error('Replacement Server changed during recovery');
-    await activate();
+    if (journal.phase !== 'activating-candidate') await activate();
     if (result.containerId !== containerId)
       await replaceRecoveredServer(managedRoot, journal, result.containerId, journal.phase);
   });

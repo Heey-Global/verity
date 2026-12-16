@@ -1077,8 +1077,7 @@ describe('updater startup recovery', () => {
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
   });
 
-  /** Preparation done, sealed image advanced, standby disposed — and then the
-   *  Updater dies before the old container is removed. */
+  /** Simulate a crash after sealing the image but before retiring the predecessor. */
   async function killedDuringActivation(generation = 0) {
     const { root, daemon, oldContainerId } = await adoptedDeployment('update-runner-recovery');
     await journalled(root, 'request-1', generation);
@@ -1114,14 +1113,15 @@ describe('updater startup recovery', () => {
     'running',
     'dead',
     'dead-candidate',
+    'activating',
     'checking',
     'draining',
     'switching',
   ])('recovers observation with a missing predecessor and %s candidate', async (mode) => {
-    const foreign = mode === 'foreign';
     const { root, daemon, oldContainerId } = await killedDuringActivation(mode === 'older' ? 1 : 0);
     const store = createUpdateJournalCutoverStore(root, oldContainerId);
     await store.runExclusive(async () => {
+      if (mode === 'activating') return;
       await store.transition('activating-candidate', 'checking-candidate');
       if (mode === 'checking') return;
       await store.transition('checking-candidate', 'draining-gateway');
@@ -1162,7 +1162,7 @@ describe('updater startup recovery', () => {
       });
       await daemon.docker.stopContainer(old.id);
     }
-    if (foreign)
+    if (mode === 'foreign')
       await daemon.docker.createContainer({
         ...spec,
         labels: { ...spec.labels, 'verity.generation': '2' },
@@ -1173,7 +1173,7 @@ describe('updater startup recovery', () => {
     if (mode === 'running') expect(activate).toHaveBeenCalled();
     const current = await readUpdateJournal(root);
     expect(daemon.find(MANAGED_SERVER_NAME)).toBeUndefined();
-    if (foreign) {
+    if (mode === 'foreign') {
       expect(current?.candidate?.containerId).toBe(lost);
       expect(current?.phase).toBe('observing-candidate');
       return;

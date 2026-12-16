@@ -1,6 +1,6 @@
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { rollbackTargetPrefix } from './update-journal.js';
+import { archivedIncumbent, rollbackTargetPrefix } from './update-journal.js';
 import type { DockerClient } from '../docker.js';
 import { readHostDiagnosticsCapability } from './host-diagnostics.js';
 import {
@@ -521,7 +521,12 @@ export async function dockerStandbyPromotion(
       ? []
       : (await readdir(options.managedRoot)).filter((entry) => entry.startsWith(prefix));
     const previous =
-      resolvedOldHost ?? (names.length === 1 ? names[0]?.slice(prefix.length) : undefined);
+      resolvedOldHost ??
+      (names.length === 1
+        ? names[0]?.slice(prefix.length)
+        : names.length === 0
+          ? await archivedIncumbent(options.managedRoot, journal)
+          : undefined);
     if (host === previous) {
       const owner = await findNamed(docker, previous);
       if (owner && owner !== previousContainerId) throw new Error('Unconfirmed candidate route');
