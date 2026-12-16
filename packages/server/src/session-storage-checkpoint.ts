@@ -149,7 +149,8 @@ export function accumulateCycle(
   };
   cycle.passes++;
   // Skipped layouts are visited on every pass and say nothing about progress.
-  cycle.sessionsVisited += report.sessions.visited - (report.sessions.unmanaged ?? 0);
+  cycle.sessionsVisited +=
+    report.sessions.visited - (report.sessions.unmanaged ?? 0) - (report.retries ?? 0);
   cycle.dependenciesRemoved += report.dependenciesRemoved.length;
   cycle.worktreesRetired += report.worktreesRetired.length;
   cycle.dependencyBytesRemoved += report.comparedDependencyBytes;

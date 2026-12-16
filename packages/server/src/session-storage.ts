@@ -121,6 +121,7 @@ export interface SessionStorageCycle {
 }
 
 export interface SessionStorageReport {
+  retries?: number;
   earlierBlockers?: { path: string; reason: string }[];
   earlierTruncated?: boolean;
   proofsTruncated?: boolean;
@@ -794,6 +795,7 @@ export class SessionStorage {
               });
             continue;
           }
+          if (this.visited.has('retry:' + key)) report.retries = (report.retries ?? 0) + 1;
           const hold = this.blocked(project.id, session.sessionId);
           if (hold) {
             report.blockers.push({

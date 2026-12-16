@@ -68,6 +68,7 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
     const second = start(false);
     await second.runOnce();
     expect(second.lastReport?.completed).toBe(true);
+    expect(second.lastReport?.cycle?.sessionsVisited).toBe(2);
     expect(second.lastReport?.earlierBlockers).toEqual([]);
     expect(second.lastReport?.inventoryProofs).toEqual([]);
     expect(second.lastReport?.usageComplete).toBe(true);
@@ -233,6 +234,7 @@ it('resumes expensive orphan attempts without publishing a partial grace journal
   const old = Object.fromEntries(paths.map((path) => [path, 1]));
   const visited = new Set<string>();
   const seen: string[] = [];
+  const blockers: { path: string; reason: string }[] = [];
   for (let pass = 0; pass < 2; pass++) {
     const controller = new AbortController();
     const journal = await scanOrphans({
@@ -245,7 +247,7 @@ it('resumes expensive orphan attempts without publishing a partial grace journal
       sessions: [],
       visited,
       signal: controller.signal,
-      blockers: [],
+      blockers,
       reclaim: async (path) => {
         seen.push(path);
         if (!pass) controller.abort();
@@ -254,6 +256,7 @@ it('resumes expensive orphan attempts without publishing a partial grace journal
     expect(journal).toEqual(pass ? old : undefined);
   }
   expect(seen).toEqual(paths);
+  expect(blockers).toEqual([]);
 });
 
 it('does not starve other sessions behind a persistent project hold', async () => {

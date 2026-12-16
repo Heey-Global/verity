@@ -65,10 +65,7 @@ export async function scanOrphans(input: {
       input.blockers.push({ path, reason: 'Orphan deferred after repeated interruptions' });
     }
     visited.add(key);
-    if (signal.aborted) {
-      input.blockers.push({ path, reason: 'Orphan scan interrupted' });
-      return;
-    }
+    if (signal.aborted) return;
   }
   return current;
 }
