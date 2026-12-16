@@ -646,7 +646,9 @@ describe('standby promotion cutover', () => {
 
     await deps.quiesceCandidate(state);
     await deps.activateOld(state);
+    await daemon.docker.stopContainer(oldContainerId);
     await deps.switchGatewayToOld(state);
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
     await deps.switchGatewayToOld(state);
     expect(gateways.get(daemon)).toMatchObject({
       backend: MANAGED_SERVER_NAME,
@@ -956,15 +958,16 @@ describe('standby promotion against a Server that answers the directive', () => 
     );
     expect(gateways.get(daemon)?.maintenance).toBe(true);
   });
-  it('restores inherited maintenance when responder discovery fails', async () => {
+  it('rejects shared serving authority when responder discovery fails', async () => {
     const { root, daemon, oldContainerId } = await prepared();
     const deps = await standbyCutover(root, daemon, following());
     gateways.get(daemon)!.maintenance = true;
     vi.mocked(daemon.docker.listContainers!).mockRejectedValue(new Error('inventory unavailable'));
+    gateways.get(daemon)!.maintenance = true;
     await expect(deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'))).rejects.toThrow(
       'inventory unavailable',
     );
-    expect(gateways.get(daemon)?.maintenance).toBe(false);
+    expect(gateways.get(daemon)?.maintenance).toBe(true);
   });
 
   it('rejects a second running predecessor before accepting a shared acknowledgement', async () => {
@@ -975,9 +978,11 @@ describe('standby promotion against a Server that answers the directive', () => 
     });
     await daemon.docker.startContainer(other.id);
     const deps = await standbyCutover(root, daemon, following());
+    gateways.get(daemon)!.maintenance = true;
     await expect(deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'))).rejects.toThrow(
       'Multiple possible standby responders',
     );
+    expect(gateways.get(daemon)?.maintenance).toBe(true);
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
   });
 

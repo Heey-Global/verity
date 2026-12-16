@@ -515,6 +515,7 @@ export async function dockerStandbyPromotion(
      */
     quiesceOld: async (state) => {
       const wasInMaintenance = (await gateway.status()).maintenance;
+      let unique = !options.standby;
       try {
         if (options.standby)
           await assertSinglePredecessor(
@@ -523,6 +524,7 @@ export async function dockerStandbyPromotion(
             state.oldContainerId,
             journal.candidate?.containerId ?? state.candidateContainerId,
           );
+        unique = true;
         await rememberTarget();
         if (!wasInMaintenance) await gateway.enterMaintenance();
         await gateway.drain(gatewayDrainTimeoutMs);
@@ -544,6 +546,7 @@ export async function dockerStandbyPromotion(
         // none. So the directive is taken back first, and only a standby that
         // says it serves again reopens the Gateway.
         if (
+          unique &&
           old?.running === true &&
           old.status === 'running' &&
           (wasInMaintenance && options.standby
@@ -671,9 +674,25 @@ export async function dockerStandbyPromotion(
         throw new Error('Predecessor cannot resume');
     },
     switchGatewayToOld: async (state) => {
+      // The phase is entered only after schema proof and resealing. An
+      // interrupted switch can nevertheless leave the restored process down.
+      const old = await verifiedPredecessor(state);
+      if (!old.running && ['created', 'exited'].includes(old.status ?? ''))
+        await docker.startContainer(old.id);
+      const baseline = await verifiedPredecessor(state);
+      if (journal.phase === 'rollback-switching-gateway' || !old.running) {
+        await probe(
+          state,
+          'rollback-old',
+          rollbackReadinessTimeoutMs,
+          oldHost,
+          journal.previousDigest,
+          rollbackProbeUrl,
+        );
+      }
       const confirm = async () => {
         const live = await verifiedPredecessor(state);
-        if (!live.running || live.status !== 'running')
+        if (!live.running || live.status !== 'running' || baseline.startedAt !== live.startedAt)
           throw new Error('Rollback Server unavailable');
       };
       await confirm();

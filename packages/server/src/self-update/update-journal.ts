@@ -332,10 +332,30 @@ async function openRoot(root: string): Promise<FileHandle> {
   return directory;
 }
 
-async function readPinned(root: string): Promise<UpdateJournal | null> {
+export async function onlyFailedPreparations(rootPath: string, current: UpdateJournal) {
+  const directory = await openRoot(rootPath);
+  try {
+    const root = `/proc/self/fd/${directory.fd}`;
+    for (let g = current.generation - 1; g > 0; g--) {
+      const prior = await readPinned(root, 'update-journal-g' + String(g) + '.json');
+      if (
+        prior?.phase !== 'failed' ||
+        prior.generation !== g ||
+        prior.deploymentId !== current.deploymentId ||
+        prior.previousDigest !== current.previousDigest
+      )
+        return false;
+    }
+    return true;
+  } finally {
+    await directory.close();
+  }
+}
+
+async function readPinned(root: string, name = UPDATE_JOURNAL_FILE): Promise<UpdateJournal | null> {
   let file: FileHandle;
   try {
-    file = await open(join(root, UPDATE_JOURNAL_FILE), constants.O_RDONLY | constants.O_NOFOLLOW);
+    file = await open(join(root, name), constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;

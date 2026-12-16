@@ -553,35 +553,46 @@ describe('update runner', () => {
 
   // Preparation and cutover are one journal, and a restarted Updater enters
   // through the same call whatever phase it comes back to.
-  it.each([true, false])('resumes a prepared operation (lost incumbent %s)', async (lost) => {
-    const { root, daemon } = await adoptedDeployment('update-runner');
-    await journalled(root);
-    await resumeUpdatePreparation(
-      root,
-      await dockerUpdatePreparation({
-        managedRoot: root,
-        docker: daemon.docker,
-        environment: ENVIRONMENT,
-        verifyImage: async () => Promise.resolve(),
-      }),
-    );
-    expect(await readUpdateJournal(root)).toMatchObject({ phase: 'standby' });
+  it.each([0, 1, 2])(
+    'resumes a prepared operation (lost incumbent at generation %s)',
+    async (generation) => {
+      const lost = generation !== 0;
+      const { root, daemon } = await adoptedDeployment('update-runner');
+      if (generation === 2) {
+        await journalled(root);
+        daemon.exitCodes.set('verity-managed-preflight-g1', 3);
+        await runner(root, daemon).run();
+        await archiveUpdateJournal(root);
+      }
+      await journalled(root, 'resumed', generation === 2 ? 1 : 0);
+      const name = 'verity-managed-server-g' + String(generation || 1);
+      await resumeUpdatePreparation(
+        root,
+        await dockerUpdatePreparation({
+          managedRoot: root,
+          docker: daemon.docker,
+          environment: ENVIRONMENT,
+          verifyImage: async () => Promise.resolve(),
+        }),
+      );
+      expect(await readUpdateJournal(root)).toMatchObject({ phase: 'standby' });
 
-    if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
-    if (lost) {
-      daemon.exitCodes.set('verity-managed-probe-incumbent-g1', 1);
-      await runner(root, daemon).run();
-      expect((await readUpdateJournal(root))?.phase).toBe('standby');
-      daemon.exitCodes.set('verity-managed-probe-incumbent-g1', 0);
-    }
-    const log: string[] = [];
-    await runner(root, daemon, log).run();
+      if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
+      if (lost) {
+        daemon.exitCodes.set('verity-managed-probe-incumbent-g' + String(generation || 1), 1);
+        await runner(root, daemon).run();
+        expect((await readUpdateJournal(root))?.phase).toBe('standby');
+        daemon.exitCodes.set('verity-managed-probe-incumbent-g' + String(generation || 1), 0);
+      }
+      const log: string[] = [];
+      await runner(root, daemon, log).run();
 
-    expect(log[0]).toMatch(/resuming at standby/);
-    expect(await readUpdateJournal(root)).toMatchObject({ phase: 'completed' });
-    expect(daemon.spec('verity-managed-server-g1')?.image).toBe(newImage);
-    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
-  });
+      expect(log[0]).toMatch(/resuming at standby/);
+      expect(await readUpdateJournal(root)).toMatchObject({ phase: 'completed' });
+      expect(daemon.spec(name)?.image).toBe(newImage);
+      expect(daemon.names()).toEqual([name]);
+    },
+  );
 
   it('leaves nothing behind and reports the outcome when preparation fails', async () => {
     const { root, daemon, oldContainerId } = await adoptedDeployment('update-runner');
