@@ -799,7 +799,12 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery, deadlin
   let protectedIdentities, pins;
   try {
     protectedIdentities = protectedDependencyIdentities(dirname(cacheRoot));
-    pins = await pinnedInstallations(dirname(cacheRoot), names, deadline);
+    // Reserve a full request for the final check under the identity lock.
+    pins = await pinnedInstallations(
+      dirname(cacheRoot),
+      names.filter((name) => !outgoing.has(name) && !protectedIdentities.has(name)),
+      deadline - 30_000,
+    );
   } catch (error) {
     throw new DependencySnapshotSlotError(error.message, { cause: error });
   }
@@ -1659,7 +1664,7 @@ async function main(action, repository, root) {
           });
         // Share one broker budget across both scans and replacement. Each
         // request has a 30s watchdog; leave headroom for lock contenders.
-        const deadline = performance.now() + 55_000;
+        const deadline = performance.now() + 65_000;
         await snapshotSlot(cacheRoot, currentIdentity, outgoingIdentities, deadline);
         // Under the publication lock, so no other inventory is retired meanwhile.
         const reused = dedupeInventory(stage, cacheRoot, currentIdentity);

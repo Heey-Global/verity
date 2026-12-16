@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -1250,11 +1250,14 @@ export async function pinnedInstallations(
   const installed = new Map();
   const invalid = new Map();
   const references = installationReferences(common, installed, invalid);
-  if (invalid.size) {
-    for (const identity of protectedDependencyIdentities(common, { installed, invalid }).keys())
-      pins.add(identity);
-  }
-  for (const [identity, sessions] of references) {
+  // The receipt may have disappeared since the caller's previous scan.
+  for (const identity of protectedDependencyIdentities(common, { installed, invalid }).keys())
+    pins.add(identity);
+  // Vary the starting point so a slow first session cannot monopolize every pass.
+  const entries = [...references];
+  const start = entries.length ? randomInt(entries.length) : 0;
+  for (let index = 0; index < entries.length; index++) {
+    const [identity, sessions] = entries[(start + index) % entries.length];
     if (pins.has(identity)) continue;
     if (!candidates.includes(identity)) continue;
     pins.add(identity);
