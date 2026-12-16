@@ -15,7 +15,12 @@ import { dockerUpdatePreparation } from './docker-update-preparation.js';
 import { readManagedDeployment } from './managed-deployment.js';
 import { MANAGED_SERVER_NAME } from './managed-server-owner.js';
 import { createUpdateJournalCutoverStore, resumeUpdateCutover } from './update-cutover.js';
-import { beginUpdate, readUpdateJournal } from './update-journal.js';
+import {
+  archiveUpdateJournal,
+  setRetirementPending,
+  beginUpdate,
+  readUpdateJournal,
+} from './update-journal.js';
 import { resumeUpdatePreparation } from './update-preparation.js';
 import { createStandbyExchange, type StandbyExchange } from './standby-directive.js';
 import {
@@ -1174,4 +1179,44 @@ it('still retires after ENOSPC while writing the archive', async () => {
   } finally {
     spy.mockRestore();
   }
+});
+
+it('unblocks superseding stalled companions after the predecessor disappears', async () => {
+  const { root, daemon, oldContainerId } = await prepared();
+  vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
+  await resumeUpdateCutover(await cutover(root, daemon));
+  await setRetirementPending(root, 1, true);
+  await advanceCompanionReconciliation(root, 'committed', 'reconciling-companions');
+  const archive = () => archiveUpdateJournal(root, { supersede: ['reconciling-companions'] });
+  await expect(archive()).rejects.toThrow('Server retirement is pending');
+  await daemon.docker.removeStoppedContainer!(oldContainerId);
+  await recoverRetirement(root, daemon.docker, gatewayControl(daemon).status);
+  await expect(archive()).resolves.toMatchObject({ phase: 'reconciling-companions' });
+});
+
+it('does not evict predecessor evidence on a second sweep of two older generations', async () => {
+  const { root, daemon } = await prepared(9);
+  const spec = daemon.spec(MANAGED_SERVER_NAME)!;
+  for (const n of ['5', '6']) {
+    const name = 'verity-managed-server-g' + n;
+    const old = await daemon.docker.createContainer({
+      ...spec,
+      name,
+      labels: { ...spec.labels, 'verity.generation': n },
+    });
+    await daemon.docker.stopContainer(old.id);
+    daemon.logs.set(name, 'older logs');
+  }
+  daemon.logs.set(MANAGED_SERVER_NAME, 'important predecessor evidence');
+  vi.mocked(daemon.docker.removeStoppedContainer!)
+    .mockRejectedValueOnce(new Error('busy'))
+    .mockRejectedValueOnce(new Error('busy'));
+  await resumeUpdateCutover(await cutover(root, daemon));
+  await advanceCompanionReconciliation(root, 'committed', 'reconciling-companions');
+  await advanceCompanionReconciliation(root, 'reconciling-companions', 'completed');
+  await recoverRetirement(root, daemon.docker, gatewayControl(daemon).status);
+  expect(daemon.names()).toEqual(['verity-managed-server-g10']);
+  expect(await readFile(join(root, 'server-logs', 'verity-managed-server.log'), 'utf8')).toContain(
+    'important predecessor evidence',
+  );
 });

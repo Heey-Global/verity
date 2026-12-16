@@ -30,6 +30,7 @@ export async function archiveRetiredServerLogs(options: {
   readonly docker: Pick<DockerClient, 'containerLogs'>;
   readonly containerId: string;
   readonly containerName: string;
+  readonly leftover?: boolean;
   readonly now?: () => number;
   readonly log?: (message: string) => void;
 }): Promise<void> {
@@ -50,6 +51,12 @@ export async function archiveRetiredServerLogs(options: {
     await withDirectory(dir, async (pinned) => {
       await chmod(pinned, 0o700);
       const target = join(pinned, options.containerName + '.log');
+      // A retry can rediscover older leftovers after the predecessor was
+      // already retired. They may fill an empty slot, never displace evidence.
+      if (options.leftover) {
+        const kept = await archiveFiles(pinned);
+        if (kept.length >= KEEP || kept.some((file) => join(pinned, file.name) === target)) return;
+      }
       const temporary = target + '.' + randomUUID() + '.tmp';
       const bytes = Buffer.from(sanitizeDiagnostic(raw));
       // Redaction may expand short credentials. Drop a partial leading line
@@ -72,14 +79,18 @@ export async function archiveRetiredServerLogs(options: {
 
 /** Keep the copy just written, then the newest others, so equal or stepped
  * timestamps can never evict the copy this retirement exists to keep. */
-async function prune(dir: string, written: string): Promise<void> {
+async function archiveFiles(dir: string) {
   const files = [];
   for (const name of await readdir(dir)) {
     if (!name.endsWith('.log') || !NAME.test(name.slice(0, -'.log'.length))) continue;
-    if (join(dir, name) === written) continue;
+
     const info = await lstat(join(dir, name));
     if (info.isFile() && info.nlink === 1) files.push({ name, modified: info.mtimeMs });
   }
+  return files;
+}
+async function prune(dir: string, written: string) {
+  const files = (await archiveFiles(dir)).filter((file) => join(dir, file.name) !== written);
   files.sort((a, b) => b.modified - a.modified);
   for (const file of files.slice(KEEP - 1)) await rm(join(dir, file.name), { force: true });
 }

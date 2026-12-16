@@ -67,7 +67,9 @@ export async function recoverRetirement(
 ) {
   await withUpdateJournalLease(root, async () => {
     const journal = await readUpdateJournal(root);
-    if (journal?.phase !== 'completed') return;
+    // The lease excludes active reconciliation. A stalled companion pass
+    // must not strand the predecessor or block superseding the operation.
+    if (journal?.phase !== 'completed' && journal?.phase !== 'reconciling-companions') return;
 
     await refreshRetirementFence(root, docker, journal);
     await retireServers(root, docker, journal, status, console.warn, standby);
@@ -107,7 +109,7 @@ export async function retireServers(
   const rebuilt = liveId !== active.containerId;
   if (
     rebuilt &&
-    (journal.phase !== 'completed' || inventory.some((item) => item.id === active.containerId))
+    (journal.phase === 'committed' || inventory.some((item) => item.id === active.containerId))
   )
     return;
   // Archive the immediate predecessor last, so older evidence cannot displace it.
@@ -135,7 +137,7 @@ export async function retireServers(
       const current = await readUpdateJournal(root);
       if (
         current?.checksum !== journal.checksum ||
-        !['completed', 'committed'].includes(current.phase)
+        !['completed', 'committed', 'reconciling-companions'].includes(current.phase)
       )
         return;
       const authority = await readManagedDeployment(root);
@@ -206,6 +208,7 @@ export async function retireServers(
         docker,
         containerId: item.id,
         containerName: name,
+        leftover: item.id !== previous,
         log,
       });
       if ((await verify()) !== mode) continue;
