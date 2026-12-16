@@ -3,8 +3,9 @@ jest.mock('../lib/client', () => ({ createVerityClient: jest.fn(() => null) }));
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import type { Row, VerityClient } from '@verity/mobile';
 import { formatProjectInquiryAnswerTurn } from '@verity/events';
-import { AppState, Text } from 'react-native';
+import { AppState, Text, Dimensions } from 'react-native';
 
+import { ApprovalCard } from '../components/ui';
 import { SecretApprovalCard } from '../components/SecretApprovalCard';
 import {
   InquiryAnswerTurn,
@@ -110,26 +111,29 @@ function Screen({
   );
 }
 
-it('gives pinned siblings one gap without shrinking a lone prompt into a second height cap', async () => {
-  const { rerender } = await render(
-    <PinnedApprovalStack linked={false} hasPermission>
-      <Text>Permission</Text>
-    </PinnedApprovalStack>,
+it('scrolls the stack while bounding each approval independently of its siblings', async () => {
+  const first = (
+    <ApprovalCard leading={{ icon: 'key' }} pinned title="Permission" testID="first">
+      <Text>Details</Text>
+    </ApprovalCard>
   );
-  expect(screen.getByTestId('pinned-approval-stack')).toHaveStyle({ display: 'contents' });
+  const { rerender } = await render(<PinnedApprovalStack>{first}</PinnedApprovalStack>);
+  const cap = Dimensions.get('window').height * 0.6;
+  expect(screen.getByTestId('first')).toHaveStyle({ maxHeight: cap });
   await rerender(
-    <PinnedApprovalStack linked hasPermission={false}>
-      <Text>Linked message</Text>
+    <PinnedApprovalStack>
+      {first}
+      <ApprovalCard leading={{ icon: 'key' }} pinned title="Linked message" testID="second">
+        <Text>Message</Text>
+      </ApprovalCard>
     </PinnedApprovalStack>,
   );
-  expect(screen.getByTestId('pinned-approval-stack')).toHaveStyle({ display: 'contents' });
-  await rerender(
-    <PinnedApprovalStack linked hasPermission>
-      <Text>Permission</Text>
-      <Text>Linked message</Text>
-    </PinnedApprovalStack>,
-  );
-  expect(screen.getByTestId('pinned-approval-stack')).toHaveStyle({ gap: 12 });
+  const stack = screen.getByTestId('pinned-approval-stack');
+  expect(stack.props.nestedScrollEnabled).toBe(true);
+  expect(stack.props.contentContainerStyle).toMatchObject({ gap: 12 });
+  expect(stack).toHaveStyle({ maxHeight: '60%' });
+  for (const id of ['first', 'second'])
+    expect(screen.getByTestId(id)).toHaveStyle({ maxHeight: cap });
 });
 
 it('separates adjacent approval cells without adding space next to ordinary messages', async () => {

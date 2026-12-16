@@ -14,7 +14,13 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { View, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  ScrollView,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useProjectInquiries } from '../../hooks/useProjectInquiries';
@@ -23,8 +29,8 @@ import {
   type ReopenableSecretApprovals,
 } from '../../hooks/useReopenableSecretApprovals';
 import { DismissedInquiryCards, SessionInquiryRow } from '../project/ProjectInquiryCards';
-import { NetworkApprovalPrompt } from '../NetworkApprovalPrompt';
 import { SecretApprovalCard } from '../SecretApprovalCard';
+import { ApprovalHeight } from '../ui/ApprovalCard';
 import { Button, Card, CardHead, pinnedCardLayout, StatusTag, Text } from '../ui';
 
 /**
@@ -132,38 +138,20 @@ export function SessionRequestsProvider({
   );
 }
 
-// A queued linked message can sit beside a permission or a network request.
-// Keep a single card's percentage height relative to the session column and
-// keep the mounted prompt (including its pending decision) when a sibling arrives.
-export function PinnedApprovalStack({
-  linked,
-  hasPermission,
-  network,
-  children,
-}: {
-  linked: boolean;
-  hasPermission: boolean;
-  network?:
-    | Pick<ComponentProps<typeof NetworkApprovalPrompt>, 'client' | 'projectId' | 'sessionId'>
-    | undefined;
-  children: ReactNode;
-}) {
-  const [networkVisible, setNetworkVisible] = useState(false);
-  const stacked = linked && (hasPermission || (network && networkVisible));
+// Keep each prompt mounted when siblings arrive. Bound the group against the
+// session column, but measure each card independently of the scroll content.
+export function PinnedApprovalStack({ children }: { children: ReactNode }) {
+  const { height } = useWindowDimensions();
   return (
-    <View
+    <ScrollView
       testID="pinned-approval-stack"
-      style={stacked ? [pinnedCardLayout, styles.stack] : styles.transparent}
+      nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
+      style={[pinnedCardLayout, styles.viewport]}
+      contentContainerStyle={styles.stack}
     >
-      {network ? (
-        <NetworkApprovalPrompt
-          key={network.projectId}
-          {...network}
-          onVisibilityChange={setNetworkVisible}
-        />
-      ) : null}
-      {children}
-    </View>
+      <ApprovalHeight.Provider value={height * 0.6}>{children}</ApprovalHeight.Provider>
+    </ScrollView>
   );
 }
 
@@ -306,7 +294,7 @@ function InquiryAnswerCard({ inquiry }: { inquiry: ProjectInquiry }) {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  transparent: { display: 'contents' },
+  viewport: { flexGrow: 0 },
   stack: { gap: theme.spacing.md },
   separator: { height: theme.spacing.md },
 }));

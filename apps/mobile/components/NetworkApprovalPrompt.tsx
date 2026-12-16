@@ -13,9 +13,7 @@ export function NetworkApprovalPrompt({
   client,
   projectId,
   sessionId,
-  onVisibilityChange,
 }: {
-  onVisibilityChange?: (visible: boolean) => void;
   client: VerityClient;
   projectId: string;
   sessionId?: string;
@@ -137,11 +135,6 @@ export function NetworkApprovalPrompt({
     }
   };
 
-  const visible = Boolean(request || error);
-  useEffect(() => {
-    onVisibilityChange?.(visible);
-    return () => onVisibilityChange?.(false);
-  }, [visible, onVisibilityChange]);
   if (!request && !error) return null;
   const expired = request?.expiresAt != null && request.expiresAt <= Date.now();
   const stale = request !== undefined && (request.revision !== policy?.revision || expired);

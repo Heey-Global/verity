@@ -4,6 +4,7 @@ import {
 } from '../../components/session/SessionSwitchers';
 import { TranscriptPositionCover } from '../../components/TranscriptPositionCover';
 import { SessionPeopleProvider, useMessageSender } from '../../components/SessionPeople';
+import { NetworkApprovalPrompt } from '../../components/NetworkApprovalPrompt';
 import * as Requests from '../../components/session/SessionRequests';
 import { PermissionPrompt } from '../../components/session/PermissionPrompt';
 import { mockupBarView, mockupRoundView, qaAssignmentView } from '@verity/mobile';
@@ -4318,11 +4319,10 @@ export const SessionChat = memo(function SessionChat({
           </Pressable>
         </Animated.View>
       ) : null}
-      <Requests.PinnedApprovalStack
-        linked={linked !== undefined}
-        hasPermission={!hidden && !!permissionPrompt}
-        network={projectId && !waiting ? { client, projectId, sessionId } : undefined}
-      >
+      <Requests.PinnedApprovalStack>
+        {projectId && !session.pendingPermission ? (
+          <NetworkApprovalPrompt key={projectId} {...{ client, projectId, sessionId }} />
+        ) : null}
         {hidden ? null : permissionPrompt}
         {linked ? (
           <PermissionPrompt

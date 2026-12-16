@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -8,6 +8,8 @@ import { Button } from './Button';
 import { Card, CardHead, type Leading } from './Card';
 import { PinnedScroll } from './PinnedScroll';
 import { StatusTag, type StatusIntent } from './Status';
+
+export const ApprovalHeight = createContext<number | undefined>(undefined);
 
 /** One decision on an approval card. The last one in a row is the main action. */
 export interface ApprovalAction {
@@ -95,6 +97,7 @@ export function ApprovalCard({
   bodyTestID?: string | undefined;
   children?: ReactNode;
 }) {
+  const stackHeight = useContext(ApprovalHeight);
   const [ownExpanded, setOwnExpanded] = useState(historySummary === undefined);
   const expanded = controlledExpanded ?? ownExpanded;
   const toggle = () => {
@@ -110,7 +113,13 @@ export function ApprovalCard({
       </View>
     );
   return (
-    <Card stacked attention={attention} pinned={pinned} maxHeight={maxHeight} testID={testID}>
+    <Card
+      stacked
+      attention={attention}
+      pinned={pinned}
+      maxHeight={maxHeight ?? (pinned ? stackHeight : undefined)}
+      testID={testID}
+    >
       <View
         accessibilityRole={alertLabel !== undefined ? 'alert' : undefined}
         accessibilityLabel={alertLabel}
