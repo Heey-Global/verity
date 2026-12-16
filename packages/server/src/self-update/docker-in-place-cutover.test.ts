@@ -656,6 +656,29 @@ describe('standby promotion cutover', () => {
     },
   );
 
+  it('observes under restored traffic before committing', async () => {
+    const { root, daemon } = await prepared();
+    let observing = false;
+    const deps = await cutover(root, daemon, async () => {
+      if (!observing) return;
+      expect(gateways.get(daemon)).toMatchObject({
+        maintenance: false,
+        backend: 'verity-managed-server-g1',
+      });
+      daemon.exitCodes.set('verity-managed-probe-observe-g1', 1);
+    });
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          gateways.get(daemon)!.maintenance = true;
+          observing = true;
+          await deps.observeCandidate(state);
+        },
+      }),
+    ).rejects.toThrow('readiness probe');
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+  });
   it('rejects observation across a candidate process restart', async () => {
     const { root, daemon } = await prepared();
     let restarted = false;

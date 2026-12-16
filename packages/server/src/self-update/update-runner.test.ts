@@ -766,6 +766,20 @@ describe('updater startup recovery', () => {
       expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
     },
   );
+  it('retries failed readiness after a same-ID restart', async () => {
+    const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+    await journalled(root);
+    const configured = options(root, daemon);
+    await createUpdateRunner(configured).run();
+    await daemon.docker.stopContainer(daemon.find('verity-managed-server-g1')!);
+    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
+    for (let n = 0; n < 2; n++)
+      await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
+    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
+    await recoverManagedUpdater(configured);
+    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
+    await recoverManagedUpdater(configured);
+  });
   it('keeps maintenance until the recovered generation passes readiness', async () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);

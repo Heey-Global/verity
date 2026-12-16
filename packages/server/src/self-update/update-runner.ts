@@ -707,6 +707,30 @@ export async function recoverManagedUpdater(
           }
           await mkdir(pin, { mode: 0o700 });
         }
+        // Remember a cold start before Docker can turn it into an
+        // apparently unchanged running container on the next attempt.
+        const readinessName = '.readiness-g' + String(journal?.generation);
+        const readinessPath = join(options.managedRoot, readinessName);
+        let pendingReadiness = false;
+        if (
+          journal &&
+          ['completed', 'committed', 'reconciling-companions', 'rolled-back'].includes(
+            journal.phase,
+          )
+        ) {
+          pendingReadiness = (await readdir(options.managedRoot)).includes(readinessName);
+          const named = (await options.docker.listContainers!()).find((item) =>
+            item.names?.includes(host),
+          );
+          if (
+            !pendingReadiness &&
+            named &&
+            !(await options.docker.inspectContainer(named.id)).running
+          ) {
+            await mkdir(readinessPath, { mode: 0o700 });
+            pendingReadiness = true;
+          }
+        }
         const reconciled = await reconcileManagedServer({
           managedRoot: options.managedRoot,
           allowDiagnosticMountMigration: pending === null,
@@ -768,7 +792,8 @@ export async function recoverManagedUpdater(
         if (
           journal &&
           deployment.managed &&
-          (restoreSelection ||
+          (pendingReadiness ||
+            restoreSelection ||
             rebuiltRollback ||
             (['completed', 'committed', 'reconciling-companions'].includes(journal.phase) &&
               ((await options.docker.listContainers!()).some(
@@ -806,6 +831,7 @@ export async function recoverManagedUpdater(
             )
           )
             throw new Error('Recovered Server changed during readiness probe');
+          if (pendingReadiness) await rmdir(readinessPath);
         }
         if (
           journal?.phase === 'completed' &&
