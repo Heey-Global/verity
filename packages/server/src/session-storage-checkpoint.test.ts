@@ -610,3 +610,44 @@ it('resets grace for a live owner before an interrupted orphan attempt', async (
   }
   expect(seen).toEqual([paths[0], paths[0]]);
 });
+
+it('retries a transient lookup across a persisted restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    let calls = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      const service = new SessionStorage({
+        root: () => root,
+        checkpoint: join(root, 'checkpoint'),
+        continueAfterMs: 0,
+        listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
+        listSessions: async () => [
+          {
+            projectId: 'p',
+            sessionId: 's',
+            worktree: join(root, '.verity-sessions', 's'),
+          } as SessionRecord,
+        ],
+        activity: async () => {
+          if (!calls++) throw new Error('lookup unavailable');
+          return null;
+        },
+        mutate: async () => {},
+        withGit: async () => {
+          throw new Error('unexpected');
+        },
+        pr: async () => null,
+      });
+      service.bind(
+        async () => ({ ran: false }),
+        () => false,
+      );
+      await service.runOnce();
+      expect(service.lastReport?.completed === true).toBe(pass === 1);
+      await service.stop();
+    }
+    expect(calls).toBe(2);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

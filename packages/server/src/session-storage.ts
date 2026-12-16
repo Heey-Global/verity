@@ -868,14 +868,13 @@ export class SessionStorage {
           }
           if (skipped) break;
         } catch (error) {
-          if (!checkpoint && !this.visited.has('retry:' + key)) {
-            skipped = true;
-            throw error;
-          }
+          skipped = !this.visited.has('retry:' + key);
+          if (!checkpoint && skipped) throw error;
           report.blockers.push({
             path: session.worktree,
             reason: error instanceof Error ? error.message : String(error),
           });
+          if (skipped) break;
         } finally {
           if (signal.aborted)
             report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
