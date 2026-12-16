@@ -136,10 +136,12 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
         lost = true;
       }
     }
-    await (options.cutover?.activate ?? openActivationGate)(operationId, deployment.spec.user.gid);
+    const activate = () =>
+      (options.cutover?.activate ?? openActivationGate)(operationId, deployment.spec.user.gid);
     if (!lost) {
       if (!(await verify(containerId)).running) await docker.startContainer(containerId);
       if (!(await verify(containerId)).running) throw new Error('Candidate failed to restart');
+      await activate();
       return;
     }
     const result = await reconcileManagedServer({
@@ -157,6 +159,7 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
       !(await unavailable())
     )
       throw new Error('Replacement Server changed during recovery');
+    await activate();
     if (result.containerId !== containerId)
       await replaceRecoveredServer(managedRoot, journal, result.containerId, journal.phase);
   });

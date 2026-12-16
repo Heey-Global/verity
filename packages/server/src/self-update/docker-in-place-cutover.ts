@@ -514,13 +514,36 @@ export async function dockerStandbyPromotion(
       throw new Error('Unconfirmed candidate route');
     return live.startedAt;
   };
+  const confirmRoute = async (host: string) => {
+    if (host === candidateHost) return;
+    const prefix = rollbackTargetPrefix(journal.generation);
+    const names = resolvedOldHost
+      ? []
+      : (await readdir(options.managedRoot)).filter((entry) => entry.startsWith(prefix));
+    const previous =
+      resolvedOldHost ?? (names.length === 1 ? names[0]?.slice(prefix.length) : undefined);
+    if (host === previous) {
+      const owner = await findNamed(docker, previous);
+      if (owner && owner !== previousContainerId) throw new Error('Unconfirmed candidate route');
+    }
+    if (host !== candidateHost && host !== previous) {
+      if (host !== 'verity-managed-server') throw new Error('Unconfirmed candidate route');
+      const bootstrap = await findNamed(docker, host);
+      if (bootstrap && (await docker.inspectContainer(bootstrap)).running)
+        throw new Error('Unconfirmed candidate route');
+    }
+  };
   const switchGatewayToCandidate = async (state: CutoverState) => {
     await confirmCandidate(state, readyStart);
     const status = await gateway.status();
+    await confirmRoute(status.backend.host);
     if (status.backend.host === candidateHost && !status.maintenance) return;
     if (!status.maintenance) await gateway.enterMaintenance();
     await confirmCandidate(state, readyStart);
+    await confirmRoute((await gateway.status()).backend.host);
     await gateway.switchBackend(candidateHost);
+    if ((await gateway.status()).backend.host !== candidateHost)
+      throw new Error('Unconfirmed candidate route');
     await confirmCandidate(state, readyStart);
     await gateway.leaveMaintenance();
   };
@@ -747,12 +770,6 @@ export async function dockerStandbyPromotion(
      *  the first probe and fail this one, which is the point of the phase. */
     observeCandidate: async (state) => {
       const before = await docker.inspectContainer(state.candidateContainerId);
-      const prefix = rollbackTargetPrefix(journal.generation);
-      const names = resolvedOldHost
-        ? []
-        : (await readdir(options.managedRoot)).filter((entry) => entry.startsWith(prefix));
-      const previous =
-        resolvedOldHost ?? (names.length === 1 ? names[0]?.slice(prefix.length) : undefined);
       const check = async () => {
         await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
         const route = await gateway.status();
@@ -764,18 +781,7 @@ export async function dockerStandbyPromotion(
         )
           throw new Error('Unconfirmed candidate route');
         await confirmCandidate(state, before.startedAt);
-        if (route.backend.host === previous) {
-          const owner = await findNamed(docker, previous);
-          if (owner && owner !== previousContainerId)
-            throw new Error('Unconfirmed candidate route');
-        }
-        if (route.backend.host !== candidateHost && route.backend.host !== previous) {
-          if (route.backend.host !== 'verity-managed-server')
-            throw new Error('Unconfirmed candidate route');
-          const bootstrap = await findNamed(docker, route.backend.host);
-          if (bootstrap && (await docker.inspectContainer(bootstrap)).running)
-            throw new Error('Unconfirmed candidate route');
-        }
+        await confirmRoute(route.backend.host);
         return route;
       };
       const initial = await check();

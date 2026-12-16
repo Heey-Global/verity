@@ -553,6 +553,7 @@ export async function recoverManagedUpdater(
         journal?.phase === 'reconciling-companions' ||
         journal?.phase === 'completed' ||
         journal?.phase === 'rolled-back' ||
+        (journal?.phase === 'failed' && journal.generation > 1) ||
         generationsExist
       ) {
         const status =

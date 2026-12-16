@@ -1051,12 +1051,12 @@ describe('updater startup recovery', () => {
     daemon.exitCodes.set('verity-managed-preflight-g2', 3);
     await createUpdateRunner(configured).run();
     expect(await readUpdateJournal(root)).toMatchObject({ phase: 'failed' });
+    const name = 'verity-managed-server-g1';
+    await daemon.docker.removeContainer(daemon.find(name)!);
     await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
     await recoverManagedUpdater(configured);
-    expect(daemon.status('verity-managed-server-g1')).toBe('running');
-    expect((await configured.cutover.gateway.status()).backend.host).toBe(
-      'verity-managed-server-g1',
-    );
+    expect(daemon.status(name)).toBe('running');
+    expect((await configured.cutover.gateway.status()).backend.host).toBe(name);
   });
 
   it('reconciles the bootstrap Server after a terminal preparation failure', async () => {
