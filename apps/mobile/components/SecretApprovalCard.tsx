@@ -96,7 +96,6 @@ export function SecretApprovalCard({
   reopen,
   onDismiss,
   pendingDetails,
-  maxHeight,
   title,
   rawCommand,
   sourceDescription,
@@ -105,7 +104,6 @@ export function SecretApprovalCard({
   rawCommand?: string;
   sourceDescription?: string | undefined;
   pendingDetails?: ReactNode;
-  maxHeight?: number;
   /** A program Verity starts for itself, such as a dev server, names what it starts. */
   title?: string;
   request: Request;
@@ -321,8 +319,7 @@ export function SecretApprovalCard({
             }
       }
       attention={pending}
-      pinned={pinned}
-      maxHeight={maxHeight}
+      pinned={pinned && rawCommand === undefined}
       bodyTestID={pinned ? 'secret-approval-body' : undefined}
       alertLabel={pending ? `Approval required for ${subject}` : undefined}
       onDismiss={onDismiss}

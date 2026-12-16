@@ -241,13 +241,16 @@ it('waits for a dispatched approval after the preview closes', async () => {
     );
   const result = open();
   let finish!: (servers: ManagedDevServer[]) => void;
+  const original = currentDevServerApproval()!;
   const sending = submitDevServerApproval(
-    currentDevServerApproval()!,
+    original,
     () =>
       new Promise((resolve) => {
         finish = resolve;
       }),
   );
+  original.resolve(null);
+  expect(currentDevServerApproval()?.submitting).toBe(true);
   close();
   await expect(open()).rejects.toThrow('Another server approval is open');
   finish([current]);

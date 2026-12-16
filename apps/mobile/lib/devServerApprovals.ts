@@ -63,12 +63,14 @@ export function requestDevServerApproval(
       ...request,
       submitting: false,
       fail: (error) => {
-        if (current?.resolve === wrapped) current = undefined;
+        if (current?.resolve !== wrapped) return;
+        current = undefined;
         notify();
         reject(error);
       },
       resolve: (servers) => {
-        if (current?.resolve === wrapped) current = undefined;
+        if (current?.resolve !== wrapped || (servers === null && current.submitting)) return;
+        current = undefined;
         notify();
         resolve(servers);
       },
@@ -85,11 +87,13 @@ export async function submitDevServerApproval(
   send: () => Promise<ManagedDevServer[]>,
 ) {
   if (current !== request || current.submitting) return;
-  current = { ...request, submitting: true };
+  const submission = { ...request, submitting: true };
+  current = submission;
   notify();
   try {
     request.resolve(await send());
   } catch (error) {
+    if (current !== submission) return;
     if (detached) {
       request.fail(error);
       return;
