@@ -1,3 +1,5 @@
+import { blockerUsage, sampleUsage } from './session-storage-usage.js';
+import { restoreSweep, saveSweep } from './session-storage-checkpoint.js';
 import {
   usage,
   verifyProof,
@@ -24,7 +26,7 @@ import {
 } from './preserved-dependencies.js';
 import { shareDependencyFiles } from './dependency-sharing.js';
 import { createHash } from 'node:crypto';
-import { lstat, open, opendir, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { lstat, open, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import type { GitOutput } from './branches.js';
@@ -88,6 +90,7 @@ export function sessionStorageDiagnostics(report: SessionStorageReport) {
     sharedDependencyBytes: report.sharedDependencyBytes,
     recoveryHolds: report.recoveryHolds,
     dependencyCopies: report.dependencyCopies,
+    blockerUsage: blockerUsage(report),
     inventoryProofs: proofSummary(report.inventoryProofs ?? []),
     worktreeSampledBytes: report.worktreeSampledBytes,
     dependencySampledBytes: report.dependencySampledBytes,
@@ -129,6 +132,7 @@ export interface SessionStorageCycle {
 }
 
 export interface SessionStorageReport {
+  samples?: Map<string, { bytes: number; linked: number; complete: boolean }>;
   cycle?: SessionStorageCycle;
   inventoryProofs?: InventoryObservation[];
   recoveryHolds?: RecoveryHolds;
@@ -300,9 +304,11 @@ export class SessionStorage {
   ) => Promise<{ ran: true; value: T } | { ran: false }>;
   /** `sessionId` names the session whose worktree a pass would touch; `null`
    *  asks for the project-wide pass over orphaned registrations. */
-  private blocked: (projectId: string, sessionId: string | null) => boolean = () => true;
+  private blocked: (projectId: string, sessionId: string | null) => boolean | string = () => true;
   private flight: Promise<void> | undefined;
   private readonly shutdown = new AbortController();
+  private readonly visited = new Set<string>();
+  private restored = false;
   private projectCursor: string | undefined;
   private passStartedAt = 0;
   private continuation: ReturnType<typeof setTimeout> | undefined;
@@ -311,6 +317,8 @@ export class SessionStorage {
   lastReport?: SessionStorageReport;
   constructor(
     private readonly deps: {
+      checkpoint?: string;
+      sessionBudget?: number;
       proofs?: ProofConfig;
       listProjects: () => Promise<ProjectRecord[]>;
       listSessions: () => Promise<SessionRecord[]>;
@@ -352,7 +360,7 @@ export class SessionStorage {
   ) {}
   bind(
     claim: NonNullable<SessionStorage['claim']>,
-    blocked: (projectId: string, sessionId: string | null) => boolean,
+    blocked: (projectId: string, sessionId: string | null) => boolean | string,
   ): void {
     this.claim = claim;
     this.blocked = blocked;
@@ -621,12 +629,20 @@ export class SessionStorage {
     this.continuation = undefined;
     const startedAt = Date.now();
     const previous = this.lastReport;
-    this.flight = this.sweep().finally(() => {
-      this.flight = undefined;
+    this.flight = this.sweep().finally(async () => {
       const report = this.lastReport;
       // Only a report this pass produced: one that failed before starting its
       // own would otherwise count the previous pass twice.
       if (report && report !== previous) this.foldCycle(report);
+      if (report && report !== previous && this.deps.checkpoint) {
+        if (report.completed) this.visited.clear();
+        try {
+          await saveSweep(this.deps.checkpoint, this.visited, this.cycle);
+        } catch {
+          report.blockers.push({ path: this.deps.checkpoint, reason: 'Cannot save storage cycle' });
+        }
+      }
+      this.flight = undefined;
       if (report && this.deps.log) this.deps.log(summarizePass(report, Date.now() - startedAt));
       // The daily maintenance pass alone reached only the sessions one budget
       // covers, so a project with many sessions was collected over weeks. A
@@ -681,6 +697,19 @@ export class SessionStorage {
       dryRun: this.deps.dryRun ?? false,
     };
     this.lastReport = report;
+    const checkpoint = this.deps.checkpoint;
+    if (checkpoint && !this.restored) {
+      this.restored = true;
+      try {
+        const saved = await restoreSweep(checkpoint);
+        if (saved?.cycle) {
+          this.cycle = saved.cycle;
+          for (const key of saved.visited) this.visited.add(key);
+        }
+      } catch {
+        report.blockers.push({ path: checkpoint, reason: 'Cannot restore storage cycle' });
+      }
+    }
     this.passStartedAt = now;
     const projects = await this.deps.listProjects();
     const sessions = await this.deps.listSessions();
@@ -710,87 +739,120 @@ export class SessionStorage {
       let skipped = false;
       for (const session of owned) {
         if (signal.aborted) return;
+        const key = JSON.stringify([project.id, session.sessionId]);
+        if (checkpoint && this.visited.has(key)) continue;
+        if (report.sessions.visited >= (this.deps.sessionBudget ?? Infinity)) return;
         this.sessionCursors.set(project.id, session.sessionId);
         report.sessions.visited++;
-        // Documents sessions and other layouts live outside `.verity-sessions`;
-        // `safeRoot` refuses them anyway. Claiming the session, waking Git and
-        // then reporting a blocker for each spent the pass budget on worktrees
-        // this collector may never touch.
-        // Resolved first: a path that merely is not normalized still belongs
-        // here and reaches `safeRoot`, which reports it rather than hiding it.
-        if ((await canonical(dirname(session.worktree))) !== managedRoot) {
-          report.sessions.unmanaged = (report.sessions.unmanaged ?? 0) + 1;
-          // Documents sessions are expected there; any other layout (or a root
-          // spelled differently from the session's path) stays visible.
-          if (basename(dirname(resolve(session.worktree))) !== '.verity-document-sessions')
-            report.blockers.push({
-              path: session.worktree,
-              reason: 'Unknown or symlinked worktree root',
-            });
-          continue;
-        }
-        if (this.blocked(project.id, session.sessionId)) {
-          report.sessions.held++;
-          continue;
-        }
-        const activity = await this.deps.activity(session.sessionId);
-        if (activity === null) {
-          report.sessions.noActivity++;
-          continue;
-        }
-        const claimed = await this.claim(session.sessionId, async () => {
-          // A running project's session is collected under its own hold only.
-          // The project-wide barrier needs every other session idle, which a busy
-          // project never is: behind it, a project whose sessions always work
-          // somewhere never gave up an installation or retired a worktree.
-          const proofCandidate =
-            this.deps.proofs?.mode === 'enforce' &&
-            now - activity >= IDLE_DEPENDENCIES &&
-            (await this.needsProofExclusion(project, session.worktree));
-          const mutate =
-            !proofCandidate && this.deps.mutateSession && project.state === 'active'
-              ? this.deps.mutateSession
-              : this.deps.mutate;
-          const wait = waitSignal();
-          let started = false;
-          try {
-            await mutate(
-              project.id,
-              session.sessionId,
-              async () => {
-                started = true;
-                if (this.blocked(project.id, session.sessionId)) return;
-                const fresh = (await this.deps.listSessions()).find(
-                  (s) => s.sessionId === session.sessionId,
-                );
-                const latest = await this.deps.activity(session.sessionId);
-                if (!fresh || fresh.worktree !== session.worktree || latest === null) return;
-                await this.deps.withGit(project, (git) =>
-                  this.reclaim(
-                    project,
-                    session.worktree,
-                    session.sessionId,
-                    git,
-                    report,
-                    signal,
-                    now - latest >= WEEK,
-                    now - latest >= IDLE_DEPENDENCIES,
-                    mutate === this.deps.mutate,
-                  ),
-                );
-              },
-              wait,
-            );
-          } catch (error) {
-            if (!started && wait.aborted && !signal.aborted) skipped = true;
-            report.blockers.push({
-              path: session.worktree,
-              reason: error instanceof Error ? error.message : String(error),
-            });
+        try {
+          // Documents sessions and other layouts live outside `.verity-sessions`;
+          // `safeRoot` refuses them anyway. Claiming the session, waking Git and
+          // then reporting a blocker for each spent the pass budget on worktrees
+          // this collector may never touch.
+          // Resolved first: a path that merely is not normalized still belongs
+          // here and reaches `safeRoot`, which reports it rather than hiding it.
+          if ((await canonical(dirname(session.worktree))) !== managedRoot) {
+            report.sessions.unmanaged = (report.sessions.unmanaged ?? 0) + 1;
+            // Documents sessions are expected there; any other layout (or a root
+            // spelled differently from the session's path) stays visible.
+            if (basename(dirname(resolve(session.worktree))) !== '.verity-document-sessions')
+              report.blockers.push({
+                path: session.worktree,
+                reason: 'Unknown or symlinked worktree root',
+              });
+            continue;
           }
-        });
-        if (!claimed.ran) report.sessions.busy++;
-        if (skipped) break;
+          const hold = this.blocked(project.id, session.sessionId);
+          if (hold) {
+            report.blockers.push({
+              path: session.worktree,
+              reason: typeof hold === 'string' ? hold : 'Session held',
+            });
+            report.sessions.held++;
+            continue;
+          }
+          const activity = await this.deps.activity(session.sessionId);
+          if (activity === null) {
+            report.sessions.noActivity++;
+            continue;
+          }
+          const claimed = await this.claim(session.sessionId, async () => {
+            // A running project's session is collected under its own hold only.
+            // The project-wide barrier needs every other session idle, which a busy
+            // project never is: behind it, a project whose sessions always work
+            // somewhere never gave up an installation or retired a worktree.
+            const proofCandidate =
+              this.deps.proofs?.mode === 'enforce' &&
+              now - activity >= IDLE_DEPENDENCIES &&
+              (await this.needsProofExclusion(project, session.worktree));
+            const mutate =
+              !proofCandidate && this.deps.mutateSession && project.state === 'active'
+                ? this.deps.mutateSession
+                : this.deps.mutate;
+            const wait = waitSignal();
+            let started = false;
+            try {
+              await mutate(
+                project.id,
+                session.sessionId,
+                async () => {
+                  started = true;
+                  const lateHold = this.blocked(project.id, session.sessionId);
+                  if (lateHold) {
+                    report.sessions.held++;
+                    report.blockers.push({
+                      path: session.worktree,
+                      reason: typeof lateHold === 'string' ? lateHold : 'Session held',
+                    });
+                    return;
+                  }
+                  const fresh = (await this.deps.listSessions()).find(
+                    (s) => s.sessionId === session.sessionId,
+                  );
+                  const latest = await this.deps.activity(session.sessionId);
+                  if (!fresh || fresh.worktree !== session.worktree || latest === null) return;
+                  await this.deps.withGit(project, (git) =>
+                    this.reclaim(
+                      project,
+                      session.worktree,
+                      session.sessionId,
+                      git,
+                      report,
+                      signal,
+                      now - latest >= WEEK,
+                      now - latest >= IDLE_DEPENDENCIES,
+                      mutate === this.deps.mutate,
+                    ),
+                  );
+                },
+                wait,
+              );
+            } catch (error) {
+              if (!started && wait.aborted && !signal.aborted) skipped = true;
+              report.blockers.push({
+                path: session.worktree,
+                reason: error instanceof Error ? error.message : String(error),
+              });
+            }
+          });
+          if (!claimed.ran) {
+            report.sessions.busy++;
+            report.blockers.push({ path: session.worktree, reason: 'Session claim unavailable' });
+          }
+          if (skipped) break;
+        } catch (error) {
+          if (!checkpoint) throw error;
+          report.blockers.push({
+            path: session.worktree,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+        } finally {
+          if (checkpoint) {
+            if (signal.aborted)
+              report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
+            this.visited.add(key);
+          }
+        }
       }
       if (!signal.aborted && !skipped) this.sessionCursors.delete(project.id);
       // Orphans are registered Git worktrees, never directory-name guesses. A
@@ -852,8 +914,17 @@ export class SessionStorage {
         }
     }
     if (signal.aborted) return;
+    if (
+      checkpoint &&
+      sessions.some(
+        (s) =>
+          projects.some((p) => p.kind !== 'control_plane' && p.id === s.projectId) &&
+          !this.visited.has(JSON.stringify([s.projectId, s.sessionId])),
+      )
+    )
+      return;
     report.completed = true;
-    await this.sampleUsage(
+    await sampleUsage(
       sessions
         .filter(
           (s) =>
@@ -867,36 +938,6 @@ export class SessionStorage {
         .map((s) => s.worktree),
       report,
     );
-  }
-  private async sampleUsage(paths: string[], report: SessionStorageReport): Promise<void> {
-    const deadline = AbortSignal.timeout(3000);
-    let total = 0,
-      dependencies = 0;
-    const walk = async (path: string, inDependencies: boolean): Promise<void> => {
-      deadline.throwIfAborted();
-      const stat = await lstat(path);
-      if (stat.isSymbolicLink()) return;
-      total += stat.blocks * 512;
-      if (inDependencies) dependencies += stat.blocks * 512;
-      if (stat.isDirectory()) {
-        const directory = await opendir(path);
-        for await (const entry of directory)
-          await walk(join(path, entry.name), inDependencies || entry.name === 'node_modules');
-      }
-    };
-    try {
-      for (const path of paths)
-        if (await exists(path)) {
-          if ((await realpath(dirname(path))) !== dirname(path))
-            throw new Error('Symlinked sample root');
-          await walk(path, false);
-        }
-      report.usageComplete = true;
-    } catch {
-      /* A bounded partial sample is not total filesystem use. */
-    }
-    report.worktreeSampledBytes = total;
-    report.dependencySampledBytes = dependencies;
   }
   /** The dependency steps of {@link reclaim}: preserved copies, then either
    *  removal of an idle session's installation or sharing of an active one's. */

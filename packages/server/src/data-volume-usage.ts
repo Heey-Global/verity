@@ -40,7 +40,7 @@ const TIME_BUDGET_MS = 20_000;
 /** Spacing of the follow-up runs while a round is unfinished. */
 const CONTINUE_AFTER_MS = 15 * 60_000;
 const UNKNOWN_SHOWN = 10;
-/** Multi-link files remembered per round; beyond it they may be counted twice. */
+/** Multi-link files remembered per round; further unknown inodes are omitted. */
 const LINKED_LIMIT = 500_000;
 
 /** Category of a path given as segments relative to the volume root. */
@@ -85,8 +85,9 @@ export interface DataVolumeBreakdown {
   entries: number;
   /** Directories and entries that could not be read; their contents are not counted. */
   unreadable: number;
-  /** True when more multi-link files existed than were remembered: totals may count some twice. */
+  /** True when more multi-link files existed than were remembered: totals omit untracked links. */
   approximate: boolean;
+  untrackedLinkedEntries?: number;
   categories: Record<Category, number>;
   /** Further names of multi-link files, mostly what sessions sharing their
    *  dependency files with the central inventory would otherwise hold as copies. */
@@ -103,6 +104,8 @@ interface Pending {
   segments: string[];
   names?: string[];
   next: number;
+  inode?: number;
+  born?: number;
 }
 
 interface Round {
@@ -113,6 +116,7 @@ interface Round {
   approximate: boolean;
   categories: Record<Category, number>;
   shared: number;
+  untrackedLinkedEntries: number;
   unknown: Map<string, number>;
   /** `dev:ino` of files with several links, so each is counted once. */
   linked: Set<string>;
@@ -226,6 +230,7 @@ export class DataVolumeUsage {
         approximate: false,
         categories: emptyCategories(),
         shared: 0,
+        untrackedLinkedEntries: 0,
         unknown: new Map(),
         linked: new Set(),
         stack: [{ path: this.deps.root, segments: [], next: 0 }],
@@ -235,6 +240,21 @@ export class DataVolumeUsage {
       };
     }
     const round = this.round;
+    // Validate saved ancestors in order before using any cached child names.
+    for (let i = 1; i < round.stack.length; i++) {
+      const saved = round.stack[i]!;
+      const current = await (this.deps.lstat ?? lstat)(saved.path).catch(() => undefined);
+      if (
+        !current?.isDirectory() ||
+        current.dev !== round.device ||
+        current.ino !== saved.inode ||
+        current.birthtimeMs !== saved.born
+      ) {
+        round.unreadable++;
+        round.stack.length = i;
+        break;
+      }
+    }
     let visited = 0;
     const endRun = () => {
       round.durationMs += now() - started;
@@ -286,7 +306,11 @@ export class DataVolumeUsage {
           continue;
         }
         if (round.linked.size < (this.deps.linkedLimit ?? LINKED_LIMIT)) round.linked.add(key);
-        else round.approximate = true;
+        else {
+          round.approximate = true;
+          round.untrackedLinkedEntries++;
+          continue;
+        }
       }
       const bytes = stat.blocks * 512;
       const category = classifyDataVolumePath(segments);
@@ -294,7 +318,8 @@ export class DataVolumeUsage {
       if (category === 'unknown')
         round.unknown.set(segments[0]!, (round.unknown.get(segments[0]!) ?? 0) + bytes);
       // Links are counted as themselves and never followed.
-      if (stat.isDirectory()) round.stack.push({ path, segments, next: 0 });
+      if (stat.isDirectory())
+        round.stack.push({ path, segments, next: 0, inode: stat.ino, born: stat.birthtimeMs });
     }
     endRun();
     // A root that vanished or was replaced mid-round left a partial count.
@@ -323,6 +348,7 @@ export class DataVolumeUsage {
       entries: round.entries,
       unreadable: round.unreadable,
       approximate: round.approximate,
+      untrackedLinkedEntries: round.untrackedLinkedEntries,
       categories: { ...round.categories },
       sharedBytes: round.shared,
       regenerableBytes: sum(REGENERABLE),

@@ -20,7 +20,12 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { WORKTREE_SIDECAR } from './worktree.js';
-import { SessionStorage, regenerableOutput, storageHold } from './session-storage.js';
+import {
+  SessionStorage,
+  regenerableOutput,
+  storageHold,
+  sessionStorageDiagnostics,
+} from './session-storage.js';
 import type { GitOutput } from './branches.js';
 
 const dirs: string[] = [];
@@ -680,6 +685,32 @@ describe('safe session storage reclamation', () => {
   });
   // A pass cut short at its budget used to restart from the first session, so
   // the same expensive entries consumed every budget and later ones never ran.
+  it('finishes a bounded cycle across collector restarts', async () => {
+    const f = fixture();
+    const seen: string[] = [];
+    for (let pass = 1; pass <= 3; pass++) {
+      const service = new SessionStorage({
+        ...f.deps,
+        checkpoint: join(f.root, 'cycle.json'),
+        sessionBudget: 1,
+        continueAfterMs: 0,
+        listSessions: async () => ['a', 'b', 'c'].map((sessionId) => ({ ...f.session, sessionId })),
+        activity: async (id) => {
+          seen.push(id);
+          return null;
+        },
+      });
+      service.bind(
+        async (_, operation) => ({ ran: true, value: await operation() }),
+        () => false,
+      );
+      await service.runOnce();
+      await service.stop();
+      expect(service.lastReport?.completed === true).toBe(pass === 3);
+      expect(service.lastReport?.cycle?.passes).toBe(pass);
+    }
+    expect(seen).toEqual(['a', 'b', 'c']);
+  });
   it('continues after the session a cut-short pass was working on', async () => {
     const f = fixture();
     f.recent();
@@ -829,6 +860,36 @@ describe('safe session storage reclamation', () => {
   });
   // Skipped sessions left no trace: a pass that never reached a session's
   // storage looked exactly like one that found nothing to reclaim.
+  it('attributes measured worktree bytes and unknown samples to holds', async () => {
+    const f = fixture();
+    const service = new SessionStorage({
+      ...f.deps,
+      listSessions: async () => [
+        f.session,
+        {
+          ...f.session,
+          sessionId: 'missing',
+          worktree: join(f.root, '.verity-sessions', 'missing'),
+        },
+      ],
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      () => 'Managed dev server is active',
+    );
+    await service.runOnce();
+    const summary = sessionStorageDiagnostics(service.lastReport!);
+    expect(summary.blockerUsage.groups).toMatchObject([
+      {
+        reason: 'Managed dev server is active',
+        count: 2,
+        measured: 1,
+        unknown: 1,
+        sampledBytes: expect.any(Number),
+      },
+    ]);
+    expect(summary.blockerUsage.groups[0]!.sampledBytes).toBeGreaterThan(0);
+  });
   it('counts the sessions a pass reached and why it skipped them', async () => {
     const f = fixture();
     const sessions = ['held', 'quiet', 'busy', 's'].map((id) => ({
@@ -857,12 +918,16 @@ describe('safe session storage reclamation', () => {
     service.bind(
       async (id, operation) =>
         id === 'busy' ? { ran: false } : { ran: true, value: await operation() },
-      (_, sessionId) => sessionId === 'held',
+      (_, sessionId) => sessionId === 'held' && 'Local preview is active',
     );
     await service.runOnce();
     const coverage = { total: 6, visited: 6, held: 1, noActivity: 1, busy: 1, unmanaged: 2 };
     expect(service.lastReport?.sessions).toEqual(coverage);
     const blocked = service.lastReport?.blockers.map((b) => b.path);
+    expect(service.lastReport?.blockers).toContainEqual({
+      path: sessions[0]!.worktree,
+      reason: 'Local preview is active',
+    });
     expect(blocked).not.toContain(sessions[4]!.worktree);
     expect(blocked).toContain(sessions[5]!.worktree);
     expect(log.mock.calls[0]![0]).toMatchObject({ completed: true, sessions: coverage });

@@ -131,6 +131,31 @@ describe('data volume usage', () => {
     expect(usage.progress()).toBeNull();
   });
 
+  it('does not follow a pending directory replaced with a symlink between runs', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'volume-link-'));
+    directories.push(root);
+    mkdirSync(join(root, 'a'));
+    writeFileSync(join(root, 'a', 'file'), 'initial');
+    const usage = new DataVolumeUsage({ root, entryBudget: 1, continueAfterMs: 0 });
+    await usage.runOnce();
+    rmSync(join(root, 'a'), { recursive: true });
+    symlinkSync(fixture().root, join(root, 'a'));
+    await usage.runOnce();
+    expect(usage.lastComplete?.entries).toBe(1);
+    expect(usage.lastComplete?.unreadable).toBe(1);
+  });
+  it('restarts an interrupted volume measurement without publishing partial totals', async () => {
+    const f = fixture();
+    const options = { root: f.root, entryBudget: 2, continueAfterMs: 0 };
+    const first = new DataVolumeUsage(options);
+    await first.runOnce();
+    await first.stop();
+    expect(first.lastComplete).toBeUndefined();
+    const restarted = await complete(new DataVolumeUsage(options));
+    const baseline = await complete(new DataVolumeUsage({ root: f.root, continueAfterMs: 0 }));
+    expect(restarted.categories).toEqual(baseline.categories);
+    expect(restarted.sharedBytes).toBe(baseline.sharedBytes);
+  });
   it('stops at its time budget', async () => {
     const f = fixture();
     let clock = 0;
@@ -209,7 +234,8 @@ describe('data volume usage', () => {
       new DataVolumeUsage({ root: f.root, continueAfterMs: 0, linkedLimit: 0 }),
     );
     expect(bounded.approximate).toBe(true);
-    expect(bounded.categories.dependencies).toBeGreaterThan(exact.categories.dependencies);
+    expect(bounded.categories.dependencies).toBeLessThanOrEqual(exact.categories.dependencies);
+    expect(bounded.untrackedLinkedEntries).toBeGreaterThan(0);
   });
 
   it('continues an unfinished round on its own and stops for shutdown', async () => {

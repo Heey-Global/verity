@@ -411,7 +411,9 @@ export function proofSummary(rows: InventoryObservation[]) {
   }
   return {
     visited: rows.length,
-    groups: [...groups.values()].slice(0, 100),
+    groups: [...groups.values()]
+      .slice(0, 100)
+      .map((group) => ({ ...group, unknown: group.count - group.measured })),
     truncated: groups.size > 100,
   };
 }

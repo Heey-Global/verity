@@ -242,6 +242,42 @@ const storageReclamationSchema = z.object({
         )
         .max(20)
         .optional(),
+      blockerUsage: z
+        .object({
+          truncated: z.boolean(),
+          groups: z
+            .array(
+              z.object({
+                reason: z.string().max(500),
+                count: number,
+                measured: number,
+                unknown: number,
+                sampledBytes: number,
+                linkedBytes: number,
+              }),
+            )
+            .max(100),
+        })
+        .optional(),
+      inventoryProofs: z
+        .object({
+          visited: number,
+          truncated: z.boolean(),
+          groups: z
+            .array(
+              z.object({
+                identity: z.string().max(64),
+                reason: z.string().max(80),
+                count: number,
+                measured: number,
+                unknown: number.optional(),
+                sampledBytes: number,
+                linkedBytes: number,
+              }),
+            )
+            .max(100),
+        })
+        .optional(),
       recoveryHolds: z
         .object({
           count: number,
@@ -269,6 +305,7 @@ const storageReclamationSchema = z.object({
           entries: number,
           unreadable: number,
           approximate: z.boolean(),
+          untrackedLinkedEntries: number.optional(),
           categories: z.record(z.string().max(40), number),
           // Optional: breakdowns from servers before shared dependency files omit it.
           sharedBytes: number.optional(),

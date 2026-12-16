@@ -1,0 +1,84 @@
+import { lstat, opendir, realpath } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { SessionStorageReport } from './session-storage.js';
+
+type Sample = { bytes: number; linked: number; complete: boolean };
+// Groups may overlap. These are associated worktree sizes, never deletion estimates.
+export function blockerUsage(report: SessionStorageReport) {
+  const groups = new Map<string, Set<string>>();
+  for (const blocker of report.blockers) {
+    const reason = blocker.reason.slice(0, 500);
+    const paths = groups.get(reason) ?? new Set<string>();
+    paths.add(blocker.path);
+    groups.set(reason, paths);
+  }
+  return {
+    truncated: groups.size > 100,
+    groups: [...groups].slice(0, 100).map(([reason, paths]) => {
+      let measured = 0,
+        sampledBytes = 0,
+        linkedBytes = 0;
+      for (const path of paths) {
+        const sample = report.samples?.get(path);
+        if (!sample) continue;
+        if (sample.complete) measured++;
+        sampledBytes += sample.bytes;
+        linkedBytes += sample.linked;
+      }
+      return {
+        reason,
+        count: paths.size,
+        measured,
+        unknown: paths.size - measured,
+        sampledBytes,
+        linkedBytes,
+      };
+    }),
+  };
+}
+export async function sampleUsage(paths: string[], report: SessionStorageReport) {
+  const deadline = AbortSignal.timeout(3000);
+  const samples = new Map<string, Sample>();
+  report.samples = samples;
+  let dependencies = 0,
+    total = 0;
+  const walk = async (path: string, inDependencies: boolean, sample: Sample): Promise<void> => {
+    deadline.throwIfAborted();
+    const stat = await lstat(path, { bigint: true });
+    const bytes = Number(stat.blocks) * 512;
+    if (!stat.isDirectory() && stat.nlink > 1n) {
+      // Count linked names separately, outside all potentially exclusive totals.
+      sample.linked += bytes;
+      return;
+    }
+    total += bytes;
+    sample.bytes += bytes;
+    if (inDependencies) dependencies += bytes;
+    if (stat.isDirectory()) {
+      const directory = await opendir(path);
+      for await (const entry of directory)
+        await walk(join(path, entry.name), inDependencies || entry.name === 'node_modules', sample);
+    }
+  };
+  report.usageComplete = true;
+  for (const path of new Set(paths)) {
+    if (deadline.aborted) {
+      report.usageComplete = false;
+      break;
+    }
+    const sample = { bytes: 0, linked: 0, complete: false };
+    samples.set(path, sample);
+    try {
+      if ((await realpath(dirname(path))) !== dirname(path) || !(await lstat(path)).isDirectory()) {
+        report.usageComplete = false;
+        continue;
+      }
+      await walk(path, false, sample);
+      sample.complete = true;
+    } catch {
+      report.usageComplete = false;
+    }
+  }
+  report.worktreeSampledBytes = total;
+  report.dependencySampledBytes = dependencies;
+}
