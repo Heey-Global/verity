@@ -1326,38 +1326,42 @@ else if (process.argv.slice(2).join(' ') !== 'npm ci --verity-verify-only') proc
       expect(existsSync(join(f.worktree, 'node_modules', '.verity-install.json'))).toBe(false);
     },
   );
-  it('keeps policy verification mandatory when reusing a prepared installation', () => {
-    const f = fixture();
-    const trusted = join(f.root, 'bin', 'rejecting-policy');
-    mkdirSync(trusted);
-    cpSync(
-      'agent-seed/bin/verity-dependency-storage-preload.mjs',
-      join(trusted, 'verity-dependency-storage-preload.mjs'),
-    );
-    writeFileSync(
-      join(trusted, 'verity-npm-preflight.mjs'),
-      "export const npmStateDirectory = (root) => root + '/.cache';\n",
-    );
-    writeFileSync(
-      join(trusted, 'verity-package-install.mjs'),
-      "if (process.env.TEST_POLICY_REJECT === '1') process.exit(47);\n",
-    );
-    const instrumented = join(f.root, 'bin', 'policy-helper.mjs');
-    writeFileSync(instrumented, policyHelperSource(trusted));
-    const result = spawnSync(process.execPath, [instrumented, 'install'], {
-      cwd: f.worktree,
-      env: {
-        ...env,
-        PATH: `${join(f.root, 'bin')}:${process.env.PATH}`,
-        VERITY_SESSION_ID: 'fixture-session',
-        TEST_POLICY_REJECT: '1',
-      },
-      encoding: 'utf8',
-    });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Reused dependency age verification failed');
-    expect(existsSync(f.called)).toBe(false);
-  });
+  it.each(['install', 'status'])(
+    'keeps policy verification mandatory during %s on a prepared installation',
+    (action) => {
+      const f = fixture();
+      const trusted = join(f.root, 'bin', 'rejecting-policy');
+      mkdirSync(trusted);
+      cpSync(
+        'agent-seed/bin/verity-dependency-storage-preload.mjs',
+        join(trusted, 'verity-dependency-storage-preload.mjs'),
+      );
+      writeFileSync(
+        join(trusted, 'verity-npm-preflight.mjs'),
+        "export const npmStateDirectory = (root) => root + '/.cache';\n",
+      );
+      writeFileSync(
+        join(trusted, 'verity-package-install.mjs'),
+        "if (process.env.TEST_POLICY_REJECT === '1') process.exit(47);\n",
+      );
+      const instrumented = join(f.root, 'bin', 'policy-helper.mjs');
+      writeFileSync(instrumented, policyHelperSource(trusted));
+      const result = spawnSync(process.execPath, [instrumented, action], {
+        cwd: f.worktree,
+        env: {
+          ...env,
+          PATH: `${join(f.root, 'bin')}:${process.env.PATH}`,
+          VERITY_SESSION_ID: 'fixture-session',
+          TEST_POLICY_REJECT: '1',
+          VERITY_PUSH_STATUS: '1',
+        },
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(action === 'status' ? 2 : 1);
+      expect(result.stderr).toContain('Reused dependency age verification failed');
+      expect(existsSync(f.called)).toBe(false);
+    },
+  );
   it('still rejects an unexpected npm configuration change during native installation', () => {
     const f = fixture();
     writeFileSync(

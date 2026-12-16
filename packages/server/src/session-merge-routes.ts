@@ -1,3 +1,4 @@
+import { mergeCleanupTrace, cleanupFailure } from './merge-cleanup.js';
 import { interactiveTurnUser } from './opencode-access.js';
 import { legacyAdministratorId } from './view-state-routes.js';
 import { ForgeMergePermissionError } from './forge-provider.js';
@@ -243,16 +244,12 @@ export function registerSessionMergeRoutes(
           // A remote merge cannot be rolled back. Callers keep the merge response
           // successful and surface the local follow-up failure where possible.
           app.log.error(
-            { err: error, projectId: session.projectId, pullRequest: number },
+            { failure: cleanupFailure(error), projectId: session.projectId, pullRequest: number },
             'failed to synchronize project checkout after pull request merge',
           );
           return false;
         }
       };
-      // The branch this PR merges INTO, for the post-merge worktree reset below.
-      // Undefined when no resolver is injected — the reset then falls back to the
-      // project's base branch, as it always did.
-      let mergedBaseRef: string | undefined;
       let mergedPrStatus: PullRequestStatus | null = null;
       // The push payload is a routing hint, never authorization. Re-resolve the
       // session's PR at action time so a forged/stale notification cannot merge an
@@ -342,9 +339,6 @@ export function registerSessionMergeRoutes(
             code: 'merge_permission_denied',
           };
         }
-        // Read from the re-resolved PR, so it describes the pull request this
-        // request is about to merge rather than whatever the push payload claimed.
-        mergedBaseRef = current.baseRef;
       }
       let permissionDenied = false;
       let unknownError = false;
@@ -352,6 +346,13 @@ export function registerSessionMergeRoutes(
         reply.code(409);
         return { error: 'pull request revision is unavailable' };
       }
+      // Capture the legacy checkout before the remote operation and any deferred turn.
+      const legacyBranch =
+        !target && mergedPrStatus?.headSha
+          ? await branchesForSession(session)
+              .then((service) => service?.current(session.worktree))
+              .catch(() => undefined)
+          : undefined;
       const merging = target
         ? deps.projectPullRequests!.merge(target.project, number, approvedRevision!)
         : expectedHeadSha === undefined
@@ -419,7 +420,7 @@ export function registerSessionMergeRoutes(
           associationPersisted = true;
         } catch (err) {
           request.log.warn(
-            { err, sessionId: id },
+            { failure: cleanupFailure(err), sessionId: id },
             'Could not persist merged pull request association',
           );
         }
@@ -443,50 +444,57 @@ export function registerSessionMergeRoutes(
         if (target) deps.invalidateBranchResource?.(id);
         if (defaultCheckout)
           await deps.afterPrCleanup?.(session, mergedPrStatus).catch((err: unknown) => {
-            request.log.warn({ err, sessionId: id }, 'Post-merge PR visibility update failed');
+            request.log.warn(
+              { failure: cleanupFailure(err), sessionId: id },
+              'Post-merge PR visibility update failed',
+            );
           });
       };
-      const runCleanup = target
-        ? conductor.runExclusive.bind(conductor)
-        : conductor.runWhenIdle.bind(conductor);
-      await runCleanup(id, async () => {
-        const mergedPullRequest = target
-          ? `${target.status.repository.owner}/${target.status.repository.repo} #${number}`
-          : `#${number}`;
-        let note = `Pull request ${mergedPullRequest} was merged.`;
-        try {
-          const branches = await branchesForSession(session);
-          const worktree = target?.worktree ?? session.worktree;
-          if (branches && (await readyForReset(branches, worktree))) {
-            try {
-              // Against the branch the PR merged into, not the project's base: a
-              // stacked PR targets another session's branch, and resetting to the
-              // project base would force-check-out a commit without the merged work.
-              //
-              // Re-resolved now that the merge has landed, because a base retargeted
-              // between the pre-merge check and the merge itself would leave the
-              // earlier answer describing a branch this PR did not merge into. This
-              // reads GitHub rather than the pre-merge row because a successful merge
-              // drops the PR service's per-branch cache. Scoped cleanup requires
-              // a confirmed destination because it may delete the feature ref.
-              const settled = target?.head
-                ? await deps.projectPullRequests
-                    ?.status(target.project, target.head, number)
-                    .catch(() => null)
-                : await readStatus().catch(() => null);
-              const confirmedBase =
-                settled?.number === number && settled.phase === 'merged'
+      await conductor
+        .runExclusive(id, async () => {
+          const mergedPullRequest = target
+            ? `${target.status.repository.owner}/${target.status.repository.repo} #${number}`
+            : `#${number}`;
+          let note = `Pull request ${mergedPullRequest} was merged.`;
+          const trace = mergeCleanupTrace((fields) => {
+            const data = { ...fields, sessionId: id, pullRequest: number };
+            if (fields.outcome === 'done') request.log.info(data, 'Post-merge cleanup');
+            else request.log.warn(data, 'Post-merge cleanup');
+          });
+          try {
+            const branches = await branchesForSession(session);
+            const worktree = target?.worktree ?? session.worktree;
+            if (branches && (await readyForReset(branches, worktree))) {
+              trace.next('destination');
+              // A stacked PR may be retargeted while merging. Never guess its destination.
+              const confirmedBase = async () => {
+                const settled = target?.head
+                  ? await deps.projectPullRequests?.status(target.project, target.head, number)
+                  : await readStatus();
+                return settled?.number === number &&
+                  settled.phase === 'merged' &&
+                  settled.observationFailed !== true &&
+                  settled.headSha === (approvedRevision ?? mergedPrStatus?.headSha)
                   ? settled.baseRef
                   : undefined;
-              const destination = target ? confirmedBase : (confirmedBase ?? mergedBaseRef);
-              if (target && destination === undefined)
-                throw new Error('Merged PR destination is unavailable');
+              };
+              const destination = await confirmedBase();
+              if (!destination || (!target && (!legacyBranch || !mergedPrStatus?.headSha)))
+                throw new Error('Unconfirmed destination');
               const { base, deletedBranch, skipped } = await branches.resetToMergedBase(worktree, {
-                ...(destination === undefined ? {} : { base: destination }),
+                base: destination,
+                ...(legacyBranch && mergedPrStatus?.headSha
+                  ? { legacyHead: { branch: legacyBranch, sha: mergedPrStatus.headSha } }
+                  : {}),
+                trace,
+                confirm: async () =>
+                  (await confirmedBase()) === destination &&
+                  (await readyForReset(branches, worktree)),
                 ...(target?.head && approvedRevision
                   ? { expectedHead: { branch: target.head, sha: approvedRevision } }
                   : {}),
               });
+              trace.record(skipped ? 'skipped' : 'done');
               const deletedClause = deletedBranch
                 ? ` and the merged local branch "${deletedBranch}" was deleted`
                 : '';
@@ -494,29 +502,26 @@ export function registerSessionMergeRoutes(
               // instructed to do anything (the detached HEAD is the server's doing).
               if (!skipped)
                 note = `Pull request ${mergedPullRequest} was merged and your worktree has been reset to ${base} (detached at the merged commit)${deletedClause}.`;
-            } catch {
-              // Housekeeping is non-atomic (fetch → detach → delete the merged branch):
-              // on failure the worktree MAY already be reset (only the branch delete
-              // failed) or not (the fetch/checkout failed). We can't tell which here, so
-              // word it neutrally — never falsely claim the reset did or didn't happen.
-              note = `Pull request ${mergedPullRequest} was merged, but the automatic worktree cleanup afterwards did not fully complete.`;
+            } else trace.record('skipped');
+          } catch (error) {
+            trace.record('failed', error);
+            note = `Pull request ${mergedPullRequest} was merged, but the automatic worktree cleanup afterwards did not fully complete.`;
+          } finally {
+            if (projectCheckoutSyncFailed) {
+              note +=
+                " The project's managed default-branch checkout could not be refreshed automatically.";
             }
+            await finishCleanup();
           }
-          if (projectCheckoutSyncFailed) {
-            note +=
-              " The project's managed default-branch checkout could not be refreshed automatically.";
-          }
-        } finally {
-          await finishCleanup();
-        }
-        // The merge and cleanup need no model reasoning. Keep the detail available
-        // to the agent on its next genuine turn, while showing the user one concise
-        // transcript marker now. Both are best-effort because the PR already landed.
-        await deps.eventStore.appendPendingNote(id, note).catch(() => undefined);
-        await conductor.emitMerged(id, number).catch(() => undefined);
-      }).catch(async () => {
-        if (!cleanupObserved) await finishCleanup();
-      });
+          // The merge and cleanup need no model reasoning. Keep the detail available
+          // to the agent on its next genuine turn, while showing the user one concise
+          // transcript marker now. Both are best-effort because the PR already landed.
+          await deps.eventStore.appendPendingNote(id, note).catch(() => undefined);
+          await conductor.emitMerged(id, number).catch(() => undefined);
+        })
+        .catch(async () => {
+          if (!cleanupObserved) await finishCleanup();
+        });
       return { merged: true };
     },
   );

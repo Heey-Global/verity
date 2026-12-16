@@ -147,6 +147,8 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
     expect(legacyMerge).not.toHaveBeenCalled();
     expect(reset).toHaveBeenCalledExactlyOnceWith('/api', {
       base: 'main',
+      trace: expect.any(Object),
+      confirm: expect.any(Function),
       expectedHead: { branch: 'feat/api', sha },
     });
     expect(invalidate).toHaveBeenCalledWith('s');
@@ -165,6 +167,8 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
     expect((await merge()).json()).toEqual({ merged: true });
     expect(reset).toHaveBeenCalledWith('/site', {
       base: 'main',
+      trace: expect.any(Object),
+      confirm: expect.any(Function),
       expectedHead: { branch: 'feat/site', sha },
     });
     legacyOnly = true;

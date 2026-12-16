@@ -160,6 +160,13 @@ async function brokerRequest(body) {
         response.on('end', () => {
           try {
             const result = JSON.parse(data);
+            if (result?.status === 'awaiting_approval' || result?.action === 'awaiting_approval') {
+              const pending =
+                body.action === 'verify' ? 'npm release-age exception' : 'package installation';
+              throw new Error(
+                `The ${pending} is awaiting approval in Verity. Resolve the existing request before retrying.`,
+              );
+            }
             if ((response.statusCode ?? 500) >= 400)
               throw new Error(result.error ?? `Package broker returned ${response.statusCode}`);
             resolveResponse(result);

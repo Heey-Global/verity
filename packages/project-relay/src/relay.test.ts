@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BROKER_DECISION_ROUTES,
@@ -598,6 +598,31 @@ describe('broker relay', () => {
     expect(response.body).toContain('verity/module');
   });
 
+  it('logs a connection failure without the broker socket or request content', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-'));
+    dirs.push(dir);
+    const port = await listenTcp(
+      createBrokerRelayServer({ socketPath: join(dir, 'private.sock') }),
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = await httpCall(port, {
+        method: 'POST',
+        path: '/internal/package-install',
+        body: '{"key":"private"}',
+      });
+      expect(result.status).toBe(502);
+      expect(warn.mock.calls).toEqual([
+        [
+          'Broker relay failed',
+          { step: 'forward', failure: 'connection', durationMs: expect.any(Number) },
+        ],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('returns a checkout timeout without extending the deadline for other repository actions', async () => {
     const socketPath = await fakeBroker(async () => {
       await new Promise((resolve) => setTimeout(resolve, 250));
@@ -615,7 +640,14 @@ describe('broker relay', () => {
         path: '/internal/project/repo',
         body: JSON.stringify({ action }),
       });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const [open, other] = await Promise.all([call('repository.open'), call('pr.create')]);
+    const logs = warn.mock.calls.slice();
+    warn.mockRestore();
+    expect(logs).toContainEqual([
+      'Broker relay failed',
+      { step: 'forward', failure: 'timeout', durationMs: expect.any(Number) },
+    ]);
     expect(open.status).toBe(504);
     expect(open.body).toContain('repository checkout timed out');
     expect(open.body).toContain('run repository open again');

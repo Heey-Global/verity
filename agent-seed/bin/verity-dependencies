@@ -2019,5 +2019,7 @@ async function run(args) {
 
 run(process.argv.slice(2)).catch((error) => {
   console.error(error.message);
-  process.exitCode ??= 1;
+  // Status 1 requests preparation. A failed check must never trigger another broker request.
+  process.exitCode ??=
+    process.argv[2] === 'status' && process.env.VERITY_PUSH_STATUS === '1' ? 2 : 1;
 });

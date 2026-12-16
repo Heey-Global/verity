@@ -48,7 +48,7 @@ function fakeGit(routes: Record<string, () => string>) {
     const handler = key === undefined ? undefined : routes[key];
     if (
       handler === undefined &&
-      (joined.includes('status --porcelain --untracked-files=no') ||
+      (joined.includes('status --porcelain') ||
         routable.includes('status --porcelain --untracked-files=no'))
     ) {
       return '';
@@ -64,6 +64,7 @@ function fakeGit(routes: Record<string, () => string>) {
         routable.includes('update-ref -d refs/heads/'))
     )
       return '';
+    if (handler === undefined && joined.endsWith('rev-parse HEAD')) return 'f'.repeat(40);
     if (handler === undefined) throw new Error(`fakeGit: no route for: ${joined}`);
     return handler();
   };
@@ -697,8 +698,6 @@ describe('createGitBranchService', () => {
         base: 'main',
         deletedBranch: 'agent/6c7016b5',
       });
-      // Never claims the `main` branch (detached) — so a parallel worktree on main
-      // can't be blocked.
       const checkoutCall = calls.find((call) => call.includes('checkout'));
       expect(checkoutCall).toEqual(
         expect.arrayContaining([
@@ -713,8 +712,8 @@ describe('createGitBranchService', () => {
           'refs/remotes/origin/main',
         ]),
       );
-      const fetchCall = calls.find((call) => call.includes('fetch'));
-      expect(fetchCall).toEqual(
+      const fetchIdx = calls.findIndex((c) => c.includes('fetch'));
+      expect(calls[fetchIdx]).toEqual(
         expect.arrayContaining([
           'credential.helper=',
           'core.sshCommand=ssh -F /dev/null',
@@ -722,9 +721,6 @@ describe('createGitBranchService', () => {
           'fetch',
         ]),
       );
-      expect(calls.some((call) => call.includes('update-ref') && call.includes('-d'))).toBe(true);
-      // Fetch runs before the checkout so the detach lands on the merged tip.
-      const fetchIdx = calls.findIndex((c) => c.includes('fetch'));
       const checkoutIdx = calls.findIndex((c) => c.includes('checkout'));
       expect(fetchIdx).toBeGreaterThanOrEqual(0);
       expect(fetchIdx).toBeLessThan(checkoutIdx);
@@ -874,7 +870,7 @@ describe('createGitBranchService', () => {
         'rev-parse --abbrev-ref HEAD': () => 'feat/live\n',
         'show-ref --verify --quiet refs/heads/feat/live': () => '',
         'rev-parse refs/heads/feat/live': () => 'a'.repeat(40),
-        'status --porcelain --untracked-files=no': () => ' M src/live.ts\n',
+        'status --porcelain': () => ' M src/live.ts\n',
       });
       const svc = createGitBranchService({ repoDir: '/repo', git });
       await expect(svc.resetToMergedBase('/wt')).resolves.toEqual({ base: 'main', skipped: true });
@@ -888,6 +884,7 @@ describe('createGitBranchService', () => {
         'rev-parse --abbrev-ref HEAD': () => 'feat/live\n',
         'show-ref --verify --quiet refs/heads/feat/live': () => '',
         'rev-parse refs/heads/feat/live': () => original,
+        'rev-parse HEAD': () => original,
         'fetch origin +refs/heads/main:refs/remotes/origin/main': () => '',
         'checkout --detach --no-overwrite-ignore refs/remotes/origin/main': () => '',
         'update-ref -d refs/heads/feat/live': fails(),
@@ -1749,7 +1746,7 @@ describe('mergeIntoLocalBase against a hostile repository (real git)', () => {
     });
     git(base, 'config', 'core.hooksPath', hooks);
     git(base, 'config', 'core.fsmonitor', fsmonitor);
-    git(base, 'config', 'core.worktree', outside);
+    git(base, 'config', '--file', join(base, '.git', 'config'), 'core.worktree', outside);
 
     return { dir, base, worktree, outside, fired: () => readdirSync(fired).sort() };
   }

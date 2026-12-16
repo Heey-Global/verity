@@ -303,7 +303,25 @@ EOF
 
     DEPENDENCIES_READY=false
     if DEPENDENCIES_BIN=$(resolve_sibling verity-dependencies); then
-      if "$DEPENDENCIES_BIN" status; then DEPENDENCIES_READY=true; fi
+      # Older helpers use 1 for missing dependencies. New helpers distinguish check failures.
+      DEPENDENCY_STATUS=0
+      # Keep progress visible. Legacy helpers report both kinds of failure as 1,
+      # but always finish an interrupted age check with this diagnostic.
+      if VERITY_PUSH_STATUS=1 "$DEPENDENCIES_BIN" status 2>&1 | (
+        verification_failed=0
+        while IFS= read -r line || [ -n "$line" ]; do
+          printf '%s\n' "$line" >&2
+          case "$line" in
+            "Reused dependency age verification failed"*|*"awaiting_approval"*) verification_failed=2 ;;
+          esac
+        done
+        exit "$verification_failed"
+      ); then
+        DEPENDENCY_STATUS=0
+      else
+        DEPENDENCY_STATUS=$?
+      fi
+      if [ "$DEPENDENCY_STATUS" -eq 0 ]; then DEPENDENCIES_READY=true; fi
     else
       echo "PUSH BLOCKED - dependency helper missing; rebuild the container to restore managed central preparation." >&2
       exit 2
@@ -326,6 +344,9 @@ EOF
       if [ "$SKIP_STATUS" -eq 0 ]; then
         echo "pre-push: Lint and format skipped (your choice for this session). Secret scan and code review still run." >&2
         LOCAL_CHECKS="skip"
+      elif [ "$DEPENDENCY_STATUS" -ne 1 ]; then
+        echo "PUSH BLOCKED - dependency status could not be verified. No installation was started." >&2
+        exit 2
       else
         echo "pre-push: preparing dependencies automatically for lint and format…" >&2
         if ! (cd "$REPO_ROOT" && "$DEPENDENCIES_BIN" install); then
