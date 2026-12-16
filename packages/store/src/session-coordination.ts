@@ -25,10 +25,14 @@ export class SessionCoordinationStore {
     requestId: string,
     fingerprint: string,
     targetSessionId: string,
+    startModel?: string,
   ): Promise<SessionCoordinationReceipt> {
+    // The first approved attempt owns the model until creation. A later turn
+    // retrying a provisioning failure must not silently change the provider.
+    const reservation = startModel ? JSON.stringify({ startModel }) : null;
     await sql`insert into session_coordination_requests
-      (source_session_id, request_id, fingerprint, target_session_id)
-      values (${sourceSessionId}, ${requestId}, ${fingerprint}, ${targetSessionId})
+      (source_session_id, request_id, fingerprint, target_session_id, result)
+      values (${sourceSessionId}, ${requestId}, ${fingerprint}, ${targetSessionId}, ${reservation}::jsonb)
       on conflict (source_session_id, request_id) do nothing`.execute(this.db);
     const { rows } = await sql<{
       fingerprint: string;

@@ -105,12 +105,7 @@ import {
   trustedPlanInstructionConsent,
 } from './planning.js';
 import type { ServerDeps } from './server-deps.js';
-import type {
-  ModelList,
-  ProjectSettingsStore,
-  SessionPrSummary,
-  SessionSummary,
-} from './server-types.js';
+import type { ProjectSettingsStore, SessionPrSummary, SessionSummary } from './server-types.js';
 import { emitSessionEvent } from './session-event-writer.js';
 import { collectSessionFacts } from './session-facts.js';
 import {
@@ -152,7 +147,7 @@ export interface ServerMcpRouteDeps {
   ) => Promise<{ userId: string } | undefined>;
   projectsBeingDeleted: ReadonlySet<string>;
   beginProjectSpawn: (projectId: string) => () => void;
-  availableModels: (options?: { allowLegacyCodexFallback?: boolean }) => Promise<ModelList>;
+  availableModels: import('./server-models.js').ServerModels['availableModels'];
   isConfiguredProjectSessionModel: (model: string | undefined) => Promise<boolean>;
   liveStatus: (sessionId: string, events: readonly AgentEvent[]) => SessionStatus;
   branchesForSession: (session: SessionRecord) => Promise<GitBranchService | undefined>;
@@ -487,6 +482,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
       conductor,
       app,
       spawn: coordinationSpawn,
+      availableModels: routeDeps.availableModels,
       authorized: canExecuteAs,
       initiator: runningTurnInitiator,
     });

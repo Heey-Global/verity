@@ -5,7 +5,7 @@ description: Use when setting up, extending or checking a project Wiki.
 
 # Project Wiki
 
-The Wiki explains a project to the people working on it: what it is, how it works and why things were decided. You write and maintain it; the user brings sources and questions and confirms every change. Work in the session's Wiki (Documents) working copy; Verity publishes it after the turn.
+The Wiki explains a project to the people working on it: what it is, how it works and why things were decided. Edit the session's Wiki (Documents) working copy only on explicit user request or confirmation of the concrete change. Verity automatically publishes the working copy after the turn.
 
 ## Fixed limits
 

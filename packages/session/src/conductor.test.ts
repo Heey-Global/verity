@@ -1,5 +1,5 @@
 import { runScript, scriptedBackend, type TurnScript } from './conductor-test-backend.js';
-import { APPROVAL_WAITING_SYSTEM_PROMPT } from './turn-system-prompt.js';
+import { APPROVAL_WAITING_SYSTEM_PROMPT, resumePolicy } from './turn-system-prompt.js';
 import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -83,7 +83,7 @@ beforeEach(async () => {
 
 /**
  * The compact directive set a resumed turn carries, enumerated rather than
- * imported: the conductor consumes `RESUME_SYSTEM_PROMPT`, and
+ * imported: the conductor consumes `resumeSystemPrompt`, and
  * restating its membership here is the point — a fragment joining or leaving the
  * set has to be a two-file change, not a silent one.
  */
@@ -94,6 +94,7 @@ const RESUME_SET = [
   PLANNING_SYSTEM_PROMPT,
   TASKS_RESUME_SYSTEM_PROMPT,
   PROJECT_REPOSITORIES_SYSTEM_PROMPT,
+  resumePolicy('github'),
   VISIBLE_MEDIA_SYSTEM_PROMPT,
   SANDBOX_RESOURCES_SYSTEM_PROMPT,
   AUTOMATION_SYSTEM_PROMPT,
@@ -5376,7 +5377,7 @@ describe('Conductor.startSession', () => {
     const appended = await freshTurnSystemPrompt('s-local-project', 'local');
 
     // The clone has no `origin`, so the review-ready-PR rule is not just inert
-    // here: together with the Quick-Action contract's own "Push + PR" example it
+    // here: even a Quick-Action example for remote work
     // is what makes the agent offer a chip whose turn cannot succeed. Replaced,
     // not merely supplemented, so nothing in the context still asks for a push.
     expect(appended).toContain(LOCAL_PROJECT_SYSTEM_PROMPT);
@@ -5414,14 +5415,7 @@ describe('Conductor.startSession', () => {
     expect(appended.split(REPO_CONVENTIONS_SYSTEM_PROMPT)).toHaveLength(2);
   });
 
-  it('reclassifies a linked project on its next fresh context, not on resumed turns', async () => {
-    // A local project can be linked to GitHub later. Project facts are snapshotted
-    // when a backend context is created (as project memory and the server's session
-    // prompt already are), so a live context keeps what it was told — which for a
-    // prohibition would mean refusing pushes forever on a repo that now has a
-    // remote. Two things bound that: a fresh context reads the new kind, and the
-    // directive itself tells the agent to re-check `git remote` before claiming a
-    // push is impossible. This pins the first half and the resume boundary.
+  it('refreshes the host when a local project is linked to GitHub during a session', async () => {
     await ctx.store.upsertProject({
       id: 'project-linked',
       owner: '__local__',
@@ -5460,8 +5454,9 @@ describe('Conductor.startSession', () => {
     await ctx.store.linkProjectToGitHub('project-linked', { owner: 'acme', repo: 'linked' });
     await conductor.sendTurn('s-linked', 'after linking');
 
-    // Resumed turns carry only the compact convergence directives — the local
-    // note is not re-sent, but neither is it retracted from the live context.
+    expect(captured[0]?.appendSystemPrompt).toContain('No remote publishing is configured');
+    expect(captured[1]?.appendSystemPrompt).toContain('Code host: github');
+    expect(captured[1]?.appendSystemPrompt).not.toContain('No remote publishing is configured');
     expect(captured).toHaveLength(2);
     for (const run of captured) {
       expect(run.appendSystemPrompt).not.toContain(LOCAL_PROJECT_SYSTEM_PROMPT);

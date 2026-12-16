@@ -97,17 +97,8 @@ export async function projectKnowledgePrompt(
   return `\n\n## Project knowledge\n${instructions}${workingCopy}${readGuidance}${codeGuidance}${decisions}`;
 }
 
-/** Whether this session's project was created without a GitHub repository, so
- *  the turn prompt must drop its remote-bound directives. Control-plane and
- *  legacy sessions carry no project row to classify and keep the GitHub-shaped
- *  posture every session had before this existed.
- *
- *  A store failure is NOT swallowed. The classification is installed once per
- *  backend context and then lives for the whole conversation, so guessing
- *  through a transient error would durably seed a remote-less project with the
- *  very push/PR guidance this exists to remove. Failing the turn is also what
- *  the adjacent {@link projectMemoryPrompt} read already does on the same
- *  fresh-context path, so a down store fails it either way. */
+/** Refresh the project kind even on resume. A failed read must never turn a
+ * local project into a remote workflow. Unassigned legacy sessions keep their default. */
 export async function codeHostForSession(
   store: Pick<ConductorDeps['store'], 'getProject'>,
   session: SessionRecord,

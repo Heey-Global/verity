@@ -5,6 +5,8 @@ description: Use before pushing code or satisfying the pre-push review gate.
 
 # Pre-push code review gate
 
+Local commits save checkpoints in the checkout. The commit hook scans for secrets. Code review is required before pushing new changes. Offer a push or PR only for a connected code host.
+
 Verity sandboxes install a git `pre-push` hook that blocks a push, on every branch, until each pending commit is covered by the review marker `.agents/.last-code-review-sha`. When a push is blocked that way, satisfy the gate with two commands, in this order:
 
     verity review run     # reviews the branch diff, prints concise findings

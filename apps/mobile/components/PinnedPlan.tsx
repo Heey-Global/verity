@@ -1,10 +1,12 @@
-import { planDecisionAnswers, planProposalContent, planProposalCounts } from '@verity/mobile';
+import { planDecisionAnswers, planProposalContent } from '@verity/mobile';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Pressable, View, useWindowDimensions } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { approvalLeading } from './approval/approvalLeading';
 import { Icon } from './Icon';
+import { PlanSummary } from './PlanSummary';
+import { PlanTools } from './PlanTools';
 import { ApprovalCard, OptionList, Text, type ApprovalAction } from './ui';
 
 /** The card never takes more than this share of the visible window (above an
@@ -123,65 +125,6 @@ export function PinnedPlan({
     if (!screenReader && index < undecided - 1) setCurrent(index + 1);
   };
 
-  const summary = (
-    <>
-      {content.steps.map((step, at) => {
-        const title = /^\*\*(.+?)\*\*/.exec(step)?.[1] ?? step.split(/\s+[—–]\s+/)[0];
-        return (
-          <View key={at} style={styles.step}>
-            {/* Level with the first line of its step, however many lines the step takes. */}
-            <Text variant="bodySmall" tone="muted" style={styles.number}>
-              {`${String(at + 1)}.`}
-            </Text>
-            <Text variant="bodySmall" style={styles.stepText}>
-              {title}
-            </Text>
-          </View>
-        );
-      })}
-      {content.mockups.length > 0 ? (
-        <>
-          <Text variant="label" style={styles.sectionLabel}>
-            Mockups
-          </Text>
-          {content.mockups.map((mockup, at) => (
-            <View key={at} style={styles.step}>
-              <Icon name="image" size={12} color={theme.colors.textMuted} />
-              <Text variant="footnote" tone="muted" style={styles.stepText}>
-                {mockup}
-              </Text>
-            </View>
-          ))}
-        </>
-      ) : null}
-      {content.criteria.length > 0 ? (
-        <>
-          <Text variant="label" style={styles.sectionLabel}>
-            Acceptance criteria
-          </Text>
-          {content.criteria.map((criterion, at) => (
-            <View key={at} style={styles.step}>
-              <Icon name="circle" size={12} color={theme.colors.textMuted} />
-              <Text variant="footnote" tone="muted" style={styles.stepText}>
-                {criterion}
-              </Text>
-            </View>
-          ))}
-        </>
-      ) : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Show full plan"
-        onPress={() => setDetails(true)}
-      >
-        <Text variant="subtitle" tone="action">
-          Show full plan
-        </Text>
-      </Pressable>
-    </>
-  );
-
-  const stepCount = `${String(content.steps.length)} ${content.steps.length === 1 ? 'step' : 'steps'}`;
   const actions: ApprovalAction[] = [
     { label: 'Cancel plan', disabled: blocked, onPress: onDismiss },
     undecided > 0
@@ -227,14 +170,8 @@ export function PinnedPlan({
           Math.max(height - (keyboardHeight ?? 0), 0) * PINNED_PLAN_MAX_HEIGHT_SHARE,
         )}
         leading={approvalLeading('verity_present_plan')}
-        title={content.title}
-        subtitle={
-          expanded
-            ? `Plan · ${planProposalCounts(markdown)}`
-            : undecided > 0
-              ? `Plan · ${String(undecided)} ${undecided === 1 ? 'decision' : 'decisions'}`
-              : `Plan · ${stepCount}`
-        }
+        title="Plan"
+        subtitle={expanded ? undefined : content.title || undefined}
         status={
           updated
             ? { intent: 'action', label: 'Updated' }
@@ -248,6 +185,15 @@ export function PinnedPlan({
         actions={actions}
         footer={
           <>
+            <PlanTools
+              markdown={markdown}
+              revision={revision}
+              full={expanded && details}
+              onToggle={() => {
+                setDetails(!expanded || !details);
+                setExpanded(true);
+              }}
+            />
             {error !== undefined ? (
               <Text variant="footnote" tone="attention">
                 {error}
@@ -269,35 +215,33 @@ export function PinnedPlan({
         }
       >
         {details ? (
-          <>
-            {renderMarkdown(markdown)}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Hide full plan"
-              onPress={() => setDetails(false)}
-            >
-              <Text variant="subtitle" tone="action">
-                Hide full plan
-              </Text>
-            </Pressable>
-          </>
+          renderMarkdown(markdown)
         ) : (
-          <View style={styles.summary}>
+          <>
+            {content.title || content.goal ? (
+              <View style={styles.intro}>
+                {content.title ? <Text variant="title">{content.title}</Text> : null}
+                {content.goal ? (
+                  <Text variant="bodySmall" tone="muted">
+                    {content.goal}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
             {undecided > 0 && !stepsShown ? (
-              // Open decisions come first: the steps wait behind one tap.
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Show plan steps"
                 onPress={() => setStepsShown(true)}
               >
                 <Text variant="subtitle" tone="action">
-                  {`Show plan · ${stepCount}`}
+                  Show plan steps
                 </Text>
               </Pressable>
             ) : (
-              summary
+              <PlanSummary key={revision} content={content} />
             )}
-          </View>
+          </>
         )}
         {decision !== undefined ? (
           <View style={styles.decision}>
@@ -372,11 +316,7 @@ export function PinnedPlan({
 const styles = StyleSheet.create((theme) => ({
   // Inset from the column edges and the composer, as the other pinned cards.
   pinned: { marginHorizontal: theme.spacing.md, marginBottom: theme.spacing.sm },
-  summary: { gap: theme.spacing.sm },
-  step: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.spacing.sm },
-  number: { minWidth: 20, textAlign: 'right' },
-  stepText: { flex: 1 },
-  sectionLabel: { marginTop: theme.spacing.xs },
+  intro: { gap: theme.spacing.xs },
   decision: {
     gap: theme.spacing.md,
     paddingTop: theme.spacing.lg,

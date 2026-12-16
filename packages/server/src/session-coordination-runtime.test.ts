@@ -35,6 +35,7 @@ function setup() {
     conductor: { isBusy: () => false, isPlanningTurn: () => false } as unknown as Conductor,
     app,
     spawn: () => spawn,
+    availableModels: async () => ({ models: [] }),
     authorized,
     initiator: async () => ({ userId: 'human' }),
   });

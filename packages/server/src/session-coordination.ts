@@ -1,6 +1,13 @@
 import { createHash } from 'node:crypto';
 import { isSessionLinkProject, type EventStore, type ProjectRecord } from '@verity/store';
 import { sessionCoordinationRequestSchema } from './session-coordination-request.js';
+import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
+
+export function modelRefusal(reason: string) {
+  return new ControlPlaneSessionToolError(
+    `The source model is ${reason}. No session was started. Choose an available model explicitly when creating a session and link it instead.`,
+  );
+}
 
 export interface CoordinationRequestReceipt {
   phase: 'reserved' | 'created' | 'linked' | 'delivered';
@@ -19,7 +26,14 @@ export interface SessionCoordinationDeps {
     | 'projectInquiries'
   >;
   authorized(userId: string | null, projectId: string): Promise<boolean>;
-  spawn(projectId: string, sessionId: string, name: string, userId: string | null): Promise<void>;
+  checkModel(projectId: string, userId: string | null, model: string): Promise<void>;
+  spawn(
+    projectId: string,
+    sessionId: string,
+    name: string,
+    userId: string | null,
+    model: string,
+  ): Promise<void>;
   deliver(input: {
     sourceSessionId: string;
     targetSessionId: string;
@@ -40,6 +54,7 @@ export interface SessionCoordinationDeps {
       requestId: string,
       fingerprint: string,
       targetSessionId: string,
+      startModel?: string,
     ): Promise<CoordinationRequestReceipt>;
     update(
       sourceSessionId: string,
@@ -86,6 +101,7 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
     sourceSessionId: string;
     userId: string | null;
     request: unknown;
+    startModel?: string | undefined;
     approvedByCard?: boolean;
     validateCaller?: () => Promise<void>;
   }) => {
@@ -203,15 +219,20 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
           request.requestId,
           fingerprint,
           targetSessionId,
+          request.operation === 'start' ? input.startModel : undefined,
         );
         if (request.operation === 'start') {
           const existing = await deps.store.getSession(targetSessionId);
           if (!existing) {
             if (receipt.phase !== 'reserved') throw new Error('Created target session was deleted');
+            const model = receipt.result?.startModel;
+            if (typeof model !== 'string' || !model.trim()) throw modelRefusal('unknown');
+            await deps.checkModel(request.targetProjectId, userId, model);
+            // Account discovery can outlive a permission or the source turn.
             await validateSource();
             await available(userId, request.targetProjectId);
             await validateSource();
-            await deps.spawn(request.targetProjectId, targetSessionId, request.name, userId);
+            await deps.spawn(request.targetProjectId, targetSessionId, request.name, userId, model);
           }
           await validateSource();
           await target(sourceSessionId, userId, request.targetProjectId, targetSessionId);

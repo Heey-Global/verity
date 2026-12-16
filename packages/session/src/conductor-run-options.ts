@@ -4,12 +4,7 @@ import type { RunTurnOptions } from './backend-contract.js';
 import type { ConductorDeps } from './conductor-deps.js';
 import type { StartOptions, TurnOptions } from './conductor.js';
 import { PLANNING_PERMISSION_MODE } from './runner.js';
-import {
-  COMPACT_RESUME_SYSTEM_PROMPT,
-  RESUME_SYSTEM_PROMPT,
-  turnSystemPrompt,
-  type TurnCodeHost,
-} from './turn-system-prompt.js';
+import { resumeSystemPrompt, turnSystemPrompt, type TurnCodeHost } from './turn-system-prompt.js';
 
 type RunOptionDependencies = Pick<
   ConductorDeps,
@@ -61,9 +56,7 @@ export function buildRunOpts(
     : PLANNING_ACTIVE_SYSTEM_PROMPT;
   const systemPrompt = includeRuntimePrompt
     ? turnSystemPrompt(codeHost, compact)
-    : compact
-      ? COMPACT_RESUME_SYSTEM_PROMPT
-      : RESUME_SYSTEM_PROMPT;
+    : resumeSystemPrompt(codeHost, compact);
   // exactOptionalPropertyTypes: omit absent keys rather than assign undefined.
   return {
     store: deps.store,

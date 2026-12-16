@@ -1,8 +1,11 @@
+import * as Clipboard from 'expo-clipboard';
 import { getNativeHost } from '../__tests__/support/nativeHosts';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { AccessibilityInfo, Dimensions, StyleSheet, Text } from 'react-native';
 import type { TestInstance } from 'test-renderer';
 import { PINNED_PLAN_MAX_HEIGHT_SHARE, PinnedPlan } from './PinnedPlan';
+
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
 
 const markdown =
   '# Separate gestures\n\n## Goal\nStop accidental drags.\n\n## Steps\n1. **Require long press** — Update SessionList.tsx.\n2. **Add haptics** — Signal drag start.';
@@ -37,14 +40,18 @@ it('shows planned mockup screens before the implementation is approved', async (
 it('presents concise bullet titles with descriptions reserved for details', async () => {
   await render(<PinnedPlan {...props} />);
   expect(screen.getByText('Separate gestures')).toBeOnTheScreen();
-  expect(screen.queryByText('Stop accidental drags.')).toBeNull();
-  expect(screen.getByText('Plan · 2 steps')).toBeOnTheScreen();
+  expect(screen.getByText('Stop accidental drags.')).toBeOnTheScreen();
+  expect(screen.queryByText(/2 steps/)).toBeNull();
   expect(screen.getByText('Require long press')).toBeOnTheScreen();
   expect(screen.queryByText('Update SessionList.tsx.')).toBeNull();
   // Numbered, so a step can be named in the chat ("change step 2").
-  expect(screen.getByText('1.')).toBeOnTheScreen();
-  expect(screen.getByText('2.')).toBeOnTheScreen();
-  expect(screen.getAllByRole('button')).toHaveLength(4);
+  expect(screen.getByText('1')).toBeOnTheScreen();
+  expect(screen.getByText('2')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByText('Require long press'));
+  expect(screen.getByText('Update SessionList.tsx.')).toBeOnTheScreen();
+  await fireEvent.press(screen.getByText('Add haptics'));
+  expect(screen.queryByText('Update SessionList.tsx.')).toBeNull();
+  expect(screen.getByText('Signal drag start.')).toBeOnTheScreen();
   await fireEvent.press(screen.getByLabelText('Implement plan'));
   expect(props.onImplement).toHaveBeenCalledTimes(1);
   await fireEvent.press(screen.getByLabelText('Cancel plan'));
@@ -78,7 +85,8 @@ it('keeps the complete approved text visible when a proposal contains other sect
   await render(<PinnedPlan {...props} markdown={fullPlan} />);
   await fireEvent.press(screen.getByLabelText('Show full plan'));
   expect(screen.getByText(fullPlan)).toBeOnTheScreen();
-  expect(screen.getAllByRole('button')).toHaveLength(4);
+  await fireEvent.press(screen.getByLabelText('Hide full plan'));
+  expect(screen.getByText('Require long press')).toBeOnTheScreen();
 });
 
 it('collapses on sending and reopens a new revision, including identical text', async () => {
@@ -123,11 +131,13 @@ const decisions = spec.replace(
 
 it('puts the open decision under the title and keeps the steps one tap away', async () => {
   await render(<PinnedPlan {...props} markdown={spec} />);
-  expect(screen.getByText('Plan · 1 step · 2 criteria · 1 decision')).toBeOnTheScreen();
+  expect(screen.getByText('Decision required')).toBeOnTheScreen();
   expect(screen.getByText('Show prices incl. VAT?')).toBeOnTheScreen();
   expect(screen.queryByText('Toggle above the plans')).toBeNull();
   await fireEvent.press(screen.getByLabelText('Show plan steps'));
-  expect(screen.getByText('Toggle above the plans')).toBeOnTheScreen();
+  expect(screen.queryByText(/Toggle above the plans/)).toBeNull();
+  await fireEvent.press(screen.getByText('Acceptance criteria'));
+  expect(screen.getByText(/Toggle above the plans/)).toBeOnTheScreen();
   expect(screen.getByText('Show prices incl. VAT?')).toBeOnTheScreen();
 });
 
@@ -280,4 +290,64 @@ it('stays on the answered decision while a screen reader is running', async () =
   expect(screen.getByRole('radio', { name: 'Excl. VAT' })).toBeChecked();
   await fireEvent.press(screen.getByLabelText('Next decision'));
   expect(screen.getByText('Decision 2 of 3')).toBeOnTheScreen();
+});
+
+it('keeps plain steps readable and reveals multiline details under a short heading', async () => {
+  await render(
+    <PinnedPlan
+      {...props}
+      markdown={'## Steps\n1. Keep this line.\n2. Test — Run checks.\n   Repeat on device.'}
+    />,
+  );
+  expect(screen.getByText('Keep this line.')).toBeOnTheScreen();
+  expect(screen.queryByLabelText(/^Step 1/)).toBeNull();
+  await fireEvent.press(screen.getByText('Test'));
+  expect(screen.getByText(/Repeat on device/)).toBeOnTheScreen();
+});
+
+it('copies the exact current Markdown even folded, without answering or approving', async () => {
+  const write = jest.mocked(Clipboard.setStringAsync).mockResolvedValue(true);
+  const view = await render(<PinnedPlan {...props} markdown={spec} />);
+  await fireEvent.press(screen.getByLabelText('Copy plan'));
+  expect(write).toHaveBeenCalledWith(spec);
+  expect(screen.getByText('Plan copied')).toBeOnTheScreen();
+  const next = markdown + '\n\n## Notes\n```js\nconst x = 1;\n```\n';
+  await view.rerender(<PinnedPlan {...props} markdown={next} revision={2} />);
+  expect(screen.queryByText('Plan copied')).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Collapse plan'));
+  await fireEvent.press(screen.getByLabelText('Copy plan'));
+  expect(write).toHaveBeenLastCalledWith(next);
+  expect(screen.getByLabelText('Expand plan')).toBeOnTheScreen();
+  expect(props.onImplement).not.toHaveBeenCalled();
+  expect(props.onDismiss).not.toHaveBeenCalled();
+  expect(props.onAnswerDecision).not.toHaveBeenCalled();
+});
+
+it.each(['denied', 'rejected'])(
+  'reports a %s clipboard write and lets the user retry',
+  async (failure) => {
+    const write = jest.mocked(Clipboard.setStringAsync).mockResolvedValue(true);
+    if (failure === 'denied') write.mockResolvedValueOnce(false);
+    else write.mockRejectedValueOnce(new Error('clipboard unavailable'));
+    await render(<PinnedPlan {...props} />);
+    await fireEvent.press(screen.getByLabelText('Copy plan'));
+    expect(screen.getByText('Copy failed')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText('Copy plan'));
+    expect(screen.getByText('Plan copied')).toBeOnTheScreen();
+  },
+);
+
+it('ignores a delayed clipboard response after the plan has been revised', async () => {
+  let finish!: (copied: boolean) => void;
+  jest.mocked(Clipboard.setStringAsync).mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const view = await render(<PinnedPlan {...props} />);
+  await fireEvent.press(screen.getByLabelText('Copy plan'));
+  await view.rerender(<PinnedPlan {...props} revision={2} updated />);
+  await act(async () => finish(true));
+  expect(screen.queryByText('Plan copied')).toBeNull();
+  expect(screen.getByText('Copy plan')).toBeOnTheScreen();
 });
