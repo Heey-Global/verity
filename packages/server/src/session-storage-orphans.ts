@@ -10,6 +10,7 @@ export async function scanOrphans(input: {
   now: number;
   grace: number;
   old: Record<string, number>;
+  saveReset?: (remaining: Record<string, number>) => Promise<void>;
   sessions: SessionRecord[];
   paths: Iterable<string>;
   visited: Set<string>;
@@ -28,6 +29,14 @@ export async function scanOrphans(input: {
   // Resume only from a path in the current Git inventory, wrapping around
   // so an overflow marker can change order but never exclude a candidate.
   const paths = [...input.paths];
+  // Revoke stale grace before any cancellable reclamation. This write can
+  // only remove old timestamps, never grant age to a new registration.
+  if (input.saveReset) {
+    const registered = new Set(paths);
+    const entries = Object.entries(old);
+    const remaining = entries.filter(([path]) => registered.has(path) && !live.has(path));
+    if (entries.length !== remaining.length) await input.saveReset(Object.fromEntries(remaining));
+  }
   const cursor = paths.findIndex((path) =>
     visited.has('resume:' + JSON.stringify([projectId, null, path])),
   );

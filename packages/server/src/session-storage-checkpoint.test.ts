@@ -201,6 +201,7 @@ it('retries held and failed orphan scans before completing a cycle', async () =>
     expect(service.lastReport?.completed).not.toBe(true);
     await service.runOnce();
     expect(service.lastReport?.completed).toBe(true);
+    expect(sessionStorageDiagnostics(service.lastReport!).blockerUsage.groups).toEqual([]);
     expect(attempts).toBe(2);
     await service.stop();
   } finally {
@@ -532,4 +533,34 @@ it('reports only the latest proof for a retried installation independently of bl
     groups: [{ reason: 'verified', sampledBytes: 100 }],
   });
   expect(summary.blockerUsage.truncated).toBe(true);
+});
+
+it('resets grace for a live owner before an interrupted orphan attempt', async () => {
+  const { scanOrphans } = await import('./session-storage-orphans.js');
+  const paths = ['a', 'b'].map((id) => join('/repo', '.verity-sessions', id));
+  let old: Record<string, number> = Object.fromEntries(paths.map((path) => [path, 1]));
+  const seen: string[] = [];
+  for (let pass = 0; pass < 2; pass++) {
+    const controller = new AbortController();
+    await scanOrphans({
+      root: '/repo',
+      projectId: 'p',
+      now: 100,
+      grace: 10,
+      old,
+      paths,
+      sessions: pass ? [] : [{ sessionId: 'b', worktree: paths[1]! } as SessionRecord],
+      visited: new Set(),
+      signal: controller.signal,
+      blockers: [],
+      saveReset: async (next) => {
+        old = next;
+      },
+      reclaim: async (path) => {
+        seen.push(path);
+        if (!pass) controller.abort();
+      },
+    });
+  }
+  expect(seen).toEqual([paths[0], paths[0]]);
 });

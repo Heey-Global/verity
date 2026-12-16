@@ -689,6 +689,11 @@ export class SessionStorage {
     });
     return this.flight;
   }
+  private clearEarlier(report: SessionStorageReport, path: string) {
+    if (!this.earlier.length) return;
+    this.earlier = this.earlier.filter((b) => b.path !== path);
+    report.earlierBlockers = this.earlier;
+  }
   private foldCycle(report: SessionStorageReport): void {
     const cycle = accumulateCycle(this.cycle, report);
     report.cycle = { ...cycle };
@@ -777,6 +782,7 @@ export class SessionStorage {
         const key = JSON.stringify([project.id, session.sessionId]);
         if (tracking && this.visited.has(key)) continue;
         if (report.sessions.visited >= (this.deps.sessionBudget ?? Infinity)) return;
+        this.clearEarlier(report, session.worktree);
         this.sessionCursors.set(project.id, session.sessionId);
         report.sessions.visited++;
         try {
@@ -893,6 +899,7 @@ export class SessionStorage {
       // project) has no registrations: asking Git only produced a failure.
       if (signal.aborted || skipped) continue;
       const projectRoot = resolve(this.deps.root(project));
+      this.clearEarlier(report, projectRoot);
       if (!(await exists(join(projectRoot, '.git')).catch(() => true))) {
         if (tracking) this.visited.add(orphanKey);
         continue;
@@ -926,6 +933,9 @@ export class SessionStorage {
                 projectId: project.id,
                 now,
                 grace: WEEK,
+                saveReset: async (remaining) => {
+                  if (!this.deps.dryRun) await atomicJson(journal, remaining);
+                },
                 old,
                 sessions: await this.deps.listSessions(),
                 paths: (await this.registrations(root, git)).keys(),
