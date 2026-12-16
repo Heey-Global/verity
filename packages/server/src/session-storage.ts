@@ -132,6 +132,8 @@ export interface SessionStorageCycle {
 }
 
 export interface SessionStorageReport {
+  earlierBlockers?: { path: string; reason: string }[];
+  earlierTruncated?: boolean;
   samples?: Map<string, { bytes: number; linked: number; complete: boolean }>;
   cycle?: SessionStorageCycle;
   inventoryProofs?: InventoryObservation[];
@@ -308,6 +310,8 @@ export class SessionStorage {
   private flight: Promise<void> | undefined;
   private readonly shutdown = new AbortController();
   private readonly visited = new Set<string>();
+  private earlier: { path: string; reason: string }[] = [];
+  private truncated = false;
   private restored = false;
   private projectCursor: string | undefined;
   private passStartedAt = 0;
@@ -635,9 +639,25 @@ export class SessionStorage {
       // own would otherwise count the previous pass twice.
       if (report && report !== previous) this.foldCycle(report);
       if (report && report !== previous && this.deps.checkpoint) {
-        if (report.completed) this.visited.clear();
+        if (report.completed) {
+          this.visited.clear();
+          this.earlier = [];
+          this.truncated = false;
+        } else {
+          const all = [...this.earlier, ...report.blockers];
+          this.truncated ||= all.length > 500;
+          this.earlier = all
+            .slice(0, 500)
+            .map(({ path, reason }) => ({ path, reason: reason.slice(0, 500) }));
+        }
         try {
-          await saveSweep(this.deps.checkpoint, this.visited, this.cycle);
+          await saveSweep(
+            this.deps.checkpoint,
+            this.visited,
+            this.cycle,
+            this.earlier,
+            this.truncated,
+          );
         } catch {
           report.blockers.push({ path: this.deps.checkpoint, reason: 'Cannot save storage cycle' });
         }
@@ -704,12 +724,16 @@ export class SessionStorage {
         const saved = await restoreSweep(checkpoint);
         if (saved?.cycle) {
           this.cycle = saved.cycle;
+          this.earlier = saved.blockers ?? [];
+          this.truncated = saved.truncated ?? false;
           for (const key of saved.visited) this.visited.add(key);
         }
       } catch {
         report.blockers.push({ path: checkpoint, reason: 'Cannot restore storage cycle' });
       }
     }
+    report.earlierBlockers = this.earlier;
+    report.earlierTruncated = this.truncated;
     this.passStartedAt = now;
     const projects = await this.deps.listProjects();
     const sessions = await this.deps.listSessions();
@@ -855,6 +879,8 @@ export class SessionStorage {
         }
       }
       if (!signal.aborted && !skipped) this.sessionCursors.delete(project.id);
+      const orphanKey = JSON.stringify([project.id, null]);
+      if (checkpoint && this.visited.has(orphanKey)) continue;
       // Orphans are registered Git worktrees, never directory-name guesses. A
       // project whose checkout has no Git directory (a Documents-only local
       // project) has no registrations: asking Git only produced a failure.
@@ -912,6 +938,7 @@ export class SessionStorage {
             reason: error instanceof Error ? error.message : String(error),
           });
         }
+      if (checkpoint && !skipped && !signal.aborted) this.visited.add(orphanKey);
     }
     if (signal.aborted) return;
     if (

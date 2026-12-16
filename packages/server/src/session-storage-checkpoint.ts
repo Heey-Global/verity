@@ -8,6 +8,11 @@ const count = z.number().int().nonnegative();
 const snapshot = z.object({
   version: z.literal(1),
   visited: z.array(z.string()),
+  blockers: z
+    .array(z.object({ path: z.string(), reason: z.string() }))
+    .max(500)
+    .optional(),
+  truncated: z.boolean().optional(),
   cycle: z
     .object({
       startedAt: z.string().datetime(),
@@ -34,8 +39,10 @@ export async function saveSweep(
   path: string,
   visited: Set<string>,
   cycle: SessionStorageCycle | undefined,
+  blockers: { path: string; reason: string }[],
+  truncated: boolean,
 ) {
-  const value = { version: 1, visited: [...visited], cycle };
+  const value = { version: 1, visited: [...visited], cycle, blockers, truncated };
   if (Buffer.byteLength(JSON.stringify(value)) > limit)
     throw new Error('Storage checkpoint exceeds limit');
   await atomicJson(path, value);

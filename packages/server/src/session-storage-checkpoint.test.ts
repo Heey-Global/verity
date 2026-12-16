@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { it, expect } from 'vitest';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
-import { SessionStorage } from './session-storage.js';
+import { sessionStorageDiagnostics, SessionStorage } from './session-storage.js';
 
 it('reaches the next project after shutdown and ignores a replaced checkpoint', async () => {
   const root = mkdtempSync(join(tmpdir(), 'cycle-'));
@@ -62,6 +62,57 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
     expect(readFileSync(target, 'utf8')).toBe('keep');
     expect(third.lastReport?.blockers[0]?.reason).toMatch(/Cannot restore/);
     expect(seen).toEqual(['a', 'b', 'a', 'b']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('samples earlier holds without repeating finished project scans after restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const projects = ['a', 'b'].map((id) => ({ id, kind: 'github' }) as ProjectRecord);
+    const sessions = projects.map(
+      ({ id }) =>
+        ({
+          sessionId: id,
+          projectId: id,
+          worktree: join(root, id, '.verity-sessions', id),
+        }) as SessionRecord,
+    );
+    for (const s of sessions) {
+      mkdirSync(s.worktree, { recursive: true });
+      mkdirSync(join(root, s.projectId, '.git'));
+    }
+    const scans: string[] = [];
+    for (let pass = 0; pass < 2; pass++) {
+      const service = new SessionStorage({
+        checkpoint: join(root, 'checkpoint'),
+        continueAfterMs: 0,
+        sessionBudget: 1,
+        root: (p) => join(root, p.id),
+        listProjects: async () => projects,
+        listSessions: async () => sessions,
+        activity: async () => null,
+        mutate: async (_, __, op) => op(),
+        withGit: async (p, run) => {
+          scans.push(p.id);
+          return run(async () => '');
+        },
+        pr: async () => null,
+      });
+      service.bind(
+        async () => ({ ran: false }),
+        (_, id) => id === 'a' && 'Local preview is active',
+      );
+      await service.runOnce();
+      await service.stop();
+      if (pass) {
+        expect.soft(scans).toEqual(['a', 'b']);
+        expect(sessionStorageDiagnostics(service.lastReport!).blockerUsage.groups).toContainEqual(
+          expect.objectContaining({ reason: 'Local preview is active', measured: 1 }),
+        );
+      }
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

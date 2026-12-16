@@ -6,14 +6,14 @@ type Sample = { bytes: number; linked: number; complete: boolean };
 // Groups may overlap. These are associated worktree sizes, never deletion estimates.
 export function blockerUsage(report: SessionStorageReport) {
   const groups = new Map<string, Set<string>>();
-  for (const blocker of report.blockers) {
+  for (const blocker of [...(report.earlierBlockers ?? []), ...report.blockers]) {
     const reason = blocker.reason.slice(0, 500);
     const paths = groups.get(reason) ?? new Set<string>();
     paths.add(blocker.path);
     groups.set(reason, paths);
   }
   return {
-    truncated: groups.size > 100,
+    truncated: report.earlierTruncated === true || groups.size > 100,
     groups: [...groups].slice(0, 100).map(([reason, paths]) => {
       let measured = 0,
         sampledBytes = 0,
