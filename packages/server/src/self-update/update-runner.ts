@@ -239,9 +239,11 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
         log(`operation ${journal.updateId} did not prepare: ${prepared.phase}`);
         return;
       }
+      journal = prepared;
       log(`operation ${journal.updateId} prepared ${prepared.targetDigest}; starting cutover`);
     }
     let phase = journal.phase;
+    if (phase === 'standby') await restoreMissingIncumbent(options, journal);
     if (phase === 'observing-candidate') await recoverObservation(options, journal);
     if (phase !== 'committed' && phase !== 'reconciling-companions') {
       const state = await resumeUpdateCutover(
@@ -930,4 +932,89 @@ export async function recoverManagedUpdater(
     }
   });
   return { ...runner, reconcile };
+}
+
+// Before cutover records a predecessor, only the routed older generation or
+// the first deployment's bootstrap name establishes the incumbent identity.
+async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: UpdateJournal) {
+  const { managedRoot, docker } = options;
+  const route = async () =>
+    options.cutover?.gateway
+      ? options.cutover.gateway.status()
+      : waitForManagedGatewayStatus(
+          options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET,
+        );
+  const host = (await route()).backend.host;
+  if ((await docker.listContainers!()).some((item) => item.names?.includes(host))) return;
+  await withUpdateJournalLease(managedRoot, async () => {
+    const current = await readUpdateJournal(managedRoot);
+    const deployment = await readManagedDeployment(managedRoot);
+    const match = /^verity-managed-server-g([1-9][0-9]*)$/u.exec(host);
+    const generation = match ? Number(match[1]) : 0;
+    if (
+      current?.checksum !== journal.checksum ||
+      !journal.candidate ||
+      !deployment.managed ||
+      deployment.spec.image !== journal.previousDigest ||
+      deployment.spec.deploymentId !== journal.deploymentId ||
+      (generation === 0
+        ? host !== MANAGED_SERVER_NAME || journal.generation !== 1
+        : generation >= journal.generation)
+    )
+      throw new Error('Unverified standby predecessor');
+    const candidate = await docker.inspectContainer(journal.candidate.containerId);
+    const items = await docker.listContainers!();
+    if (
+      candidate.id !== journal.candidate.containerId ||
+      candidate.image !== journal.targetDigest ||
+      candidate.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+      candidate.labels[MANAGED_ROLE_LABEL] !== 'server' ||
+      candidate.labels['verity.update-id'] !== journal.updateId ||
+      candidate.labels['verity.generation'] !== String(journal.generation) ||
+      !candidate.env?.includes('VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION=1') ||
+      !items.some(
+        (item) =>
+          item.id === candidate.id && item.names?.includes(journal.candidate!.containerName),
+      ) ||
+      items.some(
+        (item) =>
+          item.names?.includes(host) ||
+          (item.id !== candidate.id &&
+            item.labels?.[MANAGED_DEPLOYMENT_LABEL] === journal.deploymentId &&
+            item.labels[MANAGED_ROLE_LABEL] === 'server'),
+      )
+    )
+      throw new Error('Ambiguous standby recovery');
+    const identity = generation
+      ? { generation, name: host, operationId: generationOperationId(generation) }
+      : undefined;
+    const restored = await reconcileManagedServer({
+      managedRoot,
+      docker,
+      ...(identity ? { identity } : { preparedCandidateId: candidate.id }),
+      ...(options.environment ? { environment: options.environment } : {}),
+      ...(options.readFile ? { readFile: options.readFile } : {}),
+    });
+    if (identity)
+      await (options.cutover?.activate ?? openActivationGate)(
+        identity.operationId,
+        deployment.spec.user.gid,
+      );
+    await createManagedProbe(docker, deployment, journal)(
+      { candidateContainerId: restored.containerId, candidateGeneration: journal.generation },
+      'incumbent',
+      options.cutover?.readinessTimeoutMs ?? 120000,
+      host,
+      journal.previousDigest,
+    ).catch(() => {
+      throw new Error('Incumbent readiness probe failed');
+    });
+    if (
+      (await route()).backend.host !== host ||
+      !(await docker.listContainers!()).some(
+        (item) => item.id === restored.containerId && item.names?.includes(host),
+      )
+    )
+      throw new Error('Standby route changed');
+  });
 }

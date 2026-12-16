@@ -44,6 +44,7 @@ export interface ReconcileManagedServerOptions {
   readonly allowDiagnosticMountMigration?: boolean;
   /** Only the existing bootstrap container confirmed by a rolled-back journal may be reused. */
   readonly bootstrapRollbackContainerId?: string;
+  readonly preparedCandidateId?: string;
   readonly rejectedBootstrapCandidate?: { id: string; image: string; generation: number };
   readonly identity?: {
     readonly name: string;
@@ -948,7 +949,7 @@ export async function reconcileManagedServer(
       container.labels?.[MANAGED_ROLE_LABEL] === MANAGED_ROLE &&
       container.names?.some((name) => /^verity-managed-server-g[1-9][0-9]*$/u.test(name)),
   );
-  let generationsExist = generations.length > 0;
+  let generationsExist = generations.some((item) => item.id !== options.preparedCandidateId);
   const rejected = options.rejectedBootstrapCandidate;
   if (rejected) {
     generationsExist = false;

@@ -950,9 +950,7 @@ describe('standby promotion against a Server that answers the directive', () => 
     const { root, daemon, oldContainerId } = await prepared();
     const deps = await standbyCutover(root, daemon, following());
     gateways.get(daemon)!.maintenance = true;
-    vi.mocked(daemon.docker.listContainers!).mockRejectedValueOnce(
-      new Error('inventory unavailable'),
-    );
+    vi.mocked(daemon.docker.listContainers!).mockRejectedValue(new Error('inventory unavailable'));
     await expect(deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'))).rejects.toThrow(
       'inventory unavailable',
     );

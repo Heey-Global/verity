@@ -553,7 +553,7 @@ describe('update runner', () => {
 
   // Preparation and cutover are one journal, and a restarted Updater enters
   // through the same call whatever phase it comes back to.
-  it('resumes an operation a crash left prepared but not activated', async () => {
+  it.each([true, false])('resumes a prepared operation (lost incumbent %s)', async (lost) => {
     const { root, daemon } = await adoptedDeployment('update-runner');
     await journalled(root);
     await resumeUpdatePreparation(
@@ -567,6 +567,7 @@ describe('update runner', () => {
     );
     expect(await readUpdateJournal(root)).toMatchObject({ phase: 'standby' });
 
+    if (lost) await daemon.docker.removeContainer(daemon.find(MANAGED_SERVER_NAME)!);
     const log: string[] = [];
     await runner(root, daemon, log).run();
 

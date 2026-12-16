@@ -434,6 +434,14 @@ export async function dockerStandbyPromotion(
   const store = createUpdateJournalCutoverStore(options.managedRoot, previousContainerId);
   const candidateHost = `verity-managed-server-g${String(journal.generation)}`;
   const resolvedOldHost = await nameOfContainer(docker, previousContainerId);
+  if (resolvedOldHost && journal.previousContainerId) {
+    const prefix = rollbackTargetPrefix(journal.generation);
+    const recorded = (await readdir(options.managedRoot)).filter((entry) =>
+      entry.startsWith(prefix),
+    );
+    if (recorded.some((entry) => entry !== prefix + resolvedOldHost))
+      throw new Error('Predecessor name conflicts with the rollback target');
+  }
   if (resolvedOldHost === undefined && journal.phase !== 'committed') {
     // A resumed observation can still verify the selected candidate when
     // Docker confirms that retirement has already happened.
@@ -537,7 +545,7 @@ export async function dockerStandbyPromotion(
         // says it serves again reopens the Gateway.
         if (old?.running === true && (await withdrawQuiesceRequest())) {
           try {
-            await predecessorRestart(state, restart);
+            if (old.restartPolicy !== restart) await predecessorRestart(state, restart);
             await gateway.leaveMaintenance();
           } catch (restoreError) {
             throw new AggregateError(
