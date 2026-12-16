@@ -74,6 +74,8 @@ export async function archiveRetiredServerLogs(options: {
           start ? Buffer.concat([Buffer.from(TRUNCATED), safe]) : safe,
           { mode: 0o600, flag: 'wx' },
         );
+        // Leftovers fill spare slots only, even when archived after bootstrap.
+        if (options.leftover) await fs.utimes(temporary, 0, 0);
         await rename(temporary, target);
         await prune(pinned, target);
       } finally {
@@ -94,13 +96,19 @@ async function archiveFiles(dir: string) {
 
     const info = await lstat(join(dir, name));
     if (info.isFile() && info.nlink === 1)
-      files.push({ name, generation: Number(/-g(\d+)\.log$/u.exec(name)?.[1] ?? 0) });
+      files.push({
+        name,
+        modified: info.mtimeMs,
+        generation: Number(/-g(\d+)\.log$/u.exec(name)?.[1] ?? 0),
+      });
   }
   return files;
 }
 async function prune(dir: string, written: string) {
   const files = (await archiveFiles(dir)).filter((file) => join(dir, file.name) !== written);
-  files.sort((a, b) => b.generation - a.generation);
+  files.sort((a, b) =>
+    a.generation && b.generation ? b.generation - a.generation : b.modified - a.modified,
+  );
   for (const file of files.slice(KEEP - 1)) await rm(join(dir, file.name), { force: true });
 }
 

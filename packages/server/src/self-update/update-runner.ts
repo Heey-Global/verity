@@ -27,7 +27,6 @@ import {
 import { resumeUpdateCutover } from './update-cutover.js';
 import {
   archivedIncumbent,
-  repeatLostPreparation,
   rollbackTargetPrefix,
   replaceRecoveredServer,
   advanceCompanionReconciliation,
@@ -222,6 +221,14 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
     ...(options.readFile === undefined ? {} : { readFile: options.readFile }),
   };
 
+  const restoreStandby = async (current: UpdateJournal) => {
+    const preparation = await dockerUpdatePreparation({ ...shared, verifyImage, log });
+    if ((await options.docker.inspectImageEnv!(current.targetDigest)) === undefined) {
+      await options.docker.pullImage!(current.targetDigest, { log });
+    }
+    await preparation.verifyImage(current);
+    return preparation.ensureStandby(current);
+  };
   const execute = async (): Promise<void> => {
     let journal = await readUpdateJournal(options.managedRoot);
     if (journal === null) return;
@@ -231,7 +238,7 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
       `operation ${journal.updateId} (generation ${String(journal.generation)}) resuming at ${journal.phase}`,
     );
     if (journal.phase === 'standby')
-      journal = (await restoreMissingIncumbent(options, journal)) ?? journal;
+      await restoreMissingIncumbent(options, journal, restoreStandby);
     if (isPreparingPhase(journal.phase)) {
       const prepared = await resumeUpdatePreparation(
         options.managedRoot,
@@ -244,20 +251,12 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
         return;
       }
       journal = prepared;
-      await restoreMissingIncumbent(options, prepared, true);
+      await restoreMissingIncumbent(options, prepared, restoreStandby, true);
       log(`operation ${journal.updateId} prepared ${prepared.targetDigest}; starting cutover`);
     }
     let phase = journal.phase;
 
-    if (canRecoverCandidate(phase))
-      await recoverObservation(options, journal, async (current) => {
-        const preparation = await dockerUpdatePreparation({ ...shared, verifyImage, log });
-        if ((await options.docker.inspectImageEnv!(current.targetDigest)) === undefined) {
-          await options.docker.pullImage!(current.targetDigest, { log });
-        }
-        await preparation.verifyImage(current);
-        return preparation.ensureStandby(current);
-      });
+    if (canRecoverCandidate(phase)) await recoverObservation(options, journal, restoreStandby);
     if (phase !== 'committed' && phase !== 'reconciling-companions') {
       const state = await resumeUpdateCutover(
         await dockerStandbyPromotion({ ...shared, log, ...(options.cutover ?? {}) }),
@@ -987,6 +986,7 @@ export async function recoverManagedUpdater(
 async function restoreMissingIncumbent(
   options: UpdateRunnerOptions,
   journal: UpdateJournal,
+  restoreStandby: (current: UpdateJournal) => Promise<NonNullable<UpdateJournal['candidate']>>,
   justPrepared = false,
 ) {
   const { managedRoot, docker } = options;
@@ -1007,6 +1007,31 @@ async function restoreMissingIncumbent(
   );
   // Leave the journal resumable for the runner's bounded retry loop.
   if (justPrepared && !present) throw new Error('Standby disappeared after preparation');
+  // Never rewind an open handoff mailbox. Hold the lease across verification
+  // and persist the replacement only after Docker confirms the prior ID is gone.
+  const replaceMissing = async () => {
+    if ((await readUpdateJournal(managedRoot))?.checksum !== journal.checksum)
+      throw new Error('Standby changed during recovery');
+    await docker.inspectContainer(prepared.containerId).then(
+      () => {
+        throw new Error('Standby identity changed');
+      },
+      (error: unknown) => {
+        if ((error as { kind?: string })?.kind !== 'container_not_found') throw error;
+      },
+    );
+    const replacement = await restoreStandby(journal);
+    if (
+      replacement.containerName !== prepared.containerName ||
+      !(await docker.inspectContainer(replacement.containerId)).running
+    )
+      throw new Error('Unverified standby replacement');
+    await replaceRecoveredServer(managedRoot, journal, replacement.containerId, 'standby');
+  };
+  if (!present && inventory.some((item) => item.names?.includes(prepared.containerName))) {
+    await withUpdateJournalLease(managedRoot, replaceMissing);
+    throw new Error('Resuming with recovered standby identity');
+  }
   const host = await archivedIncumbent(managedRoot, journal);
   const routedItem = inventory.find((item) => item.names?.includes(routed));
   const live = routedItem ? await docker.inspectContainer(routedItem.id) : undefined;
@@ -1021,25 +1046,7 @@ async function restoreMissingIncumbent(
     live.labels[MANAGED_ROLE_LABEL] === 'server'
   ) {
     if (present) return;
-    return withUpdateJournalLease(managedRoot, async () => {
-      await docker.inspectContainer(prepared.containerId).then(
-        () => {
-          throw new Error('Standby identity changed');
-        },
-        (error: unknown) => {
-          if ((error as { kind?: string })?.kind !== 'container_not_found') throw error;
-        },
-      );
-      const fresh = await docker.listContainers!();
-      if (
-        fresh.some(
-          (item) =>
-            item.id === prepared.containerId || item.names?.includes(prepared.containerName),
-        )
-      )
-        throw new Error('Ambiguous standby identity');
-      return repeatLostPreparation(managedRoot, journal);
-    });
+    return withUpdateJournalLease(managedRoot, replaceMissing);
   }
 
   if (
@@ -1177,9 +1184,7 @@ async function restoreMissingIncumbent(
         )
       )
         throw new Error('Lost standby reappeared');
-      const next = await repeatLostPreparation(managedRoot, journal);
-      await rmdir(pin);
-      return next;
+      await replaceMissing();
     }
     await rmdir(pin);
     return undefined;

@@ -228,7 +228,9 @@ export async function dockerUpdatePreparation(
       status === 'created' ||
       status === 'running' ||
       (status === 'exited' &&
-        (journal.phase === 'handing-off-key' || journal.phase === 'activating-candidate'));
+        (journal.phase === 'standby' ||
+          journal.phase === 'handing-off-key' ||
+          journal.phase === 'activating-candidate'));
     const existingId = await findNamed(docker, name);
     if (existingId !== null) {
       const existing = await docker.inspectContainer(existingId);
