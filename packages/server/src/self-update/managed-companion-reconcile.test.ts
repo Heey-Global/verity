@@ -273,17 +273,22 @@ describe('managed companion reconciliation', () => {
     expect(state.removed).toEqual(['c'.repeat(64)]);
   });
 
-  it('names the reason when the seed cleanup helper skips', async () => {
+  it.each([
+    [2, 'a container still uses an ambiguous .current seed mount', 'ambiguous-mount'],
+    [2, 'container inventory is unavailable', 'inventory-unavailable'],
+    [2, 'ENOSPC: private mount path', 'helper-failed'],
+    [137, 'container inventory is unavailable', 'helper-failed'],
+  ] as const)('classifies helper exit %i with %s', async (exit, skipped, category) => {
     const state = fake({ gateway: targetImage, updater: targetImage });
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       const docker = {
         ...state.docker,
-        waitContainer: vi.fn(async () => 2),
+        waitContainer: vi.fn(async () => exit),
         containerLogs: vi.fn(async () =>
           JSON.stringify({
             deleted: [],
-            skipped: 'a container still uses an ambiguous .current seed mount',
+            skipped,
           }),
         ),
       };
@@ -293,7 +298,7 @@ describe('managed companion reconciliation', () => {
         journal,
         reconcileRunner: async () => undefined,
       });
-      expect(warning).toHaveBeenCalledWith('agent-seed cleanup skipped:', 'ambiguous-mount');
+      expect(warning).toHaveBeenCalledWith('agent-seed cleanup skipped:', category);
       expect(state.removed).toEqual(['c'.repeat(64)]);
     } finally {
       warning.mockRestore();

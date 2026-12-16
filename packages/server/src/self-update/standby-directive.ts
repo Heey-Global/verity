@@ -52,8 +52,8 @@ export interface StandbyDirectiveState {
  * whatever else is true.
  *
  * The list starts one phase AFTER the quiesce is asked for and runs to the end
- * of the forward path, including `committed` — the old container is removed
- * there, and asking a Server to serve again in the instant before it is retired
+ * of the forward path, including completion — removal of the old container can fail
+ * after commit, and asking a Server to serve again in the instant before it is retired
  * would be an outage, not a rescue. `rolled-back`, `standby`, and everything
  * before it are absent on purpose: those are the states in which the old
  * generation is, or is becoming, the live one again.
@@ -66,6 +66,8 @@ const QUIESCED_PHASES: ReadonlySet<string> = new Set([
   'switching-gateway',
   'observing-candidate',
   'committed',
+  'reconciling-companions',
+  'completed',
   'rollback-quiescing-candidate',
 ]);
 

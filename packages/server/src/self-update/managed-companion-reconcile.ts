@@ -649,8 +649,9 @@ async function cleanupManagedAgentSeeds(
   });
   try {
     await options.docker.startContainer(helper.id);
-    if ((await wait(helper.id)) !== 0)
-      throw new Error(await seedCleanupReason(options.docker, helper.id));
+    const exit = await wait(helper.id);
+    if (exit === 2) throw new Error(await seedCleanupReason(options.docker, helper.id));
+    if (exit !== 0) throw new Error('helper failed');
   } finally {
     await options.docker.removeContainer(helper.id);
   }
@@ -667,13 +668,19 @@ async function seedCleanupReason(
     if (start < 0) continue;
     try {
       const result = JSON.parse(line.slice(start)) as { skipped?: unknown };
-      if (typeof result.skipped === 'string' && /mount|seed alias|host root/u.test(result.skipped))
+      if (result.skipped === 'container inventory is unavailable') return 'inventory unavailable';
+      if (
+        typeof result.skipped === 'string' &&
+        /^(?:a container still uses an ambiguous (?:legacy|\.current) seed mount|a container uses an unrecognized seed alias|a seed mount uses an unrecognized host root|container mount (?:metadata|inventory) is incomplete|container bind source is not absolute)$/u.test(
+          result.skipped,
+        )
+      )
         return 'ambiguous-mount';
     } catch {
       // Not the result line; keep looking.
     }
   }
-  return 'inventory unavailable';
+  return 'helper failed';
 }
 
 export async function runManagedCompanionHandoff(

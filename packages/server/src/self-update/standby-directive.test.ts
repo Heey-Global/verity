@@ -17,6 +17,8 @@ describe('standbyDirectiveForPhase', () => {
       'switching-gateway',
       'observing-candidate',
       'committed',
+      'reconciling-companions',
+      'completed',
       'rollback-quiescing-candidate',
     ])
       expect(standbyDirectiveForPhase(phase, false)).toBe('quiesced');
