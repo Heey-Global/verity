@@ -172,7 +172,9 @@ it.each([
     if (detail) expect(screen.getByText(detail)).toBeTruthy();
     expect(!!screen.queryByText(/read, copy, and save/)).toBe(plaintext);
     expect(approve).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByRole('button', { name: 'Allow' }));
+    await fireEvent.press(
+      screen.getByRole('button', { name: plaintext ? 'Allow and share credentials' : 'Allow' }),
+    );
     await expect(response).resolves.toEqual([]);
     expect(approve.mock.calls[0]?.[3]).toEqual(plaintext ? { plaintextAcknowledged: true } : {});
   },

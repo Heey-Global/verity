@@ -326,6 +326,9 @@ it('allows plaintext only once and only with the acknowledgement', async () => {
 
   expect(screen.getByText('Placeholder → api.stripe.com')).toBeTruthy();
   expect(screen.getByText('DATABASE_PASSWORD')).toBeTruthy();
+  expect(
+    within(screen.getByTestId('secret-approval-body')).queryByText('DATABASE_PASSWORD'),
+  ).toBeNull();
   expect(screen.getByText(/Direct access · Can be read/)).toBeTruthy();
   expect(screen.getByText(/The program can read the credential/)).toBeTruthy();
   expect(

@@ -57,7 +57,11 @@ function UnsignedApproval({ request }: { request: DevServerApprovalRequest }) {
           title={options.title}
           actions={[
             { label: 'Cancel', onPress: cancel },
-            { label: options.action, variant: 'primary', onPress: () => resolve('allow') },
+            {
+              label: exposed > 0 ? options.action + ' and share credentials' : options.action,
+              variant: 'primary',
+              onPress: () => resolve('allow'),
+            },
           ]}
           footer={
             <>

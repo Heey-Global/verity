@@ -183,18 +183,18 @@ export function Chat({
         <View style={styles.bubble}>
           <Text variant="body">
             {install
-              ? 'Installiere die Abhängigkeiten und prüfe den Build.'
-              : 'Prüfe den Cluster und melde mir Auffälligkeiten.'}
+              ? 'Install the dependencies and check the build.'
+              : 'Check the cluster and flag anything unusual.'}
           </Text>
         </View>
         <Text variant="body">
           {install
             ? delay
-              ? 'Soll ich neue Paketversionen erst nach drei Tagen zulassen?'
-              : 'Für die Installation müsste ich die Wartefrist einmal überspringen.'
+              ? 'Should new package versions wait three days before installation?'
+              : 'This install needs a one-time exception to the waiting period.'
             : pending
-              ? 'Ich möchte prüfen, ob der letzte Job in deep-ocr-automation fehlerfrei lief.'
-              : 'Ich prüfe die CoreDNS-Logs und den letzten Bereinigungsjob von Heey OCR.'}
+              ? 'I want to check whether the last job in deep-ocr-automation succeeded.'
+              : 'I’ll check the CoreDNS logs and the last Heey OCR cleanup job.'}
         </Text>
         {!install && !pending && (
           <View style={styles.stack}>

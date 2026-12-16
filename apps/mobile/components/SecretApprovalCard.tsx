@@ -355,21 +355,23 @@ export function SecretApprovalCard({
             </Text>
           )}
           {separate && reported ? (
-            reported.map((entry) => (
-              <ApprovalFact
-                key={entry.reference}
-                icon={entry.delivery === 'placeholder' ? 'shield' : 'lock'}
-                label={spellOutValue(entry.reference)}
-                identifiers
-                detail={
-                  entry.delivery === 'placeholder'
-                    ? spellOutValue(`Placeholder → ${entry.destinations.join(', ')}`)
-                    : entry.reason === 'requested'
-                      ? 'Direct access requested despite destination limits'
-                      : 'Direct access · Can be read and copied'
-                }
-              />
-            ))
+            reported
+              .filter((entry) => !pending || !pinned || !mixed || entry.delivery === 'placeholder')
+              .map((entry) => (
+                <ApprovalFact
+                  key={entry.reference}
+                  icon={entry.delivery === 'placeholder' ? 'shield' : 'lock'}
+                  label={spellOutValue(entry.reference)}
+                  identifiers
+                  detail={
+                    entry.delivery === 'placeholder'
+                      ? spellOutValue(`Placeholder → ${entry.destinations.join(', ')}`)
+                      : entry.reason === 'requested'
+                        ? 'Direct access requested despite destination limits'
+                        : 'Direct access · Can be read and copied'
+                  }
+                />
+              ))
           ) : (
             <ApprovalFact
               icon="lock"
@@ -516,18 +518,37 @@ function PlaintextWarning({ entries }: { entries: readonly SecretDeliveryEntry[]
   const exposed = secretPlaintextEntries(entries);
   if (!exposed.length) return null;
   const mixed = exposed.length !== entries.length;
-  const what = mixed
-    ? exposed.length === 1
-      ? 'the credential marked for direct access'
-      : 'the credentials marked for direct access'
-    : exposed.length === 1
+  if (mixed)
+    return (
+      <>
+        <Text variant="subtitle" tone="attention" accessibilityRole="alert">
+          The program can read the credentials below and keep a copy.
+        </Text>
+        <ScrollView nestedScrollEnabled style={styles.accessList}>
+          {exposed.map((entry) => (
+            <View key={entry.reference}>
+              <Text variant="footnote" selectable>
+                {spellOutValue(entry.reference)}
+              </Text>
+              <Text variant="footnote" tone="attention">
+                {entry.reason === 'requested'
+                  ? 'Direct access requested despite destination limits'
+                  : 'Direct access · Can be read and copied'}
+              </Text>
+            </View>
+          ))}
+        </ScrollView>
+      </>
+    );
+  const what =
+    exposed.length === 1
       ? 'this credential'
       : exposed.length === 2
         ? 'both credentials'
         : 'all credentials';
   return (
     <Text variant="subtitle" tone="attention" accessibilityRole="alert">
-      {!mixed && exposed.every((entry) => entry.reason === 'requested')
+      {exposed.some((entry) => entry.reason === 'requested')
         ? 'Direct access requested despite destination limits. '
         : ''}
       {`The program can read ${what} and keep a copy.`}
@@ -560,6 +581,7 @@ const styles = StyleSheet.create((theme) => ({
     lineHeight: theme.typography.subtitle.lineHeight,
   },
   details: { alignItems: 'flex-start', gap: theme.spacing.sm },
+  accessList: { maxHeight: 100, flexGrow: 0 },
   detailScroll: { alignSelf: 'stretch', maxHeight: 220 },
   detailInline: { alignSelf: 'stretch' },
   detailContent: { gap: theme.spacing.sm },
