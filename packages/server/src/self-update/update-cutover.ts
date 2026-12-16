@@ -83,6 +83,8 @@ export interface UpdateCutoverDeps {
   readonly observeCandidate: (state: CutoverState) => Promise<void>;
   /** Best-effort cleanup that runs only after `committed` is durable. */
   readonly retireOld: (state: CutoverState) => Promise<void>;
+  /** Leave observation retryable when there is no longer a rollback target. */
+  readonly verifyRollbackTarget?: (state: CutoverState) => Promise<void>;
   readonly quiesceCandidate: (state: CutoverState) => Promise<void>;
   readonly activateOld: (state: CutoverState) => Promise<void>;
   readonly switchGatewayToOld: (state: CutoverState) => Promise<void>;
@@ -187,6 +189,7 @@ async function resumeExclusive(deps: UpdateCutoverDeps): Promise<CutoverState> {
     const current = await deps.store.read();
     validateState(current);
     if (current.phase === 'standby' || current.phase === 'quiescing-old') throw error;
+    if (current.phase === 'observing-candidate') await deps.verifyRollbackTarget?.(current);
     const rollback = await beginRollback(deps.store, current);
     try {
       await resumeRollback(deps, rollback);

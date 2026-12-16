@@ -844,6 +844,19 @@ describe('updater startup recovery', () => {
     ).rejects.toThrow('Server retirement is pending');
   });
 
+  it('refuses startup when a legacy completed journal cannot be fenced', async () => {
+    const { root, daemon } = await killedDuringActivation();
+    const configured = options(root, daemon);
+    await createUpdateRunner(configured).run();
+    await setRetirementPending(root, 1, false);
+    const obstruction = join(root, '.retiring-g1');
+    await writeFile(obstruction, 'blocked');
+    await expect(recoverManagedUpdater(configured)).rejects.toMatchObject({ code: 'EEXIST' });
+    await rm(obstruction);
+    await recoverManagedUpdater(configured);
+    await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
+  });
+
   it('retires a running predecessor only after its fresh standby acknowledgement', async () => {
     const { root, daemon, oldContainerId } = await killedDuringActivation();
     const configured = options(root, daemon);

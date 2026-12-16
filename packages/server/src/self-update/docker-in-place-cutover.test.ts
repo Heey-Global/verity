@@ -627,6 +627,7 @@ describe('standby promotion cutover', () => {
           ...deps,
           observeCandidate: async (state) => {
             await daemon.docker.removeContainer(oldContainerId);
+            if (resume) gateways.get(daemon)!.backend = MANAGED_SERVER_NAME;
             const current = resume ? await cutover(root, daemon) : deps;
             await current.observeCandidate(state);
           },
@@ -639,6 +640,27 @@ describe('standby promotion cutover', () => {
       });
     },
   );
+
+  it('keeps the candidate running and observation retryable when gateway repair fails without a predecessor', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await cutover(root, daemon);
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          await daemon.docker.removeContainer(oldContainerId);
+          gateways.get(daemon)!.backend = 'unknown';
+          await deps.observeCandidate(state);
+        },
+      }),
+    ).rejects.toThrow();
+    expect(daemon.status('verity-managed-server-g1')).toBe('running');
+    expect((await readUpdateJournal(root))?.phase).toBe('observing-candidate');
+    gateways.get(daemon)!.backend = MANAGED_SERVER_NAME;
+    await expect(resumeUpdateCutover(await cutover(root, daemon))).resolves.toMatchObject({
+      phase: 'committed',
+    });
+  });
 
   it('refuses to start when the running Server cannot be identified', async () => {
     const { root, daemon, oldContainerId } = await prepared();

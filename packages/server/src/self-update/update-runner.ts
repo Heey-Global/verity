@@ -496,6 +496,15 @@ export async function recoverManagedUpdater(
   // paths in the same Docker mutation queue.
   await runner.enqueueExclusive(async () => {
     const journal = await readUpdateJournal(options.managedRoot);
+    // Admission must not open over an unfenced journal from an older
+    // Updater. Establish this safety condition outside best-effort recovery.
+    if (journal?.phase === 'completed' || journal?.phase === 'reconciling-companions') {
+      await withUpdateJournalLease(options.managedRoot, async () => {
+        const pinned = await readUpdateJournal(options.managedRoot);
+        if (pinned?.checksum !== journal.checksum) throw new Error('Update changed during startup');
+        await refreshRetirementFence(options.managedRoot, options.docker, pinned);
+      });
+    }
     const pending =
       journal !== null && !isTerminalOperationState(projectUpdateOperation(journal).state)
         ? journal

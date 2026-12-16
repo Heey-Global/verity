@@ -552,7 +552,7 @@ export async function dockerStandbyPromotion(
   // The outgoing process retains its key for rollback. Once observed, it
   // must not boot beside its successor if retirement fails or power is lost.
   const restart = deployment.spec.restart;
-  const predecessorRestart = async (state: CutoverState, policy: typeof restart) => {
+  const verifiedPredecessor = async (state: CutoverState) => {
     const old = await docker.inspectContainer(state.oldContainerId);
     if (
       old.id !== previousContainerId ||
@@ -562,6 +562,10 @@ export async function dockerStandbyPromotion(
       old.labels[MANAGED_ROLE_LABEL] !== 'server'
     )
       throw new Error('Unconfirmed predecessor restart policy owner');
+    return old;
+  };
+  const predecessorRestart = async (state: CutoverState, policy: typeof restart) => {
+    const old = await verifiedPredecessor(state);
     if (old.restartPolicy === policy) return;
     if (!docker.setContainerRestartPolicy)
       throw new Error('Server restart policy control unavailable');
@@ -570,6 +574,13 @@ export async function dockerStandbyPromotion(
       throw new Error('Server restart policy change not confirmed');
   };
 
+  const switchGatewayToCandidate = async () => {
+    const status = await gateway.status();
+    if (status.backend.host === candidateHost && !status.maintenance) return;
+    if (!status.maintenance) await gateway.enterMaintenance();
+    await gateway.switchBackend(candidateHost);
+    await gateway.leaveMaintenance();
+  };
   return {
     store,
 
@@ -725,12 +736,9 @@ export async function dockerStandbyPromotion(
       const status = await gateway.status();
       if (!status.maintenance) await gateway.enterMaintenance();
     },
-    switchGatewayToCandidate: async () => {
-      const status = await gateway.status();
-      if (status.backend.host === candidateHost && !status.maintenance) return;
-      if (!status.maintenance) await gateway.enterMaintenance();
-      await gateway.switchBackend(candidateHost);
-      await gateway.leaveMaintenance();
+    switchGatewayToCandidate,
+    verifyRollbackTarget: async (state) => {
+      await verifiedPredecessor(state);
     },
     switchGatewayToOld: async (state) => {
       const status = await gateway.status();
@@ -749,8 +757,27 @@ export async function dockerStandbyPromotion(
       await sleep(observeMs);
       await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
       const route = await gateway.status();
-      if (route.maintenance || route.backend.host !== candidateHost)
-        throw new Error('Candidate route changed during observation');
+      if (route.maintenance || route.backend.host !== candidateHost) {
+        // A reboot can reset the Gateway to bootstrap. Only restore the
+        // just-probed generation if its journal identity still matches.
+        const candidate = await docker.inspectContainer(state.candidateContainerId);
+        if (
+          (route.backend.host !== candidateHost &&
+            route.backend.host !== 'verity-managed-server') ||
+          candidate.id !== state.candidateContainerId ||
+          !candidate.running ||
+          candidate.image !== journal.targetDigest ||
+          candidate.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+          candidate.labels[MANAGED_ROLE_LABEL] !== 'server' ||
+          candidate.labels[GENERATION_LABEL] !== String(journal.generation) ||
+          (await findNamed(docker, candidateHost)) !== candidate.id
+        )
+          throw new Error('Unconfirmed candidate route');
+        await switchGatewayToCandidate();
+        const restored = await gateway.status();
+        if (restored.maintenance || restored.backend.host !== candidateHost)
+          throw new Error('Candidate route not restored');
+      }
       await ignoreMissing(() => predecessorRestart(state, 'no'));
     },
     retireOld: async () => {
