@@ -125,7 +125,7 @@ function PackageFacts({
           icon="clock"
           {...disclosure}
           label="Wait 3 days after release"
-          detail={spellOutBidiControls(`For new ${manager} versions in this project`)}
+          detail={spellOutBidiControls(`For new ${manager} package versions in this project`)}
         />
         <ApprovalFact icon="shield" label="Why wait?" detail="More time to spot unsafe packages." />
         <ApprovalFact

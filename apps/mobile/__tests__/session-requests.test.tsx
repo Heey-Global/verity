@@ -112,13 +112,19 @@ function Screen({
 
 it('gives pinned siblings one gap without shrinking a lone prompt into a second height cap', async () => {
   const { rerender } = await render(
-    <PinnedApprovalStack linked={false}>
+    <PinnedApprovalStack linked={false} hasPermission>
       <Text>Permission</Text>
     </PinnedApprovalStack>,
   );
   expect(screen.getByTestId('pinned-approval-stack')).toHaveStyle({ display: 'contents' });
   await rerender(
-    <PinnedApprovalStack linked>
+    <PinnedApprovalStack linked hasPermission={false}>
+      <Text>Linked message</Text>
+    </PinnedApprovalStack>,
+  );
+  expect(screen.getByTestId('pinned-approval-stack')).toHaveStyle({ display: 'contents' });
+  await rerender(
+    <PinnedApprovalStack linked hasPermission>
       <Text>Permission</Text>
       <Text>Linked message</Text>
     </PinnedApprovalStack>,

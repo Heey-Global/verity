@@ -23,6 +23,7 @@ import {
   type ReopenableSecretApprovals,
 } from '../../hooks/useReopenableSecretApprovals';
 import { DismissedInquiryCards, SessionInquiryRow } from '../project/ProjectInquiryCards';
+import { NetworkApprovalPrompt } from '../NetworkApprovalPrompt';
 import { SecretApprovalCard } from '../SecretApprovalCard';
 import { Button, Card, CardHead, pinnedCardLayout, StatusTag, Text } from '../ui';
 
@@ -136,16 +137,31 @@ export function SessionRequestsProvider({
 // keep the mounted prompt (including its pending decision) when a sibling arrives.
 export function PinnedApprovalStack({
   linked,
+  hasPermission,
+  network,
   children,
 }: {
   linked: boolean;
+  hasPermission: boolean;
+  network?:
+    | Pick<ComponentProps<typeof NetworkApprovalPrompt>, 'client' | 'projectId' | 'sessionId'>
+    | undefined;
   children: ReactNode;
 }) {
+  const [networkVisible, setNetworkVisible] = useState(false);
+  const stacked = linked && (hasPermission || (network && networkVisible));
   return (
     <View
       testID="pinned-approval-stack"
-      style={linked ? [pinnedCardLayout, styles.stack] : styles.transparent}
+      style={stacked ? [pinnedCardLayout, styles.stack] : styles.transparent}
     >
+      {network ? (
+        <NetworkApprovalPrompt
+          key={network.projectId}
+          {...network}
+          onVisibilityChange={setNetworkVisible}
+        />
+      ) : null}
       {children}
     </View>
   );

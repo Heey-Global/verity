@@ -65,7 +65,7 @@ it('keeps a saved project preference distinct from cancelling an installation', 
   const decide = await installCard(setup);
   expect(screen.getByText('npm ci')).toBeTruthy();
   expect(screen.getByText('npm safety')).toBeTruthy();
-  expect(screen.getByText('For new npm versions in this project')).toBeTruthy();
+  expect(screen.getByText('For new npm package versions in this project')).toBeTruthy();
   await fireEvent.press(screen.getByText('No delay'));
   expect(decide).toHaveBeenCalledWith('toolu_1', {
     behavior: 'allow',

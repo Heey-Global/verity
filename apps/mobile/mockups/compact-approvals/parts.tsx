@@ -14,8 +14,8 @@ const requests = {
     deny: 'Deny',
     allow: 'Share both once',
   },
-  logs: { title: 'Read logs', target: 'CoreDNS' },
-  status: { title: 'Check job', target: 'Heey OCR sweep' },
+  logs: { title: 'Read logs', target: 'Demo DNS' },
+  status: { title: 'Check job', target: 'Demo sweep' },
   delay: { title: 'npm safety', badge: 'Project', deny: 'No delay', allow: 'Use 3-day delay' },
   exception: { title: 'Install now?', badge: 'Once', deny: 'Cancel', allow: 'Skip wait once' },
 } as const;
@@ -53,8 +53,8 @@ function Fact({
 }
 
 type Credentials = { names: readonly string[]; source: string };
-const sampleNames = ['TAILSCALE_AUTH_KEY_DEVCONTAINER', 'KUBECONFIG'];
-const doppler = { names: sampleNames, source: 'From Doppler · heey-cluster / prd' };
+const sampleNames = ['DEMO_WORKSPACE_ACCESS_TOKEN', 'DEMO_CLUSTER_KEY'];
+const doppler = { names: sampleNames, source: 'From Doppler · demo-project / dev' };
 export const builtin = { names: sampleNames, source: 'Stored in Verity' };
 
 function Request({
@@ -95,7 +95,7 @@ function Request({
       actions={actions}
       footer={
         !pending && !expanded ? (
-          <Text variant="subtitle">heey-cluster-inspect · {item.target}</Text>
+          <Text variant="subtitle">demo-inspect · {item.target}</Text>
         ) : undefined
       }
     >
@@ -130,13 +130,13 @@ function Request({
               <Fact
                 icon="terminal"
                 label="Check the latest cluster job"
-                detail="Program: heey-cluster-inspect"
+                detail="Program: demo-inspect"
                 disclose
               />
             ) : (
               <Text variant="code">
-                /usr/local/bin/heey-cluster-inspect log-window kube-system deployment coredns
-                coredns all 1797358800 1797369000
+                /usr/local/bin/demo-inspect log-window demo-system deployment demo-dns demo-dns all
+                1797358800 1797369000
               </Text>
             )}
             <View style={styles.rule} />
@@ -193,8 +193,8 @@ export function Chat({
               ? 'Should new package versions wait three days before installation?'
               : 'This install needs a one-time exception to the waiting period.'
             : pending
-              ? 'I want to check whether the last job in deep-ocr-automation succeeded.'
-              : 'I’ll check the CoreDNS logs and the last Heey OCR cleanup job.'}
+              ? 'I want to check whether the last job in demo-import succeeded.'
+              : 'I’ll check the Demo DNS logs and the last Demo cleanup job.'}
         </Text>
         {!install && !pending && (
           <View style={styles.stack}>
