@@ -739,7 +739,32 @@ it('retains storage pinning reasons through the diagnostics schema', async () =>
     databaseBytes: null,
     nativeBuildkit: null,
     activeBuildkitBytes: null,
-    worktrees: null,
+    worktrees: {
+      observedAt: new Date(now).toISOString(),
+      dependenciesRemoved: 0,
+      worktreesRetired: 0,
+      comparedDependencyBytes: 0,
+      worktreeSampledBytes: null,
+      dependencySampledBytes: null,
+      usageComplete: false,
+      dryRun: true,
+      blockers: [],
+      inventoryProofs: {
+        visited: 1,
+        truncated: false,
+        groups: [
+          {
+            identity: 'a'.repeat(64),
+            reason: 'unverified',
+            count: 1,
+            measured: 0,
+            unknown: 1,
+            sampledBytes: 0,
+            linkedBytes: 4096,
+          },
+        ],
+      },
+    },
     lastGc: {
       observedAt: new Date(now).toISOString(),
       containersRemoved: ['old-sandbox'],

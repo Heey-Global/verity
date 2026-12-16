@@ -77,15 +77,19 @@ export function createServerProjectRuntime(
     // for as long as any one session kept a server up. Orphaned registrations
     // (`sessionId` null) belong to no session, so any server or preview there
     // still defers that pass.
-    (projectId, sessionId) =>
-      projectsBeingDeleted.has(projectId) ||
-      (projectSpawnsInFlight.get(projectId)?.size ?? 0) > 0 ||
-      (sessionId === null
-        ? deps.managedDevServerManager?.hasRunningServers(projectId) === true ||
-          deps.managedDevServerManager?.hasUnverifiedServers(projectId) === true ||
-          (deps.localPreviewManager?.listProject(projectId).length ?? 0) > 0
-        : deps.managedDevServerManager?.hasRunningSessionServers(sessionId) === true ||
-          (deps.localPreviewManager?.list(sessionId).length ?? 0) > 0),
+    (projectId, sessionId) => {
+      if (projectsBeingDeleted.has(projectId)) return 'Project teardown in progress';
+      if ((projectSpawnsInFlight.get(projectId)?.size ?? 0) > 0) return 'Project spawn in progress';
+      const servers = deps.managedDevServerManager;
+      const previews = deps.localPreviewManager;
+      if (sessionId === null) {
+        if (servers?.hasRunningServers(projectId)) return 'Managed dev server is active';
+        if (servers?.hasUnverifiedServers(projectId)) return 'Managed dev server status unknown';
+        return (previews?.listProject(projectId).length ?? 0) > 0 && 'Local preview is active';
+      }
+      if (servers?.hasRunningSessionServers(sessionId)) return 'Managed dev server is active';
+      return (previews?.list(sessionId).length ?? 0) > 0 && 'Local preview is active';
+    },
   );
   const beginProjectSpawn = (projectId: string): (() => void) => {
     let finish: () => void = () => undefined;

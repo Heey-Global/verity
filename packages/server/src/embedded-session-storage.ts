@@ -67,6 +67,7 @@ export function createEmbeddedSessionStorage(ctx: {
           gitRoot: '/work',
           ...(dataVolumeRoot
             ? {
+                checkpoint: join(dataVolumeRoot, 'session-storage-cycle.json'),
                 proofs: {
                   directory: join(dataVolumeRoot, 'dependency-proofs'),
                   mode:
