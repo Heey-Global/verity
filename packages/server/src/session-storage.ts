@@ -1,6 +1,11 @@
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
-import { blockerUsage, sampleUsage } from './session-storage-usage.js';
-import { accumulateCycle, restoreSweep, saveSweep } from './session-storage-checkpoint.js';
+import { blockerUsage, measure } from './session-storage-usage.js';
+import {
+  rotateAfter,
+  accumulateCycle,
+  restoreSweep,
+  saveSweep,
+} from './session-storage-checkpoint.js';
 import {
   usage,
   verifyProof,
@@ -80,6 +85,8 @@ function summarizePass(
 
 /** The bounded projection of a pass that runtime diagnostics expose. */
 export function sessionStorageDiagnostics(report: SessionStorageReport) {
+  const inventoryProofs = proofSummary(report.inventoryProofs ?? []);
+  inventoryProofs.truncated ||= report.earlierTruncated === true;
   return {
     observedAt: report.observedAt,
     completed: report.completed === true,
@@ -92,7 +99,7 @@ export function sessionStorageDiagnostics(report: SessionStorageReport) {
     recoveryHolds: report.recoveryHolds,
     dependencyCopies: report.dependencyCopies,
     blockerUsage: blockerUsage(report),
-    inventoryProofs: proofSummary(report.inventoryProofs ?? []),
+    inventoryProofs,
     worktreeSampledBytes: report.worktreeSampledBytes,
     dependencySampledBytes: report.dependencySampledBytes,
     usageComplete: report.usageComplete,
@@ -257,13 +264,6 @@ export function storageHold(input: {
       return served === undefined || served === sessionId;
     });
   return local > 0 || publicShare ? 'Public preview is active' : undefined;
-}
-
-/** `items` in a stable order, starting after the one keyed `cursor`. */
-function rotateAfter<T>(items: readonly T[], key: (item: T) => string, cursor?: string): T[] {
-  const ordered = [...items].sort((a, b) => key(a).localeCompare(key(b)));
-  const at = cursor === undefined ? -1 : ordered.findIndex((item) => key(item) === cursor);
-  return at < 0 ? ordered : [...ordered.slice(at + 1), ...ordered.slice(0, at + 1)];
 }
 
 /** Ignored paths a build or install recreates from tracked sources. Anything
@@ -661,7 +661,7 @@ export class SessionStorage {
         }
         if (this.deps.checkpoint)
           try {
-            await saveSweep(
+            const result = await saveSweep(
               this.deps.checkpoint,
               this.visited,
               this.cycle,
@@ -671,6 +671,25 @@ export class SessionStorage {
               this.sessionCursors,
               this.priorProofs,
             );
+            if (result === 'partial') {
+              this.visited.clear();
+              this.cycle = undefined;
+              this.earlier = [];
+              this.priorProofs = [];
+              this.truncated = true;
+              report.earlierTruncated = true;
+              report.blockers.push({
+                path: this.deps.checkpoint,
+                reason: 'Partial cycle: checkpoint capacity exceeded',
+              });
+              if (!this.shutdown.signal.aborted)
+                await measure(
+                  this.deps.root,
+                  report,
+                  await this.deps.listProjects(),
+                  await this.deps.listSessions(),
+                );
+            }
           } catch {
             report.blockers.push({
               path: this.deps.checkpoint,
@@ -722,7 +741,7 @@ export class SessionStorage {
       this.restored = true;
       try {
         const saved = await restoreSweep(checkpoint);
-        if (saved?.cycle) {
+        if (saved) {
           this.cycle = saved.cycle;
           this.priorProofs = saved.proofs ?? [];
           this.projectCursor = saved.project;
@@ -963,20 +982,7 @@ export class SessionStorage {
     )
       return;
     report.completed = true;
-    await sampleUsage(
-      sessions
-        .filter(
-          (s) =>
-            projects.some((p) => p.kind !== 'control_plane' && p.id === s.projectId) &&
-            dirname(s.worktree) ===
-              join(
-                resolve(this.deps.root(projects.find((p) => p.id === s.projectId)!)),
-                '.verity-sessions',
-              ),
-        )
-        .map((s) => s.worktree),
-      report,
-    );
+    await measure(this.deps.root, report, projects, sessions);
   }
   /** The dependency steps of {@link reclaim}: preserved copies, then either
    *  removal of an idle session's installation or sharing of an active one's. */

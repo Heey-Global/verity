@@ -87,18 +87,16 @@ export async function saveSweep(
       if (packed.length < limit * 0.74)
         return atomicJson(path, { gzip: packed.toString('base64') });
     }
-    // Retain the newest scheduling hints. Dropped hints cause rechecks only.
-    value.truncated = true;
-    value.blockers = [];
-    let remaining = limit - Buffer.byteLength(JSON.stringify({ ...value, visited: [] }));
-    const recent: string[] = [];
-    for (const key of value.visited.reverse()) {
-      const bytes = Buffer.byteLength(JSON.stringify(key)) + 1;
-      if (bytes > remaining) continue;
-      recent.push(key);
-      remaining -= bytes;
-    }
-    value.visited = recent.reverse();
+    // A partial visited set cannot prove completion. End this cycle explicitly
+    // and carry only scheduling cursors into a new one, including on restart.
+    await atomicJson(path, {
+      version: 1,
+      project: value.project,
+      cursors,
+      visited: [],
+      truncated: true,
+    });
+    return 'partial' as const;
   }
   await atomicJson(path, value);
 }
@@ -122,4 +120,15 @@ export function accumulateCycle(
   cycle.worktreesRetired += report.worktreesRetired.length;
   cycle.dependencyBytesRemoved += report.comparedDependencyBytes;
   return cycle;
+}
+
+/** `items` in a stable order, starting after the one keyed `cursor`. */
+export function rotateAfter<T>(
+  items: readonly T[],
+  key: (item: T) => string,
+  cursor?: string,
+): T[] {
+  const ordered = [...items].sort((a, b) => key(a).localeCompare(key(b)));
+  const at = cursor === undefined ? -1 : ordered.findIndex((item) => key(item) === cursor);
+  return at < 0 ? ordered : [...ordered.slice(at + 1), ...ordered.slice(0, at + 1)];
 }

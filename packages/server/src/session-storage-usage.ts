@@ -1,5 +1,6 @@
+import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { lstat, opendir, realpath } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { SessionStorageReport } from './session-storage.js';
 
 type Sample = { bytes: number; linked: number; complete: boolean };
@@ -121,4 +122,23 @@ export async function sampleUsage(paths: string[], report: SessionStorageReport)
   }
   report.worktreeSampledBytes = total;
   report.dependencySampledBytes = dependencies;
+}
+
+export async function measure(
+  root: (project: ProjectRecord) => string,
+  report: SessionStorageReport,
+  projects: ProjectRecord[],
+  sessions: SessionRecord[],
+) {
+  const roots = new Map(
+    projects
+      .filter((p) => p.kind !== 'control_plane')
+      .map((p) => [p.id, join(resolve(root(p)), '.verity-sessions')]),
+  );
+  await sampleUsage(
+    sessions
+      .filter((s) => s.projectId !== null && roots.get(s.projectId) === dirname(s.worktree))
+      .map((s) => s.worktree),
+    report,
+  );
 }

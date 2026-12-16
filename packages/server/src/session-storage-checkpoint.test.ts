@@ -446,3 +446,44 @@ it('resumes at saved cursors across repeated compressed checkpoints', async () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('ends an incompressible checkpoint as partial and preserves the next cursor', async () => {
+  const { randomBytes } = await import('node:crypto');
+  const { saveSweep, restoreSweep } = await import('./session-storage-checkpoint.js');
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const file = join(root, 'checkpoint');
+    const cycle = {
+      startedAt: new Date().toISOString(),
+      passes: 1,
+      sessionsVisited: 0,
+      dependenciesRemoved: 0,
+      worktreesRetired: 0,
+      dependencyBytesRemoved: 0,
+    };
+    const result = await saveSweep(
+      file,
+      new Set([randomBytes(1100000).toString('base64')]),
+      cycle,
+      [],
+      false,
+      'p',
+      new Map([['p', 'last']]),
+    );
+    const saved = await restoreSweep(file);
+    expect(result).toBe('partial');
+    expect(saved?.cycle).toBeUndefined();
+    expect(saved?.cursors).toEqual([['p', 'last']]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+it('marks prior proof truncation in inventory diagnostics', () => {
+  const summary = sessionStorageDiagnostics({
+    earlierTruncated: true,
+    blockers: [],
+    dependenciesRemoved: [],
+    worktreesRetired: [],
+  } as unknown as import('./session-storage.js').SessionStorageReport);
+  expect(summary.inventoryProofs.truncated).toBe(true);
+});
