@@ -250,9 +250,14 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
     let phase = journal.phase;
 
     if (canRecoverCandidate(phase))
-      await recoverObservation(options, journal, async (current) =>
-        (await dockerUpdatePreparation({ ...shared, verifyImage, log })).ensureStandby(current),
-      );
+      await recoverObservation(options, journal, async (current) => {
+        const preparation = await dockerUpdatePreparation({ ...shared, verifyImage, log });
+        if ((await options.docker.inspectImageEnv!(current.targetDigest)) === undefined) {
+          await options.docker.pullImage!(current.targetDigest, { log });
+        }
+        await preparation.verifyImage(current);
+        return preparation.ensureStandby(current);
+      });
     if (phase !== 'committed' && phase !== 'reconciling-companions') {
       const state = await resumeUpdateCutover(
         await dockerStandbyPromotion({ ...shared, log, ...(options.cutover ?? {}) }),
@@ -766,6 +771,13 @@ export async function recoverManagedUpdater(
             await mkdir(readinessPath, { mode: 0o700 });
             pendingReadiness = true;
           }
+        }
+        if (pendingReadiness && !status.maintenance && status.backend.host === host) {
+          if (options.cutover?.gateway) await options.cutover.gateway.enterMaintenance();
+          else
+            await enterManagedGatewayMaintenance(
+              options.cutover?.gatewayControlSocket ?? MANAGED_GATEWAY_CONTROL_SOCKET,
+            );
         }
         const reconciled = await reconcileManagedServer({
           managedRoot: options.managedRoot,

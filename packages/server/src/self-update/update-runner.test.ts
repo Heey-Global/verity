@@ -844,6 +844,7 @@ describe('updater startup recovery', () => {
     daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
     for (let n = 0; n < 2; n++)
       await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
+    expect((await configured.cutover.gateway.status()).maintenance).toBe(true);
     daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
     await recoverManagedUpdater(configured);
     daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
