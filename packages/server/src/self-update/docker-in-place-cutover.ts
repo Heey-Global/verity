@@ -1,3 +1,6 @@
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { bootstrapRollbackMarker } from './update-journal.js';
 import type { DockerClient } from '../docker.js';
 import { readHostDiagnosticsCapability } from './host-diagnostics.js';
 import {
@@ -636,6 +639,11 @@ export async function dockerStandbyPromotion(
         throw new Error('Predecessor cannot resume');
     },
     switchGatewayToOld: async (state) => {
+      if (resolvedOldHost === 'verity-managed-server')
+        await mkdir(join(options.managedRoot, bootstrapRollbackMarker(journal.generation)), {
+          recursive: true,
+          mode: 0o700,
+        });
       const status = await gateway.status();
       if (status.backend.host !== oldHost || status.maintenance) {
         if (!status.maintenance) await gateway.enterMaintenance();

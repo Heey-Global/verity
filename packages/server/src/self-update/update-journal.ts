@@ -628,6 +628,8 @@ const TERMINAL_PHASES: readonly UpdatePhase[] = ['completed', 'rolled-back', 'fa
 
 // Keep the journal driving the retired Server's standby directive until Docker
 // confirms its disappearance. All admission paths archive under this same lease.
+export const bootstrapRollbackMarker = (generation: number) =>
+  '.rollback-bootstrap-g' + String(generation);
 const retirementFence = (generation: number) => '.retiring-g' + String(generation);
 export async function setRetirementPending(root: string, generation: number, pending: boolean) {
   const path = join(root, retirementFence(generation));
@@ -668,6 +670,8 @@ export async function archiveUpdateJournal(
       join(root, UPDATE_JOURNAL_FILE),
       join(root, `update-journal-g${String(current.generation)}.json`),
     );
+    if (current.phase === 'rolled-back')
+      await rmdir(join(root, bootstrapRollbackMarker(current.generation))).catch(() => undefined);
     await syncDirectory(root);
     return current;
   } finally {

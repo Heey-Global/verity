@@ -26,6 +26,7 @@ import {
 } from './managed-server-owner.js';
 import { resumeUpdateCutover } from './update-cutover.js';
 import {
+  bootstrapRollbackMarker,
   replaceRecoveredServer,
   advanceCompanionReconciliation,
   failUpdate,
@@ -561,6 +562,12 @@ export async function recoverManagedUpdater(
         // Pin the verified rollback name across a crash between Docker
         // replacement and the journal ID update. The operation ID survives journal replacement.
         const rollback = journal?.phase === 'rolled-back';
+        const bootstrapRollback =
+          rollback &&
+          (journal.generation === 1 ||
+            (await readdir(options.managedRoot)).includes(
+              bootstrapRollbackMarker(journal.generation),
+            ));
         const prefix = '.rollback-' + (journal?.updateId ?? '') + '-';
         const pins = rollback
           ? (await readdir(options.managedRoot)).filter((n) => n.startsWith(prefix))
@@ -609,13 +616,13 @@ export async function recoverManagedUpdater(
             restoreSelection = true;
           } else if (
             rollback &&
-            journal.generation === 1 &&
+            bootstrapRollback &&
             journal.candidate &&
             generations.length === 1 &&
             generations[0]?.id === journal.candidate.containerId &&
             !servers.some((item) => item.id === journal.previousContainerId)
           ) {
-            // Generation one can only roll back to bootstrap. The owner checks
+            // The recorded rollback target was bootstrap. The owner checks
             // the rejected generation is inactive before creating its replacement.
             host = MANAGED_SERVER_NAME;
           } else if (generations.length > 0) {
@@ -691,12 +698,10 @@ export async function recoverManagedUpdater(
         const reconciled = await reconcileManagedServer({
           managedRoot: options.managedRoot,
           allowDiagnosticMountMigration: pending === null,
-          ...(rollback &&
-          journal.generation === 1 &&
-          journal.candidate &&
-          host === MANAGED_SERVER_NAME
+          ...(rollback && bootstrapRollback && journal.candidate && host === MANAGED_SERVER_NAME
             ? {
                 rejectedBootstrapCandidate: {
+                  generation: journal.generation,
                   id: journal.candidate.containerId,
                   image: journal.targetDigest,
                 },
@@ -848,7 +853,12 @@ export async function recoverManagedUpdater(
       reportDrift(reconcile);
       await reconcileManagedControlPlaneRunner(companion);
     } catch (error) {
-      if (pending === null) throw error;
+      if (
+        pending === null ||
+        pending.phase === 'committed' ||
+        pending.phase === 'reconciling-companions'
+      )
+        throw error;
       (options.log ?? defaultLog)(
         `operation ${pending.updateId} is unfinished at ${pending.phase}; the Server is left as it stands: ${describe(error)}`,
       );

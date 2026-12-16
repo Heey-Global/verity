@@ -44,7 +44,7 @@ export interface ReconcileManagedServerOptions {
   readonly allowDiagnosticMountMigration?: boolean;
   /** Only the existing bootstrap container confirmed by a rolled-back journal may be reused. */
   readonly bootstrapRollbackContainerId?: string;
-  readonly rejectedBootstrapCandidate?: { id: string; image: string };
+  readonly rejectedBootstrapCandidate?: { id: string; image: string; generation: number };
   readonly identity?: {
     readonly name: string;
     readonly operationId: string;
@@ -954,7 +954,7 @@ export async function reconcileManagedServer(
     rejected &&
     generations.length === 1 &&
     generations[0]?.id === rejected.id &&
-    generations[0].names?.includes('verity-managed-server-g1')
+    generations[0].names?.includes('verity-managed-server-g' + String(rejected.generation))
   ) {
     const old = await options.docker.inspectContainer(rejected.id);
     if (
@@ -964,7 +964,7 @@ export async function reconcileManagedServer(
       ['exited', 'dead', 'created'].includes(old.status ?? '') &&
       old.labels?.[MANAGED_DEPLOYMENT_LABEL] === spec.deploymentId &&
       old.labels[MANAGED_ROLE_LABEL] === MANAGED_ROLE &&
-      old.labels['verity.generation'] === '1'
+      old.labels['verity.generation'] === String(rejected.generation)
     )
       generationsExist = false;
   }

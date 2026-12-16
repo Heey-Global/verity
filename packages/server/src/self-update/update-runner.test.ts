@@ -737,6 +737,23 @@ describe('updater startup recovery', () => {
     },
   );
 
+  it('retries readiness during stalled companion reconciliation instead of leaving maintenance stranded', async () => {
+    const { root, daemon } = await adoptedDeployment('update-runner-recovery');
+    await journalled(root);
+    const configured = {
+      ...options(root, daemon),
+      reconcileCompanions: async () => {
+        throw new Error('stalled');
+      },
+    };
+    await createUpdateRunner(configured).run();
+    await configured.cutover.gateway.enterMaintenance();
+    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
+    await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
+    daemon.exitCodes.set('verity-managed-probe-recovery-g1', 0);
+    await recoverManagedUpdater(configured);
+    expect((await configured.cutover.gateway.status()).maintenance).toBe(false);
+  });
   it('keeps maintenance until the recovered generation passes readiness', async () => {
     const { root, daemon } = await adoptedDeployment('update-runner-recovery');
     await journalled(root);
@@ -778,15 +795,17 @@ describe('updater startup recovery', () => {
     expect(daemon.names()).toEqual(['verity-managed-server-g1']);
   });
 
-  it.each([true, false])(
+  it.each([1, 2, 0])(
     'restores bootstrap rollback beside a retained stopped candidate (missing %s)',
-    async (missing) => {
+    async (generation) => {
+      const missing = generation !== 0;
+      const name = 'verity-managed-server-g' + String(generation || 1);
       const { root, daemon, oldContainerId } = await adoptedDeployment('update-runner-recovery');
-      await journalled(root);
-      daemon.exitCodes.set('verity-managed-probe-ready-g1', 1);
+      await journalled(root, 'request-1', generation === 2 ? 1 : 0);
+      daemon.exitCodes.set('verity-managed-probe-ready-g' + String(generation || 1), 1);
       const remove = vi.mocked(daemon.docker.removeContainer).getMockImplementation()!;
       vi.spyOn(daemon.docker, 'removeContainer').mockImplementation(async (id) => {
-        if (id !== daemon.find('verity-managed-server-g1')) await remove(id);
+        if (id !== daemon.find(name)) await remove(id);
       });
       const configured = options(root, daemon);
       await createUpdateRunner(configured).run();
@@ -794,7 +813,7 @@ describe('updater startup recovery', () => {
         phase: 'rolled-back',
         previousContainerId: oldContainerId,
       });
-      expect(daemon.status('verity-managed-server-g1')).not.toBe('running');
+      expect(daemon.status(name)).not.toBe('running');
       if (missing) await daemon.docker.removeContainer(oldContainerId);
       await recoverManagedUpdater(configured);
       if (missing) expect(daemon.find(MANAGED_SERVER_NAME)).not.toBe(oldContainerId);
@@ -803,9 +822,7 @@ describe('updater startup recovery', () => {
         daemon.find(MANAGED_SERVER_NAME),
       );
       expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
-      expect(daemon.names().sort()).toEqual(
-        [MANAGED_SERVER_NAME, 'verity-managed-server-g1'].sort(),
-      );
+      expect(daemon.names().sort()).toEqual([MANAGED_SERVER_NAME, name].sort());
     },
   );
 
