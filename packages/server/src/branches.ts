@@ -855,9 +855,9 @@ export function createGitBranchService(opts: GitBranchServiceOptions): GitBranch
       return { base, skipped: true };
     const unchanged = async () =>
       (await opts.confirm?.()) !== false &&
+      !(await isDirty(worktreePath)) &&
       (await git(['-C', worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD'])).trim() === feature &&
-      (await git(['-C', worktreePath, 'rev-parse', 'HEAD'])).trim() === original &&
-      !(await isDirty(worktreePath));
+      (await git(['-C', worktreePath, 'rev-parse', 'HEAD'])).trim() === original;
     for (let attempt = 0; ; attempt++) {
       opts.trace?.next('fetch');
       try {

@@ -192,3 +192,26 @@ it('recognizes a real execFile timeout without retrying unrelated cancellations'
     ),
   ).toBe('unknown');
 });
+
+it('stops if a branch changes during the final clean status read', async () => {
+  let branch = 'feat/before';
+  let fetched = false;
+  const git = vi.fn(async (args: readonly string[]) => {
+    if (args.includes('fetch')) fetched = true;
+    if (fetched && args.includes('status')) branch = 'feat/after';
+    if (args.includes('--abbrev-ref')) return branch;
+    if (args.includes('rev-parse')) return 'b'.repeat(40);
+    return '';
+  });
+  const result = await createGitBranchService({ git }).resetToMergedBase('/wt');
+  expect(result.skipped).toBe(true);
+  expect(git.mock.calls.some(([args]) => args.includes('checkout'))).toBe(false);
+});
+
+it('prioritizes authentication failure over transport diagnostics', () => {
+  const error = Object.assign(new Error(), {
+    code: 'ECONNRESET',
+    stderr: 'Connection reset by peer. Authentication failed',
+  });
+  expect(cleanupFailure(error)).toBe('permission');
+});

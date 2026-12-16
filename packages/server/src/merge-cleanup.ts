@@ -10,6 +10,20 @@ export interface MergeResetOptions {
 // Never forward a command, remote URL, exception message or stderr to the log.
 export function cleanupFailure(error: unknown) {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  // git and docker exec usually return a numeric process status and a transport diagnostic.
+  const stderr =
+    error instanceof Error && 'stderr' in error && typeof error.stderr === 'string'
+      ? error.stderr
+      : '';
+  if (
+    code === 'EACCES' ||
+    code === 'EPERM' ||
+    /permission denied|access denied|authentication failed|authorization failed|returned error: (401|403)/i.test(
+      stderr,
+    )
+  )
+    return 'permission';
+  if (code === 'ABORT_ERR') return 'unknown';
   // execFile timeout kills the child locally. Explicit aborts have a separate code.
   if (
     code == null &&
@@ -22,15 +36,9 @@ export function cleanupFailure(error: unknown) {
     return 'timeout';
   if (code === 'ETIMEDOUT' || code === 'ESOCKETTIMEDOUT') return 'timeout';
   if (code === 'ECONNRESET' || code === 'EAI_AGAIN') return 'connection';
-  // git and docker exec usually return a numeric process status and a transport diagnostic.
-  const stderr =
-    error instanceof Error && 'stderr' in error && typeof error.stderr === 'string'
-      ? error.stderr
-      : '';
   if (/connection timed out|operation timed out/i.test(stderr)) return 'timeout';
   if (/connection reset by peer|temporary failure in name resolution/i.test(stderr))
     return 'connection';
-  if (/permission denied|authentication failed/i.test(stderr)) return 'permission';
   return 'unknown';
 }
 
