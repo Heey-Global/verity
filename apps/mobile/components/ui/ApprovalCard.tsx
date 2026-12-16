@@ -44,7 +44,7 @@ export function ApprovalCard({
   leading,
   title,
   subtitle,
-  status = { intent: 'needsSetup', label: 'Approval required' },
+  status,
   attention = true,
   pinned = false,
   maxHeight,
@@ -130,14 +130,14 @@ export function ApprovalCard({
           foldedSummary={expanded ? undefined : historySummary}
           subtitle={expanded ? subtitle : historySummary === undefined ? subtitle : undefined}
           wrapTitle
-          trailing={<StatusTag intent={status.intent} label={status.label} />}
+          trailing={status ? <StatusTag intent={status.intent} label={status.label} /> : undefined}
           onDismiss={onDismiss}
           dismissLabel={dismissLabel}
           {...(collapsible
             ? {
                 expanded,
                 onPress: toggle,
-                accessibilityLabel: `${expanded ? 'Collapse' : 'Expand'} ${toggleNoun}${historySummary === undefined ? '' : ', ' + status.label + ', ' + historySummary}`,
+                accessibilityLabel: `${expanded ? 'Collapse' : 'Expand'} ${toggleNoun}${historySummary === undefined ? '' : ', ' + [status?.label, historySummary].filter(Boolean).join(', ')}`,
               }
             : {})}
         />

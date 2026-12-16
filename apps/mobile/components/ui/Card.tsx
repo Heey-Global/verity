@@ -111,7 +111,7 @@ export function CardHead({
   /** The card offers its subject's actions, so its icon takes the action
    *  color the way a tappable row's does. */
   actionable?: boolean;
-  /** Approval subjects must remain readable in full beside an inline decision. */
+  /** Approval subjects must remain readable in full above the decision. */
   wrapTitle?: boolean;
   foldedSummary?: string | undefined;
   trailing?: ReactNode;
@@ -154,17 +154,15 @@ export function CardHead({
         {chevron}
       </View>
     ) : null;
-  // Move the status to its own line before squeezing an approval into a column of words.
+  // Give approval titles the full text column even when the status label is long.
   const content = (
     <>
       {leading !== undefined ? <LeadingTile leading={leading} acts={actionable} /> : null}
-      {wrapTitle ? (
+      {wrapTitle && trailing !== undefined ? (
         <View style={styles.body}>
-          <View style={styles.approvalHeading}>
-            <View style={styles.subject}>{heading}</View>
-            {verdict}
-          </View>
+          {heading}
           {context}
+          {verdict}
         </View>
       ) : (
         <>
@@ -681,15 +679,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   divider: { height: 1, backgroundColor: theme.colors.border },
   head: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md },
-  approvalHeading: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    columnGap: theme.spacing.sm,
-    rowGap: theme.spacing.xs,
-  },
-  subject: { flexGrow: 1, flexShrink: 1, maxWidth: '100%' },
-  fitVerdict: { maxWidth: '100%' },
+  fitVerdict: { maxWidth: '100%', justifyContent: 'space-between' },
   foldedToggle: { flex: 1, minWidth: 0, gap: theme.spacing.md },
   headToggle: {
     flex: 1,
@@ -756,7 +746,7 @@ const styles = StyleSheet.create((theme) => ({
   // The leading tile (32) and `head`'s gap after it; its own gap repeats
   // `card`'s, so leading and unleaded cards keep one rhythm. Change them together.
   inset: { paddingLeft: 32 + theme.spacing.md, gap: theme.spacing.md },
-  body: { flex: 1, minWidth: 0, gap: theme.spacing.xxs },
+  body: { flexDirection: 'column', flex: 1, minWidth: 0, gap: theme.spacing.xxs },
   title: { ...theme.typography.row, color: theme.colors.text },
   subtitle: { ...theme.typography.subtitle, color: theme.colors.textMuted },
   // The tag keeps its width and leads the subtitle. A subtitle that does not fit

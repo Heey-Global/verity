@@ -38,15 +38,20 @@ export function DockerApprovalCard({
   onDismiss?: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(true);
   const { title, detail, commandLine, container, readOnly } = summary;
   const pinned = actions !== undefined;
   return (
     <ApprovalCard
       leading={approvalLeading('verity_docker')}
       title={`Docker: ${title}?`}
+      expanded={open}
+      onExpandedChange={setOpen}
       subtitle={
         container !== undefined
-          ? spellOutBidiControls(`Container ${container}`)
+          ? open
+            ? undefined
+            : spellOutBidiControls(`Container ${container}`)
           : readOnly
             ? 'Read only'
             : 'Changes Docker'

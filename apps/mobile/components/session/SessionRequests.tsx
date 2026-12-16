@@ -6,6 +6,7 @@ import {
 } from '@verity/mobile';
 import { router } from 'expo-router';
 import {
+  Children,
   createContext,
   useCallback,
   useContext,
@@ -142,13 +143,16 @@ export function SessionRequestsProvider({
 // session column, but measure each card independently of the scroll content.
 export function PinnedApprovalStack({ children }: { children: ReactNode }) {
   const { height } = useWindowDimensions();
+  // A single card must shrink with the viewport so its own body scrolls
+  // before the buttons leave the screen. Keep the same host when siblings arrive.
+  const single = Children.toArray(children).length === 1;
   return (
     <ScrollView
       testID="pinned-approval-stack"
       nestedScrollEnabled
       keyboardShouldPersistTaps="handled"
       style={[pinnedCardLayout, styles.viewport]}
-      contentContainerStyle={styles.stack}
+      contentContainerStyle={single ? [styles.stack, styles.single] : styles.stack}
     >
       <ApprovalHeight.Provider value={height * 0.6}>{children}</ApprovalHeight.Provider>
     </ScrollView>
@@ -294,6 +298,7 @@ function InquiryAnswerCard({ inquiry }: { inquiry: ProjectInquiry }) {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  single: { flexShrink: 1 },
   viewport: { flexGrow: 0 },
   stack: { gap: theme.spacing.md },
   separator: { height: theme.spacing.md },

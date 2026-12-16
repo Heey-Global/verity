@@ -116,3 +116,33 @@ it('discloses a saved project-wide skip for unsupported package managers', async
     screen.getByText(/“Install anyway” stops future delay setup prompts for all package managers/),
   ).toBeTruthy();
 });
+
+it('keeps long handoff destinations out of the heading and shows them in full once', async () => {
+  const input = {
+    target: {
+      sessionId: 'internal-id',
+      sessionName: 'Containerstart nach Firewallaktivierung',
+      sessionProject: 'acme/site',
+      sessionLastActivityAt: 200,
+    },
+    title: 'Investigate',
+    briefing: 'Check polling.',
+  };
+  await render(
+    <PermissionApprovalCard
+      sessionId="s1"
+      pending={{ ...exitPlan(input), tool: 'verity_session_handoff' }}
+      deciding={false}
+      dead={false}
+      onDecide={() => {}}
+    />,
+  );
+  expect(screen.getByRole('header', { name: 'Send briefing?' })).toBeTruthy();
+  expect(
+    screen.getByText(
+      'To session “Containerstart nach Firewallaktivierung” in project acme/site (last active 1970-01-01T00:00:00.200Z)',
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText('Check polling.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Allow Verity · Session · Handoff' })).toBeEnabled();
+});
