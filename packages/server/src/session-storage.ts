@@ -887,7 +887,7 @@ export class SessionStorage {
             if (signal.aborted)
               report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
             const retry = 'retry:' + key;
-            this.visited.add(signal.aborted && !this.visited.has(retry) ? retry : key);
+            this.visited.add((skipped || signal.aborted) && !this.visited.has(retry) ? retry : key);
           }
         }
       }
@@ -933,6 +933,7 @@ export class SessionStorage {
                 projectId: project.id,
                 now,
                 grace: WEEK,
+                onRetry: (path) => this.clearEarlier(report, path),
                 saveReset: async (remaining) => {
                   if (!this.deps.dryRun) await atomicJson(journal, remaining);
                 },

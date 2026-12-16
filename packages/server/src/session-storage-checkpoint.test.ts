@@ -159,9 +159,9 @@ it.each([true, false])('completes deferred orphan work with persistence %s', asy
       async (_, run) => ({ ran: true, value: await run() }),
       () => false,
     );
-    for (let pass = 0; pass < 3; pass++) {
+    for (let pass = 0; pass < 5; pass++) {
       await service.runOnce();
-      expect(service.lastReport?.completed === true).toBe(pass === 2);
+      expect(service.lastReport?.completed === true).toBe(pass === 4);
     }
     expect(scans).toEqual(['p']);
     await service.stop();
@@ -324,6 +324,7 @@ it('retries an orphan when cancellation threw during reclamation', async () => {
   const path = '/repo/.verity-sessions/a';
   const visited = new Set<string>();
   let attempts = 0;
+  let previous = false;
   for (let pass = 0; pass < 2; pass++) {
     const controller = new AbortController();
     await scanOrphans({
@@ -337,14 +338,21 @@ it('retries an orphan when cancellation threw during reclamation', async () => {
       visited,
       signal: controller.signal,
       blockers: [],
+      onRetry: () => {
+        previous = false;
+      },
       reclaim: async () => {
         attempts++;
-        if (!pass) controller.abort();
+        if (!pass) {
+          previous = true;
+          controller.abort();
+        }
         controller.signal.throwIfAborted();
       },
     });
   }
   expect(attempts).toBe(2);
+  expect(previous).toBe(false);
 });
 
 it('replaces stale checkpoint data when the saved set exceeds its budget', async () => {
