@@ -81,7 +81,11 @@ export interface OpenProcessLockOptions {
   readonly onLost: (error: Error) => void;
   /** Wait out an incumbent that still holds the lock (the activation gate). */
   readonly waitForActivation: boolean;
-  readonly startupStandby?: { operationId: string; client: StandbyDirectiveClient };
+  readonly startupStandby?: {
+    operationId: string;
+    client: StandbyDirectiveClient;
+    legacyUpdater?: boolean;
+  };
   /** How long a not-yet-answering database may be waited out at startup. */
   readonly connectBudgetMs?: number;
   readonly connectIntervalMs?: number;
@@ -159,13 +163,16 @@ export async function openControlPlaneProcessLock(
       }
       // Without a directive an activated predecessor and a live successor
       // are indistinguishable. A timeout cannot establish lock ownership.
-      if (state === undefined && !warned) {
+      // A legacy Updater opens the socket only after candidate readiness.
+      // Preserve its startup protocol until a directive has parked us.
+      const blocked = state === undefined && !standby.legacyUpdater;
+      if (blocked && !warned) {
         console.warn(
           'Waiting for Updater standby authority before claiming PostgreSQL lock. Check the Updater control socket and token permissions.',
         );
         warned = true;
       }
-      if (state === undefined || parked) {
+      if (blocked || parked) {
         await sleep(options.activationIntervalMs ?? 250);
         continue;
       }

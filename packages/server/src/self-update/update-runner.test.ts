@@ -833,7 +833,15 @@ describe('updater startup recovery', () => {
         configured.environment = { ...ENVIRONMENT, DATABASE_URL: 'postgres://changed' };
         await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
       }
-      await configured.cutover.gateway.enterMaintenance();
+      if (mode === 'missing') {
+        const before = (await readUpdateJournal(root))?.previousContainerId;
+        daemon.exitCodes.set('verity-managed-probe-recovery-g2', 1);
+        for (let n = 0; n < 2; n++) {
+          await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
+          expect((await readUpdateJournal(root))?.previousContainerId).toBe(before);
+        }
+        daemon.exitCodes.set('verity-managed-probe-recovery-g2', 0);
+      } else await configured.cutover.gateway.enterMaintenance();
       if (rebuild) {
         const start = vi.mocked(daemon.docker.startContainer).getMockImplementation()!;
         vi.mocked(daemon.docker.startContainer).mockImplementationOnce(async (id) => {

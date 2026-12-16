@@ -355,7 +355,15 @@ async function claimControlPlane(
     process.exit(1);
   };
   const processLock = await openControlPlaneProcessLock({
-    ...(client && operationId ? { startupStandby: { client, operationId } } : {}),
+    ...(client && operationId
+      ? {
+          startupStandby: {
+            client,
+            operationId,
+            legacyUpdater: process.env.VERITY_EARLY_STANDBY !== '1',
+          },
+        }
+      : {}),
     connectionString: databaseUrl,
     waitForActivation: process.env.VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION === '1',
     onLost: (error) => {

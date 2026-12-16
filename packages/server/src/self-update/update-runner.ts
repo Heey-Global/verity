@@ -558,9 +558,9 @@ export async function recoverManagedUpdater(
         let restoreSelection = false;
         let bootstrapRollbackContainerId: string | undefined;
         // Pin the verified rollback name across a crash between Docker
-        // replacement and the journal ID update. A new checksum invalidates it.
+        // replacement and the journal ID update. The operation ID survives journal replacement.
         const rollback = journal?.phase === 'rolled-back';
-        const prefix = '.rollback-' + (journal?.checksum ?? '') + '-';
+        const prefix = '.rollback-' + (journal?.updateId ?? '') + '-';
         const pins = rollback
           ? (await readdir(options.managedRoot)).filter((n) => n.startsWith(prefix))
           : [];
@@ -714,16 +714,6 @@ export async function recoverManagedUpdater(
                 host !== 'verity-managed-server-g' + String(journal.generation))
           )
             throw new Error('Unverified maintenance recovery');
-          if (rebuiltRollback)
-            await withUpdateJournalLease(options.managedRoot, async () => {
-              const items = await options.docker.listContainers!();
-              if (
-                items.some((item) => item.id === journal.previousContainerId) ||
-                !items.some((item) => item.id === live.id && item.names?.includes(host))
-              )
-                throw new Error('Rollback replacement changed');
-              await replaceRecoveredServer(options.managedRoot, journal, live.id, 'rolled-back');
-            });
           restoreSelection = status.maintenance || restoreSelection;
         }
         if (identity !== undefined) {
@@ -766,6 +756,23 @@ export async function recoverManagedUpdater(
           )
             throw new Error('Recovered Server changed during readiness probe');
         }
+        if (rebuiltRollback)
+          await withUpdateJournalLease(options.managedRoot, async () => {
+            const items = await options.docker.listContainers!();
+            if (
+              items.some((item) => item.id === journal.previousContainerId) ||
+              !items.some(
+                (item) => item.id === reconciled.containerId && item.names?.includes(host),
+              )
+            )
+              throw new Error('Rollback replacement changed');
+            await replaceRecoveredServer(
+              options.managedRoot,
+              journal,
+              reconciled.containerId,
+              'rolled-back',
+            );
+          });
         if (rollback) await rmdir(pin);
         if (restoreSelection) {
           const gateway = options.cutover?.gateway;

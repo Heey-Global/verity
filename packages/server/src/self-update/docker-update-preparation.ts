@@ -124,6 +124,7 @@ function activationEnvironment(
   const overrides = new Map<string, string>([
     ['VERITY_CONTROL_PLANE_HOLDER_ID', name],
     ['VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION', '1'],
+    ['VERITY_EARLY_STANDBY', '1'],
     ['VERITY_UPDATE_ID', generationOperationId(journal.generation)],
   ]);
   const targetVersion = imageEnvironment.find((entry) =>

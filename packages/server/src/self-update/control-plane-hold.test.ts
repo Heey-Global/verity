@@ -178,6 +178,29 @@ describe('opening the control-plane process lock', () => {
     expect(hold).toHaveBeenCalledTimes(1);
   });
 
+  it('lets a legacy Updater wait for candidate readiness before publishing standby', async () => {
+    const hold = vi.fn(async () => lock as PostgresAdvisoryLock);
+    await expect(
+      openControlPlaneProcessLock({
+        ...base(),
+        hold,
+        waitForActivation: true,
+        sleep: async () => {
+          throw new Error('circular wait');
+        },
+        startupStandby: {
+          legacyUpdater: true,
+          operationId: 'generation-1',
+          client: {
+            read: async () => {
+              throw new Error('socket not open yet');
+            },
+            acknowledge: async () => false,
+          },
+        },
+      }),
+    ).resolves.toBe(lock);
+  });
   it('reports persistent standby failure once and never guesses lock ownership', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const hold = vi.fn(async () => lock as PostgresAdvisoryLock);

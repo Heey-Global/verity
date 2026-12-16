@@ -405,6 +405,10 @@ function judgeManagedContainer(
   const expected = environmentByName(
     comparableEnvironment(effectiveEnvironment(imageEnv, desired.env), promoted),
   );
+  // A previous Updater created its candidate before it could publish
+  // standby during recovery. Missing capability is valid on those Servers.
+  if (expected.get('VERITY_EARLY_STANDBY') === '1' && !actual.has('VERITY_EARLY_STANDBY'))
+    expected.delete('VERITY_EARLY_STANDBY');
   const differing = [...new Set([...actual.keys(), ...expected.keys()])]
     .filter((name) => actual.get(name) !== expected.get(name))
     .sort();
@@ -969,6 +973,7 @@ export async function reconcileManagedServer(
     const overrides = new Map<string, string>([
       ['VERITY_CONTROL_PLANE_HOLDER_ID', identity.name],
       ['VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION', '1'],
+      ['VERITY_EARLY_STANDBY', '1'],
       ['VERITY_UPDATE_ID', identity.operationId],
     ]);
     const env = (base.env ?? []).filter(
