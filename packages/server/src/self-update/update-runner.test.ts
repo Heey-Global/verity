@@ -553,16 +553,22 @@ describe('update runner', () => {
 
   // Preparation and cutover are one journal, and a restarted Updater enters
   // through the same call whatever phase it comes back to.
-  it.each([0, 1, 2])(
-    'resumes a prepared operation (lost incumbent at generation %s)',
-    async (generation) => {
+  it.each([0, 1, 2, 'rollback'] as const)(
+    'resumes a prepared operation after %s',
+    async (scenario) => {
+      const generation = scenario === 'rollback' ? 2 : scenario;
       const lost = generation !== 0;
       const { root, daemon } = await adoptedDeployment('update-runner');
       if (generation === 2) {
         await journalled(root);
-        daemon.exitCodes.set('verity-managed-preflight-g1', 3);
+        daemon.exitCodes.set(
+          scenario === 'rollback' ? 'verity-managed-probe-ready-g1' : 'verity-managed-preflight-g1',
+          3,
+        );
         await runner(root, daemon).run();
-        await archiveUpdateJournal(root);
+        expect((await archiveUpdateJournal(root))?.phase).toBe(
+          scenario === 'rollback' ? 'rolled-back' : 'failed',
+        );
       }
       await journalled(root, 'resumed', generation === 2 ? 1 : 0);
       const name = 'verity-managed-server-g' + String(generation || 1);

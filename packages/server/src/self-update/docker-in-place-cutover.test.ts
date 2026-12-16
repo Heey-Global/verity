@@ -646,6 +646,10 @@ describe('standby promotion cutover', () => {
 
     await deps.quiesceCandidate(state);
     await deps.activateOld(state);
+    daemon.exitCodes.set('verity-managed-probe-rollback-old-g1', 1);
+    await expect(deps.switchGatewayToOld(state)).rejects.toThrow('readiness probe');
+    expect(gateways.get(daemon)?.backend).toBe('verity-managed-server-g1');
+    daemon.exitCodes.set('verity-managed-probe-rollback-old-g1', 0);
     await daemon.docker.stopContainer(oldContainerId);
     await deps.switchGatewayToOld(state);
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');

@@ -26,7 +26,7 @@ import {
 } from './managed-server-owner.js';
 import { resumeUpdateCutover } from './update-cutover.js';
 import {
-  onlyFailedPreparations,
+  bootstrapStillIncumbent,
   rollbackTargetPrefix,
   replaceRecoveredServer,
   advanceCompanionReconciliation,
@@ -964,7 +964,7 @@ async function restoreMissingIncumbent(options: UpdateRunnerOptions, journal: Up
       deployment.spec.image !== journal.previousDigest ||
       deployment.spec.deploymentId !== journal.deploymentId ||
       (generation === 0
-        ? host !== MANAGED_SERVER_NAME || !(await onlyFailedPreparations(managedRoot, journal))
+        ? host !== MANAGED_SERVER_NAME || !(await bootstrapStillIncumbent(managedRoot, journal))
         : generation >= journal.generation)
     )
       throw new Error('Unverified standby predecessor');

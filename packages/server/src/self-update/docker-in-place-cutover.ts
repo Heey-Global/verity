@@ -680,19 +680,23 @@ export async function dockerStandbyPromotion(
       if (!old.running && ['created', 'exited'].includes(old.status ?? ''))
         await docker.startContainer(old.id);
       const baseline = await verifiedPredecessor(state);
-      if (journal.phase === 'rollback-switching-gateway' || !old.running) {
-        await probe(
-          state,
-          'rollback-old',
-          rollbackReadinessTimeoutMs,
-          oldHost,
-          journal.previousDigest,
-          rollbackProbeUrl,
-        );
-      }
+      // Activation and routing can straddle a process restart.
+      await probe(
+        state,
+        'rollback-old',
+        rollbackReadinessTimeoutMs,
+        oldHost,
+        journal.previousDigest,
+        rollbackProbeUrl,
+      );
       const confirm = async () => {
         const live = await verifiedPredecessor(state);
-        if (!live.running || live.status !== 'running' || baseline.startedAt !== live.startedAt)
+        if (
+          !baseline.startedAt ||
+          !live.running ||
+          live.status !== 'running' ||
+          baseline.startedAt !== live.startedAt
+        )
           throw new Error('Rollback Server unavailable');
       };
       await confirm();

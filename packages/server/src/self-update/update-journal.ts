@@ -332,14 +332,16 @@ async function openRoot(root: string): Promise<FileHandle> {
   return directory;
 }
 
-export async function onlyFailedPreparations(rootPath: string, current: UpdateJournal) {
+export async function bootstrapStillIncumbent(rootPath: string, current: UpdateJournal) {
   const directory = await openRoot(rootPath);
   try {
     const root = `/proc/self/fd/${directory.fd}`;
     for (let g = current.generation - 1; g > 0; g--) {
       const prior = await readPinned(root, 'update-journal-g' + String(g) + '.json');
       if (
-        prior?.phase !== 'failed' ||
+        // Neither a failed preparation nor a completed rollback promotes
+        // a generation. Require uninterrupted history back to bootstrap.
+        (prior?.phase !== 'failed' && prior?.phase !== 'rolled-back') ||
         prior.generation !== g ||
         prior.deploymentId !== current.deploymentId ||
         prior.previousDigest !== current.previousDigest
