@@ -778,6 +778,7 @@ export async function replaceRecoveredServer(
   expected: UpdateJournal,
   id: string,
   phase:
+    | 'handing-off-key'
     | 'activating-candidate'
     | 'checking-candidate'
     | 'draining-gateway'

@@ -1,6 +1,6 @@
 import { mkdir, readdir, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { afterActivation, recoverObservation } from './recover-observation.js';
+import { canRecoverCandidate, recoverObservation } from './recover-observation.js';
 import { recoverRetirement, refreshRetirementFence } from './retirement.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DockerError, type DockerClient } from '../docker.js';
@@ -249,7 +249,10 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
     }
     let phase = journal.phase;
 
-    if (afterActivation(phase)) await recoverObservation(options, journal);
+    if (canRecoverCandidate(phase))
+      await recoverObservation(options, journal, async (current) =>
+        (await dockerUpdatePreparation({ ...shared, verifyImage, log })).ensureStandby(current),
+      );
     if (phase !== 'committed' && phase !== 'reconciling-companions') {
       const state = await resumeUpdateCutover(
         await dockerStandbyPromotion({ ...shared, log, ...(options.cutover ?? {}) }),
@@ -554,6 +557,7 @@ export async function recoverManagedUpdater(
         journal?.phase === 'completed' ||
         journal?.phase === 'rolled-back' ||
         journal?.phase === 'failed' ||
+        (journal && isPreparingPhase(journal.phase) && journal.generation > 1) ||
         generationsExist
       ) {
         const status =

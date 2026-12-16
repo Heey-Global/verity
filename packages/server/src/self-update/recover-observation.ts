@@ -14,15 +14,17 @@ import {
   reconcileManagedServer,
 } from './managed-server-owner.js';
 
-export function afterActivation(
+export function canRecoverCandidate(
   phase: UpdateJournal['phase'],
 ): phase is
+  | 'handing-off-key'
   | 'activating-candidate'
   | 'checking-candidate'
   | 'draining-gateway'
   | 'switching-gateway'
   | 'observing-candidate' {
   return [
+    'handing-off-key',
     'activating-candidate',
     'checking-candidate',
     'draining-gateway',
@@ -30,9 +32,13 @@ export function afterActivation(
     'observing-candidate',
   ].includes(phase);
 }
-// Only recover after activation sealed the target and the predecessor is gone.
+// Recover only when rollback is unavailable. Before activation the standby stays gated.
 // Reconciliation also checks a replacement left by a crash before journal write.
-export async function recoverObservation(options: UpdateRunnerOptions, expected: UpdateJournal) {
+export async function recoverObservation(
+  options: UpdateRunnerOptions,
+  expected: UpdateJournal,
+  ensureStandby: (current: UpdateJournal) => Promise<NonNullable<UpdateJournal['candidate']>>,
+) {
   const { managedRoot, docker } = options;
   const absent = async (id: string) => {
     try {
@@ -47,7 +53,7 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     const journal = await readUpdateJournal(managedRoot);
     if (
       !journal ||
-      !afterActivation(journal.phase) ||
+      !canRecoverCandidate(journal.phase) ||
       journal.checksum !== expected.checksum ||
       !journal.candidate ||
       !journal.previousContainerId
@@ -72,17 +78,15 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
 
     const deployment = await readManagedDeployment(managedRoot);
     const { generation, deploymentId, targetDigest } = journal;
-    // Before the seal changes, activation still owns the previous image.
-    if (
-      journal.phase === 'activating-candidate' &&
-      deployment.managed &&
-      deployment.spec.image !== targetDigest
-    )
-      return;
+    const gated =
+      journal.phase === 'handing-off-key' ||
+      (journal.phase === 'activating-candidate' &&
+        deployment.managed &&
+        deployment.spec.image === journal.previousDigest);
     const operationId = generationOperationId(generation);
     if (
       !deployment.managed ||
-      deployment.spec.image !== targetDigest ||
+      deployment.spec.image !== (gated ? journal.previousDigest : targetDigest) ||
       deployment.spec.deploymentId !== deploymentId ||
       name !== 'verity-managed-server-g' + String(generation) ||
       !docker.listContainers
@@ -147,6 +151,20 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
         if (!(await absent(existing))) throw new Error('Dead candidate remains');
         lost = true;
       }
+    }
+    if (gated) {
+      if (!lost) return;
+      const replacement = await ensureStandby(journal);
+      if (
+        replacement.containerName !== name ||
+        (await inventory()) !== replacement.containerId ||
+        !(await verify(replacement.containerId)).running ||
+        !(await absent(containerId)) ||
+        !(await unavailable())
+      )
+        throw new Error('Unverified standby replacement');
+      await replaceRecoveredServer(managedRoot, journal, replacement.containerId, journal.phase);
+      return;
     }
     const activate = () =>
       (options.cutover?.activate ?? openActivationGate)(operationId, deployment.spec.user.gid);
