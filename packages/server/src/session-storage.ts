@@ -818,6 +818,7 @@ export class SessionStorage {
                 : this.deps.mutate;
             const wait = waitSignal();
             let started = false;
+            let refreshing = false;
             try {
               await mutate(
                 project.id,
@@ -833,10 +834,12 @@ export class SessionStorage {
                     });
                     return;
                   }
+                  refreshing = true;
                   const fresh = (await this.deps.listSessions()).find(
                     (s) => s.sessionId === session.sessionId,
                   );
                   const latest = await this.deps.activity(session.sessionId);
+                  refreshing = false;
                   if (!fresh || fresh.worktree !== session.worktree || latest === null) return;
                   await this.deps.withGit(project, (git) =>
                     this.reclaim(
@@ -855,7 +858,7 @@ export class SessionStorage {
                 wait,
               );
             } catch (error) {
-              if (!started && wait.aborted && !signal.aborted) skipped = true;
+              if (refreshing || (!started && wait.aborted && !signal.aborted)) skipped = true;
               report.blockers.push({
                 path: session.worktree,
                 reason: error instanceof Error ? error.message : String(error),

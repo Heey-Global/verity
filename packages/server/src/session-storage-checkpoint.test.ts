@@ -611,7 +611,7 @@ it('resets grace for a live owner before an interrupted orphan attempt', async (
   expect(seen).toEqual([paths[0], paths[0]]);
 });
 
-it('retries a transient lookup across a persisted restart', async () => {
+it.each([1, 2])('retries transient lookup %s across a persisted restart', async (failAt) => {
   const root = mkdtempSync(join(tmpdir(), 'cycle-'));
   try {
     let calls = 0;
@@ -629,24 +629,24 @@ it('retries a transient lookup across a persisted restart', async () => {
           } as SessionRecord,
         ],
         activity: async () => {
-          if (!calls++) throw new Error('lookup unavailable');
-          return null;
+          if (++calls === failAt) throw new Error('lookup unavailable');
+          return calls < failAt ? Date.now() : null;
         },
-        mutate: async () => {},
+        mutate: async (_, __, run) => run(),
         withGit: async () => {
           throw new Error('unexpected');
         },
         pr: async () => null,
       });
       service.bind(
-        async () => ({ ran: false }),
+        async (_, run) => ({ ran: true, value: await run() }),
         () => false,
       );
       await service.runOnce();
       expect(service.lastReport?.completed === true).toBe(pass === 1);
       await service.stop();
     }
-    expect(calls).toBe(2);
+    expect(calls).toBe(failAt + 1);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
