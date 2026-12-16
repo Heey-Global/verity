@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bootstrapRollbackMarker } from './update-journal.js';
+import { rollbackTargetPrefix } from './update-journal.js';
 import type { DockerClient } from '../docker.js';
 import { readHostDiagnosticsCapability } from './host-diagnostics.js';
 import {
@@ -639,11 +639,14 @@ export async function dockerStandbyPromotion(
         throw new Error('Predecessor cannot resume');
     },
     switchGatewayToOld: async (state) => {
-      if (resolvedOldHost === 'verity-managed-server')
-        await mkdir(join(options.managedRoot, bootstrapRollbackMarker(journal.generation)), {
-          recursive: true,
-          mode: 0o700,
-        });
+      if (resolvedOldHost && /^verity-managed-server(?:-g[1-9][0-9]*)?$/u.test(resolvedOldHost))
+        await mkdir(
+          join(options.managedRoot, rollbackTargetPrefix(journal.generation) + resolvedOldHost),
+          {
+            recursive: true,
+            mode: 0o700,
+          },
+        );
       const status = await gateway.status();
       if (status.backend.host !== oldHost || status.maintenance) {
         if (!status.maintenance) await gateway.enterMaintenance();
@@ -658,11 +661,16 @@ export async function dockerStandbyPromotion(
      *  the first probe and fail this one, which is the point of the phase. */
     observeCandidate: async (state) => {
       await sleep(observeMs);
+      const before = await docker.inspectContainer(state.candidateContainerId);
       await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
       const route = await gateway.status();
       const candidate = await docker.inspectContainer(state.candidateContainerId);
       if (
         (route.backend.host !== candidateHost && route.backend.host !== 'verity-managed-server') ||
+        !before.running ||
+        !before.startedAt ||
+        before.startedAt !== candidate.startedAt ||
+        before.id !== candidate.id ||
         candidate.id !== state.candidateContainerId ||
         !candidate.running ||
         candidate.image !== journal.targetDigest ||

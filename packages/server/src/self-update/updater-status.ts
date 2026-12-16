@@ -739,7 +739,6 @@ async function serveHandoffRequest(
 
 /**
  * Derive standby from the durable journal and the live drain request.
- * See standbyDirectiveForPhase for restart semantics.
  */
 async function resolveStandbyDirective(
   options: UpdaterStatusServerOptions,
@@ -751,6 +750,7 @@ async function resolveStandbyDirective(
     directive: standbyDirectiveForPhase(
       journal.phase,
       options.standby?.requested(operationId) === 'quiesced',
+      options.standby?.requested(operationId) === 'serving',
     ),
     operationId,
     acknowledged: options.standby?.acknowledged(operationId) ?? null,

@@ -733,6 +733,11 @@ describe('updater startup recovery', () => {
         'generation-1',
       );
       expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+      expect((await readUpdateJournal(root))?.candidate?.containerId).toBe(
+        daemon.find('verity-managed-server-g1'),
+      );
+      daemon.exitCodes.set('verity-managed-probe-recovery-g1', 1);
+      await recoverManagedUpdater(configured);
       await expect(archiveUpdateJournal(root)).resolves.toMatchObject({ phase: 'completed' });
     },
   );
@@ -864,6 +869,7 @@ describe('updater startup recovery', () => {
         await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
       }
       if (mode === 'missing') {
+        await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
         const before = (await readUpdateJournal(root))?.previousContainerId;
         daemon.exitCodes.set('verity-managed-probe-recovery-g2', 1);
         for (let n = 0; n < 2; n++) {

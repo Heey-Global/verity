@@ -645,6 +645,27 @@ describe('standby promotion cutover', () => {
     },
   );
 
+  it('rejects observation across a candidate process restart', async () => {
+    const { root, daemon } = await prepared();
+    const deps = await cutover(root, daemon);
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+          let reads = 0;
+          vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+            const live = await inspect(id);
+            return id === state.candidateContainerId && ++reads > 1
+              ? { ...live, startedAt: new Date(5000).toISOString() }
+              : live;
+          });
+          await deps.observeCandidate(state);
+        },
+      }),
+    ).rejects.toThrow('Unconfirmed candidate route');
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+  });
   it.each(['gone', 'dead'])('keeps observation retryable with a %s predecessor', async (mode) => {
     const { root, daemon, oldContainerId } = await prepared();
     const deps = await cutover(root, daemon);

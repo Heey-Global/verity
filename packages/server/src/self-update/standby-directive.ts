@@ -94,7 +94,10 @@ const REQUESTING_PHASE = 'quiescing-old';
 export function standbyDirectiveForPhase(
   phase: string,
   quiesceRequested: boolean,
+  rollbackAuthorized = false,
 ): StandbyDirective {
+  // The phase starts before PostgreSQL rollback and schema verification.
+  if (phase === 'rollback-activating-old' && !rollbackAuthorized) return 'quiesced';
   if (QUIESCED_PHASES.has(phase)) return 'quiesced';
   if (phase === REQUESTING_PHASE && quiesceRequested) return 'quiesced';
   return 'serving';

@@ -26,7 +26,7 @@ import {
 } from './managed-server-owner.js';
 import { resumeUpdateCutover } from './update-cutover.js';
 import {
-  bootstrapRollbackMarker,
+  rollbackTargetPrefix,
   replaceRecoveredServer,
   advanceCompanionReconciliation,
   failUpdate,
@@ -562,12 +562,21 @@ export async function recoverManagedUpdater(
         // Pin the verified rollback name across a crash between Docker
         // replacement and the journal ID update. The operation ID survives journal replacement.
         const rollback = journal?.phase === 'rolled-back';
+        const entries = rollback ? await readdir(options.managedRoot) : [];
+        const targetPrefix = rollbackTargetPrefix(journal?.generation ?? 0);
+        const targets = entries.filter((n) => n.startsWith(targetPrefix));
+        const target = targets[0]?.slice(targetPrefix.length);
+        if (
+          targets.length > 1 ||
+          (target && !/^verity-managed-server(?:-g[1-9][0-9]*)?$/u.test(target))
+        )
+          throw new Error('Invalid rollback target');
         const bootstrapRollback =
-          rollback &&
-          (journal.generation === 1 ||
-            (await readdir(options.managedRoot)).includes(
-              bootstrapRollbackMarker(journal.generation),
-            ));
+          rollback && (journal.generation === 1 || target === MANAGED_SERVER_NAME);
+        if (target && host === MANAGED_SERVER_NAME && target !== host) {
+          host = target;
+          restoreSelection = true;
+        }
         const prefix = '.rollback-' + (journal?.updateId ?? '') + '-';
         const pins = rollback
           ? (await readdir(options.managedRoot)).filter((n) => n.startsWith(prefix))
@@ -685,7 +694,7 @@ export async function recoverManagedUpdater(
               !deployment.managed ||
               deployment.spec.image !== journal.previousDigest ||
               deployment.spec.deploymentId !== journal.deploymentId ||
-              status.backend.host !== host ||
+              (status.backend.host !== host && target !== host) ||
               (identity && identity.generation >= journal.generation) ||
               inventory.some(
                 (item) => item.names?.includes(host) || item.id === journal.previousContainerId,
@@ -792,6 +801,30 @@ export async function recoverManagedUpdater(
             )
           )
             throw new Error('Recovered Server changed during readiness probe');
+        }
+        if (
+          journal?.phase === 'completed' &&
+          journal.candidate &&
+          journal.candidate.containerId !== reconciled.containerId
+        ) {
+          await withUpdateJournalLease(options.managedRoot, async () => {
+            const live = await options.docker.inspectContainer(reconciled.containerId);
+            if (
+              !identity ||
+              !live.running ||
+              live.image !== journal.targetDigest ||
+              live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+              live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
+              live.labels['verity.generation'] !== String(journal.generation) ||
+              live.labels['verity.update-id'] !== identity.operationId ||
+              !live.env?.includes('VERITY_UPDATE_ID=' + identity.operationId) ||
+              (await options.docker.listContainers!()).some(
+                (item) => item.id === journal.candidate?.containerId,
+              )
+            )
+              throw new Error('Unverified promoted replacement');
+            await replaceRecoveredServer(options.managedRoot, journal, live.id, 'completed');
+          });
         }
         if (rebuiltRollback)
           await withUpdateJournalLease(options.managedRoot, async () => {
