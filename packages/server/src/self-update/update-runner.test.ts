@@ -842,6 +842,15 @@ describe('updater startup recovery', () => {
       expect(daemon.status(name)).not.toBe('running');
       if (missing) await daemon.docker.removeContainer(oldContainerId);
       if (generation === 2) {
+        const spec = daemon.spec(name)!;
+        const older = await daemon.docker.createContainer({
+          ...spec,
+          name: 'verity-managed-server-g1',
+          labels: { ...spec.labels, 'verity.generation': '1' },
+        });
+        await daemon.docker.stopContainer(older.id);
+      }
+      if (generation === 2) {
         daemon.exitCodes.set('verity-managed-probe-recovery-g2', 1);
         await expect(recoverManagedUpdater(configured)).rejects.toThrow('readiness probe');
         daemon.exitCodes.set('verity-managed-probe-recovery-g2', 0);
@@ -853,7 +862,13 @@ describe('updater startup recovery', () => {
         daemon.find(MANAGED_SERVER_NAME),
       );
       expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
-      expect(daemon.names().sort()).toEqual([MANAGED_SERVER_NAME, name].sort());
+      expect(daemon.names().sort()).toEqual(
+        [
+          MANAGED_SERVER_NAME,
+          name,
+          ...(generation === 2 ? ['verity-managed-server-g1'] : []),
+        ].sort(),
+      );
     },
   );
 

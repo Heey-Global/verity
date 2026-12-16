@@ -950,23 +950,27 @@ export async function reconcileManagedServer(
   );
   let generationsExist = generations.length > 0;
   const rejected = options.rejectedBootstrapCandidate;
-  if (
-    rejected &&
-    generations.length === 1 &&
-    generations[0]?.id === rejected.id &&
-    generations[0].names?.includes('verity-managed-server-g' + String(rejected.generation))
-  ) {
-    const old = await options.docker.inspectContainer(rejected.id);
-    if (
-      old.id === rejected.id &&
-      old.image === rejected.image &&
-      !old.running &&
-      ['exited', 'dead', 'created'].includes(old.status ?? '') &&
-      old.labels?.[MANAGED_DEPLOYMENT_LABEL] === spec.deploymentId &&
-      old.labels[MANAGED_ROLE_LABEL] === MANAGED_ROLE &&
-      old.labels['verity.generation'] === String(rejected.generation)
-    )
-      generationsExist = false;
+  if (rejected) {
+    generationsExist = false;
+    for (const item of generations) {
+      const old = await options.docker.inspectContainer(item.id);
+      const label = old.labels?.['verity.generation'];
+      if (
+        !label ||
+        !/^[1-9][0-9]*$/u.test(label) ||
+        !item.names?.includes('verity-managed-server-g' + label) ||
+        Number(label) > rejected.generation ||
+        (Number(label) === rejected.generation
+          ? old.id !== rejected.id || old.image !== rejected.image
+          : old.id === rejected.id) ||
+        old.id !== item.id ||
+        old.running ||
+        !['exited', 'dead', 'created'].includes(old.status ?? '') ||
+        old.labels?.[MANAGED_DEPLOYMENT_LABEL] !== spec.deploymentId ||
+        old.labels[MANAGED_ROLE_LABEL] !== MANAGED_ROLE
+      )
+        throw new Error('Unverified rollback generation');
+    }
   }
   const bootstrapRollbackExists =
     options.bootstrapRollbackContainerId !== undefined &&

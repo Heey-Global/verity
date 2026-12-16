@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { rollbackTargetPrefix } from './update-journal.js';
 import type { DockerClient } from '../docker.js';
@@ -470,6 +470,16 @@ export async function dockerStandbyPromotion(
       throw new Error('Server restart policy change not confirmed');
   };
 
+  const rememberTarget = async () => {
+    if (resolvedOldHost && /^verity-managed-server(?:-g[1-9][0-9]*)?$/u.test(resolvedOldHost))
+      await mkdir(
+        join(options.managedRoot, rollbackTargetPrefix(journal.generation) + resolvedOldHost),
+        {
+          recursive: true,
+          mode: 0o700,
+        },
+      ).catch(() => log('Unable to persist rollback target; restoring the verified Server'));
+  };
   const switchGatewayToCandidate = async () => {
     const status = await gateway.status();
     if (status.backend.host === candidateHost && !status.maintenance) return;
@@ -504,6 +514,7 @@ export async function dockerStandbyPromotion(
             state.oldContainerId,
             journal.candidate?.containerId ?? state.candidateContainerId,
           );
+        await rememberTarget();
         if (!wasInMaintenance) await gateway.enterMaintenance();
         await gateway.drain(gatewayDrainTimeoutMs);
         if (!(await awaitStandby('quiesced')))
@@ -639,14 +650,7 @@ export async function dockerStandbyPromotion(
         throw new Error('Predecessor cannot resume');
     },
     switchGatewayToOld: async (state) => {
-      if (resolvedOldHost && /^verity-managed-server(?:-g[1-9][0-9]*)?$/u.test(resolvedOldHost))
-        await mkdir(
-          join(options.managedRoot, rollbackTargetPrefix(journal.generation) + resolvedOldHost),
-          {
-            recursive: true,
-            mode: 0o700,
-          },
-        ).catch(() => log('Unable to persist rollback target; restoring the verified Server'));
+      await rememberTarget();
       const status = await gateway.status();
       if (status.backend.host !== oldHost || status.maintenance) {
         if (!status.maintenance) await gateway.enterMaintenance();
@@ -661,13 +665,20 @@ export async function dockerStandbyPromotion(
      *  the first probe and fail this one, which is the point of the phase. */
     observeCandidate: async (state) => {
       const before = await docker.inspectContainer(state.candidateContainerId);
+      const prefix = rollbackTargetPrefix(journal.generation);
+      const names = resolvedOldHost
+        ? []
+        : (await readdir(options.managedRoot)).filter((entry) => entry.startsWith(prefix));
+      const previous =
+        resolvedOldHost ?? (names.length === 1 ? names[0]?.slice(prefix.length) : undefined);
       const check = async () => {
         await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
         const route = await gateway.status();
         const candidate = await docker.inspectContainer(state.candidateContainerId);
         if (
           (route.backend.host !== candidateHost &&
-            route.backend.host !== 'verity-managed-server') ||
+            route.backend.host !== 'verity-managed-server' &&
+            route.backend.host !== previous) ||
           !before.running ||
           !before.startedAt ||
           before.startedAt !== candidate.startedAt ||

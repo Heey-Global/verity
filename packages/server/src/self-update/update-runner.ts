@@ -627,8 +627,6 @@ export async function recoverManagedUpdater(
             rollback &&
             bootstrapRollback &&
             journal.candidate &&
-            generations.length === 1 &&
-            generations[0]?.id === journal.candidate.containerId &&
             !servers.some((item) => item.id === journal.previousContainerId)
           ) {
             // The recorded rollback target was bootstrap. The owner checks

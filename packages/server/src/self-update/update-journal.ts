@@ -670,10 +670,9 @@ export async function archiveUpdateJournal(
       join(root, UPDATE_JOURNAL_FILE),
       join(root, `update-journal-g${String(current.generation)}.json`),
     );
-    if (current.phase === 'rolled-back')
-      for (const entry of await readdir(root))
-        if (entry.startsWith(rollbackTargetPrefix(current.generation)))
-          await rmdir(join(root, entry)).catch(() => undefined);
+    for (const entry of await readdir(root))
+      if (entry.startsWith(rollbackTargetPrefix(current.generation)))
+        await rmdir(join(root, entry)).catch(() => undefined);
     await syncDirectory(root);
     return current;
   } finally {

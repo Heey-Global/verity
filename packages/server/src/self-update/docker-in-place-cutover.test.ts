@@ -656,6 +656,32 @@ describe('standby promotion cutover', () => {
     },
   );
 
+  it('restores traffic from a recorded missing numbered predecessor during observation', async () => {
+    const { root, daemon, oldContainerId } = await prepared(1);
+    const spec = daemon.spec(MANAGED_SERVER_NAME)!;
+    await daemon.docker.removeContainer(oldContainerId);
+    const name = 'verity-managed-server-g1';
+    const old = await daemon.docker.createContainer({
+      ...spec,
+      name,
+      labels: { ...spec.labels, 'verity.generation': '1' },
+    });
+    await daemon.docker.startContainer(old.id);
+    gatewayControl(daemon);
+    gateways.get(daemon)!.backend = name;
+    const deps = await cutover(root, daemon);
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          await daemon.docker.removeContainer(old.id);
+          gateways.get(daemon)!.backend = name;
+          await (await cutover(root, daemon)).observeCandidate(state);
+        },
+      }),
+    ).resolves.toMatchObject({ phase: 'committed' });
+    expect(gateways.get(daemon)?.backend).toBe('verity-managed-server-g2');
+  });
   it('observes under restored traffic before committing', async () => {
     const { root, daemon } = await prepared();
     let observing = false;
