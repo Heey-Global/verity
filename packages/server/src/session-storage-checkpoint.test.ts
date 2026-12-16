@@ -363,17 +363,28 @@ it('replaces stale checkpoint data when the saved set exceeds its budget', async
       { ...cycle, passes: 2 },
       [],
       false,
+      undefined,
+      new Map(),
+      [
+        {
+          identity: 'a'.repeat(64),
+          reason: 'unverified',
+          usage: { allocated: 200, linked: 0, entries: 1, complete: false },
+        },
+      ],
     );
     const saved = await restoreSweep(file);
+    expect.soft(saved?.proofs?.[0]?.usage.allocated).toBe(200);
     expect(saved?.cycle?.passes).toBe(2);
-    expect(saved?.truncated).toBe(true);
+    expect(saved?.truncated).toBe(false);
     expect(saved?.visited).toContain('latest');
+    expect(saved?.visited.length).toBe(2);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-it('resumes past dropped visits across repeated checkpoint truncations', async () => {
+it('resumes at saved cursors across repeated compressed checkpoints', async () => {
   const { saveSweep, restoreSweep } = await import('./session-storage-checkpoint.js');
   const root = mkdtempSync(join(tmpdir(), 'cycle-'));
   try {

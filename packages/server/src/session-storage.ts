@@ -1,6 +1,6 @@
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
 import { blockerUsage, sampleUsage } from './session-storage-usage.js';
-import { restoreSweep, saveSweep } from './session-storage-checkpoint.js';
+import { accumulateCycle, restoreSweep, saveSweep } from './session-storage-checkpoint.js';
 import {
   usage,
   verifyProof,
@@ -313,6 +313,7 @@ export class SessionStorage {
   private readonly visited = new Set<string>();
   private earlier: { path: string; reason: string }[] = [];
   private truncated = false;
+  private priorProofs: InventoryObservation[] = [];
   private restored = false;
   private projectCursor: string | undefined;
   private passStartedAt = 0;
@@ -647,8 +648,11 @@ export class SessionStorage {
       ) {
         if (report.completed) {
           this.earlier = [];
+          this.priorProofs = [];
           this.truncated = false;
         } else {
+          this.priorProofs = (report.inventoryProofs ?? []).slice(0, 500);
+          this.truncated ||= (report.inventoryProofs?.length ?? 0) > 500;
           const all = [...this.earlier, ...report.blockers];
           this.truncated ||= all.length > 500;
           this.earlier = all
@@ -665,6 +669,7 @@ export class SessionStorage {
               this.truncated,
               this.projectCursor,
               this.sessionCursors,
+              this.priorProofs,
             );
           } catch {
             report.blockers.push({
@@ -680,20 +685,7 @@ export class SessionStorage {
     return this.flight;
   }
   private foldCycle(report: SessionStorageReport): void {
-    const cycle = this.cycle ?? {
-      startedAt: report.observedAt,
-      passes: 0,
-      sessionsVisited: 0,
-      dependenciesRemoved: 0,
-      worktreesRetired: 0,
-      dependencyBytesRemoved: 0,
-    };
-    cycle.passes++;
-    // Skipped layouts are visited on every pass and say nothing about progress.
-    cycle.sessionsVisited += report.sessions.visited - (report.sessions.unmanaged ?? 0);
-    cycle.dependenciesRemoved += report.dependenciesRemoved.length;
-    cycle.worktreesRetired += report.worktreesRetired.length;
-    cycle.dependencyBytesRemoved += report.comparedDependencyBytes;
+    const cycle = accumulateCycle(this.cycle, report);
     report.cycle = { ...cycle };
     this.cycle = report.completed ? undefined : cycle;
   }
@@ -732,6 +724,7 @@ export class SessionStorage {
         const saved = await restoreSweep(checkpoint);
         if (saved?.cycle) {
           this.cycle = saved.cycle;
+          this.priorProofs = saved.proofs ?? [];
           this.projectCursor = saved.project;
           for (const [project, id] of saved.cursors ?? []) this.sessionCursors.set(project, id);
           this.earlier = saved.blockers ?? [];
@@ -742,6 +735,7 @@ export class SessionStorage {
         report.blockers.push({ path: checkpoint, reason: 'Cannot restore storage cycle' });
       }
     }
+    if (this.priorProofs.length) report.inventoryProofs = [...this.priorProofs];
     report.earlierBlockers = this.earlier;
     report.earlierTruncated = this.truncated;
     this.passStartedAt = now;
