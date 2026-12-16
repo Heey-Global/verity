@@ -14,6 +14,17 @@ import {
   reconcileManagedServer,
 } from './managed-server-owner.js';
 
+export function afterActivation(
+  phase: UpdateJournal['phase'],
+): phase is
+  'checking-candidate' | 'draining-gateway' | 'switching-gateway' | 'observing-candidate' {
+  return [
+    'checking-candidate',
+    'draining-gateway',
+    'switching-gateway',
+    'observing-candidate',
+  ].includes(phase);
+}
 // Only recover after activation sealed the target and the predecessor is gone.
 // Reconciliation also checks a replacement left by a crash before journal write.
 export async function recoverObservation(options: UpdateRunnerOptions, expected: UpdateJournal) {
@@ -30,7 +41,8 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
   await withUpdateJournalLease(managedRoot, async () => {
     const journal = await readUpdateJournal(managedRoot);
     if (
-      journal?.phase !== 'observing-candidate' ||
+      !journal ||
+      !afterActivation(journal.phase) ||
       journal.checksum !== expected.checksum ||
       !journal.candidate ||
       !journal.previousContainerId
@@ -146,6 +158,6 @@ export async function recoverObservation(options: UpdateRunnerOptions, expected:
     )
       throw new Error('Replacement Server changed during recovery');
     if (result.containerId !== containerId)
-      await replaceRecoveredServer(managedRoot, journal, result.containerId, 'observing-candidate');
+      await replaceRecoveredServer(managedRoot, journal, result.containerId, journal.phase);
   });
 }

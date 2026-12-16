@@ -447,6 +447,7 @@ export async function dockerStandbyPromotion(
     // Docker confirms that retirement has already happened.
     const gone =
       [
+        'handing-off-key',
         'activating-candidate',
         'checking-candidate',
         'draining-gateway',
@@ -536,7 +537,7 @@ export async function dockerStandbyPromotion(
         await gateway.drain(gatewayDrainTimeoutMs);
         // Bootstrap and legacy predecessors cannot check standby on boot.
         // Fence restarts before asking them to surrender authority.
-        await predecessorRestart(state, 'no');
+        await ignoreMissing(() => predecessorRestart(state, 'no'));
         if (!(await awaitStandby('quiesced')))
           await ignoreMissing(() => docker.stopContainer(state.oldContainerId));
       } catch (error) {
@@ -600,7 +601,7 @@ export async function dockerStandbyPromotion(
      * component it did not change.
      */
     handoffKey: async (state) => {
-      await predecessorRestart(state, 'no');
+      await ignoreMissing(() => predecessorRestart(state, 'no'));
       // A guided major upgrade takes the place of the digest reconcile, and unlike it
       // fails the cutover when it cannot finish: the operation exists only for it.
       if (

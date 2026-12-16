@@ -1094,76 +1094,81 @@ describe('updater startup recovery', () => {
     return { root, daemon, oldContainerId };
   }
 
-  it.each(['missing', 'stopped', 'foreign', 'older', 'running', 'dead', 'dead-candidate'])(
-    'recovers observation with a missing predecessor and %s candidate',
-    async (mode) => {
-      const foreign = mode === 'foreign';
-      const { root, daemon, oldContainerId } = await killedDuringActivation(
-        mode === 'older' ? 1 : 0,
+  it.each([
+    'missing',
+    'stopped',
+    'foreign',
+    'older',
+    'running',
+    'dead',
+    'dead-candidate',
+    'checking',
+  ])('recovers observation with a missing predecessor and %s candidate', async (mode) => {
+    const foreign = mode === 'foreign';
+    const { root, daemon, oldContainerId } = await killedDuringActivation(mode === 'older' ? 1 : 0);
+    const store = createUpdateJournalCutoverStore(root, oldContainerId);
+    await store.runExclusive(async () => {
+      await store.transition('activating-candidate', 'checking-candidate');
+      if (mode === 'checking') return;
+      await store.transition('checking-candidate', 'draining-gateway');
+      await store.transition('draining-gateway', 'switching-gateway');
+      await store.transition('switching-gateway', 'observing-candidate');
+    });
+    const name = mode === 'older' ? 'verity-managed-server-g2' : 'verity-managed-server-g1';
+    const spec = daemon.spec(name)!;
+    const lost = daemon.find(name)!;
+    if (mode === 'dead') {
+      vi.mocked(daemon.docker.setContainerRestartPolicy!).mockRejectedValue(
+        new Error('Cannot update dead container'),
       );
-      const store = createUpdateJournalCutoverStore(root, oldContainerId);
-      await store.runExclusive(async () => {
-        await store.transition('activating-candidate', 'checking-candidate');
-        await store.transition('checking-candidate', 'draining-gateway');
-        await store.transition('draining-gateway', 'switching-gateway');
-        await store.transition('switching-gateway', 'observing-candidate');
+      await daemon.docker.stopContainer(oldContainerId);
+      const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+      vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+        const live = await inspect(id);
+        return id === oldContainerId ? { ...live, running: false, status: 'dead' } : live;
       });
-      const name = mode === 'older' ? 'verity-managed-server-g2' : 'verity-managed-server-g1';
-      const spec = daemon.spec(name)!;
-      const lost = daemon.find(name)!;
-      if (mode === 'dead') {
-        vi.mocked(daemon.docker.setContainerRestartPolicy!).mockRejectedValue(
-          new Error('Cannot update dead container'),
-        );
-        await daemon.docker.stopContainer(oldContainerId);
-        const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
-        vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
-          const live = await inspect(id);
-          return id === oldContainerId ? { ...live, running: false, status: 'dead' } : live;
-        });
-      } else await daemon.docker.removeContainer(oldContainerId);
-      if (mode === 'dead-candidate') {
-        await daemon.docker.stopContainer(lost);
-        const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
-        vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
-          const live = await inspect(id);
-          return id === lost ? { ...live, running: false, status: 'dead' } : live;
-        });
-      } else if (mode === 'running') await daemon.docker.startContainer(lost);
-      else if (mode === 'stopped') await daemon.docker.stopContainer(lost);
-      else await daemon.docker.removeContainer(lost);
-      if (mode === 'older') {
-        const old = await daemon.docker.createContainer({
-          ...spec,
-          name: 'verity-managed-server-g1',
-          labels: { ...spec.labels, 'verity.generation': '1' },
-        });
-        await daemon.docker.stopContainer(old.id);
-      }
-      if (foreign)
-        await daemon.docker.createContainer({
-          ...spec,
-          labels: { ...spec.labels, 'verity.generation': '2' },
-        });
-      const configured = options(root, daemon);
-      const activate = vi.spyOn(configured.cutover, 'activate');
-      await recoverManagedUpdater(configured);
-      if (mode === 'running') expect(activate).toHaveBeenCalled();
-      const current = await readUpdateJournal(root);
-      expect(daemon.find(MANAGED_SERVER_NAME)).toBeUndefined();
-      if (foreign) {
-        expect(current?.candidate?.containerId).toBe(lost);
-        expect(current?.phase).toBe('observing-candidate');
-        return;
-      }
-      expect(current?.phase).toBe('completed');
-      expect(current?.candidate?.containerId).toBe(daemon.find(name));
-      if (mode === 'stopped' || mode === 'running')
-        expect(current?.candidate?.containerId).toBe(lost);
-      else expect(current?.candidate?.containerId).not.toBe(lost);
-      expect((await configured.cutover.gateway.status()).backend.host).toBe(name);
-    },
-  );
+    } else await daemon.docker.removeContainer(oldContainerId);
+    if (mode === 'dead-candidate') {
+      await daemon.docker.stopContainer(lost);
+      const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+      vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+        const live = await inspect(id);
+        return id === lost ? { ...live, running: false, status: 'dead' } : live;
+      });
+    } else if (mode === 'running') await daemon.docker.startContainer(lost);
+    else if (mode === 'stopped' || mode === 'checking') await daemon.docker.stopContainer(lost);
+    else await daemon.docker.removeContainer(lost);
+    if (mode === 'older') {
+      const old = await daemon.docker.createContainer({
+        ...spec,
+        name: 'verity-managed-server-g1',
+        labels: { ...spec.labels, 'verity.generation': '1' },
+      });
+      await daemon.docker.stopContainer(old.id);
+    }
+    if (foreign)
+      await daemon.docker.createContainer({
+        ...spec,
+        labels: { ...spec.labels, 'verity.generation': '2' },
+      });
+    const configured = options(root, daemon);
+    const activate = vi.spyOn(configured.cutover, 'activate');
+    await recoverManagedUpdater(configured);
+    if (mode === 'running') expect(activate).toHaveBeenCalled();
+    const current = await readUpdateJournal(root);
+    expect(daemon.find(MANAGED_SERVER_NAME)).toBeUndefined();
+    if (foreign) {
+      expect(current?.candidate?.containerId).toBe(lost);
+      expect(current?.phase).toBe('observing-candidate');
+      return;
+    }
+    expect(current?.phase).toBe('completed');
+    expect(current?.candidate?.containerId).toBe(daemon.find(name));
+    if (mode === 'stopped' || mode === 'checking' || mode === 'running')
+      expect(current?.candidate?.containerId).toBe(lost);
+    else expect(current?.candidate?.containerId).not.toBe(lost);
+    expect((await configured.cutover.gateway.status()).backend.host).toBe(name);
+  });
   it('does not promote a stopped candidate during stalled rollback', async () => {
     const { root, daemon, oldContainerId } = await killedDuringActivation();
     const store = createUpdateJournalCutoverStore(root, oldContainerId);

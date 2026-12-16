@@ -1,7 +1,6 @@
-import fs from 'node:fs/promises';
 import { recoverRetirement } from './retirement.js';
 import { advanceCompanionReconciliation } from './update-journal.js';
-import { readdir, readFile, utimes, writeFile, mkdir } from 'node:fs/promises';
+import fs, { readdir, readFile, utimes, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
@@ -806,6 +805,18 @@ describe('standby promotion cutover', () => {
     });
   });
 
+  it('continues when the predecessor disappears at key handoff', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await cutover(root, daemon);
+    const result = await resumeUpdateCutover({
+      ...deps,
+      handoffKey: async (state) => {
+        await daemon.docker.removeContainer(oldContainerId);
+        await deps.handoffKey(state);
+      },
+    });
+    expect(result.phase).toBe('committed');
+  });
   it('refuses to start when the running Server cannot be identified', async () => {
     const { root, daemon, oldContainerId } = await prepared();
     await daemon.docker.removeContainer(oldContainerId);

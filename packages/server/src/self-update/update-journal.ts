@@ -778,7 +778,14 @@ export async function replaceRecoveredServer(
   expected: UpdateJournal,
   id: string,
   phase:
-    'observing-candidate' | 'rolled-back' | 'completed' | 'committed' | 'reconciling-companions',
+    | 'checking-candidate'
+    | 'draining-gateway'
+    | 'switching-gateway'
+    | 'observing-candidate'
+    | 'rolled-back'
+    | 'completed'
+    | 'committed'
+    | 'reconciling-companions',
 ) {
   const directory = await openRoot(rootPath);
   try {
