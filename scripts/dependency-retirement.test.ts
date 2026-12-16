@@ -151,3 +151,28 @@ it('pins a nested package when another worktree rolls its inventories', () => {
   expect(replacement.status, replacement.stderr).toBe(0);
   expect(existsSync(pending)).toBe(false);
 }, 150000);
+
+it('retains the tree keys of repeated interrupted activations', () => {
+  const f = fixture();
+  const pin = join(f.root, '.git', 'test-pin');
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import { recordActivationPin } from './agent-seed/bin/verity-dependency-storage.mjs';
+    for (const key of ['1:2', '1:3']) recordActivationPin(process.argv[1], [{destination:'node_modules', key}]);
+  `,
+      pin,
+    ],
+    { encoding: 'utf8' },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(readFileSync(pin, 'utf8'))).toEqual({
+    trees: [
+      { destination: 'node_modules', key: '1:2' },
+      { destination: 'node_modules', key: '1:3' },
+    ],
+  });
+});

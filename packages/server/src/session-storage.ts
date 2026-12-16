@@ -1129,8 +1129,12 @@ export class SessionStorage {
     if (missing && receipt?.generation === undefined && (await exists(rootModules))) {
       if ((await realpath(rootModules)) !== rootModules)
         throw new Error('Private dependency reference is unavailable or symlinked');
-      const project = (await readBoundedJson(join(rootModules, '.verity-install.json'), 4096)) as
-        { identity?: unknown; generation?: unknown } | undefined;
+      const project = (await readBoundedJson(join(rootModules, '.verity-install.json'), 4096).catch(
+        (error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+          throw error;
+        },
+      )) as { identity?: unknown; generation?: unknown } | undefined;
       if (project?.identity === identity && project?.generation === undefined)
         reference = rootModules;
     }

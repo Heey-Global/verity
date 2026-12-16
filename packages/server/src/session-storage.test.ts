@@ -615,6 +615,17 @@ describe('safe session storage reclamation', () => {
     expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(true);
     expect(f.service.lastReport?.inventoryProofs?.[0]?.reason).toBe('unverified');
   });
+  it('reports an idle installation when the fallback has no receipt', async () => {
+    const f = fixture();
+    writeFileSync(
+      join(f.path, 'node_modules', '.verity-install.json'),
+      JSON.stringify({ identity: 'e'.repeat(64) }),
+    );
+    f.idleDays(4);
+    await f.service.runOnce();
+    expect(existsSync(join(f.path, 'node_modules', 'dep'))).toBe(true);
+    expect(f.service.lastReport?.inventoryProofs?.[0]?.reason).toBe('unverified');
+  });
   it('holds an idle installation by name when no reference exists', async () => {
     const f = fixture();
     rmSync(join(f.root, 'node_modules'), { recursive: true });

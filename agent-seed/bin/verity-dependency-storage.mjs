@@ -53,6 +53,24 @@ export function statusTime(gitDir) {
     rmSync(probe, { force: true });
   }
 }
+// Keep the same filename for older readers. Under the activation lock, publish
+// every attempt's tree keys together before any of its destinations move.
+export function recordActivationPin(path, trees) {
+  const prior = lstatSync(path, { throwIfNoEntry: false })
+    ? readSmallJson(path, 1024 * 1024)?.trees
+    : [];
+  if (!Array.isArray(prior)) throw new Error('Cannot extend unreadable activation pin');
+  const data = JSON.stringify({ trees: [...prior, ...trees] });
+  if (Buffer.byteLength(data) > 1024 * 1024) throw new Error('Activation pin limit reached');
+  const temporary = path + '.' + randomUUID();
+  writeFileSync(temporary, data, { flag: 'wx', flush: true });
+  try {
+    renameSync(temporary, path);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 function destinationAbsent(root, path) {
   if (typeof path !== 'string') return false;
   const parts = path.split('/');
@@ -97,7 +115,7 @@ export async function recordActivation(
       .digest('hex');
     const pin = join(gitDir, `verity-dependency-pending-${id}-${suffix}`);
     const pending = omitted.map(([destination, entry]) => ({ destination, key: entry?.key }));
-    writeFileSync(pin, JSON.stringify({ trees: pending }), { flag: 'wx', flush: true });
+    recordActivationPin(pin, pending);
   }
   const temporary = `${record}.${randomUUID()}`;
   try {
