@@ -1121,6 +1121,7 @@ async function restoreMissingIncumbent(
     if (!pending.length) await mkdir(pin, { mode: 0o700 });
     await fenceRecovery(options, host);
     const restored = await reconcileManagedServer({
+      allowDiagnosticMountMigration: true,
       managedRoot,
       docker,
       ...(identity ? { identity } : {}),
