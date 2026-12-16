@@ -22,7 +22,7 @@ it('keeps the decisions in view while folded, and the main one last', async () =
       <Text>Customer</Text>
     </ApprovalCard>,
   );
-  expect(screen.getByText('Approval required')).toBeTruthy();
+  expect(screen.queryByText('Approval required')).toBeNull();
   expect(screen.getByText('Customer')).toBeTruthy();
   const labels = screen.getAllByRole('button').map((button) => button.props.accessibilityLabel);
   expect(labels.slice(-2)).toEqual(['Deny', 'Allow once']);

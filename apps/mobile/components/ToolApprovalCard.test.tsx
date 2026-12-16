@@ -16,7 +16,10 @@ it('offers the session allowance for a Docker read', async () => {
     />,
   );
   expect(screen.getByRole('header', { name: 'Docker: Read logs?' })).toBeTruthy();
+  expect(screen.queryByText('Container verity-server')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Collapse request' }));
   expect(screen.getByText('Container verity-server')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Expand request' }));
   expect(screen.getByText('verity-server')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Allow once' }));
   await fireEvent.press(
