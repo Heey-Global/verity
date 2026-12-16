@@ -160,10 +160,17 @@ export async function reclaimPackageCachesPage(runtimeDir, request) {
           capabilities.runtimeAdmissionFenceVersion !== 1
         )
           throw cacheMaintenanceFailure('unsupported');
+        // `sessionIds` names the homes the broker MAY reclaim; every other home is
+        // retained. An unowned turn used to empty that list, so one crashed or legacy
+        // turn silently made every home on the runtime unreclaimable, forever. Its
+        // owner stays unknown, but every process it runs in a home inherits that
+        // home's flock, which the broker takes non-blocking before touching the
+        // cache: a home a live process uses is retained, whoever owns
+        // the turn. Turns with a known owner still withhold their session whole.
         return await brokerStorageRequest({
           protocolVersion: 1,
           kind: 'reclaim-package-caches',
-          sessionIds: unknown ? [] : request.sessionIds.filter((id) => !scan.busy.has(id)),
+          sessionIds: request.sessionIds.filter((id) => !scan.busy.has(id)),
           maxBytes: request.maxBytes,
         });
       });

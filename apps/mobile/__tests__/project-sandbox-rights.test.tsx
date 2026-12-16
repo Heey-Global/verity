@@ -2,7 +2,7 @@
 // `POST /projects/:id/repair` (manage), Pause `POST /projects/:id/deprovision`
 // (the creator or an administrator), and Update and Rebuild run through Verity
 // Control (administrators). A button for anything else ends in "forbidden".
-import type { ProjectDetail } from '@verity/mobile';
+import { PROJECT_IMAGE_REBUILDING_WARNING, type ProjectDetail } from '@verity/mobile';
 import { render, screen } from '@testing-library/react-native';
 
 jest.mock('expo-clipboard', () => require('./support/settingsHarness').clipboardMock());
@@ -111,6 +111,21 @@ it('keeps every sandbox action for an administrator', async () => {
   expect(await screen.findByLabelText(label('Pause project'))).toBeOnTheScreen();
   expect(screen.getByLabelText(label('Update project sandbox'))).toBeOnTheScreen();
   expect(await screen.findByLabelText(label('Rebuild project image'))).toBeOnTheScreen();
+});
+
+// Observed: a rebuild started on one device left "Rebuild" enabled on another,
+// and the second request failed while the first one went on.
+it('disables Rebuild while the server reports a rebuild under way', async () => {
+  const detail = project('active', {
+    ...member({}),
+    isAdministrator: true,
+    canManage: true,
+    canDelete: true,
+  });
+  detail.project.provisionWarning = PROJECT_IMAGE_REBUILDING_WARNING;
+  await renderSandbox(detail);
+  const button = await screen.findByLabelText(label('Rebuild project image'));
+  expect(button.props.accessibilityState?.disabled).toBe(true);
 });
 
 it.each([

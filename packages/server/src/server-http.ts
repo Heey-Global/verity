@@ -5,6 +5,7 @@ import { measureLatencyPhase, SealedError } from '@verity/store';
 import Fastify, {
   type FastifyHttpsOptions,
   type FastifyInstance,
+  type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
 import type { Server as HttpsServer } from 'node:https';
@@ -76,15 +77,23 @@ export function createServerApp(deps: ServerDeps): {
         },
       }
     : false;
+  // Fastify's own two info lines per request filled the container log within
+  // seconds while apps poll, so a failure had rotated away before anyone could
+  // read it. `registerRequestLogging` keeps the lines worth keeping.
+  const disableRequestLogging = deps.logger === true;
   const app: FastifyInstance =
     deps.https === undefined
-      ? Fastify({ logger: loggerOption, bodyLimit })
+      ? Fastify({ logger: loggerOption, bodyLimit, disableRequestLogging })
       : Fastify({
           logger: loggerOption,
           bodyLimit,
+          disableRequestLogging,
           https: deps.https,
         } satisfies FastifyHttpsOptions<HttpsServer>);
-  if (deps.logger) registerRequestLatencyDiagnostics(app);
+  if (deps.logger) {
+    registerRequestLogging(app);
+    registerRequestLatencyDiagnostics(app);
+  }
   const trafficLedger = deps.logger
     ? new TrafficLedger((summary, message) => app.log.info(summary, message))
     : undefined;
@@ -262,7 +271,15 @@ export function installHttpGuards(
       if (status === 415) return { error: 'unsupported content type' };
       return { error: 'invalid request' };
     }
-    request.log.error(error);
+    request.log.error(
+      {
+        err: error,
+        method: request.method,
+        route: request.routeOptions.url,
+        ...requestProjectId(request),
+      },
+      'internal error',
+    );
     reply.code(500);
     return { error: 'internal error' };
   });
@@ -399,4 +416,41 @@ export function installHttpGuards(
     }
     done();
   });
+}
+
+/** Above this, a successful request is still worth a line at info. */
+const SLOW_REQUEST_MS = 2_000;
+
+/**
+ * One line per finished request: at info for a failure (status 400 and up) or
+ * a slow answer, at debug otherwise. Successful polls are what the log mostly
+ * held before, and they pushed everything else out of the retained window.
+ */
+export function registerRequestLogging(app: FastifyInstance): void {
+  app.addHook('onResponse', (request, reply, done) => {
+    const elapsedMs = Math.round(reply.elapsedTime);
+    const line = {
+      res: { statusCode: reply.statusCode },
+      method: request.method,
+      route: request.routeOptions.url,
+      responseTime: elapsedMs,
+      ...requestProjectId(request),
+    };
+    if (reply.statusCode >= 400 || elapsedMs >= SLOW_REQUEST_MS)
+      request.log.info(line, 'request completed');
+    else request.log.debug(line, 'request completed');
+    done();
+  });
+}
+
+/** The project a route acts on, when its path names one as `:id` or `:projectId`. */
+function requestProjectId(request: FastifyRequest): { projectId?: string } {
+  const params = request.params as Record<string, unknown> | undefined;
+  const route = request.routeOptions.url ?? '';
+  const value = route.includes('/projects/:id')
+    ? params?.id
+    : route.includes(':projectId')
+      ? params?.projectId
+      : undefined;
+  return typeof value === 'string' && value.length <= 128 ? { projectId: value } : {};
 }

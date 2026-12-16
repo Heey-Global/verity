@@ -294,9 +294,14 @@ export class RunnerCacheStorage {
               );
             }
             for (const blocker of project.blockers) {
+              const count =
+                blocker === 'session home ownership is unknown' &&
+                project.unownedSessionHomes !== undefined
+                  ? ` (${project.unownedSessionHomes} session homes retained)`
+                  : '';
               if (report.blockers.length < 100)
                 report.blockers.push(
-                  `Project ${runtime.projectId}: ${safeBlocker(blocker)}`.slice(0, 500),
+                  `Project ${runtime.projectId}: ${safeBlocker(blocker)}${count}`.slice(0, 500),
                 );
             }
           } catch (error) {

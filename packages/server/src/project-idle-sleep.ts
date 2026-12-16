@@ -134,18 +134,25 @@ export async function persistentSandboxActivityReasons(input: {
 }
 
 /** Why a manual recreate is refused, naming what would end it. A turn comes
- *  first: it is the one a recreate would kill outright. */
+ *  first: it is the one a recreate would kill outright. `project` is how the
+ *  reader knows the project — its name where the caller has it; `devServers`
+ *  names the servers a recreate would stop. */
 export function recreateRefusalMessage(
-  projectId: string,
+  project: string,
   reasons: readonly ProjectActivityReason[],
+  devServers: readonly string[] = [],
 ): string {
   if (reasons.includes('turn'))
-    return `project ${projectId} has a turn in flight — cancel it or wait, then recreate`;
-  if (reasons.includes('dev_server'))
-    return `project ${projectId} has a running dev server — stop it, then recreate`;
+    return `project ${project} has a turn in flight — cancel it or wait, then recreate`;
+  if (reasons.includes('dev_server')) {
+    const named = devServers.map((name) => `“${name}”`).join(', ');
+    return devServers.length === 0
+      ? `project ${project} has a running dev server — stop it, then recreate`
+      : `project ${project} has a running dev server (${named}) — stop it, then recreate`;
+  }
   if (reasons.includes('preview'))
-    return `project ${projectId} is shared as a preview — stop sharing it, then recreate`;
-  return `project ${projectId} activity could not be confirmed idle — wait for verification, then recreate`;
+    return `project ${project} is shared as a preview — stop sharing it, then recreate`;
+  return `project ${project} activity could not be confirmed idle — wait for verification, then recreate`;
 }
 
 export function startProjectIdleSleepScheduler(input: {

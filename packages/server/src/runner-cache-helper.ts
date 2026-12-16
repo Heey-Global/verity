@@ -13,6 +13,7 @@ export const cacheMaintenanceResponse = z.object({
     sharedCachePruned: z.boolean(),
     usageComplete: z.boolean(),
     blockers: z.array(z.string().max(500)).max(100),
+    unownedSessionHomes: bytes.max(1_000_000).optional(),
     turnOwnershipCounts: z
       .object({
         missingState: bytes.max(1_000_000),
