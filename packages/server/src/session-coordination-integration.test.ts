@@ -222,6 +222,7 @@ it('reports unknown queue state after delivery succeeds but receipt persistence 
     failure.mockRestore();
   }
   expect(h.dispatchTurn).toHaveBeenCalledTimes(1);
+  await h.store.setSessionModel(h.spawn.mock.calls[0]![0].sessionId!, 'claude-opus-5-5');
   const result = await createGatewaySessionCoordination(h.deps).execute(h.caller);
   expect(result).toMatchObject({ delivery: { status: 'accepted', queued: null } });
   expect(h.dispatchTurn).toHaveBeenCalledTimes(1);

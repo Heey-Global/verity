@@ -97,7 +97,6 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
       (await deps.store.projectInquiries.isTarget(targetSessionId))
     )
       throw new Error('Target session is unavailable');
-    return session;
   }
   return async (input: {
     sourceSessionId: string;
@@ -272,19 +271,10 @@ export function createSessionCoordination(deps: SessionCoordinationDeps) {
         };
         if (request.message) {
           await validateSource();
-          const destination = await target(
-            sourceSessionId,
-            userId,
-            request.targetProjectId,
-            targetSessionId,
-          );
+          await target(sourceSessionId, userId, request.targetProjectId, targetSessionId);
           const expected = request.operation === 'start' ? receipt.result?.startModel : undefined;
           if (request.operation === 'start') {
             if (typeof expected !== 'string') throw modelRefusal('unknown');
-            if (destination.model !== expected)
-              throw new ControlPlaneSessionToolError(
-                'The target model changed after creation. No message was sent. Check the linked session before sending again.',
-              );
           }
           await validateSource();
           const delivery = await deps.deliver({

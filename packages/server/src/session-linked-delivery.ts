@@ -1,6 +1,9 @@
 import type { EventStore } from '@verity/store';
 import type { Conductor } from '@verity/session';
-import { ControlPlaneSessionAuthorityError } from './session-handoff-tool.js';
+import {
+  ControlPlaneSessionToolError,
+  ControlPlaneSessionAuthorityError,
+} from './session-handoff-tool.js';
 import { sessionLinkProjectAvailable } from './session-link-routes.js';
 
 interface LinkedMessageInput {
@@ -81,6 +84,10 @@ export function createLinkedSessionDelivery(
       )
     )
       return { sessionId: link.peerSessionId, queued: null };
+    if (input.model && target.model !== input.model)
+      throw new ControlPlaneSessionToolError(
+        'The target model changed after creation. Delivery stopped. Check the linked session before sending again.',
+      );
     let delivered: { queued: boolean } | undefined;
     const reservation = await store.reserveSessionLinkMessage(
       input.sourceSessionId,
