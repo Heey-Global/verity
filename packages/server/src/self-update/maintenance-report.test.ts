@@ -144,4 +144,5 @@ it('retains the most recent complete lines when redaction expands the archive', 
   expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(65536);
   expect(kept).not.toContain('A=x');
   expect(kept).toContain('ENOSPC');
+  expect((await readMaintenanceReport(root)).retiredServers[0]?.truncated).toBe(true);
 });

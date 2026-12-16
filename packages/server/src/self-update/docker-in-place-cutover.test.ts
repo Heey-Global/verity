@@ -161,6 +161,17 @@ describe('standby promotion cutover', () => {
     }
   });
 
+  it('restores traffic even when the rollback marker cannot be created', async () => {
+    const { root, daemon } = await prepared();
+    await writeFile(join(root, '.rollback-target-g1-verity-managed-server'), 'obstructed');
+    daemon.exitCodes.set('verity-managed-probe-ready-g1', 1);
+    await expect(resumeUpdateCutover(await cutover(root, daemon))).rejects.toThrow();
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+    expect(gateways.get(daemon)).toMatchObject({
+      maintenance: false,
+      backend: MANAGED_SERVER_NAME,
+    });
+  });
   it('keeps maintenance and candidate authority when rollback schema preflight fails', async () => {
     const { root, daemon } = await prepared();
     daemon.exitCodes.set('verity-managed-probe-ready-g1', 1);

@@ -696,6 +696,7 @@ export async function recoverManagedUpdater(
               !deployment.managed ||
               deployment.spec.image !== journal.previousDigest ||
               deployment.spec.deploymentId !== journal.deploymentId ||
+              (host === MANAGED_SERVER_NAME && !bootstrapRollback) ||
               (status.backend.host !== host && target !== host) ||
               (identity && identity.generation >= journal.generation) ||
               inventory.some(

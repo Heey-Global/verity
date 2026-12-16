@@ -836,7 +836,7 @@ describe('updater startup recovery', () => {
     },
   );
 
-  it.each(['drift', 'missing', 'intact', 'rejected', 'conflict'])(
+  it.each(['drift', 'missing', 'intact', 'rejected', 'conflict', 'legacy'])(
     'leaves maintenance after rollback (%s)',
     async (mode) => {
       const rebuild = mode === 'drift';
@@ -865,6 +865,16 @@ describe('updater startup recovery', () => {
         await configured.cutover.gateway.switchBackend('verity-managed-server-g2');
         await expect(recoverManagedUpdater(configured)).rejects.toThrow('Gateway conflicts');
         expect(daemon.find('verity-managed-server-g2')).toBeUndefined();
+        return;
+      }
+      if (mode === 'legacy') {
+        await rm(join(root, '.rollback-target-g2-verity-managed-server-g1'), { recursive: true });
+        await daemon.docker.removeContainer(daemon.find('verity-managed-server-g1')!);
+        await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
+        await expect(recoverManagedUpdater(configured)).rejects.toThrow(
+          'Unverified missing rollback predecessor',
+        );
+        expect(daemon.find(MANAGED_SERVER_NAME)).toBeUndefined();
         return;
       }
       if (mode === 'rejected') {

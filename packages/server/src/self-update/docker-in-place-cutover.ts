@@ -646,7 +646,7 @@ export async function dockerStandbyPromotion(
             recursive: true,
             mode: 0o700,
           },
-        );
+        ).catch(() => log('Unable to persist rollback target; restoring the verified Server'));
       const status = await gateway.status();
       if (status.backend.host !== oldHost || status.maintenance) {
         if (!status.maintenance) await gateway.enterMaintenance();
