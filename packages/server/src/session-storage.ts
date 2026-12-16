@@ -1,5 +1,5 @@
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
-import { summarizePass, blockerUsage, measure } from './session-storage-usage.js';
+import { linksOnly, summarizePass, blockerUsage, measure } from './session-storage-usage.js';
 import {
   rotateAfter,
   accumulateCycle,
@@ -33,7 +33,7 @@ import {
 } from './preserved-dependencies.js';
 import { shareDependencyFiles } from './dependency-sharing.js';
 import { createHash } from 'node:crypto';
-import { lstat, open, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { lstat, open, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import type { GitOutput } from './branches.js';
@@ -270,18 +270,6 @@ export function regenerableOutput(path: string): boolean {
     .some((part) => REGENERABLE_DIRECTORIES.has(part));
 }
 
-/** Whether a `node_modules` holds nothing but package links, as
- *  `linkWorkspacePackages` creates them (scoped ones one level down). */
-async function linksOnly(modules: string): Promise<boolean> {
-  for (const entry of await readdir(modules, { withFileTypes: true })) {
-    if (entry.isSymbolicLink()) continue;
-    if (!entry.isDirectory() || !entry.name.startsWith('@')) return false;
-    for (const scoped of await readdir(join(modules, entry.name), { withFileTypes: true }))
-      if (!scoped.isSymbolicLink()) return false;
-  }
-  return true;
-}
-
 export class SessionStorage {
   private claim?: <T>(
     id: string,
@@ -298,6 +286,7 @@ export class SessionStorage {
   private proofsTruncated = false;
   private priorProofs: InventoryObservation[] = [];
   private restored = false;
+  private deferred = false;
   private projectCursor: string | undefined;
   private passStartedAt = 0;
   private continuation: ReturnType<typeof setTimeout> | undefined;
@@ -627,9 +616,10 @@ export class SessionStorage {
       if (
         report &&
         report !== previous &&
-        (this.deps.checkpoint || this.deps.sessionBudget !== undefined)
+        (this.deferred || this.deps.checkpoint || this.deps.sessionBudget !== undefined)
       ) {
         if (report.completed) {
+          this.deferred = false;
           this.earlier = [];
           this.priorProofs = [];
           this.truncated = false;
@@ -733,7 +723,7 @@ export class SessionStorage {
     };
     this.lastReport = report;
     const checkpoint = this.deps.checkpoint;
-    const tracking = Boolean(checkpoint) || this.deps.sessionBudget !== undefined;
+    let tracking = this.deferred || Boolean(checkpoint) || this.deps.sessionBudget !== undefined;
     if (checkpoint && !this.restored) {
       this.restored = true;
       try {
@@ -881,7 +871,11 @@ export class SessionStorage {
             report.sessions.busy++;
             report.blockers.push({ path: session.worktree, reason: 'Session claim unavailable' });
           }
-          if (skipped) break;
+          if (skipped) {
+            this.deferred = true;
+            tracking = true;
+            break;
+          }
         } catch (error) {
           if (!tracking) throw error;
           report.blockers.push({

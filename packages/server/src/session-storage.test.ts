@@ -681,7 +681,8 @@ describe('safe session storage reclamation', () => {
       path: waiting[0]!.worktree,
       reason: 'storage maintenance timed out waiting for an existing mutation',
     });
-    expect(service.lastReport?.completed).toBe(true);
+    expect(service.lastReport?.completed).not.toBe(true);
+    await service.stop();
   });
   // A pass cut short at its budget used to restart from the first session, so
   // the same expensive entries consumed every budget and later ones never ran.

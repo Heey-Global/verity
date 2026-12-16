@@ -337,41 +337,46 @@ it('counts linked allocation once across roots and samples dependency blockers',
   }
 });
 
-it('retries an orphan when cancellation threw during reclamation', async () => {
-  const { scanOrphans } = await import('./session-storage-orphans.js');
-  const path = '/repo/.verity-sessions/a';
-  const visited = new Set<string>();
-  let attempts = 0;
-  let previous = false;
-  for (let pass = 0; pass < 2; pass++) {
-    const controller = new AbortController();
-    await scanOrphans({
-      root: '/repo',
-      projectId: 'p',
-      now: 100,
-      grace: 10,
-      old: { [path]: 1 },
-      paths: [path],
-      sessions: [],
-      visited,
-      signal: controller.signal,
-      blockers: [],
-      onRetry: () => {
-        previous = false;
-      },
-      reclaim: async () => {
-        attempts++;
-        if (!pass) {
-          previous = true;
-          controller.abort();
-        }
-        controller.signal.throwIfAborted();
-      },
-    });
-  }
-  expect(attempts).toBe(2);
-  expect(previous).toBe(false);
-});
+it.each([true, false])(
+  'retries an interrupted orphan with thrown cancellation %s',
+  async (throws) => {
+    const { scanOrphans } = await import('./session-storage-orphans.js');
+    const path = '/repo/.verity-sessions/a';
+    const visited = new Set<string>();
+    let attempts = 0;
+    let previous = false;
+    const blockers: { path: string; reason: string }[] = [];
+    for (let pass = 0; pass < 2; pass++) {
+      const controller = new AbortController();
+      await scanOrphans({
+        root: '/repo',
+        projectId: 'p',
+        now: 100,
+        grace: 10,
+        old: { [path]: 1 },
+        paths: [path],
+        sessions: [],
+        visited,
+        signal: controller.signal,
+        blockers,
+        onRetry: () => {
+          previous = false;
+        },
+        reclaim: async () => {
+          attempts++;
+          if (!pass) {
+            previous = true;
+            controller.abort();
+          }
+          if (throws) controller.signal.throwIfAborted();
+          else if (controller.signal.aborted) blockers.push({ path, reason: 'aborted' });
+        },
+      });
+    }
+    expect(attempts).toBe(2);
+    expect(previous).toBe(false);
+  },
+);
 
 it('replaces stale checkpoint data when the saved set exceeds its budget', async () => {
   const { saveSweep, restoreSweep } = await import('./session-storage-checkpoint.js');

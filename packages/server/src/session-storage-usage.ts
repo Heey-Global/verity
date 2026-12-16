@@ -1,5 +1,5 @@
 import type { ProjectRecord, SessionRecord } from '@verity/store';
-import { lstat, opendir, realpath } from 'node:fs/promises';
+import { readdir, lstat, opendir, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { SessionStorageReport, SessionStoragePassSummary } from './session-storage.js';
 
@@ -169,4 +169,16 @@ export function summarizePass(
       .slice(0, 5)
       .map(([reason, count]) => ({ reason, count })),
   };
+}
+
+/** Whether a `node_modules` holds nothing but package links, as
+ *  `linkWorkspacePackages` creates them (scoped ones one level down). */
+export async function linksOnly(modules: string): Promise<boolean> {
+  for (const entry of await readdir(modules, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) continue;
+    if (!entry.isDirectory() || !entry.name.startsWith('@')) return false;
+    for (const scoped of await readdir(join(modules, entry.name), { withFileTypes: true }))
+      if (!scoped.isSymbolicLink()) return false;
+  }
+  return true;
 }
