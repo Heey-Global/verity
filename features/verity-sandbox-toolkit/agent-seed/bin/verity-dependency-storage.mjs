@@ -60,7 +60,12 @@ export function recordActivationPin(path, trees) {
     ? readSmallJson(path, 1024 * 1024)?.trees
     : [];
   if (!Array.isArray(prior)) throw new Error('Cannot extend unreadable activation pin');
-  const data = JSON.stringify({ trees: [...prior, ...trees] });
+  writeActivationPin(path, [...prior, ...trees]);
+}
+
+function writeActivationPin(path, trees) {
+  const unique = new Map(trees.map((tree) => [JSON.stringify(tree), tree]));
+  const data = JSON.stringify({ trees: [...unique.values()] });
   if (Buffer.byteLength(data) > 1024 * 1024) throw new Error('Activation pin limit reached');
   const temporary = path + '.' + randomUUID();
   writeFileSync(temporary, data, { flag: 'wx', flush: true });
@@ -1326,16 +1331,14 @@ export function reconcileActivationPins(gitDir, scope, root, recorded) {
   for (const entry of pending) {
     const path = join(gitDir, entry.name);
     const trees = readSmallJson(path, 1024 * 1024)?.trees;
-    if (
-      Array.isArray(trees) &&
-      trees.length &&
-      trees.every(
-        (tree) =>
-          (replaced.has(tree?.destination) || destinationAbsent(root, tree?.destination)) &&
-          typeof tree.key === 'string' &&
-          !kept.has(tree.key),
-      )
-    )
-      rmSync(path);
+    if (!Array.isArray(trees) || !trees.length) continue;
+    const unresolved = trees.filter(
+      (tree) =>
+        typeof tree?.key !== 'string' ||
+        kept.has(tree.key) ||
+        (!replaced.has(tree.destination) && !destinationAbsent(root, tree.destination)),
+    );
+    if (!unresolved.length) rmSync(path);
+    else if (unresolved.length !== trees.length) writeActivationPin(path, unresolved);
   }
 }
