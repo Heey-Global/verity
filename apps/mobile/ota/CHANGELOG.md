@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.102.3](https://github.com/Heey-Global/verity/compare/mobile-v1.102.2...mobile-v1.102.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **mobile:** keep approval titles readable and actions visible ([#3524](https://github.com/Heey-Global/verity/issues/3524)) ([d482f3d](https://github.com/Heey-Global/verity/commit/d482f3d3030a1d32e3501bbb010f07733c744420))
+
 ## [1.102.2](https://github.com/Heey-Global/verity/compare/mobile-v1.102.1...mobile-v1.102.2) (2026-12-16)
 
 
