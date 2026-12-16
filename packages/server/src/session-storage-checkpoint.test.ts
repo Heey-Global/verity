@@ -117,3 +117,54 @@ it('samples earlier holds without repeating finished project scans after restart
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it.each([true, false])('completes deferred orphan work with persistence %s', async (persist) => {
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    mkdirSync(join(root, '.git'));
+    const scans: string[] = [];
+    const service = new SessionStorage({
+      ...(persist ? { checkpoint: join(root, 'checkpoint') } : {}),
+      sessionBudget: 1,
+      projectWaitMs: 5,
+      continueAfterMs: 0,
+      root: () => root,
+      listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
+      listSessions: async () =>
+        ['a', 'b'].map(
+          (id) =>
+            ({
+              sessionId: id,
+              projectId: 'p',
+              worktree: join(root, '.verity-sessions', id),
+            }) as SessionRecord,
+        ),
+      activity: async () => Date.now(),
+      mutate: async (_, id, op, signal) => {
+        if (id) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          signal?.throwIfAborted();
+          return;
+        }
+        await op();
+      },
+      withGit: async (p, run) => {
+        scans.push(p.id);
+        return run(async () => '');
+      },
+      pr: async () => null,
+    });
+    service.bind(
+      async (_, run) => ({ ran: true, value: await run() }),
+      () => false,
+    );
+    for (let pass = 0; pass < 3; pass++) {
+      await service.runOnce();
+      expect(service.lastReport?.completed === true).toBe(pass === 2);
+    }
+    expect(scans).toEqual(['p']);
+    await service.stop();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

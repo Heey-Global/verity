@@ -638,7 +638,11 @@ export class SessionStorage {
       // Only a report this pass produced: one that failed before starting its
       // own would otherwise count the previous pass twice.
       if (report && report !== previous) this.foldCycle(report);
-      if (report && report !== previous && this.deps.checkpoint) {
+      if (
+        report &&
+        report !== previous &&
+        (this.deps.checkpoint || this.deps.sessionBudget !== undefined)
+      ) {
         if (report.completed) {
           this.visited.clear();
           this.earlier = [];
@@ -650,17 +654,21 @@ export class SessionStorage {
             .slice(0, 500)
             .map(({ path, reason }) => ({ path, reason: reason.slice(0, 500) }));
         }
-        try {
-          await saveSweep(
-            this.deps.checkpoint,
-            this.visited,
-            this.cycle,
-            this.earlier,
-            this.truncated,
-          );
-        } catch {
-          report.blockers.push({ path: this.deps.checkpoint, reason: 'Cannot save storage cycle' });
-        }
+        if (this.deps.checkpoint)
+          try {
+            await saveSweep(
+              this.deps.checkpoint,
+              this.visited,
+              this.cycle,
+              this.earlier,
+              this.truncated,
+            );
+          } catch {
+            report.blockers.push({
+              path: this.deps.checkpoint,
+              reason: 'Cannot save storage cycle',
+            });
+          }
       }
       this.flight = undefined;
       if (report && this.deps.log) this.deps.log(summarizePass(report, Date.now() - startedAt));
@@ -718,6 +726,7 @@ export class SessionStorage {
     };
     this.lastReport = report;
     const checkpoint = this.deps.checkpoint;
+    const tracking = Boolean(checkpoint) || this.deps.sessionBudget !== undefined;
     if (checkpoint && !this.restored) {
       this.restored = true;
       try {
@@ -764,7 +773,7 @@ export class SessionStorage {
       for (const session of owned) {
         if (signal.aborted) return;
         const key = JSON.stringify([project.id, session.sessionId]);
-        if (checkpoint && this.visited.has(key)) continue;
+        if (tracking && this.visited.has(key)) continue;
         if (report.sessions.visited >= (this.deps.sessionBudget ?? Infinity)) return;
         this.sessionCursors.set(project.id, session.sessionId);
         report.sessions.visited++;
@@ -865,13 +874,13 @@ export class SessionStorage {
           }
           if (skipped) break;
         } catch (error) {
-          if (!checkpoint) throw error;
+          if (!tracking) throw error;
           report.blockers.push({
             path: session.worktree,
             reason: error instanceof Error ? error.message : String(error),
           });
         } finally {
-          if (checkpoint) {
+          if (tracking) {
             if (signal.aborted)
               report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
             this.visited.add(key);
@@ -880,7 +889,7 @@ export class SessionStorage {
       }
       if (!signal.aborted && !skipped) this.sessionCursors.delete(project.id);
       const orphanKey = JSON.stringify([project.id, null]);
-      if (checkpoint && this.visited.has(orphanKey)) continue;
+      if (tracking && this.visited.has(orphanKey)) continue;
       // Orphans are registered Git worktrees, never directory-name guesses. A
       // project whose checkout has no Git directory (a Documents-only local
       // project) has no registrations: asking Git only produced a failure.
@@ -938,16 +947,19 @@ export class SessionStorage {
             reason: error instanceof Error ? error.message : String(error),
           });
         }
-      if (checkpoint && !skipped && !signal.aborted) this.visited.add(orphanKey);
+      if (tracking && !skipped && !signal.aborted) this.visited.add(orphanKey);
     }
     if (signal.aborted) return;
     if (
-      checkpoint &&
-      sessions.some(
-        (s) =>
-          projects.some((p) => p.kind !== 'control_plane' && p.id === s.projectId) &&
-          !this.visited.has(JSON.stringify([s.projectId, s.sessionId])),
-      )
+      tracking &&
+      (projects.some(
+        (p) => p.kind !== 'control_plane' && !this.visited.has(JSON.stringify([p.id, null])),
+      ) ||
+        sessions.some(
+          (s) =>
+            projects.some((p) => p.kind !== 'control_plane' && p.id === s.projectId) &&
+            !this.visited.has(JSON.stringify([s.projectId, s.sessionId])),
+        ))
     )
       return;
     report.completed = true;
