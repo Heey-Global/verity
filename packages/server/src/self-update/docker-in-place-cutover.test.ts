@@ -357,7 +357,7 @@ describe('standby promotion cutover', () => {
     const logs = join(root, 'server-logs');
     await mkdir(logs, { recursive: true });
     for (const [name, age] of [
-      ['verity-managed-server-g3.log', 3],
+      ['verity-managed-server-g3.log', 1],
       ['verity-managed-server-g4.log', 2],
       ['unrelated.txt', 9],
     ] as const) {

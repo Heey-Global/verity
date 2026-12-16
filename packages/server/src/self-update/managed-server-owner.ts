@@ -31,6 +31,7 @@ export type ManagedServerDocker = Pick<
   | 'listContainers'
   | 'pullImage'
   | 'removeContainer'
+  | 'removeStoppedContainer'
   | 'startContainer'
 >;
 
@@ -1178,6 +1179,7 @@ export async function reconcileManagedServer(
     // starting one that lacks a sealed variable.
     requireBuildable();
     if (
+      inspect.status === 'dead' ||
       verdict.kind === 'environment' ||
       projectEgressMountPending ||
       backupMountPending ||
@@ -1199,7 +1201,10 @@ export async function reconcileManagedServer(
       // state. What it costs is the stopped container's identity, which is the
       // thing that is wrong.
       refuseBootstrapCreation();
-      await options.docker.removeContainer(inspect.id);
+      if (inspect.status === 'dead') {
+        if (!options.docker.removeStoppedContainer) throw new Error('Safe removal unavailable');
+        await options.docker.removeStoppedContainer(inspect.id);
+      } else await options.docker.removeContainer(inspect.id);
       return create();
     }
     await options.docker.startContainer(inspect.id);

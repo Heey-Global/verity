@@ -93,13 +93,14 @@ async function archiveFiles(dir: string) {
     if (!name.endsWith('.log') || !NAME.test(name.slice(0, -'.log'.length))) continue;
 
     const info = await lstat(join(dir, name));
-    if (info.isFile() && info.nlink === 1) files.push({ name, modified: info.mtimeMs });
+    if (info.isFile() && info.nlink === 1)
+      files.push({ name, generation: Number(/-g(\d+)\.log$/u.exec(name)?.[1] ?? 0) });
   }
   return files;
 }
 async function prune(dir: string, written: string) {
   const files = (await archiveFiles(dir)).filter((file) => join(dir, file.name) !== written);
-  files.sort((a, b) => b.modified - a.modified);
+  files.sort((a, b) => b.generation - a.generation);
   for (const file of files.slice(KEEP - 1)) await rm(join(dir, file.name), { force: true });
 }
 

@@ -741,7 +741,7 @@ describe('updater startup recovery', () => {
     expect(daemon.status('verity-managed-server-g1')).toBe('running');
   });
 
-  it.each([true, false])(
+  it.each([true, false, 'dead'])(
     'recreates the lost promoted generation (Gateway reset %s)',
     async (reset) => {
       const { root, daemon } = await adoptedDeployment('update-runner-recovery', true);
@@ -755,7 +755,14 @@ describe('updater startup recovery', () => {
       await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
       const lost = daemon.find('verity-managed-server-g1');
       expect(lost).toBeDefined();
-      await daemon.docker.removeContainer(lost!);
+      if (reset === 'dead') {
+        await daemon.docker.stopContainer(lost!);
+        const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+        vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+          const live = await inspect(id);
+          return id === lost ? { ...live, status: 'dead' } : live;
+        });
+      } else await daemon.docker.removeContainer(lost!);
       if (reset) await configured.cutover.gateway.switchBackend(MANAGED_SERVER_NAME);
 
       if (reset) Reflect.deleteProperty(configured.environment, 'CURRENT_SERVER_VERSION');
