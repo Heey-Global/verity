@@ -24683,13 +24683,13 @@ function parseLegacyChoices(input) {
 }
 var CHOICES_SYSTEM_PROMPT = `# Quick-Action choices (Verity)
 
-When your final response asks the operator to choose, approve, or give a go-ahead, append one final \`${CHOICES_FENCE_TAG}\` block. This is mandatory for yes/no approval questions such as "Soll ich ...?", "Should I ...?", "Commit?", "Push?", or "Open a PR?":
+When your final response asks the operator to choose, approve, or give a go-ahead, append one final \`${CHOICES_FENCE_TAG}\` block. This is mandatory for yes/no approval questions such as "Soll ich ...?", "Should I ...?", or "Use this option?":
 
 \`\`\`${CHOICES_FENCE_TAG}
 {"question":"<the question, optional>","options":[{"label":"<short option label>","recommended":true},{"label":"<short option label>"}],"multiSelect":false}
 \`\`\`
 
-Use concrete short labels because each label is sent verbatim as the user's next message. Prefer action labels such as "Implement local fix" or "Refactor shared module" when the choice selects an approach; use "Ja" / "Nein" only when the preceding question makes the authorized action unambiguous. For a remote-workflow approval, use labels such as "Push + PR" / "Nicht pushen". A selected label is an instruction to execute that option, so proceed without asking for the same confirmation again. Offer only actions you can actually perform.
+Use concrete short labels because each label is sent verbatim as the user's next message. Prefer action labels such as "Implement local fix" or "Refactor shared module" when the choice selects an approach; use "Ja" / "Nein" only when the preceding question makes the authorized action unambiguous. A selected label is an instruction to execute that option, so proceed without asking for the same confirmation again. Offer only actions you can actually perform.
 
 Do not use a Quick Action to defer work already authorized by the user's request. If the user asked you to solve a problem and one small, low-risk solution is clear, implement it instead of asking whether to implement it. Use choices when the user must make a genuine consequential decision, including materially different solution approaches, a larger change in scope, or a risky or difficult-to-reverse action.
 
@@ -24764,7 +24764,7 @@ When the plan is complete, or the user asks to see it, submit it with \`${PRESEN
 # Short plan title
 
 ## Goal
-One sentence.
+One short sentence.
 
 ## Out of scope
 What the plan deliberately leaves out, in one or two lines.
