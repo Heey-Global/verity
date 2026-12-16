@@ -641,6 +641,7 @@ export class SessionStorage {
               this.sessionCursors,
               this.priorProofs,
               this.proofsTruncated,
+              this.deps,
             );
             if (result === 'partial') {
               this.cycle = undefined;
@@ -670,7 +671,7 @@ export class SessionStorage {
       }
       this.flight = undefined;
       if (report && this.deps.log) this.deps.log(summarizePass(report, Date.now() - startedAt));
-      if (report && !report.completed && !this.shutdown.signal.aborted) this.scheduleContinuation();
+      if (this.cycle && !this.shutdown.signal.aborted) this.scheduleContinuation();
     });
     return this.flight;
   }
@@ -721,7 +722,7 @@ export class SessionStorage {
     if (checkpoint && !this.restored) {
       this.restored = true;
       try {
-        const saved = await restoreSweep(checkpoint);
+        const saved = await restoreSweep(checkpoint, this.deps);
         if (saved) {
           this.cycle = saved.cycle;
           this.proofsTruncated = saved.proofsTruncated ?? false;

@@ -8,7 +8,12 @@ import type { SessionStorageCycle, SessionStorageReport } from './session-storag
 
 const limit = 1024 * 1024;
 const count = z.number().int().nonnegative();
+type Mode = { dryRun?: boolean; proofs?: { mode: string } };
+function modeKey(mode: Mode) {
+  return JSON.stringify([mode.dryRun ?? false, mode.proofs?.mode ?? null]);
+}
 const snapshot = z.object({
+  mode: z.string(),
   version: z.literal(1),
   proofsTruncated: z.boolean().optional(),
   proofs: z
@@ -44,16 +49,17 @@ const snapshot = z.object({
 
 // Only scheduling hints live here. Never use a saved entry to authorize a
 // mutation or as evidence of inactivity. A missing checkpoint replays work.
-export async function restoreSweep(path: string) {
+export async function restoreSweep(path: string, mode: Mode = {}) {
   try {
-    const raw = await readBoundedJson(path, limit);
+    let raw = await readBoundedJson(path, limit);
     if (raw && typeof raw === 'object' && 'gzip' in raw && typeof raw.gzip === 'string') {
       const json = await promisify(gunzip)(Buffer.from(raw.gzip, 'base64'), {
         maxOutputLength: 16 * limit,
       });
-      return snapshot.parse(JSON.parse(json.toString('utf8')));
+      raw = JSON.parse(json.toString('utf8')) as unknown;
     }
-    return snapshot.parse(raw);
+    const saved = snapshot.parse(raw);
+    return saved.mode === modeKey(mode) ? saved : undefined;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     return undefined;
@@ -69,6 +75,7 @@ export async function saveSweep(
   sessions = new Map<string, string>(),
   proofs: InventoryObservation[] = [],
   proofsTruncated = false,
+  mode: Mode = {},
 ) {
   const cursors = cycle
     ? [...sessions].slice(-256).filter((pair) => Buffer.byteLength(JSON.stringify(pair)) <= 512)
@@ -79,6 +86,7 @@ export async function saveSweep(
     proofs,
     proofsTruncated,
     version: 1,
+    mode: modeKey(mode),
     visited: [...visited],
     cycle,
     blockers,
@@ -122,6 +130,7 @@ export async function saveSweep(
     const resume = [...positions.values()];
     await atomicJson(path, {
       version: 1,
+      mode: modeKey(mode),
       project: value.project,
       cursors,
       visited: resume,

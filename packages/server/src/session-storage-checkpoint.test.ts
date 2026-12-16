@@ -651,3 +651,32 @@ it.each([1, 2])('retries transient lookup %s across a persisted restart', async 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('rejects simulated or observation-only progress after a mode change', async () => {
+  const { saveSweep, restoreSweep } = await import('./session-storage-checkpoint.js');
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const file = join(root, 'checkpoint');
+    const cycle = {
+      startedAt: new Date().toISOString(),
+      passes: 1,
+      sessionsVisited: 1,
+      dependenciesRemoved: 1,
+      worktreesRetired: 0,
+      dependencyBytesRemoved: 4096,
+    };
+    await saveSweep(file, new Set(['s']), cycle, [], false, undefined, new Map(), [], false, {
+      dryRun: true,
+      proofs: { mode: 'observe' },
+    });
+    expect(
+      await restoreSweep(file, { dryRun: false, proofs: { mode: 'observe' } }),
+    ).toBeUndefined();
+    expect(await restoreSweep(file, { dryRun: true, proofs: { mode: 'enforce' } })).toBeUndefined();
+    expect(
+      (await restoreSweep(file, { dryRun: true, proofs: { mode: 'observe' } }))?.cycle,
+    ).toEqual(cycle);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
