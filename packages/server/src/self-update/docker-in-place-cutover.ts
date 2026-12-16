@@ -755,9 +755,8 @@ export async function dockerStandbyPromotion(
           throw new Error('Unconfirmed candidate route');
         return route;
       };
-      const initial = await gateway.status();
+      const initial = await check();
       if (initial.maintenance || initial.backend.host !== candidateHost) {
-        await check();
         await switchGatewayToCandidate();
         const restored = await gateway.status();
         if (restored.maintenance || restored.backend.host !== candidateHost)

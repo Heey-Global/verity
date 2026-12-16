@@ -1103,6 +1103,8 @@ describe('updater startup recovery', () => {
     'dead',
     'dead-candidate',
     'checking',
+    'draining',
+    'switching',
   ])('recovers observation with a missing predecessor and %s candidate', async (mode) => {
     const foreign = mode === 'foreign';
     const { root, daemon, oldContainerId } = await killedDuringActivation(mode === 'older' ? 1 : 0);
@@ -1111,7 +1113,9 @@ describe('updater startup recovery', () => {
       await store.transition('activating-candidate', 'checking-candidate');
       if (mode === 'checking') return;
       await store.transition('checking-candidate', 'draining-gateway');
+      if (mode === 'draining') return;
       await store.transition('draining-gateway', 'switching-gateway');
+      if (mode === 'switching') return;
       await store.transition('switching-gateway', 'observing-candidate');
     });
     const name = mode === 'older' ? 'verity-managed-server-g2' : 'verity-managed-server-g1';

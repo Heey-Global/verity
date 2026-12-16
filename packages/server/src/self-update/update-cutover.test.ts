@@ -96,6 +96,8 @@ describe('update cutover orchestration', () => {
   ])('resumes idempotently from %s', async (phase) => {
     const run = fixture(phase);
     await expect(resumeUpdateCutover(run.deps)).resolves.toMatchObject({ phase: 'committed' });
+    if (phase === 'draining-gateway' || phase === 'switching-gateway')
+      expect(run.deps.candidateReady).toHaveBeenCalledBefore(run.deps.switchGatewayToCandidate);
   });
 
   it('forward-fences and restores the old generation when readiness fails', async () => {

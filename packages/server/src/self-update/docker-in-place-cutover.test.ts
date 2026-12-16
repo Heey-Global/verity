@@ -414,13 +414,13 @@ describe('standby promotion cutover', () => {
   it('probes readiness from a throwaway container that carries no deployment state', async () => {
     const { root, daemon } = await prepared();
     await resumeUpdateCutover(await cutover(root, daemon));
-
     const created = (
       daemon.docker.createContainer as unknown as { mock: { calls: [ContainerSpec][] } }
     ).mock.calls.map(([spec]) => spec);
     const probes = created.filter((spec) => spec.name.startsWith('verity-managed-probe-'));
     expect(probes.map((spec) => spec.name)).toEqual([
       'verity-managed-probe-ready-g1',
+      'verity-managed-probe-observe-g1',
       'verity-managed-probe-observe-g1',
     ]);
     for (const probe of probes)

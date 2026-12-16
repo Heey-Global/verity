@@ -156,6 +156,9 @@ async function resumeExclusive(deps: UpdateCutoverDeps): Promise<CutoverState> {
   if (ROLLBACK_PHASES.has(state.phase)) return resumeRollback(deps, state);
 
   try {
+    // A resumed gateway transition can now refer to a restarted or rebuilt process.
+    if (state.phase === 'draining-gateway' || state.phase === 'switching-gateway')
+      await deps.candidateReady(state);
     if (state.phase === 'standby') state = await deps.store.transition('standby', 'quiescing-old');
     if (state.phase === 'quiescing-old') {
       await deps.quiesceOld(state);
