@@ -8,7 +8,12 @@ import {
   readManagedGatewayStatus,
 } from './managed-gateway-control.js';
 import { archiveRetiredServerLogs } from './retired-server-logs.js';
-import { readUpdateJournal, withUpdateJournalLease, type UpdateJournal } from './update-journal.js';
+import {
+  setRetirementPending,
+  readUpdateJournal,
+  withUpdateJournalLease,
+  type UpdateJournal,
+} from './update-journal.js';
 
 type Engine = Pick<
   DockerClient,
@@ -44,6 +49,16 @@ export async function assertSinglePredecessor(
   }
 }
 
+export async function refreshRetirementFence(root: string, docker: Engine, journal: UpdateJournal) {
+  if (!journal.previousContainerId) return;
+  const inventory = await docker.listContainers?.().catch(() => undefined);
+  await setRetirementPending(
+    root,
+    journal.generation,
+    !inventory || inventory.some((c) => c.id === journal.previousContainerId),
+  );
+}
+
 export async function recoverRetirement(
   root: string,
   docker: Engine,
@@ -53,15 +68,10 @@ export async function recoverRetirement(
   await withUpdateJournalLease(root, async () => {
     const journal = await readUpdateJournal(root);
     if (journal?.phase !== 'completed') return;
-    const operation = generationOperationId(journal.generation);
-    await retireServers(
-      root,
-      docker,
-      journal,
-      status,
-      console.warn,
-      () => standby?.acknowledged(operation) === 'quiesced',
-    );
+
+    await refreshRetirementFence(root, docker, journal);
+    await retireServers(root, docker, journal, status, console.warn, standby);
+    await refreshRetirementFence(root, docker, journal);
   });
 }
 
@@ -73,7 +83,7 @@ export async function retireServers(
   journal: UpdateJournal,
   status: Gateway,
   log: (message: string) => void,
-  quiesced?: () => boolean,
+  standby?: StandbyExchange,
 ) {
   const active = journal.candidate;
   if (
@@ -153,9 +163,24 @@ export async function retireServers(
       )
         return;
       if (!old.running && (old.status === 'exited' || old.status === 'dead')) return 'stopped';
-      if (item.id === previous && old.running && old.status === 'running' && quiesced?.()) {
+      if (
+        item.id === previous &&
+        old.running &&
+        old.status === 'running' &&
+        standby &&
+        old.startedAt
+      ) {
         await assertSinglePredecessor(docker, journal.deploymentId, previous, active.containerId);
-        if (quiesced()) return 'quiesced';
+        const operation = generationOperationId(journal.generation);
+        const at = standby.acknowledgedAt?.(operation);
+        if (
+          standby.acknowledged(operation) === 'quiesced' &&
+          at !== undefined &&
+          Date.parse(old.startedAt) < at &&
+          at <= Date.now() &&
+          Date.now() - at < 15000
+        )
+          return 'quiesced';
       }
       return;
     };

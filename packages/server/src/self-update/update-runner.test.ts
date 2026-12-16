@@ -828,9 +828,19 @@ describe('updater startup recovery', () => {
     const restarted = { ...configured, cutover: { ...configured.cutover, standby } };
     await recoverManagedUpdater(restarted);
     expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+    await expect(archiveUpdateJournal(root)).rejects.toThrow('Server retirement is pending');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(500);
+    try {
+      standby.acknowledge('generation-1', 'quiesced');
+    } finally {
+      clock.mockRestore();
+    }
+    await recoverManagedUpdater(restarted);
+    expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
     standby.acknowledge('generation-1', 'quiesced');
     await recoverManagedUpdater(restarted);
     expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+    await expect(archiveUpdateJournal(root)).resolves.toMatchObject({ phase: 'completed' });
   });
 
   it('leaves an unconfirmed running predecessor alone and retries only after it exits', async () => {

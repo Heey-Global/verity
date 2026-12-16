@@ -115,6 +115,7 @@ export interface StandbyExchange {
   /** Ask the Server of `operationId`'s predecessor to reach `directive`. */
   request(operationId: string, directive: StandbyDirective): void;
   requested(operationId: string): StandbyDirective | null;
+  acknowledgedAt?(operationId: string): number | undefined;
   acknowledged(operationId: string): StandbyDirective | null;
   acknowledge(operationId: string, state: StandbyDirective): void;
   /** Forget everything; used when the control boundary closes. */
@@ -122,6 +123,7 @@ export interface StandbyExchange {
 }
 
 interface ExchangeRecord {
+  at?: number;
   readonly operationId: string;
   requested: StandbyDirective | null;
   acknowledged: StandbyDirective | null;
@@ -149,10 +151,14 @@ export function createStandbyExchange(): StandbyExchange {
       record.requested = directive;
     },
     requested: (operationId) => (current?.operationId === operationId ? current.requested : null),
+    acknowledgedAt: (operationId) =>
+      current?.operationId === operationId ? current.at : undefined,
     acknowledged: (operationId) =>
       current?.operationId === operationId ? current.acknowledged : null,
     acknowledge: (operationId, state) => {
-      select(operationId).acknowledged = state;
+      const record = select(operationId);
+      record.at = Date.now();
+      record.acknowledged = state;
     },
     discard: () => {
       current = undefined;

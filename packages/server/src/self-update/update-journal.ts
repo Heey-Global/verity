@@ -1,7 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { open, readdir, realpath, rename, unlink, type FileHandle } from 'node:fs/promises';
+import {
+  mkdir,
+  rmdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  unlink,
+  type FileHandle,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 const UPDATE_JOURNAL_SCHEMA_VERSION = 2 as const;
@@ -617,6 +626,18 @@ export async function advanceCutover(
 
 const TERMINAL_PHASES: readonly UpdatePhase[] = ['completed', 'rolled-back', 'failed'];
 
+// Keep the journal driving the retired Server's standby directive until Docker
+// confirms its disappearance. All admission paths archive under this same lease.
+const retirementFence = (generation: number) => '.retiring-g' + String(generation);
+export async function setRetirementPending(root: string, generation: number, pending: boolean) {
+  const path = join(root, retirementFence(generation));
+  if (pending) await mkdir(path, { recursive: true, mode: 0o700 });
+  else
+    await rmdir(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+}
+
 /**
  * Free the single-slot journal once its operation has finished, retaining the
  * record under a generation-derived name.
@@ -641,6 +662,8 @@ export async function archiveUpdateJournal(
     if (current === null) return null;
     if (!TERMINAL_PHASES.includes(current.phase) && !options.supersede?.includes(current.phase))
       throw new Error(`update operation is still in progress: ${current.phase}`);
+    if ((await readdir(root)).includes(retirementFence(current.generation)))
+      throw new Error('Server retirement is pending');
     await rename(
       join(root, UPDATE_JOURNAL_FILE),
       join(root, `update-journal-g${String(current.generation)}.json`),

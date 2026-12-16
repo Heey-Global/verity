@@ -725,16 +725,13 @@ export async function dockerStandbyPromotion(
       try {
         const committed = await readUpdateJournal(options.managedRoot);
         if (committed?.phase !== 'committed' || committed.updateId !== journal.updateId) return;
-        const operation = generationOperationId(journal.generation);
         await retireServers(
           options.managedRoot,
           docker,
           committed,
           () => gateway.status(),
           log,
-          () =>
-            options.standby?.requested(operation) === 'quiesced' &&
-            options.standby.acknowledged(operation) === 'quiesced',
+          options.standby,
         );
       } catch {
         log('Server retirement deferred');

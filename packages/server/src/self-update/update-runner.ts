@@ -1,4 +1,4 @@
-import { recoverRetirement } from './retirement.js';
+import { recoverRetirement, refreshRetirementFence } from './retirement.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DockerError, type DockerClient } from '../docker.js';
 import {
@@ -248,6 +248,7 @@ export function createUpdateRunner(options: UpdateRunnerOptions): UpdateRunner {
       let current = await readUpdateJournal(options.managedRoot);
       if (current === null) throw new Error('update journal disappeared before companion handoff');
       if (current.phase === 'committed') {
+        await refreshRetirementFence(options.managedRoot, options.docker, current);
         current = await advanceCompanionReconciliation(
           options.managedRoot,
           'committed',

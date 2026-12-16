@@ -67,6 +67,7 @@ function inspectFromSpec(id: string, spec: ContainerSpec, status: string): Conta
   return {
     id,
     running: status === 'running',
+    startedAt: new Date(1000).toISOString(),
     status,
     image: spec.image,
     labels: spec.labels,
