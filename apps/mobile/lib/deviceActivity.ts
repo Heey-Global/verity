@@ -50,6 +50,12 @@ export function deviceActivityLabel(
   return isInactiveDevice(device, now) ? `Last active ${date}` : `Active ${date}`;
 }
 
+/** Whether to list a device under Pending pairing. The device asking is in use by
+ *  definition, even before its first request is recorded, so it never is. */
+export function isPendingPairing(device: { pendingUntil?: number | null; isCurrent: boolean }) {
+  return device.pendingUntil != null && !device.isCurrent;
+}
+
 /** A pairing that has not connected yet, and how long until it lapses. */
 export function pendingPairingLabel(pendingUntil: number, now: number = Date.now()): string {
   const hours = Math.ceil((pendingUntil - now) / (60 * MINUTE));

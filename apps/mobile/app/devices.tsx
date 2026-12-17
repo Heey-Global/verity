@@ -42,7 +42,12 @@ import {
 import { settingsStyles as styles } from '../components/settings/settingsStyles';
 import { StatusPill } from '../components/StatusPill';
 import { createVerityClient } from '../lib/client';
-import { deviceActivityLabel, isInactiveDevice, pendingPairingLabel } from '../lib/deviceActivity';
+import {
+  deviceActivityLabel,
+  isInactiveDevice,
+  isPendingPairing,
+  pendingPairingLabel,
+} from '../lib/deviceActivity';
 import { createPairingUri } from '../lib/pairing';
 import { getBrowserSession, logoutBrowser } from '../lib/browserSession';
 import { getServerProfile } from '../lib/serverProfile';
@@ -295,12 +300,8 @@ function DevicesView({ client }: { client: VerityClient }) {
   // bare code, which the browser sign-in accepts as well but the app does not.
   const invitationIsLink = pairingInvitation?.link.startsWith('verity:') ?? false;
   // A pairing that never connected is not a device yet; it lapses on its own.
-  // The device asking is in use by definition, even before its first request is
-  // recorded, so it is never shown as pending.
-  const isPending = (device: PairedDevice): boolean =>
-    device.pendingUntil != null && !device.isCurrent;
-  const connected = devices.filter((device) => !isPending(device));
-  const pending = devices.filter(isPending);
+  const connected = devices.filter((device) => !isPendingPairing(device));
+  const pending = devices.filter(isPendingPairing);
 
   return (
     <SettingsScaffold title="Devices & Web Browsers" detail onRetry={load}>
@@ -498,11 +499,11 @@ function DeviceRow({
     if (submitted.current === stored) submitted.current = null;
   }
   const activity =
-    device.pendingUntil != null && !device.isCurrent
+    isPendingPairing(device) && device.pendingUntil != null
       ? pendingPairingLabel(device.pendingUntil)
       : deviceActivityLabel(device);
   // Still valid and removable like any other; the mark only draws the eye.
-  const inactive = device.pendingUntil == null && isInactiveDevice(device);
+  const inactive = !isPendingPairing(device) && isInactiveDevice(device);
   const icon = iconForDevice(device.label);
   const kind = icon === 'globe' ? 'Web Browser' : 'App';
   return (

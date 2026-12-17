@@ -10,8 +10,10 @@ Keychain (readable after the first unlock, never included in backups). A browser
 keeps one per server origin in the profile's local storage. When a device pairs,
 it sends the public key together with a signature over that one pairing
 attempt: the server id, the client's random enrollment id and a SHA-256 hash of
-the single-use invitation code. The server checks the signature before it spends
-the invitation, so a forged or replayed proof cannot use one up.
+the single-use invitation code. A proof that does not verify is ignored: the
+invitation still decides whether the device may pair, and it pairs as an entry
+of its own. Confirmations of the same installation are serialised, so two
+pairings racing each other still end with a single entry.
 
 A new pairing starts out **pending**. Its first authenticated request confirms
 it, and in the same database transaction the server deletes the confirmed

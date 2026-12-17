@@ -144,6 +144,13 @@ export class AuthTokenStore {
         return { confirmed: false, reason: 'already-confirmed' } as const;
       if (new Date(row.pending_until).getTime() <= now)
         return { confirmed: false, reason: 'expired' } as const;
+      // Two pairings of one installation confirming at once would each see the
+      // other still pending and keep both. Serialising per person and key lets
+      // the later one see the earlier as confirmed and replace it.
+      if (row.installation_key !== null)
+        await sql`select pg_advisory_xact_lock(hashtext(${`${row.user_id}\n${row.installation_key}`}))`.execute(
+          trx,
+        );
       const replaced =
         row.installation_key === null
           ? []

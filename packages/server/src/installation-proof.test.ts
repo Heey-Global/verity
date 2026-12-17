@@ -171,22 +171,32 @@ describe('installation proofs', () => {
     await app.close();
   });
 
-  it('refuses a forged or misdirected proof before the invitation is spent', async () => {
-    const { app, store, claimInvitation, enroll } = await harness();
+  it('pairs without the key when its proof does not verify, replacing nothing', async () => {
+    const { app, store, registry, enroll } = await harness();
     const device = installation();
-    const attempt = 'a'.repeat(32);
-    // Signed for another attempt, and an app proof replayed on the browser route.
-    expect((await enroll(attempt, device.prove(enrollMessage('z'.repeat(32))))).statusCode).toBe(
-      400,
+    const first = 'a'.repeat(32);
+    const original = await enroll(first, device.prove(enrollMessage(first)));
+    registry.touch(original.json<{ token: string }>().token);
+    await vi.waitFor(() => expect(store.rows[0]?.pendingUntil).toBeNull());
+
+    // The real public key, but signed for another attempt, and an app proof
+    // replayed on the browser route: neither proves anything, so the pairings
+    // stand as entries of their own and the original keeps working.
+    const forged = 'b'.repeat(32);
+    const forgedReply = await enroll(forged, device.prove(enrollMessage('z'.repeat(32))));
+    const replayed = 'c'.repeat(32);
+    const replayedReply = await enroll(replayed, device.prove(enrollMessage(replayed)), true);
+    expect([forgedReply.statusCode, replayedReply.statusCode]).toEqual([200, 200]);
+    registry.touch(forgedReply.json<{ token: string }>().token);
+    await vi.waitFor(() =>
+      expect(store.rows.find((row) => row.id === 'id-bbbbbbbb')?.pendingUntil).toBeNull(),
     );
-    expect((await enroll(attempt, device.prove(enrollMessage(attempt)), true)).statusCode).toBe(
-      400,
-    );
-    expect(claimInvitation).not.toHaveBeenCalled();
-    expect(store.rows).toEqual([]);
-    // Without a proof the device still pairs, as an entry of its own.
-    expect((await enroll(attempt)).statusCode).toBe(200);
-    expect(store.rows[0]?.installationKey).toBeNull();
+    expect(store.rows.map((row) => [row.id, row.installationKey])).toEqual([
+      ['id-aaaaaaaa', device.prove('x').publicKey],
+      ['id-bbbbbbbb', null],
+      ['id-cccccccc', null],
+    ]);
+    expect(registry.verify(original.json<{ token: string }>().token)).toBe(true);
     await app.close();
   });
 

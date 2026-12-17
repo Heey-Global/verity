@@ -120,10 +120,12 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
         ? { tokenId: credential.id }
         : { token: credential.token, tokenId: credential.id };
     }
-    // Checked before the invitation is claimed, so a bad proof never spends it.
-    if (
+    // A proof that does not verify is dropped, not refused: the key only counts
+    // once proven, and refusing would leave an installation whose proof keeps
+    // failing (a mismatched server id, a client bug) unable to pair at all.
+    const provenKey =
       installation !== undefined &&
-      !verifyInstallationProof(
+      verifyInstallationProof(
         installation,
         enrollmentProofMessage({
           serverId: pairing.identity().serverId,
@@ -132,9 +134,10 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
           browser,
         }),
       )
-    ) {
-      return reply.code(400).send({ error: 'invalid installation proof' });
-    }
+        ? installation.publicKey
+        : null;
+    if (installation !== undefined && provenKey === null)
+      request.log.warn('pairing installation proof did not verify; pairing without it');
     const invitation = pairing.claimInvitation(code);
     if (invitation === undefined) {
       pairingThrottle.recordFailure(request.ip);
@@ -146,7 +149,7 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
         credential.id,
         deviceLabel ?? null,
         browser,
-        installation?.publicKey ?? null,
+        provenKey,
       );
       pairingThrottle.recordSuccess(request.ip);
       if (browser) setBrowserSession(reply, enrolled.token);
