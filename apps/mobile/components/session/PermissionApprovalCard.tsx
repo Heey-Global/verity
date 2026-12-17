@@ -305,8 +305,9 @@ export function PermissionApprovalCard({
       ].some((parsed) => parsed !== null));
   const summary = permissionSummary(tool, input, { approvedForDelivery });
   const readable = useMemo(() => readableFields(input), [input]);
+  const coordination = tool === 'verity_session_coordinate';
   const subtitle =
-    packageInstall !== null
+    coordination || packageInstall !== null
       ? undefined
       : linked !== null
         ? spellOutBidiControls(`To ${linked.target}`)
@@ -428,7 +429,15 @@ export function PermissionApprovalCard({
       pinned
       leading={approvalLeading(tool)}
       collapsible={packageInstall === null && handoff === null}
-      title={handoff ? 'Send briefing?' : summary.title}
+      title={
+        coordination && fields?.operation === 'start'
+          ? 'Start linked session?'
+          : coordination && fields?.operation === 'link'
+            ? 'Link sessions?'
+            : handoff
+              ? 'Send briefing?'
+              : summary.title
+      }
       subtitle={subtitle}
       status={
         approvedForDelivery
@@ -624,6 +633,8 @@ export function PermissionApprovalCard({
         <MatrixSendPreview summary={matrix} />
       ) : gmail !== null ? (
         <GmailSendPreview summary={gmail} />
+      ) : coordination ? (
+        <PermissionRequestDetails input={input} inline stacked />
       ) : unread ? (
         <>
           <PermissionRequestDetails input={input} inline />

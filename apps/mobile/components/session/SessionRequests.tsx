@@ -10,8 +10,11 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
+  useLayoutEffect,
   useState,
   type ComponentProps,
+  type ComponentRef,
   type ReactNode,
 } from 'react';
 import {
@@ -151,8 +154,15 @@ export function PinnedApprovalStack({ children }: { children: ReactNode }) {
     return () => setCount((n) => n - 1);
   }, []);
   const single = count === 1;
+  const stack = useRef<ComponentRef<typeof ScrollView>>(null);
+  // A remaining card must not inherit the previous stack's scroll offset.
+  useLayoutEffect(() => {
+    if (single) stack.current?.scrollTo({ y: 0, animated: false });
+  }, [single]);
   return (
     <ScrollView
+      ref={stack}
+      bounces={!single}
       testID="pinned-approval-stack"
       nestedScrollEnabled
       keyboardShouldPersistTaps="handled"

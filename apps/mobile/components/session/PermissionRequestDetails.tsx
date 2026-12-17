@@ -16,14 +16,16 @@ import { Text } from '../ui';
 export function PermissionRequestDetails({
   input,
   inline = false,
+  stacked = false,
 }: {
   input: unknown;
   inline?: boolean;
+  stacked?: boolean;
 }) {
   const fields = useMemo(() => readableFields(input), [input]);
   const list = (
     <View testID="permission-request-details">
-      <ReadableFieldList fields={fields} />
+      <ReadableFieldList fields={fields} stacked={stacked} />
     </View>
   );
   return inline ? (
@@ -37,16 +39,25 @@ export function PermissionRequestDetails({
   );
 }
 
-export function ReadableFieldList({ fields }: { fields: readonly ReadableField[] }) {
+export function ReadableFieldList({
+  fields,
+  stacked = false,
+}: {
+  fields: readonly ReadableField[];
+  stacked?: boolean;
+}) {
   return (
     <View style={styles.fields}>
       {fields.map((field, index) => (
-        <View key={`${String(index)}:${field.label}`} style={styles.field}>
-          <Text variant="footnote" tone="muted" style={styles.label}>
+        <View
+          key={`${String(index)}:${field.label}`}
+          style={stacked ? styles.stacked : styles.field}
+        >
+          <Text variant="footnote" tone="muted" style={stacked ? undefined : styles.label}>
             {field.label}
           </Text>
-          <View style={styles.value}>
-            <Value value={field.value} />
+          <View style={stacked ? undefined : styles.value}>
+            <Value stacked={stacked} value={field.value} />
           </View>
         </View>
       ))}
@@ -54,7 +65,7 @@ export function ReadableFieldList({ fields }: { fields: readonly ReadableField[]
   );
 }
 
-function Value({ value }: { value: ReadableValue }) {
+function Value({ value, stacked }: { value: ReadableValue; stacked: boolean }) {
   if (value.kind === 'text')
     return value.code ? (
       <Text variant="code" style={styles.code} selectable>
@@ -74,7 +85,7 @@ function Value({ value }: { value: ReadableValue }) {
               {`${String(index + 1)}.`}
             </Text>
             <View style={styles.value}>
-              <Value value={item} />
+              <Value value={item} stacked={stacked} />
             </View>
           </View>
         ))}
@@ -82,7 +93,7 @@ function Value({ value }: { value: ReadableValue }) {
     );
   return (
     <View style={styles.group}>
-      <ReadableFieldList fields={value.fields} />
+      <ReadableFieldList fields={value.fields} stacked={stacked} />
     </View>
   );
 }
@@ -91,6 +102,7 @@ const styles = StyleSheet.create((theme) => ({
   details: { maxHeight: 240, flexGrow: 0, marginVertical: theme.spacing.sm },
   inline: { marginVertical: theme.spacing.sm },
   fields: { gap: theme.spacing.sm },
+  stacked: { flexDirection: 'column', gap: theme.spacing.xxs },
   field: { flexDirection: 'row', gap: theme.spacing.md, alignItems: 'flex-start' },
   // Level with the value's first line, whose type is a step larger.
   label: { width: 120, paddingTop: theme.spacing.xxs },
