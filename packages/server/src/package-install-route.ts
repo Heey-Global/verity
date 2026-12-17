@@ -64,6 +64,7 @@ const inputSchema = z.object({
   minimumAgeDays: z.number().finite().min(3).max(3650).optional(),
   installToken: z.string().uuid().optional(),
   approvalToken: z.string().uuid().optional(),
+  issueApprovalToken: z.boolean().optional(),
 });
 
 interface SetupGrant {
@@ -372,17 +373,19 @@ export function registerPackageInstallRoute(
               body.sessionId,
               `Release-age exception approved for this installation only · ${[...exceptions].join(', ')}`,
             );
-            while (approvals.size >= EXCEPTION_FOLLOW_UP_LIMIT)
-              approvals.delete(approvals.keys().next().value!);
-            approvalToken = randomUUID();
-            approvals.set(approvalToken, {
-              sourceToken: token,
-              projectId,
-              containerGeneration: binding.containerGeneration,
-              sessionId: body.sessionId,
-              scope,
-              expires: Date.now() + EXCEPTION_FOLLOW_UP_TTL_MS,
-            });
+            if (body.issueApprovalToken) {
+              while (approvals.size >= EXCEPTION_FOLLOW_UP_LIMIT)
+                approvals.delete(approvals.keys().next().value!);
+              approvalToken = randomUUID();
+              approvals.set(approvalToken, {
+                sourceToken: token,
+                projectId,
+                containerGeneration: binding.containerGeneration,
+                sessionId: body.sessionId,
+                scope,
+                expires: Date.now() + EXCEPTION_FOLLOW_UP_TTL_MS,
+              });
+            }
           }
         }
         if (controller.signal.aborted || !(await authorized())) return { action: 'cancel' };

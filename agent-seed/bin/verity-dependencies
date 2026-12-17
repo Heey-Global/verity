@@ -1618,6 +1618,9 @@ async function main(action, repository, root) {
         child.on('close', (code, signal) => done({ code, signal }));
       });
       child = undefined;
+      // Taken out of the stage before any failure check, so no path leaves it behind.
+      const approvalToken = read(approvalFile)?.trim();
+      rmSync(approvalFile, { force: true });
       if (cancelled || result.signal || result.code !== 0)
         throw new Error(
           `Central dependency preparation ${cancelled || result.signal ? 'interrupted' : 'failed'} (${cancelled ?? result.signal ?? result.code}); incomplete files are not reusable.`,
@@ -1637,9 +1640,11 @@ async function main(action, repository, root) {
       // Verify publication policy against the original session before making the
       // inventory available. The npm wrapper also verifies before downloading; its
       // approval token only spares a second card, the server still checks in full.
-      const approvalToken = read(approvalFile)?.trim();
-      rmSync(approvalFile, { force: true });
-      await verify(approvalToken || undefined);
+      await verify(
+        approvalToken && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(approvalToken)
+          ? approvalToken
+          : undefined,
+      );
       try {
         recordPreparation(cacheRoot, measureTrees([stage], { phase: 'preparation history' }));
       } catch {

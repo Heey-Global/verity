@@ -220,7 +220,12 @@ async function main() {
   // The dependency helper's follow-up check presents the approval of the install it
   // prepared, so the same release-age exception is not asked for twice. Both belong
   // to this invocation only; a nested npm must neither redeem nor record them.
-  const approvalToken = process.env.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN;
+  // A malformed token must fall back to a card, not fail the request's validation.
+  const approvalToken = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(
+    process.env.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN ?? '',
+  )
+    ? process.env.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN
+    : undefined;
   const approvalFile = process.env.VERITY_NPM_EXCEPTION_APPROVAL_FILE;
   delete environment.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN;
   delete environment.VERITY_NPM_EXCEPTION_APPROVAL_FILE;
@@ -428,6 +433,8 @@ async function main() {
         packages: lock.packages,
         minimumAgeDays,
         ...(approvalToken ? { approvalToken } : {}),
+        // Only the dependency helper redeems approvals; other installs mint none.
+        ...(approvalFile ? { issueApprovalToken: true } : {}),
       });
       if (checked.action === 'cancel')
         throw new Error(

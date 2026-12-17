@@ -245,7 +245,10 @@ describe('package install wrapper', () => {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
     }
-    expect(f.calls.find((call) => call.action === 'verify')?.approvalToken).toBe(presented);
+    expect(f.calls.find((call) => call.action === 'verify')).toMatchObject({
+      approvalToken: presented,
+      issueApprovalToken: true,
+    });
     expect(readFileSync(approvalFile, 'utf8')).toBe(issued);
     const executed = JSON.parse(readFileSync(f.marker, 'utf8'));
     expect(executed.approvalFile).toBeUndefined();

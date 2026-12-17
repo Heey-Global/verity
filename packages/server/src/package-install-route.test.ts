@@ -181,11 +181,13 @@ describe('package install broker', () => {
     const f = fixture('protected', true, packageMetadata('2030-01-01T00:00:00Z'));
     f.prompt.mockResolvedValue(allow('install'));
     type Verified = { action: string; installToken?: string; approvalToken?: string };
-    const first = (await f.post(verifyInput)).json<Verified>();
+    // Ordinary installs mint nothing a later command could redeem.
+    expect((await f.post(verifyInput)).json<Verified>().approvalToken).toBeUndefined();
+    const first = (await f.post({ ...verifyInput, issueApprovalToken: true })).json<Verified>();
     expect(first.action).toBe('continue');
     expect(first.approvalToken).toMatch(/^[0-9a-f-]{36}$/u);
-    expect(f.prompt).toHaveBeenCalledOnce();
-    expect(f.notice).toHaveBeenCalledOnce();
+    expect(f.prompt).toHaveBeenCalledTimes(2);
+    expect(f.notice).toHaveBeenCalledTimes(2);
 
     const followUp = (
       await f.post({ ...verifyInput, approvalToken: first.approvalToken })
@@ -195,24 +197,26 @@ describe('package install broker', () => {
     expect(npmInstallGrant(followUp.installToken!)?.policy.exceptions).toEqual(
       new Set(['example@1.0.0']),
     );
-    expect(f.prompt).toHaveBeenCalledOnce();
-    expect(f.notice).toHaveBeenCalledOnce();
+    expect(f.prompt).toHaveBeenCalledTimes(2);
+    expect(f.notice).toHaveBeenCalledTimes(2);
 
     // Redeemed: the same token now asks again like any other installation.
     await f.post({ ...verifyInput, approvalToken: first.approvalToken });
-    expect(f.prompt).toHaveBeenCalledTimes(2);
+    expect(f.prompt).toHaveBeenCalledTimes(3);
 
     // A token never covers a different policy, and an unknown one is not trusted.
-    const second = (await f.post(verifyInput)).json<Verified>();
+    const second = (await f.post({ ...verifyInput, issueApprovalToken: true })).json<Verified>();
     await f.post({ ...verifyInput, minimumAgeDays: 7, approvalToken: second.approvalToken });
     await f.post({ ...verifyInput, approvalToken: '00000000-0000-4000-8000-000000000000' });
-    expect(f.prompt).toHaveBeenCalledTimes(5);
+    expect(f.prompt).toHaveBeenCalledTimes(6);
   });
 
   it('expires an unredeemed exception approval', async () => {
     const f = fixture('protected', true, packageMetadata('2030-01-01T00:00:00Z'));
     f.prompt.mockResolvedValue(allow('install'));
-    const first = (await f.post(verifyInput)).json<{ approvalToken: string }>();
+    const first = (await f.post({ ...verifyInput, issueApprovalToken: true })).json<{
+      approvalToken: string;
+    }>();
     const clock = vi
       .spyOn(Date, 'now')
       .mockReturnValue(Date.now() + EXCEPTION_FOLLOW_UP_TTL_MS + 1);

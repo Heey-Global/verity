@@ -76,7 +76,8 @@ process.exit(result.status ?? 1);
   return { f, installed, presented };
 }
 
-describe('central preparation release-age approval', () => {
+// Each case prepares a real central inventory twice; that takes most of the default budget.
+describe('central preparation release-age approval', { timeout: 60_000 }, () => {
   it('presents the approval of the prepared install to its follow-up verification', () => {
     const token = '11111111-1111-4111-8111-111111111111';
     const { f, installed, presented } = prepare(token);
