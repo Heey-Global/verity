@@ -30,7 +30,19 @@ it('imports and releases one built-in value for HTTP, environment and file witho
           mode: 0o600,
           flag: 'wx',
         });
-        const result = await run('/usr/bin/sha256sum', [path], { env: {} });
+        // The Linux canary runs sha256sum. Local hosts may lack GNU coreutils.
+        const result = await run(
+          process.execPath,
+          [
+            '--input-type=module',
+            '-e',
+            `import { createHash } from 'node:crypto';
+             import { readFileSync } from 'node:fs';
+             console.log(createHash('sha256').update(readFileSync(process.argv[1])).digest('hex'));`,
+            path,
+          ],
+          { env: {} },
+        );
         return { exitCode: 0, ...result };
       }
       expect(input.entryScript?.path).toBe(resolve(script));
