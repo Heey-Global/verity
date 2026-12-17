@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createForgejoForgeAdapter } from './brokered-forge-forgejo.js';
 import { createGhcrForgeAdapter } from './brokered-forge-ghcr.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -549,6 +550,73 @@ describe('Code permission of the person a request acts for', () => {
     });
     expect(await writes(h.port)).toEqual([200, 200, 200]);
     expect(h.received).toHaveLength(3);
+  });
+
+  it('updates a local ref only with Code and blocks the next update after revocation', async () => {
+    const repo = join(dir, 'target.git');
+    const git = (args: string[], input: string | Buffer = '') =>
+      execFileSync('git', args, {
+        input,
+        cwd: dir,
+        env: {
+          PATH: process.env.PATH,
+          GIT_DEFAULT_HASH: 'sha1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_CONFIG_NOSYSTEM: '1',
+        },
+      });
+    git(['init', '--bare', '-b', 'main', repo]);
+    git(['init', '-b', 'main', 'src']);
+    const src = (...args: string[]) =>
+      git(['-C', 'src', ...args])
+        .toString()
+        .trim();
+    let allowed = false;
+    const h = await harness(
+      async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        res.end(git(['receive-pack', '--stateless-rpc', repo], Buffer.concat(chunks)));
+      },
+      { ...lena, mayWriteCode: async (p, u) => allowed && p === 'p1' && u === 'lena' },
+    );
+    const commit = () => {
+      src(
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'test',
+      );
+      return src('rev-parse', 'HEAD');
+    };
+    // Send a receive-pack command and its pack through the same sandbox capability each time.
+    const update = (old: string, id: string) => {
+      const line = old + ' ' + id + ' refs/heads/main\0report-status\n';
+      const pack = git(['-C', 'src', 'pack-objects', '--stdout', '--revs'], id + '\n');
+      return call(
+        h.port,
+        '/acme/app.git/git-receive-pack',
+        undefined,
+        'github.com',
+        Buffer.concat([
+          Buffer.from((line.length + 4).toString(16).padStart(4, '0') + line + '0000'),
+          pack,
+        ]),
+      );
+    };
+    const id = commit(),
+      zero = '0'.repeat(40);
+    expect((await update(zero, id)).status).toBe(403);
+    expect(h.received).toHaveLength(0);
+    allowed = true;
+    expect((await update(zero, id)).body).toContain('ok refs/heads/main');
+    allowed = false;
+    expect((await update(id, commit())).status).toBe(403);
+    expect(git(['-C', repo, 'rev-parse', 'refs/heads/main']).toString().trim()).toBe(id);
   });
 
   it('keeps the plain refusal when the project policy, not Code, forbids the write', async () => {
