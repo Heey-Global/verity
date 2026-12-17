@@ -52,12 +52,16 @@ it('counts distinct paths separately from reports and excludes dry runs from rem
             path: '/secret',
             reason: 'Retirement remote verification failed [network]; worktree retained',
           })
-          .concat({ path: '/secret', reason: 'https://private/token' }),
+          .concat({
+            path: '/secret',
+            reason: '[unclassified-cache-blocker] Details withheld https://private/token',
+          }),
       },
     },
     observedAt,
   );
   expect(data.blockers[0]).toMatchObject({ reason: 'git-network', objects: 1, reports: 3 });
+  expect(data.blockers[1]?.reason).toBe('other');
   expect(data.cycles[0]?.removed).toBeNull();
   expect(JSON.stringify(data)).not.toMatch(/secret|private|token/);
 });

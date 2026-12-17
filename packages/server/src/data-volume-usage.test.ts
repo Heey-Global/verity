@@ -658,7 +658,7 @@ it('accounts for checkpoint-named directories and bounds active directory descri
   const root = mkdtempSync(join(tmpdir(), 'bounded-volume-'));
   directories.push(root);
   const dir = join(root, 'runner-cache-cycle.json');
-  mkdirSync(join(dir, ...Array(70).fill('x')), { recursive: true });
+  mkdirSync(join(dir, ...Array<string>(70).fill('x')), { recursive: true });
   writeFileSync(join(dir, 'payload'), Buffer.alloc(65536, 1));
   const usage = new DataVolumeUsage({ root, persist: true });
   await usage.runOnce();

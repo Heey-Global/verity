@@ -337,29 +337,7 @@ export class RunnerCacheStorage {
             const response = cacheMaintenanceResponse.parse(
               await this.deps.request(runtime.projectId, sessionIds, this.maxBytes),
             );
-            this.retries.delete(runtime.projectId);
-            if (response.maintenancePending) {
-              this.pendingProjects.add(runtime.projectId);
-              // Move each serviced project to the back of the live continuation queue.
-              this.livePending.delete(runtime.projectId);
-              this.livePending.add(runtime.projectId);
-            } else {
-              this.pendingProjects.delete(runtime.projectId);
-              this.livePending.delete(runtime.projectId);
-            }
             const project = response.report;
-            if (!response.maintenancePending) coverage.pending--;
-            rememberRunnerSample(coverage, {
-              project: evidenceId(runtime.projectId),
-              sharedBytes: project.sharedBytes,
-              legacyBytes: project.legacyBytes,
-              observedAt: project.observedAt,
-              complete:
-                !response.maintenancePending &&
-                project.usageComplete &&
-                project.sharedBytes !== null &&
-                project.legacyBytes !== null,
-            });
             const sharedBytes =
               report.sharedBytes === null || project.sharedBytes === null
                 ? null
@@ -378,6 +356,28 @@ export class RunnerCacheStorage {
               // Never publish rounded totals as measured bytes.
               throw new Error('Runner cache accounting exceeds safe integer range');
             }
+            this.retries.delete(runtime.projectId);
+            if (response.maintenancePending) {
+              this.pendingProjects.add(runtime.projectId);
+              // Move each serviced project to the back of the live continuation queue.
+              this.livePending.delete(runtime.projectId);
+              this.livePending.add(runtime.projectId);
+            } else {
+              this.pendingProjects.delete(runtime.projectId);
+              this.livePending.delete(runtime.projectId);
+            }
+            if (!response.maintenancePending) coverage.pending--;
+            rememberRunnerSample(coverage, {
+              project: evidenceId(runtime.projectId),
+              sharedBytes: project.sharedBytes,
+              legacyBytes: project.legacyBytes,
+              observedAt: project.observedAt,
+              complete:
+                !response.maintenancePending &&
+                project.usageComplete &&
+                project.sharedBytes !== null &&
+                project.legacyBytes !== null,
+            });
             report.sharedBytes = sharedBytes;
             report.legacyBytes = legacyBytes;
             report.removedBytes = removedBytes;

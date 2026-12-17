@@ -10,7 +10,7 @@ import type {
   SessionStoragePassSummary,
 } from './session-storage.js';
 
-type Sample = { bytes: number; linked: number; complete: boolean };
+type Sample = { bytes: number; linked: number; links?: Map<string, number>; complete: boolean };
 // Groups may overlap. These are associated worktree sizes, never deletion estimates.
 export function blockerUsage(report: SessionStorageReport) {
   const reports = new Map<string, number>();
@@ -25,6 +25,7 @@ export function blockerUsage(report: SessionStorageReport) {
   return {
     truncated: report.earlierTruncated === true || groups.size > 100,
     groups: [...groups].slice(0, 100).map(([reason, paths]) => {
+      const seen = new Set<string>();
       let measured = 0,
         sampledBytes = 0,
         linkedBytes = 0;
@@ -38,7 +39,14 @@ export function blockerUsage(report: SessionStorageReport) {
           parent = dirname(parent);
         if (paths.has(parent) && report.samples?.has(parent) && parent !== path) continue;
         sampledBytes += sample.bytes;
-        linkedBytes += sample.linked;
+        const links = (sample as Sample).links;
+        if (!links) linkedBytes += sample.linked;
+        else
+          for (const [key, bytes] of links)
+            if (!seen.has(key)) {
+              seen.add(key);
+              linkedBytes += bytes;
+            }
       }
       return {
         reason,
@@ -67,14 +75,26 @@ export async function sampleUsage(
   );
   let dependencies = 0,
     total = 0;
+  let entries = 0;
+  const active: Sample[] = [];
   const walk = async (path: string, inDependencies: boolean, sample: Sample): Promise<void> => {
     deadline.throwIfAborted();
     const stat = await lstat(path, { bigint: true });
     const bytes = Number(stat.blocks) * 512;
     if (!stat.isDirectory() && stat.nlink > 1n) {
-      // Count linked names separately, outside all potentially exclusive totals.
-      sample.linked += bytes;
       const key = String(stat.dev) + ':' + String(stat.ino);
+      for (const target of active) {
+        target.links ??= new Map();
+        if (target.links.has(key)) continue;
+        if (entries >= linkedLimit) {
+          omitted++;
+          report.usageComplete = false;
+          break;
+        }
+        entries++;
+        target.links.set(key, bytes);
+        target.linked += bytes;
+      }
       const counted = linked.get(key);
       if (counted !== undefined) {
         if (inDependencies && !counted) {
@@ -100,12 +120,12 @@ export async function sampleUsage(
         const measure = targets.has(child);
         const startBytes = sample.bytes;
         const startOmitted = omitted;
-        const startLinked = sample.linked;
+        if (measure) active.push({ bytes: 0, linked: 0, complete: false });
         await walk(child, inDependencies || entry.name === 'node_modules', sample);
         if (measure)
           samples.set(child, {
+            ...active.pop()!,
             bytes: sample.bytes - startBytes,
-            linked: sample.linked - startLinked,
             complete: startOmitted === omitted,
           });
       }
@@ -141,6 +161,8 @@ export async function sampleUsage(
         report.usageComplete = false;
         continue;
       }
+      active.length = 0;
+      active.push(sample);
       await walk(path, false, sample);
       sample.complete = before === omitted;
     } catch {

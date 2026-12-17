@@ -225,7 +225,15 @@ it('does not count a deferred orphan inventory as a finished cleanup', () =>
       typeof sessions.lastReport
     >['coverage'] & { deferredProjects: number };
     await history.record('sessions');
-    expect((await history.snapshot())?.hours).toMatchObject([{ cycles: 0, partial: true }]);
+    expect((await history.snapshot())?.hours).toMatchObject([
+      {
+        cycles: 0,
+        partial: true,
+        removedTrees: 1,
+        removedDependencies: 1,
+        dependencyAllocation: 32,
+      },
+    ]);
   }));
 it('expires an overflow gap after retention', () =>
   fixture(async (root) => {
@@ -267,4 +275,40 @@ it('does not report healthy reserves without host measurements', () =>
     const snapshot = await history.snapshot();
     expect(snapshot?.host).toEqual([]);
     expect(snapshot?.reserveAlert).not.toBe(false);
+  }));
+it('assigns delayed runner events to the end of the pass', () =>
+  fixture(async (root) => {
+    const ended = Date.now() - 2 * hour;
+    const observedAt = new Date(ended).toISOString();
+    const { build } = setup(root);
+    const history = new StorageHistory({
+      root,
+      build,
+      sessions: undefined,
+      volume: undefined,
+      docker: () => undefined,
+      runner: {
+        lastReport: { observedAt, removedBytes: 32, coverage: { endedAt: observedAt } },
+      } as import('./runner-cache-storage.js').RunnerCacheStorage,
+    });
+    await history.record('runner');
+    expect((await history.snapshot())?.hours).toMatchObject([
+      { at: Math.floor(ended / hour) * hour, cacheRemoved: 32 },
+    ]);
+  }));
+it('rejects unaligned buckets before appending', () =>
+  fixture(async (root) => {
+    await setup(root).history.record('sessions');
+    const path = join(root, 'storage-history.json');
+    const saved = JSON.parse(await readFile(path, 'utf8')) as {
+      hours: { at: number; cycles: number }[];
+    };
+    saved.hours = Array.from({ length: 720 }, (_, i) => ({
+      at: Math.floor(Date.now() / hour) * hour - hour + i,
+      cycles: 0,
+    }));
+    await writeFile(path, JSON.stringify(saved));
+    const { history } = setup(root);
+    await history.record('sessions');
+    expect((await history.snapshot())?.hours).toHaveLength(1);
   }));

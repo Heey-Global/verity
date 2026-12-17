@@ -348,8 +348,12 @@ it('counts linked allocation once across roots and samples dependency blockers',
     } as import('./session-storage.js').SessionStorageReport;
     await sampleUsage([other, workspace], report);
     expect(report.samples?.get(nested)?.complete).toBe(true);
+    expect(report.samples?.get(nested)?.linked).toBe(statSync(file).blocks * 512);
     report.blockers.push({ path: workspace, reason: 'held' });
     const { blockerUsage } = await import('./session-storage-usage.js');
+    report.blockers.push({ path: other, reason: 'held' });
+    expect(blockerUsage(report).groups[0]!.linkedBytes).toBe(statSync(file).blocks * 512);
+    report.blockers.pop();
     expect(blockerUsage(report).groups[0]!.sampledBytes).toBe(
       report.samples!.get(workspace)!.bytes,
     );

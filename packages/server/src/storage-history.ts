@@ -192,11 +192,20 @@ export class StorageHistory {
         observedAt: session.observedAt,
         endedAt: session.coverage?.passEndedAt,
         dryRun: session.dryRun,
+        finished: session.completed,
         completed: session.completed && !session.coverage?.deferredProjects,
         cycle: session.cycle && { ...session.cycle },
       },
-      cache: cache && { observedAt: cache.observedAt, removedBytes: cache.removedBytes },
-      gc: gc && { observedAt: gc.observedAt, measuredFreeBytesDelta: gc.measuredFreeBytesDelta },
+      cache: cache && {
+        endedAt: cache.coverage?.endedAt,
+        observedAt: cache.observedAt,
+        removedBytes: cache.removedBytes,
+      },
+      gc: gc && {
+        endedAt: gc.endedAt,
+        observedAt: gc.observedAt,
+        measuredFreeBytesDelta: gc.measuredFreeBytesDelta,
+      },
       v,
     };
   }
@@ -259,13 +268,16 @@ export class StorageHistory {
         const saved = journal.parse(await readBoundedJson(this.file, limit));
         if (
           saved.volume === id &&
-          saved.hours.every((h, i) => h.at <= Date.now() && (!i || h.at > saved.hours[i - 1]!.at))
+          saved.hours.every(
+            (h, i) =>
+              h.at % hour === 0 && h.at <= Date.now() && (!i || h.at > saved.hours[i - 1]!.at),
+          )
         ) {
           this.bytes = (await lstat(this.file)).blocks * 512;
           this.state = saved;
           return;
         }
-        this.issue = 'volume-changed';
+        this.issue = saved.volume === id ? 'invalid' : 'volume-changed';
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.issue = 'invalid';
       }
@@ -284,7 +296,8 @@ export class StorageHistory {
     this.issue = null;
     if (localSample(root, build, null).id !== id) throw new Error('Volume changed');
     await this.load(id);
-    const finished = session?.endedAt ? Date.parse(session.endedAt) : now;
+    const end = session?.endedAt ?? cache?.endedAt ?? gc?.endedAt;
+    const finished = end ? Date.parse(end) : now;
     const at = Math.floor(Math.min(now, finished) / hour) * hour;
     if (at <= now - 720 * hour) return;
     const state = this.state!;
@@ -307,10 +320,12 @@ export class StorageHistory {
         row.passAt = key;
         row.passes = (row.passes ?? 0) + 1;
         row.partial = !session.completed;
-        if (session.completed && session.cycle) {
-          row.cycles++;
-          row.cycleAt = session.endedAt ? Date.parse(session.endedAt) : now;
-          row.firstCycleAt ??= row.cycleAt;
+        if (session.finished && session.cycle) {
+          if (session.completed) {
+            row.cycles++;
+            row.cycleAt = session.endedAt ? Date.parse(session.endedAt) : now;
+            row.firstCycleAt ??= row.cycleAt;
+          }
           row.removedTrees = (row.removedTrees ?? 0) + session.cycle.worktreesRetired;
           row.removedDependencies =
             (row.removedDependencies ?? 0) + session.cycle.dependenciesRemoved;
