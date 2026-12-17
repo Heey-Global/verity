@@ -342,7 +342,7 @@ import {
   writeFile as writeFile2
 } from "node:fs/promises";
 import { lstatSync as lstatSync2, readFileSync, realpathSync } from "node:fs";
-import { join as join5, resolve as resolve2 } from "node:path";
+import { basename, join as join5, resolve as resolve2 } from "node:path";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/session-home.mjs
 import { spawn as spawn3 } from "node:child_process";
@@ -2961,6 +2961,8 @@ function trustedCliLaunchSpec(request, options) {
     "--loading",
     request.entrySandbox.loading,
     ...request.entrySandbox.loading === "dynamic" ? ["--dynamic-root", request.entrySandbox.dynamicRoot] : [],
+    // Node opens the public OpenSSL configuration before the script runs.
+    ...["node", "nodejs"].includes(basename(request.command)) ? nodeRuntimeRoots() : [],
     ...request.secrets.flatMap(
       (secret) => secret.injection === "file" ? ["--secret", trustedCliSecretPath(secret.name, options, request.correlationId)] : []
     ),

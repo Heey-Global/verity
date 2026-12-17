@@ -17,7 +17,7 @@ import {
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { CAPACITY_LEASE_ROOT } from './capacity-leases.mjs';
 import { EGRESS_PROXY_UNAVAILABLE_ERROR, trustedCliEgressProxyEnv } from './egress-proxy.mjs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import {
   DEFAULT_SCRIPT_SANDBOX_PATH,
   DEFAULT_WORKTREE_ROOT,
@@ -1318,6 +1318,8 @@ export function trustedCliLaunchSpec(request, options) {
           ...(request.entrySandbox.loading === 'dynamic'
             ? ['--dynamic-root', request.entrySandbox.dynamicRoot]
             : []),
+          // Node opens the public OpenSSL configuration before the script runs.
+          ...(['node', 'nodejs'].includes(basename(request.command)) ? nodeRuntimeRoots() : []),
           ...request.secrets.flatMap((secret) =>
             secret.injection === 'file'
               ? ['--secret', trustedCliSecretPath(secret.name, options, request.correlationId)]

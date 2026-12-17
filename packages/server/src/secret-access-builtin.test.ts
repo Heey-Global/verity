@@ -28,7 +28,11 @@ vi.mock('@verity/vault', async (original) => {
   };
 });
 
-import { SecretSafeOutdatedError } from '@verity/vault';
+import {
+  restrictedHttpRequestHash,
+  SecretSafeOutdatedError,
+  type useSecretHttp,
+} from '@verity/vault';
 
 import type { ProjectBuiltinSecret, ProjectDopplerBinding } from './doppler-secret-reference.js';
 import { assertBuiltinSnapshotUsage, createBuiltinSecretReader } from './project-secret-sources.js';
@@ -126,6 +130,37 @@ describe('built-in secrets through the Safe (ADR 0035)', () => {
       }),
     );
   });
+
+  it.each([true, false])(
+    'honors the built-in HTTP approval decision (%s) only for the approved request',
+    async (allowed) => {
+      const { access } = setup();
+      const consumeApproval = vi
+        .fn<(hash: string) => Promise<boolean>>()
+        .mockResolvedValue(allowed);
+      const hash = restrictedHttpRequestHash(request);
+      safe.useSecretHttp.mockImplementationOnce(
+        async ({ authorize }: Parameters<typeof useSecretHttp>[0]) => {
+          expect(
+            await authorize(
+              restrictedHttpRequestHash({ ...request, url: 'https://api.example.com/other' }),
+            ),
+          ).toBe(false);
+          expect(consumeApproval).not.toHaveBeenCalled();
+          expect(await authorize(hash)).toBe(allowed);
+          return { status: 200, body: null };
+        },
+      );
+      await access.useHttp({
+        request,
+        projectId: 'p1',
+        ...person,
+        bindings: [builtin],
+        consumeApproval,
+      });
+      expect(consumeApproval).toHaveBeenCalledExactlyOnceWith(hash);
+    },
+  );
 
   it('hands the Safe the statement signed on a device, which only the Safe can check', async () => {
     const { access } = setup();
@@ -372,35 +407,56 @@ describe('the check when a built-in secret is read for use', () => {
     );
   });
 
-  it('rechecks mixed-source rights at the shared managed launch before releasing any value', async () => {
-    const sources = [doppler, builtin];
-    const bindings = [
-      { env: 'TOKEN', secretAlias: 'API_TOKEN' },
-      { env: 'DATABASE', secretAlias: 'acme/prd/DB_URL' },
-    ];
-    const authority = (
-      await managedDevServerDeliverySnapshot(NO_SECRET_DESTINATIONS, sources, bindings)
-    ).authority;
-    const { store } = reader({ row: { ...row, usage: 'everyone' }, canCode: false });
-    const release = vi.fn<ReturnType<typeof setup>['access']['release']>();
-    const launch = createManagedDevServerSecretResolver({
-      placeholders: NO_DEV_SERVER_PLACEHOLDERS,
-      destinations: NO_SECRET_DESTINATIONS,
-      getProjectBindings: async () => sources,
-      secretAccess: { release, recordUse: undefined },
-      authorizeBuiltinSnapshot: (projectId, snapshot, caller) =>
-        assertBuiltinSnapshotUsage(
-          store,
-          projectId,
-          snapshot,
-          'userId' in caller ? caller.userId : null,
-        ),
-    });
-    await expect(launch('p1', bindings, authority, 'user-1', 'instance-1')).rejects.toThrow(
-      'No server was started',
-    );
-    expect(release).not.toHaveBeenCalled();
-  });
+  it.each([
+    { rule: 'everyone', secret: { ...row, usage: 'everyone' as const }, revoked: 'code' },
+    { rule: 'code', secret: row, revoked: 'code' },
+    { rule: 'owner', secret: personal, revoked: 'execute' },
+  ])(
+    'rechecks $rule and Code on mixed restarts before releasing either source',
+    async ({ secret, revoked }) => {
+      const sources = [doppler, builtin];
+      // Doppler comes first so checking built-in rights lazily would leak the first value.
+      const bindings = [
+        { env: 'DATABASE', secretAlias: 'acme/prd/DB_URL' },
+        { env: 'TOKEN', secretAlias: 'API_TOKEN' },
+      ];
+      const { authority } = await managedDevServerDeliverySnapshot(
+        NO_SECRET_DESTINATIONS,
+        sources,
+        bindings,
+      );
+      const { store, hasProjectPermission } = reader({ row: secret });
+      const release = vi
+        .fn<ReturnType<typeof setup>['access']['release']>()
+        .mockImplementation(async (_sources, { reference }) => Buffer.from(reference));
+      const deliver = vi.fn(NO_DEV_SERVER_PLACEHOLDERS.deliver);
+      const launch = createManagedDevServerSecretResolver({
+        placeholders: { ...NO_DEV_SERVER_PLACEHOLDERS, deliver },
+        destinations: NO_SECRET_DESTINATIONS,
+        getProjectBindings: async () => sources,
+        secretAccess: { release, recordUse: undefined },
+        authorizeBuiltinSnapshot: (projectId, snapshot, caller) =>
+          assertBuiltinSnapshotUsage(
+            store,
+            projectId,
+            snapshot,
+            'userId' in caller ? caller.userId : null,
+          ),
+      });
+      const restart = () => launch('p1', bindings, authority, 'user-1', 'instance-1');
+      await expect(restart()).resolves.toEqual(
+        bindings.map(({ env, secretAlias }) => ({ env, value: secretAlias })),
+      );
+      release.mockClear();
+      deliver.mockClear();
+      hasProjectPermission.mockImplementation(
+        async (_user, _project, permission) => permission !== revoked,
+      );
+      await expect(restart()).rejects.toThrow('No server was started');
+      expect(deliver).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+    },
+  );
 
   it('only serves project-owned secrets to personless work in an unshared project', async () => {
     const work = { ...input, person: { userId: null } };

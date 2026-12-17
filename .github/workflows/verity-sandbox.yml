@@ -287,6 +287,16 @@ jobs:
           cache-from: type=gha,scope=verity-sandbox-${{ matrix.architecture }}
           cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=verity-sandbox-{0},ignore-error=true', matrix.architecture) || '' }}
 
+      - name: Build and check the sandbox without the Doppler CLI
+        if: matrix.architecture == 'amd64'
+        run: |
+          set -euo pipefail
+          image="$SMOKE_IMAGE-no-doppler"
+          trap 'docker image rm -f "$image" >/dev/null 2>&1 || true' EXIT
+          docker buildx build --builder verity-ci-bounded-v1 --load \
+            --build-arg INSTALLDOPPLER=false --file deploy/verity-sandbox.Dockerfile -t "$image" .
+          docker run --rm --entrypoint=bash "$image" -lc 'if command -v doppler; then exit 1; fi'
+
       - name: Smoke-test image
         shell: bash
         run: |

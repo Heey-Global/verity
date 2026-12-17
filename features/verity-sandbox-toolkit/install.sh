@@ -6,7 +6,7 @@
 # $_REMOTE_USER_HOME, never a hard-coded /home/dev.
 #
 # Options arrive as devcontainer-injected env vars (uppercased option ids):
-#   TZ, INSTALLCLAUDE, CLAUDECODEVERSION, GHVERSION, DOPPLERVERSION,
+#   TZ, INSTALLCLAUDE, CLAUDECODEVERSION, GHVERSION, INSTALLDOPPLER, DOPPLERVERSION,
 #   GITLEAKSVERSION, OSVSCANNERVERSION, SSHSIGNINGKEY, SSHSIGNINGKEYPRIVATE, CLAUDECONFIGDIR,
 #   HOOKSPATH
 # Each falls back to the pinned default (kept in lock-step with
@@ -258,15 +258,17 @@ install_trusted_cli_ownership /usr/local/lib/verity/gh-real
 /usr/local/lib/verity/gh-real --version
 
 # ─── F3. Doppler CLI (pinned tarball) ─────────────────────────────────────
-# The tarball ships `doppler` at its root.
-echo ">> verity-sandbox-toolkit: installing doppler $DOPPLER_VERSION"
-fetch_release_tarball \
-  "https://github.com/DopplerHQ/cli/releases/download/${DOPPLER_VERSION}/doppler_${DOPPLER_VERSION}_linux_${DOPPLER_ARCH}.tar.gz" \
-  "$DOWNLOAD_DIR/doppler.tar.gz"
-verify_release_tarball "$DOPPLER_SHA256" "$DOWNLOAD_DIR/doppler.tar.gz"
-tar --no-same-owner -xzf "$DOWNLOAD_DIR/doppler.tar.gz" -C /usr/local/bin doppler
-install_trusted_cli_ownership /usr/local/bin/doppler
-doppler --version
+if [[ "${INSTALLDOPPLER:-true}" == true ]]; then
+  # The tarball ships `doppler` at its root.
+  echo ">> verity-sandbox-toolkit: installing doppler $DOPPLER_VERSION"
+  fetch_release_tarball \
+    "https://github.com/DopplerHQ/cli/releases/download/${DOPPLER_VERSION}/doppler_${DOPPLER_VERSION}_linux_${DOPPLER_ARCH}.tar.gz" \
+    "$DOWNLOAD_DIR/doppler.tar.gz"
+  verify_release_tarball "$DOPPLER_SHA256" "$DOWNLOAD_DIR/doppler.tar.gz"
+  tar --no-same-owner -xzf "$DOWNLOAD_DIR/doppler.tar.gz" -C /usr/local/bin doppler
+  install_trusted_cli_ownership /usr/local/bin/doppler
+  doppler --version
+fi
 
 # ─── F3b. gitleaks (pinned tarball) ───────────────────────────────────────
 # Secret-scan engine behind the agent-seed pre-commit/pre-push gates. The org

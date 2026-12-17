@@ -76,6 +76,11 @@
       "default": "2.100.0",
       "description": "Exact cli/cli (GitHub CLI) release version to pin (no leading v)."
     },
+    "installDoppler": {
+      "type": "boolean",
+      "default": true,
+      "description": "Download and install the optional Doppler CLI."
+    },
     "dopplerVersion": {
       "type": "string",
       "default": "3.77.1",
