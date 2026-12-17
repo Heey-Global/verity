@@ -1734,6 +1734,12 @@ describe('self-update release gate', () => {
     );
     expect(steps[restoreIndex]?.run).toContain('deploy/bin/verity-self-update-live-smoke');
     expect(steps[restoreIndex]?.run).toContain('packages/server/src/self-update-live-smoke.ts');
+    const helper = 'packages/server/src/self-update/smoke-standby.ts';
+    const stagedHelper = '"$RUNNER_TEMP/verity-self-update-harness/smoke-standby.ts"';
+    expect(steps[stageIndex]?.run).toContain(`install -m 0644 ${helper}`);
+    expect(steps[stageIndex]?.run).toContain(stagedHelper);
+    expect(steps[restoreIndex]?.run).toContain(`install -m 0644 ${stagedHelper}`);
+    expect(steps[restoreIndex]?.run).toContain(helper);
     expect(steps[stageIndex]?.run).toContain(
       'install -m 0644 packages/server/src/self-update-live-smoke-client.ts',
     );
