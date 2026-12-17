@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
   chmod,
@@ -105,6 +106,31 @@ async function brokerStatus(socketPath: string): Promise<Record<string, unknown>
     );
   });
 }
+
+// Node exits with code 13 before reading the injected environment if OpenSSL
+// cannot read its public configuration inside the entry-script sandbox.
+it.each(['node', 'nodejs', 'python3'])('limits OpenSSL config access for isolated %s', (binary) => {
+  const { args } = trustedCliLaunchSpec(
+    {
+      kind: 'trusted-cli',
+      command: `/usr/lib/verity-canary/${binary}`,
+      args: ['/work/check'],
+      cwd: '/work',
+      secrets: [{ name: 'CANARY_ENV', value: 'synthetic' }],
+      entrySandbox: { root: '/work', cwd: '/work', loading: 'isolated' },
+    },
+    { agentUid: 1000, agentGid: 1000 },
+  );
+  const config = '/etc/ssl/openssl.cnf';
+  const flags = args.slice(0, args.indexOf('--'));
+  if (binary !== 'python3' && existsSync(config)) {
+    expect(flags.join(' ')).toContain(`--secret ${config}`);
+  } else {
+    expect(flags).not.toContain(config);
+  }
+  expect(flags).not.toContain('/etc/ssl');
+  expect(flags).not.toContain('/etc/ssl/private');
+});
 
 describe('script sandbox probe', () => {
   it.skipIf(prebuiltHelper === undefined || process.platform !== 'linux')(
