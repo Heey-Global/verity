@@ -1,3 +1,4 @@
+import { registerProjectQARoutes } from './project-qa-routes.js';
 import { readFileSync } from 'node:fs';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
@@ -167,6 +168,52 @@ describe('project team routes', () => {
     await expect(
       ctx.db.deleteFrom('users').where('id', '=', owner.personId).execute(),
     ).rejects.toThrow();
+  });
+
+  it('rejects a stale QA decision after Code is revoked without closing the project', async () => {
+    const { app } = server();
+    const changed = vi.fn();
+    registerProjectQARoutes(app, ctx.store, changed);
+    const setCode = async (canCode: boolean) => {
+      const result = await as(app, ADMIN, 'PATCH', '/projects/p1/members/reader', {
+        canExecute: true,
+        canCode,
+        canManage: false,
+      });
+      expect(result.statusCode).toBe(200);
+    };
+    try {
+      await ctx.store.repairs.configureQA(true, ADMIN);
+      await ctx.store.repairs.configure('p1', ADMIN, 'automatic');
+      await ctx.store.repairs.observe('p1', 'pr:88', 'sha', '{}');
+      const [issue] = await ctx.store.repairs.projectQA.issues('p1');
+      await ctx.store.repairs.projectQA.stop(
+        'p1',
+        issue!.id,
+        'beyond-mandate',
+        'Needs a migration',
+      );
+      await setCode(true);
+      const read = async () => {
+        const response = await as(app, 'reader', 'GET', '/projects/p1/qa');
+        expect(response.statusCode).toBe(200);
+        return response.json<{ issues: Array<{ id: string; roundsAllowed: number }> }>().issues[0]!;
+      };
+      const card = await read();
+      expect(card).toMatchObject({ id: issue!.id, state: 'needs_you' });
+      const decide = (user: string) =>
+        as(app, user, 'POST', `/projects/p1/qa/issues/${card.id}/decision`, {
+          decision: 'another_round',
+        });
+      await setCode(false);
+      expect((await decide('reader')).statusCode).toBe(403);
+      expect(changed).not.toHaveBeenCalled();
+      expect(await read()).toMatchObject({ state: 'needs_you', roundsAllowed: card.roundsAllowed });
+      expect((await decide(ADMIN)).statusCode).toBe(200);
+      expect(await read()).toMatchObject({ state: 'open', roundsAllowed: card.roundsAllowed + 1 });
+    } finally {
+      await app.close();
+    }
   });
 
   it('revokes each standing approval when its required right is lost', async () => {
