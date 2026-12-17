@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { lstat } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -416,4 +416,279 @@ describe('data volume capacity description', () => {
       )!;
     expect(shortfalls).toEqual([(Number(growth) + Number(reserve) - Number(available)) * GiB]);
   });
+});
+
+it('resumes across repeated restarts without recounting hardlinks or the checkpoint', async () => {
+  const { root } = fixture();
+  const baseline = new DataVolumeUsage({ root });
+  await baseline.runOnce();
+  writeFileSync(join(root, 'session-storage-cycle.json'), '{}');
+  let result;
+  for (let i = 0; i < 100; i++) {
+    const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 3, continueAfterMs: 0 });
+    await Promise.all([scan.runOnce(), scan.runOnce()]);
+    await scan.stop();
+    result = scan.diagnostics().complete;
+    if (result) break;
+  }
+  expect(result?.categories).toEqual(baseline.diagnostics().complete?.categories);
+  expect(result?.sharedBytes).toEqual(baseline.diagnostics().complete?.sharedBytes);
+});
+it.each(['corrupt', 'symlink', 'future'])('rejects a %s volume checkpoint', async (kind) => {
+  const { root, outside } = fixture();
+  const file = join(root, 'volume-scan.json');
+  if (kind === 'symlink') symlinkSync(join(outside, 'huge.bin'), file);
+  else writeFileSync(file, kind === 'future' ? '{"version":99}' : '{');
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 1, continueAfterMs: 0 });
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointIssue).toBe('invalid');
+  expect(scan.progress()?.entries).toBe(1);
+  expect((await lstat(join(outside, 'huge.bin'))).size).toBe(1024 * 1024);
+});
+
+it('rejects a checkpoint copied to another volume root', async () => {
+  const { root } = fixture();
+  const other = fixture().root;
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 4, continueAfterMs: 0 });
+  await scan.runOnce();
+  const { copyFile } = await import('node:fs/promises');
+  await copyFile(join(root, 'volume-scan.json'), join(other, 'volume-scan.json'));
+  const next = new DataVolumeUsage({
+    root: other,
+    persist: true,
+    entryBudget: 1,
+    continueAfterMs: 0,
+  });
+  await next.runOnce();
+  expect(next.progress()?.entries).toBe(1);
+  expect(next.diagnostics().checkpointIssue).toBe('invalid');
+});
+it('keeps the previous checkpoint across an interrupted write and permits rollback', async () => {
+  const { root } = fixture();
+  const options = { root, persist: true, entryBudget: 2, continueAfterMs: 0 };
+  await new DataVolumeUsage(options).runOnce();
+  writeFileSync(join(root, 'volume-scan.json.123.tmp'), '{');
+  const next = new DataVolumeUsage(options);
+  await next.runOnce();
+  expect(next.progress()?.entries).toBe(4);
+  expect(next.diagnostics().checkpointBytes).toBeGreaterThan(0);
+  const old = new DataVolumeUsage({ root });
+  await old.runOnce();
+  expect(old.diagnostics().complete).toBeTruthy();
+});
+it('discards only the failed write and clears the fault after recovery', async () => {
+  const { root } = fixture();
+  const file = join(root, 'volume-scan.json');
+  mkdirSync(file);
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 2, continueAfterMs: 0 });
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointIssue).toBe('write');
+  expect(readdirSync(root).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+  rmSync(file, { recursive: true });
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointIssue).toBeUndefined();
+});
+
+it('matches owner directories, caps each ranking and keeps one hardlink allocation across restarts', async () => {
+  const { root } = fixture();
+  for (let i = 0; i < 24; i++) {
+    const path = join(root, 'runners', 'id', 'package-cache', 'sensitive-' + i);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, Buffer.alloc((i + 1) * 4096));
+  }
+  const options = {
+    root,
+    listProjects: async () => [{ id: 'id', owner: 'o', repo: 'r', cloneDir: 'p' }],
+    persist: true,
+    continueAfterMs: 0,
+  };
+  const scan = new DataVolumeUsage(options);
+  await scan.runOnce();
+  const summary = scan.lastComplete!.attribution!;
+  expect(summary.projects).toHaveLength(1);
+  expect(summary.projects[0]?.categories.dependencies).toBe(
+    scan.lastComplete!.categories.dependencies,
+  );
+  expect(summary.projects[0]?.categories.packageCache).toBeGreaterThan(0);
+  expect(summary.largest.filter((row) => row.category === 'packageCache')).toHaveLength(20);
+  expect(
+    summary.largest.some((row) => row.category === 'preservedDependencies' && row.bytes >= 65536),
+  ).toBe(true);
+  expect(summary.omittedObjects).toBeGreaterThanOrEqual(4);
+  expect(summary.largest.reduce((n, row) => n + row.linkedBytes, 0)).toBe(65536);
+  expect(summary.unassignedBytes + summary.projects[0]!.bytes).toBe(
+    Object.values(scan.lastComplete!.categories).reduce((a, b) => a + b, 0),
+  );
+  expect(JSON.stringify(summary)).not.toContain('sensitive-');
+  writeFileSync(join(root, 'storage-history.json'), 'test');
+  let result;
+  for (let i = 0; i < 30; i++) {
+    const next = new DataVolumeUsage({ ...options, entryBudget: 9 });
+    await next.runOnce();
+    result = next.lastComplete;
+    if (result) break;
+  }
+  expect(result?.attribution).toEqual(summary);
+});
+it('does not assign ambiguous workspaces to a project', async () => {
+  const { root } = fixture();
+  const scan = new DataVolumeUsage({
+    root,
+    listProjects: async () =>
+      ['id1', 'id2'].map((id) => ({ id, owner: 'o', repo: 'r', cloneDir: 'p' })),
+  });
+  await scan.runOnce();
+  expect(scan.lastComplete?.attribution?.projects).toEqual([]);
+  expect(scan.lastComplete?.attribution?.unassignedEntries).toBeGreaterThan(0);
+});
+it('preserves accounting if project lookup and history fail', async () => {
+  const { root } = fixture();
+  const scan = new DataVolumeUsage({
+    root,
+    listProjects: async () => {
+      throw new Error('offline');
+    },
+  });
+  scan.onPass = () => {
+    throw new Error('unavailable');
+  };
+  await scan.runOnce();
+  expect(scan.lastComplete?.attribution?.complete).toBe(false);
+  expect(scan.lastComplete?.attribution?.unassignedBytes).toBe(du(root));
+});
+it('preserves the last usable volume checkpoint when the next is oversized', async () => {
+  const { root } = fixture();
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 1, continueAfterMs: 0 });
+  await scan.runOnce();
+  const { saveVolume, volumeFile } = await import('./data-volume-checkpoint.js');
+  const { readFile } = await import('node:fs/promises');
+  const before = await readFile(join(root, volumeFile), 'utf8');
+  await expect(
+    saveVolume(root, {
+      unknown: new Map(),
+      stack: [{ names: new Array(250001) }],
+    } as unknown as import('./data-volume-usage.js').Round),
+  ).rejects.toThrow('capacity');
+  expect(await readFile(join(root, volumeFile), 'utf8')).toBe(before);
+});
+it('does not let stalled ownership prevent volume progress or spawn repeated lookups', async () => {
+  const { root } = fixture();
+  const listProjects = vi.fn(() => new Promise<never>(() => {}));
+  const scan = new DataVolumeUsage({
+    root,
+    listProjects,
+    timeBudgetMs: 100,
+    entryBudget: 2,
+    continueAfterMs: 0,
+  });
+  await scan.runOnce();
+  await scan.runOnce();
+  await scan.stop();
+  expect(scan.progress()?.entries).toBe(4);
+  expect(listProjects).toHaveBeenCalledOnce();
+});
+it('marks undecodable entries as missing instead of counting a replacement filename twice', async () => {
+  const { root } = fixture();
+  writeFileSync(Buffer.concat([Buffer.from(root + '/'), Buffer.from([255])]), 'bad');
+  writeFileSync(join(root, '\ufffd'), 'valid');
+  const usage = new DataVolumeUsage({ root });
+  await usage.runOnce();
+  expect(usage.lastComplete?.unreadable).toBe(1);
+});
+it('refuses a directory replaced with an outside link after discovery', async () => {
+  const { root, outside } = fixture();
+  const dir = join(root, '000first');
+  mkdirSync(dir);
+  let swapped = false;
+  const usage = new DataVolumeUsage({
+    root,
+    persist: true,
+    continueAfterMs: 0,
+    entryBudget: 1,
+    lstat: (async (path: string) => {
+      const stat = await lstat(path);
+      if (path === dir && !swapped) {
+        swapped = true;
+        rmSync(dir, { recursive: true });
+        symlinkSync(outside, dir);
+      }
+      return stat;
+    }) as typeof lstat,
+  });
+  await usage.runOnce();
+  expect(swapped).toBe(true);
+  const { readFile } = await import('node:fs/promises');
+  expect(await readFile(join(root, 'volume-scan.json'), 'utf8')).not.toContain('huge.bin');
+});
+it.runIf(process.platform === 'linux')(
+  'resumes nested directories beyond the absolute path limit',
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'deep-volume-'));
+    const { openSync, closeSync, rmdirSync, unlinkSync } = await import('node:fs');
+    const dirs = [openSync(root, 'r')];
+    const child = (fd: number) => '/proc/self/fd/' + fd + '/' + 'x'.repeat(220);
+    try {
+      for (let depth = 0; depth < 20; depth++) {
+        const path = child(dirs.at(-1)!);
+        mkdirSync(path);
+        dirs.push(openSync(path, 'r'));
+      }
+      writeFileSync(child(dirs.at(-1)!), Buffer.alloc(4096, 1));
+      const opts = { root, persist: true, continueAfterMs: 0, entryBudget: 20 };
+      await new DataVolumeUsage(opts).runOnce();
+      const resumed = new DataVolumeUsage(opts);
+      await resumed.runOnce();
+      expect(resumed.lastComplete).toMatchObject({ entries: 21, unreadable: 0 });
+    } finally {
+      try {
+        unlinkSync(child(dirs.at(-1)!));
+      } catch {
+        /* fixture setup failed */
+      }
+      while (dirs.length > 1) {
+        closeSync(dirs.pop()!);
+        rmdirSync(child(dirs.at(-1)!));
+      }
+      closeSync(dirs[0]!);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+it('accounts for checkpoint-named directories and bounds active directory descriptors', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bounded-volume-'));
+  directories.push(root);
+  const dir = join(root, 'runner-cache-cycle.json');
+  mkdirSync(join(dir, ...Array<string>(70).fill('x')), { recursive: true });
+  writeFileSync(join(dir, 'payload'), Buffer.alloc(65536, 1));
+  const usage = new DataVolumeUsage({ root, persist: true });
+  await usage.runOnce();
+  expect(usage.lastComplete?.unreadable).toBe(1);
+  expect(usage.lastComplete?.unknownBytes).toBeGreaterThanOrEqual(65536);
+});
+it('restores a root cursor after separately accounted checkpoint files', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'resume-root-'));
+  directories.push(root);
+  for (const name of ['storage-history.json', 'z1', 'z2', 'z3'])
+    writeFileSync(join(root, name), 'data');
+  const options = { root, persist: true, entryBudget: 1, continueAfterMs: 0 };
+  await new DataVolumeUsage(options).runOnce();
+  const resumed = new DataVolumeUsage(options);
+  await resumed.runOnce();
+  expect(resumed.diagnostics().checkpointIssue).toBeUndefined();
+  expect(resumed.progress()?.entries).toBe(2);
+});
+it('does not credit a checkpoint-named directory as skipped', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'resume-folder-'));
+  directories.push(root);
+  mkdirSync(join(root, 'storage-history.json'));
+  writeFileSync(join(root, 'z'), 'data');
+  const options = { root, persist: true, entryBudget: 1, continueAfterMs: 0 };
+  await new DataVolumeUsage(options).runOnce();
+  const path = join(root, 'volume-scan.json');
+  const saved = JSON.parse(await readFile(path, 'utf8')) as { entries: number };
+  saved.entries = 0;
+  writeFileSync(path, JSON.stringify(saved));
+  const resumed = new DataVolumeUsage(options);
+  await resumed.runOnce();
+  expect(resumed.diagnostics().checkpointIssue).toBe('invalid');
 });

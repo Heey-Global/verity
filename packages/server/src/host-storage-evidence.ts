@@ -16,6 +16,8 @@ const reportSchema = z.object({
       state: z.enum(['available', 'unavailable']),
       availableBytes: z.number().nonnegative().finite().optional(),
       freeInodes: z.number().nonnegative().finite().optional(),
+      totalBytes: z.number().int().nonnegative().catch(0),
+      totalInodes: z.number().int().nonnegative().catch(0),
       filesystemId: z.string().min(1).optional(),
     }),
   ),
@@ -40,6 +42,15 @@ const HOST_STORAGE_ROOTS = ['buildkit', 'docker', 'containerd', 'export', 'proje
 export function readHostStorageEvidence(
   reportFile: string,
   now: number = Date.now(),
+  visit?: (root: {
+    kind: string;
+    observedAt: string;
+    filesystemId: string;
+    totalBytes: number | null;
+    totalInodes: number | null;
+    availableBytes: number;
+    freeInodes: number;
+  }) => void,
 ): HostStorageEvidence {
   let report: z.infer<typeof reportSchema>;
   try {
@@ -73,6 +84,15 @@ export function readHostStorageEvidence(
       evidence.problems.push(`${kind} filesystem sample is stale or missing`);
       continue;
     }
+    visit?.({
+      kind,
+      observedAt: root.observedAt!,
+      filesystemId: root.filesystemId,
+      totalBytes: root.totalBytes || null,
+      totalInodes: root.totalInodes || null,
+      availableBytes: root.availableBytes,
+      freeInodes: root.freeInodes,
+    });
     // Treat all roots as aliases for admission. Summing independent free
     // budgets would over-admit on the common single-host-filesystem layout.
     evidence.availableBytes = Math.min(evidence.availableBytes ?? Infinity, root.availableBytes);

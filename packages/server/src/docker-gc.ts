@@ -253,6 +253,7 @@ interface KeptImageReason {
 }
 
 export interface DockerGcReport {
+  endedAt?: string;
   observedAt: string;
   nativeRequestedAt?: string | null;
   containersRemoved: string[];
@@ -781,6 +782,7 @@ export async function runDockerGc(
             .map((c) => c.names?.[0] ?? c.id)
             .slice(0, 100),
           reason: 'stopped-container',
+          size: image.size,
         }));
         const retentionPerReleaseRepo = pressure
           ? Math.min(
@@ -872,6 +874,7 @@ export async function runDockerGc(
   phaseDone('images');
   if (deps.imagesOnly) {
     for (const error of errors) log.warn(error, 'docker gc skipped a resource');
+    report.endedAt = new Date(now()).toISOString();
     deps.onReport?.(report);
     return report;
   }
@@ -1034,6 +1037,7 @@ export async function runDockerGc(
   for (const error of errors) {
     log.warn(error, 'docker gc skipped a resource');
   }
+  report.endedAt = new Date(now()).toISOString();
   deps.onReport?.(report);
   return report;
 }
@@ -1175,6 +1179,7 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 export function dockerGcDiagnostics(report: DockerGcReport) {
   return {
     observedAt: report.observedAt,
+    ...(report.endedAt ? { endedAt: report.endedAt } : {}),
     containersRemoved: report.containersRemoved.slice(0, 100),
     imagesRemoved: report.imagesRemoved.length,
     lowDisk: report.lowDisk,

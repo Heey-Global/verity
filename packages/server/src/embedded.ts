@@ -1,3 +1,4 @@
+import { trackStorage } from './storage-history.js';
 import { createEmbeddedConductor } from './embedded-conductor.js';
 import { createEmbeddedAudit, createEmbeddedAuditBindings } from './embedded-audit.js';
 import { createEmbeddedProjectRuntimeBindings } from './embedded-project-runtime.js';
@@ -187,7 +188,6 @@ import { healAdminGitdirsAtStartup } from './worktree.js';
 import { startCloneConfigSweep } from './clone-config-guard.js';
 import { type GitHubInstallationService } from './github.js';
 import type { DockerClient } from './docker.js';
-import { DataVolumeUsage } from './data-volume-usage.js';
 import { PreviewShareConflictError, PreviewShareManager } from './preview-share-manager.js';
 import { createPostgresSecretAuditLog } from './secret-audit-log.js';
 import { createGatewayRequestMacKeyring } from './gateway-request-mac.js';
@@ -1048,7 +1048,6 @@ export async function buildEmbeddedServer(
 
   const backup = await createEmbeddedBackup({ config, projectDocker, eventStore });
   let lastDockerGcReport: DockerGcReport | undefined;
-  const volumeUsage = dataVolumeRoot ? new DataVolumeUsage({ root: dataVolumeRoot }) : undefined;
   const { sessionStorage, runnerCacheStorage } = createEmbeddedSessionStorage({
     log: () => app.log,
     config,
@@ -1065,6 +1064,14 @@ export async function buildEmbeddedServer(
     dataVolumeRoot,
     readProjectStatus,
   });
+  const { history, volumeUsage } = trackStorage(
+    dataVolumeRoot,
+    buildStorage,
+    () => eventStore.listProjects(),
+    sessionStorage,
+    runnerCacheStorage,
+    () => lastDockerGcReport,
+  );
   const { cleanupAbort, cleanupProcessor, runPendingCleanup, sessionCleanupWorker } =
     createEmbeddedSessionCleanup({ dataVolumeRoot, config, eventStore, log: () => app.log });
   const app = buildControlPlane({
@@ -1169,6 +1176,7 @@ export async function buildEmbeddedServer(
     pushEnabled: config.pushEnabled === true,
     ...brokeredServerDeps,
     runtimeDiagnostics: createEmbeddedRuntimeDiagnostics({
+      history,
       config,
       db,
       buildStorage,
@@ -1360,6 +1368,7 @@ export async function buildEmbeddedServer(
     await turnCredentials.close();
     await runnerCacheStorage?.stop();
     await sessionStorage?.stop();
+    await history?.stop();
   });
 
   installEmbeddedSecretJobs(app, {
@@ -1436,6 +1445,7 @@ export async function buildEmbeddedServer(
     buildStorage,
     onReport: (report) => {
       lastDockerGcReport = report;
+      void history?.record('docker');
     },
   });
   installEmbeddedModels(app, models);

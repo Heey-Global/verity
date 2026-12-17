@@ -48,6 +48,13 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
     const first = start(true);
     await first.runOnce();
     expect(first.lastReport?.completed).not.toBe(true);
+    expect(sessionStorageDiagnostics(first.lastReport!).coverage).toMatchObject({
+      uniqueSessions: 1,
+      pendingSessions: 2,
+      retriedSessions: 0,
+      interrupted: true,
+      oldestEligibleAt: null,
+    });
     expect(first.lastReport?.blockers[0]?.reason).toMatch(/interrupted/);
     const state = JSON.parse(readFileSync(checkpoint, 'utf8')) as {
       blockers: { path: string; reason: string }[];
@@ -66,7 +73,21 @@ it('reaches the next project after shutdown and ignores a replaced checkpoint', 
     ];
     writeFileSync(checkpoint, JSON.stringify({ ...state, proofs }));
     const second = start(false);
-    await second.runOnce();
+    let notifications = 0;
+    second.onPass = () => {
+      notifications++;
+    };
+    await Promise.all([second.runOnce(), second.runOnce()]);
+    expect(notifications).toBe(1);
+    expect(sessionStorageDiagnostics(second.lastReport!).coverage).toMatchObject({
+      cycleId: first.lastReport?.observedAt,
+      uniqueSessions: 2,
+      pendingSessions: 0,
+      retriedSessions: 1,
+      interrupted: false,
+      oldestEligibleAt: null,
+      sessionCursor: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
     expect(second.lastReport?.completed).toBe(true);
     expect(second.lastReport?.cycle?.sessionsVisited).toBe(2);
     expect(second.lastReport?.earlierBlockers).toEqual([]);
@@ -299,6 +320,7 @@ it('does not starve other sessions behind a persistent project hold', async () =
     for (let i = 0; i < 3; i++) await service.runOnce();
     expect(service.lastReport?.completed).toBe(true);
     expect(service.lastReport?.blockers.some((b) => b.reason.includes('deferred'))).toBe(true);
+    expect(service.lastReport?.coverage?.deferredProjects).toBe(1);
     await service.runOnce();
     expect(visits).toBe(2);
     await service.stop();
@@ -326,8 +348,12 @@ it('counts linked allocation once across roots and samples dependency blockers',
     } as import('./session-storage.js').SessionStorageReport;
     await sampleUsage([other, workspace], report);
     expect(report.samples?.get(nested)?.complete).toBe(true);
+    expect(report.samples?.get(nested)?.linked).toBe(statSync(file).blocks * 512);
     report.blockers.push({ path: workspace, reason: 'held' });
     const { blockerUsage } = await import('./session-storage-usage.js');
+    report.blockers.push({ path: other, reason: 'held' });
+    expect(blockerUsage(report).groups[0]!.linkedBytes).toBe(statSync(file).blocks * 512);
+    report.blockers.pop();
     expect(blockerUsage(report).groups[0]!.sampledBytes).toBe(
       report.samples!.get(workspace)!.bytes,
     );
@@ -676,6 +702,162 @@ it('rejects simulated or observation-only progress after a mode change', async (
     expect(
       (await restoreSweep(file, { dryRun: true, proofs: { mode: 'observe' } }))?.cycle,
     ).toEqual(cycle);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('retains a previous managed hold when another row names the project root', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const project = { id: 'p', kind: 'github' } as ProjectRecord;
+    const worktree = join(root, '.verity-sessions', 'one');
+    const sessions = [
+      { projectId: 'p', sessionId: 'a', worktree },
+      { projectId: 'p', sessionId: 'b', worktree: root },
+    ] as SessionRecord[];
+    const service = new SessionStorage({
+      root: () => root,
+      continueAfterMs: 0,
+      sessionBudget: 1,
+      listProjects: async () => [project],
+      listSessions: async () => sessions,
+      activity: async () => null,
+      mutate: async () => {},
+      withGit: async () => {
+        throw new Error('Git unexpected');
+      },
+      pr: async () => null,
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      () => true,
+    );
+    await service.runOnce();
+    await service.runOnce();
+    expect(service.lastReport?.earlierBlockers).toEqual([
+      { path: worktree, reason: 'Session held' },
+    ]);
+    expect(service.lastReport?.usageComplete).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('samples canonical worktrees through a configured root alias but rejects linked children', async () => {
+  const { measure, blockerUsage } = await import('./session-storage-usage.js');
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const real = join(root, 'actual');
+    const alias = join(root, 'alias');
+    const worktree = join(real, '.verity-sessions', 'one');
+    mkdirSync(worktree, { recursive: true });
+    symlinkSync(real, alias);
+    writeFileSync(join(worktree, 'file'), Buffer.alloc(4096, 1));
+    const projects = [{ id: 'p', kind: 'github' } as ProjectRecord];
+    const sample = async (base: string, path: string) => {
+      const report = {
+        blockers: [{ path, reason: 'held' }],
+      } as import('./session-storage.js').SessionStorageReport;
+      await measure(() => base, report, projects, [
+        { projectId: 'p', worktree: path } as SessionRecord,
+      ]);
+      return report;
+    };
+    const expected = await sample(real, worktree);
+    expect((await sample(real, join(real, '.verity-document-sessions', 'one'))).usageComplete).toBe(
+      true,
+    );
+    expect(expected.worktreeSampledBytes).toBeGreaterThan(0);
+    for (const path of [worktree, join(alias, '.verity-sessions', 'one')]) {
+      const observed = await sample(alias, path);
+      expect(observed.worktreeSampledBytes).toBe(expected.worktreeSampledBytes);
+      expect(observed.usageComplete).toBe(true);
+      expect(blockerUsage(observed).groups[0]!.sampledBytes).toBe(expected.worktreeSampledBytes);
+    }
+    const inverse = await sample(real, join(alias, '.verity-sessions', 'one'));
+    expect(inverse.usageComplete).toBe(true);
+    expect(inverse.worktreeSampledBytes).toBe(expected.worktreeSampledBytes);
+    const linked = join(real, '.verity-sessions', 'linked');
+    symlinkSync(worktree, linked);
+    const foreign = await sample(alias, linked);
+    expect(foreign.usageComplete).toBe(false);
+    expect(foreign.worktreeSampledBytes).toBe(0);
+    const replaced = join(root, 'replaced');
+    mkdirSync(replaced);
+    symlinkSync(join(real, '.verity-sessions'), join(replaced, '.verity-sessions'));
+    const escaped = await sample(replaced, join(replaced, '.verity-sessions', 'one'));
+    expect(escaped.usageComplete).toBe(false);
+    expect(escaped.worktreeSampledBytes).toBe(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+it('reports repeated orphan cancellations as deferred even after the cursor advances', async () => {
+  const { scanOrphans } = await import('./session-storage-orphans.js');
+  const { observeCoverage } = await import('./session-storage-usage.js');
+  const path = '/repo/.verity-sessions/a';
+  const visited = new Set<string>();
+  for (let pass = 0; pass < 2; pass++) {
+    const controller = new AbortController();
+    await scanOrphans({
+      root: '/repo',
+      projectId: 'p',
+      now: 100,
+      grace: 10,
+      old: { [path]: 1 },
+      paths: [path],
+      sessions: [],
+      visited,
+      signal: controller.signal,
+      blockers: [],
+      reclaim: async () => {
+        controller.abort();
+        controller.signal.throwIfAborted();
+      },
+    });
+  }
+  const report = { sessions: {} } as import('./session-storage.js').SessionStorageReport;
+  observeCoverage(
+    report,
+    [{ id: 'p', kind: 'github' } as ProjectRecord],
+    [],
+    visited,
+  )(undefined, new AbortController().signal, 100);
+  expect(report.coverage?.deferredProjects).toBe(1);
+});
+it('keeps repeated failed activity lookups out of complete maintenance evidence', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const service = new SessionStorage({
+      root: () => root,
+      checkpoint: join(root, 'checkpoint'),
+      continueAfterMs: 0,
+      listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
+      listSessions: async () => [
+        {
+          projectId: 'p',
+          sessionId: 's',
+          worktree: join(root, '.verity-sessions', 's'),
+        } as SessionRecord,
+      ],
+      activity: async () => {
+        throw new Error('lookup unavailable');
+      },
+      mutate: async () => {},
+      withGit: async () => {
+        throw new Error('unexpected');
+      },
+      pr: async () => null,
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      () => false,
+    );
+    await service.runOnce();
+    await service.runOnce();
+    expect(service.lastReport?.coverage?.deferredProjects).toBe(1);
+    await service.stop();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

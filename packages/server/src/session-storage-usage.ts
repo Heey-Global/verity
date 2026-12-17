@@ -1,21 +1,31 @@
+import { z } from 'zod';
+import { createHash } from 'node:crypto';
+import { proofSummary } from './dependency-proof.js';
 import type { ProjectRecord, SessionRecord } from '@verity/store';
 import { readdir, lstat, opendir, realpath } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
-import type { SessionStorageReport, SessionStoragePassSummary } from './session-storage.js';
+import { basename, dirname, join, resolve } from 'node:path';
+import type {
+  SessionStorageCycle,
+  SessionStorageReport,
+  SessionStoragePassSummary,
+} from './session-storage.js';
 
-type Sample = { bytes: number; linked: number; complete: boolean };
+type Sample = { bytes: number; linked: number; links?: Map<string, number>; complete: boolean };
 // Groups may overlap. These are associated worktree sizes, never deletion estimates.
 export function blockerUsage(report: SessionStorageReport) {
+  const reports = new Map<string, number>();
   const groups = new Map<string, Set<string>>();
   for (const blocker of [...(report.earlierBlockers ?? []), ...report.blockers]) {
     const reason = blocker.reason.slice(0, 500);
+    reports.set(reason, (reports.get(reason) ?? 0) + 1);
     const paths = groups.get(reason) ?? new Set<string>();
-    paths.add(blocker.path);
+    paths.add(sampleKey(report, blocker.path));
     groups.set(reason, paths);
   }
   return {
     truncated: report.earlierTruncated === true || groups.size > 100,
     groups: [...groups].slice(0, 100).map(([reason, paths]) => {
+      const seen = new Set<string>();
       let measured = 0,
         sampledBytes = 0,
         linkedBytes = 0;
@@ -29,10 +39,18 @@ export function blockerUsage(report: SessionStorageReport) {
           parent = dirname(parent);
         if (paths.has(parent) && report.samples?.has(parent) && parent !== path) continue;
         sampledBytes += sample.bytes;
-        linkedBytes += sample.linked;
+        const links = (sample as Sample).links;
+        if (!links) linkedBytes += sample.linked;
+        else
+          for (const [key, bytes] of links)
+            if (!seen.has(key)) {
+              seen.add(key);
+              linkedBytes += bytes;
+            }
       }
       return {
         reason,
+        reports: reports.get(reason)!,
         count: paths.size,
         measured,
         unknown: paths.size - measured,
@@ -46,25 +64,37 @@ export async function sampleUsage(
   paths: string[],
   report: SessionStorageReport,
   linkedLimit = 100000,
+  deadline = AbortSignal.timeout(3000),
 ) {
-  const deadline = AbortSignal.timeout(3000);
   const samples = new Map<string, Sample>();
   report.samples = samples;
   let omitted = 0;
   const linked = new Map<string, boolean>();
   const targets = new Set(
-    [...(report.earlierBlockers ?? []), ...report.blockers].map((b) => b.path),
+    [...(report.earlierBlockers ?? []), ...report.blockers].map((b) => sampleKey(report, b.path)),
   );
   let dependencies = 0,
     total = 0;
+  let entries = 0;
+  const active: Sample[] = [];
   const walk = async (path: string, inDependencies: boolean, sample: Sample): Promise<void> => {
     deadline.throwIfAborted();
     const stat = await lstat(path, { bigint: true });
     const bytes = Number(stat.blocks) * 512;
     if (!stat.isDirectory() && stat.nlink > 1n) {
-      // Count linked names separately, outside all potentially exclusive totals.
-      sample.linked += bytes;
       const key = String(stat.dev) + ':' + String(stat.ino);
+      for (const target of active) {
+        target.links ??= new Map();
+        if (target.links.has(key)) continue;
+        if (entries >= linkedLimit) {
+          omitted++;
+          report.usageComplete = false;
+          break;
+        }
+        entries++;
+        target.links.set(key, bytes);
+        target.linked += bytes;
+      }
       const counted = linked.get(key);
       if (counted !== undefined) {
         if (inDependencies && !counted) {
@@ -90,12 +120,12 @@ export async function sampleUsage(
         const measure = targets.has(child);
         const startBytes = sample.bytes;
         const startOmitted = omitted;
-        const startLinked = sample.linked;
+        if (measure) active.push({ bytes: 0, linked: 0, complete: false });
         await walk(child, inDependencies || entry.name === 'node_modules', sample);
         if (measure)
           samples.set(child, {
+            ...active.pop()!,
             bytes: sample.bytes - startBytes,
-            linked: sample.linked - startLinked,
             complete: startOmitted === omitted,
           });
       }
@@ -113,15 +143,26 @@ export async function sampleUsage(
     try {
       // Retired sessions keep their rows. Only an absent root is expected;
       // a disappearing descendant still makes the sample incomplete.
+      const parent = await realpath(dirname(path)).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (!parent) continue;
+      if (parent !== dirname(path)) {
+        report.usageComplete = false;
+        continue;
+      }
       const root = await lstat(path).catch((error: unknown) => {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         return undefined;
       });
       if (!root) continue;
-      if ((await realpath(dirname(path))) !== dirname(path) || !root.isDirectory()) {
+      if (!root.isDirectory()) {
         report.usageComplete = false;
         continue;
       }
+      active.length = 0;
+      active.push(sample);
       await walk(path, false, sample);
       sample.complete = before === omitted;
     } catch {
@@ -138,17 +179,57 @@ export async function measure(
   projects: ProjectRecord[],
   sessions: SessionRecord[],
 ) {
-  const roots = new Map(
-    projects
-      .filter((p) => p.kind !== 'control_plane')
-      .map((p) => [p.id, join(resolve(root(p)), '.verity-sessions')]),
-  );
-  await sampleUsage(
-    sessions
-      .filter((s) => s.projectId !== null && roots.get(s.projectId) === dirname(s.worktree))
-      .map((s) => s.worktree),
-    report,
-  );
+  const deadline = AbortSignal.timeout(3000);
+  const owners = new Map(projects.filter((p) => p.kind !== 'control_plane').map((p) => [p.id, p]));
+  const roots = new Map<string, string>();
+  async function canonicalRoot(path: string) {
+    const cached = roots.get(path);
+    if (cached !== undefined) return cached;
+    const base = await realpath(path).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return path;
+      throw error;
+    });
+    roots.set(path, base);
+    return base;
+  }
+  const aliases = new Map<string, string>();
+  const paths = new Set<string>();
+  let complete = true;
+  for (const session of sessions) {
+    if (deadline.aborted) {
+      complete = false;
+      break;
+    }
+    const owner = session.projectId && owners.get(session.projectId);
+    if (!owner || basename(dirname(resolve(session.worktree))) === '.verity-document-sessions')
+      continue;
+    try {
+      // Only a project root may be an alias. Derive measurement paths
+      // from its verified canonical location, never from a saved blocker.
+      const base = await canonicalRoot(resolve(root(owner)));
+      const managed = join(base, '.verity-sessions');
+      const parent = dirname(session.worktree);
+      if (
+        basename(parent) !== '.verity-sessions' ||
+        (await canonicalRoot(dirname(parent))) !== base
+      ) {
+        complete = false;
+        continue;
+      }
+      const path = join(managed, basename(session.worktree));
+      if (dirname(path) !== managed) {
+        complete = false;
+        continue;
+      }
+      paths.add(path);
+      if (session.worktree !== path) aliases.set(session.worktree, path);
+    } catch {
+      complete = false;
+    }
+  }
+  report.aliases = aliases;
+  await sampleUsage([...paths], report, 100000, deadline);
+  report.usageComplete &&= complete;
 }
 
 export function summarizePass(
@@ -181,4 +262,124 @@ export async function linksOnly(modules: string): Promise<boolean> {
       if (!scoped.isSymbolicLink()) return false;
   }
   return true;
+}
+/** The bounded projection of a pass that runtime diagnostics expose. */
+export function sessionStorageDiagnostics(report: SessionStorageReport) {
+  const inventoryProofs = proofSummary(report.inventoryProofs ?? []);
+  inventoryProofs.truncated ||= report.proofsTruncated === true;
+  return {
+    observedAt: report.observedAt,
+    ...(report.coverage ? { coverage: report.coverage } : {}),
+    completed: report.completed === true,
+    sessions: { ...report.sessions },
+    ...(report.cycle ? { cycle: { ...report.cycle } } : {}),
+    dependenciesRemoved: report.dependenciesRemoved.length,
+    worktreesRetired: report.worktreesRetired.length,
+    comparedDependencyBytes: report.comparedDependencyBytes,
+    sharedDependencyBytes: report.sharedDependencyBytes,
+    recoveryHolds: report.recoveryHolds,
+    dependencyCopies: report.dependencyCopies,
+    blockerUsage: blockerUsage(report),
+    inventoryProofs,
+    worktreeSampledBytes: report.worktreeSampledBytes,
+    dependencySampledBytes: report.dependencySampledBytes,
+    usageComplete: report.usageComplete,
+    dryRun: report.dryRun,
+    blockers: report.blockers
+      .slice(0, 100)
+      .map((b) => ({ path: b.path, reason: b.reason.slice(0, 500) })),
+  };
+}
+
+function sampleKey(report: SessionStorageReport, path: string) {
+  if (!report.aliases?.size) return path;
+  let current = path;
+  while (current !== dirname(current)) {
+    const target = report.aliases.get(current);
+    if (target) return target + path.slice(current.length);
+    current = dirname(current);
+  }
+  return path;
+}
+
+const count = z.number().int().nonnegative();
+export const coverageSchema = z.object({
+  cycleId: z.string().datetime(),
+  passEndedAt: z.string().datetime(),
+  sessionCursor: z.string().max(64).nullable(),
+  uniqueSessions: count,
+  pendingSessions: count,
+  retriedSessions: count,
+  deferredProjects: count.optional(),
+  interrupted: z.boolean(),
+  oldestEligibleAt: z.string().datetime().nullable(),
+});
+export type Coverage = z.infer<typeof coverageSchema>;
+
+export function observeCoverage(
+  report: SessionStorageReport,
+  projects: ProjectRecord[],
+  sessions: SessionRecord[],
+  visited: Set<string>,
+) {
+  const owners = new Set(projects.filter((p) => p.kind !== 'control_plane').map((p) => p.id));
+  const keys = new Set(
+    sessions
+      .filter((s) => s.projectId !== null && owners.has(s.projectId))
+      .map((s) => JSON.stringify([s.projectId, s.sessionId])),
+  );
+  report.sessions.total = keys.size;
+  let oldest = Infinity;
+  function finish(cycle: SessionStorageCycle | undefined, signal: AbortSignal, end: number) {
+    let uniqueSessions = 0,
+      pendingSessions = 0;
+    for (const key of keys) {
+      const done = visited.has(key);
+      if (done || visited.has('retry:' + key)) uniqueSessions++;
+      if (!done) pendingSessions++;
+    }
+    report.coverage = {
+      cycleId: cycle?.startedAt ?? report.observedAt,
+      passEndedAt: new Date(end).toISOString(),
+      sessionCursor: finish.cursor
+        ? createHash('sha256').update(finish.cursor).digest('hex')
+        : null,
+      uniqueSessions,
+      pendingSessions,
+      deferredProjects: [...owners].filter(
+        (id) =>
+          visited.has(JSON.stringify([id, null, null, 3])) ||
+          visited.has(JSON.stringify([id, null, null, 'deferred'])),
+      ).length,
+      retriedSessions: (cycle?.retriedSessions ?? 0) + (report.retries ?? 0),
+      interrupted: signal.aborted,
+      oldestEligibleAt:
+        [
+          cycle?.oldestEligibleAt,
+          ...(Number.isFinite(oldest) ? [new Date(oldest).toISOString()] : []),
+        ]
+          .filter((v): v is string => !!v)
+          .sort()[0] ?? null,
+    };
+  }
+  finish.cursor = '';
+  // A passed age threshold alone never establishes eligibility. Only include
+  // verified session removals or simulations for which activity was known.
+  finish.eligible = (at: number) => {
+    if (Number.isFinite(new Date(at).getTime())) oldest = Math.min(oldest, at);
+  };
+  return finish;
+}
+
+// An interrupted simulation leaves every candidate on disk for the retry.
+export function dryRunSnapshot(report: SessionStorageReport) {
+  if (!report.dryRun) return;
+  const deps = report.dependenciesRemoved.length,
+    trees = report.worktreesRetired.length,
+    bytes = report.comparedDependencyBytes;
+  return () => {
+    report.dependenciesRemoved.length = deps;
+    report.worktreesRetired.length = trees;
+    report.comparedDependencyBytes = bytes;
+  };
 }

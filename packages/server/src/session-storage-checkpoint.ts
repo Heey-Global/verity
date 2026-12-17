@@ -40,6 +40,8 @@ const snapshot = z.object({
       startedAt: z.string().datetime(),
       passes: count,
       sessionsVisited: count,
+      retriedSessions: count.optional(),
+      oldestEligibleAt: z.iso.datetime().optional(),
       dependenciesRemoved: count,
       worktreesRetired: count,
       dependencyBytesRemoved: count,
@@ -157,6 +159,8 @@ export function accumulateCycle(
     dependencyBytesRemoved: 0,
   };
   cycle.passes++;
+  if (report.coverage?.oldestEligibleAt) cycle.oldestEligibleAt = report.coverage.oldestEligibleAt;
+  if (report.retries) cycle.retriedSessions = (cycle.retriedSessions ?? 0) + report.retries;
   // Skipped layouts are visited on every pass and say nothing about progress.
   cycle.sessionsVisited +=
     report.sessions.visited - (report.sessions.unmanaged ?? 0) - (report.retries ?? 0);

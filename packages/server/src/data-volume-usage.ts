@@ -1,4 +1,7 @@
-import { lstat, readdir } from 'node:fs/promises';
+import { VolumeAttribution, type Attribution } from './data-volume-attribution.js';
+import { restoreVolume, saveVolume, checkpoints } from './data-volume-checkpoint.js';
+import { constants } from 'node:fs';
+import { open, type FileHandle, lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
@@ -77,6 +80,8 @@ export function classifyDataVolumePath(segments: readonly string[]): Category {
 }
 
 export interface DataVolumeBreakdown {
+  attribution?: Attribution;
+  volumeId?: string;
   /** When the round that produced this breakdown started and finished. */
   startedAt: string;
   observedAt: string;
@@ -107,9 +112,12 @@ interface Pending {
   inode?: number;
   born?: number;
   slow?: boolean;
+  listingRetry?: boolean;
 }
 
-interface Round {
+export interface Round {
+  skippedCheckpoints?: number;
+  attribution: VolumeAttribution;
   startedAt: number;
   durationMs: number;
   entries: number;
@@ -136,6 +144,34 @@ function emptyCategories(): Record<Category, number> {
 }
 
 export class DataVolumeUsage {
+  private readonly listingWeights = new WeakMap<string[], number>();
+  onPass?: () => void;
+  private checkpointBytes: number | undefined;
+  private lookup: ReturnType<NonNullable<typeof this.deps.listProjects>> | undefined;
+  private async owners() {
+    if (this.lookup || !this.deps.listProjects) throw new Error('Project lookup unavailable');
+    const lookup = this.deps.listProjects().finally(() => {
+      this.lookup = undefined;
+    });
+    this.lookup = lookup;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        lookup,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Project lookup timed out')),
+            Math.min(1000, Math.max(1, (this.deps.timeBudgetMs ?? TIME_BUDGET_MS) / 10)),
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  private restored = false;
+  lastPassFailed = false;
+  private checkpointIssue: 'invalid' | 'write' | undefined;
   private round: Round | undefined;
   private flight: Promise<void> | undefined;
   private continuation: ReturnType<typeof setTimeout> | undefined;
@@ -146,6 +182,8 @@ export class DataVolumeUsage {
   constructor(
     private readonly deps: {
       root: string;
+      persist?: boolean;
+      listProjects?: Parameters<VolumeAttribution['prepare']>[0];
       now?: () => number;
       timeBudgetMs?: number;
       entryBudget?: number;
@@ -171,14 +209,42 @@ export class DataVolumeUsage {
     if (this.flight) return this.flight;
     clearTimeout(this.continuation);
     this.continuation = undefined;
+    this.lastPassFailed = false;
+    this.checkpointIssue = undefined;
     this.flight = this.run()
+      .then(async () => {
+        if (this.deps.persist && this.restored) {
+          try {
+            await saveVolume(this.deps.root, this.round);
+            let bytes = 0;
+            for (const name of checkpoints) {
+              try {
+                const entry = await lstat(join(this.deps.root, name));
+                if (entry.isFile() && entry.nlink === 1) bytes += entry.blocks * 512;
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+              }
+            }
+            this.checkpointBytes = bytes;
+          } catch {
+            this.checkpointBytes = undefined;
+            this.checkpointIssue = 'write';
+          }
+        }
+      })
       .catch(() => {
+        this.lastPassFailed = true;
         // An unreadable root or a vanished volume restarts the round; the last
         // complete breakdown stays published with its own timestamp.
         this.round = undefined;
       })
       .finally(() => {
         this.flight = undefined;
+        try {
+          this.onPass?.();
+        } catch {
+          /* History failures must not stop scheduled measurements. */
+        }
         if (this.round !== undefined && !this.shutdown.signal.aborted) this.scheduleContinuation();
       });
     return this.flight;
@@ -191,10 +257,17 @@ export class DataVolumeUsage {
 
   /** The latest complete breakdown and the unfinished round, for runtime diagnostics. */
   diagnostics(): {
+    checkpointBytes?: number;
+    checkpointIssue?: 'invalid' | 'write';
     complete: DataVolumeBreakdown | null;
     round: { startedAt: string; entries: number } | null;
   } {
-    return { complete: this.lastComplete ?? null, round: this.progress() };
+    return {
+      ...(this.checkpointBytes !== undefined ? { checkpointBytes: this.checkpointBytes } : {}),
+      ...(this.checkpointIssue ? { checkpointIssue: this.checkpointIssue } : {}),
+      complete: this.lastComplete ?? null,
+      round: this.progress(),
+    };
   }
 
   /** Progress of the unfinished round, for diagnostics. */
@@ -221,9 +294,25 @@ export class DataVolumeUsage {
     const budget = this.deps.entryBudget ?? ENTRY_BUDGET;
     const root = await (this.deps.lstat ?? lstat)(this.deps.root);
     if (!root.isDirectory()) throw new Error('Data volume root is not a directory');
-    if (this.round !== undefined && !this.sameRoot(root)) this.round = undefined;
+    if (this.deps.persist && !this.restored) {
+      this.restored = true;
+      try {
+        this.round = await restoreVolume(
+          this.deps.root,
+          emptyCategories(),
+          this.deps.linkedLimit ?? LINKED_LIMIT,
+        );
+      } catch {
+        this.checkpointIssue = 'invalid';
+      }
+    }
+    if (this.round && !this.sameRoot(root)) {
+      this.round = undefined;
+      if (this.deps.persist) this.checkpointIssue = 'invalid';
+    }
     if (this.round === undefined) {
       this.round = {
+        attribution: new VolumeAttribution(),
         startedAt: started,
         durationMs: 0,
         entries: 0,
@@ -241,95 +330,204 @@ export class DataVolumeUsage {
       };
     }
     const round = this.round;
-    // Validate saved ancestors in order before using any cached child names.
-    for (let i = 1; i < round.stack.length; i++) {
-      if (this.shutdown.signal.aborted) return;
-      const saved = round.stack[i]!;
-      const current = await (this.deps.lstat ?? lstat)(saved.path).catch(() => undefined);
-      const expired = now() >= deadline;
-      if (!expired) saved.slow = false;
-      if (expired && !saved.slow) {
-        saved.slow = true;
-        round.durationMs += now() - started;
-        return;
-      }
-      if (
-        expired ||
-        !current?.isDirectory() ||
-        current.dev !== round.device ||
-        current.ino !== saved.inode ||
-        current.birthtimeMs !== saved.born
-      ) {
-        round.unreadable++;
-        round.stack.length = i;
-        break;
-      }
-    }
+    await round.attribution.prepare(this.deps.listProjects ? () => this.owners() : undefined);
+    const restoredDepth = round.stack.length;
     let visited = 0;
     const endRun = () => {
       round.durationMs += now() - started;
     };
-    while (round.stack.length > 0) {
-      const top = round.stack[round.stack.length - 1]!;
-      if (top.names === undefined) {
-        try {
-          top.names = (await (this.deps.readdir ?? readdir)(top.path)).sort();
-        } catch (error) {
-          // Removed or replaced since it was listed: nothing left to count. A
-          // vanished root is not an empty volume; the round starts over.
-          if (top.segments.length === 0) throw error;
-          // An unreadable directory, such as a sandbox-private home, or one an
-          // odd mount refuses, is reported as unmeasured; one entry must not
-          // discard the whole round. A directory removed meanwhile is just gone.
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== 'ENOENT' && code !== 'ENOTDIR') round.unreadable++;
+    // Hold each directory open during traversal. Every child is opened relative
+    // to its verified parent, including ancestors of a restored frame.
+    const handles: FileHandle[] = [];
+    const fdPath = (handle: FileHandle) =>
+      (process.platform === 'linux' ? '/proc/self/fd/' : '/dev/fd/') + handle.fd;
+    try {
+      while (round.stack.length > 0) {
+        while (handles.length > round.stack.length) await handles.pop()!.close();
+        let rejected = false;
+        while (handles.length < round.stack.length) {
+          const i = handles.length;
+          // Bound descriptor use even with a hostile directory hierarchy.
+          if (i >= 64) {
+            round.unreadable++;
+            for (let d = round.stack.length - 1; d >= i; d--) round.attribution.close(d);
+            round.stack.length = i;
+            rejected = true;
+            break;
+          }
+          const frame = round.stack[i]!;
+          const location = i
+            ? join(fdPath(handles[i - 1]!), frame.segments[i - 1]!)
+            : this.deps.root;
+          try {
+            const handle = await open(
+              location,
+              constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+            );
+            handles.push(handle);
+            const stat = await handle.stat();
+            if (i && i < restoredDepth && frame.names) {
+              if (this.shutdown.signal.aborted) return;
+              if (this.deps.lstat) await this.deps.lstat(frame.path);
+              if (now() >= deadline) {
+                if (frame.slow) throw new Error('Directory validation timed out');
+                frame.slow = true;
+                endRun();
+                return;
+              }
+              frame.slow = false;
+            }
+            if (
+              stat.dev !== round.device ||
+              stat.ino !== (i ? frame.inode : round.inode) ||
+              stat.birthtimeMs !== (i ? frame.born : round.born)
+            )
+              throw new Error('Volume directory replaced');
+          } catch (error) {
+            if (i === 0) throw error;
+            round.unreadable++;
+            for (let d = round.stack.length - 1; d >= i; d--) round.attribution.close(d);
+            round.stack.length = i;
+            rejected = true;
+            break;
+          }
+        }
+        if (rejected) continue;
+        const pinned = fdPath(handles.at(-1)!);
+        const top = round.stack[round.stack.length - 1]!;
+        if (top.names === undefined) {
+          try {
+            if (this.deps.readdir) top.names = (await this.deps.readdir(top.path)).sort();
+            else {
+              const names: string[] = [];
+              let weight = 0;
+              let allowance = 16 * 1024 * 1024;
+              for (const { names: parent } of round.stack) {
+                if (!parent) continue;
+                const used =
+                  this.listingWeights.get(parent) ??
+                  parent.reduce((sum, n) => sum + 64 + n.length * 2, 0);
+                this.listingWeights.set(parent, used);
+                allowance -= used;
+              }
+              let listed = 0;
+              for await (const entry of await opendir(pinned, {
+                encoding: 'buffer' as BufferEncoding,
+              })) {
+                // Node returns Buffer names for this encoding despite the Dirent<string> declaration.
+                const raw: unknown = entry.name;
+                if (!Buffer.isBuffer(raw)) throw new Error('Expected raw directory entry');
+                const text = raw.toString('utf8');
+                const cost = 64 + text.length * 2;
+                if (
+                  this.shutdown.signal.aborted ||
+                  (++listed % 256 === 0 && now() >= deadline && !top.listingRetry)
+                ) {
+                  top.listingRetry = true;
+                  endRun();
+                  return;
+                }
+                if (
+                  weight + cost > allowance ||
+                  names.length >= 250000 ||
+                  (listed % 256 === 0 && now() >= deadline)
+                ) {
+                  round.unreadable++;
+                  break;
+                }
+                // Replacement characters may hide an invalid byte sequence.
+                if (text.includes('\ufffd') && !Buffer.from(text).equals(raw)) {
+                  round.unreadable++;
+                  continue;
+                }
+                weight += cost;
+                names.push(text);
+              }
+              this.listingWeights.set(names, weight);
+              top.names = names.sort();
+            }
+          } catch (error) {
+            // Removed or replaced since it was listed: nothing left to count. A
+            // vanished root is not an empty volume; the round starts over.
+            if (top.segments.length === 0) throw error;
+            // An unreadable directory, such as a sandbox-private home, or one an
+            // odd mount refuses, is reported as unmeasured; one entry must not
+            // discard the whole round. A directory removed meanwhile is just gone.
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code !== 'ENOENT' && code !== 'ENOTDIR') round.unreadable++;
+            round.attribution.close(top.segments.length);
+            round.stack.pop();
+            continue;
+          }
+        }
+        if (top.next >= top.names.length) {
+          round.attribution.close(top.segments.length);
           round.stack.pop();
           continue;
         }
-      }
-      if (top.next >= top.names.length) {
-        round.stack.pop();
-        continue;
-      }
-      if (visited >= budget || now() >= deadline || this.shutdown.signal.aborted) {
-        endRun();
-        return;
-      }
-      const name = top.names[top.next++]!;
-      const path = join(top.path, name);
-      const segments = [...top.segments, name];
-      visited++;
-      round.entries++;
-      let stat;
-      try {
-        stat = await (this.deps.lstat ?? lstat)(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') round.unreadable++;
-        continue;
-      }
-      // Another filesystem mounted inside the volume is not the volume.
-      if (stat.dev !== round.device) continue;
-      if (!stat.isDirectory() && stat.nlink > 1) {
-        const key = `${stat.dev}:${stat.ino}`;
-        if (round.linked.has(key)) {
-          round.shared += stat.blocks * 512;
+        if (visited >= budget || now() >= deadline || this.shutdown.signal.aborted) {
+          endRun();
+          return;
+        }
+        const name = top.names[top.next++]!;
+
+        const path = join(top.path, name);
+        const segments = [...top.segments, name];
+
+        let stat;
+        try {
+          stat = this.deps.lstat ? await this.deps.lstat(path) : await lstat(join(pinned, name));
+        } catch (error) {
+          visited++;
+          round.entries++;
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') round.unreadable++;
           continue;
         }
-        if (round.linked.size < (this.deps.linkedLimit ?? LINKED_LIMIT)) round.linked.add(key);
-        else {
-          round.approximate = true;
-          round.untrackedLinkedEntries++;
+        if (
+          this.deps.persist &&
+          !top.segments.length &&
+          checkpoints.includes(name) &&
+          stat.isFile() &&
+          stat.nlink === 1
+        ) {
+          round.skippedCheckpoints = (round.skippedCheckpoints ?? 0) + 1;
           continue;
         }
+        visited++;
+        round.entries++;
+        // Another filesystem mounted inside the volume is not the volume.
+        if (stat.dev !== round.device) continue;
+        if (!stat.isDirectory() && stat.nlink > 1) {
+          const key = `${stat.dev}:${stat.ino}`;
+          if (round.linked.has(key)) {
+            round.shared += stat.blocks * 512;
+            continue;
+          }
+          if (round.linked.size < (this.deps.linkedLimit ?? LINKED_LIMIT)) round.linked.add(key);
+          else {
+            round.approximate = true;
+            round.untrackedLinkedEntries++;
+            continue;
+          }
+        }
+        const bytes = stat.blocks * 512;
+        const category = classifyDataVolumePath(segments);
+        round.categories[category] += bytes;
+        round.attribution.add(
+          segments,
+          category,
+          bytes,
+          !stat.isDirectory() && stat.nlink > 1,
+          stat.isDirectory(),
+        );
+        if (category === 'unknown')
+          round.unknown.set(segments[0]!, (round.unknown.get(segments[0]!) ?? 0) + bytes);
+        // Links are counted as themselves and never followed.
+        if (stat.isDirectory())
+          round.stack.push({ path, segments, next: 0, inode: stat.ino, born: stat.birthtimeMs });
       }
-      const bytes = stat.blocks * 512;
-      const category = classifyDataVolumePath(segments);
-      round.categories[category] += bytes;
-      if (category === 'unknown')
-        round.unknown.set(segments[0]!, (round.unknown.get(segments[0]!) ?? 0) + bytes);
-      // Links are counted as themselves and never followed.
-      if (stat.isDirectory())
-        round.stack.push({ path, segments, next: 0, inode: stat.ino, born: stat.birthtimeMs });
+    } finally {
+      while (handles.length) await handles.pop()!.close();
     }
     endRun();
     // A root that vanished or was replaced mid-round left a partial count.
@@ -352,6 +550,11 @@ export class DataVolumeUsage {
     const sum = (names: readonly Category[]) =>
       names.reduce((total, name) => total + round.categories[name], 0);
     return {
+      volumeId: [round.device, round.inode, round.born].join(':'),
+      attribution: {
+        ...round.attribution.summary(),
+        ...(round.approximate || round.unreadable ? { complete: false } : {}),
+      },
       startedAt: new Date(round.startedAt).toISOString(),
       observedAt: new Date(at).toISOString(),
       durationMs: round.durationMs,
