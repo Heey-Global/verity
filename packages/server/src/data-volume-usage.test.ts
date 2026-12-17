@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { lstat } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -676,4 +676,19 @@ it('restores a root cursor after separately accounted checkpoint files', async (
   await resumed.runOnce();
   expect(resumed.diagnostics().checkpointIssue).toBeUndefined();
   expect(resumed.progress()?.entries).toBe(2);
+});
+it('does not credit a checkpoint-named directory as skipped', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'resume-folder-'));
+  directories.push(root);
+  mkdirSync(join(root, 'storage-history.json'));
+  writeFileSync(join(root, 'z'), 'data');
+  const options = { root, persist: true, entryBudget: 1, continueAfterMs: 0 };
+  await new DataVolumeUsage(options).runOnce();
+  const path = join(root, 'volume-scan.json');
+  const saved = JSON.parse(await readFile(path, 'utf8')) as { entries: number };
+  saved.entries = 0;
+  writeFileSync(path, JSON.stringify(saved));
+  const resumed = new DataVolumeUsage(options);
+  await resumed.runOnce();
+  expect(resumed.diagnostics().checkpointIssue).toBe('invalid');
 });

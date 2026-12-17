@@ -116,6 +116,7 @@ interface Pending {
 }
 
 export interface Round {
+  skippedCheckpoints?: number;
   attribution: VolumeAttribution;
   startedAt: number;
   durationMs: number;
@@ -488,8 +489,10 @@ export class DataVolumeUsage {
           checkpoints.includes(name) &&
           stat.isFile() &&
           stat.nlink === 1
-        )
+        ) {
+          round.skippedCheckpoints = (round.skippedCheckpoints ?? 0) + 1;
           continue;
+        }
         visited++;
         round.entries++;
         // Another filesystem mounted inside the volume is not the volume.

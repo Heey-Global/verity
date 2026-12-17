@@ -18,6 +18,7 @@ const schema = z.object({
   startedAt: count.max(8640000000000000),
   durationMs: count,
   entries: count,
+  skippedCheckpoints: count.default(0),
   unreadable: count,
   approximate: z.boolean(),
   shared: count,
@@ -79,9 +80,10 @@ export async function restoreVolume(
   }).length;
   const leaf = data.stack.at(-1)!;
   if (
+    data.skippedCheckpoints > excluded ||
     (leaf.names && leaf.next >= leaf.names.length) ||
     (!leaf.names && !leaf.listingRetry) ||
-    data.stack.reduce((sum, f) => sum + f.next, 0) > data.entries + excluded
+    data.stack.reduce((sum, f) => sum + f.next, 0) > data.entries + data.skippedCheckpoints
   )
     throw new Error('Inconsistent traversal checkpoint');
   const stack: Round['stack'] = [];
