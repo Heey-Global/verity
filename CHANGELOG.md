@@ -6,6 +6,17 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.132.1](https://github.com/Heey-Global/verity/compare/v4.132.0...v4.132.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @modelcontextprotocol/ext-apps to v2.1.0 ([#3530](https://github.com/Heey-Global/verity/issues/3530)) ([f79785f](https://github.com/Heey-Global/verity/commit/f79785faf94dbc13b9311436a0d3f2bb7fb8725c))
+* **egress:** shorten protected build daemon socket paths ([#3523](https://github.com/Heey-Global/verity/issues/3523)) ([5da1fbb](https://github.com/Heey-Global/verity/commit/5da1fbb0a0fec773c1622c892f9cf562dccda3d8))
+* **storage:** resume interrupted sweeps and report incomplete measurements ([#3526](https://github.com/Heey-Global/verity/issues/3526)) ([a85e216](https://github.com/Heey-Global/verity/commit/a85e21616ec6918168ebf4411d50feb3b03017e9))
+* **updater:** recover interrupted server and seed cleanup and retain diagnostics ([#3522](https://github.com/Heey-Global/verity/issues/3522)) ([0c6b40b](https://github.com/Heey-Global/verity/commit/0c6b40bc1a6bee4e5f7369e5735869b7209c0d61))
+* **updater:** recover managed servers after restarts during updates ([#3531](https://github.com/Heey-Global/verity/issues/3531)) ([d28269e](https://github.com/Heey-Global/verity/commit/d28269e97c69047d4111b35334b12d37e7f215aa))
+
 ## [4.132.0](https://github.com/Heey-Global/verity/compare/v4.131.2...v4.132.0) (2026-12-16)
 
 
