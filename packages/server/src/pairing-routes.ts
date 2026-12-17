@@ -204,7 +204,8 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
     const deviceId = registry.resolveId(requestCredential(request));
     if (deviceId === undefined) return reply.code(401).send({ error: 'unauthorized' });
     if (deps.devicePairing === undefined) {
-      return reply.code(409).send({ error: 'device pairing is not configured' });
+      // Not a final answer like a bound key: the client asks again on a later launch.
+      return reply.code(404).send({ error: 'device pairing is not configured' });
     }
     const proof = installationProofSchema.parse(request.body);
     const message = bindingProofMessage({

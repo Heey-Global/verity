@@ -476,3 +476,20 @@ it('lists a pairing that never connected apart, with when it lapses', async () =
   expect(screen.queryByText('Inactive')).not.toBeOnTheScreen();
   expect(screen.getAllByText('App · Activity unknown')).toHaveLength(1);
 });
+
+it('never lists the device asking as pending, even before its first request is recorded', async () => {
+  mockList.mockResolvedValue([
+    {
+      id: 'current',
+      label: 'iPhone',
+      createdAt: PAIRED_AT,
+      lastSeenAt: null,
+      pendingUntil: Date.now() + 3_600_000,
+      isCurrent: true,
+    },
+  ]);
+  await render(<DevicesScreen />);
+  expect(await screen.findByText('This device')).toBeOnTheScreen();
+  expect(screen.getByText('App · Activity unknown')).toBeOnTheScreen();
+  expect(screen.queryByText('Pending pairing')).not.toBeOnTheScreen();
+});

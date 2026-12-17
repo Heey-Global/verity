@@ -295,8 +295,12 @@ function DevicesView({ client }: { client: VerityClient }) {
   // bare code, which the browser sign-in accepts as well but the app does not.
   const invitationIsLink = pairingInvitation?.link.startsWith('verity:') ?? false;
   // A pairing that never connected is not a device yet; it lapses on its own.
-  const connected = devices.filter((device) => device.pendingUntil == null);
-  const pending = devices.filter((device) => device.pendingUntil != null);
+  // The device asking is in use by definition, even before its first request is
+  // recorded, so it is never shown as pending.
+  const isPending = (device: PairedDevice): boolean =>
+    device.pendingUntil != null && !device.isCurrent;
+  const connected = devices.filter((device) => !isPending(device));
+  const pending = devices.filter(isPending);
 
   return (
     <SettingsScaffold title="Devices & Web Browsers" detail onRetry={load}>
@@ -494,7 +498,7 @@ function DeviceRow({
     if (submitted.current === stored) submitted.current = null;
   }
   const activity =
-    device.pendingUntil != null
+    device.pendingUntil != null && !device.isCurrent
       ? pendingPairingLabel(device.pendingUntil)
       : deviceActivityLabel(device);
   // Still valid and removable like any other; the mark only draws the eye.

@@ -113,7 +113,9 @@ export async function establishPairing(
           deviceLabel(),
           proof,
         ));
-      if (proof !== undefined)
+      // A retained enrollment may have been sent without a proof; leave it to the
+      // launch-time binding, which asks the server rather than assuming.
+      if (proof !== undefined && retained === null)
         await nativeInstallationKeys.markInstallationBound(payload.serverId, enrolled.tokenId);
       enrollment = { serverId: payload.serverId, pairingCode: payload.pairingCode, ...enrolled };
       // Enrollment consumes the invitation. Persist its token and the already

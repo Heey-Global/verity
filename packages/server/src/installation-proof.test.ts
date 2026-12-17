@@ -49,7 +49,8 @@ function memoryStore(): AuthTokenStore & { rows: Row[] } {
     touchAuthToken: async () => undefined,
     confirmAuthToken: async (id) => {
       const row = rows.find((candidate) => candidate.id === id);
-      if (row?.pendingUntil == null) return { confirmed: false, reason: 'missing' };
+      if (row === undefined) return { confirmed: false, reason: 'missing' };
+      if (row.pendingUntil == null) return { confirmed: false, reason: 'already-confirmed' };
       const replaced = rows.filter(
         (other) =>
           other !== row &&
@@ -219,6 +220,25 @@ describe('installation proofs', () => {
     );
     expect((await bind(replacement, minted.token)).statusCode).toBe(409);
     expect(store.rows.find((row) => row.id === minted.id)?.installationKey).toBe(own.publicKey);
+    await app.close();
+  });
+
+  it('answers a server without pairing so that the app asks again later', async () => {
+    // 409 means "a key is already bound" and the app stops asking for good; a
+    // server that merely lacks pairing must not end up with that answer.
+    const registry = await createAuthTokenRegistry(memoryStore(), { enabled: true });
+    const minted = await registry.mint('iPhone');
+    const app = Fastify();
+    registerPairingRoutes(app, { authRegistry: registry });
+    const reply = await app.inject({
+      method: 'POST',
+      url: '/devices/current/installation-key',
+      headers: { authorization: `Bearer ${minted.token}` },
+      payload: installation().prove(
+        bindingProofMessage({ serverId: SERVER_ID, deviceId: minted.id }),
+      ),
+    });
+    expect(reply.statusCode).toBe(404);
     await app.close();
   });
 });
