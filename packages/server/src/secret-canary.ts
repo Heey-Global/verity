@@ -65,7 +65,8 @@ export async function verifySecretCanary(
       const authorization = request.headers.authorization;
       if (
         authorization === undefined ||
-        sha256(authorization.replace(/^Bearer /u, '')) !== expectedHash
+        !authorization.startsWith('Bearer ') ||
+        sha256(authorization.slice('Bearer '.length)) !== expectedHash
       ) {
         throw new Error('HTTP canary hash mismatch');
       }
