@@ -1,0 +1,151 @@
+import { it, expect, vi } from 'vitest';
+import { storageEvidence, evidenceSchema } from './storage-evidence.js';
+import { RunnerCacheStorage } from './runner-cache-storage.js';
+const observedAt = '2026-12-17T01:00:00.000Z';
+it('separates exclusive layers, estimates and concurrent net writes while bounding retained images', () => {
+  const data = storageEvidence(
+    {
+      lastGc: {
+        observedAt,
+        imagesRemoved: 3,
+        errors: 0,
+        freed: {
+          exclusiveImageLayerBytes: 3,
+          estimatedImageBytes: 10,
+          measuredFreeBytesDelta: -400,
+          buildCacheBytes: 0,
+        },
+        keptImageReasons: Array.from({ length: 25 }, (_, size) => ({
+          imageId: 'private:' + size,
+          containers: ['secret'],
+          size,
+        })),
+      },
+      databaseBytes: 900,
+      activeBuildkitBytes: null,
+    },
+    observedAt,
+  );
+  expect(evidenceSchema.parse(data)).toEqual(data);
+  expect(data.cycles[0]).toMatchObject({
+    exclusiveLayerBytes: 3,
+    estimatedImageBytes: 10,
+    netFreeBytesDelta: -400,
+    exclusiveFreedBytes: null,
+  });
+  expect(data.largest.images).toHaveLength(20);
+  expect(data.largest.images[0]?.bytes).toBe(24);
+  expect(data.omitted.images).toBe(5);
+  expect(JSON.stringify(data)).not.toMatch(/secret|private/);
+});
+it('counts distinct paths separately from reports and excludes dry runs from removal counts', () => {
+  const data = storageEvidence(
+    {
+      worktrees: {
+        observedAt,
+        dryRun: true,
+        dependenciesRemoved: 2,
+        worktreesRetired: 1,
+        usageComplete: true,
+        blockers: Array(3)
+          .fill({
+            path: '/secret',
+            reason: 'Retirement remote verification failed [network]; worktree retained',
+          })
+          .concat({ path: '/secret', reason: 'https://private/token' }),
+      },
+    },
+    observedAt,
+  );
+  expect(data.blockers[0]).toMatchObject({ reason: 'git-network', objects: 1, reports: 3 });
+  expect(data.cycles[0]?.removed).toBeNull();
+  expect(JSON.stringify(data)).not.toMatch(/secret|private|token/);
+});
+it('exposes a bounded runner sample without turning partial scans into full cycles', async () => {
+  const s = new RunnerCacheStorage({
+    listRuntimes: async () =>
+      Array.from({ length: 21 }, (_, i) => ({ projectId: 'private' + i, sessionIds: [] })),
+    request: async () => ({
+      ok: true,
+      report: {
+        observedAt,
+        legacyBytes: null,
+        sharedBytes: 500,
+        removedBytes: 0,
+        legacyCachesRemoved: 0,
+        sharedCachePruned: false,
+        usageComplete: false,
+        blockers: ['session home ownership is unknown'],
+      },
+    }),
+  });
+  const hook = vi.fn();
+  s.onPass = hook;
+  await s.runOnce();
+  expect(hook).toHaveBeenCalledOnce();
+  const data = storageEvidence({ runnerCaches: s.lastReport ?? null }, observedAt);
+  expect(data.cycles[0]).toMatchObject({ visited: 21, complete: false });
+  expect(data.largest.runner).toHaveLength(20);
+  expect(data.omitted.runner).toBe(1);
+  expect(JSON.stringify(data)).not.toContain('private');
+});
+it('reports a retry threshold without exposing project names or raw helper errors', async () => {
+  const s = new RunnerCacheStorage({
+    now: () => Date.parse(observedAt),
+    listRuntimes: async () => [{ projectId: 'private', sessionIds: [] }],
+    request: async () => {
+      throw new Error('secret');
+    },
+  });
+  await s.runOnce();
+  const summary = storageEvidence({ runnerCaches: s.lastReport ?? null }, observedAt);
+  expect(summary.blockers[0]).toMatchObject({
+    reports: 1,
+    objects: null,
+    retryAfter: '2026-12-17T01:05:00.000Z',
+  });
+  expect(JSON.stringify(summary)).not.toMatch(/secret|private/);
+  expect(summary.cycles[0]).toMatchObject({ visited: 1, pending: 1, complete: false });
+});
+it('does not sum overlapping samples from different raw blockers or count an old receipt', () => {
+  const keys = ['Local changes or stashes remain', 'Unknown ignored files remain'];
+  const data = storageEvidence(
+    {
+      worktrees: {
+        observedAt,
+        dryRun: false,
+        dependenciesRemoved: 0,
+        worktreesRetired: 0,
+        usageComplete: true,
+        blockers: keys.map((reason) => ({ path: '/secret', reason })),
+        blockerUsage: {
+          truncated: false,
+          groups: keys.map((reason) => ({
+            reason,
+            sampledBytes: 2048,
+            linkedBytes: 0,
+            measured: 1,
+            count: 1,
+          })),
+        },
+      },
+      nativeBuildkit: {
+        observedAt,
+        dryRun: false,
+        state: 'blocked',
+        allocatedBytes: null,
+        filesystemFreedBytes: 600,
+        blockers: ['Native host receipt is stale'],
+      },
+    },
+    observedAt,
+  );
+  expect(data.blockers[0]).toMatchObject({
+    reason: 'local-work',
+    objects: 1,
+    reports: 2,
+    sampledBytes: null,
+  });
+  expect(data.cycles[1]?.netFreeBytesDelta).toBeNull();
+  expect(data.blockers[1]?.reason).toBe('native-receipt');
+});

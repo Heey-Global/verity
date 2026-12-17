@@ -1,7 +1,7 @@
 import { restoreRunnerQueue, saveRunnerQueue } from './runner-cache-checkpoint.js';
 import { cacheHelperDiagnostic, cacheMaintenanceResponse } from './runner-cache-helper.js';
 import { MaintenanceImageError } from './maintenance-image.js';
-import type { RunnerCacheReclamationReport } from '@verity/events';
+import { evidenceId, rememberRunnerSample, type RunnerObservation } from './storage-evidence.js';
 import { z } from 'zod';
 
 const DEFAULT_MAX_BYTES = 4 * 1024 ** 3;
@@ -125,8 +125,9 @@ interface RunnerRuntime {
 
 /** Maintenance stays inside the broker: Server paths alone cannot establish idle ownership. */
 export class RunnerCacheStorage {
+  onPass?: () => void;
   private flight: Promise<void> | undefined;
-  private report: RunnerCacheReclamationReport | undefined;
+  private report: RunnerObservation | undefined;
   private readonly maxBytes: number;
   private restored = false;
   private nextProject: string | undefined;
@@ -154,7 +155,7 @@ export class RunnerCacheStorage {
       throw new Error('Runner cache target must be a positive safe integer');
   }
 
-  get lastReport(): RunnerCacheReclamationReport | undefined {
+  get lastReport(): RunnerObservation | undefined {
     return this.report;
   }
 
@@ -177,6 +178,7 @@ export class RunnerCacheStorage {
         }, 1000);
         this.continuationTimer.unref();
       }
+      this.onPass?.();
     });
     return this.flight;
   }
@@ -185,7 +187,7 @@ export class RunnerCacheStorage {
     const now = this.deps.now ?? Date.now;
     const startedAt = now();
     const deadline = startedAt + PASS_BUDGET_MS;
-    const report: RunnerCacheReclamationReport = {
+    const report: RunnerObservation = {
       observedAt: new Date(startedAt).toISOString(),
       sharedBytes: 0,
       legacyBytes: 0,
@@ -194,6 +196,29 @@ export class RunnerCacheStorage {
       sharedCachesPruned: 0,
       usageComplete: true,
       blockers: [],
+    };
+    const coverage: NonNullable<RunnerObservation['coverage']> = {
+      endedAt: report.observedAt,
+      visited: 0,
+      pending: null,
+      retried: 0,
+      interrupted: false,
+      cursor: null,
+      samples: [],
+      omitted: 0,
+      retryAfter: [],
+    };
+    const publish = () => {
+      coverage.endedAt = new Date(now()).toISOString();
+      coverage.cursor = this.nextProject ? evidenceId(this.nextProject) : null;
+      for (const [project, retry] of this.retries) {
+        if (coverage.retryAfter.length >= 100) break;
+        coverage.retryAfter.push({
+          project: evidenceId(project),
+          at: new Date(retry.after).toISOString(),
+        });
+      }
+      this.report = { ...report, coverage };
     };
     const incomplete = (reason: string) => {
       report.usageComplete = false;
@@ -215,13 +240,14 @@ export class RunnerCacheStorage {
         } catch {
           incomplete('Cannot reset runner cache checkpoint.');
         }
-        this.report = report;
+        publish();
         return;
       }
       this.restored = true;
     }
     try {
       const runtimes = await this.deps.listRuntimes();
+      coverage.pending = runtimes.length;
       if (runtimes.length > MAX_RUNTIMES) {
         incomplete(
           'Runner cache inventory exceeds the per-pass runtime limit; remaining caches retained.',
@@ -263,6 +289,7 @@ export class RunnerCacheStorage {
         const queue = priority ? [priority, ...rotated.filter((r) => r !== priority)] : rotated;
         for (const runtime of queue.slice(0, MAX_RUNTIMES)) {
           if (this.stopped || now() >= deadline) {
+            coverage.interrupted = true;
             incomplete(
               'Runner cache collection deadline reached or stopped; remaining caches retained.',
             );
@@ -287,6 +314,8 @@ export class RunnerCacheStorage {
             continue;
           }
           try {
+            coverage.visited++;
+            if (retry || this.livePending.has(runtime.projectId)) coverage.retried++;
             const response = cacheMaintenanceResponse.parse(
               await this.deps.request(runtime.projectId, sessionIds, this.maxBytes),
             );
@@ -301,6 +330,18 @@ export class RunnerCacheStorage {
               this.livePending.delete(runtime.projectId);
             }
             const project = response.report;
+            if (!response.maintenancePending) coverage.pending--;
+            rememberRunnerSample(coverage, {
+              project: evidenceId(runtime.projectId),
+              sharedBytes: project.sharedBytes,
+              legacyBytes: project.legacyBytes,
+              observedAt: project.observedAt,
+              complete:
+                !response.maintenancePending &&
+                project.usageComplete &&
+                project.sharedBytes !== null &&
+                project.legacyBytes !== null,
+            });
             const sharedBytes =
               report.sharedBytes === null || project.sharedBytes === null
                 ? null
@@ -402,6 +443,6 @@ export class RunnerCacheStorage {
         incomplete('Cannot save runner cache checkpoint.');
       }
     }
-    this.report = report;
+    publish();
   }
 }

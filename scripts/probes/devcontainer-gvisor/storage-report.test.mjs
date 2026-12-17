@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statfsSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -226,5 +234,30 @@ test('publisher takes the containerd root from the daemon Docker uses', () => {
     assert.equal(publish(system, join(work, 'roots.conf')), '/srv/containerd');
   } finally {
     rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('Egress measurement bounds the ranking and omits paths and ambiguous entries', () => {
+  const root = mkdtempSync(join(tmpdir(), 'egress-storage-'));
+  try {
+    const source = readFileSync(join(directory, 'publish-storage-report.sh'), 'utf8');
+    const fn = source.match(/^egress_usage\(\) \{[\s\S]*?^\}/m)[0];
+    const measure = () =>
+      spawnSync(
+        'bash',
+        ['-c', 'set -eo pipefail\n' + fn + '\negress_usage "$1" 24', 'test', root],
+        { encoding: 'utf8' },
+      );
+    for (let i = 0; i < 24; i++) mkdirSync(join(root, i.toString(16).padStart(24, 'a')));
+    const result = measure();
+    assert.equal(result.status, 0, result.stderr);
+    assert(!result.stdout.includes(root));
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.objects.length, 20);
+    assert.equal(report.omitted, 4);
+    mkdirSync(join(root, 'unexpected'));
+    assert.notEqual(measure().status, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

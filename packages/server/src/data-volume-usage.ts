@@ -1,3 +1,4 @@
+import { VolumeAttribution, type Attribution } from './data-volume-attribution.js';
 import { restoreVolume, saveVolume, volumeFile } from './data-volume-checkpoint.js';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -37,7 +38,12 @@ type Category = (typeof REGENERABLE)[number] | (typeof PROTECTED)[number] | 'unk
 
 /** Most entries one run visits, independent of its time budget. */
 const ENTRY_BUDGET = 250_000;
-const checkpoints = [volumeFile, 'runner-cache-cycle.json', 'session-storage-cycle.json'];
+const checkpoints = [
+  volumeFile,
+  'runner-cache-cycle.json',
+  'session-storage-cycle.json',
+  'storage-history.json',
+];
 const TIME_BUDGET_MS = 20_000;
 /** Spacing of the follow-up runs while a round is unfinished. */
 const CONTINUE_AFTER_MS = 15 * 60_000;
@@ -79,6 +85,8 @@ export function classifyDataVolumePath(segments: readonly string[]): Category {
 }
 
 export interface DataVolumeBreakdown {
+  attribution?: Attribution;
+  volumeId?: string;
   /** When the round that produced this breakdown started and finished. */
   startedAt: string;
   observedAt: string;
@@ -112,6 +120,7 @@ interface Pending {
 }
 
 export interface Round {
+  attribution: VolumeAttribution;
   startedAt: number;
   durationMs: number;
   entries: number;
@@ -138,6 +147,7 @@ function emptyCategories(): Record<Category, number> {
 }
 
 export class DataVolumeUsage {
+  onPass?: () => void;
   private checkpointBytes: number | undefined;
   private restored = false;
   private checkpointIssue: 'invalid' | 'write' | undefined;
@@ -152,6 +162,7 @@ export class DataVolumeUsage {
     private readonly deps: {
       root: string;
       persist?: boolean;
+      listProjects?: Parameters<VolumeAttribution['prepare']>[0];
       now?: () => number;
       timeBudgetMs?: number;
       entryBudget?: number;
@@ -205,6 +216,11 @@ export class DataVolumeUsage {
       })
       .finally(() => {
         this.flight = undefined;
+        try {
+          this.onPass?.();
+        } catch {
+          /* History failures must not stop scheduled measurements. */
+        }
         if (this.round !== undefined && !this.shutdown.signal.aborted) this.scheduleContinuation();
       });
     return this.flight;
@@ -272,6 +288,7 @@ export class DataVolumeUsage {
     }
     if (this.round === undefined) {
       this.round = {
+        attribution: new VolumeAttribution(),
         startedAt: started,
         durationMs: 0,
         entries: 0,
@@ -289,6 +306,7 @@ export class DataVolumeUsage {
       };
     }
     const round = this.round;
+    await round.attribution.prepare(this.deps.listProjects);
     // Validate saved ancestors in order before using any cached child names.
     for (let i = 1; i < round.stack.length; i++) {
       if (this.shutdown.signal.aborted) return;
@@ -309,6 +327,8 @@ export class DataVolumeUsage {
         current.birthtimeMs !== saved.born
       ) {
         round.unreadable++;
+        for (let depth = round.stack.length - 1; depth >= i; depth--)
+          round.attribution.close(depth);
         round.stack.length = i;
         break;
       }
@@ -331,11 +351,13 @@ export class DataVolumeUsage {
           // discard the whole round. A directory removed meanwhile is just gone.
           const code = (error as NodeJS.ErrnoException).code;
           if (code !== 'ENOENT' && code !== 'ENOTDIR') round.unreadable++;
+          round.attribution.close(top.segments.length);
           round.stack.pop();
           continue;
         }
       }
       if (top.next >= top.names.length) {
+        round.attribution.close(top.segments.length);
         round.stack.pop();
         continue;
       }
@@ -374,6 +396,13 @@ export class DataVolumeUsage {
       const bytes = stat.blocks * 512;
       const category = classifyDataVolumePath(segments);
       round.categories[category] += bytes;
+      round.attribution.add(
+        segments,
+        category,
+        bytes,
+        !stat.isDirectory() && stat.nlink > 1,
+        stat.isDirectory(),
+      );
       if (category === 'unknown')
         round.unknown.set(segments[0]!, (round.unknown.get(segments[0]!) ?? 0) + bytes);
       // Links are counted as themselves and never followed.
@@ -401,6 +430,11 @@ export class DataVolumeUsage {
     const sum = (names: readonly Category[]) =>
       names.reduce((total, name) => total + round.categories[name], 0);
     return {
+      volumeId: [round.device, round.inode, round.born].join(':'),
+      attribution: {
+        ...round.attribution.summary(),
+        ...(round.approximate || round.unreadable ? { complete: false } : {}),
+      },
       startedAt: new Date(round.startedAt).toISOString(),
       observedAt: new Date(at).toISOString(),
       durationMs: round.durationMs,

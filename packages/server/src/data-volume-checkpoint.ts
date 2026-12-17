@@ -1,3 +1,4 @@
+import { VolumeAttribution, attributionCheckpoint } from './data-volume-attribution.js';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { readBoundedJson } from './dependency-recovery.js';
@@ -12,7 +13,8 @@ const name = z
   .max(255)
   .refine((n) => n !== '.' && n !== '..' && !n.includes('/') && !n.includes('\0'));
 const schema = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
+  attribution: attributionCheckpoint,
   startedAt: count.max(8640000000000000),
   durationMs: count,
   entries: count,
@@ -82,7 +84,14 @@ export async function restoreVolume(
       ...(frame.slow !== undefined ? { slow: frame.slow } : {}),
     });
   }
-  return { ...data, categories, linked, unknown: new Map(data.unknown), stack };
+  return {
+    ...data,
+    attribution: new VolumeAttribution(data.attribution),
+    categories,
+    linked,
+    unknown: new Map(data.unknown),
+    stack,
+  };
 }
 export async function saveVolume(root: string, round?: Round) {
   const file = join(root, volumeFile);
@@ -105,7 +114,7 @@ export async function saveVolume(root: string, round?: Round) {
     }
   const value = {
     ...round,
-    version: 1,
+    version: 2,
     unknown: [...round.unknown],
     linked: [...round.linked].join(','),
     stack: round.stack.map(({ next, names, inode, born, slow }) => ({

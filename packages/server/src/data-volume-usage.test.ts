@@ -488,3 +488,71 @@ it('discards only the failed write and clears the fault after recovery', async (
   await scan.runOnce();
   expect(scan.diagnostics().checkpointIssue).toBeUndefined();
 });
+
+it('matches owner directories, caps each ranking and keeps one hardlink allocation across restarts', async () => {
+  const { root } = fixture();
+  for (let i = 0; i < 24; i++) {
+    const path = join(root, 'runners', 'id', 'package-cache', 'sensitive-' + i);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, Buffer.alloc((i + 1) * 4096));
+  }
+  const options = {
+    root,
+    listProjects: async () => [{ id: 'id', owner: 'o', repo: 'r', cloneDir: 'p' }],
+    persist: true,
+    continueAfterMs: 0,
+  };
+  const scan = new DataVolumeUsage(options);
+  await scan.runOnce();
+  const summary = scan.lastComplete!.attribution!;
+  expect(summary.projects).toHaveLength(1);
+  expect(summary.projects[0]?.categories.dependencies).toBe(
+    scan.lastComplete!.categories.dependencies,
+  );
+  expect(summary.projects[0]?.categories.packageCache).toBeGreaterThan(0);
+  expect(summary.largest.filter((row) => row.category === 'packageCache')).toHaveLength(20);
+  expect(
+    summary.largest.some((row) => row.category === 'preservedDependencies' && row.bytes >= 65536),
+  ).toBe(true);
+  expect(summary.omittedObjects).toBeGreaterThanOrEqual(4);
+  expect(summary.largest.reduce((n, row) => n + row.linkedBytes, 0)).toBe(65536);
+  expect(summary.unassignedBytes + summary.projects[0]!.bytes).toBe(
+    Object.values(scan.lastComplete!.categories).reduce((a, b) => a + b, 0),
+  );
+  expect(JSON.stringify(summary)).not.toContain('sensitive-');
+  writeFileSync(join(root, 'storage-history.json'), 'test');
+  let result;
+  for (let i = 0; i < 30; i++) {
+    const next = new DataVolumeUsage({ ...options, entryBudget: 9 });
+    await next.runOnce();
+    result = next.lastComplete;
+    if (result) break;
+  }
+  expect(result?.attribution).toEqual(summary);
+});
+it('does not assign ambiguous workspaces to a project', async () => {
+  const { root } = fixture();
+  const scan = new DataVolumeUsage({
+    root,
+    listProjects: async () =>
+      ['id1', 'id2'].map((id) => ({ id, owner: 'o', repo: 'r', cloneDir: 'p' })),
+  });
+  await scan.runOnce();
+  expect(scan.lastComplete?.attribution?.projects).toEqual([]);
+  expect(scan.lastComplete?.attribution?.unassignedEntries).toBeGreaterThan(0);
+});
+it('preserves accounting if project lookup and history fail', async () => {
+  const { root } = fixture();
+  const scan = new DataVolumeUsage({
+    root,
+    listProjects: async () => {
+      throw new Error('offline');
+    },
+  });
+  scan.onPass = () => {
+    throw new Error('unavailable');
+  };
+  await scan.runOnce();
+  expect(scan.lastComplete?.attribution?.complete).toBe(false);
+  expect(scan.lastComplete?.attribution?.unassignedBytes).toBe(du(root));
+});

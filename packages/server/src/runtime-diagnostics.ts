@@ -1,3 +1,7 @@
+import { historySchema } from './storage-history.js';
+import { runnerEvidenceCoverage, evidenceSchema } from './storage-evidence.js';
+import { attributionSchema } from './data-volume-attribution.js';
+import { coverageSchema } from './session-storage-usage.js';
 import { nativeRetirementSchema, runnerCacheReclamationSchema } from '@verity/events';
 import { builderAdmissionMessage, readBuilderAdmissionState } from './builder-admission.js';
 import { readHostStorageEvidence, type UnresolvedBuildAttempt } from './build-storage.js';
@@ -148,10 +152,13 @@ const buildStorageReservationSchema = z
   })
   .strict();
 const storageReclamationSchema = z.object({
+  history: historySchema.optional(),
+  evidence: evidenceSchema.optional(),
   accounting: z.string().max(300),
   lastGc: z
     .object({
       observedAt: timestamp,
+      endedAt: timestamp.optional(),
       containersRemoved: z.array(z.string()).max(100),
       retainedContainers: z.array(z.object({ name: z.string(), reason: z.string() })).optional(),
       imagesRemoved: z.number().int().nonnegative(),
@@ -209,6 +216,7 @@ const storageReclamationSchema = z.object({
           unmanaged: number.optional(),
         })
         .optional(),
+      coverage: coverageSchema.optional(),
       cycle: z
         .object({
           startedAt: timestamp,
@@ -293,7 +301,10 @@ const storageReclamationSchema = z.object({
       blockers: z.array(z.object({ path: z.string(), reason: z.string().max(500) })).max(100),
     })
     .nullable(),
-  runnerCaches: runnerCacheReclamationSchema.nullable().optional(),
+  runnerCaches: runnerCacheReclamationSchema
+    .extend({ coverage: runnerEvidenceCoverage.optional() })
+    .nullable()
+    .optional(),
   // Optional: diagnostics from servers before the data-volume breakdown omit it.
   dataVolume: z
     .object({
@@ -308,6 +319,7 @@ const storageReclamationSchema = z.object({
           unreadable: number,
           approximate: z.boolean(),
           untrackedLinkedEntries: number.optional(),
+          attribution: attributionSchema.optional(),
           categories: z.record(z.string().max(40), number),
           // Optional: breakdowns from servers before shared dependency files omit it.
           sharedBytes: number.optional(),

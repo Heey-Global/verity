@@ -1,5 +1,11 @@
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
-import { linksOnly, summarizePass, blockerUsage, measure } from './session-storage-usage.js';
+import {
+  linksOnly,
+  summarizePass,
+  measure,
+  observeCoverage,
+  type Coverage,
+} from './session-storage-usage.js';
 import {
   rotateAfter,
   accumulateCycle,
@@ -11,7 +17,6 @@ import {
   verifyProof,
   readProof,
   witness,
-  proofSummary,
   latestProofs,
   type ProofConfig,
   type ProofRequest,
@@ -64,32 +69,7 @@ export interface SessionStoragePassSummary {
   topBlockers: Array<{ reason: string; count: number }>;
 }
 
-/** The bounded projection of a pass that runtime diagnostics expose. */
-export function sessionStorageDiagnostics(report: SessionStorageReport) {
-  const inventoryProofs = proofSummary(report.inventoryProofs ?? []);
-  inventoryProofs.truncated ||= report.proofsTruncated === true;
-  return {
-    observedAt: report.observedAt,
-    completed: report.completed === true,
-    sessions: { ...report.sessions },
-    ...(report.cycle ? { cycle: { ...report.cycle } } : {}),
-    dependenciesRemoved: report.dependenciesRemoved.length,
-    worktreesRetired: report.worktreesRetired.length,
-    comparedDependencyBytes: report.comparedDependencyBytes,
-    sharedDependencyBytes: report.sharedDependencyBytes,
-    recoveryHolds: report.recoveryHolds,
-    dependencyCopies: report.dependencyCopies,
-    blockerUsage: blockerUsage(report),
-    inventoryProofs,
-    worktreeSampledBytes: report.worktreeSampledBytes,
-    dependencySampledBytes: report.dependencySampledBytes,
-    usageComplete: report.usageComplete,
-    dryRun: report.dryRun,
-    blockers: report.blockers
-      .slice(0, 100)
-      .map((b) => ({ path: b.path, reason: b.reason.slice(0, 500) })),
-  };
-}
+export { sessionStorageDiagnostics } from './session-storage-usage.js';
 
 interface SessionCoverage {
   /** Sessions of collectable projects when the pass started. */
@@ -121,6 +101,8 @@ export interface SessionStorageCycle {
 }
 
 export interface SessionStorageReport {
+  coverage?: Coverage;
+  aliases?: Map<string, string>;
   retries?: number;
   earlierBlockers?: { path: string; reason: string }[];
   earlierTruncated?: boolean;
@@ -272,6 +254,8 @@ export function regenerableOutput(path: string): boolean {
 }
 
 export class SessionStorage {
+  onPass?: () => void;
+  private endCoverage: (() => void) | undefined;
   private claim?: <T>(
     id: string,
     run: () => Promise<T>,
@@ -609,6 +593,8 @@ export class SessionStorage {
     const previous = this.lastReport;
     this.flight = this.sweep().finally(async () => {
       const report = this.lastReport;
+      this.endCoverage?.();
+      this.endCoverage = undefined;
       // Only a report this pass produced: one that failed before starting its
       // own would otherwise count the previous pass twice.
       if (report && report !== previous) this.foldCycle(report);
@@ -672,6 +658,7 @@ export class SessionStorage {
       this.flight = undefined;
       if (report && this.deps.log) this.deps.log(summarizePass(report, Date.now() - startedAt));
       if (this.cycle && !this.shutdown.signal.aborted) this.scheduleContinuation();
+      if (report && report !== previous) this.onPass?.();
     });
     return this.flight;
   }
@@ -744,9 +731,8 @@ export class SessionStorage {
     this.passStartedAt = now;
     const projects = await this.deps.listProjects();
     const sessions = await this.deps.listSessions();
-    report.sessions.total = sessions.filter((s) =>
-      projects.some((p) => p.id === s.projectId && p.kind !== 'control_plane'),
-    ).length;
+    const finishCoverage = observeCoverage(report, projects, sessions, this.visited);
+    this.endCoverage = () => finishCoverage(this.cycle, signal, this.deps.now?.() ?? Date.now());
     // A pass stops at its budget. Starting the next one where this one stopped
     // (past the entry it was working on) lets every session be reached in turn,
     // instead of the same first entries consuming every budget.
@@ -773,8 +759,8 @@ export class SessionStorage {
         const key = JSON.stringify([project.id, session.sessionId]);
         if (this.visited.has(key)) continue;
         if (report.sessions.visited >= (this.deps.sessionBudget ?? Infinity)) return;
-        this.clearEarlier(report, session.worktree);
         this.sessionCursors.set(project.id, session.sessionId);
+        finishCoverage.cursor = key;
         report.sessions.visited++;
         try {
           // Reject unmanaged layouts before claiming the session.
@@ -789,7 +775,10 @@ export class SessionStorage {
               });
             continue;
           }
-          if (this.visited.has('retry:' + key)) report.retries = (report.retries ?? 0) + 1;
+          if (this.visited.has('retry:' + key)) {
+            this.clearEarlier(report, session.worktree);
+            report.retries = (report.retries ?? 0) + 1;
+          }
           const hold = this.blocked(project.id, session.sessionId);
           if (hold) {
             report.blockers.push({
@@ -842,6 +831,8 @@ export class SessionStorage {
                   const latest = await this.deps.activity(session.sessionId);
                   refreshing = false;
                   if (!fresh || fresh.worktree !== session.worktree || latest === null) return;
+                  const retired = report.worktreesRetired.length;
+                  const removed = report.dependenciesRemoved.length;
                   await this.deps.withGit(project, (git) =>
                     this.reclaim(
                       project,
@@ -855,6 +846,15 @@ export class SessionStorage {
                       mutate === this.deps.mutate,
                     ),
                   );
+                  if (report.worktreesRetired.length > retired)
+                    finishCoverage.eligible(latest + WEEK);
+                  if (
+                    now - latest >= IDLE_DEPENDENCIES &&
+                    report.dependenciesRemoved
+                      .slice(removed)
+                      .includes(join(session.worktree, 'node_modules'))
+                  )
+                    finishCoverage.eligible(latest + IDLE_DEPENDENCIES);
                 },
                 wait,
               );
@@ -1269,8 +1269,8 @@ export class SessionStorage {
     if (latest.ino !== stat.ino || latest.dev !== stat.dev)
       throw new Error('Dependency root changed');
     signal.throwIfAborted();
-    report.comparedDependencyBytes += bytes;
     if (!this.deps.dryRun) await rm(modules, { recursive: true });
+    report.comparedDependencyBytes += bytes;
     report.dependenciesRemoved.push(modules);
   }
   private async reclaimContents(
@@ -1355,8 +1355,8 @@ export class SessionStorage {
           const latest = await lstat(candidate);
           if (latest.ino !== before.ino || latest.dev !== before.dev)
             throw new Error('Dependency root changed');
-          report.comparedDependencyBytes += bytes;
           if (!this.deps.dryRun) await rm(candidate, { recursive: true });
+          report.comparedDependencyBytes += bytes;
           report.dependenciesRemoved.push(candidate);
           return true;
         } catch (error) {

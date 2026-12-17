@@ -897,6 +897,13 @@ export class BuildStorage {
     };
   }
 
+  storagePressure() {
+    const policy = this.policy,
+      active = this.activeEstimate,
+      unmanaged = this.unmanagedCount > 0;
+    return { policy, active, unmanaged, deps: this.dependencyReservations?.() };
+  }
+
   /** Earlier attempts that still hold space because their end is not yet confirmed. */
   unresolvedAttempts(): UnresolvedBuildAttempt[] {
     return [...this.unresolved];

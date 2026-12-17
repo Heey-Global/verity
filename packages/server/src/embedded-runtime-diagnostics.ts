@@ -1,3 +1,5 @@
+import type { StorageHistory } from './storage-history.js';
+import { storageEvidence } from './storage-evidence.js';
 import type { FastifyInstance } from 'fastify';
 import { getDockerExecDiagnostics } from './docker-exec-diagnostics.js';
 import { hostname } from 'node:os';
@@ -26,6 +28,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
     | 'diagnosticServerContainerId'
     | 'hostDiagnosticSnapshotPath'
   >;
+  history?: StorageHistory | undefined;
   db: Parameters<typeof databaseStorageBytes>[0];
   buildStorage: Pick<BuildStorage, 'unresolvedAttempts' | 'queueState'> | undefined;
   dependencyCapacity: Pick<DependencyCapacity, 'diagnostics'> | undefined;
@@ -64,7 +67,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
       const databaseBytes = await databaseStorageBytes(db);
       const nativeBuildkit = await readNativeReclamation();
       const lastDockerGcReport = getLastDockerGcReport();
-      return {
+      const raw = {
         accounting:
           'Image and dependency sizes are estimates with shared layers/reflinks; do not sum categories. Unknown measurements are null. No freed-byte claim is inferred from apparent sizes.',
         lastGc: lastDockerGcReport ? dockerGcDiagnostics(lastDockerGcReport) : null,
@@ -78,6 +81,8 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
             ? nativeBuildkit.overlayAllocatedBytes
             : null,
       };
+      const history = await ctx.history?.snapshot();
+      return { ...raw, ...(history ? { history } : {}), evidence: storageEvidence(raw) };
     },
     projectBuildFailure: (projectId) => provisioner?.lastBuildFailure(projectId),
     projectEgress: () => projectEgressHealth(),

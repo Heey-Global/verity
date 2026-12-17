@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publishes filesystem facts only. Does not prune, start builds or enumerate data files.
+# Publishes filesystem facts and bounded Egress allocation. Never prunes or starts builds.
 set -euo pipefail
 state_dir=${VERITY_HOST_DIAGNOSTIC_DIR:-/var/lib/verity/host-diagnostics}
 [[ ! -L $state_dir ]] || exit 1
@@ -97,3 +97,26 @@ VERITY_STORAGE_REPORT_USAGE=0 "${VERITY_BUILDKIT_LIBEXEC:-/usr/local/libexec/ver
     /var/lib/verity-buildkit "$docker_root" "$containerd_root" "$export_root" "$project_root" > "$temp"
 chmod 0644 "$temp"
 mv -f "$temp" "$state_dir/storage.json"
+
+# Keep optional Egress allocation outside admission evidence. Never publish paths.
+# One du per root counts hard links once within it. Different roots may overlap.
+egress_usage() {
+    local root=$1 length=$2 rows
+    [[ -d $root && ! -L $root && $(realpath -e -- "$root") == "$root" ]] || return 1
+    rows=$(timeout -k 1s 2s du -x -B1 --max-depth=1 -0 -- "$root" 2>/dev/null |
+        { head -c 65537; printf "!"; } | jq -Rs --arg root "$root" --argjson length "$length" '
+        if utf8bytelength > 65536 or (endswith("\u0000!")|not) then error("incomplete")
+        else rtrimstr("!") | split("\u0000") | map(select(length>0) | split("\t") |
+          if length != 2 then error("invalid") else {bytes:(.[0]|tonumber),path:.[1]} end) end |
+        if last.path != $root then error("missing total") else
+        {bytes:last.bytes,objects:(.[0:-1] | map(.path |= ltrimstr($root+"/") |
+        if (.path|length) != $length or (.path|test("^[a-f0-9]+$")|not) then error("unknown object")
+        else {id:.path[0:16],bytes} end) | sort_by(-.bytes) | .[:20]),omitted:([0,length-21]|max)} end') || return 1
+    printf '%s' "$rows"
+}
+temp=$(mktemp "$state_dir/.egress.XXXXXX") || exit 0
+stages=$(egress_usage /var/lib/verity-egress/provision 24) || stages=null
+releases=$(egress_usage /opt/verity-egress-releases 64) || releases=null
+jq -n --arg observedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson stages "$stages" --argjson releases "$releases" \
+    '{observedAt:$observedAt,stages:$stages,releases:$releases}' > "$temp" || exit 0
+chmod 0644 "$temp" && mv -f "$temp" "$state_dir/egress-storage.json" || exit 0
