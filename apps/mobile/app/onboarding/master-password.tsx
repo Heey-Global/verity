@@ -259,7 +259,11 @@ function MasterPasswordStep({
     return readProtectedAuthToken(baseUrl);
   };
 
-  const submitUnlock = () => {
+  // `skipFaceId` sends the password without the Face ID-protected bearer. It is
+  // the way out when the keychain item stays unreadable (for example after the
+  // Face ID enrollment changed): the server then reports an unpaired device and
+  // the form offers pairing again, instead of repeating a read that cannot succeed.
+  const submitUnlock = (skipFaceId = false) => {
     if (busy) return;
     setFieldError(undefined);
     setBusy(true);
@@ -268,7 +272,11 @@ function MasterPasswordStep({
       ? (getPairingBootstrap(profile.serverId) ?? undefined)
       : undefined;
     const deviceOnly = needsDeviceAuthorization;
-    void loadProtectedBearer(pairingBootstrap)
+    void (
+      skipFaceId
+        ? Promise.resolve<ProtectedAuthTokenRead>('notProtected')
+        : loadProtectedBearer(pairingBootstrap)
+    )
       .catch((): ProtectedAuthTokenRead => 'interrupted')
       .then(async (read) => {
         // The bearer is still on the device behind Face ID. Without it the server
@@ -451,11 +459,16 @@ function MasterPasswordStep({
   // A distinct accessible name for the unlock action (the visible label is the
   // terse "Unlock"; screen readers get the fuller phrase — mirrors Settings).
   const submitA11yLabel = mode === 'set' ? 'Set master password' : 'Unlock secret store';
-  const submitAction = mode === 'set' ? submitInit : submitUnlock;
+  const submitAction = mode === 'set' ? submitInit : () => submitUnlock();
 
   const unlocking = mode === 'unlock';
   // Only a new pairing helps; unlocking again would ask for the same refused proof.
   const pairingIsTheWayOut = unlocking && returnTo !== null && pairingRequired;
+  // The keyboard's return key must not bypass what the visible buttons refuse.
+  const submitFromKeyboard = () => {
+    if (password.length === 0 || pairingIsTheWayOut) return;
+    submitAction();
+  };
   const form = (
     <View style={styles.card}>
       <Text>
@@ -478,7 +491,7 @@ function MasterPasswordStep({
         value={password}
         onChangeText={setPassword}
         secret
-        {...(mode === 'set' ? {} : { onSubmitEditing: submitAction })}
+        {...(mode === 'set' ? {} : { onSubmitEditing: submitFromKeyboard })}
         error={mode === 'set' ? undefined : fieldError}
       />
 
@@ -495,8 +508,8 @@ function MasterPasswordStep({
 
       {unlocking && faceIdInterrupted && !pairingIsTheWayOut ? (
         <Text variant="subtitle">
-          Face ID was cancelled. Verity needs it to confirm this device before it checks your
-          password.
+          Face ID did not confirm this device. Verity needs it to recognize this device before it
+          checks your password.
         </Text>
       ) : null}
 
@@ -519,6 +532,17 @@ function MasterPasswordStep({
           fullWidth
         />
       )}
+
+      {unlocking && faceIdInterrupted && !pairingIsTheWayOut ? (
+        <Button
+          label="Continue without Face ID"
+          accessibilityLabel="Continue without Face ID; this device may need to be paired again"
+          variant="text"
+          disabled={busy || password.length === 0}
+          onPress={() => submitUnlock(true)}
+          fullWidth
+        />
+      ) : null}
 
       {unlocking && onBiometricUnlock && !faceIdInterrupted && !pairingIsTheWayOut ? (
         <Button

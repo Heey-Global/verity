@@ -277,6 +277,9 @@ export function registerSecretLifecycleRoutes(
     // a fresh credential minted on the strength of the one just taken away.
     const stillHeld = held === undefined ? undefined : heldCredential(request, browser);
     if (stillHeld === undefined && !mayEnroll) {
+      // The store is open for everyone else by now; queued turns must not wait
+      // for an unrelated later unlock just because this caller was refused.
+      deps.recoverQueuedTurns('secret-unlock');
       reply.code(401);
       return { error: 'valid device pairing is required' };
     }
