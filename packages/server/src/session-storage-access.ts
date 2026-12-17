@@ -10,11 +10,47 @@ import {
   type ProjectImageRefSource,
   type Provisioner,
 } from './provisioner.js';
-import { createSandboxGit, withSleepingSessionGit } from './sandbox-git.js';
+import {
+  createSandboxGit,
+  SandboxUnavailableError,
+  withSleepingSessionGit,
+} from './sandbox-git.js';
 import { storageHold, type SessionStorage } from './session-storage.js';
 
 type StorageDeps = ConstructorParameters<typeof SessionStorage>[0];
 type HoldInput = Parameters<typeof storageHold>[0];
+
+// A failed exec can include the authentication header in its command line.
+// Treat stderr as an untrusted diagnostic hint only. Never return it or let
+// the classification decide whether retirement is safe.
+function fetchFailure(error: unknown) {
+  if (error instanceof SandboxUnavailableError) return 'sandbox-unavailable';
+  if (!(error instanceof Error)) return 'unknown';
+  if ('killed' in error && error.killed === true && 'signal' in error && error.signal === 'SIGTERM')
+    return 'timeout';
+  if (!('stderr' in error) || typeof error.stderr !== 'string') return 'unknown';
+  const detail = error.stderr.slice(0, 8192);
+  if (
+    /cannot (open .*FETCH_HEAD|lock ref)|not a git repository|dubious ownership|unable to (write|create) .*\.git|read-only file system|no space left on device/i.test(
+      detail,
+    )
+  )
+    return 'local-git';
+  if (
+    /authentication failed|could not read (username|password)|requested URL returned error: (401|403)\b|permission denied \(publickey/i.test(
+      detail,
+    )
+  )
+    return 'permission';
+  if (/timed out|operation timeout/i.test(detail)) return 'timeout';
+  if (
+    /could not resolve (host|proxy)|failed to connect|network is unreachable|connection (reset|refused)|SSL certificate problem/i.test(
+      detail,
+    )
+  )
+    return 'network';
+  return 'unknown';
+}
 
 /**
  * How session storage reaches a project: `mutate` runs a worktree change under the
@@ -189,8 +225,12 @@ export function sessionStorageAccess(deps: {
           // Keep provider credentials out of persistent Git config and cleanup reports.
           if (project.kind === 'forgejo')
             throw new Error('Forgejo retirement fetch is unavailable; worktree retained');
-          const token =
-            project.kind === 'local' ? undefined : await cachedProjectTokenMint(project);
+          let token: string | undefined;
+          try {
+            if (project.kind !== 'local') token = await cachedProjectTokenMint(project);
+          } catch {
+            throw new Error('Retirement remote verification failed [token]; worktree retained');
+          }
           try {
             return await git([
               ...(token
@@ -198,8 +238,11 @@ export function sessionStorageAccess(deps: {
                 : []),
               ...args,
             ]);
-          } catch {
-            throw new Error('Retirement remote verification failed; worktree retained');
+          } catch (error) {
+            // eslint-disable-next-line preserve-caught-error -- the raw cause may contain the Git authorization header.
+            throw new Error(
+              `Retirement remote verification failed [${fetchFailure(error)}]; worktree retained`,
+            );
           }
         });
       if (!inspect?.running)

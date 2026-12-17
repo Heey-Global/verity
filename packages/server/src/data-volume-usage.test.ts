@@ -417,3 +417,61 @@ describe('data volume capacity description', () => {
     expect(shortfalls).toEqual([(Number(growth) + Number(reserve) - Number(available)) * GiB]);
   });
 });
+
+it('resumes across repeated restarts without recounting hardlinks or the checkpoint', async () => {
+  const { root } = fixture();
+  const baseline = new DataVolumeUsage({ root });
+  await baseline.runOnce();
+  let result;
+  for (let i = 0; i < 100; i++) {
+    const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 3, continueAfterMs: 0 });
+    await Promise.all([scan.runOnce(), scan.runOnce()]);
+    await scan.stop();
+    result = scan.diagnostics().complete;
+    if (result) break;
+  }
+  expect(result?.categories).toEqual(baseline.diagnostics().complete?.categories);
+  expect(result?.sharedBytes).toEqual(baseline.diagnostics().complete?.sharedBytes);
+});
+it.each(['corrupt', 'symlink', 'future'])('rejects a %s volume checkpoint', async (kind) => {
+  const { root, outside } = fixture();
+  const file = join(root, 'volume-scan.json');
+  if (kind === 'symlink') symlinkSync(join(outside, 'huge.bin'), file);
+  else writeFileSync(file, kind === 'future' ? '{"version":99}' : '{');
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 1, continueAfterMs: 0 });
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointIssue).toBe('invalid');
+  expect(scan.progress()?.entries).toBe(1);
+  expect((await lstat(join(outside, 'huge.bin'))).size).toBe(1024 * 1024);
+});
+
+it('rejects a checkpoint copied to another volume root', async () => {
+  const { root } = fixture();
+  const other = fixture().root;
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 4, continueAfterMs: 0 });
+  await scan.runOnce();
+  const { copyFile } = await import('node:fs/promises');
+  await copyFile(join(root, 'volume-scan.json'), join(other, 'volume-scan.json'));
+  const next = new DataVolumeUsage({
+    root: other,
+    persist: true,
+    entryBudget: 1,
+    continueAfterMs: 0,
+  });
+  await next.runOnce();
+  expect(next.progress()?.entries).toBe(1);
+  expect(next.diagnostics().checkpointIssue).toBe('invalid');
+});
+it('keeps the previous checkpoint across an interrupted write and permits rollback', async () => {
+  const { root } = fixture();
+  const options = { root, persist: true, entryBudget: 2, continueAfterMs: 0 };
+  await new DataVolumeUsage(options).runOnce();
+  writeFileSync(join(root, 'volume-scan.json.123.tmp'), '{');
+  const next = new DataVolumeUsage(options);
+  await next.runOnce();
+  expect(next.progress()?.entries).toBe(4);
+  expect(next.diagnostics().checkpointBytes).toBeGreaterThan(0);
+  const old = new DataVolumeUsage({ root });
+  await old.runOnce();
+  expect(old.diagnostics().complete).toBeTruthy();
+});

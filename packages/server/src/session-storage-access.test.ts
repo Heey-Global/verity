@@ -1,3 +1,5 @@
+import type { ProjectRecord } from '@verity/store';
+import * as sandbox from './sandbox-git.js';
 import { describe, expect, it, vi } from 'vitest';
 import { sessionStorageAccess } from './session-storage-access.js';
 
@@ -146,5 +148,72 @@ describe('project storage mutation', () => {
     });
     expect(withImage).toHaveBeenCalledOnce();
     expect(seen).toBe('sha256:maint');
+  });
+});
+
+describe.each([true, false])('retirement fetch (running=%s)', (running) => {
+  const project = {
+    id: 'p',
+    containerName: 'parent',
+    kind: 'github',
+    cloneDir: 'repo',
+  } as ProjectRecord;
+  const fetchArgs = ['-C', '/clones/repo', 'fetch', '--prune', 'origin'];
+  it.each([
+    ['token', 'mint failure'],
+    ['permission', 'fatal: Authentication failed for'],
+    ['permission', 'fatal: unable to access repository: The requested URL returned error: 403'],
+    ['network', 'fatal: unable to access repository: Could not resolve host: github.com'],
+    ['timeout', 'fatal: timeout'],
+    ['local-git', "error: cannot open '.git/FETCH_HEAD': Permission denied"],
+    ['unknown', 'other output'],
+  ] as const)('reports only a safe code for %s (%s)', async (code, detail) => {
+    const sensitive = 'https://invalid.invalid/private';
+    const exec = vi.fn(async () => {
+      throw Object.assign(new Error(sensitive), {
+        stderr: detail + ' ' + sensitive,
+        killed: code === 'timeout',
+        signal: code === 'timeout' ? 'SIGTERM' : null,
+      });
+    });
+    const { createSandboxGit, withSleepingSessionGit } = sandbox;
+    const active = vi
+      .spyOn(sandbox, 'createSandboxGit')
+      .mockImplementation((opts) => createSandboxGit({ ...opts, exec }));
+    const sleeping = vi
+      .spyOn(sandbox, 'withSleepingSessionGit')
+      .mockImplementation((opts, run) => withSleepingSessionGit({ ...opts, exec }, run));
+    const removeContainer = vi.fn();
+    const { storage } = access({
+      docker: {
+        inspectContainer: async (name: string) => ({
+          running: name === 'parent' ? running : true,
+          imageId: 'image',
+        }),
+        createContainer: vi.fn(),
+        startContainer: vi.fn(),
+        removeContainer,
+      } as unknown as Deps['docker'],
+      projectTokenMint: async () => {
+        if (code === 'token') throw new Error(sensitive);
+        return 'dummy';
+      },
+    });
+    try {
+      await expect(storage.withGit(project, (git) => git(fetchArgs))).rejects.toMatchObject({
+        message: `Retirement remote verification failed [${code}]; worktree retained`,
+      });
+      expect(exec).toHaveBeenCalledTimes(code === 'token' ? 0 : 1);
+      if (code !== 'token')
+        expect(exec).toHaveBeenCalledWith(
+          'docker',
+          expect.arrayContaining(['-C', '/work', 'fetch', '--prune', 'origin']),
+          expect.anything(),
+        );
+      expect(removeContainer).toHaveBeenCalledTimes(running ? 0 : 1);
+    } finally {
+      active.mockRestore();
+      sleeping.mockRestore();
+    }
   });
 });

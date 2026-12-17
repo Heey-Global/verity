@@ -1,3 +1,4 @@
+import { restoreRunnerQueue, saveRunnerQueue } from './runner-cache-checkpoint.js';
 import { cacheHelperDiagnostic, cacheMaintenanceResponse } from './runner-cache-helper.js';
 import { MaintenanceImageError } from './maintenance-image.js';
 import type { RunnerCacheReclamationReport } from '@verity/events';
@@ -127,6 +128,7 @@ export class RunnerCacheStorage {
   private flight: Promise<void> | undefined;
   private report: RunnerCacheReclamationReport | undefined;
   private readonly maxBytes: number;
+  private restored = false;
   private nextProject: string | undefined;
   private readonly pendingProjects = new Set<string>();
   private continuationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -135,6 +137,7 @@ export class RunnerCacheStorage {
 
   constructor(
     private readonly deps: {
+      checkpoint?: string;
       listRuntimes: () => Promise<RunnerRuntime[]>;
       request: (projectId: string, sessionIds: string[], maxBytes: number) => Promise<unknown>;
       maxBytes?: number | undefined;
@@ -194,6 +197,19 @@ export class RunnerCacheStorage {
       report.legacyBytes = null;
       if (report.blockers.length < 100) report.blockers.push(reason);
     };
+    const checkpoint = this.deps.checkpoint;
+    if (checkpoint && !this.restored) {
+      try {
+        const saved = await restoreRunnerQueue(checkpoint);
+        this.nextProject = saved?.next;
+        for (const id of saved?.pending ?? []) this.pendingProjects.add(id);
+      } catch {
+        incomplete('Runner cache checkpoint unavailable; caches retained.');
+        this.report = report;
+        return;
+      }
+      this.restored = true;
+    }
     try {
       const runtimes = await this.deps.listRuntimes();
       if (runtimes.length > MAX_RUNTIMES) {
@@ -203,13 +219,25 @@ export class RunnerCacheStorage {
       }
       {
         const seen = new Set<string>();
-        const ordered = [...runtimes].sort((a, b) => a.projectId.localeCompare(b.projectId));
+        const duplicates = new Set<string>();
+        for (const { projectId } of runtimes) {
+          if (seen.has(projectId)) duplicates.add(projectId);
+          seen.add(projectId);
+        }
+        const ordered = runtimes
+          .filter(
+            ({ projectId }) =>
+              !duplicates.has(projectId) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(projectId),
+          )
+          .sort((a, b) => a.projectId.localeCompare(b.projectId));
+        if (ordered.length !== runtimes.length)
+          incomplete('Runner cache inventory has ambiguous project ownership; caches retained.');
         const start =
           this.nextProject === undefined
             ? 0
             : Math.max(
                 0,
-                ordered.findIndex((r) => r.projectId === this.nextProject),
+                ordered.findIndex((r) => r.projectId.localeCompare(this.nextProject!) >= 0),
               );
         const rotated = [...ordered.slice(start), ...ordered.slice(0, start)];
         const present = new Set(ordered.map((runtime) => runtime.projectId));
@@ -217,31 +245,20 @@ export class RunnerCacheStorage {
           if (!present.has(projectId)) this.pendingProjects.delete(projectId);
         for (const projectId of this.retries.keys())
           if (!present.has(projectId)) this.retries.delete(projectId);
-        // Finish inventories before their inactivity TTL; regular projects retain
-        // their rotating cursor once each bounded continuation has completed.
-        const priority = [
-          ...rotated.filter((runtime) => this.pendingProjects.has(runtime.projectId)),
-          ...rotated.filter((runtime) => !this.pendingProjects.has(runtime.projectId)),
-        ];
-        for (const runtime of priority.slice(0, MAX_RUNTIMES)) {
-          if (this.stopped) break;
-          // An in-flight broker request has its own bound; do not start another after this budget.
-          if (now() >= deadline) {
-            this.nextProject = runtime.projectId;
-            incomplete('Runner cache collection deadline reached; remaining caches retained.');
+        // A pending scan may never complete. Keep advancing the rotation even
+        // across process restarts. Pending work still triggers a prompt pass.
+        this.nextProject = rotated[0]?.projectId;
+        for (const [index, runtime] of rotated.slice(0, MAX_RUNTIMES).entries()) {
+          if (this.stopped || now() >= deadline) {
+            incomplete(
+              'Runner cache collection deadline reached or stopped; remaining caches retained.',
+            );
             break;
           }
-          if (
-            !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(runtime.projectId) ||
-            seen.has(runtime.projectId)
-          ) {
-            incomplete('Runner cache inventory has ambiguous project ownership; caches retained.');
-            continue;
-          }
-          seen.add(runtime.projectId);
-          this.nextProject = rotated[(rotated.indexOf(runtime) + 1) % rotated.length]?.projectId;
+          this.nextProject = rotated[(index + 1) % rotated.length]?.projectId;
           const sessionIds = [...new Set(runtime.sessionIds)];
           if (sessionIds.length > MAX_SESSIONS) {
+            this.pendingProjects.delete(runtime.projectId);
             incomplete(
               `Project ${runtime.projectId}: runner cache session limit exceeded; caches retained.`,
             );
@@ -287,22 +304,42 @@ export class RunnerCacheStorage {
             report.sharedCachesPruned += Number(project.sharedCachePruned);
             report.usageComplete &&=
               project.usageComplete && project.sharedBytes !== null && project.legacyBytes !== null;
-            if (project.turnOwnershipCounts && report.blockers.length < 100) {
-              const counts = project.turnOwnershipCounts;
-              report.blockers.push(
-                `Project ${runtime.projectId}: [turn-ownership-unknown] missingState=${counts.missingState}, invalidState=${counts.invalidState}, unsettledWithoutSession=${counts.unsettledWithoutSession}`,
-              );
+            const counts = project.turnOwnershipCounts;
+            const unknownTurn = counts && Object.values(counts).some((n) => n > 0);
+            const reports = new Map<string, number>();
+            const turnReason =
+              'Runner turn ownership is unknown; legacy package caches were retained';
+            const homeReason = 'session home ownership is unknown';
+            for (const raw of project.blockers) {
+              const reason = safeBlocker(raw);
+              reports.set(reason, (reports.get(reason) ?? 0) + 1);
             }
-            for (const blocker of project.blockers) {
-              const count =
-                blocker === 'session home ownership is unknown' &&
-                project.unownedSessionHomes !== undefined
-                  ? ` (${project.unownedSessionHomes} session homes retained)`
+            if (project.unownedSessionHomes && !reports.has(homeReason)) reports.set(homeReason, 0);
+            if (unknownTurn && !reports.has(turnReason)) reports.set(turnReason, 0);
+            for (const [blocker, total] of reports) {
+              if (report.blockers.length >= 100) break;
+              const detail =
+                blocker === turnReason && unknownTurn
+                  ? `[turn-ownership-unknown] missingState=${counts.missingState}, invalidState=${counts.invalidState}, unsettledWithoutSession=${counts.unsettledWithoutSession}`
+                  : blocker === homeReason && project.unownedSessionHomes !== undefined
+                    ? `${blocker} (${project.unownedSessionHomes} session homes retained)`
+                    : blocker;
+              const ownership =
+                blocker === turnReason ||
+                blocker === homeReason ||
+                blocker.startsWith('Runner sessions have unsettled turns');
+              const complete =
+                project.usageComplete &&
+                project.sharedBytes !== null &&
+                project.legacyBytes !== null;
+              const coverage = ownership
+                ? ` reports=${total} blockedBytes=unknown projectSharedBytes=${project.sharedBytes ?? 'unknown'} projectLegacyBytes=${project.legacyBytes ?? 'unknown'} usageComplete=${complete}`
+                : total > 1
+                  ? ` reports=${total}`
                   : '';
-              if (report.blockers.length < 100)
-                report.blockers.push(
-                  `Project ${runtime.projectId}: ${safeBlocker(blocker)}${count}`.slice(0, 500),
-                );
+              report.blockers.push(
+                `Project ${runtime.projectId}: ${detail}${coverage}`.slice(0, 500),
+              );
             }
           } catch (error) {
             if (isStateRefusal(error)) this.retries.delete(runtime.projectId);
@@ -329,7 +366,15 @@ export class RunnerCacheStorage {
       }
     } catch {
       this.pendingProjects.clear();
+      this.restored = false;
       incomplete('Runner cache inventory is unavailable; caches retained.');
+    }
+    if (checkpoint && this.restored) {
+      try {
+        await saveRunnerQueue(checkpoint, this.nextProject, this.pendingProjects);
+      } catch {
+        incomplete('Cannot save runner cache checkpoint.');
+      }
     }
     this.report = report;
   }

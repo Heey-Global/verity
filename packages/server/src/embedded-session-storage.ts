@@ -188,6 +188,7 @@ export function createEmbeddedSessionStorage(ctx: {
     dataVolumeRoot === undefined
       ? undefined
       : new RunnerCacheStorage({
+          checkpoint: join(dataVolumeRoot, 'runner-cache-cycle.json'),
           onFailure: (failure) =>
             ctx.log().warn(failure, 'Runner cache maintenance failed; unverified caches retained'),
           ...(config.runnerCacheMaxBytes !== undefined

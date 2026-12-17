@@ -1,3 +1,4 @@
+import { restoreVolume, saveVolume, volumeFile } from './data-volume-checkpoint.js';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -109,7 +110,7 @@ interface Pending {
   slow?: boolean;
 }
 
-interface Round {
+export interface Round {
   startedAt: number;
   durationMs: number;
   entries: number;
@@ -136,6 +137,9 @@ function emptyCategories(): Record<Category, number> {
 }
 
 export class DataVolumeUsage {
+  private checkpointBytes: number | undefined;
+  private restored = false;
+  private checkpointIssue: 'invalid' | 'write' | undefined;
   private round: Round | undefined;
   private flight: Promise<void> | undefined;
   private continuation: ReturnType<typeof setTimeout> | undefined;
@@ -146,6 +150,7 @@ export class DataVolumeUsage {
   constructor(
     private readonly deps: {
       root: string;
+      persist?: boolean;
       now?: () => number;
       timeBudgetMs?: number;
       entryBudget?: number;
@@ -172,6 +177,25 @@ export class DataVolumeUsage {
     clearTimeout(this.continuation);
     this.continuation = undefined;
     this.flight = this.run()
+      .then(async () => {
+        if (this.deps.persist && this.restored) {
+          try {
+            await saveVolume(this.deps.root, this.round);
+            let bytes = 0;
+            for (const name of [volumeFile, 'runner-cache-cycle.json']) {
+              try {
+                bytes += (await lstat(join(this.deps.root, name))).blocks * 512;
+              } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+              }
+            }
+            this.checkpointBytes = bytes;
+          } catch {
+            this.checkpointBytes = undefined;
+            this.checkpointIssue = 'write';
+          }
+        }
+      })
       .catch(() => {
         // An unreadable root or a vanished volume restarts the round; the last
         // complete breakdown stays published with its own timestamp.
@@ -191,10 +215,17 @@ export class DataVolumeUsage {
 
   /** The latest complete breakdown and the unfinished round, for runtime diagnostics. */
   diagnostics(): {
+    checkpointBytes?: number;
+    checkpointIssue?: 'invalid' | 'write';
     complete: DataVolumeBreakdown | null;
     round: { startedAt: string; entries: number } | null;
   } {
-    return { complete: this.lastComplete ?? null, round: this.progress() };
+    return {
+      ...(this.checkpointBytes !== undefined ? { checkpointBytes: this.checkpointBytes } : {}),
+      ...(this.checkpointIssue ? { checkpointIssue: this.checkpointIssue } : {}),
+      complete: this.lastComplete ?? null,
+      round: this.progress(),
+    };
   }
 
   /** Progress of the unfinished round, for diagnostics. */
@@ -221,7 +252,22 @@ export class DataVolumeUsage {
     const budget = this.deps.entryBudget ?? ENTRY_BUDGET;
     const root = await (this.deps.lstat ?? lstat)(this.deps.root);
     if (!root.isDirectory()) throw new Error('Data volume root is not a directory');
-    if (this.round !== undefined && !this.sameRoot(root)) this.round = undefined;
+    if (this.deps.persist && !this.restored) {
+      this.restored = true;
+      try {
+        this.round = await restoreVolume(
+          this.deps.root,
+          emptyCategories(),
+          this.deps.linkedLimit ?? LINKED_LIMIT,
+        );
+      } catch {
+        this.checkpointIssue = 'invalid';
+      }
+    }
+    if (this.round && !this.sameRoot(root)) {
+      this.round = undefined;
+      if (this.deps.persist) this.checkpointIssue = 'invalid';
+    }
     if (this.round === undefined) {
       this.round = {
         startedAt: started,
@@ -296,6 +342,12 @@ export class DataVolumeUsage {
         return;
       }
       const name = top.names[top.next++]!;
+      if (
+        this.deps.persist &&
+        !top.segments.length &&
+        (name === volumeFile || name === 'runner-cache-cycle.json')
+      )
+        continue;
       const path = join(top.path, name);
       const segments = [...top.segments, name];
       visited++;

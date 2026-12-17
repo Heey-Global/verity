@@ -454,7 +454,7 @@ describe('bounded runner cache failure diagnostics', () => {
     });
     await storage.runOnce();
     expect(storage.lastReport?.blockers).toEqual([
-      'Project one: session home ownership is unknown (3 session homes retained)',
+      'Project one: session home ownership is unknown (3 session homes retained) reports=1 blockedBytes=unknown projectSharedBytes=30 projectLegacyBytes=unknown usageComplete=false',
     ]);
   });
 });
@@ -625,4 +625,107 @@ describe('helper failure reporting and backoff', () => {
       expect(JSON.stringify(onFailure.mock.calls)).not.toContain('/private/token');
     },
   );
+});
+
+describe('durable runner queue', () => {
+  it('rotates even past unfinished projects after restarts, using only live sessions', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const root = await mkdtemp(tmpdir() + '/queue-');
+    const checkpoint = root + '/progress';
+    const seen: string[] = [];
+    try {
+      for (let pass = 0; pass < 4; pass++) {
+        let now = 0;
+        const storage = new RunnerCacheStorage({
+          checkpoint,
+          now: () => now,
+          listRuntimes: async () =>
+            ['a', 'b', 'c'].map((projectId) => ({ projectId, sessionIds: ['session' + pass] })),
+          request: async (id, sessions) => {
+            seen.push(id + sessions.join());
+            now += 60000;
+            return { ...response(), maintenancePending: id === 'a' };
+          },
+        });
+        await storage.runOnce();
+        await storage.stop();
+        expect(await readFile(checkpoint, 'utf8')).not.toContain('session' + pass);
+      }
+      expect(seen).toEqual(['asession0', 'bsession1', 'csession2', 'asession3']);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+  it('rejects duplicate runtime owners before broker access', async () => {
+    const request = vi.fn();
+    const storage = new RunnerCacheStorage({
+      request,
+      listRuntimes: async () =>
+        ['first', 'second'].map((id) => ({ projectId: 'one', sessionIds: [id] })),
+    });
+    await storage.runOnce();
+    expect(request).not.toHaveBeenCalled();
+    expect(storage.lastReport?.usageComplete).toBe(false);
+  });
+  it('separates repeated reports from homes and leaves unknown blocker bytes unknown', async () => {
+    const storage = new RunnerCacheStorage({
+      listRuntimes: async () => [{ projectId: 'one', sessionIds: [] }],
+      request: async () =>
+        response({
+          blockers: Array(3).fill('session home ownership is unknown'),
+          unownedSessionHomes: 2,
+          turnOwnershipCounts: { missingState: 1, invalidState: 2, unsettledWithoutSession: 3 },
+          legacyBytes: null,
+          usageComplete: false,
+        }),
+    });
+    await storage.runOnce();
+    expect(storage.lastReport?.blockers).toHaveLength(2);
+    expect(storage.lastReport?.blockers.join(' ')).toContain('2 session homes retained');
+    expect(storage.lastReport?.blockers.join(' ')).toContain('reports=3');
+    expect(storage.lastReport?.blockers.join(' ')).toContain('blockedBytes=unknown');
+  });
+});
+it('does not diagnose unknown turns for known busy owners', async () => {
+  const storage = new RunnerCacheStorage({
+    listRuntimes: async () => [{ projectId: 'one', sessionIds: [] }],
+    request: async () =>
+      response({
+        blockers: [
+          'Runner sessions have unsettled turns; their legacy package caches were retained',
+        ],
+        turnOwnershipCounts: { missingState: 0, invalidState: 0, unsettledWithoutSession: 0 },
+        legacyBytes: null,
+        usageComplete: false,
+      }),
+  });
+  await storage.runOnce();
+  expect(storage.lastReport?.blockers.join(' ')).not.toContain('turn-ownership-unknown');
+  expect(storage.lastReport?.blockers.join(' ')).toContain(
+    'projectSharedBytes=30 projectLegacyBytes=unknown usageComplete=false',
+  );
+});
+it.each(['symlink', 'corrupt', 'future'])('retains caches on %s runner progress', async (kind) => {
+  const { mkdtemp, rm, writeFile, symlink } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const root = await mkdtemp(tmpdir() + '/queue-');
+  const checkpoint = root + '/progress';
+  const request = vi.fn();
+  try {
+    await writeFile(root + '/other', '{"version":1,"pending":[]}');
+    if (kind === 'symlink') await symlink(root + '/other', checkpoint);
+    else await writeFile(checkpoint, kind === 'future' ? '{"version":2,"pending":[]}' : '{');
+    const storage = new RunnerCacheStorage({
+      checkpoint,
+      listRuntimes: async () => [{ projectId: 'one', sessionIds: [] }],
+      request,
+    });
+    await storage.runOnce();
+    expect(storage.lastReport?.usageComplete).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+    expect(await readFile(root + '/other', 'utf8')).toBe('{"version":1,"pending":[]}');
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
 });

@@ -1048,7 +1048,9 @@ export async function buildEmbeddedServer(
 
   const backup = await createEmbeddedBackup({ config, projectDocker, eventStore });
   let lastDockerGcReport: DockerGcReport | undefined;
-  const volumeUsage = dataVolumeRoot ? new DataVolumeUsage({ root: dataVolumeRoot }) : undefined;
+  const volumeUsage = dataVolumeRoot
+    ? new DataVolumeUsage({ root: dataVolumeRoot, persist: true })
+    : undefined;
   const { sessionStorage, runnerCacheStorage } = createEmbeddedSessionStorage({
     log: () => app.log,
     config,

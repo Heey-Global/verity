@@ -297,6 +297,8 @@ const storageReclamationSchema = z.object({
   // Optional: diagnostics from servers before the data-volume breakdown omit it.
   dataVolume: z
     .object({
+      checkpointBytes: number.optional(),
+      checkpointIssue: z.enum(['invalid', 'write']).optional(),
       complete: z
         .object({
           startedAt: timestamp,
