@@ -20,6 +20,7 @@ jest.mock('./serverProfile', () => ({
 }));
 jest.mock('./authToken', () => ({
   clearAuthToken: jest.fn(),
+  clearRejectedAuthToken: jest.fn(),
   getAuthToken: jest.fn(),
 }));
 jest.mock('./pinnedTransport', () => ({ createPinnedFetch: jest.fn() }));
