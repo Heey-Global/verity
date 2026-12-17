@@ -17,32 +17,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import { env, fixture, helper } from './dependency-fixture.js';
-
-// Policy fixtures exercise managed verification independently of broker leases,
-// which have their own admission/descriptor integration suite.
-function policyHelperSource(trusted: string): string {
-  const storage = pathToFileURL(resolve('agent-seed/bin/verity-dependency-storage.mjs')).href;
-  writeFileSync(
-    join(trusted, 'policy-storage.mjs'),
-    `export * from ${JSON.stringify(storage)};
-import { beginCapacityLease as begin } from ${JSON.stringify(storage)};
-export const beginCapacityLease = (kind, growth) => begin(kind, growth, { environment: {} });
-`,
-  );
-  return readFileSync(helper, 'utf8')
-    .replace(
-      "const directory = '/usr/local/lib/verity';",
-      `const directory = ${JSON.stringify(trusted)};`,
-    )
-    .replace(
-      "from './verity-dependency-storage.mjs'",
-      `from ${JSON.stringify(pathToFileURL(join(trusted, 'policy-storage.mjs')).href)}`,
-    );
-}
+import { env, fixture, helper, policyHelperSource } from './dependency-fixture.js';
 
 describe('shared dependency reuse', () => {
   it('reuses compatible ancestor dependencies without installing private copies', () => {

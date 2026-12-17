@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GhTokenCapabilityRegistry } from './github-token-broker.js';
 import { markInternalConnections } from './internal-listener.js';
 import {
+  EXCEPTION_FOLLOW_UP_TTL_MS,
   PUBLICATION_FACT_LIMIT,
   PUBLICATION_FACT_TTL_MS,
   PUBLICATION_LOOKUP_CONCURRENCY,
@@ -170,6 +171,56 @@ describe('package install broker', () => {
     expect(f.saved()).toBe('skipped');
     expect(f.save).not.toHaveBeenCalled();
     await f.post(verifyInput);
+    expect(f.prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets only the same installation redeem an approved exception once, without a second card', async () => {
+    // Central preparation verifies the lockfile through the npm wrapper and again
+    // after npm ci. Without the follow-up token, every young release asked for
+    // the same approval twice; with a reusable one, it would outlive the install.
+    const f = fixture('protected', true, packageMetadata('2030-01-01T00:00:00Z'));
+    f.prompt.mockResolvedValue(allow('install'));
+    type Verified = { action: string; installToken?: string; approvalToken?: string };
+    const first = (await f.post(verifyInput)).json<Verified>();
+    expect(first.action).toBe('continue');
+    expect(first.approvalToken).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(f.prompt).toHaveBeenCalledOnce();
+    expect(f.notice).toHaveBeenCalledOnce();
+
+    const followUp = (
+      await f.post({ ...verifyInput, approvalToken: first.approvalToken })
+    ).json<Verified>();
+    expect(followUp.action).toBe('continue');
+    expect(followUp.approvalToken).toBeUndefined();
+    expect(npmInstallGrant(followUp.installToken!)?.policy.exceptions).toEqual(
+      new Set(['example@1.0.0']),
+    );
+    expect(f.prompt).toHaveBeenCalledOnce();
+    expect(f.notice).toHaveBeenCalledOnce();
+
+    // Redeemed: the same token now asks again like any other installation.
+    await f.post({ ...verifyInput, approvalToken: first.approvalToken });
+    expect(f.prompt).toHaveBeenCalledTimes(2);
+
+    // A token never covers a different policy, and an unknown one is not trusted.
+    const second = (await f.post(verifyInput)).json<Verified>();
+    await f.post({ ...verifyInput, minimumAgeDays: 7, approvalToken: second.approvalToken });
+    await f.post({ ...verifyInput, approvalToken: '00000000-0000-4000-8000-000000000000' });
+    expect(f.prompt).toHaveBeenCalledTimes(5);
+  });
+
+  it('expires an unredeemed exception approval', async () => {
+    const f = fixture('protected', true, packageMetadata('2030-01-01T00:00:00Z'));
+    f.prompt.mockResolvedValue(allow('install'));
+    const first = (await f.post(verifyInput)).json<{ approvalToken: string }>();
+    const clock = vi
+      .spyOn(Date, 'now')
+      .mockReturnValue(Date.now() + EXCEPTION_FOLLOW_UP_TTL_MS + 1);
+    try {
+      await f.post({ ...verifyInput, approvalToken: first.approvalToken });
+    } finally {
+      clock.mockRestore();
+    }
     expect(f.prompt).toHaveBeenCalledTimes(2);
   });
 

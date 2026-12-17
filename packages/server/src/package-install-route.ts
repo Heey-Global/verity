@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { Conductor } from '@verity/session';
 import type { EventStore } from '@verity/store';
@@ -25,6 +25,12 @@ export const PUBLICATION_LOOKUP_CONCURRENCY = 6;
 /** Publication times never change once released, so facts outlive one install. */
 export const PUBLICATION_FACT_TTL_MS = 24 * 60 * 60_000;
 export const PUBLICATION_FACT_LIMIT = 50_000;
+/**
+ * How long an approved release-age exception may answer the follow-up check of
+ * the same installation; central preparation verifies again after `npm ci`.
+ */
+export const EXCEPTION_FOLLOW_UP_TTL_MS = 30 * 60_000;
+const EXCEPTION_FOLLOW_UP_LIMIT = 1000;
 
 const npmPackages = z
   .array(
@@ -57,6 +63,7 @@ const inputSchema = z.object({
   packages: npmPackages.optional(),
   minimumAgeDays: z.number().finite().min(3).max(3650).optional(),
   installToken: z.string().uuid().optional(),
+  approvalToken: z.string().uuid().optional(),
 });
 
 interface SetupGrant {
@@ -65,6 +72,16 @@ interface SetupGrant {
   sessionId: string;
   manager: string;
   configFile: string;
+  expires: number;
+}
+
+/** One approved exception set, redeemable once by the same installation's follow-up check. */
+interface ExceptionApproval {
+  sourceToken: string;
+  projectId: string;
+  containerGeneration: string;
+  sessionId: string;
+  scope: string;
   expires: number;
 }
 
@@ -89,7 +106,10 @@ export function registerPackageInstallRoute(
   const packageBroker = createPackageArtifactBroker(
     deps.packageTransport ? { transport: deps.packageTransport } : {},
   );
-  // Publication facts only: verdicts, capability authority and exceptions are never cached.
+  // Publication facts only: verdicts and capability authority are never cached. An
+  // exception is reused only when the client presents the one-time approval token
+  // issued for exactly this package set, session and capability.
+  const approvals = new Map<string, ExceptionApproval>();
   const publicationTimes = new Map<string, { published: string; expires: number }>();
   const publicationTime = (identity: string): string | undefined => {
     const cached = publicationTimes.get(identity);
@@ -131,6 +151,8 @@ export function registerPackageInstallRoute(
     if (!(await authorized())) return reply.code(401).send({ error: 'unauthorized' });
     const projectId = binding.projectId;
     for (const [key, grant] of grants) if (grant.expires <= Date.now()) grants.delete(key);
+    for (const [key, approval] of approvals)
+      if (approval.expires <= Date.now()) approvals.delete(key);
 
     if (body.action === 'complete') {
       const grant = body.installToken ? npmInstallGrant(body.installToken) : undefined;
@@ -302,38 +324,66 @@ export function registerPackageInstallRoute(
             error: `Cannot verify ${failed ?? 'npm release'} metadata; installation remains blocked.`,
           });
         }
+        let approvalToken: string | undefined;
         if (violations.length > 0) {
           if (violations.length > 40)
             return reply.code(409).send({
               error: `Installation contains ${violations.length} young releases; wait for the release-age window instead of approving a bulk exception.`,
             });
-          // The setup decision (including a saved Skip) never authorizes young versions.
-          const answer = await deps.conductor.requestExternalPermission({
-            sessionId: body.sessionId,
-            toolUseId: `package-install-exception-${randomUUID()}`,
-            toolName: 'verity_package_install',
-            input: {
-              command: `${body.command}\nRelease-age exception for this installation only (${minimumAgeDays} days):\n${violations.join('\n')}`,
-              manager: 'npm',
-              supported: false,
-              packages: [...exceptions],
-              minimumAgeDays,
-            },
-            channel: 'acp',
-            allowStandingGrant: false,
-            signal: controller.signal,
-          });
-          if (
-            controller.signal.aborted ||
-            !(await authorized()) ||
-            answer.decision.behavior !== 'allow' ||
-            answer.decision.updatedInput?.action !== 'install'
-          )
-            return { action: 'cancel' };
-          await deps.appendNotice(
-            body.sessionId,
-            `Release-age exception approved for this installation only · ${[...exceptions].join(', ')}`,
-          );
+          const scope = createHash('sha256')
+            .update(
+              JSON.stringify([minimumAgeDays, [...identities].sort(), [...exceptions].sort()]),
+            )
+            .digest('hex');
+          // Single use: a redeemed or mismatched token never answers another check.
+          const prior = body.approvalToken ? approvals.get(body.approvalToken) : undefined;
+          if (body.approvalToken) approvals.delete(body.approvalToken);
+          const followUp =
+            prior?.sourceToken === token &&
+            prior.projectId === projectId &&
+            prior.containerGeneration === binding.containerGeneration &&
+            prior.sessionId === body.sessionId &&
+            prior.scope === scope;
+          if (!followUp) {
+            // The setup decision (including a saved Skip) never authorizes young versions.
+            const answer = await deps.conductor.requestExternalPermission({
+              sessionId: body.sessionId,
+              toolUseId: `package-install-exception-${randomUUID()}`,
+              toolName: 'verity_package_install',
+              input: {
+                command: `${body.command}\nRelease-age exception for this installation only (${minimumAgeDays} days):\n${violations.join('\n')}`,
+                manager: 'npm',
+                supported: false,
+                packages: [...exceptions],
+                minimumAgeDays,
+              },
+              channel: 'acp',
+              allowStandingGrant: false,
+              signal: controller.signal,
+            });
+            if (
+              controller.signal.aborted ||
+              !(await authorized()) ||
+              answer.decision.behavior !== 'allow' ||
+              answer.decision.updatedInput?.action !== 'install'
+            )
+              return { action: 'cancel' };
+            await deps.appendNotice(
+              body.sessionId,
+              `Release-age exception approved for this installation only · ${[...exceptions].join(', ')}`,
+            );
+            while (approvals.size >= EXCEPTION_FOLLOW_UP_LIMIT)
+              approvals.delete(approvals.keys().next().value!);
+            approvalToken = randomUUID();
+            approvals.set(approvalToken, {
+              sourceToken: token,
+              projectId,
+              containerGeneration: binding.containerGeneration,
+              sessionId: body.sessionId,
+              scope,
+              expires: Date.now() + EXCEPTION_FOLLOW_UP_TTL_MS,
+            });
+          }
         }
         if (controller.signal.aborted || !(await authorized())) return { action: 'cancel' };
         const installToken = createNpmInstallGrant({
@@ -343,7 +393,7 @@ export function registerPackageInstallRoute(
           sessionId: body.sessionId,
           policy: { minimumAgeDays, packages: identities, exceptions },
         });
-        return { action: 'continue', installToken };
+        return { action: 'continue', installToken, ...(approvalToken ? { approvalToken } : {}) };
       }
       const configure = (): { action: 'configure'; setupToken: string } => {
         const setupToken = randomUUID();

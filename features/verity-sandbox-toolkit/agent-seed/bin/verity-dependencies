@@ -868,7 +868,7 @@ async function snapshotSlot(cacheRoot, currentIdentity, pendingRecovery, deadlin
   );
 }
 const directory = '/usr/local/lib/verity';
-async function packagePolicy(root, rootLockFd, prepare = false) {
+async function packagePolicy(root, rootLockFd, prepare = false, approvalToken = undefined) {
   if (!process.env.VERITY_SESSION_ID) return;
   if (
     !existsSync(join(directory, 'verity-npm-preflight.mjs')) ||
@@ -893,6 +893,7 @@ async function packagePolicy(root, rootLockFd, prepare = false) {
         ...npmEnvironment(),
         VERITY_EXPECTED_NPM_PROJECT_ROOT: root,
         ...(rootLockFd === undefined ? {} : { VERITY_NPM_LOCK_FD: '3' }),
+        ...(approvalToken ? { VERITY_NPM_EXCEPTION_APPROVAL_TOKEN: approvalToken } : {}),
       },
     },
   );
@@ -1141,9 +1142,9 @@ async function main(action, repository, root) {
   let currentIdentity = identity(root);
   let rootLockFd;
   let verified = false;
-  const verify = async () => {
+  const verify = async (approvalToken) => {
     if (!verified) {
-      await packagePolicy(root, rootLockFd);
+      await packagePolicy(root, rootLockFd, false, approvalToken);
       verified = true;
     }
   };
@@ -1600,12 +1601,17 @@ async function main(action, repository, root) {
       console.log(
         'Preparing central dependencies with npm ci; session worktrees do not download packages.',
       );
+      // The npm wrapper records the approval of any release-age exception here, so
+      // the follow-up verification below does not ask for it a second time.
+      const approvalFile = join(stage, '.cache', 'verity-npm-exception-approval');
+      rmSync(approvalFile, { force: true });
       const result = await new Promise((done, reject) => {
         child = spawn('npm', ['ci', '--ignore-scripts'], {
           cwd: stage,
           ...capacityChildOptions(capacity.fd, storageLease, {
             ...stageEnvironment,
             VERITY_NPM_LOCK_FD: '3',
+            VERITY_NPM_EXCEPTION_APPROVAL_FILE: approvalFile,
           }),
         });
         child.on('error', reject);
@@ -1629,8 +1635,11 @@ async function main(action, repository, root) {
           'npm finished but required dependencies or workspace links are incomplete; installation was not marked ready.',
         );
       // Verify publication policy against the original session before making the
-      // inventory available. The npm wrapper also verifies before downloading.
-      await verify();
+      // inventory available. The npm wrapper also verifies before downloading; its
+      // approval token only spares a second card, the server still checks in full.
+      const approvalToken = read(approvalFile)?.trim();
+      rmSync(approvalFile, { force: true });
+      await verify(approvalToken || undefined);
       try {
         recordPreparation(cacheRoot, measureTrees([stage], { phase: 'preparation history' }));
       } catch {

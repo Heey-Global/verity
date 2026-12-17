@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
 import { error as reportError } from 'node:console';
-import { accessSync, constants, fstatSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  fstatSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { delimiter, resolve } from 'node:path';
@@ -210,6 +217,13 @@ async function main() {
   const environment = { ...process.env };
   // Tokens are issued for one checked command, never inherited by another install.
   delete environment.VERITY_PACKAGE_INSTALL_TOKEN;
+  // The dependency helper's follow-up check presents the approval of the install it
+  // prepared, so the same release-age exception is not asked for twice. Both belong
+  // to this invocation only; a nested npm must neither redeem nor record them.
+  const approvalToken = process.env.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN;
+  const approvalFile = process.env.VERITY_NPM_EXCEPTION_APPROVAL_FILE;
+  delete environment.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN;
+  delete environment.VERITY_NPM_EXCEPTION_APPROVAL_FILE;
   let invocation = args;
   let installInput;
   let npmPlan;
@@ -413,6 +427,7 @@ async function main() {
         ...installInput,
         packages: lock.packages,
         minimumAgeDays,
+        ...(approvalToken ? { approvalToken } : {}),
       });
       if (checked.action === 'cancel')
         throw new Error(
@@ -423,6 +438,13 @@ async function main() {
           'npm release-age verification was not approved; installation remains blocked.',
         );
       installToken = checked.installToken;
+      // Best effort: without the record the follow-up check simply asks again.
+      if (approvalFile && typeof checked.approvalToken === 'string')
+        try {
+          writeFileSync(approvalFile, checked.approvalToken, { mode: 0o600 });
+        } catch (error) {
+          reportError(`verity: could not record the release-age approval: ${error.message}`);
+        }
       environment.VERITY_PACKAGE_INSTALL_TOKEN = installToken;
       if (readFileSync(lock.path, 'utf8') !== lock.source)
         throw new Error(

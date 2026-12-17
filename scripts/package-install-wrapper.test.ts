@@ -39,7 +39,7 @@ async function fixture(
   );
   writeFileSync(
     join(bin, manager),
-    `#!${process.execPath}\nconst fs = require('node:fs');\nif(process.argv[2] === '--version') console.log(${JSON.stringify(version)});\nelse if(process.argv[2] === 'prefix') console.log(${JSON.stringify(root)});\nelse if(process.argv[2] === 'config') console.log(process.argv[4] === 'dry-run' ? (process.env.npm_config_dry_run || (fs.existsSync('.npmrc') && /^dry-run\\s*=\\s*true$/m.test(fs.readFileSync('.npmrc','utf8')) ? 'true' : 'false')) : ${JSON.stringify(nativeConfig)});\nelse if(process.argv.includes('--package-lock-only=true')) fs.writeFileSync(${JSON.stringify(join(root, 'resolved.json'))}, JSON.stringify(process.argv.slice(2)));\nelse fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify({args:process.argv.slice(2),pipConfig:process.env.PIP_CONFIG_FILE,pipAge:process.env.PIP_UPLOADED_PRIOR_TO,npmAge:process.env.npm_config_min_release_age,installToken:process.env.VERITY_PACKAGE_INSTALL_TOKEN}));\n`,
+    `#!${process.execPath}\nconst fs = require('node:fs');\nif(process.argv[2] === '--version') console.log(${JSON.stringify(version)});\nelse if(process.argv[2] === 'prefix') console.log(${JSON.stringify(root)});\nelse if(process.argv[2] === 'config') console.log(process.argv[4] === 'dry-run' ? (process.env.npm_config_dry_run || (fs.existsSync('.npmrc') && /^dry-run\\s*=\\s*true$/m.test(fs.readFileSync('.npmrc','utf8')) ? 'true' : 'false')) : ${JSON.stringify(nativeConfig)});\nelse if(process.argv.includes('--package-lock-only=true')) fs.writeFileSync(${JSON.stringify(join(root, 'resolved.json'))}, JSON.stringify(process.argv.slice(2)));\nelse fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify({args:process.argv.slice(2),pipConfig:process.env.PIP_CONFIG_FILE,pipAge:process.env.PIP_UPLOADED_PRIOR_TO,npmAge:process.env.npm_config_min_release_age,installToken:process.env.VERITY_PACKAGE_INSTALL_TOKEN,approvalFile:process.env.VERITY_NPM_EXCEPTION_APPROVAL_FILE,approvalToken:process.env.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN}));\n`,
     { mode: 0o755 },
   );
   const capability = join(root, 'capability');
@@ -205,6 +205,51 @@ describe('package install wrapper', () => {
     expect(existsSync(join(f.root, 'resolved.json'))).toBe(false);
     expect(existsSync(join(f.root, '.npmrc'))).toBe(false);
     expect(readFileSync(join(f.root, 'package-lock.json'), 'utf8')).toBe(before);
+  });
+
+  it('hands a release-age approval to the follow-up check without exposing it to npm', async () => {
+    // Central preparation verifies through this wrapper and again afterwards; the
+    // recorded approval is what spares the user a second card for the same install.
+    const issued = '11111111-1111-4111-8111-111111111111';
+    const presented = '22222222-2222-4222-8222-222222222222';
+    const f = await fixture(
+      (body, reply) => {
+        reply.setHeader('content-type', 'application/json');
+        reply.end(
+          JSON.stringify(
+            body.action === 'verify'
+              ? { action: 'continue', installToken: 'fixture-install-token', approvalToken: issued }
+              : { action: body.action === 'complete' ? 'complete' : 'continue' },
+          ),
+        );
+      },
+      'npm',
+      '11.19.0',
+      '3',
+      true,
+    );
+    const approvalFile = join(f.root, 'approval');
+    const previous = {
+      file: process.env.VERITY_NPM_EXCEPTION_APPROVAL_FILE,
+      token: process.env.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN,
+    };
+    process.env.VERITY_NPM_EXCEPTION_APPROVAL_FILE = approvalFile;
+    process.env.VERITY_NPM_EXCEPTION_APPROVAL_TOKEN = presented;
+    try {
+      expect((await f.start(['ci']).exited).code).toBe(0);
+    } finally {
+      for (const [name, value] of [
+        ['VERITY_NPM_EXCEPTION_APPROVAL_FILE', previous.file],
+        ['VERITY_NPM_EXCEPTION_APPROVAL_TOKEN', previous.token],
+      ] as const)
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    }
+    expect(f.calls.find((call) => call.action === 'verify')?.approvalToken).toBe(presented);
+    expect(readFileSync(approvalFile, 'utf8')).toBe(issued);
+    const executed = JSON.parse(readFileSync(f.marker, 'utf8'));
+    expect(executed.approvalFile).toBeUndefined();
+    expect(executed.approvalToken).toBeUndefined();
   });
 
   it('checks cached lockfile versions before npm ci and blocks a rejected verification', async () => {
