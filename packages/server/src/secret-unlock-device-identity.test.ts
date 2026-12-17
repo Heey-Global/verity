@@ -1,7 +1,7 @@
 import type { Conductor } from '@verity/session';
 import { InMemoryEventBus } from '@verity/session';
 import { EventStore, createSealableSecretCipher } from '@verity/store';
-import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
+import { createIsolatedTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BROWSER_SESSION_COOKIE,
@@ -19,7 +19,7 @@ const PAIRING_REQUIRED = { error: 'valid device pairing is required' };
 describe('unlocking with the credential a client already holds', () => {
   let ctx: TestDb;
   beforeAll(async () => {
-    ctx = await createTestDb();
+    ctx = await createIsolatedTestDb();
   });
   afterAll(async () => {
     await ctx.close();
@@ -163,8 +163,9 @@ describe('unlocking with the credential a client already holds', () => {
 
 describe('the paired-device list', () => {
   let ctx: TestDb;
+  // In-process pglite: fake timers cannot wait out socket I/O to a shared database.
   beforeAll(async () => {
-    ctx = await createTestDb();
+    ctx = await createIsolatedTestDb();
   });
   afterAll(async () => {
     await ctx.close();
