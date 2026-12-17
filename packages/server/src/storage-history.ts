@@ -98,6 +98,7 @@ export const historySchema = z.object({
   trend,
   historyBytes: n.nullable(),
   issue: z.enum(['invalid', 'write', 'volume-changed', 'details-trimmed']).nullable(),
+  droppedObservations: z.boolean(),
   stalled: z.boolean(),
   reserveAlert: z.boolean().nullable(),
 });
@@ -170,7 +171,29 @@ export class StorageHistory {
   private issue: z.infer<typeof historySchema>['issue'] = null;
   private bytes: number | null = null;
   private readonly file: string;
-  private pending = new Set<Event>();
+  private overflow = false;
+  private pending: ReturnType<StorageHistory['capture']>[] = [];
+  private capture(event: Event) {
+    const { root, build, volume, sessions, runner, docker } = this.sources;
+    const session = event === 'sessions' ? sessions?.lastReport : undefined;
+    const cache = event === 'runner' ? runner?.lastReport : undefined;
+    const gc = event === 'docker' ? docker() : undefined;
+    const v = event === 'volume' ? volume?.diagnostics() : undefined;
+    return {
+      ...localSample(root, build, null),
+      now: Date.now(),
+      session: session && {
+        observedAt: session.observedAt,
+        endedAt: session.coverage?.passEndedAt,
+        dryRun: session.dryRun,
+        completed: session.completed,
+        cycle: session.cycle && { ...session.cycle },
+      },
+      cache: cache && { observedAt: cache.observedAt, removedBytes: cache.removedBytes },
+      gc: gc && { observedAt: gc.observedAt, measuredFreeBytesDelta: gc.measuredFreeBytesDelta },
+      v,
+    };
+  }
   private flight: Promise<void> | undefined;
   constructor(private readonly sources: Sources) {
     this.file = join(sources.root, 'storage-history.json');
@@ -186,16 +209,24 @@ export class StorageHistory {
     await this.flight;
   }
   record(event: Event) {
-    this.pending.add(event);
+    try {
+      if (this.pending.length >= 64) {
+        this.overflow = true;
+        return this.flight ?? Promise.resolve();
+      }
+      this.pending.push(this.capture(event));
+    } catch {
+      this.issue = 'write';
+      return Promise.resolve();
+    }
     return (this.flight ??= this.drain());
   }
   private async drain() {
     try {
-      while (this.pending.size) {
-        const events = this.pending;
-        this.pending = new Set();
+      while (this.pending.length) {
+        const event = this.pending.shift()!;
         try {
-          await this.append(events);
+          await this.append(event);
         } catch {
           this.issue = 'write';
         }
@@ -234,19 +265,26 @@ export class StorageHistory {
       }
     this.state = { version: 1, volume: id, hours: [] };
   }
-  private async append(events: Set<Event>) {
-    const { root, build, volume, sessions, runner, docker } = this.sources;
-    const { id, disk } = localSample(root, build, null);
+  private async append({
+    now,
+    id,
+    disk,
+    session,
+    cache,
+    gc,
+    v,
+  }: ReturnType<StorageHistory['capture']>) {
+    const { root, build } = this.sources;
     this.issue = null;
+    if (localSample(root, build, null).id !== id) throw new Error('Volume changed');
     await this.load(id);
-    const now = Date.now(),
-      at = Math.floor(now / hour) * hour;
+    const at = Math.floor(now / hour) * hour;
     const state = this.state!;
     state.hours = state.hours.filter((h) => h.at > now - 720 * hour && h.at <= at);
     const row: Hour = state.hours.at(-1)?.at === at ? state.hours.at(-1)! : { at, cycles: 0 };
     if (row !== state.hours.at(-1)) state.hours.push(row);
-    const session = sessions?.lastReport;
-    if (events.has('sessions') && session && !session.dryRun) {
+
+    if (session && !session.dryRun) {
       const key = Date.parse(session.observedAt);
       if (key > Math.max(0, ...state.hours.map((h) => h.passAt ?? 0))) {
         row.passAt = key;
@@ -254,7 +292,7 @@ export class StorageHistory {
         row.partial = !session.completed;
         if (session.completed && session.cycle) {
           row.cycles++;
-          row.cycleAt = key;
+          row.cycleAt = session.endedAt ? Date.parse(session.endedAt) : now;
           row.removedTrees = (row.removedTrees ?? 0) + session.cycle.worktreesRetired;
           row.removedDependencies =
             (row.removedDependencies ?? 0) + session.cycle.dependenciesRemoved;
@@ -263,29 +301,23 @@ export class StorageHistory {
         }
       }
     }
-    const cache = runner?.lastReport;
+
     if (
-      events.has('runner') &&
       cache &&
       Date.parse(cache.observedAt) > Math.max(0, ...state.hours.map((h) => h.cacheAt ?? 0))
     ) {
       row.cacheAt = Date.parse(cache.observedAt);
       row.cacheRemoved = (row.cacheRemoved ?? 0) + cache.removedBytes;
     }
-    const gc = docker();
-    if (
-      events.has('docker') &&
-      gc &&
-      Date.parse(gc.observedAt) > Math.max(0, ...state.hours.map((h) => h.dockerAt ?? 0))
-    ) {
+
+    if (gc && Date.parse(gc.observedAt) > Math.max(0, ...state.hours.map((h) => h.dockerAt ?? 0))) {
       row.dockerAt = Date.parse(gc.observedAt);
       if (gc.measuredFreeBytesDelta !== undefined)
         row.netDelta = (row.netDelta ?? 0) + gc.measuredFreeBytesDelta;
     }
-    const v = volume?.diagnostics();
+
     const sample = v?.complete;
     if (
-      events.has('volume') &&
       sample?.volumeId === id &&
       !v?.round &&
       Date.parse(sample.observedAt) > Math.max(0, ...state.hours.map((h) => h.scan?.at ?? 0))
@@ -346,7 +378,10 @@ export class StorageHistory {
         egress: await egressUsage(now),
         host,
         hours,
-        trend: forecast(hours, now),
+        droppedObservations: this.overflow,
+        trend: this.overflow
+          ? { state: 'incomplete', drivers: [], projectGrowth: [] }
+          : forecast(hours, now),
         historyBytes: this.bytes,
         issue: this.issue,
         stalled: !!v?.round && now - Date.parse(v.round.startedAt) > 24 * hour,

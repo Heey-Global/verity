@@ -96,8 +96,7 @@ export async function restoreVolume(
 export async function saveVolume(root: string, round?: Round) {
   const file = join(root, volumeFile);
   if (!round) return atomicJson(file, null);
-  const oversized = async () => {
-    await atomicJson(file, null);
+  const oversized = (): never => {
     throw new Error('Volume checkpoint exceeds capacity');
   };
   if (

@@ -319,7 +319,7 @@ export function observeCoverage(
         : null,
       uniqueSessions,
       pendingSessions,
-      retriedSessions: report.retries ?? 0,
+      retriedSessions: (cycle?.retriedSessions ?? 0) + (report.retries ?? 0),
       interrupted: signal.aborted,
       oldestEligibleAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null,
     };

@@ -169,3 +169,21 @@ it('excludes concurrent builds and changing volumes from extrapolation', () => {
   data[1]!.scan!.total = 1100;
   expect(forecast(data, 36 * hour).state).toBe('insufficient');
 });
+it('captures independent pass totals before overlapping writes and uses finish times', () =>
+  fixture(async (root) => {
+    const { sessions, history } = setup(root);
+    const report = sessions.lastReport!;
+    const end = Date.now() - 1000;
+    const pending = [];
+    for (let i = 0; i < 4; i++) {
+      report.observedAt = new Date(end - 3000 + i).toISOString();
+      report.coverage = { passEndedAt: new Date(end + i).toISOString() } as NonNullable<
+        typeof report.coverage
+      >;
+      pending.push(history.record('sessions'));
+    }
+    await Promise.all(pending);
+    expect((await history.snapshot())?.hours).toMatchObject([
+      { cycles: 4, passes: 4, removedTrees: 4, cycleAt: end + 3 },
+    ]);
+  }));

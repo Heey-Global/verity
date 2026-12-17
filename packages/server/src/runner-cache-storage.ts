@@ -134,6 +134,9 @@ export class RunnerCacheStorage {
   // Alternate a live broker continuation with the ordinary rotation. Never
   // restore this priority across processes: the supervisor needs fresh proof.
   private prioritize = true;
+  private focus: string | undefined;
+  private credits = 0;
+  private readonly bursts = new Map<string, number>();
   private readonly livePending = new Set<string>();
   private readonly pendingProjects = new Set<string>();
   private continuationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -282,7 +285,14 @@ export class RunnerCacheStorage {
         for (const projectId of this.retries.keys())
           if (!present.has(projectId)) this.retries.delete(projectId);
         for (const id of this.livePending) if (!present.has(id)) this.livePending.delete(id);
-        const first = this.livePending.values().next().value;
+        // Lengthen consecutive continuation bursts after a rotation. At saturation
+        // a single round-robin lap may exceed the broker lease. Ordinary work
+        // still gets every other pass, even if a broker never finishes.
+        for (const id of this.bursts.keys()) if (!this.livePending.has(id)) this.bursts.delete(id);
+        const first =
+          this.focus && this.credits > 0 && this.livePending.has(this.focus)
+            ? this.focus
+            : this.livePending.values().next().value;
         const priority = this.prioritize ? rotated.find((r) => r.projectId === first) : undefined;
         this.prioritize = !priority;
         this.nextProject = rotated[0]?.projectId;
@@ -294,6 +304,14 @@ export class RunnerCacheStorage {
               'Runner cache collection deadline reached or stopped; remaining caches retained.',
             );
             break;
+          }
+          if (runtime === priority) {
+            if (this.focus !== first || !this.credits) {
+              this.focus = runtime.projectId;
+              this.credits = this.bursts.get(runtime.projectId) ?? 1;
+              this.bursts.set(runtime.projectId, Math.min(1024, this.credits * 2));
+            }
+            this.credits--;
           }
           if (runtime !== priority || runtime === rotated[0])
             this.nextProject = rotated[(rotated.indexOf(runtime) + 1) % rotated.length]?.projectId;

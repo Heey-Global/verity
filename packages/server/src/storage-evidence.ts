@@ -91,7 +91,7 @@ const actions = {
 };
 type Reason = keyof typeof actions;
 function reasonFor(raw: string): Reason {
-  if (/timeout|deadline|interrupted|time limit/i.test(raw)) return 'timeout';
+  if (/timeout|timed out|deadline|interrupted|time limit/i.test(raw)) return 'timeout';
   if (/Retirement remote verification failed/i.test(raw)) {
     if (raw.includes('[token]')) return 'git-token';
     if (raw.includes('[network]')) return 'git-network';
@@ -345,16 +345,31 @@ export function storageEvidence(
       keys.add(b.reason);
       byReason.set(reason, keys);
     }
-    // Samples for different reasons can cover identical paths. Match one exact
-    // group only and preserve partial coverage as unknown.
-    for (const group of w.blockerUsage?.groups ?? []) {
-      const reason = reasonFor(group.reason);
-      const keys = byReason.get(reason);
-      if (!keys?.has(group.reason) || keys.size !== 1 || group.measured !== group.count) continue;
+    // Counts include checkpointed paths, even when the pass list is empty.
+    // Different reasons can cover the same object, so never add their sizes.
+    for (const g of w.blockerUsage?.groups ?? []) {
+      const reason = reasonFor(g.reason);
+      const keys = byReason.get(reason) ?? new Set<string>();
+      keys.add(g.reason);
+      byReason.set(reason, keys);
+    }
+    for (const g of w.blockerUsage?.groups ?? []) {
+      const reason = reasonFor(g.reason);
       const b = record('worktrees', w.observedAt, reason, undefined, undefined, 0);
-      if (b.objects === group.count) {
-        b.sampledBytes = group.sampledBytes;
-        b.linkedBytes = group.linkedBytes;
+      b.reports = Math.max(b.reports, g.count);
+      if (byReason.get(reason)?.size !== 1 || w.blockerUsage?.truncated) {
+        if (
+          w.blockerUsage?.truncated ||
+          new Set(w.blockers.filter((x) => x.reason === g.reason).map((x) => x.path)).size !==
+            g.count
+        )
+          b.objects = null;
+        continue;
+      }
+      b.objects = g.count;
+      if (g.measured === g.count) {
+        b.sampledBytes = g.sampledBytes;
+        b.linkedBytes = g.linkedBytes;
       }
     }
   }

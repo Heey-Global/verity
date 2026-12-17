@@ -94,6 +94,7 @@ export interface SessionStorageCycle {
   startedAt: string;
   passes: number;
   sessionsVisited: number;
+  retriedSessions?: number | undefined;
   dependenciesRemoved: number;
   worktreesRetired: number;
   /** Allocation of the dependency trees removed: verified before removal. */

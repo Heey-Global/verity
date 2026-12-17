@@ -556,3 +556,18 @@ it('preserves accounting if project lookup and history fail', async () => {
   expect(scan.lastComplete?.attribution?.complete).toBe(false);
   expect(scan.lastComplete?.attribution?.unassignedBytes).toBe(du(root));
 });
+it('preserves the last usable volume checkpoint when the next is oversized', async () => {
+  const { root } = fixture();
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 1, continueAfterMs: 0 });
+  await scan.runOnce();
+  const { saveVolume, volumeFile } = await import('./data-volume-checkpoint.js');
+  const { readFile } = await import('node:fs/promises');
+  const before = await readFile(join(root, volumeFile), 'utf8');
+  await expect(
+    saveVolume(root, {
+      unknown: new Map(),
+      stack: [{ names: new Array(250001) }],
+    } as unknown as import('./data-volume-usage.js').Round),
+  ).rejects.toThrow('capacity');
+  expect(await readFile(join(root, volumeFile), 'utf8')).toBe(before);
+});

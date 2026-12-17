@@ -149,3 +149,21 @@ it('does not sum overlapping samples from different raw blockers or count an old
   expect(data.cycles[1]?.netFreeBytesDelta).toBeNull();
   expect(data.blockers[1]?.reason).toBe('native-receipt');
 });
+it('includes earlier measured holds and recognizes the mutation timeout', () => {
+  const reason = 'storage maintenance timed out waiting for an existing mutation';
+  const data = storageEvidence({
+    worktrees: {
+      observedAt,
+      dryRun: false,
+      usageComplete: true,
+      dependenciesRemoved: 0,
+      worktreesRetired: 0,
+      blockers: [],
+      blockerUsage: {
+        truncated: false,
+        groups: [{ reason, count: 1, measured: 1, sampledBytes: 44, linkedBytes: 2 }],
+      },
+    },
+  });
+  expect(data.blockers).toMatchObject([{ reason: 'timeout', objects: 1, sampledBytes: 44 }]);
+});
