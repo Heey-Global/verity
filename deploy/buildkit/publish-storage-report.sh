@@ -103,7 +103,11 @@ mv -f "$temp" "$state_dir/storage.json"
 egress_usage() {
     local root=$1 length=$2 rows
     [[ -d $root && ! -L $root && $(realpath -e -- "$root") == "$root" ]] || return 1
-    rows=$(timeout -k 1s 2s du -x -B1 --max-depth=1 -0 -- "$root" 2>/dev/null |
+    # du normally hides top-level non-directories in the aggregate.
+    local invalid
+    invalid=$(timeout -k 1s 1s find -P "$root" -mindepth 1 -maxdepth 1 ! -type d -printf x -quit 2>/dev/null) || return 1
+    [[ -z $invalid ]] || return 1
+    rows=$(timeout -k 1s 2s du --all -x -B1 --max-depth=1 -0 -- "$root" 2>/dev/null |
         { head -c 65537; printf "!"; } | jq -Rs --arg root "$root" --argjson length "$length" '
         if utf8bytelength > 65536 or (endswith("\u0000!")|not) then error("incomplete")
         else rtrimstr("!") | split("\u0000") | map(select(length>0) | split("\t") |

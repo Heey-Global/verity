@@ -330,32 +330,7 @@ export class DataVolumeUsage {
     }
     const round = this.round;
     await round.attribution.prepare(this.deps.listProjects ? () => this.owners() : undefined);
-    // Validate saved ancestors in order before using any cached child names.
-    for (let i = 1; i < round.stack.length; i++) {
-      if (this.shutdown.signal.aborted) return;
-      const saved = round.stack[i]!;
-      const current = await (this.deps.lstat ?? lstat)(saved.path).catch(() => undefined);
-      const expired = now() >= deadline;
-      if (!expired) saved.slow = false;
-      if (expired && !saved.slow) {
-        saved.slow = true;
-        round.durationMs += now() - started;
-        return;
-      }
-      if (
-        expired ||
-        !current?.isDirectory() ||
-        current.dev !== round.device ||
-        current.ino !== saved.inode ||
-        current.birthtimeMs !== saved.born
-      ) {
-        round.unreadable++;
-        for (let depth = round.stack.length - 1; depth >= i; depth--)
-          round.attribution.close(depth);
-        round.stack.length = i;
-        break;
-      }
-    }
+    const restoredDepth = round.stack.length;
     let visited = 0;
     const endRun = () => {
       round.durationMs += now() - started;
@@ -382,6 +357,17 @@ export class DataVolumeUsage {
             );
             handles.push(handle);
             const stat = await handle.stat();
+            if (i && i < restoredDepth && frame.names) {
+              if (this.shutdown.signal.aborted) return;
+              if (this.deps.lstat) await this.deps.lstat(frame.path);
+              if (now() >= deadline) {
+                if (frame.slow) throw new Error('Directory validation timed out');
+                frame.slow = true;
+                endRun();
+                return;
+              }
+              frame.slow = false;
+            }
             if (
               stat.dev !== round.device ||
               stat.ino !== (i ? frame.inode : round.inode) ||

@@ -380,8 +380,8 @@ export class StorageHistory {
       const id = localSample(root, build, null).id;
       await this.load(id);
       const allocated =
-        s?.volumeId === id
-          ? Object.values(s.categories).reduce((a, b) => a + b, 0) + (v?.checkpointBytes ?? 0)
+        s?.volumeId === id && v?.checkpointBytes !== undefined
+          ? Object.values(s.categories).reduce((a, b) => a + b, 0) + v.checkpointBytes
           : null;
       const sample = localSample(root, build, allocated);
       if (sample.id !== id) return;

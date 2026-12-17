@@ -620,3 +620,37 @@ it('refuses a directory replaced with an outside link after discovery', async ()
   const { readFile } = await import('node:fs/promises');
   expect(await readFile(join(root, 'volume-scan.json'), 'utf8')).not.toContain('huge.bin');
 });
+it.runIf(process.platform === 'linux')(
+  'resumes nested directories beyond the absolute path limit',
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'deep-volume-'));
+    const { openSync, closeSync, rmdirSync, unlinkSync } = await import('node:fs');
+    const dirs = [openSync(root, 'r')];
+    const child = (fd: number) => '/proc/self/fd/' + fd + '/' + 'x'.repeat(220);
+    try {
+      for (let depth = 0; depth < 20; depth++) {
+        const path = child(dirs.at(-1)!);
+        mkdirSync(path);
+        dirs.push(openSync(path, 'r'));
+      }
+      writeFileSync(child(dirs.at(-1)!), Buffer.alloc(4096, 1));
+      const opts = { root, persist: true, continueAfterMs: 0, entryBudget: 20 };
+      await new DataVolumeUsage(opts).runOnce();
+      const resumed = new DataVolumeUsage(opts);
+      await resumed.runOnce();
+      expect(resumed.lastComplete).toMatchObject({ entries: 21, unreadable: 0 });
+    } finally {
+      try {
+        unlinkSync(child(dirs.at(-1)!));
+      } catch {
+        /* fixture setup failed */
+      }
+      while (dirs.length > 1) {
+        closeSync(dirs.pop()!);
+        rmdirSync(child(dirs.at(-1)!));
+      }
+      closeSync(dirs[0]!);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

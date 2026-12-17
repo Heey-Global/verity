@@ -789,3 +789,36 @@ it('samples canonical worktrees through a configured root alias but rejects link
     rmSync(root, { recursive: true, force: true });
   }
 });
+it('reports repeated orphan cancellations as deferred even after the cursor advances', async () => {
+  const { scanOrphans } = await import('./session-storage-orphans.js');
+  const { observeCoverage } = await import('./session-storage-usage.js');
+  const path = '/repo/.verity-sessions/a';
+  const visited = new Set<string>();
+  for (let pass = 0; pass < 2; pass++) {
+    const controller = new AbortController();
+    await scanOrphans({
+      root: '/repo',
+      projectId: 'p',
+      now: 100,
+      grace: 10,
+      old: { [path]: 1 },
+      paths: [path],
+      sessions: [],
+      visited,
+      signal: controller.signal,
+      blockers: [],
+      reclaim: async () => {
+        controller.abort();
+        controller.signal.throwIfAborted();
+      },
+    });
+  }
+  const report = { sessions: {} } as import('./session-storage.js').SessionStorageReport;
+  observeCoverage(
+    report,
+    [{ id: 'p', kind: 'github' } as ProjectRecord],
+    [],
+    visited,
+  )(undefined, new AbortController().signal, 100);
+  expect(report.coverage?.deferredProjects).toBe(1);
+});

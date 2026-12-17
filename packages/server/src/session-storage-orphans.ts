@@ -62,6 +62,7 @@ export async function scanOrphans(input: {
         visited.add(retry);
         return;
       }
+      visited.add(JSON.stringify([projectId, null, null, 'deferred']));
       input.blockers.push({ path, reason: 'Orphan deferred after repeated interruptions' });
     }
     visited.add(key);

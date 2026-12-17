@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statfsSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -255,6 +256,13 @@ test('Egress measurement bounds the ranking and omits paths and ambiguous entrie
     const report = JSON.parse(result.stdout);
     assert.equal(report.objects.length, 20);
     assert.equal(report.omitted, 4);
+    const extra = join(root, 'b'.repeat(24));
+    writeFileSync(extra, 'unverified');
+    assert.notEqual(measure().status, 0);
+    rmSync(extra);
+    symlinkSync(root, extra);
+    assert.notEqual(measure().status, 0);
+    rmSync(extra);
     mkdirSync(join(root, 'unexpected'));
     assert.notEqual(measure().status, 0);
   } finally {

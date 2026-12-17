@@ -241,3 +241,12 @@ it('expires an overflow gap after retention', () =>
       Date.now = original;
     }
   }));
+it('leaves unexplained allocation unknown when journal measurement failed', () =>
+  fixture(async (root) => {
+    const { volume, history } = setup(root);
+    await mkdir(join(root, 'volume-scan.json'));
+    await volume.runOnce();
+    await history.stop();
+    expect(volume.diagnostics().checkpointIssue).toBe('write');
+    expect((await history.snapshot())?.capacity.unexplained).toBeNull();
+  }));

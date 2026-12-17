@@ -324,8 +324,11 @@ export function observeCoverage(
         : null,
       uniqueSessions,
       pendingSessions,
-      deferredProjects: [...owners].filter((id) => visited.has(JSON.stringify([id, null, null, 3])))
-        .length,
+      deferredProjects: [...owners].filter(
+        (id) =>
+          visited.has(JSON.stringify([id, null, null, 3])) ||
+          visited.has(JSON.stringify([id, null, null, 'deferred'])),
+      ).length,
       retriedSessions: (cycle?.retriedSessions ?? 0) + (report.retries ?? 0),
       interrupted: signal.aborted,
       oldestEligibleAt:
