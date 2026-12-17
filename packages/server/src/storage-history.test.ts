@@ -197,6 +197,24 @@ it('retains the earlier qualifying finish when a later cycle lands after the sca
 it('does not compare project totals across incomplete attribution', () => {
   const data = rows([130, 110, 90]);
   for (const h of data) h.scan!.projects = [{ project: 'a'.repeat(16), bytes: h.at }];
+  for (const h of data) h.scan!.attributed = true;
+  expect(forecast(data, 36 * hour).projectGrowth).toHaveLength(1);
   data[1]!.scan!.attributed = false;
   expect(forecast(data, 36 * hour).projectGrowth).toEqual([]);
 });
+it('assigns a delayed callback to the actual cleanup hour without dropping newer observations', () =>
+  fixture(async (root) => {
+    const { history, sessions } = setup(root);
+    const boundary = Math.floor(Date.now() / hour) * hour;
+    await history.record('docker');
+    const report = sessions.lastReport!;
+    report.observedAt = new Date(boundary - 2000).toISOString();
+    report.coverage = { passEndedAt: new Date(boundary - 1).toISOString() } as NonNullable<
+      typeof report.coverage
+    >;
+    await history.record('sessions');
+    expect((await history.snapshot())?.hours).toMatchObject([
+      { at: boundary - hour, cycles: 1 },
+      { at: boundary, cycles: 0 },
+    ]);
+  }));

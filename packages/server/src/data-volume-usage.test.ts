@@ -587,3 +587,11 @@ it('does not let stalled ownership prevent volume progress or spawn repeated loo
   expect(scan.progress()?.entries).toBe(4);
   expect(listProjects).toHaveBeenCalledOnce();
 });
+it('marks undecodable entries as missing instead of counting a replacement filename twice', async () => {
+  const { root } = fixture();
+  writeFileSync(Buffer.concat([Buffer.from(root + '/'), Buffer.from([255])]), 'bad');
+  writeFileSync(join(root, '\ufffd'), 'valid');
+  const usage = new DataVolumeUsage({ root });
+  await usage.runOnce();
+  expect(usage.lastComplete?.unreadable).toBe(1);
+});

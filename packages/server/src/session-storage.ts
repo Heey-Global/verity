@@ -279,6 +279,7 @@ export class SessionStorage {
   private readonly sessionCursors = new Map<string, string>();
   private cycle: SessionStorageCycle | undefined;
   lastReport?: SessionStorageReport;
+  private activeReport: SessionStorageReport | undefined;
   constructor(
     private readonly deps: {
       checkpoint?: string;
@@ -594,12 +595,14 @@ export class SessionStorage {
     const startedAt = Date.now();
     const previous = this.lastReport;
     this.flight = this.sweep().finally(async () => {
-      const report = this.lastReport;
+      const report = this.activeReport;
+      this.activeReport = undefined;
       this.endCoverage?.();
       this.endCoverage = undefined;
       // Only a report this pass produced: one that failed before starting its
       // own would otherwise count the previous pass twice.
       if (report && report !== previous) this.foldCycle(report);
+      if (report) this.lastReport = report;
       if (report?.completed) this.visited.clear();
       if (report && report !== previous) {
         if (report.completed) {
@@ -706,7 +709,7 @@ export class SessionStorage {
       usageComplete: false,
       dryRun: this.deps.dryRun ?? false,
     };
-    this.lastReport = report;
+    this.activeReport = report;
     const checkpoint = this.deps.checkpoint;
     if (checkpoint && !this.restored) {
       this.restored = true;

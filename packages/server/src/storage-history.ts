@@ -283,11 +283,17 @@ export class StorageHistory {
     this.issue = null;
     if (localSample(root, build, null).id !== id) throw new Error('Volume changed');
     await this.load(id);
-    const at = Math.floor(now / hour) * hour;
+    const finished = session?.endedAt ? Date.parse(session.endedAt) : now;
+    const at = Math.floor(Math.min(now, finished) / hour) * hour;
+    if (at <= now - 720 * hour) return;
     const state = this.state!;
-    state.hours = state.hours.filter((h) => h.at > now - 720 * hour && h.at <= at);
-    const row: Hour = state.hours.at(-1)?.at === at ? state.hours.at(-1)! : { at, cycles: 0 };
-    if (row !== state.hours.at(-1)) state.hours.push(row);
+    state.hours = state.hours.filter((h) => h.at > now - 720 * hour && h.at <= now);
+    const existing = state.hours.find((h) => h.at === at);
+    const row: Hour = existing ?? { at, cycles: 0 };
+    if (!existing) {
+      state.hours.push(row);
+      state.hours.sort((a, b) => a.at - b.at);
+    }
 
     if (session && !session.dryRun) {
       const key = Date.parse(session.observedAt);

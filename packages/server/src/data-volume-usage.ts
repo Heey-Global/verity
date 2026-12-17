@@ -363,7 +363,19 @@ export class DataVolumeUsage {
       const top = round.stack[round.stack.length - 1]!;
       if (top.names === undefined) {
         try {
-          top.names = (await (this.deps.readdir ?? readdir)(top.path)).sort();
+          if (this.deps.readdir) top.names = (await this.deps.readdir(top.path)).sort();
+          else {
+            const names: string[] = [];
+            for (const raw of await readdir(top.path, { encoding: 'buffer' })) {
+              const text = raw.toString('utf8');
+              if (text.includes('\ufffd') && !Buffer.from(text).equals(raw)) {
+                round.unreadable++;
+                continue;
+              }
+              names.push(text);
+            }
+            top.names = names.sort();
+          }
         } catch (error) {
           // Removed or replaced since it was listed: nothing left to count. A
           // vanished root is not an empty volume; the round starts over.
