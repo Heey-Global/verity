@@ -329,6 +329,7 @@ export function registerPackageInstallRoute(
           });
         }
         let approvalToken: string | undefined;
+        let followUp = false;
         if (violations.length > 0) {
           if (violations.length > 40)
             return reply.code(409).send({
@@ -339,7 +340,7 @@ export function registerPackageInstallRoute(
               JSON.stringify([minimumAgeDays, [...identities].sort(), [...exceptions].sort()]),
             )
             .digest('hex');
-          const followUp =
+          followUp =
             prior !== undefined &&
             prior.expires > Date.now() &&
             prior.sourceToken === token &&
@@ -396,7 +397,13 @@ export function registerPackageInstallRoute(
           projectId,
           containerGeneration: binding.containerGeneration,
           sessionId: body.sessionId,
-          policy: { minimumAgeDays, packages: identities, exceptions },
+          // A redeemed approval vouches for verification only: without a card, its
+          // grant cannot fetch a young release, so it never drives another download.
+          policy: {
+            minimumAgeDays,
+            packages: identities,
+            exceptions: followUp ? new Set<string>() : exceptions,
+          },
         });
         return { action: 'continue', installToken, ...(approvalToken ? { approvalToken } : {}) };
       }

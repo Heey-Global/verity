@@ -174,7 +174,7 @@ describe('package install broker', () => {
     expect(f.prompt).toHaveBeenCalledTimes(2);
   });
 
-  it('lets only the same installation redeem an approved exception once, without a second card', async () => {
+  it('lets the follow-up check redeem an approved exception once, without a second card', async () => {
     // Central preparation verifies the lockfile through the npm wrapper and again
     // after npm ci. Without the follow-up token, every young release asked for
     // the same approval twice; with a reusable one, it would outlive the install.
@@ -194,7 +194,10 @@ describe('package install broker', () => {
     ).json<Verified>();
     expect(followUp.action).toBe('continue');
     expect(followUp.approvalToken).toBeUndefined();
-    expect(npmInstallGrant(followUp.installToken!)?.policy.exceptions).toEqual(
+    // Verification only: a token obtained outside central preparation must not
+    // let a real install download the young release without a card.
+    expect(npmInstallGrant(followUp.installToken!)?.policy.exceptions).toEqual(new Set());
+    expect(npmInstallGrant(followUp.installToken!)?.policy.packages).toEqual(
       new Set(['example@1.0.0']),
     );
     expect(f.prompt).toHaveBeenCalledTimes(2);

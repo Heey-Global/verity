@@ -433,7 +433,7 @@ async function main() {
         packages: lock.packages,
         minimumAgeDays,
         ...(approvalToken ? { approvalToken } : {}),
-        // Only the dependency helper redeems approvals; other installs mint none.
+        // Requested by the dependency helper; ordinary installs mint no follow-up token.
         ...(approvalFile ? { issueApprovalToken: true } : {}),
       });
       if (checked.action === 'cancel')
