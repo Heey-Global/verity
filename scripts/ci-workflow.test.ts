@@ -1723,29 +1723,23 @@ describe('self-update release gate', () => {
     expect(candidateCheckoutIndex).toBeGreaterThan(stageIndex);
     expect(restoreIndex).toBeGreaterThan(candidateCheckoutIndex);
     expect(smokeIndex).toBeGreaterThan(restoreIndex);
-    expect(steps[stageIndex]?.run).toContain(
-      'install -m 0755 deploy/bin/verity-self-update-live-smoke',
-    );
-    expect(steps[stageIndex]?.run).toContain(
-      'install -m 0644 packages/server/src/self-update-live-smoke.ts',
-    );
-    expect(steps[restoreIndex]?.run).toContain(
-      'install -m 0755 "$RUNNER_TEMP/verity-self-update-harness/verity-self-update-live-smoke"',
-    );
-    expect(steps[restoreIndex]?.run).toContain('deploy/bin/verity-self-update-live-smoke');
-    expect(steps[restoreIndex]?.run).toContain('packages/server/src/self-update-live-smoke.ts');
-    const helper = 'packages/server/src/self-update/smoke-standby.ts';
-    const stagedHelper = '"$RUNNER_TEMP/verity-self-update-harness/smoke-standby.ts"';
-    expect(steps[stageIndex]?.run).toContain(`install -m 0644 ${helper}`);
-    expect(steps[stageIndex]?.run).toContain(stagedHelper);
-    expect(steps[restoreIndex]?.run).toContain(`install -m 0644 ${stagedHelper}`);
-    expect(steps[restoreIndex]?.run).toContain(helper);
-    expect(steps[stageIndex]?.run).toContain(
-      'install -m 0644 packages/server/src/self-update-live-smoke-client.ts',
-    );
-    expect(steps[restoreIndex]?.run).toContain(
-      'packages/server/src/self-update-live-smoke-client.ts',
-    );
+    const driver = 'deploy/bin/verity-self-update-live-smoke';
+    expect(steps[stageIndex]?.run).toContain(`install -m 0755 ${driver}`);
+    const harness = '$RUNNER_TEMP/verity-self-update-harness';
+    const shell = `"${harness}/verity-self-update-live-smoke"`;
+    expect(steps[restoreIndex]?.run).toContain(`install -m 0755 ${shell}`);
+    expect(steps[restoreIndex]?.run).toContain(driver);
+    for (const file of [
+      'self-update-live-smoke.ts',
+      'self-update-live-smoke-client.ts',
+      'self-update/smoke-standby.ts',
+    ]) {
+      const source = `packages/server/src/${file}`;
+      const staged = `"${harness}/${file.split('/').pop()}"`;
+      expect(steps[stageIndex]?.run).toContain(`install -m 0644 ${source}`);
+      expect(steps[restoreIndex]?.run).toContain(`install -m 0644 ${staged}`);
+      expect(steps[restoreIndex]?.run).toContain(source);
+    }
     expect(smoke?.run).toContain('deploy/bin/verity-self-update-live-smoke');
   });
 
