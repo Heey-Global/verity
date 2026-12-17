@@ -448,7 +448,8 @@ async function main() {
       // Best effort: without the record the follow-up check simply asks again.
       if (approvalFile && typeof checked.approvalToken === 'string')
         try {
-          writeFileSync(approvalFile, checked.approvalToken, { mode: 0o600 });
+          // The helper removed this path; never follow or replace what appeared since.
+          writeFileSync(approvalFile, checked.approvalToken, { mode: 0o600, flag: 'wx' });
         } catch (error) {
           reportError(`verity: could not record the release-age approval: ${error.message}`);
         }
