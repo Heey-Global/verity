@@ -1,7 +1,7 @@
 import { VolumeAttribution, type Attribution } from './data-volume-attribution.js';
 import { restoreVolume, saveVolume, volumeFile } from './data-volume-checkpoint.js';
 import { constants } from 'node:fs';
-import { open, type FileHandle, lstat, readdir } from 'node:fs/promises';
+import { open, type FileHandle, lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
@@ -148,6 +148,7 @@ function emptyCategories(): Record<Category, number> {
 }
 
 export class DataVolumeUsage {
+  private readonly listingWeights = new WeakMap<string[], number>();
   onPass?: () => void;
   private checkpointBytes: number | undefined;
   private lookup: ReturnType<NonNullable<typeof this.deps.listProjects>> | undefined;
@@ -400,14 +401,42 @@ export class DataVolumeUsage {
             if (this.deps.readdir) top.names = (await this.deps.readdir(top.path)).sort();
             else {
               const names: string[] = [];
-              for (const raw of await readdir(pinned, { encoding: 'buffer' })) {
+              let weight = 0;
+              let allowance = 16 * 1024 * 1024;
+              for (const { names: parent } of round.stack) {
+                if (!parent) continue;
+                const used =
+                  this.listingWeights.get(parent) ??
+                  parent.reduce((sum, n) => sum + 64 + n.length * 2, 0);
+                this.listingWeights.set(parent, used);
+                allowance -= used;
+              }
+              let listed = 0;
+              for await (const entry of await opendir(pinned, {
+                encoding: 'buffer' as BufferEncoding,
+              })) {
+                // Node returns Buffer names for this encoding despite the Dirent<string> declaration.
+                const raw: unknown = entry.name;
+                if (!Buffer.isBuffer(raw)) throw new Error('Expected raw directory entry');
                 const text = raw.toString('utf8');
+                weight += 64 + text.length * 2;
+                if (
+                  weight > allowance ||
+                  names.length >= 250000 ||
+                  this.shutdown.signal.aborted ||
+                  (++listed % 256 === 0 && now() >= deadline)
+                ) {
+                  round.unreadable++;
+                  break;
+                }
+                // Replacement characters may hide an invalid byte sequence.
                 if (text.includes('\ufffd') && !Buffer.from(text).equals(raw)) {
                   round.unreadable++;
                   continue;
                 }
                 names.push(text);
               }
+              this.listingWeights.set(names, weight);
               top.names = names.sort();
             }
           } catch (error) {

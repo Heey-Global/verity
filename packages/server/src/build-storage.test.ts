@@ -1250,10 +1250,10 @@ describe('remote operation release', () => {
     expect(lease.retainArtifacts).toBe(true);
     lease.dispose();
     const estimate = estimateBuildStorageBytes(f.policy, 10 * GiB);
-    const next = storage.acquire();
     expect(storage.unresolvedAttempts()).toEqual([
       expect.objectContaining({ operation: 'build-export', reservedBytes: estimate }),
     ]);
+    const next = storage.acquire();
     // The reservation counts against admission, and names itself when it decides it.
     f.local.availableBytes = estimate + f.policy.reserveBytes + f.policy.estimateBytes - 1;
     expect(() => next.reserveBuild()).toThrow(lease.directory.slice(f.root.length + 1));

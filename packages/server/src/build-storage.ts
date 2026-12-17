@@ -35,13 +35,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import { ProtectedBuildFailure } from './project-egress-build-error.js';
 import { protectedBuildReply, protectedBuildRequest } from './project-egress-build.js';
 import { builderAdmissionMessage, readBuilderAdmissionState } from './builder-admission.js';
 import { BUILD_TIMEOUT_MS } from './build-failure-summary.js';
-
 const GiB = 1024 ** 3;
 /** Marks a rejection whose command exited on its own with a status. */
 const EXITED = Symbol('exited');
@@ -72,14 +71,12 @@ const remoteRecordSchema = z.object({
   estimateBytes: z.number().int().nonnegative().optional(),
 });
 type RemoteOperation = z.infer<typeof remoteRecordSchema>['operation'];
-
 /** Bounds for waiting out host builder maintenance before refusing a build. A
  *  builder update restarts BuildKit in a few minutes; this leaves headroom for a
  *  slow image pull without turning a stuck maintenance run into a hung build. */
 const BUILDER_MAINTENANCE_WAIT_MS = 10 * 60_000;
 /** How long a host drain request holds new admissions, well inside the wait above. */
 const ADMISSION_DRAIN_MS = 4 * 60_000;
-
 /**
  * The host's native BuildKit retirement needs the admission lock exclusively.
  * Builds hold it shared for their whole run, so overlapping builds kept it from
@@ -100,7 +97,6 @@ const BUILDER_MAINTENANCE_POLL_MS = 5_000;
 const BUILDER_MAINTENANCE_REASON = 'builder maintenance is in progress';
 /** `flock --nonblock` exit status when another holder has the lock. */
 const FLOCK_HELD = 1;
-
 /** The host holds the admission lock exclusively for maintenance: transient, so
  *  admission waits for it, unlike every other refusal. */
 export class BuilderMaintenanceError extends Error {
@@ -109,7 +105,6 @@ export class BuilderMaintenanceError extends Error {
     this.name = 'BuilderMaintenanceError';
   }
 }
-
 /**
  * An attempt from another PID namespace (the previous Server container) has no
  * process this one can inspect. Every command the Server runs is bounded by its own
@@ -122,11 +117,9 @@ const FOREIGN_ATTEMPT_MAX_AGE_MS = 2 * 60 * 60 * 1000;
  *  gone: `docker load` is bounded by a 15-minute client timeout and a build command
  *  by at most 30 minutes, and a replaced Server container takes its commands along. */
 const CLIENT_MAX_AGE_MS = 60 * 60 * 1000;
-
 // A failing transport is not an answer from the remote side: the work may still run.
 const TRANSPORT_FAILURE =
   /rpc error|\b(?:Unavailable|Canceled|DeadlineExceeded|Unknown|Internal|Aborted):|deadline exceeded|connection (?:reset|refused|lost|closed|closing)|broken pipe|transport is closing|error reading from server|context canceled|i\/o timeout|EOF\s*$/i;
-
 /**
  * Whether a failed remote command's own output proves that the remote side answered
  * with a final result, so nothing of it can still be running.
@@ -171,7 +164,6 @@ export function remoteOperationEnded(operation: RemoteOperation, output: string)
     !TRANSPORT_FAILURE.test(answer)
   );
 }
-
 /** An attempt whose remote work could not be shown to have ended. It reserves only its
  *  own estimate; it never blocks other builds. */
 export interface UnresolvedBuildAttempt {
@@ -181,11 +173,9 @@ export interface UnresolvedBuildAttempt {
   reservedBytes: number;
   reason: string;
 }
-
 /** The answer of the BuildKit worker to "is any build still running?". `undefined`
  *  when it could not be asked. */
 export type BuildkitIdleProbe = () => Promise<boolean | undefined>;
-
 function processStart(pid: number): string {
   // comm may contain spaces and parentheses; fields after its final ')' are stable.
   const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
@@ -207,7 +197,6 @@ function unavailable(detail: string): never {
     `Build storage unavailable: ${detail}. Refresh host storage diagnostics or repair the builder installation; existing project data is preserved.`,
   );
 }
-
 export interface BuildStorageLease {
   directory: string;
   /** Remote work may still use the context or archive; preserve both and admission. */
@@ -232,10 +221,8 @@ export interface BuildStorageLease {
   ): Promise<{ stdout: string; stderr: string }>;
   dispose(): void;
 }
-
 /** Attempt directories a lease in this process holds right now, across instances. */
 const activeDirectories = new Set<string>();
-
 /** One active Server owns an Engine, as with derived-image collection. All
  * projects share this admission gate, including context staging and import.
  * Recovery only removes positively identified abandoned attempts. An attempt that
@@ -250,19 +237,16 @@ export class BuildStorage {
   setReleaseListener(listener: () => void): void {
     this.releaseListener = listener;
   }
-
   /** `reclaim` may return a one-line account of what it freed and what it had
    *  to keep; a refusal that outlasts reclamation carries it to the caller. */
   setReclaimer(reclaim: () => Promise<string | void>): void {
     this.reclaimer = reclaim;
   }
-
   /** Appended to a refusal: whether reclaiming regenerable data could cover the shortfall. */
   setCapacityDescriber(describe: (shortfallBytes: number) => string): void {
     this.capacityDescriber = describe;
   }
   private capacityDescriber: ((shortfallBytes: number) => string) | undefined;
-
   private held = false;
   private activeEstimate = 0;
   private unmanagedCount = 0;
@@ -747,16 +731,7 @@ export class BuildStorage {
         unavailable('a previous build process still owns its reservation');
       const record = this.readRemoteRecord(directory);
       if (record !== undefined) {
-        unresolved.push({
-          attempt: entry.name,
-          operation: record === 'invalid' ? 'build-export' : record.operation,
-          ...(record === 'invalid' ? {} : { startedAt: record.startedAt }),
-          reservedBytes:
-            record === 'invalid'
-              ? this.policy.estimateBytes
-              : (record.estimateBytes ?? this.policy.estimateBytes),
-          reason: 'remote build/import termination is not yet confirmed',
-        });
+        unresolved.push(this.remoteReservation(directory, record));
         continue;
       }
       let owner: z.infer<typeof ownerSchema>;
@@ -803,6 +778,21 @@ export class BuildStorage {
     return owner.pid !== process.pid;
   }
 
+  private remoteReservation(
+    directory: string,
+    record: z.infer<typeof remoteRecordSchema> | 'invalid',
+  ): UnresolvedBuildAttempt {
+    return {
+      attempt: basename(directory),
+      operation: record === 'invalid' ? 'build-export' : record.operation,
+      ...(record === 'invalid' ? {} : { startedAt: record.startedAt }),
+      reservedBytes:
+        record === 'invalid'
+          ? this.policy.estimateBytes
+          : (record.estimateBytes ?? this.policy.estimateBytes),
+      reason: 'remote build/import termination is not yet confirmed',
+    };
+  }
   private readRemoteRecord(
     directory: string,
   ): z.infer<typeof remoteRecordSchema> | 'invalid' | undefined {
@@ -1484,8 +1474,12 @@ export class BuildStorage {
         if (running) throw new Error('Cannot release storage while a build command is running');
         if (commandIndex > 0 && !remotePending()) peak.finish(sample);
         if (!remotePending()) rmSync(directory, { recursive: true, force: true });
-        if (remotePending()) retainAdmission();
-        else releaseAdmission();
+        if (remotePending()) {
+          retainAdmission();
+          this.unresolved.push(
+            this.remoteReservation(directory, this.readRemoteRecord(directory) ?? 'invalid'),
+          );
+        } else releaseAdmission();
         disposed = true;
         this.held = false;
         this.activeEstimate = 0;

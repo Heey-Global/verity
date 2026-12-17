@@ -320,7 +320,7 @@ export function storageEvidence(
       w.cycle?.startedAt ?? w.observedAt,
       c?.passEndedAt ?? null,
     );
-    row.complete = c?.deferredProjects ? false : (w.completed ?? null);
+    row.complete = c?.deferredProjects || c?.interrupted ? false : (w.completed ?? null);
     row.dryRun = w.dryRun;
     if (c) {
       row.cursor = c.sessionCursor ? evidenceId(c.sessionCursor) : null;

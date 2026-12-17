@@ -173,7 +173,7 @@ it('captures independent pass totals before overlapping writes and uses finish t
   fixture(async (root) => {
     const { sessions, history } = setup(root);
     const report = sessions.lastReport!;
-    const end = Date.now() - 1000;
+    const end = Math.floor(Date.now() / hour) * hour - 1000;
     const pending = [];
     for (let i = 0; i < 4; i++) {
       report.observedAt = new Date(end - 3000 + i).toISOString();

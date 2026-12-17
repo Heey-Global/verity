@@ -192,8 +192,13 @@ export class StorageHistory {
         observedAt: session.observedAt,
         endedAt: session.coverage?.passEndedAt,
         dryRun: session.dryRun,
-        finished: session.completed,
-        completed: session.completed && !session.coverage?.deferredProjects,
+        finished:
+          session.completed ||
+          session.blockers?.some((b) => b.reason === 'Partial cycle: checkpoint capacity exceeded'),
+        completed:
+          session.completed &&
+          !session.coverage?.deferredProjects &&
+          !session.coverage?.interrupted,
         cycle: session.cycle && { ...session.cycle },
       },
       cache: cache && {
