@@ -64,6 +64,14 @@ export async function restoreVolume(
         throw new Error('Invalid link index');
       linked.add(id);
     }
+  // Checkpoints are only taken before the next entry or during a listing.
+  const leaf = data.stack.at(-1)!;
+  if (
+    (leaf.names && leaf.next >= leaf.names.length) ||
+    (!leaf.names && !leaf.listingRetry) ||
+    data.stack.reduce((sum, f) => sum + f.next, 0) > data.entries
+  )
+    throw new Error('Inconsistent traversal checkpoint');
   const stack: Round['stack'] = [];
   for (const frame of data.stack) {
     if (

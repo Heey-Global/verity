@@ -423,7 +423,7 @@ export class DataVolumeUsage {
                 const raw: unknown = entry.name;
                 if (!Buffer.isBuffer(raw)) throw new Error('Expected raw directory entry');
                 const text = raw.toString('utf8');
-                weight += 64 + text.length * 2;
+                const cost = 64 + text.length * 2;
                 if (
                   this.shutdown.signal.aborted ||
                   (++listed % 256 === 0 && now() >= deadline && !top.listingRetry)
@@ -433,7 +433,7 @@ export class DataVolumeUsage {
                   return;
                 }
                 if (
-                  weight > allowance ||
+                  weight + cost > allowance ||
                   names.length >= 250000 ||
                   (listed % 256 === 0 && now() >= deadline)
                 ) {
@@ -445,6 +445,7 @@ export class DataVolumeUsage {
                   round.unreadable++;
                   continue;
                 }
+                weight += cost;
                 names.push(text);
               }
               this.listingWeights.set(names, weight);

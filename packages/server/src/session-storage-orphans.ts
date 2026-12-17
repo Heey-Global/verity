@@ -15,6 +15,7 @@ export async function scanOrphans(input: {
   paths: Iterable<string>;
   visited: Set<string>;
   signal: AbortSignal;
+  snapshot?: () => undefined | (() => void);
   onRetry?: (path: string) => void;
   reclaim: (path: string) => Promise<void>;
   blockers: { path: string; reason: string }[];
@@ -50,6 +51,7 @@ export async function scanOrphans(input: {
     const key = JSON.stringify([projectId, null, path]);
     if (now - current[path] < input.grace || visited.has(key)) continue;
     const before = input.blockers.length;
+    const rollback = input.snapshot?.();
     try {
       if (visited.has(JSON.stringify([projectId, null, path, 'retry']))) input.onRetry?.(path);
       await input.reclaim(path);
@@ -59,6 +61,7 @@ export async function scanOrphans(input: {
     if (signal.aborted && input.blockers.length > before) {
       const retry = JSON.stringify([projectId, null, path, 'retry']);
       if (!visited.has(retry)) {
+        rollback?.();
         visited.add(retry);
         return;
       }

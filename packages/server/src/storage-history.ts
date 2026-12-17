@@ -245,6 +245,7 @@ export class StorageHistory {
       }
       this.pending.push(this.capture(event));
     } catch {
+      this.overflow = Date.now();
       this.issue = 'write';
       return Promise.resolve();
     }
@@ -257,6 +258,7 @@ export class StorageHistory {
         try {
           await this.append(event);
         } catch {
+          this.overflow = Date.now();
           this.issue = 'write';
         }
       }

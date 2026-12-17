@@ -934,6 +934,7 @@ export class SessionStorage {
                 projectId: project.id,
                 now,
                 grace: WEEK,
+                snapshot: () => dryRunSnapshot(report),
                 onRetry: (path) => this.clearEarlier(report, path),
                 saveReset: async (remaining) => {
                   if (!this.deps.dryRun) await atomicJson(journal, remaining);

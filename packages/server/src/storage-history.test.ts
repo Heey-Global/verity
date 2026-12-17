@@ -1,4 +1,5 @@
-import { it, expect } from 'vitest';
+import * as headroom from './storage-headroom.js';
+import { it, expect, vi } from 'vitest';
 import { mkdtemp, rm, writeFile, readFile, symlink, rename, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -272,7 +273,8 @@ it('does not report healthy reserves without host measurements', () =>
   fixture(async (root) => {
     await mkdir(join(root, 'build-storage'));
     const { history } = setup(root);
-    const snapshot = await history.snapshot();
+    const stub = vi.spyOn(headroom, 'hostSamples').mockReturnValue([]);
+    const snapshot = await history.snapshot().finally(() => stub.mockRestore());
     expect(snapshot?.host).toEqual([]);
     expect(snapshot?.reserveAlert).not.toBe(false);
   }));
