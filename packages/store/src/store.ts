@@ -18,8 +18,8 @@ export type {
 } from './turn-records.js';
 import { SecretKeyMetadataStore, type SecretKeyMetaRecord } from './secret-key-metadata.js';
 export type { SecretKeyMetaRecord } from './secret-key-metadata.js';
-import { AuthTokenStore, type AuthTokenRecord } from './auth-tokens.js';
-export type { AuthTokenRecord } from './auth-tokens.js';
+import { AuthTokenStore, type AuthTokenConfirmation, type AuthTokenRecord } from './auth-tokens.js';
+export type { AuthTokenConfirmation, AuthTokenRecord } from './auth-tokens.js';
 import {
   ClaudeEgressIdentityStore,
   type ClaudeEgressCaRecord,
@@ -1303,14 +1303,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   // as secret_key_meta). The raw token is returned to the device exactly once.
 
   /** Persist a newly minted token (only its hash). */
-  async insertAuthToken(record: {
-    expiresAt?: number | null;
-    id: string;
-    tokenHash: string;
-    label?: string | null;
-    /** The person the device belongs to; absent → the column default (the administrator). */
-    userId?: string;
-  }): Promise<string> {
+  async insertAuthToken(record: Parameters<AuthTokenStore['insertAuthToken']>[0]): Promise<string> {
     return this.authTokens.insertAuthToken(record);
   }
 
@@ -1336,6 +1329,19 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
    *  critical path and throttled by the registry, never per request. */
   async touchAuthToken(id: string, expiresAt?: number): Promise<void> {
     return this.authTokens.touchAuthToken(id, expiresAt);
+  }
+
+  /** Confirm a pending pairing on its first request; see {@link AuthTokenStore.confirmAuthToken}. */
+  async confirmAuthToken(id: string): Promise<AuthTokenConfirmation> {
+    return this.authTokens.confirmAuthToken(id);
+  }
+
+  async setAuthTokenInstallationKey(id: string, installationKey: string): Promise<boolean> {
+    return this.authTokens.setAuthTokenInstallationKey(id, installationKey);
+  }
+
+  async deleteLapsedPendingAuthTokens(): Promise<string[]> {
+    return this.authTokens.deleteLapsedPendingAuthTokens();
   }
 
   /** Revoke a single device token by its public id. Returns true if a row went. */

@@ -1,4 +1,5 @@
 import { clearConditionalReads } from '@verity/mobile';
+import { browserInstallationKeys } from './installationKeyBrowser';
 import { parsePairingUri } from './pairing';
 
 export interface BrowserSession {
@@ -78,15 +79,37 @@ function nonce(): string {
     .replace(/\//g, '_')
     .replace(/=+$/, '');
 }
-async function enrollBrowserInvitation(code: string): Promise<void> {
+type ServerIdentity = { serverId: string; installationProof?: number };
+
+async function enrollBrowserInvitation(code: string, identity?: ServerIdentity): Promise<void> {
   if (enrollment?.code !== code) enrollment = { code, enrollmentId: nonce() };
+  // A pasted bare code names no server. The identity is only needed to address
+  // the proof, which the server checks against its own id, so it is not verified.
+  const server =
+    identity ??
+    ((await request(`/pair/identity?challenge=${nonce()}`).catch(
+      () => null,
+    )) as ServerIdentity | null);
+  const installation =
+    server === null
+      ? undefined
+      : await browserInstallationKeys.enrollmentProof({
+          serverId: server.serverId,
+          enrollmentId: enrollment.enrollmentId,
+          code,
+          browser: true,
+          supported: server.installationProof === 1,
+        });
   await request('/pair/enroll/browser', {
     code,
     enrollmentId: enrollment.enrollmentId,
     deviceLabel: 'Web browser',
+    ...(installation ? { installation } : {}),
   });
-  if (!(await refreshBrowserSession()))
-    throw new Error('The browser session could not be established.');
+  const established = await refreshBrowserSession();
+  if (!established) throw new Error('The browser session could not be established.');
+  if (installation && server)
+    await browserInstallationKeys.markInstallationBound(server.serverId, established.tokenId);
 }
 
 /** Signed identity checks bind the pasted code to this Core; they cannot replace trusted TLS. */
@@ -102,6 +125,7 @@ export async function pairBrowser(raw: string): Promise<'password' | 'authentica
     serverId: string;
     identityKey: string;
     signature: string;
+    installationProof?: number;
   };
   if (identity.serverId !== payload.serverId || identity.identityKey !== payload.identityKey)
     throw new Error('The server identity does not match the pairing code.');
@@ -120,7 +144,7 @@ export async function pairBrowser(raw: string): Promise<'password' | 'authentica
   );
   if (!valid) throw new Error('The server identity signature is invalid.');
   if (payload.kind === 'device') {
-    await enrollBrowserInvitation(payload.pairingCode);
+    await enrollBrowserInvitation(payload.pairingCode, identity);
     return 'authenticated';
   }
   if (

@@ -41,6 +41,7 @@ describe('pairing routes', () => {
       serverId: 'server-1',
       identityKey: 'identity-key',
       signature: `signed:${challenge}`,
+      installationProof: 1,
     });
     expect(
       (

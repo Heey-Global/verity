@@ -19,6 +19,8 @@ import type { ServerMonitoringDatabase } from './schema-server-monitoring.js';
 import type { PersonalOverviewDatabase } from './schema-personal-overview.js';
 import type { SafeSecretsDatabase } from './schema-safe-secrets.js';
 import type { SecretAuditDatabase } from './schema-secret-audit.js';
+import type { AuthTokenTable } from './schema-auth-tokens.js';
+export type { AuthTokenTable } from './schema-auth-tokens.js';
 import type { AgentEvent, Attachment } from '@verity/events';
 import type { ColumnType, Generated } from 'kysely';
 /**
@@ -677,15 +679,6 @@ interface BackupRevocationOutboxTable {
   id: string;
   device_id: string;
   created_at: ColumnType<Date, string | undefined, never>;
-}
-export interface AuthTokenTable {
-  expires_at: ColumnType<Date | null, string | null | undefined, string | null | undefined>;
-  id: string;
-  user_id: ColumnType<string, string | undefined, never>;
-  token_hash: string;
-  label: string | null;
-  created_at: ColumnType<Date, string | undefined, never>;
-  last_seen_at: ColumnType<Date | null, string | undefined, string | undefined>;
 }
 
 /** The current Expo push-token binding for one paired device. The auth-token id

@@ -105,6 +105,8 @@ export interface AuthTokenStore {
       createdAt?: number;
       lastSeenAt?: number | null;
       expiresAt?: number | null;
+      installationKey?: string | null;
+      pendingUntil?: number | null;
     }>
   >;
   insertAuthToken(record: {
@@ -113,10 +115,21 @@ export interface AuthTokenStore {
     label?: string | null;
     userId?: string;
     expiresAt?: number | null;
+    installationKey?: string | null;
+    pendingUntil?: number | null;
   }): Promise<string>;
   deleteAuthToken(id: string): Promise<boolean>;
   renameAuthToken(id: string, label: string): Promise<boolean>;
   touchAuthToken(id: string, expiresAt?: number): Promise<void>;
+  /** Confirm a pending pairing and delete the older entries it replaces, atomically. */
+  confirmAuthToken(
+    id: string,
+  ): Promise<
+    | { confirmed: true; replacedIds: string[] }
+    | { confirmed: false; reason: 'missing' | 'expired' | 'already-confirmed' }
+  >;
+  setAuthTokenInstallationKey(id: string, installationKey: string): Promise<boolean>;
+  deleteLapsedPendingAuthTokens(): Promise<string[]>;
 }
 
 interface MintedAuthToken {
@@ -134,7 +147,14 @@ interface PairedDevice {
    *  {@link TOUCH_INTERVAL_MS}. Null for a device that has not been seen since
    *  the server learned to stamp it — including one paired but never used. */
   lastSeenAt: number | null;
+  /** When a pairing that has not made its first request yet lapses; null once used. */
+  pendingUntil: number | null;
 }
+
+/** How long a new pairing may wait for its first authenticated request. A pairing
+ *  that never connects (an abandoned scan, an app killed mid-setup) lapses then;
+ *  the entry it would have replaced keeps working throughout. */
+export const PENDING_PAIRING_MS = 24 * 60 * 60_000;
 
 /** How stale a device's `last_seen_at` may get before the gate writes it again.
  *  The gate runs on EVERY authenticated request, so an unthrottled stamp would
@@ -164,12 +184,17 @@ export interface AuthTokenRegistry {
   mint(label?: string | null, browser?: boolean): Promise<MintedAuthToken>;
   /** Pair a device to one person, such as a member who joined through an invitation. */
   mintFor(userId: string, label: string | null): Promise<MintedAuthToken>;
+  /** Enroll a paired device. It stays pending until its first authenticated
+   *  request, which replaces older entries holding the same proven installation key. */
   register(
     token: string,
     id: string,
     label?: string | null,
     browser?: boolean,
+    installationKey?: string | null,
   ): Promise<MintedAuthToken>;
+  /** Bind a proven installation key to a device that has none yet. */
+  bindInstallationKey(id: string, installationKey: string): Promise<boolean>;
   /** Load a token already persisted atomically with its enrollment. */
   adoptPersisted(token: string, id: string, userId: string): Promise<void>;
   list(): Promise<PairedDevice[]>;
@@ -205,44 +230,90 @@ export async function createAuthTokenRegistry(
   const expiryByHash = new Map(
     records.map((record) => [record.tokenHash, record.expiresAt ?? null]),
   );
+  // Hash → when a pairing that has not made its first request lapses.
+  const pendingByHash = new Map(
+    records.flatMap((record) =>
+      record.pendingUntil == null ? [] : [[record.tokenHash, record.pendingUntil] as const],
+    ),
+  );
+  const confirming = new Set<string>();
   const touchedAt = new Map<string, number>();
   const revokeListeners = new Set<(id: string) => void>();
   const notifyRevoked = (id: string): void => {
     for (const listener of revokeListeners) listener(id);
   };
+  /** Forget a credential in memory and close whatever still runs on it. */
+  const dropHash = (hash: string): void => {
+    const id = tokenIdsByHash.get(hash);
+    tokenIdsByHash.delete(hash);
+    tokenUsersByHash.delete(hash);
+    expiryByHash.delete(hash);
+    pendingByHash.delete(hash);
+    if (id !== undefined) {
+      touchedAt.delete(id);
+      notifyRevoked(id);
+    }
+  };
+  const lapsed = (hash: string, now: number): boolean => {
+    const expiry = expiryByHash.get(hash);
+    const pending = pendingByHash.get(hash);
+    return (expiry != null && expiry <= now) || (pending !== undefined && pending <= now);
+  };
   const activeHash = (token: string | undefined | null): string | undefined => {
     if (!token) return undefined;
     const hash = hashAuthToken(token);
-    const expiry = expiryByHash.get(hash);
-    if (expiry != null && expiry <= Date.now()) {
-      const id = tokenIdsByHash.get(hash);
-      tokenIdsByHash.delete(hash);
-      tokenUsersByHash.delete(hash);
-      expiryByHash.delete(hash);
-      if (id !== undefined) {
-        touchedAt.delete(id);
-        notifyRevoked(id);
-      }
+    if (lapsed(hash, Date.now())) {
+      dropHash(hash);
       return undefined;
     }
     return tokenIdsByHash.has(hash) ? hash : undefined;
   };
+  // Lapsed pairings are deleted, not just ignored, so the Devices list and the
+  // database stop carrying them. Best effort: the in-memory gate already refuses them.
+  const purgeLapsedPairings = (): void => {
+    void store.deleteLapsedPendingAuthTokens().catch(() => undefined);
+  };
+  if (records.some((record) => record.pendingUntil != null && record.pendingUntil <= Date.now()))
+    purgeLapsedPairings();
   // Expiry must revoke live sockets even when no HTTP request arrives.
   const expiryTimer = setInterval(() => {
-    for (const [hash, expiry] of expiryByHash) {
-      if (expiry != null && expiry <= Date.now()) {
-        const id = tokenIdsByHash.get(hash);
-        tokenIdsByHash.delete(hash);
-        tokenUsersByHash.delete(hash);
-        expiryByHash.delete(hash);
-        if (id !== undefined) {
-          touchedAt.delete(id);
-          notifyRevoked(id);
-        }
-      }
+    const now = Date.now();
+    let pairingLapsed = false;
+    for (const hash of [...tokenIdsByHash.keys()]) {
+      if (!lapsed(hash, now)) continue;
+      pairingLapsed ||= pendingByHash.has(hash);
+      dropHash(hash);
     }
+    if (pairingLapsed) purgeLapsedPairings();
   }, 60_000);
   expiryTimer.unref();
+  // The first authenticated request of a new pairing is what makes it real. Only
+  // then are the older entries of the same installation deleted (in the store, in
+  // one transaction) and their sessions closed, so an abandoned re-pair never
+  // costs the device its working access. Unthrottled, but one write at a time
+  // per device; a failed write is retried by the next request.
+  const confirm = (hash: string, id: string): void => {
+    if (confirming.has(id)) return;
+    confirming.add(id);
+    void store
+      .confirmAuthToken(id)
+      .then((result) => {
+        if (result.confirmed || result.reason === 'already-confirmed') {
+          pendingByHash.delete(hash);
+          touchedAt.set(id, Date.now());
+        } else if (tokenIdsByHash.get(hash) === id) {
+          dropHash(hash);
+        }
+        if (!result.confirmed) return;
+        for (const replacedId of result.replacedIds) {
+          for (const [candidate, candidateId] of tokenIdsByHash) {
+            if (candidateId === replacedId) dropHash(candidate);
+          }
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => confirming.delete(id));
+  };
   let enabled = opts.enabled;
   return {
     isEnabled: (): boolean => enabled,
@@ -315,7 +386,13 @@ export async function createAuthTokenRegistry(
       tokenIdsByHash.set(tokenHash, id);
       tokenUsersByHash.set(tokenHash, userId);
     },
-    async register(token, id, label, browser = false): Promise<MintedAuthToken> {
+    async register(
+      token,
+      id,
+      label,
+      browser = false,
+      installationKey = null,
+    ): Promise<MintedAuthToken> {
       const tokenHash = hashAuthToken(token);
       const existingId = tokenIdsByHash.get(tokenHash);
       if (existingId !== undefined) {
@@ -324,16 +401,23 @@ export async function createAuthTokenRegistry(
       }
       if ([...tokenIdsByHash.values()].includes(id)) throw new Error('auth token id collision');
       const expiresAt = browser ? Date.now() + BROWSER_SESSION_IDLE_MS : null;
+      const pendingUntil = Date.now() + PENDING_PAIRING_MS;
       const userId = await store.insertAuthToken({
         id,
         tokenHash,
         label: label ?? null,
         expiresAt,
+        installationKey,
+        pendingUntil,
       });
       expiryByHash.set(tokenHash, expiresAt);
+      pendingByHash.set(tokenHash, pendingUntil);
       tokenIdsByHash.set(tokenHash, id);
       tokenUsersByHash.set(tokenHash, userId);
       return { token, id };
+    },
+    async bindInstallationKey(id, installationKey): Promise<boolean> {
+      return await store.setAuthTokenInstallationKey(id, installationKey);
     },
     async list(): Promise<PairedDevice[]> {
       const now = Date.now();
@@ -343,11 +427,13 @@ export async function createAuthTokenRegistry(
       // Devices without an expiry are listed however long they have been unused.
       return (await store.listAuthTokens())
         .filter((record) => record.expiresAt == null || record.expiresAt > now)
+        .filter((record) => record.pendingUntil == null || record.pendingUntil > now)
         .map((record) => ({
           id: record.id,
           label: record.label ?? null,
           createdAt: record.createdAt ?? 0,
           lastSeenAt: record.lastSeenAt ?? null,
+          pendingUntil: record.pendingUntil ?? null,
         }));
     },
     async rename(id, label): Promise<boolean> {
@@ -357,7 +443,11 @@ export async function createAuthTokenRegistry(
       if (token === undefined || token === null || token.length === 0) return;
       const hash = activeHash(token);
       const id = hash === undefined ? undefined : tokenIdsByHash.get(hash);
-      if (id === undefined) return;
+      if (hash === undefined || id === undefined) return;
+      if (pendingByHash.has(hash)) {
+        confirm(hash, id);
+        return;
+      }
       const now = Date.now();
       if (now - (touchedAt.get(id) ?? 0) < TOUCH_INTERVAL_MS) return;
       // Claim the interval BEFORE awaiting, so the requests arriving while this
@@ -386,25 +476,20 @@ export async function createAuthTokenRegistry(
       tokenIdsByHash.delete(record.tokenHash);
       tokenUsersByHash.delete(record.tokenHash);
       expiryByHash.delete(record.tokenHash);
+      pendingByHash.delete(record.tokenHash);
       touchedAt.delete(id);
       notifyRevoked(id);
       return true;
     },
     forget(tokenHash): void {
-      const id = tokenIdsByHash.get(tokenHash);
-      tokenIdsByHash.delete(tokenHash);
-      tokenUsersByHash.delete(tokenHash);
-      expiryByHash.delete(tokenHash);
-      if (id !== undefined) {
-        touchedAt.delete(id);
-        notifyRevoked(id);
-      }
+      dropHash(tokenHash);
     },
     clear(): void {
       const ids = new Set(tokenIdsByHash.values());
       tokenIdsByHash.clear();
       tokenUsersByHash.clear();
       expiryByHash.clear();
+      pendingByHash.clear();
       touchedAt.clear();
       for (const id of ids) notifyRevoked(id);
     },

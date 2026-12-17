@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { sql, type Kysely } from 'kysely';
+import { sql, type Kysely, type Transaction } from 'kysely';
 import type { Database } from './schema.js';
 
 /** A minted per-device API token as stored: an opaque public `id` (for listing/
@@ -15,7 +15,17 @@ export interface AuthTokenRecord {
   label: string | null;
   createdAt: number;
   lastSeenAt: number | null;
+  /** Public Ed25519 key of the app installation or browser profile, once proven. */
+  installationKey: string | null;
+  /** Set while a new pairing has not made its first authenticated request; it
+   *  lapses at this time. Null for confirmed pairings and every older row. */
+  pendingUntil: number | null;
 }
+
+/** What confirming a pending pairing did. */
+export type AuthTokenConfirmation =
+  | { confirmed: true; replacedIds: string[] }
+  | { confirmed: false; reason: 'missing' | 'expired' | 'already-confirmed' };
 
 export class AuthTokenStore {
   private readonly backupRevocationListeners = new Set<() => Promise<void>>();
@@ -54,6 +64,8 @@ export class AuthTokenStore {
     label?: string | null;
     /** The person the device belongs to; absent → the column default (the administrator). */
     userId?: string;
+    installationKey?: string | null;
+    pendingUntil?: number | null;
   }): Promise<string> {
     const row = await this.db
       .insertInto('auth_tokens')
@@ -63,6 +75,9 @@ export class AuthTokenStore {
         ...(record.userId === undefined ? {} : { user_id: record.userId }),
         label: record.label ?? null,
         expires_at: record.expiresAt == null ? null : new Date(record.expiresAt).toISOString(),
+        installation_key: record.installationKey ?? null,
+        pending_until:
+          record.pendingUntil == null ? null : new Date(record.pendingUntil).toISOString(),
       })
       .returning('user_id')
       .executeTakeFirstOrThrow();
@@ -81,7 +96,17 @@ export class AuthTokenStore {
   async listAuthTokens(): Promise<AuthTokenRecord[]> {
     const rows = await this.db
       .selectFrom('auth_tokens')
-      .select(['id', 'user_id', 'token_hash', 'label', 'created_at', 'last_seen_at', 'expires_at'])
+      .select([
+        'id',
+        'user_id',
+        'token_hash',
+        'label',
+        'created_at',
+        'last_seen_at',
+        'expires_at',
+        'installation_key',
+        'pending_until',
+      ])
       .orderBy('created_at', 'desc')
       .execute();
     return rows.map((r) => ({
@@ -92,7 +117,110 @@ export class AuthTokenStore {
       label: r.label,
       createdAt: new Date(r.created_at).getTime(),
       lastSeenAt: r.last_seen_at === null ? null : new Date(r.last_seen_at).getTime(),
+      installationKey: r.installation_key,
+      pendingUntil: r.pending_until === null ? null : new Date(r.pending_until).getTime(),
     }));
+  }
+
+  /**
+   * Record the first authenticated request of a pending pairing and, in the same
+   * transaction, delete the confirmed entries of the same person that hold the
+   * same installation key: the device proved it is that installation when it
+   * paired, so its older entries are the ones it replaces. An entry revoked in
+   * the meantime is simply gone, and a lapsed pairing is never confirmed.
+   */
+  async confirmAuthToken(id: string, now = Date.now()): Promise<AuthTokenConfirmation> {
+    const result = await this.db.transaction().execute(async (trx) => {
+      const policy = await this.backupPolicy(trx);
+      await sql`lock table auth_tokens in row exclusive mode`.execute(trx);
+      const row = await trx
+        .selectFrom('auth_tokens')
+        .select(['user_id', 'installation_key', 'pending_until'])
+        .where('id', '=', id)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!row) return { confirmed: false, reason: 'missing' } as const;
+      if (row.pending_until === null)
+        return { confirmed: false, reason: 'already-confirmed' } as const;
+      if (new Date(row.pending_until).getTime() <= now)
+        return { confirmed: false, reason: 'expired' } as const;
+      const replaced =
+        row.installation_key === null
+          ? []
+          : await trx
+              .selectFrom('auth_tokens')
+              .select('id')
+              .where('installation_key', '=', row.installation_key)
+              .where('user_id', '=', row.user_id)
+              .where('pending_until', 'is', null)
+              .where('id', '!=', id)
+              .forUpdate()
+              .execute();
+      for (const old of replaced) await this.deleteInTransaction(trx, old.id, policy);
+      await trx
+        .updateTable('auth_tokens')
+        .set({ pending_until: null, last_seen_at: new Date(now).toISOString() })
+        .where('id', '=', id)
+        .execute();
+      return { confirmed: true, replacedIds: replaced.map((old) => old.id) } as const;
+    });
+    if (result.confirmed && result.replacedIds.length > 0) await this.notifyBackupRevocations();
+    return result;
+  }
+
+  /** Bind an installation key to a device that has none yet. Never replaces a key. */
+  async setAuthTokenInstallationKey(id: string, installationKey: string): Promise<boolean> {
+    const res = await this.db
+      .updateTable('auth_tokens')
+      .set({ installation_key: installationKey })
+      .where('id', '=', id)
+      .where('installation_key', 'is', null)
+      .executeTakeFirst();
+    return (res?.numUpdatedRows ?? 0n) > 0n;
+  }
+
+  /** Delete pairings that lapsed before their first request. Returns their ids. */
+  async deleteLapsedPendingAuthTokens(now = Date.now()): Promise<string[]> {
+    const ids = await this.db.transaction().execute(async (trx) => {
+      const policy = await this.backupPolicy(trx);
+      await sql`lock table auth_tokens in row exclusive mode`.execute(trx);
+      const lapsed = await trx
+        .selectFrom('auth_tokens')
+        .select('id')
+        .where('pending_until', '<=', new Date(now))
+        .forUpdate()
+        .execute();
+      for (const row of lapsed) await this.deleteInTransaction(trx, row.id, policy);
+      return lapsed.map((row) => row.id);
+    });
+    if (ids.length > 0) await this.notifyBackupRevocations();
+    return ids;
+  }
+
+  private async backupPolicy(
+    trx: Transaction<Database>,
+  ): Promise<{ journal_enabled: boolean } | undefined> {
+    return await trx
+      .selectFrom('backup_policy')
+      .select('journal_enabled')
+      .where('id', '=', 1)
+      .forShare()
+      .executeTakeFirst();
+  }
+
+  /** Delete one row, journalling the revocation for backups like {@link deleteAuthToken}. */
+  private async deleteInTransaction(
+    trx: Transaction<Database>,
+    id: string,
+    policy: { journal_enabled: boolean } | undefined,
+  ): Promise<boolean> {
+    if (policy?.journal_enabled)
+      await trx
+        .insertInto('backup_revocation_outbox')
+        .values({ id: randomUUID(), device_id: id })
+        .execute();
+    const res = await trx.deleteFrom('auth_tokens').where('id', '=', id).executeTakeFirst();
+    return (res?.numDeletedRows ?? 0n) > 0n;
   }
 
   /** Rename a paired device. Returns false when the id matches no row — a device
@@ -122,12 +250,7 @@ export class AuthTokenStore {
   /** Revoke a single device token by its public id. Returns true if a row went. */
   async deleteAuthToken(id: string): Promise<boolean> {
     const deleted = await this.db.transaction().execute(async (trx) => {
-      const policy = await trx
-        .selectFrom('backup_policy')
-        .select('journal_enabled')
-        .where('id', '=', 1)
-        .forShare()
-        .executeTakeFirst();
+      const policy = await this.backupPolicy(trx);
       await sql`lock table auth_tokens in row exclusive mode`.execute(trx);
       const record = await trx
         .selectFrom('auth_tokens')
@@ -136,13 +259,7 @@ export class AuthTokenStore {
         .forUpdate()
         .executeTakeFirst();
       if (!record) return false;
-      if (policy?.journal_enabled)
-        await trx
-          .insertInto('backup_revocation_outbox')
-          .values({ id: randomUUID(), device_id: id })
-          .execute();
-      const res = await trx.deleteFrom('auth_tokens').where('id', '=', id).executeTakeFirst();
-      return (res?.numDeletedRows ?? 0n) > 0n;
+      return await this.deleteInTransaction(trx, id, policy);
     });
     if (deleted) await this.notifyBackupRevocations();
     return deleted;

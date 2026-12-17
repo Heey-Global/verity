@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAuthTokenRegistry, hashAuthToken, type AuthTokenStore } from './auth.js';
+import {
+  createAuthTokenRegistry,
+  hashAuthToken,
+  PENDING_PAIRING_MS,
+  type AuthTokenStore,
+} from './auth.js';
 
 interface FakeRow {
   id: string;
@@ -8,6 +13,8 @@ interface FakeRow {
   label: string | null;
   createdAt: number;
   lastSeenAt: number | null;
+  installationKey: string | null;
+  pendingUntil: number | null;
 }
 
 /** An in-memory {@link AuthTokenStore} so the registry unit tests need no DB.
@@ -28,6 +35,8 @@ function fakeStore(): AuthTokenStore & {
       id: string;
       tokenHash: string;
       label?: string | null;
+      installationKey?: string | null;
+      pendingUntil?: number | null;
     }): Promise<string> => {
       const userId = '00000000-0000-4000-8000-000000000001';
       rows.push({
@@ -37,8 +46,48 @@ function fakeStore(): AuthTokenStore & {
         label: r.label ?? null,
         createdAt: 1,
         lastSeenAt: null,
+        installationKey: r.installationKey ?? null,
+        pendingUntil: r.pendingUntil ?? null,
       });
       return Promise.resolve(userId);
+    },
+    // Mirrors the store: same person, same key, confirmed entries only.
+    confirmAuthToken: (id: string) => {
+      const row = rows.find((candidate) => candidate.id === id);
+      if (row === undefined)
+        return Promise.resolve({ confirmed: false, reason: 'missing' } as const);
+      if (row.pendingUntil === null)
+        return Promise.resolve({ confirmed: false, reason: 'already-confirmed' } as const);
+      if (row.pendingUntil <= Date.now())
+        return Promise.resolve({ confirmed: false, reason: 'expired' } as const);
+      const replaced = rows.filter(
+        (other) =>
+          other.id !== id &&
+          row.installationKey !== null &&
+          other.installationKey === row.installationKey &&
+          other.userId === row.userId &&
+          other.pendingUntil === null,
+      );
+      for (const old of replaced) rows.splice(rows.indexOf(old), 1);
+      row.pendingUntil = null;
+      row.lastSeenAt = Date.now();
+      return Promise.resolve({
+        confirmed: true,
+        replacedIds: replaced.map((old) => old.id),
+      } as const);
+    },
+    setAuthTokenInstallationKey: (id: string, key: string): Promise<boolean> => {
+      const row = rows.find((candidate) => candidate.id === id);
+      if (row === undefined || row.installationKey !== null) return Promise.resolve(false);
+      row.installationKey = key;
+      return Promise.resolve(true);
+    },
+    deleteLapsedPendingAuthTokens: (): Promise<string[]> => {
+      const lapsed = rows.filter(
+        (row) => row.pendingUntil !== null && row.pendingUntil <= Date.now(),
+      );
+      for (const row of lapsed) rows.splice(rows.indexOf(row), 1);
+      return Promise.resolve(lapsed.map((row) => row.id));
     },
     deleteAuthToken: (id: string): Promise<boolean> => {
       const index = rows.findIndex((row) => row.id === id);
@@ -130,8 +179,8 @@ describe('auth token registry', () => {
     const first = await registry.mint('iPad');
     const second = await registry.mint('Mac');
     expect(await registry.list()).toEqual([
-      { id: first.id, label: 'iPad', createdAt: 1, lastSeenAt: null },
-      { id: second.id, label: 'Mac', createdAt: 1, lastSeenAt: null },
+      { id: first.id, label: 'iPad', createdAt: 1, lastSeenAt: null, pendingUntil: null },
+      { id: second.id, label: 'Mac', createdAt: 1, lastSeenAt: null, pendingUntil: null },
     ]);
     expect(await registry.revoke(first.id)).toBe(true);
     expect(registry.verify(first.token)).toBe(false);
@@ -206,5 +255,85 @@ describe('auth token registry', () => {
     registry.touch(device.token);
     await Promise.resolve();
     expect(store.touches).toEqual([device.id]);
+  });
+
+  describe('re-pairing the same installation', () => {
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    };
+
+    it('keeps the old access until the new pairing is used, then revokes it', async () => {
+      const store = fakeStore();
+      const registry = await createAuthTokenRegistry(store, { enabled: true });
+      const revoked: string[] = [];
+      registry.onRevoke((id) => revoked.push(id));
+      const old = await registry.register('old-token', 'old', 'iPhone', false, 'key-a');
+      registry.touch(old.token);
+      await settle();
+      expect(store.rows.find((row) => row.id === 'old')?.pendingUntil).toBeNull();
+
+      const fresh = await registry.register('new-token', 'new', 'iPhone', false, 'key-a');
+      // A scan that never finishes must not cost the device its working access.
+      expect(registry.verify(old.token)).toBe(true);
+      expect((await registry.list()).map((device) => device.id).sort()).toEqual(['new', 'old']);
+
+      registry.touch(fresh.token);
+      await settle();
+      expect(registry.verify(old.token)).toBe(false);
+      expect(revoked).toEqual(['old']);
+      expect((await registry.list()).map((device) => device.id)).toEqual(['new']);
+    });
+
+    it('leaves an entry without proof of the same installation alone', async () => {
+      const store = fakeStore();
+      const registry = await createAuthTokenRegistry(store, { enabled: true });
+      const legacy = await registry.mint('iPhone');
+      const fresh = await registry.register('new-token', 'new', 'iPhone', false, 'key-a');
+      registry.touch(fresh.token);
+      await settle();
+      expect(registry.verify(legacy.token)).toBe(true);
+      expect(registry.verify(fresh.token)).toBe(true);
+    });
+
+    it('lets a pairing that never connects lapse after 24 hours, keeping the old access', async () => {
+      const clock = vi.spyOn(Date, 'now');
+      const startedAt = 1_800_000_000_000;
+      clock.mockReturnValue(startedAt);
+      try {
+        const store = fakeStore();
+        const registry = await createAuthTokenRegistry(store, { enabled: true });
+        const old = await registry.mint('iPhone');
+        const pending = await registry.register('new-token', 'new', 'iPhone', false, null);
+        expect((await registry.list()).find((device) => device.id === 'new')?.pendingUntil).toBe(
+          startedAt + PENDING_PAIRING_MS,
+        );
+
+        clock.mockReturnValue(startedAt + PENDING_PAIRING_MS);
+        expect(registry.verify(pending.token)).toBe(false);
+        expect((await registry.list()).map((device) => device.id)).toEqual([old.id]);
+        expect(registry.verify(old.token)).toBe(true);
+
+        // After a restart the lapsed row is deleted rather than carried along.
+        await createAuthTokenRegistry(store, { enabled: true });
+        await settle();
+        expect(store.rows.map((row) => row.id)).toEqual([old.id]);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('never confirms a pairing revoked before its first request', async () => {
+      const store = fakeStore();
+      const registry = await createAuthTokenRegistry(store, { enabled: true });
+      const old = await registry.register('old-token', 'old', 'iPhone', false, 'key-a');
+      registry.touch(old.token);
+      await settle();
+      const fresh = await registry.register('new-token', 'new', 'iPhone', false, 'key-a');
+      await registry.revoke(fresh.id);
+      registry.touch(fresh.token);
+      await settle();
+      expect(registry.verify(old.token)).toBe(true);
+      expect(store.rows.map((row) => row.id)).toEqual(['old']);
+    });
   });
 });

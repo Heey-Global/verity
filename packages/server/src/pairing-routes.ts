@@ -8,6 +8,12 @@ import {
   type AuthTokenRegistry,
 } from './auth.js';
 import { DevicePairingRejectedError, type DevicePairingManager } from './device-pairing.js';
+import {
+  bindingProofMessage,
+  enrollmentProofMessage,
+  installationProofSchema,
+  verifyInstallationProof,
+} from './installation-proof.js';
 import { createUnlockThrottle } from './unlock-throttle.js';
 
 export interface PairingRouteDeps {
@@ -23,6 +29,8 @@ const pairingEnrollBody = z
     code: z.string().min(32).max(128),
     enrollmentId: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/),
     deviceLabel: z.string().trim().min(1).max(100).optional(),
+    // Optional: older apps and browsers pair without one, and stay separate entries.
+    installation: installationProofSchema.optional(),
   })
   .strict();
 const deviceParams = z.object({ id: z.string().min(1).max(128) });
@@ -52,7 +60,13 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
     }
     try {
       const { challenge } = pairingIdentityQuery.parse(request.query);
-      return { ...deps.devicePairing.identity(), ...deps.devicePairing.signChallenge(challenge) };
+      return {
+        ...deps.devicePairing.identity(),
+        ...deps.devicePairing.signChallenge(challenge),
+        // Tells clients they may send an installation proof when they enroll;
+        // older servers refuse the unknown field, so clients ask first.
+        installationProof: 1,
+      };
     } catch (error) {
       if (error instanceof DevicePairingRejectedError) {
         reply.code(400);
@@ -93,7 +107,7 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
     }
     const gate = pairingThrottle.check(request.ip);
     if (!gate.allowed) return rejectThrottled(reply, gate.retryAfterMs);
-    const { code, enrollmentId, deviceLabel } = pairingEnrollBody.parse(request.body);
+    const { code, enrollmentId, deviceLabel, installation } = pairingEnrollBody.parse(request.body);
     const credential = pairing.enrollmentCredential(code, enrollmentId);
     if (registry.resolveId(credential.token) === credential.id) {
       if (browser !== registry.isBrowserToken(credential.token))
@@ -106,6 +120,21 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
         ? { tokenId: credential.id }
         : { token: credential.token, tokenId: credential.id };
     }
+    // Checked before the invitation is claimed, so a bad proof never spends it.
+    if (
+      installation !== undefined &&
+      !verifyInstallationProof(
+        installation,
+        enrollmentProofMessage({
+          serverId: pairing.identity().serverId,
+          enrollmentId,
+          code,
+          browser,
+        }),
+      )
+    ) {
+      return reply.code(400).send({ error: 'invalid installation proof' });
+    }
     const invitation = pairing.claimInvitation(code);
     if (invitation === undefined) {
       pairingThrottle.recordFailure(request.ip);
@@ -117,6 +146,7 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
         credential.id,
         deviceLabel ?? null,
         browser,
+        installation?.publicKey ?? null,
       );
       pairingThrottle.recordSuccess(request.ip);
       if (browser) setBrowserSession(reply, enrolled.token);
@@ -161,6 +191,33 @@ export function registerPairingRoutes(app: FastifyInstance, deps: PairingRouteDe
         isCurrent: device.id === currentId,
       })),
     };
+  });
+
+  // A device paired before installation keys existed binds its key once, from a
+  // valid credential and signed over its own id. A bound key is never replaced:
+  // whoever holds a token must not be able to re-home another installation.
+  app.post('/devices/current/installation-key', { bodyLimit: 1_024 }, async (request, reply) => {
+    const registry = deps.authRegistry;
+    if (registry === undefined || !registry.isEnabled()) {
+      return reply.code(401).send({ error: 'unauthorized' });
+    }
+    const deviceId = registry.resolveId(requestCredential(request));
+    if (deviceId === undefined) return reply.code(401).send({ error: 'unauthorized' });
+    if (deps.devicePairing === undefined) {
+      return reply.code(409).send({ error: 'device pairing is not configured' });
+    }
+    const proof = installationProofSchema.parse(request.body);
+    const message = bindingProofMessage({
+      serverId: deps.devicePairing.identity().serverId,
+      deviceId,
+    });
+    if (!verifyInstallationProof(proof, message)) {
+      return reply.code(400).send({ error: 'invalid installation proof' });
+    }
+    if (!(await registry.bindInstallationKey(deviceId, proof.publicKey))) {
+      return reply.code(409).send({ error: 'an installation key is already bound' });
+    }
+    return reply.code(204).send();
   });
 
   app.post('/devices/pairing-invitations', async (request, reply) => {

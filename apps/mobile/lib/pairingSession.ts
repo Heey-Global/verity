@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 
 import { setVerityBaseUrl } from './client';
 import { deviceLabel } from './deviceLabel';
+import { nativeInstallationKeys } from './installationKeyNative';
 import { clearStoredAuthState, copyAuthTokenToEndpoint, setAuthToken } from './authToken';
 import type { VerityPairingPayload } from './pairing';
 import { createPinnedFetch, verifyPairedIdentity } from './pinnedTransport';
@@ -97,13 +98,23 @@ export async function establishPairing(
           ? enrollment
           : null;
       const attempt = await getEnrollmentAttempt(payload.serverId, payload.pairingCode);
+      const proof = await nativeInstallationKeys.enrollmentProof({
+        serverId: payload.serverId,
+        enrollmentId: attempt.enrollmentId,
+        code: payload.pairingCode,
+        browser: false,
+        supported: identity.installationProof === 1,
+      });
       const enrolled =
         retained ??
         (await client.enrollPairingInvitation(
           payload.pairingCode,
           attempt.enrollmentId,
           deviceLabel(),
+          proof,
         ));
+      if (proof !== undefined)
+        await nativeInstallationKeys.markInstallationBound(payload.serverId, enrolled.tokenId);
       enrollment = { serverId: payload.serverId, pairingCode: payload.pairingCode, ...enrolled };
       // Enrollment consumes the invitation. Persist its token and the already
       // verified identity before the best-effort status read, but never mutate

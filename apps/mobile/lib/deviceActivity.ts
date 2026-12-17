@@ -13,31 +13,46 @@ function plural(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? '' : 's'} ago`;
 }
 
+/** A device unused this long is marked in the list. It keeps working until removed. */
+export const INACTIVE_AFTER_DAYS = 90;
+const DAY = 24 * 60 * MINUTE;
+
+/** Whether a device has documented activity, but none for {@link INACTIVE_AFTER_DAYS}. */
+export function isInactiveDevice(
+  device: { lastSeenAt: number | null },
+  now: number = Date.now(),
+): boolean {
+  return device.lastSeenAt !== null && now - device.lastSeenAt >= INACTIVE_AFTER_DAYS * DAY;
+}
+
 /**
  * Describe when a device was last authenticated against this server.
  *
- * `lastSeenAt` is null for a device the server has never stamped — either it has
- * not made a request since pairing, or the server predates the stamp — so the
- * pairing date is the honest fallback rather than a fabricated "never active".
- * A stamp in the future (clock skew between server and phone) reads as current
- * rather than as a negative age.
+ * `lastSeenAt` is null for a device the server has never stamped: one paired
+ * before the server learned to stamp, or on a server too old to stamp at all.
+ * Nothing is known about its use then, and the row says so rather than showing
+ * the pairing date, which read like activity. A stamp in the future (clock skew
+ * between server and phone) reads as current rather than as a negative age.
  */
 export function deviceActivityLabel(
-  device: { lastSeenAt: number | null; createdAt: number },
+  device: { lastSeenAt: number | null },
   now: number = Date.now(),
-): string | undefined {
-  if (device.lastSeenAt !== null) {
-    const minutes = Math.floor((now - device.lastSeenAt) / MINUTE);
-    if (minutes < STAMP_RESOLUTION_MINUTES) return 'Active just now';
-    if (minutes < 60) return `Active ${plural(minutes, 'minute')}`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `Active ${plural(hours, 'hour')}`;
-    const days = Math.floor(hours / 24);
-    if (days <= 30) return `Active ${plural(days, 'day')}`;
-    return `Active ${new Date(device.lastSeenAt).toLocaleDateString()}`;
-  }
-  // `createdAt` is 0 for rows predating the column's default, and a 1970 date
-  // reads as a bug rather than as "unknown" — drop the line instead.
-  if (device.createdAt > 0) return `Paired ${new Date(device.createdAt).toLocaleDateString()}`;
-  return undefined;
+): string {
+  if (device.lastSeenAt === null) return 'Activity unknown';
+  const minutes = Math.floor((now - device.lastSeenAt) / MINUTE);
+  if (minutes < STAMP_RESOLUTION_MINUTES) return 'Active just now';
+  if (minutes < 60) return `Active ${plural(minutes, 'minute')}`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Active ${plural(hours, 'hour')}`;
+  const days = Math.floor(hours / 24);
+  if (days <= 30) return `Active ${plural(days, 'day')}`;
+  const date = new Date(device.lastSeenAt).toLocaleDateString();
+  return isInactiveDevice(device, now) ? `Last active ${date}` : `Active ${date}`;
+}
+
+/** A pairing that has not connected yet, and how long until it lapses. */
+export function pendingPairingLabel(pendingUntil: number, now: number = Date.now()): string {
+  const hours = Math.ceil((pendingUntil - now) / (60 * MINUTE));
+  if (hours <= 1) return 'Never connected · expires within an hour';
+  return `Never connected · expires in ${hours} hours`;
 }

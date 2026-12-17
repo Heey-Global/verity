@@ -699,6 +699,7 @@ export * from './safe-emergency-api.js';
 export type { SafeDecoyState } from './safe-decoy-api.js';
 export * from './safe-approval-devices-api.js';
 export * from './secret-use-approval.js';
+export * from './installation-proof.js';
 export {
   findPastedSecrets,
   replacePastedSecret,

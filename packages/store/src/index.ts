@@ -145,6 +145,7 @@ export {
   type SessionAutomationOutcome,
   type SecretKeyMetaRecord,
   type AuthTokenRecord,
+  type AuthTokenConfirmation,
   type DevicePushTokenRecord,
   type PushReceiptRecord,
 } from './store.js';

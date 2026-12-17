@@ -31,6 +31,15 @@ function tokenStore(): AuthTokenStore {
       const row = rows.find((r) => r.id === id);
       if (row && expiresAt !== undefined) row.expiresAt = expiresAt;
     },
+    confirmAuthToken: async (id) => {
+      const row = rows.find((r) => r.id === id);
+      if (!row) return { confirmed: false, reason: 'missing' };
+      if (row.pendingUntil == null) return { confirmed: false, reason: 'already-confirmed' };
+      row.pendingUntil = null;
+      return { confirmed: true, replacedIds: [] };
+    },
+    setAuthTokenInstallationKey: async () => false,
+    deleteLapsedPendingAuthTokens: async () => [],
   };
 }
 

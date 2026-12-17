@@ -50,6 +50,8 @@ export * from './doppler-api.js';
 import { safeSecretsClient } from './safe-secrets-api.js';
 import { secretStatusSchema, type SecretStatus } from './secret-status.js';
 import { hostResourcesClient } from './host-resources-api.js';
+import type { InstallationProof } from './installation-proof.js';
+import { pairedDevicesClient } from './paired-devices-client.js';
 import { serverDatabaseClient } from './server-database-api.js';
 export * from './people-api.js';
 export * from './project-qa-api.js';
@@ -2179,6 +2181,9 @@ const pairingIdentitySchema = z.object({
   serverId: z.string().min(16).max(128),
   identityKey: z.string().min(40).max(128),
   signature: z.string().min(40).max(128),
+  // Present on servers that accept an installation proof with a pairing. Older
+  // servers refuse unknown enrollment fields, so the proof is only sent then.
+  installationProof: z.literal(1).optional(),
 });
 export type PairingIdentity = z.infer<typeof pairingIdentitySchema>;
 
@@ -2194,19 +2199,7 @@ const pairingInvitationSchema = z.object({
 });
 export type PairingInvitation = z.infer<typeof pairingInvitationSchema>;
 
-const pairedDeviceSchema = z.object({
-  id: z.string().min(1),
-  label: z.string().nullable(),
-  createdAt: z.number(),
-  // Optional on the wire: the app updates over the air and can reach a server
-  // that predates last-seen stamping. Absent and "never seen" both read as null.
-  lastSeenAt: z
-    .number()
-    .nullish()
-    .transform((value) => value ?? null),
-  isCurrent: z.boolean(),
-});
-export type PairedDevice = z.infer<typeof pairedDeviceSchema>;
+export type { PairedDevice } from './paired-devices-client.js';
 
 const deviceEnrolledSchema = z.object({
   token: z.string().min(1),
@@ -4512,11 +4505,17 @@ export class VerityClient {
     code: string,
     enrollmentId: string,
     deviceLabel?: string,
+    installation?: InstallationProof,
   ): Promise<{ token: string; tokenId: string }> {
     const res = await this.request('/pair/enroll', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code, enrollmentId, ...(deviceLabel ? { deviceLabel } : {}) }),
+      body: JSON.stringify({
+        code,
+        enrollmentId,
+        ...(deviceLabel ? { deviceLabel } : {}),
+        ...(installation ? { installation } : {}),
+      }),
     });
     return deviceEnrolledSchema.parse(await res.json());
   }
@@ -4526,24 +4525,11 @@ export class VerityClient {
     return pairingInvitationSchema.parse(await res.json());
   }
 
-  async listPairedDevices(): Promise<PairedDevice[]> {
-    const res = await this.request('/devices', { method: 'GET' });
-    return z.object({ devices: z.array(pairedDeviceSchema) }).parse(await res.json()).devices;
-  }
-
-  async revokePairedDevice(id: string): Promise<void> {
-    await this.request(`/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-
-  /** Give a paired device a new display name. The server trims and bounds it to
-   *  the same 1–100 characters a device may supply when it enrolls. */
-  async renamePairedDevice(id: string, label: string): Promise<void> {
-    await this.request(`/devices/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ label }),
-    });
-  }
+  private readonly pairedDevices = pairedDevicesClient((path, init) => this.request(path, init));
+  readonly listPairedDevices = this.pairedDevices.list;
+  readonly revokePairedDevice = this.pairedDevices.revoke;
+  readonly renamePairedDevice = this.pairedDevices.rename;
+  readonly bindInstallationKey = this.pairedDevices.bindInstallationKey;
 
   /** First-run: set the master password (derives + stores the key, unlocks) and
    *  enroll this device — the response carries a per-device bearer token to store

@@ -1,4 +1,5 @@
-import { generateKeyPairSync, sign, webcrypto } from 'node:crypto';
+import { createPublicKey, generateKeyPairSync, sign, verify, webcrypto } from 'node:crypto';
+import { enrollmentProofMessage } from '@verity/mobile';
 import { createPairingUri } from './pairing';
 
 const mockClearConditionalReads = jest.fn();
@@ -29,6 +30,7 @@ const session = {
 const calls: { path: string; init?: RequestInit }[] = [];
 let corruptSignature = false;
 let sessionStatus = 200;
+let announceProofs = false;
 
 beforeEach(() => {
   clearBrowserSession();
@@ -52,7 +54,14 @@ beforeEach(() => {
         ),
         privateKey,
       ).toString('base64url');
-      return new Response(JSON.stringify({ serverId, identityKey, signature }));
+      return new Response(
+        JSON.stringify({
+          serverId,
+          identityKey,
+          signature,
+          ...(announceProofs ? { installationProof: 1 } : {}),
+        }),
+      );
     }
     if (url.pathname === '/pair/redeem')
       return new Response(
@@ -137,7 +146,63 @@ test('a cookie-only unauthorized response clears the authenticated state', async
 
 test('browser-only invitations accept the opaque code created by the web Devices screen', async () => {
   expect(await pairBrowser('q'.repeat(32))).toBe('authenticated');
-  expect(calls.map((call) => call.path)).toEqual(['/pair/enroll/browser', '/auth/session']);
+  // The bare code names no server; its id is looked up only to address a proof.
+  expect(calls.map((call) => call.path)).toEqual([
+    '/pair/identity',
+    '/pair/enroll/browser',
+    '/auth/session',
+  ]);
+  // This server does not announce installation proofs, so none is sent: an
+  // older server refuses the unknown field and the pairing would fail.
+  expect(JSON.parse(calls[1].init!.body as string)).not.toHaveProperty('installation');
+});
+
+test('a browser profile proves the same installation each time it pairs', async () => {
+  const stored = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+    },
+  });
+  announceProofs = true;
+  try {
+    const proofs = [];
+    for (const code of ['q'.repeat(32), 'r'.repeat(32)]) {
+      calls.length = 0;
+      await pairBrowser(code);
+      const body = JSON.parse(calls[1].init!.body as string) as {
+        enrollmentId: string;
+        installation: { publicKey: string; signature: string };
+      };
+      const message = enrollmentProofMessage({
+        serverId,
+        enrollmentId: body.enrollmentId,
+        code,
+        browser: true,
+      });
+      const key = createPublicKey({
+        key: { kty: 'OKP', crv: 'Ed25519', x: body.installation.publicKey },
+        format: 'jwk',
+      });
+      expect(
+        verify(
+          null,
+          Buffer.from(message),
+          key,
+          Buffer.from(body.installation.signature, 'base64url'),
+        ),
+      ).toBe(true);
+      proofs.push(body.installation.publicKey);
+    }
+    expect(proofs[1]).toBe(proofs[0]);
+    // Proven at pairing, so the launch-time binding has nothing left to do.
+    expect(stored.get(`verity.installationKeyBound.v1.${serverId}`)).toBe(session.tokenId);
+  } finally {
+    announceProofs = false;
+    Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });
 
 test('a reloaded unlock screen restores its cookie session before sending the password', async () => {
