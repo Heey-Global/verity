@@ -262,19 +262,21 @@ export async function createAuthTokenRegistry(
     const pending = pendingByHash.get(hash);
     return (expiry != null && expiry <= now) || (pending !== undefined && pending <= now);
   };
-  const activeHash = (token: string | undefined | null): string | undefined => {
-    if (!token) return undefined;
-    const hash = hashAuthToken(token);
-    if (lapsed(hash, Date.now())) {
-      dropHash(hash);
-      return undefined;
-    }
-    return tokenIdsByHash.has(hash) ? hash : undefined;
-  };
   // Lapsed pairings are deleted, not just ignored, so the Devices list and the
   // database stop carrying them. Best effort: the in-memory gate already refuses them.
   const purgeLapsedPairings = (): void => {
     void store.deleteLapsedPendingAuthTokens().catch(() => undefined);
+  };
+  const activeHash = (token: string | undefined | null): string | undefined => {
+    if (!token) return undefined;
+    const hash = hashAuthToken(token);
+    if (lapsed(hash, Date.now())) {
+      const pairingLapsed = pendingByHash.has(hash);
+      dropHash(hash);
+      if (pairingLapsed) purgeLapsedPairings();
+      return undefined;
+    }
+    return tokenIdsByHash.has(hash) ? hash : undefined;
   };
   if (records.some((record) => record.pendingUntil != null && record.pendingUntil <= Date.now()))
     purgeLapsedPairings();
@@ -307,6 +309,7 @@ export async function createAuthTokenRegistry(
           if (tokenIdsByHash.get(hash) === id) touchedAt.set(id, Date.now());
         } else if (tokenIdsByHash.get(hash) === id) {
           dropHash(hash);
+          if (result.reason === 'expired') purgeLapsedPairings();
         }
         if (!result.confirmed) return;
         for (const replacedId of result.replacedIds) {
@@ -387,6 +390,7 @@ export async function createAuthTokenRegistry(
       );
       if (!record) throw new Error('persisted auth token unavailable');
       expiryByHash.set(tokenHash, record.expiresAt ?? null);
+      if (record.pendingUntil != null) pendingByHash.set(tokenHash, record.pendingUntil);
       tokenIdsByHash.set(tokenHash, id);
       tokenUsersByHash.set(tokenHash, userId);
     },

@@ -323,6 +323,34 @@ describe('auth token registry', () => {
       }
     });
 
+    it('still confirms a pending pairing after a restart within its window', async () => {
+      const store = fakeStore();
+      const registry = await createAuthTokenRegistry(store, { enabled: true });
+      const fresh = await registry.register('new-token', 'new', 'iPhone', false, 'key-a');
+      const restarted = await createAuthTokenRegistry(store, { enabled: true });
+      restarted.touch(fresh.token);
+      await settle();
+      expect(store.rows.find((row) => row.id === 'new')?.pendingUntil).toBeNull();
+      expect(restarted.verify(fresh.token)).toBe(true);
+    });
+
+    it('deletes a lapsed pairing as soon as a request notices it', async () => {
+      const clock = vi.spyOn(Date, 'now');
+      const startedAt = 1_800_000_000_000;
+      clock.mockReturnValue(startedAt);
+      try {
+        const store = fakeStore();
+        const registry = await createAuthTokenRegistry(store, { enabled: true });
+        const pending = await registry.register('new-token', 'new', 'iPhone', false, null);
+        clock.mockReturnValue(startedAt + PENDING_PAIRING_MS);
+        expect(registry.verify(pending.token)).toBe(false);
+        await settle();
+        expect(store.rows).toEqual([]);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it('never confirms a pairing revoked before its first request', async () => {
       const store = fakeStore();
       const registry = await createAuthTokenRegistry(store, { enabled: true });

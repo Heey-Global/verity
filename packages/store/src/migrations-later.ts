@@ -887,8 +887,12 @@ migrations['0273_device_installation_keys'] = {
     await sql`alter table auth_tokens add column pending_until timestamptz`.execute(db);
     await sql`create index auth_tokens_installation_key on auth_tokens (installation_key)
       where installation_key is not null`.execute(db);
+    // The lapse sweep runs every minute; only pending rows are of interest.
+    await sql`create index auth_tokens_pending_until on auth_tokens (pending_until)
+      where pending_until is not null`.execute(db);
   },
   async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop index auth_tokens_pending_until`.execute(db);
     await sql`drop index auth_tokens_installation_key`.execute(db);
     await sql`alter table auth_tokens drop column pending_until`.execute(db);
     await sql`alter table auth_tokens drop column installation_key`.execute(db);
