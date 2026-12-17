@@ -327,6 +327,38 @@ describe('authToken', () => {
       expect(getAuthTokenId(DOGFOOD)).toBe('new-id');
     });
 
+    it('does not let Face ID enrollment write a bearer past an in-flight delete', async () => {
+      mockHasHardwareAsync.mockResolvedValue(true);
+      mockIsEnrolledAsync.mockResolvedValue(true);
+      await setAuthToken(DOGFOOD, 'revoked-token', 'old-id');
+      let releaseDelete!: () => void;
+      mockDeleteItemAsync.mockImplementationOnce(async (key: string) => {
+        await new Promise<void>((resolve) => (releaseDelete = resolve));
+        secureStore.delete(key);
+      });
+      const clearing = clearRejectedAuthToken(DOGFOOD, 'revoked-token');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The re-unlock adopted a new bearer but its own write has not landed yet.
+      const writing = setAuthToken(DOGFOOD, 'new-token', 'new-id');
+      mockSetItemAsync.mockClear();
+      const enabling = enableBiometricUnlock(DOGFOOD);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      // Written now, the Face ID-protected bearer would be removed by the delete
+      // still pending ahead of it.
+      expect(mockSetItemAsync).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('new-token'),
+        expect.anything(),
+      );
+      releaseDelete();
+      await expect(enabling).resolves.toBe(true);
+      await Promise.all([clearing, writing]);
+      expect([...secureStore.values()].some((value) => value.includes('new-token'))).toBe(true);
+      mockHasHardwareAsync.mockResolvedValue(false);
+      mockIsEnrolledAsync.mockResolvedValue(false);
+    });
+
     it('ignores a refusal from another server', async () => {
       await setAuthToken(DOGFOOD, 'shared-token');
       await expect(clearRejectedAuthToken(ONBOARDING, 'shared-token')).resolves.toBe(false);

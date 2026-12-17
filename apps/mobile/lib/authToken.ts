@@ -197,17 +197,27 @@ export async function copyAuthTokenToEndpoint(
   const key = await tokenKey(toBaseUrl);
   if (key === null) return;
   const biometric = await isBiometricUnlockEnabled(fromBaseUrl);
-  await SecureStore.setItemAsync(key, JSON.stringify({ origin: toBaseUrl, secret: currentToken }), {
-    keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
-    requireAuthentication: biometric,
-    authenticationPrompt: 'Unlock Verity',
-  });
   const idKey = await tokenIdKey(toBaseUrl);
-  if (idKey !== null && currentTokenId !== null) {
-    await SecureStore.setItemAsync(idKey, currentTokenId, {
-      keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
-    });
-  }
+  // Queued like every bearer write; a token rejected meanwhile is not copied.
+  const copied = await serializeCredentialWrite(async () => {
+    if (currentTokenBaseUrl !== fromBaseUrl || currentToken === null) return false;
+    await SecureStore.setItemAsync(
+      key,
+      JSON.stringify({ origin: toBaseUrl, secret: currentToken }),
+      {
+        keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+        requireAuthentication: biometric,
+        authenticationPrompt: 'Unlock Verity',
+      },
+    );
+    if (idKey !== null && currentTokenId !== null) {
+      await SecureStore.setItemAsync(idKey, currentTokenId, {
+        keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+      });
+    }
+    return true;
+  });
+  if (!copied) return;
   const preferenceKey = await biometricPreferenceKey(toBaseUrl);
   if (preferenceKey !== null) {
     await SecureStore.setItemAsync(
@@ -246,7 +256,12 @@ export async function enableBiometricUnlock(
     });
     if (!result.success) return false;
     const tokenStoreKey = await tokenKey(baseUrl);
-    if (tokenStoreKey !== null && currentTokenBaseUrl === baseUrl && currentToken !== null) {
+    // Queued with the other bearer writes, and the bearer read only once its turn
+    // comes: a rejected token's delete still pending must not land after this
+    // write, and a token rejected meanwhile must not be written back.
+    await serializeCredentialWrite(async () => {
+      if (tokenStoreKey === null || currentTokenBaseUrl !== baseUrl || currentToken === null)
+        return;
       await SecureStore.setItemAsync(
         tokenStoreKey,
         JSON.stringify({ origin: baseUrl, secret: currentToken }),
@@ -256,7 +271,7 @@ export async function enableBiometricUnlock(
           authenticationPrompt: 'Unlock Verity',
         },
       );
-    }
+    });
     const passwordKey = await masterPasswordKey(baseUrl);
     if (passwordKey !== null && masterPassword !== undefined) {
       await SecureStore.setItemAsync(
