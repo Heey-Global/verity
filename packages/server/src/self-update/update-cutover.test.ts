@@ -97,7 +97,9 @@ describe('update cutover orchestration', () => {
     const run = fixture(phase);
     await expect(resumeUpdateCutover(run.deps)).resolves.toMatchObject({ phase: 'committed' });
     if (phase === 'draining-gateway' || phase === 'switching-gateway')
-      expect(run.deps.candidateReady).toHaveBeenCalledBefore(run.deps.switchGatewayToCandidate);
+      expect(run.deps.candidateReady).toHaveBeenCalledBefore(
+        vi.mocked(run.deps.switchGatewayToCandidate),
+      );
   });
 
   it('keeps the candidate when a resumed rollback has lost its target', async () => {
