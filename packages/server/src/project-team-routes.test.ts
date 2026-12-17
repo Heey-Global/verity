@@ -181,6 +181,8 @@ describe('project team routes', () => {
         canManage: false,
       });
       expect(result.statusCode).toBe(200);
+      expect(await ctx.store.hasProjectPermission('reader', 'p1', 'code')).toBe(canCode);
+      expect(await ctx.store.hasProjectPermission('reader', 'p1', 'execute')).toBe(true);
     };
     try {
       await ctx.store.repairs.configureQA(true, ADMIN);
