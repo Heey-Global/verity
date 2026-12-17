@@ -37,6 +37,7 @@ type Category = (typeof REGENERABLE)[number] | (typeof PROTECTED)[number] | 'unk
 
 /** Most entries one run visits, independent of its time budget. */
 const ENTRY_BUDGET = 250_000;
+const checkpoints = [volumeFile, 'runner-cache-cycle.json', 'session-storage-cycle.json'];
 const TIME_BUDGET_MS = 20_000;
 /** Spacing of the follow-up runs while a round is unfinished. */
 const CONTINUE_AFTER_MS = 15 * 60_000;
@@ -182,7 +183,7 @@ export class DataVolumeUsage {
           try {
             await saveVolume(this.deps.root, this.round);
             let bytes = 0;
-            for (const name of [volumeFile, 'runner-cache-cycle.json']) {
+            for (const name of checkpoints) {
               try {
                 bytes += (await lstat(join(this.deps.root, name))).blocks * 512;
               } catch (error) {
@@ -342,12 +343,7 @@ export class DataVolumeUsage {
         return;
       }
       const name = top.names[top.next++]!;
-      if (
-        this.deps.persist &&
-        !top.segments.length &&
-        (name === volumeFile || name === 'runner-cache-cycle.json')
-      )
-        continue;
+      if (this.deps.persist && !top.segments.length && checkpoints.includes(name)) continue;
       const path = join(top.path, name);
       const segments = [...top.segments, name];
       visited++;

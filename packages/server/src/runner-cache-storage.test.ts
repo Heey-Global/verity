@@ -725,7 +725,26 @@ it.each(['symlink', 'corrupt', 'future'])('retains caches on %s runner progress'
     expect(storage.lastReport?.usageComplete).toBe(false);
     expect(request).not.toHaveBeenCalled();
     expect(await readFile(root + '/other', 'utf8')).toBe('{"version":1,"pending":[]}');
+    await storage.runOnce();
+    expect(request).toHaveBeenCalledOnce();
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+it('continues a live broker scan before expiry while advancing normal rotation', async () => {
+  let time = 0;
+  const seen: string[] = [];
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () =>
+      ['a', 'b', 'c', 'd', 'e', 'f'].map((projectId) => ({ projectId, sessionIds: [] })),
+    request: async (id) => {
+      seen.push(id);
+      time += 60000;
+      return { ...response(), maintenancePending: id === 'a' && time < 240000 };
+    },
+  });
+  for (let i = 0; i < 5; i++) await storage.runOnce();
+  await storage.stop();
+  expect(seen).toEqual(['a', 'a', 'b', 'a', 'c']);
 });

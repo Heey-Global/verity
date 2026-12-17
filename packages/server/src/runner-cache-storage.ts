@@ -130,6 +130,10 @@ export class RunnerCacheStorage {
   private readonly maxBytes: number;
   private restored = false;
   private nextProject: string | undefined;
+  // Alternate a live broker continuation with the ordinary rotation. Never
+  // restore this priority across processes: the supervisor needs fresh proof.
+  private prioritize = true;
+  private readonly livePending = new Set<string>();
   private readonly pendingProjects = new Set<string>();
   private continuationTimer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
@@ -205,6 +209,12 @@ export class RunnerCacheStorage {
         for (const id of saved?.pending ?? []) this.pendingProjects.add(id);
       } catch {
         incomplete('Runner cache checkpoint unavailable; caches retained.');
+        try {
+          await saveRunnerQueue(checkpoint, undefined, new Set());
+          this.restored = true;
+        } catch {
+          incomplete('Cannot reset runner cache checkpoint.');
+        }
         this.report = report;
         return;
       }
@@ -245,20 +255,25 @@ export class RunnerCacheStorage {
           if (!present.has(projectId)) this.pendingProjects.delete(projectId);
         for (const projectId of this.retries.keys())
           if (!present.has(projectId)) this.retries.delete(projectId);
-        // A pending scan may never complete. Keep advancing the rotation even
-        // across process restarts. Pending work still triggers a prompt pass.
+        for (const id of this.livePending) if (!present.has(id)) this.livePending.delete(id);
+        const first = this.livePending.values().next().value;
+        const priority = this.prioritize ? rotated.find((r) => r.projectId === first) : undefined;
+        this.prioritize = !priority;
         this.nextProject = rotated[0]?.projectId;
-        for (const [index, runtime] of rotated.slice(0, MAX_RUNTIMES).entries()) {
+        const queue = priority ? [priority, ...rotated.filter((r) => r !== priority)] : rotated;
+        for (const runtime of queue.slice(0, MAX_RUNTIMES)) {
           if (this.stopped || now() >= deadline) {
             incomplete(
               'Runner cache collection deadline reached or stopped; remaining caches retained.',
             );
             break;
           }
-          this.nextProject = rotated[(index + 1) % rotated.length]?.projectId;
+          if (runtime !== priority || runtime === rotated[0])
+            this.nextProject = rotated[(rotated.indexOf(runtime) + 1) % rotated.length]?.projectId;
           const sessionIds = [...new Set(runtime.sessionIds)];
           if (sessionIds.length > MAX_SESSIONS) {
             this.pendingProjects.delete(runtime.projectId);
+            this.livePending.delete(runtime.projectId);
             incomplete(
               `Project ${runtime.projectId}: runner cache session limit exceeded; caches retained.`,
             );
@@ -276,8 +291,13 @@ export class RunnerCacheStorage {
               await this.deps.request(runtime.projectId, sessionIds, this.maxBytes),
             );
             this.retries.delete(runtime.projectId);
-            if (response.maintenancePending) this.pendingProjects.add(runtime.projectId);
-            else this.pendingProjects.delete(runtime.projectId);
+            if (response.maintenancePending) {
+              this.pendingProjects.add(runtime.projectId);
+              this.livePending.add(runtime.projectId);
+            } else {
+              this.pendingProjects.delete(runtime.projectId);
+              this.livePending.delete(runtime.projectId);
+            }
             const project = response.report;
             const sharedBytes =
               report.sharedBytes === null || project.sharedBytes === null
@@ -342,6 +362,7 @@ export class RunnerCacheStorage {
               );
             }
           } catch (error) {
+            this.livePending.delete(runtime.projectId);
             if (isStateRefusal(error)) this.retries.delete(runtime.projectId);
             else {
               const failures = Math.min((retry?.failures ?? 0) + 1, 10);
@@ -366,6 +387,7 @@ export class RunnerCacheStorage {
       }
     } catch {
       this.pendingProjects.clear();
+      this.livePending.clear();
       this.restored = false;
       incomplete('Runner cache inventory is unavailable; caches retained.');
     }

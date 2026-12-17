@@ -422,6 +422,7 @@ it('resumes across repeated restarts without recounting hardlinks or the checkpo
   const { root } = fixture();
   const baseline = new DataVolumeUsage({ root });
   await baseline.runOnce();
+  writeFileSync(join(root, 'session-storage-cycle.json'), '{}');
   let result;
   for (let i = 0; i < 100; i++) {
     const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 3, continueAfterMs: 0 });
