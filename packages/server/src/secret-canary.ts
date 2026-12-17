@@ -190,15 +190,29 @@ export async function verifySecretCanary(
         execute,
       ),
     ]);
-    const fileHash = file.stdout.trim().split(/\s+/u)[0];
-    if (
-      http.status !== 204 ||
-      env.exitCode !== 0 ||
-      env.stdout.trim() !== expectedHash ||
-      file.exitCode !== 0 ||
-      fileHash !== expectedHash
-    ) {
-      throw new Error('secret canary returned an unexpected result');
+    if (http.status !== 204) throw new Error(`HTTP canary returned status ${http.status}`);
+    for (const [channel, result] of [
+      ['env', env],
+      ['file', file],
+    ] as const) {
+      // The child's output may contain credentials. Only report fixed categories.
+      if (result.exitCode !== 0) {
+        const cause = [
+          'EACCES',
+          'ENOENT',
+          'ERR_MODULE_NOT_FOUND',
+          'Permission denied',
+          'Operation not permitted',
+          'SyntaxError',
+          'Assertion failed',
+        ].find((label) => result.stderr.includes(label));
+        throw new Error(
+          `${channel} canary exited with ${result.exitCode} (${cause ?? 'unknown cause'})`,
+        );
+      }
+      const hash =
+        channel === 'file' ? result.stdout.trim().split(/\s+/u)[0] : result.stdout.trim();
+      if (hash !== expectedHash) throw new Error(`${channel} canary hash mismatch`);
     }
   } finally {
     await safe.close();
