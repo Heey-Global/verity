@@ -128,7 +128,10 @@ export interface AuthTokenStore {
     | { confirmed: true; replacedIds: string[] }
     | { confirmed: false; reason: 'missing' | 'expired' | 'already-confirmed' }
   >;
-  setAuthTokenInstallationKey(id: string, installationKey: string): Promise<boolean>;
+  setAuthTokenInstallationKey(
+    id: string,
+    installationKey: string,
+  ): Promise<{ bound: boolean; replacedIds: string[] }>;
   deleteLapsedPendingAuthTokens(): Promise<string[]>;
 }
 
@@ -418,7 +421,13 @@ export async function createAuthTokenRegistry(
       return { token, id };
     },
     async bindInstallationKey(id, installationKey): Promise<boolean> {
-      return await store.setAuthTokenInstallationKey(id, installationKey);
+      const { bound, replacedIds } = await store.setAuthTokenInstallationKey(id, installationKey);
+      for (const replacedId of replacedIds) {
+        for (const [hash, candidateId] of tokenIdsByHash) {
+          if (candidateId === replacedId) dropHash(hash);
+        }
+      }
+      return bound;
     },
     async list(): Promise<PairedDevice[]> {
       const now = Date.now();

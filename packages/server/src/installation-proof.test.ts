@@ -33,6 +33,18 @@ type Row = Awaited<ReturnType<AuthTokenStore['listAuthTokens']>>[number];
 
 function memoryStore(): AuthTokenStore & { rows: Row[] } {
   const rows: Row[] = [];
+  const replace = (row: Row): string[] => {
+    const replaced = rows.filter(
+      (other) =>
+        other !== row &&
+        row.installationKey != null &&
+        other.installationKey === row.installationKey &&
+        other.userId === row.userId &&
+        other.pendingUntil == null,
+    );
+    for (const old of replaced) rows.splice(rows.indexOf(old), 1);
+    return replaced.map((old) => old.id);
+  };
   return {
     rows,
     listAuthTokens: async () => rows,
@@ -47,26 +59,23 @@ function memoryStore(): AuthTokenStore & { rows: Row[] } {
     },
     renameAuthToken: async () => true,
     touchAuthToken: async () => undefined,
+    // Mirrors the store: same person, same key, confirmed entries only, never a
+    // lapsed pairing; binding a confirmed entry replaces the same way.
     confirmAuthToken: async (id) => {
       const row = rows.find((candidate) => candidate.id === id);
       if (row === undefined) return { confirmed: false, reason: 'missing' };
       if (row.pendingUntil == null) return { confirmed: false, reason: 'already-confirmed' };
-      const replaced = rows.filter(
-        (other) =>
-          other !== row &&
-          row.installationKey != null &&
-          other.installationKey === row.installationKey &&
-          other.pendingUntil == null,
-      );
-      for (const old of replaced) rows.splice(rows.indexOf(old), 1);
+      if (row.pendingUntil <= Date.now()) return { confirmed: false, reason: 'expired' };
+      const replacedIds = replace(row);
       row.pendingUntil = null;
-      return { confirmed: true, replacedIds: replaced.map((old) => old.id) };
+      return { confirmed: true, replacedIds };
     },
     setAuthTokenInstallationKey: async (id, key) => {
       const row = rows.find((candidate) => candidate.id === id);
-      if (row === undefined || row.installationKey != null) return false;
+      if (row === undefined || row.installationKey != null)
+        return { bound: false, replacedIds: [] };
       row.installationKey = key;
-      return true;
+      return { bound: true, replacedIds: row.pendingUntil == null ? replace(row) : [] };
     },
     deleteLapsedPendingAuthTokens: async () => [],
   };
@@ -249,6 +258,33 @@ describe('installation proofs', () => {
       ),
     });
     expect(reply.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('replaces the twin of an entry whose pairing proof was dropped once it binds', async () => {
+    const { app, store, registry, enroll } = await harness();
+    const device = installation();
+    const first = 'a'.repeat(32);
+    const original = await enroll(first, device.prove(enrollMessage(first)));
+    registry.touch(original.json<{ token: string }>().token);
+    await vi.waitFor(() => expect(store.rows[0]?.pendingUntil).toBeNull());
+    const second = 'b'.repeat(32);
+    const twin = (await enroll(second, device.prove(enrollMessage('z'.repeat(32))))).json<{
+      token: string;
+      tokenId: string;
+    }>();
+    registry.touch(twin.token);
+    await vi.waitFor(() => expect(store.rows[1]?.pendingUntil).toBeNull());
+
+    const bound = await app.inject({
+      method: 'POST',
+      url: '/devices/current/installation-key',
+      headers: { authorization: `Bearer ${twin.token}` },
+      payload: device.prove(bindingProofMessage({ serverId: SERVER_ID, deviceId: twin.tokenId })),
+    });
+    expect(bound.statusCode).toBe(204);
+    expect(store.rows.map((row) => row.id)).toEqual([twin.tokenId]);
+    expect(registry.verify(original.json<{ token: string }>().token)).toBe(false);
     await app.close();
   });
 });

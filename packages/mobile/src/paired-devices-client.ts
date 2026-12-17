@@ -60,8 +60,10 @@ export function pairedDevicesClient(
         return 'bound';
       } catch (error) {
         if (error instanceof VerityApiError && error.status === 409) return 'already-bound';
-        // An older server has no such route; its router answers 404.
-        if (error instanceof VerityApiError && error.status === 404) return 'unsupported';
+        // An older server has no such route: its router answers 404, or its route
+        // policy refuses a member the unknown route with 403. Asked again later.
+        if (error instanceof VerityApiError && (error.status === 404 || error.status === 403))
+          return 'unsupported';
         throw error;
       }
     },

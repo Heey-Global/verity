@@ -35,8 +35,11 @@ affected by pairing.
 
 An app or browser that already holds a valid credential binds its key to its
 own entry once, on the next launch, with a signature over its own device id
-(`POST /devices/current/installation-key`). A bound key is never replaced. Older
-servers do not know the route, and the app asks again after a later launch.
+(`POST /devices/current/installation-key`). A bound key is never replaced. As
+binding proves the key just like pairing does, it also replaces the older
+confirmed entries of the same person holding that key, for example the earlier
+entry of a device whose pairing proof did not verify. Older servers do not know
+the route, and the app asks again after a later launch.
 
 Servers announce support in `GET /pair/identity` (`installationProof: 1`).
 Clients send a proof only then, because older servers refuse unknown fields in

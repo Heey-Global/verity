@@ -22,6 +22,9 @@ export interface AuthTokenRecord {
   pendingUntil: number | null;
 }
 
+/** Advisory-lock namespace for per-installation serialisation (`'inst'` as int4). */
+const INSTALLATION_LOCK_SPACE = 0x696e7374;
+
 /** What confirming a pending pairing did. */
 export type AuthTokenConfirmation =
   | { confirmed: true; replacedIds: string[] }
@@ -144,46 +147,80 @@ export class AuthTokenStore {
         return { confirmed: false, reason: 'already-confirmed' } as const;
       if (new Date(row.pending_until).getTime() <= now)
         return { confirmed: false, reason: 'expired' } as const;
-      // Two pairings of one installation confirming at once would each see the
-      // other still pending and keep both. Serialising per person and key lets
-      // the later one see the earlier as confirmed and replace it.
-      if (row.installation_key !== null)
-        await sql`select pg_advisory_xact_lock(hashtext(${`${row.user_id}\n${row.installation_key}`}))`.execute(
-          trx,
-        );
       const replaced =
         row.installation_key === null
           ? []
-          : await trx
-              .selectFrom('auth_tokens')
-              .select('id')
-              .where('installation_key', '=', row.installation_key)
-              .where('user_id', '=', row.user_id)
-              .where('pending_until', 'is', null)
-              .where('id', '!=', id)
-              .forUpdate()
-              .execute();
-      for (const old of replaced) await this.deleteInTransaction(trx, old.id, policy);
+          : await this.replaceSameInstallation(trx, policy, id, row.user_id, row.installation_key);
       await trx
         .updateTable('auth_tokens')
         .set({ pending_until: null, last_seen_at: new Date(now).toISOString() })
         .where('id', '=', id)
         .execute();
-      return { confirmed: true, replacedIds: replaced.map((old) => old.id) } as const;
+      return { confirmed: true, replacedIds: replaced } as const;
     });
     if (result.confirmed && result.replacedIds.length > 0) await this.notifyBackupRevocations();
     return result;
   }
 
-  /** Bind an installation key to a device that has none yet. Never replaces a key. */
-  async setAuthTokenInstallationKey(id: string, installationKey: string): Promise<boolean> {
-    const res = await this.db
-      .updateTable('auth_tokens')
-      .set({ installation_key: installationKey })
-      .where('id', '=', id)
-      .where('installation_key', 'is', null)
-      .executeTakeFirst();
-    return (res?.numUpdatedRows ?? 0n) > 0n;
+  /**
+   * Bind an installation key to a device that has none yet; a bound key is never
+   * replaced. Binding proves the key just like pairing does, so a confirmed
+   * device also replaces the older entries of its installation here: otherwise a
+   * device whose pairing proof was dropped would keep a twin once it binds. A
+   * pending device leaves that to its confirmation.
+   */
+  async setAuthTokenInstallationKey(
+    id: string,
+    installationKey: string,
+  ): Promise<{ bound: boolean; replacedIds: string[] }> {
+    const result = await this.db.transaction().execute(async (trx) => {
+      const policy = await this.backupPolicy(trx);
+      await sql`lock table auth_tokens in row exclusive mode`.execute(trx);
+      const row = await trx
+        .updateTable('auth_tokens')
+        .set({ installation_key: installationKey })
+        .where('id', '=', id)
+        .where('installation_key', 'is', null)
+        .returning(['user_id', 'pending_until'])
+        .executeTakeFirst();
+      if (!row) return { bound: false, replacedIds: [] };
+      const replacedIds =
+        row.pending_until === null
+          ? await this.replaceSameInstallation(trx, policy, id, row.user_id, installationKey)
+          : [];
+      return { bound: true, replacedIds };
+    });
+    if (result.replacedIds.length > 0) await this.notifyBackupRevocations();
+    return result;
+  }
+
+  /**
+   * Delete the confirmed entries of `userId` holding `installationKey`, except
+   * `keepId`. Serialised per person and key: two pairings of one installation
+   * confirming at once would otherwise each see the other still pending and
+   * keep both. The two-key lock form keeps these apart from other advisory locks.
+   */
+  private async replaceSameInstallation(
+    trx: Transaction<Database>,
+    policy: { journal_enabled: boolean } | undefined,
+    keepId: string,
+    userId: string,
+    installationKey: string,
+  ): Promise<string[]> {
+    await sql`select pg_advisory_xact_lock(${INSTALLATION_LOCK_SPACE}, hashtext(${`${userId}\n${installationKey}`}))`.execute(
+      trx,
+    );
+    const replaced = await trx
+      .selectFrom('auth_tokens')
+      .select('id')
+      .where('installation_key', '=', installationKey)
+      .where('user_id', '=', userId)
+      .where('pending_until', 'is', null)
+      .where('id', '!=', keepId)
+      .forUpdate()
+      .execute();
+    for (const old of replaced) await this.deleteInTransaction(trx, old.id, policy);
+    return replaced.map((old) => old.id);
   }
 
   /** Delete pairings that lapsed before their first request. Returns their ids. */

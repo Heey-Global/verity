@@ -1336,7 +1336,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     return this.authTokens.confirmAuthToken(id);
   }
 
-  async setAuthTokenInstallationKey(id: string, installationKey: string): Promise<boolean> {
+  async setAuthTokenInstallationKey(id: string, installationKey: string) {
     return this.authTokens.setAuthTokenInstallationKey(id, installationKey);
   }
 

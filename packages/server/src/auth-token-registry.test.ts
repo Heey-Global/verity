@@ -76,11 +76,12 @@ function fakeStore(): AuthTokenStore & {
         replacedIds: replaced.map((old) => old.id),
       } as const);
     },
-    setAuthTokenInstallationKey: (id: string, key: string): Promise<boolean> => {
+    setAuthTokenInstallationKey: (id: string, key: string) => {
       const row = rows.find((candidate) => candidate.id === id);
-      if (row === undefined || row.installationKey !== null) return Promise.resolve(false);
+      if (row === undefined || row.installationKey !== null)
+        return Promise.resolve({ bound: false, replacedIds: [] });
       row.installationKey = key;
-      return Promise.resolve(true);
+      return Promise.resolve({ bound: true, replacedIds: [] });
     },
     deleteLapsedPendingAuthTokens: (): Promise<string[]> => {
       const lapsed = rows.filter(

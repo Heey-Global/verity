@@ -114,8 +114,36 @@ describe('pending pairings and installation keys', () => {
 
   it('binds an installation key once and never overwrites it', async () => {
     await ctx.store.insertAuthToken({ id: 'device', tokenHash: 'h-device' });
-    expect(await ctx.store.setAuthTokenInstallationKey('device', KEY)).toBe(true);
-    expect(await ctx.store.setAuthTokenInstallationKey('device', 'other')).toBe(false);
+    expect(await ctx.store.setAuthTokenInstallationKey('device', KEY)).toEqual({
+      bound: true,
+      replacedIds: [],
+    });
+    expect(await ctx.store.setAuthTokenInstallationKey('device', 'other')).toEqual({
+      bound: false,
+      replacedIds: [],
+    });
     expect((await ctx.store.listAuthTokens())[0]?.installationKey).toBe(KEY);
+  });
+
+  it('replaces the confirmed twin of an installation when its key is bound later', async () => {
+    // A pairing whose proof did not verify is stored without a key; when that
+    // device binds the same key afterwards it is the same installation.
+    await ctx.store.insertAuthToken({ id: 'old', tokenHash: 'h-old', installationKey: KEY });
+    await ctx.store.insertAuthToken({ id: 'twin', tokenHash: 'h-twin' });
+    await ctx.store.insertAuthToken({
+      id: 'pending',
+      tokenHash: 'h-pending',
+      pendingUntil: Date.now() + 60_000,
+    });
+    // A pending device leaves replacing to its confirmation.
+    expect(await ctx.store.setAuthTokenInstallationKey('pending', KEY)).toEqual({
+      bound: true,
+      replacedIds: [],
+    });
+    expect(await ctx.store.setAuthTokenInstallationKey('twin', KEY)).toEqual({
+      bound: true,
+      replacedIds: ['old'],
+    });
+    expect(await ids()).toEqual(['pending', 'twin']);
   });
 });

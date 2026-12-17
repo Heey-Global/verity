@@ -38,7 +38,7 @@ function tokenStore(): AuthTokenStore {
       row.pendingUntil = null;
       return { confirmed: true, replacedIds: [] };
     },
-    setAuthTokenInstallationKey: async () => false,
+    setAuthTokenInstallationKey: async () => ({ bound: false, replacedIds: [] }),
     deleteLapsedPendingAuthTokens: async () => [],
   };
 }
