@@ -136,11 +136,8 @@ import type { ManagedGatewayBackend, ManagedGatewayStatus } from './self-update/
 import { ACTIVATION_GATE_DIRECTORY } from './self-update/activation-gate.js';
 import { UPDATER_CONTROL_SOCKET } from './self-update/updater-status.js';
 import { AGENT_SEED_MOUNT_PATH } from './self-update/agent-seed-stamp.js';
-import {
-  parseStandbyDirective,
-  type StandbyDirective,
-  type StandbyExchange,
-} from './self-update/standby-directive.js';
+import { SMOKE_ACK, smokeStandbyMirror } from './self-update/smoke-standby.js';
+import { type StandbyDirective, type StandbyExchange } from './self-update/standby-directive.js';
 import { resumeUpdatePreparation } from './self-update/update-preparation.js';
 import {
   resumeUpdateCutover,
@@ -1191,7 +1188,15 @@ async function startHandoffRelay(managedRoot: string): Promise<void> {
           token: process.env.VERITY_SMOKE_RELAY_TOKEN,
           managedRoot: root,
           peerGid: Number(process.env.VERITY_SMOKE_RELAY_GID),
-          standby: exchange,
+          // Older relay images do not expose acknowledgedAt. Stamp each real
+          // socket acknowledgement, including repeated replies to the same request.
+          standby: {
+            ...exchange,
+            acknowledge(id, state) {
+              exchange.acknowledge(id, state);
+              console.log('${SMOKE_ACK}', id, exchange.requested(id) ?? '-', state, Date.now());
+            },
+          },
           agentSeedPath: process.env.VERITY_SMOKE_AGENT_SEED,
         });
         console.log('${HANDOFF_RELAY_READY}');
@@ -1431,57 +1436,28 @@ interface SmokeStandby {
 function smokeStandbyExchange(managedRoot: string, relayContainerId: string): SmokeStandby {
   const client = docker();
   const failures: unknown[] = [];
-  let asked: { operationId: string; directive: StandbyDirective } | undefined;
-  let acknowledged: StandbyDirective | null = null;
   let queue: Promise<void> = Promise.resolve();
   let stopped = false;
 
-  const mirror = async (): Promise<void> => {
-    const logs = await client.containerLogs!(relayContainerId, 20);
-    const line = logs
-      .split('\n')
-      .filter((entry) => entry.startsWith(`${HANDOFF_RELAY_STANDBY} `))
-      .at(-1);
-    if (line === undefined || asked === undefined) return;
-    const [, operationId, requested, answer] = line.trim().split(' ');
-    if (operationId !== asked.operationId || requested !== asked.directive) return;
-    acknowledged = answer === undefined || answer === '-' ? null : parseStandbyDirective(answer);
-  };
+  const { exchange, mirror } = smokeStandbyMirror((pending) => {
+    queue = queue
+      .then(() => (stopped ? undefined : publishStandbyState(managedRoot, pending)))
+      .catch((error: unknown) => {
+        failures.push(error);
+      });
+  });
+  // Retirement waits one second for a new poll from the quiesced Server.
   const poll = setInterval(() => {
-    void mirror().catch((error: unknown) => failures.push(error));
-  }, 500);
-
+    void client.containerLogs!(relayContainerId, 20)
+      .then(mirror)
+      .catch((error: unknown) => failures.push(error));
+  }, 100);
   return {
     failures,
+    exchange,
     stop: () => {
       stopped = true;
       clearInterval(poll);
-    },
-    exchange: {
-      request: (operationId, directive) => {
-        if (asked?.operationId !== operationId || asked.directive !== directive)
-          acknowledged = null;
-        const pending = { operationId, directive };
-        asked = pending;
-        // The request that is published is the one this call made, not whatever
-        // `asked` has become by the time the queue reaches it: publishes are
-        // serialised, and a later one overwriting an earlier one in flight would
-        // drop a directive the cutover is already waiting on an answer to.
-        queue = queue
-          .then(() => (stopped ? undefined : publishStandbyState(managedRoot, pending)))
-          .catch((error: unknown) => {
-            failures.push(error);
-          });
-      },
-      requested: (operationId) => (asked?.operationId === operationId ? asked.directive : null),
-      acknowledged: (operationId) => (asked?.operationId === operationId ? acknowledged : null),
-      // The Server acknowledges to the relay, over the real control socket; the
-      // exchange holding those answers is the relay's, not this one.
-      acknowledge: () => undefined,
-      discard: () => {
-        asked = undefined;
-        acknowledged = null;
-      },
     },
   };
 }
@@ -2516,6 +2492,10 @@ async function cutoverCommits(managedRoot: string): Promise<void> {
   expect(after.running, 'new generation is not running');
   expect(after.image === targetDigest, `new generation runs ${String(after.image)}`);
   expect(after.id !== before.id, 'the Server container was never replaced');
+  expect(
+    !(await client.listContainers!()).some((item) => item.id === before.id),
+    'committed cutover did not retire the outgoing Server before restart',
+  );
   await expectNoScaffolding(client, 'cutover');
 
   // Resume on a committed operation is what the Updater does on every start for
