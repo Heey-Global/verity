@@ -58,8 +58,12 @@ import { sessionWorkspaceClient } from './session-workspace-api.js';
 export * from './knowledge-files-api.js';
 export * from './knowledge-api.js';
 export * from './session-file-schemas.js';
-export { VerityApiError } from './api-error.js';
-import { VerityApiError } from './api-error.js';
+export {
+  BEARER_REJECTED_MESSAGE,
+  VerityApiError,
+  isDevicePairingRequiredError,
+} from './api-error.js';
+import { BEARER_REJECTED_MESSAGE, VerityApiError, errorPayload } from './api-error.js';
 import {
   KnowledgeClient,
   type KnowledgeDocument,
@@ -2124,20 +2128,6 @@ export function isServerSecretSealedError(error: unknown): error is VerityApiErr
   );
 }
 
-/**
- * Whether a `/secret/init|unlock` rejection means "this device is not paired"
- * rather than "wrong master password". Both answer 401, but the pairing check
- * runs BEFORE the password is compared, so only this one is unfixable by
- * retyping. The server wording is pinned by a guard in the server suite.
- */
-export function isDevicePairingRequiredError(error: unknown): error is VerityApiError {
-  return (
-    error instanceof VerityApiError &&
-    error.status === 401 &&
-    error.message === 'valid device pairing is required'
-  );
-}
-
 export interface VerityClientOptions {
   /** Native runtimes may supply SHA-256 when Web Crypto is unavailable. */
   recordingDigest?: RecordingDigest;
@@ -2163,11 +2153,13 @@ export interface VerityClientOptions {
    *  when there's no token yet — the request goes out unauthenticated (fine for
    *  the pre-auth routes; a gated route then answers 401 and the app re-auths). */
   getToken?: () => string | null | undefined;
-  /** Invoked when a GATED route answers 401 (a missing/expired/revoked token),
-   *  so the app can drop the stored token and route back to the master-password
-   *  screen. NOT fired for the `/secret/*` on-ramp, whose 401 is a wrong-password
-   *  signal the unlock UI handles inline. */
-  onUnauthorized?: () => void;
+  /** Invoked when the auth gate refused the bearer a GATED request carried
+   *  (unknown, expired or revoked), with that bearer, so the app drops it only if
+   *  it is still the stored one: a late answer to a request sent before a re-unlock
+   *  must not discard the token minted since. NOT fired for the `/secret/*`
+   *  on-ramp, whose 401 is a wrong-password signal the unlock UI handles inline,
+   *  nor for any other 401 (see {@link BEARER_REJECTED_MESSAGE}). */
+  onUnauthorized?: (rejectedToken: string) => void;
   /** Receives every request's outcome, so the app can show one connection state
    *  instead of each screen rendering the same transport failure. */
   connection?: ConnectionReporter;
@@ -3153,7 +3145,7 @@ export class VerityClient {
   private readonly recordingFetchImpl: typeof fetch;
   private readonly allowBackgroundUpload: boolean;
   private readonly getToken: () => string | null | undefined;
-  private readonly onUnauthorized: (() => void) | undefined;
+  private readonly onUnauthorized: ((rejectedToken: string) => void) | undefined;
   private readonly connection: ConnectionReporter | undefined;
 
   constructor(opts: VerityClientOptions) {
@@ -5793,8 +5785,14 @@ export class VerityClient {
         responseBody = undefined;
       }
       if (result.status < 200 || result.status >= 300) {
-        if (result.status === 401 && token) this.onUnauthorized?.();
         const message = z.object({ error: z.string() }).safeParse(responseBody);
+        if (
+          result.status === 401 &&
+          token &&
+          message.success &&
+          message.data.error === BEARER_REJECTED_MESSAGE
+        )
+          this.onUnauthorized?.(token);
         throw new VerityApiError(
           result.status,
           message.success ? message.data.error : `request failed (${result.status})`,
@@ -6561,15 +6559,23 @@ export class VerityClient {
     }
     markSessionSwitch(timing, `${timingKind}-fetch-return`, res.status);
     if (!res.ok) {
-      // A 401 on a GATED route AFTER we sent a token means that token is
+      const payload = await errorPayload(res);
+      // The auth gate refusing the token we sent means that token is
       // expired/revoked → tell the app to drop it and re-authenticate. Only fire
       // when a token was ACTUALLY sent: a 401 with no token attached (e.g. the
       // biometric unlock was cancelled at launch, so none is loaded yet) must NOT
       // wipe the still-valid stored credential — that would turn one cancelled
-      // Face ID prompt into a forced master-password re-entry. The `/secret/*`
-      // on-ramp is always exempt (its 401 is a wrong-password shown inline).
-      if (res.status === 401 && sentToken && !path.startsWith('/secret/')) this.onUnauthorized?.();
-      const payload = await errorPayload(res);
+      // Face ID prompt into a forced master-password re-entry. Any other 401
+      // (a route's own refusal, a relay) leaves the bearer alone, and the
+      // `/secret/*` on-ramp is always exempt (its 401 is a wrong-password shown
+      // inline). The token travels along so a late answer cannot clear a newer one.
+      if (
+        res.status === 401 &&
+        sentToken &&
+        !path.startsWith('/secret/') &&
+        payload.message === BEARER_REJECTED_MESSAGE
+      )
+        this.onUnauthorized?.(token);
       // The Gateway answers every request with this while the server updates;
       // any other answer, error or not, proves the server is there.
       if (res.status === 503 && payload.message === SERVER_MAINTENANCE_MESSAGE)
@@ -6586,46 +6592,4 @@ export class VerityClient {
     this.connection?.reportSuccess();
     return res;
   }
-}
-
-/** Pull the server's sanitized `{ error }` out of a non-2xx body, falling back
- * to a status-derived message when there's no JSON. */
-async function errorPayload(
-  res: Response,
-): Promise<{ message: string; requiresConfirmation: boolean; warnings: string[]; code?: string }> {
-  try {
-    const body: unknown = await res.json();
-    if (body && typeof body === 'object' && 'error' in body) {
-      const { error } = body;
-      if (typeof error === 'string') {
-        return {
-          message: error,
-          requiresConfirmation: false,
-          warnings: [],
-          ...('code' in body && typeof body.code === 'string' ? { code: body.code } : {}),
-        };
-      }
-    }
-    if (body && typeof body === 'object' && 'requiresConfirmation' in body && 'warnings' in body) {
-      const { requiresConfirmation, warnings } = body;
-      if (
-        requiresConfirmation === true &&
-        Array.isArray(warnings) &&
-        warnings.every((warning) => typeof warning === 'string')
-      ) {
-        return {
-          message: warnings.join('\n\n') || 'Confirmation required',
-          requiresConfirmation: true,
-          warnings,
-        };
-      }
-    }
-  } catch {
-    // no/!JSON body — fall through to the status-based message
-  }
-  return {
-    message: res.statusText || `HTTP ${String(res.status)}`,
-    requiresConfirmation: false,
-    warnings: [],
-  };
 }

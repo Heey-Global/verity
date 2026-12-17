@@ -31,6 +31,7 @@ jest.mock('./serverProfile', () => ({
 }));
 jest.mock('./authToken', () => ({
   clearAuthToken: jest.fn(),
+  clearRejectedAuthToken: jest.fn(),
   getAuthToken: jest.fn().mockReturnValue(null),
   restoreUnprotectedAuthToken: jest.fn().mockResolvedValue(true),
 }));

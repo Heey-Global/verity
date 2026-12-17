@@ -44,6 +44,12 @@ const mockRefreshBiometricUnlockSecret = jest
 const mockUnlockAuthTokenWithBiometrics = jest
   .fn<Promise<boolean>, [string | null]>()
   .mockResolvedValue(false);
+// The unlock form asks why Face ID did not release the bearer; unless a test says
+// otherwise that follows the boolean helper the launch screen uses.
+const mockReadProtectedAuthToken = jest.fn<
+  Promise<'loaded' | 'interrupted' | 'missing' | 'notProtected'>,
+  [string | null]
+>(async (baseUrl) => ((await mockUnlockAuthTokenWithBiometrics(baseUrl)) ? 'loaded' : 'missing'));
 const mockClearStoredAuthState = jest.fn<Promise<void>, [string]>().mockResolvedValue();
 const mockUnlockServerSecretWithBiometrics = jest
   .fn<Promise<boolean>, [string | null, (password: string) => Promise<SecretUnlocked>]>()
@@ -56,6 +62,7 @@ jest.mock('../lib/authToken', () => ({
     mockEnableBiometricUnlock(baseUrl, masterPassword),
   getAuthToken: (baseUrl: string | null) => mockGetAuthToken(baseUrl),
   isBiometricUnlockEnabled: (baseUrl: string | null) => mockIsBiometricUnlockEnabled(baseUrl),
+  readProtectedAuthToken: (baseUrl: string | null) => mockReadProtectedAuthToken(baseUrl),
   refreshBiometricUnlockSecret: (baseUrl: string | null, masterPassword: string) =>
     mockRefreshBiometricUnlockSecret(baseUrl, masterPassword),
   setAuthToken: (baseUrl: string | null, token: string) => mockSetAuthToken(baseUrl, token),
@@ -350,7 +357,61 @@ describe('device authorization recovery after a failed Face ID read', () => {
     // enroll this device a second time.
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
     expect(unlockSecret).not.toHaveBeenCalled();
-    expect(screen.queryByText(/not authorized for this server/)).toBeNull();
+    expect(screen.queryByText('Device not recognized')).toBeNull();
+  });
+
+  it('offers Face ID again instead of sending the password without this device', async () => {
+    mockLocalSearchParams = { returnTo: '/' };
+    mockIsBiometricUnlockEnabled.mockResolvedValue(true);
+    mockReadProtectedAuthToken.mockResolvedValueOnce('interrupted').mockResolvedValueOnce('loaded');
+    const unlockSecret = jest
+      .fn<Promise<SecretUnlocked>, [string]>()
+      .mockResolvedValue({ status: 'unlocked', token: 'device-token' });
+    const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
+    mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
+
+    await render(<OnboardingMasterPassword />);
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
+
+    // Sent without the bearer, the correct password would be refused as an
+    // unpaired device and the screen would push a still-paired device to re-pair.
+    expect(await screen.findByText(/Face ID did not confirm this device/)).toBeOnTheScreen();
+    expect(unlockSecret).not.toHaveBeenCalled();
+    expect(screen.queryByText('Device not recognized')).toBeNull();
+
+    await fireEvent.press(screen.getByLabelText('Try Face ID again'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
+    expect(unlockSecret).toHaveBeenCalledWith('correct-pw', expect.anything(), undefined);
+  });
+
+  it('lets a device whose Face ID item stays unreadable continue to pairing', async () => {
+    mockLocalSearchParams = { returnTo: '/' };
+    mockIsBiometricUnlockEnabled.mockResolvedValue(true);
+    // An item invalidated by a changed Face ID enrollment fails every read; with
+    // retry as the only action the form would loop with no way to pair again.
+    mockReadProtectedAuthToken.mockClear().mockResolvedValueOnce('interrupted');
+    const unlockSecret = jest
+      .fn<Promise<SecretUnlocked>, [string]>()
+      .mockRejectedValue(new VerityApiError(401, 'valid device pairing is required'));
+    const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
+    mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
+
+    await render(<OnboardingMasterPassword />);
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
+    expect(await screen.findByText(/Face ID did not confirm this device/)).toBeOnTheScreen();
+
+    await fireEvent.press(
+      screen.getByLabelText('Continue without Face ID; this device may need to be paired again'),
+    );
+    expect(await screen.findByText('Device not recognized')).toBeOnTheScreen();
+    expect(unlockSecret).toHaveBeenCalledTimes(1);
+    // A second read would only fail again on a permanently unreadable item.
+    expect(mockReadProtectedAuthToken).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByLabelText('Pair this device again with a new pairing code'),
+    ).toBeOnTheScreen();
   });
 
   it('loads the Face ID-protected bearer before unlocking a sealed store', async () => {
@@ -462,7 +523,7 @@ describe('onboarding master-password step', () => {
     // rejections are 401, but only one is fixable by retyping — reporting this one
     // as a wrong password sends the operator into an unwinnable retry loop with a
     // password that is in fact correct.
-    expect(await screen.findByText(/not authorized for this server/)).toBeOnTheScreen();
+    expect(await screen.findByText('Device not recognized')).toBeOnTheScreen();
     expect(screen.queryByText('Incorrect password.')).toBeNull();
   });
 
@@ -479,7 +540,7 @@ describe('onboarding master-password step', () => {
       await render(<OnboardingMasterPassword />);
       await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
       await fireEvent.press(screen.getByLabelText('Unlock secret store'));
-      expect(await screen.findByText(/not authorized for this server/)).toBeOnTheScreen();
+      expect(await screen.findByText('Device not recognized')).toBeOnTheScreen();
 
       await fireEvent.press(
         screen.getByLabelText('Pair this device again with a new pairing code'),
@@ -499,6 +560,25 @@ describe('onboarding master-password step', () => {
     } finally {
       alert.mockRestore();
     }
+  });
+
+  it('unlock mode: an unrecognized device is not offered the same refused unlock again', async () => {
+    mockLocalSearchParams = { returnTo: '/' };
+    const unlockSecret = jest
+      .fn<Promise<SecretUnlocked>, [string]>()
+      .mockRejectedValue(new VerityApiError(401, 'valid device pairing is required'));
+    const getSecretStatus = jest.fn<Promise<'sealed'>, []>().mockResolvedValue('sealed');
+    mockCreateVerityClient.mockReturnValue(fakeClient({ getSecretStatus, unlockSecret }));
+
+    await render(<OnboardingMasterPassword />);
+    await fireEvent.changeText(await screen.findByLabelText('Master password'), 'correct-pw');
+    await fireEvent.press(screen.getByLabelText('Unlock secret store'));
+
+    expect(await screen.findByText('Device not recognized')).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Unlock secret store')).toBeNull();
+    expect(
+      screen.getByLabelText('Pair this device again with a new pairing code'),
+    ).toBeOnTheScreen();
   });
 
   it('keeps pairing recovery retryable when stored credentials cannot be removed', async () => {

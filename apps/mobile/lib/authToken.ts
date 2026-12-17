@@ -54,6 +54,16 @@ let currentToken: string | null = null;
 let currentTokenId: string | null = null;
 let currentTokenBaseUrl: string | null = null;
 
+// Keychain writes and deletes of the bearer run one after another. Without
+// this a rejected token's delete, still in flight, could land after the write of
+// the token minted by the re-unlock that followed and remove it from the device.
+let credentialWrites: Promise<unknown> = Promise.resolve();
+function serializeCredentialWrite<T>(write: () => Promise<T>): Promise<T> {
+  const next = credentialWrites.then(write, write);
+  credentialWrites = next.catch(() => undefined);
+  return next;
+}
+
 const authTokenListeners = new Set<() => void>();
 
 function notifyAuthTokenChanged(): void {
@@ -128,6 +138,15 @@ export async function setAuthToken(
   const key = await tokenKey(baseUrl);
   if (key === null) return false;
   if (loadIntoMemory) adoptStoredAuthToken(baseUrl, token, tokenId);
+  return serializeCredentialWrite(() => persistAuthToken(baseUrl, key, token, tokenId));
+}
+
+async function persistAuthToken(
+  baseUrl: string | null,
+  key: string,
+  token: string,
+  tokenId: string | undefined,
+): Promise<boolean> {
   try {
     await SecureStore.setItemAsync(key, JSON.stringify({ origin: baseUrl, secret: token }), {
       keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
@@ -178,17 +197,27 @@ export async function copyAuthTokenToEndpoint(
   const key = await tokenKey(toBaseUrl);
   if (key === null) return;
   const biometric = await isBiometricUnlockEnabled(fromBaseUrl);
-  await SecureStore.setItemAsync(key, JSON.stringify({ origin: toBaseUrl, secret: currentToken }), {
-    keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
-    requireAuthentication: biometric,
-    authenticationPrompt: 'Unlock Verity',
-  });
   const idKey = await tokenIdKey(toBaseUrl);
-  if (idKey !== null && currentTokenId !== null) {
-    await SecureStore.setItemAsync(idKey, currentTokenId, {
-      keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
-    });
-  }
+  // Queued like every bearer write; a token rejected meanwhile is not copied.
+  const copied = await serializeCredentialWrite(async () => {
+    if (currentTokenBaseUrl !== fromBaseUrl || currentToken === null) return false;
+    await SecureStore.setItemAsync(
+      key,
+      JSON.stringify({ origin: toBaseUrl, secret: currentToken }),
+      {
+        keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+        requireAuthentication: biometric,
+        authenticationPrompt: 'Unlock Verity',
+      },
+    );
+    if (idKey !== null && currentTokenId !== null) {
+      await SecureStore.setItemAsync(idKey, currentTokenId, {
+        keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
+      });
+    }
+    return true;
+  });
+  if (!copied) return;
   const preferenceKey = await biometricPreferenceKey(toBaseUrl);
   if (preferenceKey !== null) {
     await SecureStore.setItemAsync(
@@ -227,7 +256,12 @@ export async function enableBiometricUnlock(
     });
     if (!result.success) return false;
     const tokenStoreKey = await tokenKey(baseUrl);
-    if (tokenStoreKey !== null && currentTokenBaseUrl === baseUrl && currentToken !== null) {
+    // Queued with the other bearer writes, and the bearer read only once its turn
+    // comes: a rejected token's delete still pending must not land after this
+    // write, and a token rejected meanwhile must not be written back.
+    await serializeCredentialWrite(async () => {
+      if (tokenStoreKey === null || currentTokenBaseUrl !== baseUrl || currentToken === null)
+        return;
       await SecureStore.setItemAsync(
         tokenStoreKey,
         JSON.stringify({ origin: baseUrl, secret: currentToken }),
@@ -237,7 +271,7 @@ export async function enableBiometricUnlock(
           authenticationPrompt: 'Unlock Verity',
         },
       );
-    }
+    });
     const passwordKey = await masterPasswordKey(baseUrl);
     if (passwordKey !== null && masterPassword !== undefined) {
       await SecureStore.setItemAsync(
@@ -342,25 +376,43 @@ export async function refreshBiometricUnlockSecret(
  * prompt and trust the device-passcode protection already on the keychain item.
  */
 export async function unlockAuthTokenWithBiometrics(baseUrl: string | null): Promise<boolean> {
+  return (await readProtectedAuthToken(baseUrl)) === 'loaded';
+}
+
+/**
+ * Why a Face ID read did or did not load this server's bearer:
+ * - `loaded`: the bearer is now in memory.
+ * - `interrupted`: the prompt was cancelled, the face not matched, or the
+ *   keychain was not readable yet. The credential is still on the device, so
+ *   only another attempt helps; a password sent without it can only be refused
+ *   as an unpaired device.
+ * - `missing`: Face ID passed but no credential for this server is stored.
+ * - `notProtected`: Face ID unlock is off or unavailable here.
+ */
+export type ProtectedAuthTokenRead = 'loaded' | 'interrupted' | 'missing' | 'notProtected';
+
+export async function readProtectedAuthToken(
+  baseUrl: string | null,
+): Promise<ProtectedAuthTokenRead> {
   const key = await tokenKey(baseUrl);
   const preferenceKey = await biometricPreferenceKey(baseUrl);
-  if (key === null || preferenceKey === null) return false;
+  if (key === null || preferenceKey === null) return 'notProtected';
   try {
-    if (!(await isBiometricUnlockEnabled(baseUrl))) return false;
+    if (!(await isBiometricUnlockEnabled(baseUrl))) return 'notProtected';
     await SecureStore.deleteItemAsync(LEGACY_TOKEN_KEY);
-    if (!(await canUseBiometricUnlock())) return false;
+    if (!(await canUseBiometricUnlock())) return 'notProtected';
     const stored = await SecureStore.getItemAsync(key, {
       requireAuthentication: true,
       authenticationPrompt: 'Unlock Verity',
     });
-    if (stored === null) return false;
+    if (stored === null) return 'missing';
     const record = JSON.parse(stored) as { origin?: unknown; secret?: unknown };
-    if (record.origin !== baseUrl || typeof record.secret !== 'string') return false;
+    if (record.origin !== baseUrl || typeof record.secret !== 'string') return 'missing';
     currentTokenBaseUrl = baseUrl;
     currentToken = record.secret;
     notifyAuthTokenChanged();
     currentTokenId = await getStoredAuthTokenId(baseUrl);
-    return true;
+    return 'loaded';
   } catch (error) {
     // Cancellation, an unmatched face and a non-interactive app state all land
     // here; without the reason a stuck unlock cannot be told apart afterwards.
@@ -368,7 +420,7 @@ export async function unlockAuthTokenWithBiometrics(baseUrl: string | null): Pro
       code: (error as { code?: unknown } | null)?.code,
       message: error instanceof Error ? error.message : String(error),
     });
-    return false;
+    return 'interrupted';
   }
 }
 
@@ -441,14 +493,43 @@ export async function unlockServerSecretWithBiometrics(
  * unlock flow mint a replacement without silently disabling an explicit user
  * preference. */
 export async function clearAuthToken(baseUrl: string | null): Promise<void> {
-  const key = await tokenKey(baseUrl);
-  const idKey = await tokenIdKey(baseUrl);
   if (baseUrl === null || baseUrl === currentTokenBaseUrl) {
     currentTokenBaseUrl = null;
     currentToken = null;
     notifyAuthTokenChanged();
     currentTokenId = null;
   }
+  await serializeCredentialWrite(() => deleteStoredBearer(baseUrl));
+}
+
+/**
+ * Forget the bearer the server refused, but only while it is still this
+ * server's loaded bearer. An answer can arrive after the operator unlocked
+ * again and a new bearer was minted; the refusal is about the token that
+ * request carried, never about its successor. Returns whether it cleared.
+ */
+export async function clearRejectedAuthToken(
+  baseUrl: string | null,
+  rejectedToken: string,
+): Promise<boolean> {
+  // Checked and cleared synchronously so no adoption can slip in between.
+  if (baseUrl === null || baseUrl !== currentTokenBaseUrl || currentToken !== rejectedToken)
+    return false;
+  currentTokenBaseUrl = null;
+  currentToken = null;
+  notifyAuthTokenChanged();
+  currentTokenId = null;
+  await serializeCredentialWrite(() =>
+    // A newer bearer adopted while earlier writes drained is persisted after
+    // this delete in the same queue, so deleting here cannot remove it.
+    deleteStoredBearer(baseUrl),
+  );
+  return true;
+}
+
+async function deleteStoredBearer(baseUrl: string | null): Promise<void> {
+  const key = await tokenKey(baseUrl);
+  const idKey = await tokenIdKey(baseUrl);
   try {
     if (key !== null) await SecureStore.deleteItemAsync(key);
     if (idKey !== null) await SecureStore.deleteItemAsync(idKey);
@@ -472,9 +553,11 @@ export async function clearStoredAuthState(baseUrl: string): Promise<void> {
     notifyAuthTokenChanged();
     currentTokenId = null;
   }
-  for (const storedKey of [key, idKey, preferenceKey, passwordKey, LEGACY_TOKEN_KEY]) {
-    if (storedKey !== null) await SecureStore.deleteItemAsync(storedKey);
-  }
+  await serializeCredentialWrite(async () => {
+    for (const storedKey of [key, idKey, preferenceKey, passwordKey, LEGACY_TOKEN_KEY]) {
+      if (storedKey !== null) await SecureStore.deleteItemAsync(storedKey);
+    }
+  });
   // Images of this server's sessions kept on the device go with its credentials.
   forgetStoredImages(baseUrl);
 }

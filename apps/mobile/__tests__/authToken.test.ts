@@ -1,5 +1,6 @@
 import {
   clearAuthToken,
+  clearRejectedAuthToken,
   clearLegacyAuthState,
   clearStoredAuthState,
   copyAuthTokenToEndpoint,
@@ -283,5 +284,85 @@ describe('authToken', () => {
 
     expect(await unlockAuthTokenWithBiometrics(DOGFOOD)).toBe(false);
     expect(getAuthToken(DOGFOOD)).toBeNull();
+  });
+
+  describe('clearRejectedAuthToken', () => {
+    it('forgets a refused bearer in memory and in the keychain', async () => {
+      await setAuthToken(DOGFOOD, 'revoked-token', 'old-id');
+      await expect(clearRejectedAuthToken(DOGFOOD, 'revoked-token')).resolves.toBe(true);
+      expect(getAuthToken(DOGFOOD)).toBeNull();
+      expect(getAuthTokenId(DOGFOOD)).toBeNull();
+      expect(await hasStoredAuthToken(DOGFOOD)).toBe(false);
+    });
+
+    it('keeps the bearer minted after the refused request was sent', async () => {
+      // A request sent with the old bearer answers only after the operator
+      // unlocked again; its refusal must not remove the new device credential.
+      await setAuthToken(DOGFOOD, 'old-token', 'old-id');
+      await setAuthToken(DOGFOOD, 'new-token', 'new-id');
+      await expect(clearRejectedAuthToken(DOGFOOD, 'old-token')).resolves.toBe(false);
+      expect(getAuthToken(DOGFOOD)).toBe('new-token');
+      expect(getAuthTokenId(DOGFOOD)).toBe('new-id');
+      expect(await hasStoredAuthToken(DOGFOOD)).toBe(true);
+    });
+
+    it('does not let an in-flight delete remove a bearer written after it', async () => {
+      await setAuthToken(DOGFOOD, 'revoked-token', 'old-id');
+      let releaseDelete!: () => void;
+      mockDeleteItemAsync.mockImplementationOnce(async (key: string) => {
+        await new Promise<void>((resolve) => (releaseDelete = resolve));
+        secureStore.delete(key);
+      });
+      const clearing = clearRejectedAuthToken(DOGFOOD, 'revoked-token');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const writing = setAuthToken(DOGFOOD, 'new-token', 'new-id');
+      // Give the write every chance to land before the delete finishes.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      releaseDelete();
+      await Promise.all([clearing, writing]);
+
+      await clearAuthToken(null); // cold start: only the keychain survives
+      expect(await restoreUnprotectedAuthToken(DOGFOOD)).toBe(true);
+      expect(getAuthToken(DOGFOOD)).toBe('new-token');
+      expect(getAuthTokenId(DOGFOOD)).toBe('new-id');
+    });
+
+    it('does not let Face ID enrollment write a bearer past an in-flight delete', async () => {
+      mockHasHardwareAsync.mockResolvedValue(true);
+      mockIsEnrolledAsync.mockResolvedValue(true);
+      await setAuthToken(DOGFOOD, 'revoked-token', 'old-id');
+      let releaseDelete!: () => void;
+      mockDeleteItemAsync.mockImplementationOnce(async (key: string) => {
+        await new Promise<void>((resolve) => (releaseDelete = resolve));
+        secureStore.delete(key);
+      });
+      const clearing = clearRejectedAuthToken(DOGFOOD, 'revoked-token');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The re-unlock adopted a new bearer but its own write has not landed yet.
+      const writing = setAuthToken(DOGFOOD, 'new-token', 'new-id');
+      mockSetItemAsync.mockClear();
+      const enabling = enableBiometricUnlock(DOGFOOD);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      // Written now, the Face ID-protected bearer would be removed by the delete
+      // still pending ahead of it.
+      expect(mockSetItemAsync).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.stringContaining('new-token'),
+        expect.anything(),
+      );
+      releaseDelete();
+      await expect(enabling).resolves.toBe(true);
+      await Promise.all([clearing, writing]);
+      expect([...secureStore.values()].some((value) => value.includes('new-token'))).toBe(true);
+      mockHasHardwareAsync.mockResolvedValue(false);
+      mockIsEnrolledAsync.mockResolvedValue(false);
+    });
+
+    it('ignores a refusal from another server', async () => {
+      await setAuthToken(DOGFOOD, 'shared-token');
+      await expect(clearRejectedAuthToken(ONBOARDING, 'shared-token')).resolves.toBe(false);
+      expect(getAuthToken(DOGFOOD)).toBe('shared-token');
+    });
   });
 });

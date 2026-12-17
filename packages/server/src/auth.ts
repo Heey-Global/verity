@@ -336,12 +336,19 @@ export async function createAuthTokenRegistry(
       return { token, id };
     },
     async list(): Promise<PairedDevice[]> {
-      return (await store.listAuthTokens()).map((record) => ({
-        id: record.id,
-        label: record.label ?? null,
-        createdAt: record.createdAt ?? 0,
-        lastSeenAt: record.lastSeenAt ?? null,
-      }));
+      const now = Date.now();
+      // An expired browser session can no longer sign in and is never revived,
+      // so it is no paired device; listing it showed dead "Web browser" rows that
+      // read as duplicates. Its row stays until revoked; nothing is deleted here.
+      // Devices without an expiry are listed however long they have been unused.
+      return (await store.listAuthTokens())
+        .filter((record) => record.expiresAt == null || record.expiresAt > now)
+        .map((record) => ({
+          id: record.id,
+          label: record.label ?? null,
+          createdAt: record.createdAt ?? 0,
+          lastSeenAt: record.lastSeenAt ?? null,
+        }));
     },
     async rename(id, label): Promise<boolean> {
       return await store.renameAuthToken(id, label);

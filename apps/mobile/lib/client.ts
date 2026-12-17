@@ -5,7 +5,7 @@ import { browserFetch, getBrowserSession } from './browserSession';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { VerityClient, normalizeServerUrl } from '@verity/mobile';
 import { fetch as expoFetch } from 'expo/fetch';
-import { clearAuthToken, getAuthToken, getAuthTokenId } from './authToken';
+import { clearRejectedAuthToken, getAuthToken, getAuthTokenId } from './authToken';
 import { registerBranchesClientScope } from './branchesPrefetch';
 import { createPinnedFetch } from './pinnedTransport';
 import {
@@ -153,7 +153,7 @@ export async function setVerityBaseUrl(
 
 /** Build the API client for the current base URL, or `null` when none is set.
  *  Wired to the per-device bearer token (audit C1): `getToken` attaches it to
- *  every request, and a 401 from a gated route drops the stored token so the app
+ *  every request, and the auth gate refusing that token drops it so the app
  *  falls back to master-password re-auth. */
 export function createVerityClient(device: ClientDevice = 'phone'): VerityClient | null {
   if (isDemoMode()) {
@@ -211,8 +211,8 @@ export function createVerityClient(device: ClientDevice = 'phone'): VerityClient
           uploadFetch: identify(expoFetch as typeof fetch),
         }),
     getToken: () => getAuthToken(serverUrl),
-    onUnauthorized: () => {
-      void clearAuthToken(serverUrl);
+    onUnauthorized: (rejectedToken) => {
+      void clearRejectedAuthToken(serverUrl, rejectedToken);
     },
     connection: serverConnection.reporter(),
   });

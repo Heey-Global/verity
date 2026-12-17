@@ -179,17 +179,23 @@ export function registerSecretLifecycleRoutes(
     return { status: 'unlocked' as const, ...(browser ? { tokenId: auth?.tokenId } : auth) };
   };
 
-  // A paired app that already proved itself with its bearer keeps that bearer.
-  // Minting another one listed the same phone again after every manual unlock,
-  // while the replaced entry stayed behind as an inactive duplicate.
-  const existingDeviceAuth = (
+  // The credential a caller already holds for this route's kind of client: an
+  // app's device bearer on /secret/unlock, the browser session cookie on
+  // /secret/unlock/browser. A paired client that proves itself keeps that
+  // credential — minting another listed the same phone again after every
+  // manual unlock, with the replaced entry left behind as an inactive duplicate.
+  // The kinds never stand in for each other: an expiring browser session must
+  // not yield a device bearer that never expires, nor a device bearer a cookie.
+  const heldCredential = (
     request: FastifyRequest,
+    browser: boolean,
   ): { token: string; tokenId: string } | undefined => {
-    if (cookieCredential(request) !== undefined) return undefined;
-    const token = requestCredential(request);
-    const tokenId = deps.authRegistry?.resolveId(token);
+    const registry = deps.authRegistry;
+    const cookie = cookieCredential(request);
+    const token = browser ? cookie : cookie === undefined ? requestCredential(request) : undefined;
+    const tokenId = registry?.resolveId(token);
     if (token === undefined || tokenId === undefined) return undefined;
-    if (deps.authRegistry?.isBrowserToken(token) === true) return undefined;
+    if (registry?.isBrowserToken(token) !== browser) return undefined;
     return { token, tokenId };
   };
 
@@ -204,12 +210,8 @@ export function registerSecretLifecycleRoutes(
       return { error: 'secret store is not managed by this deployment' };
     }
     if (deps.devicePairing !== undefined) {
-      const existingDevice =
-        deps.authRegistry?.verify(requestCredential(request)) === true &&
-        (cookieCredential(request) === undefined ||
-          deps.authRegistry.isBrowserToken(requestCredential(request)));
       const bootstrap = request.headers['x-verity-pairing'];
-      if (!existingDevice && typeof bootstrap !== 'string') {
+      if (heldCredential(request, browser) === undefined && typeof bootstrap !== 'string') {
         reply.code(401);
         return { error: 'valid device pairing is required' };
       }
@@ -244,17 +246,19 @@ export function registerSecretLifecycleRoutes(
     }
     // Consume the one-shot bootstrap only after password verification, so an
     // unauthenticated guess cannot burn a valid pairing attempt.
-    if (deps.devicePairing !== undefined) {
-      const existingDevice =
-        deps.authRegistry?.verify(requestCredential(request)) === true &&
-        (cookieCredential(request) === undefined ||
-          deps.authRegistry.isBrowserToken(requestCredential(request)));
+    const held = heldCredential(request, browser);
+    // Whether this unlock is allowed to enroll a credential at all: a consumed
+    // pairing code, or no pairing in this deployment. Otherwise only the held
+    // credential authorizes it, and nothing new may be minted on its strength.
+    let mayEnroll = deps.devicePairing === undefined;
+    if (deps.devicePairing !== undefined && held === undefined) {
       const bootstrap = request.headers['x-verity-pairing'];
-      if (!existingDevice && !deps.devicePairing.consumeBootstrap(bootstrap as string)) {
+      if (!deps.devicePairing.consumeBootstrap(bootstrap as string)) {
         unlockThrottle.recordFailure(throttleIdentity);
         reply.code(401);
         return { error: 'valid device pairing is required' };
       }
+      mayEnroll = true;
     }
     unlockThrottle.recordSuccess(throttleIdentity);
     cipher.unlock(key);
@@ -268,19 +272,24 @@ export function registerSecretLifecycleRoutes(
     }
     // Enroll the device only after broker activation succeeds.
     deps.authRegistry?.enable();
-    const existingCookie = cookieCredential(request);
-    const existingId = deps.authRegistry?.resolveId(existingCookie);
+    // Re-read: the held credential may have been revoked while the password was
+    // derived and the broker activated. A revoked device must not come back with
+    // a fresh credential minted on the strength of the one just taken away.
+    const stillHeld = held === undefined ? undefined : heldCredential(request, browser);
+    if (stillHeld === undefined && !mayEnroll) {
+      // The store is open for everyone else by now; queued turns must not wait
+      // for an unrelated later unlock just because this caller was refused.
+      deps.recoverQueuedTurns('secret-unlock');
+      reply.code(401);
+      return { error: 'valid device pairing is required' };
+    }
     const auth =
-      browser &&
-      existingCookie !== undefined &&
-      existingId !== undefined &&
-      deps.authRegistry?.isBrowserToken(existingCookie)
-        ? { token: existingCookie, tokenId: existingId }
-        : browser && deps.authRegistry !== undefined
-          ? await deps.authRegistry
-              .mint(deviceLabel ?? null, true)
-              .then(({ token, id }) => ({ token, tokenId: id }))
-          : (existingDeviceAuth(request) ?? (await mintDeviceToken(deviceLabel)));
+      stillHeld ??
+      (browser && deps.authRegistry !== undefined
+        ? await deps.authRegistry
+            .mint(deviceLabel ?? null, true)
+            .then(({ token, id }) => ({ token, tokenId: id }))
+        : await mintDeviceToken(deviceLabel));
     if (browser && auth !== undefined) setBrowserSession(reply, auth.token);
     deps.recoverQueuedTurns('secret-unlock');
     return { status: 'unlocked' as const, ...(browser ? { tokenId: auth?.tokenId } : auth) };

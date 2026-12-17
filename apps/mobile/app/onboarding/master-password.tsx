@@ -23,7 +23,7 @@ import {
 } from '@verity/mobile';
 import { router, type Href, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -39,7 +39,8 @@ import {
   isBiometricUnlockEnabled,
   refreshBiometricUnlockSecret,
   setAuthToken,
-  unlockAuthTokenWithBiometrics,
+  readProtectedAuthToken,
+  type ProtectedAuthTokenRead,
 } from '../../lib/authToken';
 import { createVerityClient, getVerityBaseUrl } from '../../lib/client';
 import { KEYBOARD_BOTTOM_OFFSET } from '../../lib/keyboardOffsets';
@@ -51,9 +52,18 @@ import {
 import { deviceLabel } from '../../lib/deviceLabel';
 import { getServerProfile } from '../../lib/serverProfile';
 import { safeReturnTo } from '../../lib/safeReturnTo';
-import { Button } from '../../components/ui';
+import { Button, Text, TextField } from '../../components/ui';
 
 const NEXT = { href: '/onboarding/ai-backends' } as const;
+
+/** An inline error under the password field (docs/design-system.md § 5.3). */
+type FieldError = { title: string; message: string };
+
+const DEVICE_NOT_RECOGNIZED: FieldError = {
+  title: 'Device not recognized',
+  message:
+    'Your password was not checked: this server no longer knows this device. Pair it again with a new code from Settings → Devices on a device that is still signed in.',
+};
 const BACK = '/onboarding/server-url';
 
 export default function OnboardingMasterPassword() {
@@ -120,7 +130,7 @@ function MasterPasswordStep({
   const [status, setStatus] = useState<SecretStatus | undefined>(undefined);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [fieldError, setFieldError] = useState<string | undefined>(undefined);
+  const [fieldError, setFieldError] = useState<FieldError | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [fetchFailed, setFetchFailed] = useState(false);
   const [showBiometricConsent, setShowBiometricConsent] = useState(false);
@@ -128,6 +138,10 @@ function MasterPasswordStep({
   // The server refused this device before comparing the password; only a new
   // pairing code helps, so that way out is offered prominently.
   const [pairingRequired, setPairingRequired] = useState(false);
+  // Face ID did not release this device's bearer (cancelled, face not matched,
+  // keychain not readable yet). The device is still paired; sending the password
+  // without its bearer would only be refused as an unpaired device.
+  const [faceIdInterrupted, setFaceIdInterrupted] = useState(false);
 
   const refreshStatus = useCallback(() => {
     setFetchFailed(false);
@@ -197,7 +211,7 @@ function MasterPasswordStep({
     if (busy) return;
     const validation = validateMasterPassword(password, confirm);
     if (validation) {
-      setFieldError(validation);
+      setFieldError({ title: 'Choose another password', message: validation });
       return;
     }
     setFieldError(undefined);
@@ -225,9 +239,10 @@ function MasterPasswordStep({
           onUnlocked();
           return;
         }
-        setFieldError(
-          caught instanceof VerityApiError ? caught.message : 'Could not set the password.',
-        );
+        setFieldError({
+          title: 'Could not set the password',
+          message: caught instanceof VerityApiError ? caught.message : 'Try again.',
+        });
       })
       .finally(() => setBusy(false));
   };
@@ -235,14 +250,20 @@ function MasterPasswordStep({
   // With Face ID enabled the device bearer is stored only behind Face ID, and
   // /secret/unlock refuses a request without it before comparing the password.
   // Load it first so a correct password is never rejected as an unpaired device.
-  const loadProtectedBearer = async (pairingBootstrap: string | undefined): Promise<boolean> => {
+  const loadProtectedBearer = async (
+    pairingBootstrap: string | undefined,
+  ): Promise<ProtectedAuthTokenRead> => {
     const baseUrl = getVerityBaseUrl();
-    if (pairingBootstrap !== undefined || getAuthToken(baseUrl) !== null) return false;
-    if (!(await isBiometricUnlockEnabled(baseUrl))) return false;
-    return unlockAuthTokenWithBiometrics(baseUrl);
+    if (pairingBootstrap !== undefined || getAuthToken(baseUrl) !== null) return 'notProtected';
+    if (!(await isBiometricUnlockEnabled(baseUrl))) return 'notProtected';
+    return readProtectedAuthToken(baseUrl);
   };
 
-  const submitUnlock = () => {
+  // `skipFaceId` sends the password without the Face ID-protected bearer. It is
+  // the way out when the keychain item stays unreadable (for example after the
+  // Face ID enrollment changed): the server then reports an unpaired device and
+  // the form offers pairing again, instead of repeating a read that cannot succeed.
+  const submitUnlock = (skipFaceId = false) => {
     if (busy) return;
     setFieldError(undefined);
     setBusy(true);
@@ -251,15 +272,28 @@ function MasterPasswordStep({
       ? (getPairingBootstrap(profile.serverId) ?? undefined)
       : undefined;
     const deviceOnly = needsDeviceAuthorization;
-    void loadProtectedBearer(pairingBootstrap)
-      .catch(() => false)
-      .then(async (loaded) => {
+    void (
+      skipFaceId
+        ? Promise.resolve<ProtectedAuthTokenRead>('notProtected')
+        : loadProtectedBearer(pairingBootstrap)
+    )
+      .catch((): ProtectedAuthTokenRead => 'interrupted')
+      .then(async (read) => {
+        // The bearer is still on the device behind Face ID. Without it the server
+        // refuses the password as coming from an unpaired device, which used to
+        // send a paired device into "Pair again" and a second device entry.
+        if (read === 'interrupted') return 'faceIdInterrupted' as const;
+        setFaceIdInterrupted(false);
         // An open store needed only this device's bearer; the password has
         // nothing left to unlock, and an older Core would enroll a new device for it.
-        if (loaded && deviceOnly) return 'authorized' as const;
+        if (read === 'loaded' && deviceOnly) return 'authorized' as const;
         return client.unlockSecret(password, deviceLabel(), pairingBootstrap);
       })
       .then((res) => {
+        if (res === 'faceIdInterrupted') {
+          setFaceIdInterrupted(true);
+          return;
+        }
         if (res === 'authorized') {
           onUnlocked();
           return;
@@ -278,12 +312,18 @@ function MasterPasswordStep({
           setPairingRequired(pairing);
           setFieldError(
             pairing
-              ? 'This device is not authorized for this server. Pair it again with a new pairing code, then unlock.'
-              : 'Incorrect password.',
+              ? DEVICE_NOT_RECOGNIZED
+              : {
+                  title: 'Incorrect password.',
+                  message: 'Check the master password and try again.',
+                },
           );
           return;
         }
-        setFieldError(caught instanceof VerityApiError ? caught.message : 'Could not unlock.');
+        setFieldError({
+          title: 'Could not unlock',
+          message: caught instanceof VerityApiError ? caught.message : 'Try again.',
+        });
       })
       .finally(() => setBusy(false));
   };
@@ -309,7 +349,10 @@ function MasterPasswordStep({
             ])
               .then((results) => {
                 if (results.some((result) => result.status === 'rejected')) {
-                  setFieldError('Could not remove this device’s saved sign-in. Try pairing again.');
+                  setFieldError({
+                    title: 'Could not remove this device’s saved sign-in',
+                    message: 'Try pairing again.',
+                  });
                   return;
                 }
                 reset();
@@ -352,7 +395,9 @@ function MasterPasswordStep({
       <View style={styles.center}>
         {fetchFailed ? (
           <>
-            <Text style={styles.fetchError}>Could not reach Verity. Check the connection.</Text>
+            <Text variant="subtitle" style={styles.centered}>
+              Could not reach Verity. Check the connection.
+            </Text>
             <Button label="Retry" variant="secondary" onPress={refreshStatus} />
           </>
         ) : (
@@ -414,13 +459,21 @@ function MasterPasswordStep({
   // A distinct accessible name for the unlock action (the visible label is the
   // terse "Unlock"; screen readers get the fuller phrase — mirrors Settings).
   const submitA11yLabel = mode === 'set' ? 'Set master password' : 'Unlock secret store';
-  const submitAction = mode === 'set' ? submitInit : submitUnlock;
+  const submitAction = mode === 'set' ? submitInit : () => submitUnlock();
 
+  const unlocking = mode === 'unlock';
+  // Only a new pairing helps; unlocking again would ask for the same refused proof.
+  const pairingIsTheWayOut = unlocking && returnTo !== null && pairingRequired;
+  // The keyboard's return key must not bypass what the visible buttons refuse.
+  const submitFromKeyboard = () => {
+    if (password.length === 0 || pairingIsTheWayOut) return;
+    submitAction();
+  };
   const form = (
     <View style={styles.card}>
-      <Text style={styles.intro}>
+      <Text>
         {needsDeviceAuthorization
-          ? 'Enter the server master password to authorize this device for the selected Verity server.'
+          ? 'Enter the server master password to authorize this device for this Verity server.'
           : mode === 'set'
             ? 'This protects GitHub keys, signing keys, and service tokens stored on your Verity server. Choose a password you can keep safe; Verity cannot recover it.'
             : (restartExplanation ??
@@ -428,63 +481,70 @@ function MasterPasswordStep({
       </Text>
 
       {mode === 'set' ? (
-        <Text style={styles.guidance}>
+        <Text variant="subtitle">
           Use at least {MIN_MASTER_PASSWORD_LENGTH} characters and at least 5 different characters.
         </Text>
       ) : null}
 
-      <View style={styles.field}>
-        <Text style={styles.label}>Master password</Text>
-        <TextInput
-          style={styles.input}
-          value={password}
-          onChangeText={setPassword}
-          placeholder="••••••••"
-          placeholderTextColor={theme.colors.textFaint}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          spellCheck={false}
-          returnKeyType={mode === 'set' ? 'next' : 'done'}
-          accessibilityLabel="Master password"
-        />
-      </View>
+      <TextField
+        label="Master password"
+        value={password}
+        onChangeText={setPassword}
+        secret
+        {...(mode === 'set' ? {} : { onSubmitEditing: submitFromKeyboard })}
+        error={mode === 'set' ? undefined : fieldError}
+      />
 
       {mode === 'set' ? (
-        <View style={styles.field}>
-          <Text style={styles.label}>Confirm password</Text>
-          <TextInput
-            style={styles.input}
-            value={confirm}
-            onChangeText={setConfirm}
-            placeholder="••••••••"
-            placeholderTextColor={theme.colors.textFaint}
-            secureTextEntry
-            autoCapitalize="none"
-            autoCorrect={false}
-            spellCheck={false}
-            returnKeyType="done"
-            accessibilityLabel="Confirm password"
-          />
-        </View>
+        <TextField
+          label="Confirm password"
+          value={confirm}
+          onChangeText={setConfirm}
+          secret
+          onSubmitEditing={submitAction}
+          error={fieldError}
+        />
       ) : null}
 
-      {fieldError ? (
-        <Text style={styles.error} accessibilityRole="alert">
-          {fieldError}
+      {unlocking && faceIdInterrupted && !pairingIsTheWayOut ? (
+        <Text variant="subtitle">
+          Face ID did not confirm this device. Verity needs it to recognize this device before it
+          checks your password.
         </Text>
       ) : null}
 
-      <Button
-        label={submitLabel}
-        accessibilityLabel={submitA11yLabel}
-        loading={busy}
-        disabled={password.length === 0}
-        onPress={submitAction}
-        fullWidth
-      />
+      {pairingIsTheWayOut ? null : unlocking && faceIdInterrupted ? (
+        <Button
+          label="Try Face ID again"
+          icon="rotate-cw"
+          loading={busy}
+          disabled={password.length === 0}
+          onPress={submitAction}
+          fullWidth
+        />
+      ) : (
+        <Button
+          label={submitLabel}
+          accessibilityLabel={submitA11yLabel}
+          loading={busy}
+          disabled={password.length === 0}
+          onPress={submitAction}
+          fullWidth
+        />
+      )}
 
-      {mode === 'unlock' && onBiometricUnlock ? (
+      {unlocking && faceIdInterrupted && !pairingIsTheWayOut ? (
+        <Button
+          label="Continue without Face ID"
+          accessibilityLabel="Continue without Face ID; this device may need to be paired again"
+          variant="text"
+          disabled={busy || password.length === 0}
+          onPress={() => submitUnlock(true)}
+          fullWidth
+        />
+      ) : null}
+
+      {unlocking && onBiometricUnlock && !faceIdInterrupted && !pairingIsTheWayOut ? (
         <Button
           label="Unlock with Face ID"
           variant="secondary"
@@ -494,11 +554,11 @@ function MasterPasswordStep({
         />
       ) : null}
 
-      {mode === 'unlock' && returnTo !== null ? (
+      {unlocking && returnTo !== null ? (
         <Button
           label="Pair this device again"
           accessibilityLabel="Pair this device again with a new pairing code"
-          variant={pairingRequired ? 'secondary' : 'text'}
+          variant={pairingIsTheWayOut ? 'primary' : 'text'}
           disabled={busy}
           onPress={pairAgain}
           fullWidth
@@ -533,8 +593,10 @@ function DeviceAuthorizationScaffold({ children }: { children: ReactNode }) {
       keyboardDismissMode="interactive"
       bottomOffset={KEYBOARD_BOTTOM_OFFSET}
     >
-      <Text style={styles.authEyebrow}>Device authorization</Text>
-      <Text style={styles.title} accessibilityRole="header">
+      <Text variant="label" tone="default">
+        Device authorization
+      </Text>
+      <Text variant="display" accessibilityRole="header">
         Unlock Verity
       </Text>
       {children}
@@ -545,8 +607,10 @@ function DeviceAuthorizationScaffold({ children }: { children: ReactNode }) {
 function DoneNote({ message }: { message: string }) {
   return (
     <View style={styles.doneCard}>
-      <Text style={styles.donePill}>Unlocked</Text>
-      <Text style={styles.intro}>{message}</Text>
+      <Text variant="label" style={styles.donePill}>
+        Unlocked
+      </Text>
+      <Text>{message}</Text>
     </View>
   );
 }
@@ -566,25 +630,13 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing.lg,
     paddingBottom: theme.spacing.xl,
   },
-  authEyebrow: {
-    ...theme.typography.label,
-    color: theme.colors.text,
-  },
-  title: {
-    ...theme.typography.display,
-    color: theme.colors.text,
-  },
+  centered: { textAlign: 'center' },
   center: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 120,
     gap: theme.spacing.md,
-  },
-  fetchError: {
-    ...theme.typography.subtitle,
-    color: theme.colors.textMuted,
-    textAlign: 'center',
   },
   card: {
     gap: theme.spacing.sm,
@@ -601,7 +653,6 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.border,
   },
   donePill: {
-    ...theme.typography.label,
     alignSelf: 'flex-start',
     color: theme.colors.onAction,
     backgroundColor: theme.colors.action,
@@ -609,37 +660,5 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing.xs,
     borderRadius: theme.radius.pill,
     overflow: 'hidden',
-  },
-  intro: {
-    ...theme.typography.body,
-    color: theme.colors.text,
-  },
-  guidance: {
-    ...theme.typography.subtitle,
-    color: theme.colors.textMuted,
-  },
-  field: {
-    gap: theme.spacing.xs,
-  },
-  label: {
-    ...theme.typography.body,
-    fontFamily: theme.fonts.semibold,
-    color: theme.colors.textMuted,
-  },
-  input: {
-    fontFamily: theme.typography.body.fontFamily,
-    fontSize: theme.typography.body.fontSize,
-    minHeight: 44,
-    color: theme.colors.text,
-    paddingHorizontal: theme.spacing.md,
-    borderRadius: theme.radius.md,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.background,
-  },
-  error: {
-    ...theme.typography.body,
-    fontFamily: theme.fonts.semibold,
-    color: theme.colors.attention,
   },
 }));
