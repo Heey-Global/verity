@@ -106,10 +106,8 @@ async function enrollBrowserInvitation(code: string, identity?: ServerIdentity):
     deviceLabel: 'Web browser',
     ...(installation ? { installation } : {}),
   });
-  const established = await refreshBrowserSession();
-  if (!established) throw new Error('The browser session could not be established.');
-  if (installation && server)
-    await browserInstallationKeys.markInstallationBound(server.serverId, established.tokenId);
+  if (!(await refreshBrowserSession()))
+    throw new Error('The browser session could not be established.');
 }
 
 /** Signed identity checks bind the pasted code to this Core; they cannot replace trusted TLS. */

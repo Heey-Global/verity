@@ -197,8 +197,9 @@ test('a browser profile proves the same installation each time it pairs', async 
       proofs.push(body.installation.publicKey);
     }
     expect(proofs[1]).toBe(proofs[0]);
-    // Proven at pairing, so the launch-time binding has nothing left to do.
-    expect(stored.get(`verity.installationKeyBound.v1.${serverId}`)).toBe(session.tokenId);
+    // Not marked bound: a proof the server could not verify is dropped, and only
+    // the launch-time binding learns whether the key was kept.
+    expect(stored.has(`verity.installationKeyBound.v1.${serverId}`)).toBe(false);
   } finally {
     announceProofs = false;
     Reflect.deleteProperty(globalThis, 'localStorage');

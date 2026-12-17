@@ -130,7 +130,9 @@ it('proves the installation with a device-only Keychain key when the server take
   expect(mockSecureOptions.get('verity.installationKey.v1.server-id')).toEqual({
     keychainAccessible: 'after-first-unlock-this-device-only',
   });
-  expect(mockSecureItems.get('verity.installationKeyBound.v1.server-id')).toBe('device-id');
+  // Not marked bound: only the server knows whether it kept the key, and the
+  // launch-time binding asks it.
+  expect(mockSecureItems.has('verity.installationKeyBound.v1.server-id')).toBe(false);
 });
 
 it('enrolls a device even when an installer bootstrap is retained for the same server', async () => {

@@ -503,7 +503,8 @@ function DeviceRow({
       ? pendingPairingLabel(device.pendingUntil)
       : deviceActivityLabel(device);
   // Still valid and removable like any other; the mark only draws the eye.
-  const inactive = !isPendingPairing(device) && isInactiveDevice(device);
+  // The device asking is in use right now, whatever its last stamp says.
+  const inactive = !isPendingPairing(device) && !device.isCurrent && isInactiveDevice(device);
   const icon = iconForDevice(device.label);
   const kind = icon === 'globe' ? 'Web Browser' : 'App';
   return (

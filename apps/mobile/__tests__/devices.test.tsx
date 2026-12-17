@@ -493,3 +493,18 @@ it('never lists the device asking as pending, even before its first request is r
   expect(screen.getByText('App · Activity unknown')).toBeOnTheScreen();
   expect(screen.queryByText('Pending pairing')).not.toBeOnTheScreen();
 });
+
+it('never marks the device asking as inactive, whatever its last stamp says', async () => {
+  mockList.mockResolvedValue([
+    {
+      id: 'current',
+      label: 'iPhone',
+      createdAt: PAIRED_AT,
+      lastSeenAt: Date.now() - 120 * 86_400_000,
+      isCurrent: true,
+    },
+  ]);
+  await render(<DevicesScreen />);
+  expect(await screen.findByText('This device')).toBeOnTheScreen();
+  expect(screen.queryByText('Inactive')).not.toBeOnTheScreen();
+});
