@@ -665,3 +665,15 @@ it('accounts for checkpoint-named directories and bounds active directory descri
   expect(usage.lastComplete?.unreadable).toBe(1);
   expect(usage.lastComplete?.unknownBytes).toBeGreaterThanOrEqual(65536);
 });
+it('restores a root cursor after separately accounted checkpoint files', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'resume-root-'));
+  directories.push(root);
+  for (const name of ['storage-history.json', 'z1', 'z2', 'z3'])
+    writeFileSync(join(root, name), 'data');
+  const options = { root, persist: true, entryBudget: 1, continueAfterMs: 0 };
+  await new DataVolumeUsage(options).runOnce();
+  const resumed = new DataVolumeUsage(options);
+  await resumed.runOnce();
+  expect(resumed.diagnostics().checkpointIssue).toBeUndefined();
+  expect(resumed.progress()?.entries).toBe(2);
+});

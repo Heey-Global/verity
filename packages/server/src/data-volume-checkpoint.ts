@@ -43,6 +43,12 @@ const schema = z.object({
     .max(512),
 });
 export const volumeFile = 'volume-scan.json';
+export const checkpoints = [
+  volumeFile,
+  'runner-cache-cycle.json',
+  'session-storage-cycle.json',
+  'storage-history.json',
+];
 export async function restoreVolume(
   root: string,
   categories: Round['categories'],
@@ -65,11 +71,17 @@ export async function restoreVolume(
       linked.add(id);
     }
   // Checkpoints are only taken before the next entry or during a listing.
+  const first = data.stack[0]!;
+  // Private checkpoint files advance the root cursor without contributing to usage.
+  const excluded = checkpoints.filter((name) => {
+    const i = first.names?.indexOf(name) ?? -1;
+    return i >= 0 && i < first.next;
+  }).length;
   const leaf = data.stack.at(-1)!;
   if (
     (leaf.names && leaf.next >= leaf.names.length) ||
     (!leaf.names && !leaf.listingRetry) ||
-    data.stack.reduce((sum, f) => sum + f.next, 0) > data.entries
+    data.stack.reduce((sum, f) => sum + f.next, 0) > data.entries + excluded
   )
     throw new Error('Inconsistent traversal checkpoint');
   const stack: Round['stack'] = [];

@@ -1,5 +1,5 @@
 import { VolumeAttribution, type Attribution } from './data-volume-attribution.js';
-import { restoreVolume, saveVolume, volumeFile } from './data-volume-checkpoint.js';
+import { restoreVolume, saveVolume, checkpoints } from './data-volume-checkpoint.js';
 import { constants } from 'node:fs';
 import { open, type FileHandle, lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -39,12 +39,6 @@ type Category = (typeof REGENERABLE)[number] | (typeof PROTECTED)[number] | 'unk
 
 /** Most entries one run visits, independent of its time budget. */
 const ENTRY_BUDGET = 250_000;
-const checkpoints = [
-  volumeFile,
-  'runner-cache-cycle.json',
-  'session-storage-cycle.json',
-  'storage-history.json',
-];
 const TIME_BUDGET_MS = 20_000;
 /** Spacing of the follow-up runs while a round is unfinished. */
 const CONTINUE_AFTER_MS = 15 * 60_000;
