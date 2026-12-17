@@ -10,6 +10,7 @@ import type { DockerClient } from '../docker.js';
 /** Directory under the Updater-owned managed root that keeps retired Servers' logs. */
 const RETIRED_SERVER_LOG_DIR = 'server-logs';
 /** A retired generation's logs leave with its container; keep the last few. */
+const TRUNCATED = '[earlier lines omitted]\n';
 const KEEP = 2;
 const WINDOW_MS = 24 * 60 * 60_000;
 /** The Engine logs endpoint returns at most this many lines per read. */
@@ -61,11 +62,20 @@ export async function archiveRetiredServerLogs(options: {
       const bytes = Buffer.from(sanitizeDiagnostic(raw));
       // Redaction may expand short credentials. Drop a partial leading line
       // rather than splitting a UTF-8 character or a redaction marker.
-      const start = bytes.length > 65536 ? bytes.indexOf(10, bytes.length - 65536 - 1) + 1 : 0;
+      const start =
+        bytes.length > 65536
+          ? bytes.indexOf(10, bytes.length - 65536 + TRUNCATED.length - 1) + 1
+          : 0;
       const safe = bytes.length <= 65536 ? bytes : bytes.subarray(start || bytes.length);
       if (!safe.length) return;
       try {
-        await fs.writeFile(temporary, safe, { mode: 0o600, flag: 'wx' });
+        await fs.writeFile(
+          temporary,
+          start ? Buffer.concat([Buffer.from(TRUNCATED), safe]) : safe,
+          { mode: 0o600, flag: 'wx' },
+        );
+        // Leftovers fill spare slots only, even when archived after bootstrap.
+        if (options.leftover) await fs.utimes(temporary, 0, 0);
         await rename(temporary, target);
         await prune(pinned, target);
       } finally {
@@ -85,13 +95,20 @@ async function archiveFiles(dir: string) {
     if (!name.endsWith('.log') || !NAME.test(name.slice(0, -'.log'.length))) continue;
 
     const info = await lstat(join(dir, name));
-    if (info.isFile() && info.nlink === 1) files.push({ name, modified: info.mtimeMs });
+    if (info.isFile() && info.nlink === 1)
+      files.push({
+        name,
+        modified: info.mtimeMs,
+        generation: Number(/-g(\d+)\.log$/u.exec(name)?.[1] ?? 0),
+      });
   }
   return files;
 }
 async function prune(dir: string, written: string) {
   const files = (await archiveFiles(dir)).filter((file) => join(dir, file.name) !== written);
-  files.sort((a, b) => b.modified - a.modified);
+  files.sort((a, b) =>
+    a.generation && b.generation ? b.generation - a.generation : b.modified - a.modified,
+  );
   for (const file of files.slice(KEEP - 1)) await rm(join(dir, file.name), { force: true });
 }
 
@@ -149,7 +166,11 @@ function project(server: string, raw: string) {
     });
   }
   if (!entries.length) return;
-  return { server, entries: entries.slice(-250), truncated: entries.length > 250 };
+  return {
+    server,
+    entries: entries.slice(-250),
+    truncated: raw.startsWith(TRUNCATED) || raw.endsWith('\n[truncated]\n') || entries.length > 250,
+  };
 }
 
 async function archives(dir: string) {

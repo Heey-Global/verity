@@ -332,10 +332,37 @@ async function openRoot(root: string): Promise<FileHandle> {
   return directory;
 }
 
-async function readPinned(root: string): Promise<UpdateJournal | null> {
+export async function archivedIncumbent(rootPath: string, current: UpdateJournal) {
+  const directory = await openRoot(rootPath);
+  try {
+    const root = `/proc/self/fd/${directory.fd}`;
+    for (let g = current.generation - 1; g > 0; g--) {
+      const prior = await readPinned(root, 'update-journal-g' + String(g) + '.json');
+      if (!prior || prior.generation !== g || prior.deploymentId !== current.deploymentId)
+        return undefined;
+      if (['completed', 'committed', 'reconciling-companions'].includes(prior.phase)) {
+        const name = 'verity-managed-server-g' + String(g);
+        return prior.targetDigest === current.previousDigest &&
+          prior.candidate?.containerName === name
+          ? name
+          : undefined;
+      }
+      if (
+        !['failed', 'rolled-back'].includes(prior.phase) ||
+        prior.previousDigest !== current.previousDigest
+      )
+        return undefined;
+    }
+    return 'verity-managed-server';
+  } finally {
+    await directory.close();
+  }
+}
+
+async function readPinned(root: string, name = UPDATE_JOURNAL_FILE): Promise<UpdateJournal | null> {
   let file: FileHandle;
   try {
-    file = await open(join(root, UPDATE_JOURNAL_FILE), constants.O_RDONLY | constants.O_NOFOLLOW);
+    file = await open(join(root, name), constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
@@ -628,6 +655,8 @@ const TERMINAL_PHASES: readonly UpdatePhase[] = ['completed', 'rolled-back', 'fa
 
 // Keep the journal driving the retired Server's standby directive until Docker
 // confirms its disappearance. All admission paths archive under this same lease.
+export const rollbackTargetPrefix = (generation: number) =>
+  '.rollback-target-g' + String(generation) + '-';
 const retirementFence = (generation: number) => '.retiring-g' + String(generation);
 export async function setRetirementPending(root: string, generation: number, pending: boolean) {
   const path = join(root, retirementFence(generation));
@@ -668,6 +697,9 @@ export async function archiveUpdateJournal(
       join(root, UPDATE_JOURNAL_FILE),
       join(root, `update-journal-g${String(current.generation)}.json`),
     );
+    for (const entry of await readdir(root))
+      if (entry.startsWith(rollbackTargetPrefix(current.generation)))
+        await rmdir(join(root, entry)).catch(() => undefined);
     await syncDirectory(root);
     return current;
   } finally {
@@ -738,4 +770,48 @@ export function journalBusy(error: unknown) {
     error instanceof RetirementPendingError ||
     (error instanceof Error && error.message.includes('owns the update journal'))
   );
+}
+
+// Caller holds the journal lease through Docker reconciliation and verification.
+export async function replaceRecoveredServer(
+  rootPath: string,
+  expected: UpdateJournal,
+  id: string,
+  phase:
+    | 'standby'
+    | 'quiescing-old'
+    | 'handing-off-key'
+    | 'activating-candidate'
+    | 'checking-candidate'
+    | 'draining-gateway'
+    | 'switching-gateway'
+    | 'observing-candidate'
+    | 'rolled-back'
+    | 'completed'
+    | 'committed'
+    | 'reconciling-companions',
+) {
+  const directory = await openRoot(rootPath);
+  try {
+    const root = `/proc/self/fd/${directory.fd}`;
+    const current = await readPinned(root);
+    if (
+      current?.phase !== phase ||
+      current.checksum !== expected.checksum ||
+      !current.candidate ||
+      id === (phase === 'rolled-back' ? current.candidate.containerId : current.previousContainerId)
+    )
+      throw new Error('Journal changed during recovery');
+    const next = seal({
+      ...bodyOf(current),
+      ...(phase === 'rolled-back'
+        ? { previousContainerId: id }
+        : { candidate: { ...current.candidate, containerId: id } }),
+      updatedAt: new Date().toISOString(),
+    });
+    if (!parseUpdateJournal(next)) throw new Error('Invalid replacement identity');
+    await replacePinned(root, next);
+  } finally {
+    await directory.close();
+  }
 }

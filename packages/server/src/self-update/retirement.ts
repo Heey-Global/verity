@@ -18,6 +18,7 @@ import {
 
 type Engine = Pick<
   DockerClient,
+  | 'setContainerRestartPolicy'
   | 'listContainers'
   | 'inspectContainer'
   | 'containerLogs'
@@ -113,8 +114,12 @@ export async function retireServers(
     (journal.phase === 'committed' || inventory.some((item) => item.id === active.containerId))
   )
     return;
-  // Archive the immediate predecessor last, so older evidence cannot displace it.
-  inventory.sort((a, b) => Number(a.id === previous) - Number(b.id === previous));
+  // Reserve the newest slot before allowing leftovers to fill empty slots.
+  inventory.sort(
+    (a, b) =>
+      Number(b.id === previous) - Number(a.id === previous) ||
+      Number(b.labels?.['verity.generation'] ?? 0) - Number(a.labels?.['verity.generation'] ?? 0),
+  );
   for (const item of inventory) {
     const name = item.names?.[0];
     const match = name && serverName.exec(name);
@@ -180,7 +185,13 @@ export async function retireServers(
         old.labels?.['verity.generation'] !== match[1]
       )
         return;
-      if (!old.running && (old.status === 'exited' || old.status === 'dead')) return 'stopped';
+      if (
+        !old.running &&
+        (old.status === 'exited' ||
+          old.status === 'dead' ||
+          (item.id === previous && old.status === 'created'))
+      )
+        return 'stopped';
       if (
         item.id === previous &&
         old.running &&
@@ -189,11 +200,23 @@ export async function retireServers(
         old.startedAt
       ) {
         await assertSinglePredecessor(docker, journal.deploymentId, previous, liveId);
+        // Older updaters could commit without disabling predecessor restarts.
+        // Leave the running process untouched until it confirms standby.
+        if (old.restartPolicy !== 'no' && docker.setContainerRestartPolicy) {
+          await docker.setContainerRestartPolicy(previous, { name: 'no', maximumRetryCount: 0 });
+          if ((await docker.inspectContainer(previous)).restartPolicy !== 'no') return;
+        }
         const operation = generationOperationId(journal.generation);
         if (confirmedStart === undefined) {
           // An earlier answer might belong to a responder which has since
           // disappeared. Require another poll after proving uniqueness.
-          if (standby.acknowledged(operation) !== 'quiesced') return;
+          if (standby.acknowledged(operation) !== 'quiesced') {
+            if (!old.env?.includes('VERITY_EARLY_STANDBY=1'))
+              log(
+                'Server retirement pending: legacy predecessor has not confirmed standby. Verify the active Server before retiring the predecessor.',
+              );
+            return;
+          }
           standby.discard();
           standby.request(operation, 'quiesced');
           for (let n = 0; n < 10 && standby.acknowledged(operation) !== 'quiesced'; n++)

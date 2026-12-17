@@ -83,6 +83,8 @@ export interface UpdateCutoverDeps {
   readonly observeCandidate: (state: CutoverState) => Promise<void>;
   /** Best-effort cleanup that runs only after `committed` is durable. */
   readonly retireOld: (state: CutoverState) => Promise<void>;
+  /** Leave observation retryable when there is no longer a rollback target. */
+  readonly verifyRollbackTarget?: (state: CutoverState) => Promise<void>;
   readonly quiesceCandidate: (state: CutoverState) => Promise<void>;
   readonly activateOld: (state: CutoverState) => Promise<void>;
   readonly switchGatewayToOld: (state: CutoverState) => Promise<void>;
@@ -125,6 +127,7 @@ async function resumeRollback(
 ): Promise<CutoverState> {
   let state = initial;
   if (state.phase === 'rollback-quiescing-candidate') {
+    await deps.verifyRollbackTarget?.(state);
     await deps.quiesceCandidate(state);
     state = await deps.store.transition(state.phase, 'rollback-activating-old');
   }
@@ -154,6 +157,9 @@ async function resumeExclusive(deps: UpdateCutoverDeps): Promise<CutoverState> {
   if (ROLLBACK_PHASES.has(state.phase)) return resumeRollback(deps, state);
 
   try {
+    // A resumed gateway transition can now refer to a restarted or rebuilt process.
+    if (state.phase === 'draining-gateway' || state.phase === 'switching-gateway')
+      await deps.candidateReady(state);
     if (state.phase === 'standby') state = await deps.store.transition('standby', 'quiescing-old');
     if (state.phase === 'quiescing-old') {
       await deps.quiesceOld(state);
@@ -187,6 +193,12 @@ async function resumeExclusive(deps: UpdateCutoverDeps): Promise<CutoverState> {
     const current = await deps.store.read();
     validateState(current);
     if (current.phase === 'standby' || current.phase === 'quiescing-old') throw error;
+    try {
+      await deps.verifyRollbackTarget?.(current);
+    } catch {
+      // Keep the original observation failure visible while rollback is unsafe.
+      throw error;
+    }
     const rollback = await beginRollback(deps.store, current);
     try {
       await resumeRollback(deps, rollback);

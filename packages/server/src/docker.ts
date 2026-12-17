@@ -2173,6 +2173,7 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
         });
       }
       const labels = parseDockerLabels(json.Config?.Labels);
+      const { StartedAt: startedAt, FinishedAt: finishedAt } = json.State ?? {};
       const deviceCount = dockerDeviceCount(
         json.HostConfig?.Devices,
         json.HostConfig?.DeviceRequests,
@@ -2184,12 +2185,8 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
                 .map(([name, value]) => {
                   if (typeof value !== 'object' || value === null) return undefined;
                   const ipAddress = (value as { IPAddress?: unknown }).IPAddress;
-                  return [
-                    name,
-                    {
-                      ...(typeof ipAddress === 'string' && ipAddress !== '' ? { ipAddress } : {}),
-                    },
-                  ] as const;
+                  const valid = typeof ipAddress === 'string' && ipAddress !== '';
+                  return [name, valid ? { ipAddress } : {}] as const;
                 })
                 .filter((entry): entry is readonly [string, { ipAddress?: string }] =>
                   Array.isArray(entry),
@@ -2212,8 +2209,8 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
           : {}),
         id: json.Id,
         running: json.State?.Running === true,
-        ...(json.State?.StartedAt ? { startedAt: json.State.StartedAt } : {}),
-        ...(json.State?.FinishedAt ? { finishedAt: json.State.FinishedAt } : {}),
+        ...(typeof startedAt === 'string' && startedAt ? { startedAt } : {}),
+        ...(typeof finishedAt === 'string' && finishedAt ? { finishedAt } : {}),
         ...(typeof json.State?.ExitCode === 'number' ? { exitCode: json.State.ExitCode } : {}),
         ...(typeof json.Config?.Image === 'string' ? { image: json.Config.Image } : {}),
         ...(typeof json.Image === 'string' ? { imageId: json.Image } : {}),

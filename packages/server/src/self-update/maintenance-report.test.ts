@@ -144,4 +144,15 @@ it('retains the most recent complete lines when redaction expands the archive', 
   expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(65536);
   expect(kept).not.toContain('A=x');
   expect(kept).toContain('ENOSPC');
+  expect((await readMaintenanceReport(root)).retiredServers[0]?.truncated).toBe(true);
+});
+
+it('preserves Docker byte truncation even with one projected entry', async () => {
+  await archiveRetiredServerLogs({
+    managedRoot: root,
+    docker: { containerLogs: async () => line + '\n[truncated]\n' },
+    containerName: 'verity-managed-server',
+    containerId: 'old',
+  });
+  expect((await readMaintenanceReport(root)).retiredServers[0]?.truncated).toBe(true);
 });

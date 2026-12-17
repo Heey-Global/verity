@@ -14,6 +14,7 @@ import { createStandbyExchange, type StandbyExchange } from './standby-directive
 import {
   acknowledgeUpdaterStandby,
   readUpdaterStandby,
+  requestUpdaterOperation,
   startUpdaterStatusServer,
   UpdaterRequestError,
   type UpdaterStatusServer,
@@ -28,7 +29,7 @@ const PREVIOUS = 'e'.repeat(64);
 const servers: UpdaterStatusServer[] = [];
 afterEach(async () => Promise.all(servers.splice(0).map((server) => server.close())));
 
-async function fixture(options: { standby?: StandbyExchange } = {}) {
+async function fixture(options: { standby?: StandbyExchange; recovering?: () => boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'verity-updater-standby-'));
   const managedRoot = join(root, 'managed-deployment');
   await mkdir(managedRoot, { mode: 0o700 });
@@ -39,6 +40,7 @@ async function fixture(options: { standby?: StandbyExchange } = {}) {
     token,
     managedRoot,
     ...(options.standby === undefined ? {} : { standby: options.standby }),
+    ...(options.recovering ? { recovering: options.recovering } : {}),
     onOperationAccepted: () => undefined,
   });
   servers.push(server);
@@ -331,4 +333,17 @@ describe('the standby directive over the Updater control boundary', () => {
       UpdaterRequestError,
     );
   });
+});
+
+it('publishes standby while startup recovery still blocks new updates', async () => {
+  const { socketPath, token } = await fixture({ recovering: () => true });
+  await expect(readUpdaterStandby({ socketPath, token })).resolves.toBeNull();
+  await expect(
+    requestUpdaterOperation({
+      socketPath,
+      token,
+      idempotencyKey: 'early',
+      targetDigest: image('b'),
+    }),
+  ).rejects.toMatchObject({ status: 503, code: 'unavailable' });
 });

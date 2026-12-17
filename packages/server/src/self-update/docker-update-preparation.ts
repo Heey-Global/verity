@@ -124,6 +124,7 @@ function activationEnvironment(
   const overrides = new Map<string, string>([
     ['VERITY_CONTROL_PLANE_HOLDER_ID', name],
     ['VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION', '1'],
+    ['VERITY_EARLY_STANDBY', '1'],
     ['VERITY_UPDATE_ID', generationOperationId(journal.generation)],
   ]);
   const targetVersion = imageEnvironment.find((entry) =>
@@ -223,6 +224,14 @@ export async function dockerUpdatePreparation(
   const ensureStandby = async (journal: UpdateJournal): Promise<StandbyCandidate> => {
     const name = candidateName(journal, STANDBY_ROLE);
     const imageEnvironment = await candidateImageEnv(journal);
+    const recoverable = (status: string | undefined) =>
+      status === 'created' ||
+      status === 'running' ||
+      (status === 'exited' &&
+        (journal.phase === 'standby' ||
+          journal.phase === 'quiescing-old' ||
+          journal.phase === 'handing-off-key' ||
+          journal.phase === 'activating-candidate'));
     const existingId = await findNamed(docker, name);
     if (existingId !== null) {
       const existing = await docker.inspectContainer(existingId);
@@ -236,10 +245,10 @@ export async function dockerUpdatePreparation(
       if (
         !exactCandidate(existing, journal, STANDBY_ROLE) ||
         !managedContainerMatchesSpec(existing, desired, imageEnvironment, ...CANDIDATE_MATCH) ||
-        !['created', 'running'].includes(existing.status ?? '')
+        !recoverable(existing.status)
       )
         throw new Error('reserved standby name is occupied by a conflicting container');
-      if (existing.status === 'created') await docker.startContainer(existing.id);
+      if (existing.status !== 'running') await docker.startContainer(existing.id);
       return { containerId: existing.id, containerName: name };
     }
     const desired = {
@@ -262,10 +271,10 @@ export async function dockerUpdatePreparation(
       if (
         !exactCandidate(winner, journal, STANDBY_ROLE) ||
         !managedContainerMatchesSpec(winner, desired, imageEnvironment, ...CANDIDATE_MATCH) ||
-        !['created', 'running'].includes(winner.status ?? '')
+        !recoverable(winner.status)
       )
         throw new Error('standby create conflict belongs to another operation', { cause: error });
-      if (winner.status === 'created') await docker.startContainer(winner.id);
+      if (winner.status !== 'running') await docker.startContainer(winner.id);
       return { containerId: winner.id, containerName: name };
     }
   };

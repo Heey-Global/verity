@@ -104,6 +104,7 @@ import {
   createServerUpdateController,
   createStandbyDirectiveClient,
   type AgentSeedProvenanceClient,
+  type StandbyDirectiveClient,
 } from './self-update/server-update-controller.js';
 import { startStandbyFollower, type StandbyFollowerLoop } from './self-update/standby-follower.js';
 import { createStandbyLifecycle, type ServingStack } from './self-update/standby-lifecycle.js';
@@ -337,11 +338,14 @@ let cleanupStartup: () => Promise<void> = () => Promise.resolve();
  * proves exclusive process ownership. Absent, the fence is not claimed at all,
  * preserving older deployment behaviour.
  */
-async function claimControlPlane(databaseUrl: string): Promise<ClaimedControlPlane | undefined> {
+async function claimControlPlane(
+  databaseUrl: string,
+  client: StandbyDirectiveClient | undefined,
+): Promise<ClaimedControlPlane | undefined> {
   const holderId = process.env.VERITY_CONTROL_PLANE_HOLDER_ID?.trim();
   if (holderId === undefined || holderId.length === 0) return undefined;
+  const operationId = process.env.VERITY_UPDATE_ID?.trim();
   if (process.env.VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION === '1') {
-    const operationId = process.env.VERITY_UPDATE_ID?.trim();
     if (operationId === undefined || operationId.length === 0)
       throw new Error('VERITY_UPDATE_ID is required while waiting for activation');
     await waitForActivationGate(operationId);
@@ -351,6 +355,15 @@ async function claimControlPlane(databaseUrl: string): Promise<ClaimedControlPla
     process.exit(1);
   };
   const processLock = await openControlPlaneProcessLock({
+    ...(client && operationId
+      ? {
+          startupStandby: {
+            client,
+            operationId,
+            legacyUpdater: process.env.VERITY_EARLY_STANDBY !== '1',
+          },
+        }
+      : {}),
     connectionString: databaseUrl,
     waitForActivation: process.env.VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION === '1',
     onLost: (error) => {
@@ -782,7 +795,7 @@ async function main(): Promise<void> {
   const startServingStack = async (input: {
     adoptedSecretKeyMaterial?: string;
   }): Promise<ServingStack> => {
-    const controlPlane = await claimControlPlane(databaseUrl);
+    const controlPlane = await claimControlPlane(databaseUrl, standbyDirectiveClient);
     await stopStartupIfRequested();
     // Only now: holding the generation is what earns this process the right to
     // the key. The wait is a grace window for a read already in flight, not a
