@@ -654,3 +654,14 @@ it.runIf(process.platform === 'linux')(
     }
   },
 );
+it('accounts for checkpoint-named directories and bounds active directory descriptors', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'bounded-volume-'));
+  directories.push(root);
+  const dir = join(root, 'runner-cache-cycle.json');
+  mkdirSync(join(dir, ...Array(70).fill('x')), { recursive: true });
+  writeFileSync(join(dir, 'payload'), Buffer.alloc(65536, 1));
+  const usage = new DataVolumeUsage({ root, persist: true });
+  await usage.runOnce();
+  expect(usage.lastComplete?.unreadable).toBe(1);
+  expect(usage.lastComplete?.unknownBytes).toBeGreaterThanOrEqual(65536);
+});

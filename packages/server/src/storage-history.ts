@@ -122,7 +122,7 @@ export function forecast(hours: Hour[], now: number): z.infer<typeof trend> {
       s.reserve !== last.reserve ||
       s.busy ||
       s.at >= window[0]!.at ||
-      window[0]!.at - s.at > 24 * hour
+      window[0]!.at - s.at > 30 * hour
     )
       break;
     window.unshift(s);
@@ -393,7 +393,11 @@ export class StorageHistory {
       const host = hostSamples(sample.disk);
       const reserveAlert =
         host.some((r) => (r.headroom ?? 0) < 0 || (r.inodeHeadroom ?? 0) < 0) ||
-        sample.disk.belowReserve;
+        sample.disk.belowReserve === true
+          ? true
+          : host.length === 5 && sample.disk.belowReserve === false
+            ? false
+            : null;
       return historySchema.parse({
         observedAt: new Date(now).toISOString(),
         capacity: sample.disk,

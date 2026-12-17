@@ -67,7 +67,7 @@ A warning requires strictly decreasing free space across at least three
 comparable complete observations over at least 24 hours, completed maintenance
 in two separate hourly buckets, and estimated time to reserve of at most
 168 hours. Active build samples, missing coverage and incompatible volumes
-break comparison. A complete sample older than 24 hours is stale. An unfinished
+break comparison. Adjacent observations allow up to 30 hours for daily scheduling jitter. A complete sample older than 24 hours is stale. An unfinished
 volume round older than 24 hours is flagged for investigation.
 
 The journal retains at most 720 UTC hourly buckets for 30 days, up to 4 MiB.

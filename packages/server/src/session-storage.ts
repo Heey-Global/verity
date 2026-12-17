@@ -878,6 +878,7 @@ export class SessionStorage {
           if (skipped) break;
         } catch (error) {
           skipped = !this.visited.has('retry:' + key);
+          if (!skipped) this.visited.add(JSON.stringify([project.id, null, null, 'deferred']));
           if (!checkpoint && skipped) throw error;
           report.blockers.push({
             path: session.worktree,
@@ -888,6 +889,8 @@ export class SessionStorage {
           if (signal.aborted)
             report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
           const retry = 'retry:' + key;
+          if ((skipped || signal.aborted) && this.visited.has(retry))
+            this.visited.add(JSON.stringify([project.id, null, null, 'deferred']));
           this.visited.add((skipped || signal.aborted) && !this.visited.has(retry) ? retry : key);
         }
       }

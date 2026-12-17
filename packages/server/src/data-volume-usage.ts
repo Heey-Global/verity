@@ -220,7 +220,8 @@ export class DataVolumeUsage {
             let bytes = 0;
             for (const name of checkpoints) {
               try {
-                bytes += (await lstat(join(this.deps.root, name))).blocks * 512;
+                const entry = await lstat(join(this.deps.root, name));
+                if (entry.isFile() && entry.nlink === 1) bytes += entry.blocks * 512;
               } catch (error) {
                 if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
               }
@@ -346,6 +347,14 @@ export class DataVolumeUsage {
         let rejected = false;
         while (handles.length < round.stack.length) {
           const i = handles.length;
+          // Bound descriptor use even with a hostile directory hierarchy.
+          if (i >= 64) {
+            round.unreadable++;
+            for (let d = round.stack.length - 1; d >= i; d--) round.attribution.close(d);
+            round.stack.length = i;
+            rejected = true;
+            break;
+          }
           const frame = round.stack[i]!;
           const location = i
             ? join(fdPath(handles[i - 1]!), frame.segments[i - 1]!)
@@ -425,18 +434,29 @@ export class DataVolumeUsage {
           return;
         }
         const name = top.names[top.next++]!;
-        if (this.deps.persist && !top.segments.length && checkpoints.includes(name)) continue;
+
         const path = join(top.path, name);
         const segments = [...top.segments, name];
-        visited++;
-        round.entries++;
+
         let stat;
         try {
           stat = this.deps.lstat ? await this.deps.lstat(path) : await lstat(join(pinned, name));
         } catch (error) {
+          visited++;
+          round.entries++;
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') round.unreadable++;
           continue;
         }
+        if (
+          this.deps.persist &&
+          !top.segments.length &&
+          checkpoints.includes(name) &&
+          stat.isFile() &&
+          stat.nlink === 1
+        )
+          continue;
+        visited++;
+        round.entries++;
         // Another filesystem mounted inside the volume is not the volume.
         if (stat.dev !== round.device) continue;
         if (!stat.isDirectory() && stat.nlink > 1) {

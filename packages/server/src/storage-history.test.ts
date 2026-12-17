@@ -250,3 +250,21 @@ it('leaves unexplained allocation unknown when journal measurement failed', () =
     expect(volume.diagnostics().checkpointIssue).toBe('write');
     expect((await history.snapshot())?.capacity.unexplained).toBeNull();
   }));
+it('allows daily schedule jitter without comparing missed days', () => {
+  const data = rows([130, 110, 90]);
+  for (const [i, h] of data.entries()) {
+    h.at = (i + 1) * 25 * hour;
+    h.scan!.at = h.at;
+  }
+  expect(forecast(data, 75 * hour).state).toBe('warning');
+  data[0]!.scan!.at = hour;
+  expect(forecast(data, 75 * hour).state).toBe('insufficient');
+});
+it('does not report healthy reserves without host measurements', () =>
+  fixture(async (root) => {
+    await mkdir(join(root, 'build-storage'));
+    const { history } = setup(root);
+    const snapshot = await history.snapshot();
+    expect(snapshot?.host).toEqual([]);
+    expect(snapshot?.reserveAlert).not.toBe(false);
+  }));

@@ -822,3 +822,39 @@ it('reports repeated orphan cancellations as deferred even after the cursor adva
   )(undefined, new AbortController().signal, 100);
   expect(report.coverage?.deferredProjects).toBe(1);
 });
+it('keeps repeated failed activity lookups out of complete maintenance evidence', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'cycle-'));
+  try {
+    const service = new SessionStorage({
+      root: () => root,
+      checkpoint: join(root, 'checkpoint'),
+      continueAfterMs: 0,
+      listProjects: async () => [{ id: 'p', kind: 'github' } as ProjectRecord],
+      listSessions: async () => [
+        {
+          projectId: 'p',
+          sessionId: 's',
+          worktree: join(root, '.verity-sessions', 's'),
+        } as SessionRecord,
+      ],
+      activity: async () => {
+        throw new Error('lookup unavailable');
+      },
+      mutate: async () => {},
+      withGit: async () => {
+        throw new Error('unexpected');
+      },
+      pr: async () => null,
+    });
+    service.bind(
+      async () => ({ ran: false }),
+      () => false,
+    );
+    await service.runOnce();
+    await service.runOnce();
+    expect(service.lastReport?.coverage?.deferredProjects).toBe(1);
+    await service.stop();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
