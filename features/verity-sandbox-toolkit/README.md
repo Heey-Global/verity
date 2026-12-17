@@ -171,21 +171,22 @@ failed confinement operation.
 
 ## Options
 
-| Option                    | Default                          | Purpose                                               |
-| ------------------------- | -------------------------------- | ----------------------------------------------------- |
-| `tz`                      | `UTC`                            | IANA timezone (`TZ`).                                 |
-| `installClaude`           | `true`                           | Install the claude-code CLI globally.                 |
-| `claudeCodeVersion`       | pinned                           | Exact `@anthropic-ai/claude-code` npm version.        |
-| `ghVersion`               | pinned                           | Exact `cli/cli` release version (no leading `v`).     |
-| `dopplerVersion`          | pinned                           | Exact `DopplerHQ/cli` release version.                |
-| `ghTokenFile`             | `/run/verity/gh-token`           | Runtime bind path of the gh App-installation token.   |
-| `sshSigningKey`           | `/run/verity/ssh/id_ed25519.pub` | Public SSH signing key (`user.signingkey`).           |
-| `sshSigningKeyPrivate`    | `/run/verity/ssh/id_ed25519`     | Private key (`ssh IdentityFile`).                     |
-| `claudeConfigDir`         | `/run/verity/claude`             | Persistent Claude config dir (`CLAUDE_CONFIG_DIR`).   |
-| `hooksPath`               | `/opt/agent-seed/hooks`          | git `core.hooksPath` (agent-seed pre-push gate).      |
-| `installRunnerSupervisor` | `false`                          | Install and reserve identity for the Stage 3 preview. |
-| `runnerUid`               | `1101`                           | Dedicated supervisor UID when enabled.                |
-| `runtimeGid`              | `1101`                           | Protected runtime GID when enabled.                   |
+| Option                    | Default                          | Purpose                                                                                                                      |
+| ------------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `tz`                      | `UTC`                            | IANA timezone (`TZ`).                                                                                                        |
+| `installClaude`           | `true`                           | Install the claude-code CLI globally.                                                                                        |
+| `claudeCodeVersion`       | pinned                           | Exact `@anthropic-ai/claude-code` npm version.                                                                               |
+| `ghVersion`               | pinned                           | Exact `cli/cli` release version (no leading `v`).                                                                            |
+| `installDoppler`          | `true`                           | Set to `false` to skip the CLI download and installation. For the sandbox Dockerfile use `--build-arg INSTALLDOPPLER=false`. |
+| `dopplerVersion`          | pinned                           | Exact `DopplerHQ/cli` release version.                                                                                       |
+| `ghTokenFile`             | `/run/verity/gh-token`           | Runtime bind path of the gh App-installation token.                                                                          |
+| `sshSigningKey`           | `/run/verity/ssh/id_ed25519.pub` | Public SSH signing key (`user.signingkey`).                                                                                  |
+| `sshSigningKeyPrivate`    | `/run/verity/ssh/id_ed25519`     | Private key (`ssh IdentityFile`).                                                                                            |
+| `claudeConfigDir`         | `/run/verity/claude`             | Persistent Claude config dir (`CLAUDE_CONFIG_DIR`).                                                                          |
+| `hooksPath`               | `/opt/agent-seed/hooks`          | git `core.hooksPath` (agent-seed pre-push gate).                                                                             |
+| `installRunnerSupervisor` | `false`                          | Install and reserve identity for the Stage 3 preview.                                                                        |
+| `runnerUid`               | `1101`                           | Dedicated supervisor UID when enabled.                                                                                       |
+| `runtimeGid`              | `1101`                           | Protected runtime GID when enabled.                                                                                          |
 
 ## Fixed-neutral-path / env contract (provisioner-fulfilled, PR-B)
 

@@ -73,6 +73,7 @@ RUN usermod -l dev -m -d /home/dev node \
 # fixed-neutral-path options resolve to their /run/verity/... defaults (the
 # provisioner binds real files there at runtime, PR-B).
 COPY features/verity-sandbox-toolkit /tmp/verity-sandbox-toolkit
+ARG INSTALLDOPPLER=true
 RUN _REMOTE_USER=dev _REMOTE_USER_HOME=/home/dev TZ=Europe/Berlin INSTALLRUNNERSUPERVISOR=true \
       /tmp/verity-sandbox-toolkit/install.sh \
  && rm -rf /tmp/verity-sandbox-toolkit
