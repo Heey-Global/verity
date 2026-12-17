@@ -312,3 +312,15 @@ it('rejects unaligned buckets before appending', () =>
     await history.record('sessions');
     expect((await history.snapshot())?.hours).toHaveLength(1);
   }));
+it.each(['volume', 'sessions'] as const)('breaks forecast continuity on %s failure', (event) =>
+  fixture(async (root) => {
+    const { history, sessions, volume } = setup(root);
+    volume.lastPassFailed = true;
+    sessions.lastReport!.blockers = [{ path: 'ignored', reason: 'Cannot save storage cycle' }];
+    await history.record(event);
+    const result = await history.snapshot();
+    expect(result?.droppedObservations).toBe(true);
+    expect(result?.hours[0]?.cycles).toBe(0);
+    expect(result?.hours[0]?.removedTrees).toBeUndefined();
+  }),
+);

@@ -118,6 +118,7 @@ interface Pending {
   inode?: number;
   born?: number;
   slow?: boolean;
+  listingRetry?: boolean;
 }
 
 export interface Round {
@@ -174,6 +175,7 @@ export class DataVolumeUsage {
     }
   }
   private restored = false;
+  lastPassFailed = false;
   private checkpointIssue: 'invalid' | 'write' | undefined;
   private round: Round | undefined;
   private flight: Promise<void> | undefined;
@@ -212,6 +214,7 @@ export class DataVolumeUsage {
     if (this.flight) return this.flight;
     clearTimeout(this.continuation);
     this.continuation = undefined;
+    this.lastPassFailed = false;
     this.checkpointIssue = undefined;
     this.flight = this.run()
       .then(async () => {
@@ -235,6 +238,7 @@ export class DataVolumeUsage {
         }
       })
       .catch(() => {
+        this.lastPassFailed = true;
         // An unreadable root or a vanished volume restarts the round; the last
         // complete breakdown stays published with its own timestamp.
         this.round = undefined;
@@ -421,10 +425,17 @@ export class DataVolumeUsage {
                 const text = raw.toString('utf8');
                 weight += 64 + text.length * 2;
                 if (
+                  this.shutdown.signal.aborted ||
+                  (++listed % 256 === 0 && now() >= deadline && !top.listingRetry)
+                ) {
+                  top.listingRetry = true;
+                  endRun();
+                  return;
+                }
+                if (
                   weight > allowance ||
                   names.length >= 250000 ||
-                  this.shutdown.signal.aborted ||
-                  (++listed % 256 === 0 && now() >= deadline)
+                  (listed % 256 === 0 && now() >= deadline)
                 ) {
                   round.unreadable++;
                   break;

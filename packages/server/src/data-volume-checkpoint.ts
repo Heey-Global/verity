@@ -32,7 +32,8 @@ const schema = z.object({
     .array(
       z.object({
         next: count,
-        names: z.array(name).max(250000),
+        names: z.array(name).max(250000).optional(),
+        listingRetry: z.boolean().optional(),
         inode: z.number().optional(),
         born: z.number().optional(),
         slow: z.boolean().optional(),
@@ -66,8 +67,8 @@ export async function restoreVolume(
   const stack: Round['stack'] = [];
   for (const frame of data.stack) {
     if (
-      frame.next > frame.names.length ||
-      frame.names.some((n, i) => i > 0 && n <= frame.names[i - 1]!)
+      frame.next > (frame.names?.length ?? 0) ||
+      frame.names?.some((n, i) => i > 0 && n <= frame.names![i - 1]!)
     )
       throw new Error('Invalid directory offset');
     const parent = stack.at(-1);
@@ -76,7 +77,8 @@ export async function restoreVolume(
       : [];
     stack.push({
       next: frame.next,
-      names: frame.names,
+      ...(frame.names ? { names: frame.names } : {}),
+      ...(frame.listingRetry ? { listingRetry: true } : {}),
       path: join(root, ...segments),
       segments,
       ...(frame.inode !== undefined ? { inode: frame.inode } : {}),
@@ -102,12 +104,12 @@ export async function saveVolume(root: string, round?: Round) {
   if (
     round.unknown.size > 50000 ||
     round.stack.length > 512 ||
-    round.stack.some((f) => !f.names || f.names.length > 250000)
+    round.stack.some((f) => (f.names?.length ?? 0) > 250000)
   )
     return oversized();
   let bytes = 0;
   for (const frame of round.stack)
-    for (const n of frame.names!) {
+    for (const n of frame.names ?? []) {
       bytes += Buffer.byteLength(n) + 3;
       if (bytes > limit) return oversized();
     }
@@ -116,7 +118,8 @@ export async function saveVolume(root: string, round?: Round) {
     version: 2,
     unknown: [...round.unknown],
     linked: [...round.linked].join(','),
-    stack: round.stack.map(({ next, names, inode, born, slow }) => ({
+    stack: round.stack.map(({ next, names, inode, born, slow, listingRetry }) => ({
+      listingRetry,
       next,
       names,
       inode,

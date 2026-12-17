@@ -102,7 +102,8 @@ function reasonFor(raw: string): Reason {
   if (/stashes|local changes|ignored files|dependency differences/i.test(raw)) return 'local-work';
   if (/reference (missing|is unavailable)|receipt|trusted proof/i.test(raw))
     return /native host/i.test(raw) ? 'native-receipt' : 'missing-proof';
-  if (/ownership|unsettledWithoutSession|unknown owner/i.test(raw)) return 'ownership';
+  if (/ownership|unsettled turns|unsettledWithoutSession|unknown owner/i.test(raw))
+    return 'ownership';
   if (/claim|lease|\bheld\b|busy|in use|is active|runtime-not-idle/i.test(raw)) return 'active';
   if (/checkpoint|storage cycle/i.test(raw)) return 'checkpoint';
   return 'other';

@@ -370,3 +370,16 @@ export function observeCoverage(
   };
   return finish;
 }
+
+// An interrupted simulation leaves every candidate on disk for the retry.
+export function dryRunSnapshot(report: SessionStorageReport) {
+  if (!report.dryRun) return;
+  const deps = report.dependenciesRemoved.length,
+    trees = report.worktreesRetired.length,
+    bytes = report.comparedDependencyBytes;
+  return () => {
+    report.dependenciesRemoved.length = deps;
+    report.worktreesRetired.length = trees;
+    report.comparedDependencyBytes = bytes;
+  };
+}

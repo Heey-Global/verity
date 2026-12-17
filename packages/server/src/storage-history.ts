@@ -184,23 +184,32 @@ export class StorageHistory {
     const session = event === 'sessions' ? sessions?.lastReport : undefined;
     const cache = event === 'runner' ? runner?.lastReport : undefined;
     const gc = event === 'docker' ? docker() : undefined;
+    const gap =
+      (event === 'volume' && volume?.lastPassFailed) ||
+      !!session?.blockers?.some((b) => b.reason === 'Cannot save storage cycle');
     const v = event === 'volume' ? volume?.diagnostics() : undefined;
     return {
       ...localSample(root, build, null),
       now: Date.now(),
-      session: session && {
-        observedAt: session.observedAt,
-        endedAt: session.coverage?.passEndedAt,
-        dryRun: session.dryRun,
-        finished:
-          session.completed ||
-          session.blockers?.some((b) => b.reason === 'Partial cycle: checkpoint capacity exceeded'),
-        completed:
-          session.completed &&
-          !session.coverage?.deferredProjects &&
-          !session.coverage?.interrupted,
-        cycle: session.cycle && { ...session.cycle },
-      },
+      gap,
+      session:
+        !gap && session
+          ? {
+              observedAt: session.observedAt,
+              endedAt: session.coverage?.passEndedAt,
+              dryRun: session.dryRun,
+              finished:
+                session.completed ||
+                session.blockers?.some(
+                  (b) => b.reason === 'Partial cycle: checkpoint capacity exceeded',
+                ),
+              completed:
+                session.completed &&
+                !session.coverage?.deferredProjects &&
+                !session.coverage?.interrupted,
+              cycle: session.cycle && { ...session.cycle },
+            }
+          : undefined,
       cache: cache && {
         endedAt: cache.coverage?.endedAt,
         observedAt: cache.observedAt,
@@ -211,7 +220,7 @@ export class StorageHistory {
         observedAt: gc.observedAt,
         measuredFreeBytesDelta: gc.measuredFreeBytesDelta,
       },
-      v,
+      v: gap ? undefined : v,
     };
   }
   private flight: Promise<void> | undefined;
@@ -292,6 +301,7 @@ export class StorageHistory {
     now,
     id,
     disk,
+    gap,
     session,
     cache,
     gc,
@@ -306,7 +316,8 @@ export class StorageHistory {
     const at = Math.floor(Math.min(now, finished) / hour) * hour;
     if (at <= now - 720 * hour) return;
     const state = this.state!;
-    if (this.overflow) state.droppedAt = this.overflow;
+    if (gap || this.overflow)
+      state.droppedAt = Math.max(state.droppedAt ?? 0, this.overflow, gap ? now : 0);
     if (state.droppedAt && state.droppedAt <= now - 720 * hour) {
       delete state.droppedAt;
       this.overflow = 0;

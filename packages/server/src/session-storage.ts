@@ -1,5 +1,6 @@
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
 import {
+  dryRunSnapshot,
   linksOnly,
   summarizePass,
   measure,
@@ -44,7 +45,6 @@ import type { ProjectRecord, SessionRecord } from '@verity/store';
 import type { GitOutput } from './branches.js';
 import { legacySessionCodePath } from './project-code.js';
 import { linkWorkspacePackages, WORKTREE_SIDECAR } from './worktree.js';
-
 const WEEK = 7 * 24 * 60 * 60_000;
 /** A session without a turn for this long gives up its private dependency
  *  installation only after its contents have been verified against a known
@@ -68,9 +68,7 @@ export interface SessionStoragePassSummary {
   /** The most frequent blocker reasons, most frequent first. */
   topBlockers: Array<{ reason: string; count: number }>;
 }
-
 export { sessionStorageDiagnostics } from './session-storage-usage.js';
-
 interface SessionCoverage {
   /** Sessions of collectable projects when the pass started. */
   total: number;
@@ -86,7 +84,6 @@ interface SessionCoverage {
    *  other layouts this collector never manages). Skipped, not blocked. */
   unmanaged?: number;
 }
-
 /** Totals since the pass that last reached every project. One pass stops at
  *  its budget and the next continues where it stopped, so a single pass shows
  *  only a share of the work; these show whether the cycle makes progress. */
@@ -101,7 +98,6 @@ export interface SessionStorageCycle {
   /** Allocation of the dependency trees removed: verified before removal. */
   dependencyBytesRemoved: number;
 }
-
 export interface SessionStorageReport {
   coverage?: Coverage;
   aliases?: Map<string, string>;
@@ -767,6 +763,7 @@ export class SessionStorage {
         this.sessionCursors.set(project.id, session.sessionId);
         finishCoverage.cursor = key;
         report.sessions.visited++;
+        const rollback = dryRunSnapshot(report);
         try {
           // Reject unmanaged layouts before claiming the session.
           if ((await canonical(dirname(session.worktree))) !== managedRoot) {
@@ -889,6 +886,7 @@ export class SessionStorage {
           if (signal.aborted)
             report.blockers.push({ path: session.worktree, reason: 'Storage pass interrupted' });
           const retry = 'retry:' + key;
+          if ((skipped || signal.aborted) && !this.visited.has(retry)) rollback?.();
           if ((skipped || signal.aborted) && this.visited.has(retry))
             this.visited.add(JSON.stringify([project.id, null, null, 'deferred']));
           this.visited.add((skipped || signal.aborted) && !this.visited.has(retry) ? retry : key);
