@@ -149,6 +149,28 @@ function emptyCategories(): Record<Category, number> {
 export class DataVolumeUsage {
   onPass?: () => void;
   private checkpointBytes: number | undefined;
+  private lookup: ReturnType<NonNullable<typeof this.deps.listProjects>> | undefined;
+  private async owners() {
+    if (this.lookup || !this.deps.listProjects) throw new Error('Project lookup unavailable');
+    const lookup = this.deps.listProjects().finally(() => {
+      this.lookup = undefined;
+    });
+    this.lookup = lookup;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        lookup,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Project lookup timed out')),
+            Math.min(1000, Math.max(1, (this.deps.timeBudgetMs ?? TIME_BUDGET_MS) / 10)),
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   private restored = false;
   private checkpointIssue: 'invalid' | 'write' | undefined;
   private round: Round | undefined;
@@ -306,7 +328,7 @@ export class DataVolumeUsage {
       };
     }
     const round = this.round;
-    await round.attribution.prepare(this.deps.listProjects);
+    await round.attribution.prepare(this.deps.listProjects ? () => this.owners() : undefined);
     // Validate saved ancestors in order before using any cached child names.
     for (let i = 1; i < round.stack.length; i++) {
       if (this.shutdown.signal.aborted) return;

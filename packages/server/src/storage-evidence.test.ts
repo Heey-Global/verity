@@ -167,3 +167,24 @@ it('includes earlier measured holds and recognizes the mutation timeout', () => 
   });
   expect(data.blockers).toMatchObject([{ reason: 'timeout', objects: 1, sampledBytes: 44 }]);
 });
+it('counts checkpoint reports across raw reasons without assuming distinct objects', () => {
+  const groups = ['Local changes remain', 'Ignored files remain'].map((reason, i) => ({
+    reason,
+    count: i + 2,
+    measured: 0,
+    linkedBytes: 0,
+    sampledBytes: 0,
+  }));
+  const summary = storageEvidence({
+    worktrees: {
+      observedAt,
+      dryRun: false,
+      usageComplete: false,
+      dependenciesRemoved: 0,
+      worktreesRetired: 0,
+      blockers: [],
+      blockerUsage: { truncated: false, groups },
+    },
+  });
+  expect(summary.blockers).toMatchObject([{ reports: 5, objects: null, sampledBytes: null }]);
+});

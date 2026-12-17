@@ -176,7 +176,8 @@ export async function measure(
       break;
     }
     const owner = session.projectId && owners.get(session.projectId);
-    if (!owner) continue;
+    if (!owner || basename(dirname(resolve(session.worktree))) === '.verity-document-sessions')
+      continue;
     try {
       // Only a project root may be an alias. Derive measurement paths
       // from its verified canonical location, never from a saved blocker.
@@ -321,7 +322,13 @@ export function observeCoverage(
       pendingSessions,
       retriedSessions: (cycle?.retriedSessions ?? 0) + (report.retries ?? 0),
       interrupted: signal.aborted,
-      oldestEligibleAt: Number.isFinite(oldest) ? new Date(oldest).toISOString() : null,
+      oldestEligibleAt:
+        [
+          cycle?.oldestEligibleAt,
+          ...(Number.isFinite(oldest) ? [new Date(oldest).toISOString()] : []),
+        ]
+          .filter((v): v is string => !!v)
+          .sort()[0] ?? null,
     };
   }
   finish.cursor = '';

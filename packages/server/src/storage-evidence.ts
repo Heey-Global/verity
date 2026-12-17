@@ -337,8 +337,10 @@ export function storageEvidence(
         w.cycle?.dependencyBytesRemoved ?? w.comparedDependencyBytes ?? null;
     }
     cycles.push(row);
+    const counts = new Map<string, number>();
     const byReason = new Map<Reason, Set<string>>();
     for (const b of w.blockers) {
+      counts.set(b.reason, (counts.get(b.reason) ?? 0) + 1);
       const reason = reasonFor(b.reason);
       record('worktrees', w.observedAt, reason, b.path);
       const keys = byReason.get(reason) ?? new Set<string>();
@@ -356,7 +358,7 @@ export function storageEvidence(
     for (const g of w.blockerUsage?.groups ?? []) {
       const reason = reasonFor(g.reason);
       const b = record('worktrees', w.observedAt, reason, undefined, undefined, 0);
-      b.reports = Math.max(b.reports, g.count);
+      b.reports += Math.max(0, g.count - (counts.get(g.reason) ?? 0));
       if (byReason.get(reason)?.size !== 1 || w.blockerUsage?.truncated) {
         if (
           w.blockerUsage?.truncated ||

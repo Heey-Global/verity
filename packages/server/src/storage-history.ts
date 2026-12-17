@@ -41,12 +41,14 @@ const measurement = z.object({
   complete: z.boolean(),
   omitted: n.optional(),
   busy: z.boolean().optional(),
+  attributed: z.boolean().optional(),
 });
 const slot = z.object({
   at: n,
   cycles: n,
   scan: measurement.optional(),
   cycleAt: n.optional(),
+  firstCycleAt: n.optional(),
   passAt: n.optional(),
   passes: n.optional(),
   cacheAt: n.optional(),
@@ -134,7 +136,7 @@ export function forecast(hours: Hour[], now: number): z.infer<typeof trend> {
     .filter((d) => d.growth > 0)
     .sort((a, b) => b.growth - a.growth)
     .slice(0, 5);
-  const projectGrowth = last.projects
+  const projectGrowth = (window.every((s) => s.attributed === true) ? last.projects : [])
     .flatMap((p) => {
       const before = first.projects.find((x) => x.project === p.project);
       return before && p.bytes > before.bytes
@@ -145,7 +147,10 @@ export function forecast(hours: Hour[], now: number): z.infer<typeof trend> {
     .slice(0, 5);
   const base = { drivers, projectGrowth };
   const cycles = hours.filter(
-    (h) => (h.cycleAt ?? h.at) > first.at && (h.cycleAt ?? h.at) <= last.at && h.cycles > 0,
+    (h) =>
+      (h.cycleAt ?? h.at) > first.at &&
+      (h.firstCycleAt ?? h.cycleAt ?? h.at) <= last.at &&
+      h.cycles > 0,
   );
   const duration = (last.at - first.at) / hour;
   if (window.length < 3 || duration < 24 || cycles.length < 2)
@@ -293,6 +298,7 @@ export class StorageHistory {
         if (session.completed && session.cycle) {
           row.cycles++;
           row.cycleAt = session.endedAt ? Date.parse(session.endedAt) : now;
+          row.firstCycleAt ??= row.cycleAt;
           row.removedTrees = (row.removedTrees ?? 0) + session.cycle.worktreesRetired;
           row.removedDependencies =
             (row.removedDependencies ?? 0) + session.cycle.dependenciesRemoved;
@@ -331,6 +337,7 @@ export class StorageHistory {
         complete:
           !!disk.pressure && !sample.unreadable && !sample.approximate && !v?.checkpointIssue,
         busy: !!disk.pressure?.active,
+        attributed: sample.attribution?.complete === true,
         categories: sample.categories,
         projects: [...projects].sort((a, b) => b.bytes - a.bytes).slice(0, 20),
         omitted: Math.max(0, projects.length - 20) + (sample.attribution?.omittedProjects ?? 0),

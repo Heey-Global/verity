@@ -761,9 +761,9 @@ it('shares continuation slots among simultaneous pending projects', async () => 
       return { ...response(), maintenancePending: id === 'a' || id === 'b' };
     },
   });
-  for (let i = 0; i < 6; i++) await storage.runOnce();
+  for (let i = 0; i < 8; i++) await storage.runOnce();
   await storage.stop();
-  expect(seen).toEqual(['a', 'a', 'b', 'a', 'c', 'b']);
+  expect(seen).toEqual(['a', 'a', 'b', 'a', 'c', 'a', 'd', 'b']);
 });
 it('never resets a queue through a symlinked root', async () => {
   const { mkdtemp, rm, writeFile, symlink } = await import('node:fs/promises');
@@ -797,4 +797,28 @@ it('preserves rotation on overflow of the pending queue', async () => {
   } finally {
     await rm(root, { force: true, recursive: true });
   }
+});
+it('finishes four long broker scans despite expiry under sustained load', async () => {
+  let time = 0;
+  const progress = new Map<string, { at: number; pages: number }>();
+  const finished = new Set<string>();
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () =>
+      ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((projectId) => ({ projectId, sessionIds: [] })),
+    request: async (id) => {
+      const old = progress.get(id);
+      const pages = (old && time - old.at < 240000 ? old.pages : 0) + 1;
+      time += 60000;
+      progress.set(id, { at: time, pages });
+      if (pages >= 6) finished.add(id);
+      return { ...response(), maintenancePending: id < 'e' && !finished.has(id) };
+    },
+  });
+  for (let i = 0; i < 200 && finished.size < 4; i++) {
+    await storage.runOnce();
+    time += 1000;
+  }
+  await storage.stop();
+  expect([...finished].sort()).toEqual(['a', 'b', 'c', 'd']);
 });

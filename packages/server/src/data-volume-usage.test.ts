@@ -571,3 +571,19 @@ it('preserves the last usable volume checkpoint when the next is oversized', asy
   ).rejects.toThrow('capacity');
   expect(await readFile(join(root, volumeFile), 'utf8')).toBe(before);
 });
+it('does not let stalled ownership prevent volume progress or spawn repeated lookups', async () => {
+  const { root } = fixture();
+  const listProjects = vi.fn(() => new Promise<never>(() => {}));
+  const scan = new DataVolumeUsage({
+    root,
+    listProjects,
+    timeBudgetMs: 100,
+    entryBudget: 2,
+    continueAfterMs: 0,
+  });
+  await scan.runOnce();
+  await scan.runOnce();
+  await scan.stop();
+  expect(scan.progress()?.entries).toBe(4);
+  expect(listProjects).toHaveBeenCalledOnce();
+});

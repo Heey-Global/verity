@@ -187,3 +187,16 @@ it('captures independent pass totals before overlapping writes and uses finish t
       { cycles: 4, passes: 4, removedTrees: 4, cycleAt: end + 3 },
     ]);
   }));
+it('retains the earlier qualifying finish when a later cycle lands after the scan', () => {
+  const data = rows([130, 110, 90]);
+  data[2]!.firstCycleAt = 36 * hour - 1;
+  data[2]!.cycleAt = 36 * hour + 1;
+  data[2]!.cycles = 2;
+  expect(forecast(data, 36 * hour + 2).state).toBe('warning');
+});
+it('does not compare project totals across incomplete attribution', () => {
+  const data = rows([130, 110, 90]);
+  for (const h of data) h.scan!.projects = [{ project: 'a'.repeat(16), bytes: h.at }];
+  data[1]!.scan!.attributed = false;
+  expect(forecast(data, 36 * hour).projectGrowth).toEqual([]);
+});

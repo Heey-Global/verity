@@ -760,6 +760,9 @@ it('samples canonical worktrees through a configured root alias but rejects link
       return report;
     };
     const expected = await sample(real, worktree);
+    expect((await sample(real, join(real, '.verity-document-sessions', 'one'))).usageComplete).toBe(
+      true,
+    );
     expect(expected.worktreeSampledBytes).toBeGreaterThan(0);
     for (const path of [worktree, join(alias, '.verity-sessions', 'one')]) {
       const observed = await sample(alias, path);
