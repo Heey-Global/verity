@@ -177,6 +177,7 @@ export class DataVolumeUsage {
     if (this.flight) return this.flight;
     clearTimeout(this.continuation);
     this.continuation = undefined;
+    this.checkpointIssue = undefined;
     this.flight = this.run()
       .then(async () => {
         if (this.deps.persist && this.restored) {

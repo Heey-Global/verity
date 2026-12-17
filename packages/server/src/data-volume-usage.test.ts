@@ -476,3 +476,15 @@ it('keeps the previous checkpoint across an interrupted write and permits rollba
   await old.runOnce();
   expect(old.diagnostics().complete).toBeTruthy();
 });
+it('discards only the failed write and clears the fault after recovery', async () => {
+  const { root } = fixture();
+  const file = join(root, 'volume-scan.json');
+  mkdirSync(file);
+  const scan = new DataVolumeUsage({ root, persist: true, entryBudget: 2, continueAfterMs: 0 });
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointIssue).toBe('write');
+  expect(readdirSync(root).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+  rmSync(file, { recursive: true });
+  await scan.runOnce();
+  expect(scan.diagnostics().checkpointIssue).toBeUndefined();
+});
