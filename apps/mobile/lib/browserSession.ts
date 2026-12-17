@@ -81,15 +81,27 @@ function nonce(): string {
 }
 type ServerIdentity = { serverId: string; installationProof?: number };
 
+/** The server's id for a pasted bare code, or null. Only used to address the
+ *  proof, which the server checks against its own id, so it is not verified. */
+async function lookUpServer(): Promise<ServerIdentity | null> {
+  const found = (await request(`/pair/identity?challenge=${nonce()}`).catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
+  if (typeof found?.serverId !== 'string') return null;
+  return {
+    serverId: found.serverId,
+    ...(typeof found.installationProof === 'number'
+      ? { installationProof: found.installationProof }
+      : {}),
+  };
+}
+
 async function enrollBrowserInvitation(code: string, identity?: ServerIdentity): Promise<void> {
   if (enrollment?.code !== code) enrollment = { code, enrollmentId: nonce() };
   // A pasted bare code names no server. The identity is only needed to address
   // the proof, which the server checks against its own id, so it is not verified.
-  const server =
-    identity ??
-    ((await request(`/pair/identity?challenge=${nonce()}`).catch(
-      () => null,
-    )) as ServerIdentity | null);
+  const server = identity ?? (await lookUpServer());
   const installation =
     server === null
       ? undefined

@@ -2183,7 +2183,7 @@ const pairingIdentitySchema = z.object({
   signature: z.string().min(40).max(128),
   // Present on servers that accept an installation proof with a pairing. Older
   // servers refuse unknown enrollment fields, so the proof is only sent then.
-  installationProof: z.literal(1).optional(),
+  installationProof: z.number().int().optional(),
 });
 export type PairingIdentity = z.infer<typeof pairingIdentitySchema>;
 

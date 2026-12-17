@@ -98,20 +98,19 @@ export async function establishPairing(
           ? enrollment
           : null;
       const attempt = await getEnrollmentAttempt(payload.serverId, payload.pairingCode);
-      const proof = await nativeInstallationKeys.enrollmentProof({
-        serverId: payload.serverId,
-        enrollmentId: attempt.enrollmentId,
-        code: payload.pairingCode,
-        browser: false,
-        supported: identity.installationProof === 1,
-      });
       const enrolled =
         retained ??
         (await client.enrollPairingInvitation(
           payload.pairingCode,
           attempt.enrollmentId,
           deviceLabel(),
-          proof,
+          await nativeInstallationKeys.enrollmentProof({
+            serverId: payload.serverId,
+            enrollmentId: attempt.enrollmentId,
+            code: payload.pairingCode,
+            browser: false,
+            supported: identity.installationProof === 1,
+          }),
         ));
       enrollment = { serverId: payload.serverId, pairingCode: payload.pairingCode, ...enrolled };
       // Enrollment consumes the invitation. Persist its token and the already
