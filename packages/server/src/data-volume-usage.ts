@@ -1,6 +1,7 @@
 import { VolumeAttribution, type Attribution } from './data-volume-attribution.js';
 import { restoreVolume, saveVolume, volumeFile } from './data-volume-checkpoint.js';
-import { lstat, readdir } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, type FileHandle, lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /**
@@ -359,89 +360,130 @@ export class DataVolumeUsage {
     const endRun = () => {
       round.durationMs += now() - started;
     };
-    while (round.stack.length > 0) {
-      const top = round.stack[round.stack.length - 1]!;
-      if (top.names === undefined) {
-        try {
-          if (this.deps.readdir) top.names = (await this.deps.readdir(top.path)).sort();
-          else {
-            const names: string[] = [];
-            for (const raw of await readdir(top.path, { encoding: 'buffer' })) {
-              const text = raw.toString('utf8');
-              if (text.includes('\ufffd') && !Buffer.from(text).equals(raw)) {
-                round.unreadable++;
-                continue;
-              }
-              names.push(text);
-            }
-            top.names = names.sort();
+    // Hold each directory open during traversal. Every child is opened relative
+    // to its verified parent, including ancestors of a restored frame.
+    const handles: FileHandle[] = [];
+    const fdPath = (handle: FileHandle) =>
+      (process.platform === 'linux' ? '/proc/self/fd/' : '/dev/fd/') + handle.fd;
+    try {
+      while (round.stack.length > 0) {
+        while (handles.length > round.stack.length) await handles.pop()!.close();
+        let rejected = false;
+        while (handles.length < round.stack.length) {
+          const i = handles.length;
+          const frame = round.stack[i]!;
+          const location = i
+            ? join(fdPath(handles[i - 1]!), frame.segments[i - 1]!)
+            : this.deps.root;
+          try {
+            const handle = await open(
+              location,
+              constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+            );
+            handles.push(handle);
+            const stat = await handle.stat();
+            if (
+              stat.dev !== round.device ||
+              stat.ino !== (i ? frame.inode : round.inode) ||
+              stat.birthtimeMs !== (i ? frame.born : round.born)
+            )
+              throw new Error('Volume directory replaced');
+          } catch (error) {
+            if (i === 0) throw error;
+            round.unreadable++;
+            for (let d = round.stack.length - 1; d >= i; d--) round.attribution.close(d);
+            round.stack.length = i;
+            rejected = true;
+            break;
           }
-        } catch (error) {
-          // Removed or replaced since it was listed: nothing left to count. A
-          // vanished root is not an empty volume; the round starts over.
-          if (top.segments.length === 0) throw error;
-          // An unreadable directory, such as a sandbox-private home, or one an
-          // odd mount refuses, is reported as unmeasured; one entry must not
-          // discard the whole round. A directory removed meanwhile is just gone.
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== 'ENOENT' && code !== 'ENOTDIR') round.unreadable++;
+        }
+        if (rejected) continue;
+        const pinned = fdPath(handles.at(-1)!);
+        const top = round.stack[round.stack.length - 1]!;
+        if (top.names === undefined) {
+          try {
+            if (this.deps.readdir) top.names = (await this.deps.readdir(top.path)).sort();
+            else {
+              const names: string[] = [];
+              for (const raw of await readdir(pinned, { encoding: 'buffer' })) {
+                const text = raw.toString('utf8');
+                if (text.includes('\ufffd') && !Buffer.from(text).equals(raw)) {
+                  round.unreadable++;
+                  continue;
+                }
+                names.push(text);
+              }
+              top.names = names.sort();
+            }
+          } catch (error) {
+            // Removed or replaced since it was listed: nothing left to count. A
+            // vanished root is not an empty volume; the round starts over.
+            if (top.segments.length === 0) throw error;
+            // An unreadable directory, such as a sandbox-private home, or one an
+            // odd mount refuses, is reported as unmeasured; one entry must not
+            // discard the whole round. A directory removed meanwhile is just gone.
+            const code = (error as NodeJS.ErrnoException).code;
+            if (code !== 'ENOENT' && code !== 'ENOTDIR') round.unreadable++;
+            round.attribution.close(top.segments.length);
+            round.stack.pop();
+            continue;
+          }
+        }
+        if (top.next >= top.names.length) {
           round.attribution.close(top.segments.length);
           round.stack.pop();
           continue;
         }
-      }
-      if (top.next >= top.names.length) {
-        round.attribution.close(top.segments.length);
-        round.stack.pop();
-        continue;
-      }
-      if (visited >= budget || now() >= deadline || this.shutdown.signal.aborted) {
-        endRun();
-        return;
-      }
-      const name = top.names[top.next++]!;
-      if (this.deps.persist && !top.segments.length && checkpoints.includes(name)) continue;
-      const path = join(top.path, name);
-      const segments = [...top.segments, name];
-      visited++;
-      round.entries++;
-      let stat;
-      try {
-        stat = await (this.deps.lstat ?? lstat)(path);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') round.unreadable++;
-        continue;
-      }
-      // Another filesystem mounted inside the volume is not the volume.
-      if (stat.dev !== round.device) continue;
-      if (!stat.isDirectory() && stat.nlink > 1) {
-        const key = `${stat.dev}:${stat.ino}`;
-        if (round.linked.has(key)) {
-          round.shared += stat.blocks * 512;
+        if (visited >= budget || now() >= deadline || this.shutdown.signal.aborted) {
+          endRun();
+          return;
+        }
+        const name = top.names[top.next++]!;
+        if (this.deps.persist && !top.segments.length && checkpoints.includes(name)) continue;
+        const path = join(top.path, name);
+        const segments = [...top.segments, name];
+        visited++;
+        round.entries++;
+        let stat;
+        try {
+          stat = this.deps.lstat ? await this.deps.lstat(path) : await lstat(join(pinned, name));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') round.unreadable++;
           continue;
         }
-        if (round.linked.size < (this.deps.linkedLimit ?? LINKED_LIMIT)) round.linked.add(key);
-        else {
-          round.approximate = true;
-          round.untrackedLinkedEntries++;
-          continue;
+        // Another filesystem mounted inside the volume is not the volume.
+        if (stat.dev !== round.device) continue;
+        if (!stat.isDirectory() && stat.nlink > 1) {
+          const key = `${stat.dev}:${stat.ino}`;
+          if (round.linked.has(key)) {
+            round.shared += stat.blocks * 512;
+            continue;
+          }
+          if (round.linked.size < (this.deps.linkedLimit ?? LINKED_LIMIT)) round.linked.add(key);
+          else {
+            round.approximate = true;
+            round.untrackedLinkedEntries++;
+            continue;
+          }
         }
+        const bytes = stat.blocks * 512;
+        const category = classifyDataVolumePath(segments);
+        round.categories[category] += bytes;
+        round.attribution.add(
+          segments,
+          category,
+          bytes,
+          !stat.isDirectory() && stat.nlink > 1,
+          stat.isDirectory(),
+        );
+        if (category === 'unknown')
+          round.unknown.set(segments[0]!, (round.unknown.get(segments[0]!) ?? 0) + bytes);
+        // Links are counted as themselves and never followed.
+        if (stat.isDirectory())
+          round.stack.push({ path, segments, next: 0, inode: stat.ino, born: stat.birthtimeMs });
       }
-      const bytes = stat.blocks * 512;
-      const category = classifyDataVolumePath(segments);
-      round.categories[category] += bytes;
-      round.attribution.add(
-        segments,
-        category,
-        bytes,
-        !stat.isDirectory() && stat.nlink > 1,
-        stat.isDirectory(),
-      );
-      if (category === 'unknown')
-        round.unknown.set(segments[0]!, (round.unknown.get(segments[0]!) ?? 0) + bytes);
-      // Links are counted as themselves and never followed.
-      if (stat.isDirectory())
-        round.stack.push({ path, segments, next: 0, inode: stat.ino, born: stat.birthtimeMs });
+    } finally {
+      while (handles.length) await handles.pop()!.close();
     }
     endRun();
     // A root that vanished or was replaced mid-round left a partial count.

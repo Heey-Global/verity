@@ -13,9 +13,11 @@ import type {
 type Sample = { bytes: number; linked: number; complete: boolean };
 // Groups may overlap. These are associated worktree sizes, never deletion estimates.
 export function blockerUsage(report: SessionStorageReport) {
+  const reports = new Map<string, number>();
   const groups = new Map<string, Set<string>>();
   for (const blocker of [...(report.earlierBlockers ?? []), ...report.blockers]) {
     const reason = blocker.reason.slice(0, 500);
+    reports.set(reason, (reports.get(reason) ?? 0) + 1);
     const paths = groups.get(reason) ?? new Set<string>();
     paths.add(sampleKey(report, blocker.path));
     groups.set(reason, paths);
@@ -40,6 +42,7 @@ export function blockerUsage(report: SessionStorageReport) {
       }
       return {
         reason,
+        reports: reports.get(reason)!,
         count: paths.size,
         measured,
         unknown: paths.size - measured,
@@ -285,6 +288,7 @@ export const coverageSchema = z.object({
   uniqueSessions: count,
   pendingSessions: count,
   retriedSessions: count,
+  deferredProjects: count.optional(),
   interrupted: z.boolean(),
   oldestEligibleAt: z.string().datetime().nullable(),
 });
@@ -320,6 +324,8 @@ export function observeCoverage(
         : null,
       uniqueSessions,
       pendingSessions,
+      deferredProjects: [...owners].filter((id) => visited.has(JSON.stringify([id, null, null, 3])))
+        .length,
       retriedSessions: (cycle?.retriedSessions ?? 0) + (report.retries ?? 0),
       interrupted: signal.aborted,
       oldestEligibleAt:

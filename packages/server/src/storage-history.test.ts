@@ -218,3 +218,26 @@ it('assigns a delayed callback to the actual cleanup hour without dropping newer
       { at: boundary, cycles: 0 },
     ]);
   }));
+it('does not count a deferred orphan inventory as a finished cleanup', () =>
+  fixture(async (root) => {
+    const { sessions, history } = setup(root);
+    sessions.lastReport!.coverage = { deferredProjects: 1 } as NonNullable<
+      typeof sessions.lastReport
+    >['coverage'] & { deferredProjects: number };
+    await history.record('sessions');
+    expect((await history.snapshot())?.hours).toMatchObject([{ cycles: 0, partial: true }]);
+  }));
+it('expires an overflow gap after retention', () =>
+  fixture(async (root) => {
+    const { history } = setup(root);
+    await Promise.all(Array.from({ length: 68 }, () => history.record('docker')));
+    expect((await history.snapshot())?.droppedObservations).toBe(true);
+    const original = Date.now;
+    try {
+      const now = original() + 721 * hour;
+      Date.now = () => now;
+      expect((await history.snapshot())?.droppedObservations).toBe(false);
+    } finally {
+      Date.now = original;
+    }
+  }));

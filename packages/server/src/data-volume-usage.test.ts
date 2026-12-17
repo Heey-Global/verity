@@ -595,3 +595,28 @@ it('marks undecodable entries as missing instead of counting a replacement filen
   await usage.runOnce();
   expect(usage.lastComplete?.unreadable).toBe(1);
 });
+it('refuses a directory replaced with an outside link after discovery', async () => {
+  const { root, outside } = fixture();
+  const dir = join(root, '000first');
+  mkdirSync(dir);
+  let swapped = false;
+  const usage = new DataVolumeUsage({
+    root,
+    persist: true,
+    continueAfterMs: 0,
+    entryBudget: 1,
+    lstat: (async (path: string) => {
+      const stat = await lstat(path);
+      if (path === dir && !swapped) {
+        swapped = true;
+        rmSync(dir, { recursive: true });
+        symlinkSync(outside, dir);
+      }
+      return stat;
+    }) as typeof lstat,
+  });
+  await usage.runOnce();
+  expect(swapped).toBe(true);
+  const { readFile } = await import('node:fs/promises');
+  expect(await readFile(join(root, 'volume-scan.json'), 'utf8')).not.toContain('huge.bin');
+});

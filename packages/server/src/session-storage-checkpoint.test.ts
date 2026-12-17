@@ -320,6 +320,7 @@ it('does not starve other sessions behind a persistent project hold', async () =
     for (let i = 0; i < 3; i++) await service.runOnce();
     expect(service.lastReport?.completed).toBe(true);
     expect(service.lastReport?.blockers.some((b) => b.reason.includes('deferred'))).toBe(true);
+    expect(service.lastReport?.coverage?.deferredProjects).toBe(1);
     await service.runOnce();
     expect(visits).toBe(2);
     await service.stop();

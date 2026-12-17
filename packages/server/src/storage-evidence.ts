@@ -149,6 +149,7 @@ export const evidenceSchema = z.object({
   }),
 });
 type Coverage = {
+  deferredProjects?: number | undefined;
   passEndedAt: string;
   sessionCursor: string | null;
   uniqueSessions: number;
@@ -183,6 +184,7 @@ interface Report {
           | {
               truncated: boolean;
               groups: {
+                reports?: number | undefined;
                 reason: string;
                 sampledBytes: number;
                 linkedBytes: number;
@@ -318,7 +320,7 @@ export function storageEvidence(
       w.cycle?.startedAt ?? w.observedAt,
       c?.passEndedAt ?? null,
     );
-    row.complete = w.completed ?? null;
+    row.complete = c?.deferredProjects ? false : (w.completed ?? null);
     row.dryRun = w.dryRun;
     if (c) {
       row.cursor = c.sessionCursor ? evidenceId(c.sessionCursor) : null;
@@ -337,9 +339,11 @@ export function storageEvidence(
         w.cycle?.dependencyBytesRemoved ?? w.comparedDependencyBytes ?? null;
     }
     cycles.push(row);
+    const occurrences = new Map<string, number>();
     const counts = new Map<string, Set<string>>();
     const byReason = new Map<Reason, Set<string>>();
     for (const b of w.blockers) {
+      occurrences.set(b.reason, (occurrences.get(b.reason) ?? 0) + 1);
       const paths = counts.get(b.reason) ?? new Set<string>();
       paths.add(b.path);
       counts.set(b.reason, paths);
@@ -360,7 +364,12 @@ export function storageEvidence(
     for (const g of w.blockerUsage?.groups ?? []) {
       const reason = reasonFor(g.reason);
       const b = record('worktrees', w.observedAt, reason, undefined, undefined, 0);
-      b.reports += Math.max(0, g.count - (counts.get(g.reason)?.size ?? 0));
+      b.reports += Math.max(
+        0,
+        g.reports === undefined
+          ? g.count - (counts.get(g.reason)?.size ?? 0)
+          : g.reports - (occurrences.get(g.reason) ?? 0),
+      );
       if (byReason.get(reason)?.size !== 1 || w.blockerUsage?.truncated) {
         if (w.blockerUsage?.truncated || counts.get(g.reason)?.size !== g.count) b.objects = null;
         continue;

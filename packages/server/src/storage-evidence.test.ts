@@ -206,3 +206,21 @@ it('adds distinct checkpoint paths to repeated current reports', () => {
   });
   expect(result.blockers).toMatchObject([{ objects: 2, reports: 3 }]);
 });
+it('preserves repeated reports from checkpointed paths', () => {
+  const reason = 'Local changes remain';
+  const summary = storageEvidence({
+    worktrees: {
+      observedAt,
+      dryRun: false,
+      usageComplete: true,
+      dependenciesRemoved: 0,
+      worktreesRetired: 0,
+      blockers: [],
+      blockerUsage: {
+        truncated: false,
+        groups: [{ reason, count: 1, reports: 3, measured: 1, sampledBytes: 44, linkedBytes: 0 }],
+      },
+    },
+  });
+  expect(summary.blockers).toMatchObject([{ reports: 3, objects: 1 }]);
+});

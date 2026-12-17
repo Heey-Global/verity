@@ -258,6 +258,7 @@ const storageReclamationSchema = z.object({
               z.object({
                 reason: z.string().max(500),
                 count: number,
+                reports: number.optional(),
                 measured: number,
                 unknown: number,
                 sampledBytes: number,

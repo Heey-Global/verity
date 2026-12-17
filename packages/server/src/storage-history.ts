@@ -64,6 +64,7 @@ export type Hour = z.infer<typeof slot>;
 const journal = z.object({
   version: z.literal(1),
   volume: z.string().max(120),
+  droppedAt: n.optional(),
   hours: z.array(slot).max(720),
 });
 const trend = z.object({
@@ -176,7 +177,7 @@ export class StorageHistory {
   private issue: z.infer<typeof historySchema>['issue'] = null;
   private bytes: number | null = null;
   private readonly file: string;
-  private overflow = false;
+  private overflow = 0;
   private pending: ReturnType<StorageHistory['capture']>[] = [];
   private capture(event: Event) {
     const { root, build, volume, sessions, runner, docker } = this.sources;
@@ -191,7 +192,7 @@ export class StorageHistory {
         observedAt: session.observedAt,
         endedAt: session.coverage?.passEndedAt,
         dryRun: session.dryRun,
-        completed: session.completed,
+        completed: session.completed && !session.coverage?.deferredProjects,
         cycle: session.cycle && { ...session.cycle },
       },
       cache: cache && { observedAt: cache.observedAt, removedBytes: cache.removedBytes },
@@ -216,7 +217,7 @@ export class StorageHistory {
   record(event: Event) {
     try {
       if (this.pending.length >= 64) {
-        this.overflow = true;
+        this.overflow = Date.now();
         return this.flight ?? Promise.resolve();
       }
       this.pending.push(this.capture(event));
@@ -287,6 +288,11 @@ export class StorageHistory {
     const at = Math.floor(Math.min(now, finished) / hour) * hour;
     if (at <= now - 720 * hour) return;
     const state = this.state!;
+    if (this.overflow) state.droppedAt = this.overflow;
+    if (state.droppedAt && state.droppedAt <= now - 720 * hour) {
+      delete state.droppedAt;
+      this.overflow = 0;
+    }
     state.hours = state.hours.filter((h) => h.at > now - 720 * hour && h.at <= now);
     const existing = state.hours.find((h) => h.at === at);
     const row: Hour = existing ?? { at, cycles: 0 };
@@ -381,6 +387,9 @@ export class StorageHistory {
       if (sample.id !== id) return;
       const now = Date.now();
       const hours = this.state!.hours.filter((h) => h.at > now - 720 * hour);
+      const gap = Math.max(this.overflow, this.state!.droppedAt ?? 0);
+      const dropped = gap > now - 720 * hour;
+      const trend = forecast(dropped ? hours.filter((h) => h.at > gap) : hours, now);
       const host = hostSamples(sample.disk);
       const reserveAlert =
         host.some((r) => (r.headroom ?? 0) < 0 || (r.inodeHeadroom ?? 0) < 0) ||
@@ -391,10 +400,11 @@ export class StorageHistory {
         egress: await egressUsage(now),
         host,
         hours,
-        droppedObservations: this.overflow,
-        trend: this.overflow
-          ? { state: 'incomplete', drivers: [], projectGrowth: [] }
-          : forecast(hours, now),
+        droppedObservations: dropped,
+        trend:
+          dropped && trend.state === 'insufficient'
+            ? { state: 'incomplete', drivers: [], projectGrowth: [] }
+            : trend,
         historyBytes: this.bytes,
         issue: this.issue,
         stalled: !!v?.round && now - Date.parse(v.round.startedAt) > 24 * hour,
