@@ -784,3 +784,17 @@ it('never resets a queue through a symlinked root', async () => {
     await rm(root, { force: true, recursive: true });
   }
 });
+it('preserves rotation on overflow of the pending queue', async () => {
+  const { saveRunnerQueue, restoreRunnerQueue } = await import('./runner-cache-checkpoint.js');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const root = await mkdtemp((await import('node:os')).tmpdir() + '/queue-');
+  try {
+    const pending = new Set(Array.from({ length: 1001 }, (_, i) => 'project' + i));
+    await saveRunnerQueue(root + '/progress', 'project1000', pending);
+    const saved = await restoreRunnerQueue(root + '/progress');
+    expect(saved?.next).toBe('project1000');
+    expect(saved?.pending).toHaveLength(1000);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});

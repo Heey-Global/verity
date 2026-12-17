@@ -26,5 +26,5 @@ export async function saveRunnerQueue(
   next: string | undefined,
   pending: Set<string>,
 ) {
-  await atomicJson(path, queue.parse({ version: 1, next, pending: [...pending] }));
+  await atomicJson(path, queue.parse({ version: 1, next, pending: [...pending].slice(0, 1000) }));
 }

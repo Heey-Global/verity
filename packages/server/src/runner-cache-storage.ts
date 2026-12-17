@@ -396,6 +396,8 @@ export class RunnerCacheStorage {
     if (checkpoint && this.restored) {
       try {
         await saveRunnerQueue(checkpoint, this.nextProject, this.pendingProjects);
+        if (this.pendingProjects.size > MAX_RUNTIMES)
+          incomplete('Runner cache checkpoint pending list truncated; rotation preserved.');
       } catch {
         incomplete('Cannot save runner cache checkpoint.');
       }
