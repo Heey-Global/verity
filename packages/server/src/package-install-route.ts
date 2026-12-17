@@ -210,6 +210,9 @@ export function registerPackageInstallRoute(
             .code(400)
             .send({ error: 'npm verification needs packages and minimumAgeDays' });
         const minimumAgeDays = body.minimumAgeDays;
+        // Single use: a presented token is spent whatever this check finds.
+        const prior = body.approvalToken ? approvals.get(body.approvalToken) : undefined;
+        if (body.approvalToken) approvals.delete(body.approvalToken);
         const identities = new Set<string>();
         const exceptions = new Set<string>();
         const violations: string[] = [];
@@ -336,11 +339,10 @@ export function registerPackageInstallRoute(
               JSON.stringify([minimumAgeDays, [...identities].sort(), [...exceptions].sort()]),
             )
             .digest('hex');
-          // Single use: a redeemed or mismatched token never answers another check.
-          const prior = body.approvalToken ? approvals.get(body.approvalToken) : undefined;
-          if (body.approvalToken) approvals.delete(body.approvalToken);
           const followUp =
-            prior?.sourceToken === token &&
+            prior !== undefined &&
+            prior.expires > Date.now() &&
+            prior.sourceToken === token &&
             prior.projectId === projectId &&
             prior.containerGeneration === binding.containerGeneration &&
             prior.sessionId === body.sessionId &&

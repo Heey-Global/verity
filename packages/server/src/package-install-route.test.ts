@@ -211,6 +211,23 @@ describe('package install broker', () => {
     expect(f.prompt).toHaveBeenCalledTimes(6);
   });
 
+  it('spends a presented approval even when its check ends before an exception', async () => {
+    const f = fixture('protected', true, packageMetadata('2030-01-01T00:00:00Z'));
+    f.prompt.mockResolvedValue(allow('install'));
+    const first = (await f.post({ ...verifyInput, issueApprovalToken: true })).json<{
+      approvalToken: string;
+    }>();
+    // The registry knows no 0.9.0, so this check is rejected before any exception.
+    const rejected = await f.post({
+      ...verifyInput,
+      packages: [{ name: 'example', version: '0.9.0' }],
+      approvalToken: first.approvalToken,
+    });
+    expect(rejected.statusCode).toBe(409);
+    await f.post({ ...verifyInput, approvalToken: first.approvalToken });
+    expect(f.prompt).toHaveBeenCalledTimes(2);
+  });
+
   it('expires an unredeemed exception approval', async () => {
     const f = fixture('protected', true, packageMetadata('2030-01-01T00:00:00Z'));
     f.prompt.mockResolvedValue(allow('install'));
