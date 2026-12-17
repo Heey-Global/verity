@@ -128,6 +128,7 @@ it('scrolls the stack while bounding each approval independently of its siblings
   expect(
     StyleSheet.flatten(screen.getByTestId('pinned-approval-stack').props.contentContainerStyle),
   ).toMatchObject({ flexShrink: 1 });
+  expect(screen.getByTestId('pinned-approval-stack').props.bounces).toBe(false);
   const cap = Dimensions.get('window').height * 0.6;
   expect(screen.getByTestId('first')).toHaveStyle({ maxHeight: cap });
   await rerender(
@@ -140,6 +141,7 @@ it('scrolls the stack while bounding each approval independently of its siblings
   );
   const stack = screen.getByTestId('pinned-approval-stack');
   expect(stack.props.nestedScrollEnabled).toBe(true);
+  expect(stack.props.bounces).toBe(true);
   expect(StyleSheet.flatten(stack.props.contentContainerStyle).flexShrink).toBeUndefined();
   expect(stack.props.contentContainerStyle).toMatchObject({ gap: 12 });
   expect(stack).toHaveStyle({ maxHeight: '60%' });

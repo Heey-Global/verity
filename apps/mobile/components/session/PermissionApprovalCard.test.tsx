@@ -146,3 +146,29 @@ it('keeps long handoff destinations out of the heading and shows them in full on
   expect(screen.getByText('Check polling.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Allow Verity · Session · Handoff' })).toBeEnabled();
 });
+
+it.each([
+  ['start', 'Start linked session?'],
+  ['link', 'Link sessions?'],
+])('shows full-width coordination details for %s', async (operation, title) => {
+  const input = {
+    operation,
+    scope: 'Only this assignment',
+    message: 'Check the cluster. '.repeat(40).trim(),
+    targetProject: { name: 'Example', id: 'project-id' },
+  };
+  await render(
+    <PermissionApprovalCard
+      sessionId="s1"
+      pending={{ ...exitPlan(input), tool: 'verity_session_coordinate' }}
+      deciding={false}
+      dead={false}
+      onDecide={() => {}}
+    />,
+  );
+  expect(screen.getByRole('header', { name: title })).toBeTruthy();
+  for (const label of ['Scope', 'Message', 'Target project'])
+    expect(screen.getByText(label).parent).toHaveStyle({ flexDirection: 'column' });
+  expect(screen.getByText(input.message)).toBeTruthy();
+  expect(screen.getByText('project-id')).toBeTruthy();
+});
