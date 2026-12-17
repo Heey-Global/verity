@@ -293,6 +293,8 @@ export class RunnerCacheStorage {
             this.retries.delete(runtime.projectId);
             if (response.maintenancePending) {
               this.pendingProjects.add(runtime.projectId);
+              // Move each serviced project to the back of the live continuation queue.
+              this.livePending.delete(runtime.projectId);
               this.livePending.add(runtime.projectId);
             } else {
               this.pendingProjects.delete(runtime.projectId);

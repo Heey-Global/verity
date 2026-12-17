@@ -748,3 +748,39 @@ it('continues a live broker scan before expiry while advancing normal rotation',
   await storage.stop();
   expect(seen).toEqual(['a', 'a', 'b', 'a', 'c']);
 });
+it('shares continuation slots among simultaneous pending projects', async () => {
+  let time = 0;
+  const seen: string[] = [];
+  const storage = new RunnerCacheStorage({
+    now: () => time,
+    listRuntimes: async () =>
+      ['a', 'b', 'c', 'd', 'e', 'f'].map((projectId) => ({ projectId, sessionIds: [] })),
+    request: async (id) => {
+      seen.push(id);
+      time += 60000;
+      return { ...response(), maintenancePending: id === 'a' || id === 'b' };
+    },
+  });
+  for (let i = 0; i < 6; i++) await storage.runOnce();
+  await storage.stop();
+  expect(seen).toEqual(['a', 'a', 'b', 'a', 'c', 'b']);
+});
+it('never resets a queue through a symlinked root', async () => {
+  const { mkdtemp, rm, writeFile, symlink } = await import('node:fs/promises');
+  const root = await mkdtemp((await import('node:os')).tmpdir() + '/queue-');
+  try {
+    await writeFile(root + '/progress', 'protected');
+    await symlink(root, root + '/alias');
+    const request = vi.fn();
+    const storage = new RunnerCacheStorage({
+      checkpoint: root + '/alias/progress',
+      request,
+      listRuntimes: async () => [{ projectId: 'one', sessionIds: [] }],
+    });
+    await storage.runOnce();
+    expect(request).not.toHaveBeenCalled();
+    expect(await readFile(root + '/progress', 'utf8')).toBe('protected');
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
