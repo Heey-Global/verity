@@ -67,6 +67,7 @@ function inspectFromSpec(id: string, spec: ContainerSpec, status: string): Conta
   return {
     id,
     running: status === 'running',
+    startedAt: new Date(1000).toISOString(),
     status,
     image: spec.image,
     labels: spec.labels,
@@ -128,6 +129,7 @@ function fakeDaemon() {
         [...containers].map(([id, container]) => ({
           id,
           imageId: `sha256:${container.spec.image.slice(-64)}`,
+          created: 1,
           names: [container.spec.name],
           labels: container.spec.labels ?? {},
         })),
@@ -145,6 +147,12 @@ function fakeDaemon() {
       const container = get(id);
       return Promise.resolve(inspectFromSpec(id, container.spec, container.status));
     }),
+    setContainerRestartPolicy: vi.fn(
+      async (id: string, policy: { name: NonNullable<ContainerSpec['restartPolicy']> }) => {
+        const container = get(id);
+        container.spec = { ...container.spec, restartPolicy: policy.name };
+      },
+    ),
     startContainer: vi.fn(async (id: string) => {
       get(id).status = 'running';
       return Promise.resolve();
@@ -186,14 +194,31 @@ function fakeDaemon() {
  *  from. `prefix` only names the temporary directory. */
 export async function adoptedDeployment(
   prefix: string,
+  versionSource = false,
 ): Promise<{ root: string; daemon: FakeDaemon; oldContainerId: string }> {
   const root = await mkdtemp(join(tmpdir(), `${prefix}-`));
   const daemon = fakeDaemon();
-  await initializeManagedDeployment({ root, deploymentId: DEPLOYMENT_ID, spec: sealedSpec() });
+  const spec = sealedSpec();
+  await initializeManagedDeployment({
+    root,
+    deploymentId: DEPLOYMENT_ID,
+    spec: versionSource
+      ? {
+          ...spec,
+          environment: [
+            ...spec.environment,
+            {
+              name: 'VERITY_SERVER_VERSION',
+              source: { kind: 'env', name: 'CURRENT_SERVER_VERSION' },
+            },
+          ],
+        }
+      : spec,
+  });
   const old = await reconcileManagedServer({
     managedRoot: root,
     docker: daemon.docker,
-    environment: ENVIRONMENT,
+    environment: { ...ENVIRONMENT, CURRENT_SERVER_VERSION: '10.5.0' },
   });
   return { root, daemon, oldContainerId: old.containerId };
 }

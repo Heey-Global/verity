@@ -178,6 +178,107 @@ describe('opening the control-plane process lock', () => {
     expect(hold).toHaveBeenCalledTimes(1);
   });
 
+  it('lets a legacy Updater wait for candidate readiness before publishing standby', async () => {
+    const hold = vi.fn(async () => lock as PostgresAdvisoryLock);
+    await expect(
+      openControlPlaneProcessLock({
+        ...base(),
+        hold,
+        waitForActivation: true,
+        sleep: async () => {
+          throw new Error('circular wait');
+        },
+        startupStandby: {
+          legacyUpdater: true,
+          operationId: 'generation-1',
+          client: {
+            read: async () => {
+              throw new Error('socket not open yet');
+            },
+            acknowledge: async () => false,
+          },
+        },
+      }),
+    ).resolves.toBe(lock);
+  });
+  it('reports persistent standby failure once and never guesses lock ownership', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const hold = vi.fn(async () => lock as PostgresAdvisoryLock);
+    let attempts = 0;
+    await expect(
+      openControlPlaneProcessLock({
+        ...base(),
+        hold,
+        waitForActivation: true,
+        sleep: async () => {
+          if (++attempts === 100) throw new Error('test stopped');
+        },
+        startupStandby: {
+          operationId: 'generation-1',
+          client: {
+            read: async () => {
+              throw new Error('unavailable');
+            },
+            acknowledge: async () => false,
+          },
+        },
+      }),
+    ).rejects.toThrow('test stopped');
+    expect(hold).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+  it.each(['generation-2', 'generation-3'])(
+    'stays parked until explicit serving authority from %s',
+    async (serving) => {
+      const operationId = 'generation-2';
+      const read = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('socket starting'))
+        .mockResolvedValueOnce({ operationId, directive: 'quiesced' })
+        .mockRejectedValueOnce(new Error('socket restarting'))
+        .mockResolvedValueOnce({ operationId, directive: 'quiesced' })
+        .mockResolvedValue({ operationId: serving, directive: 'serving' });
+      const acknowledge = vi.fn(async () => true);
+      const hold = vi
+        .fn()
+
+        .mockImplementation(async () => {
+          expect(read).toHaveBeenCalledTimes(5);
+          return lock;
+        });
+      await expect(
+        openControlPlaneProcessLock({
+          ...base(),
+          hold,
+          waitForActivation: true,
+          startupStandby: { client: { read, acknowledge }, operationId: 'generation-1' },
+        }),
+      ).resolves.toBe(lock);
+      expect(acknowledge).toHaveBeenCalledTimes(2);
+      expect(acknowledge).toHaveBeenCalledWith(operationId, 'quiesced');
+      expect(hold).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('does not park the incoming generation on its own standby directive', async () => {
+    const operationId = 'generation-2';
+    const read = vi.fn(async () => ({
+      operationId,
+      directive: 'quiesced' as const,
+      acknowledged: null,
+    }));
+    const acknowledge = vi.fn(async () => true);
+    await expect(
+      openControlPlaneProcessLock({
+        ...base(),
+        hold: async () => lock as PostgresAdvisoryLock,
+        waitForActivation: true,
+        startupStandby: { client: { read, acknowledge }, operationId },
+      }),
+    ).resolves.toBe(lock);
+    expect(acknowledge).not.toHaveBeenCalled();
+  });
+
   it('waits an incumbent out while waiting for activation', async () => {
     let calls = 0;
     const hold = vi.fn(() => {

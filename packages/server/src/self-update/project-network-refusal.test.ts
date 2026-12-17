@@ -129,6 +129,7 @@ describe('a managed deployment refuses project networks', () => {
       // `ok`, or `drift` with the sealed names that disagree. Reads a value the
       // Updater already computed and answers it; it joins nothing to anything.
       'GET /v1/reconcile',
+      'GET /v1/maintenance-report',
       'GET /v1/update',
       // A durable release preference: neither route changes container networks.
       'GET /v1/update-channel',

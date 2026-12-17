@@ -1,9 +1,11 @@
+import { maintenanceReport } from './retired-server-logs.js';
 import { verifyServerImage } from './server-image-verify.js';
 import { lstat, readFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { ServerUpdateController } from '../server-update-routes.js';
 import {
   updaterUpdateChannel,
+  call,
   UpdaterRequestError,
   acknowledgeUpdaterStandby,
   claimUpdaterHandoffEnvelope,
@@ -230,9 +232,15 @@ export interface StandbyDirectiveClient {
 
 export async function createStandbyDirectiveClient(
   socketPath: string = UPDATER_CONTROL_SOCKET,
+  required = process.env.VERITY_EARLY_STANDBY === '1',
 ): Promise<StandbyDirectiveClient | undefined> {
-  const channel = await openControlChannel(socketPath);
-  if (channel === undefined) return undefined;
+  const initial = await openControlChannel(socketPath);
+  if (!initial && !required) return undefined;
+  const channel = async () => {
+    const current = initial ?? (await openControlChannel(socketPath));
+    if (!current) throw new Error('Standby control directory unavailable');
+    return current();
+  };
   return {
     async read() {
       return readUpdaterStandby(await channel());
@@ -241,4 +249,14 @@ export async function createStandbyDirectiveClient(
       return acknowledgeUpdaterStandby({ ...(await channel()), operationId, state });
     },
   };
+}
+
+export async function updaterMaintenanceReport(socketPath = UPDATER_CONTROL_SOCKET) {
+  const channel = await openControlChannel(socketPath);
+  if (!channel) return;
+  const response = await call(
+    { ...(await channel()), timeoutMs: 1500 },
+    { method: 'GET', path: '/v1/maintenance-report' },
+  );
+  if (response.status === 200) return maintenanceReport.parse(response.value);
 }

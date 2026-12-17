@@ -17,6 +17,8 @@ describe('standbyDirectiveForPhase', () => {
       'switching-gateway',
       'observing-candidate',
       'committed',
+      'reconciling-companions',
+      'completed',
       'rollback-quiescing-candidate',
     ])
       expect(standbyDirectiveForPhase(phase, false)).toBe('quiesced');
@@ -32,7 +34,6 @@ describe('standbyDirectiveForPhase', () => {
       'preflight',
       'creating-standby',
       'standby',
-      'rollback-activating-old',
       'rollback-switching-gateway',
       'rolled-back',
       'failed',
@@ -57,10 +58,9 @@ describe('standbyDirectiveForPhase', () => {
     expect(standbyDirectiveForPhase('activating-candidate', false)).toBe('quiesced');
   });
 
-  /** A request cannot make a rollback's own phases quiesce the Server they are
-   *  bringing back. */
-  it('never lets a stale request outvote a phase that means serving', () => {
-    expect(standbyDirectiveForPhase('rollback-activating-old', true)).toBe('serving');
+  it('requires explicit authorization after rollback schema verification', () => {
+    expect(standbyDirectiveForPhase('rollback-activating-old', false)).toBe('quiesced');
+    expect(standbyDirectiveForPhase('rollback-activating-old', false, true)).toBe('serving');
   });
 });
 

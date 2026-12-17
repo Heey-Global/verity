@@ -201,3 +201,13 @@ describe('agent seed cleanup', () => {
     });
   });
 });
+
+it.each(['listContainers', 'inspectContainer'] as const)(
+  'reports unavailable inventory when %s fails',
+  async (method) => {
+    const f = await fixture();
+    f.docker[method].mockRejectedValueOnce(new Error('private daemon error'));
+    expect(await f.run()).toEqual({ deleted: [], skipped: 'container inventory is unavailable' });
+    expect(await f.remaining()).toHaveLength(5);
+  },
+);

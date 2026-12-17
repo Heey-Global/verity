@@ -305,13 +305,14 @@ export function PermissionApprovalCard({
       ].some((parsed) => parsed !== null));
   const summary = permissionSummary(tool, input, { approvedForDelivery });
   const readable = useMemo(() => readableFields(input), [input]);
+  const coordination = tool === 'verity_session_coordinate';
   const subtitle =
-    packageInstall !== null
+    coordination || packageInstall !== null
       ? undefined
       : linked !== null
         ? spellOutBidiControls(`To ${linked.target}`)
         : handoff !== null
-          ? spellOutBidiControls(`To ${handoff.target}`)
+          ? undefined
           : knowledge !== null
             ? 'Global Knowledge'
             : publish !== null
@@ -427,8 +428,16 @@ export function PermissionApprovalCard({
       key={pending.toolUseId}
       pinned
       leading={approvalLeading(tool)}
-      collapsible={packageInstall === null}
-      title={summary.title}
+      collapsible={packageInstall === null && handoff === null}
+      title={
+        coordination && fields?.operation === 'start'
+          ? 'Start linked session?'
+          : coordination && fields?.operation === 'link'
+            ? 'Link sessions?'
+            : handoff
+              ? 'Send briefing?'
+              : summary.title
+      }
       subtitle={subtitle}
       status={
         approvedForDelivery
@@ -527,7 +536,7 @@ export function PermissionApprovalCard({
         </>
       ) : handoff !== null ? (
         <>
-          {/* The target in full: the head may wrap it, but this is what the decision is about. */}
+          {/* Keep the exact destination in the scrollable body above the briefing. */}
           <Line>{spellOutBidiControls(`To ${handoff.target}`)}</Line>
           <Text variant="row">{spellOutBidiControls(handoff.title)}</Text>
           {/* The briefing in full: approving turns it into another session's prompt. */}
@@ -624,6 +633,8 @@ export function PermissionApprovalCard({
         <MatrixSendPreview summary={matrix} />
       ) : gmail !== null ? (
         <GmailSendPreview summary={gmail} />
+      ) : coordination ? (
+        <PermissionRequestDetails input={input} inline stacked />
       ) : unread ? (
         <>
           <PermissionRequestDetails input={input} inline />

@@ -1,4 +1,6 @@
-import { readdir, readFile, utimes, writeFile, mkdir } from 'node:fs/promises';
+import { recoverRetirement } from './retirement.js';
+import { advanceCompanionReconciliation } from './update-journal.js';
+import fs, { readdir, readFile, utimes, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,7 +14,12 @@ import { dockerUpdatePreparation } from './docker-update-preparation.js';
 import { readManagedDeployment } from './managed-deployment.js';
 import { MANAGED_SERVER_NAME } from './managed-server-owner.js';
 import { createUpdateJournalCutoverStore, resumeUpdateCutover } from './update-cutover.js';
-import { beginUpdate, readUpdateJournal } from './update-journal.js';
+import {
+  archiveUpdateJournal,
+  setRetirementPending,
+  beginUpdate,
+  readUpdateJournal,
+} from './update-journal.js';
 import { resumeUpdatePreparation } from './update-preparation.js';
 import { createStandbyExchange, type StandbyExchange } from './standby-directive.js';
 import {
@@ -24,9 +31,8 @@ import {
   type FakeDaemon,
 } from './managed-daemon.test-helper.js';
 
-/** A deployment that has already been adopted, is serving the old digest, and
- *  has a prepared standby waiting — the exact state a cutover starts from. */
-async function prepared() {
+/** An adopted deployment serving the old digest with its standby prepared. */
+async function prepared(currentGeneration = 0) {
   const { root, daemon, oldContainerId } = await adoptedDeployment('docker-in-place-cutover');
   await beginUpdate({
     root,
@@ -34,7 +40,7 @@ async function prepared() {
     idempotencyKey: 'request-1',
     previousDigest: oldImage,
     targetDigest: newImage,
-    currentGeneration: 0,
+    currentGeneration,
   });
   const journal = await resumeUpdatePreparation(
     root,
@@ -80,7 +86,7 @@ const gatewayControl = (daemon: FakeDaemon) => {
   };
 };
 
-const cutover = (root: string, daemon: FakeDaemon) =>
+const cutover = (root: string, daemon: FakeDaemon, sleep = async () => Promise.resolve()) =>
   dockerStandbyPromotion({
     managedRoot: root,
     docker: daemon.docker,
@@ -88,7 +94,7 @@ const cutover = (root: string, daemon: FakeDaemon) =>
     readinessTimeoutMs: 5_000,
     observeMs: 100,
     observeTimeoutMs: 5_000,
-    sleep: async () => Promise.resolve(),
+    sleep,
     activate: async () => Promise.resolve(),
     gateway: gatewayControl(daemon),
   });
@@ -153,6 +159,17 @@ describe('standby promotion cutover', () => {
     }
   });
 
+  it('restores traffic even when the rollback marker cannot be created', async () => {
+    const { root, daemon } = await prepared();
+    await writeFile(join(root, '.rollback-target-g1-verity-managed-server'), 'obstructed');
+    daemon.exitCodes.set('verity-managed-probe-ready-g1', 1);
+    await expect(resumeUpdateCutover(await cutover(root, daemon))).rejects.toThrow();
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+    expect(gateways.get(daemon)).toMatchObject({
+      maintenance: false,
+      backend: MANAGED_SERVER_NAME,
+    });
+  });
   it('keeps maintenance and candidate authority when rollback schema preflight fails', async () => {
     const { root, daemon } = await prepared();
     daemon.exitCodes.set('verity-managed-probe-ready-g1', 1);
@@ -205,16 +222,21 @@ describe('standby promotion cutover', () => {
   });
 
   it('retires stopped leftover Servers of this deployment and keeps their logs', async () => {
-    const { root, daemon } = await prepared();
+    const { root, daemon } = await prepared(9);
     const serverSpec = daemon.spec(MANAGED_SERVER_NAME)!;
     // A bootstrap-era Server an earlier retirement never removed, stopped.
     const leftover = await daemon.docker.createContainer({
       ...serverSpec,
+      labels: { ...serverSpec.labels, 'verity.generation': '7' },
       name: 'verity-managed-server-g7',
     });
     await daemon.docker.stopContainer(leftover.id);
     // Created but never started: possibly a concurrent repair's, so it stays.
-    await daemon.docker.createContainer({ ...serverSpec, name: 'verity-managed-server-g6' });
+    await daemon.docker.createContainer({
+      ...serverSpec,
+      name: 'verity-managed-server-g6',
+      labels: { ...serverSpec.labels, 'verity.generation': '6' },
+    });
     // A running Server under another name is not this cutover's to stop.
     const running = await daemon.docker.createContainer({
       ...serverSpec,
@@ -235,7 +257,7 @@ describe('standby promotion cutover', () => {
     });
 
     expect(daemon.names()).toEqual([
-      'verity-managed-server-g1',
+      'verity-managed-server-g10',
       'verity-managed-server-g6',
       'verity-managed-server-g8',
       'verity-managed-server-g9',
@@ -254,9 +276,10 @@ describe('standby promotion cutover', () => {
   });
 
   it('preserves a leftover that restarts while its logs are archived', async () => {
-    const { root, daemon } = await prepared();
+    const { root, daemon } = await prepared(9);
     const leftover = await daemon.docker.createContainer({
       ...daemon.spec(MANAGED_SERVER_NAME)!,
+      labels: { ...daemon.spec(MANAGED_SERVER_NAME)!.labels, 'verity.generation': '7' },
       name: 'verity-managed-server-g7',
     });
     await daemon.docker.stopContainer(leftover.id);
@@ -269,12 +292,14 @@ describe('standby promotion cutover', () => {
       phase: 'committed',
     });
     expect(daemon.status('verity-managed-server-g7')).toBe('running');
-    expect(daemon.docker.removeStoppedContainer).toHaveBeenCalledWith(leftover.id);
-    expect(daemon.docker.removeContainer).not.toHaveBeenCalledWith(leftover.id);
+    expect(daemon.docker.removeStoppedContainer).not.toHaveBeenCalledWith(leftover.id);
+    expect(vi.mocked(daemon.docker.removeContainer).mock.calls.map(([id]) => id)).not.toContain(
+      leftover.id,
+    );
   });
 
   it('never lets leftover log copies evict the retired generation logs', async () => {
-    const { root, daemon } = await prepared();
+    const { root, daemon } = await prepared(9);
     const serverSpec = daemon.spec(MANAGED_SERVER_NAME)!;
     for (const name of [
       'verity-managed-server-g5',
@@ -282,7 +307,13 @@ describe('standby promotion cutover', () => {
       'verity-managed-server-g7',
     ])
       await daemon.docker.stopContainer(
-        (await daemon.docker.createContainer({ ...serverSpec, name })).id,
+        (
+          await daemon.docker.createContainer({
+            ...serverSpec,
+            name,
+            labels: { ...serverSpec.labels, 'verity.generation': name.slice(-1) },
+          })
+        ).id,
       );
     daemon.logs.set(MANAGED_SERVER_NAME, 'the retired generation\n');
     daemon.logs.set('verity-managed-server-g5', 'leftover five\n');
@@ -291,20 +322,41 @@ describe('standby promotion cutover', () => {
 
     await resumeUpdateCutover(await cutover(root, daemon));
 
-    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+    expect(daemon.names()).toEqual(['verity-managed-server-g10']);
     const kept = await readdir(join(root, 'server-logs'));
     expect(kept).toHaveLength(2);
     expect(kept).toContain('verity-managed-server.log');
     expect(kept).not.toContain('verity-managed-server-g7.log');
   });
 
+  it('preserves a prior archive when older leftovers and the predecessor arrive together', async () => {
+    const { root, daemon } = await prepared(9);
+    const logs = join(root, 'server-logs');
+    await mkdir(logs);
+    await writeFile(join(logs, 'verity-managed-server-g8.log'), 'recent');
+    const spec = daemon.spec(MANAGED_SERVER_NAME)!;
+    const name = 'verity-managed-server-g5';
+    const old = await daemon.docker.createContainer({
+      ...spec,
+      name,
+      labels: { ...spec.labels, 'verity.generation': '5' },
+    });
+    await daemon.docker.stopContainer(old.id);
+    daemon.logs.set(name, 'older');
+    daemon.logs.set(MANAGED_SERVER_NAME, 'latest');
+    await resumeUpdateCutover(await cutover(root, daemon));
+    expect((await readdir(logs)).sort()).toEqual([
+      'verity-managed-server-g8.log',
+      'verity-managed-server.log',
+    ]);
+  });
   it('keeps only the two most recent retired Server logs', async () => {
     const { root, daemon } = await prepared();
     daemon.logs.set(MANAGED_SERVER_NAME, 'retired\n');
     const logs = join(root, 'server-logs');
     await mkdir(logs, { recursive: true });
     for (const [name, age] of [
-      ['verity-managed-server-g3.log', 3],
+      ['verity-managed-server-g3.log', 1],
       ['verity-managed-server-g4.log', 2],
       ['unrelated.txt', 9],
     ] as const) {
@@ -361,13 +413,13 @@ describe('standby promotion cutover', () => {
   it('probes readiness from a throwaway container that carries no deployment state', async () => {
     const { root, daemon } = await prepared();
     await resumeUpdateCutover(await cutover(root, daemon));
-
     const created = (
       daemon.docker.createContainer as unknown as { mock: { calls: [ContainerSpec][] } }
     ).mock.calls.map(([spec]) => spec);
     const probes = created.filter((spec) => spec.name.startsWith('verity-managed-probe-'));
     expect(probes.map((spec) => spec.name)).toEqual([
       'verity-managed-probe-ready-g1',
+      'verity-managed-probe-observe-g1',
       'verity-managed-probe-observe-g1',
     ]);
     for (const probe of probes)
@@ -592,7 +644,13 @@ describe('standby promotion cutover', () => {
 
     await deps.quiesceCandidate(state);
     await deps.activateOld(state);
+    daemon.exitCodes.set('verity-managed-probe-rollback-old-g1', 1);
+    await expect(deps.switchGatewayToOld(state)).rejects.toThrow('readiness probe');
+    expect(gateways.get(daemon)?.backend).toBe('verity-managed-server-g1');
+    daemon.exitCodes.set('verity-managed-probe-rollback-old-g1', 0);
+    await daemon.docker.stopContainer(oldContainerId);
     await deps.switchGatewayToOld(state);
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
     await deps.switchGatewayToOld(state);
     expect(gateways.get(daemon)).toMatchObject({
       backend: MANAGED_SERVER_NAME,
@@ -601,6 +659,163 @@ describe('standby promotion cutover', () => {
     expect(daemon.names()).toEqual([MANAGED_SERVER_NAME]);
   });
 
+  it.each([true, false])(
+    'commits when the predecessor disappears during observation (resume %s)',
+    async (resume) => {
+      const { root, daemon, oldContainerId } = await prepared();
+      const deps = await cutover(root, daemon);
+      await expect(
+        resumeUpdateCutover({
+          ...deps,
+          observeCandidate: async (state) => {
+            await daemon.docker.removeContainer(oldContainerId);
+            if (resume) gateways.get(daemon)!.backend = MANAGED_SERVER_NAME;
+            const current = resume ? await cutover(root, daemon) : deps;
+            await current.observeCandidate(state);
+          },
+        }),
+      ).resolves.toMatchObject({ phase: 'committed' });
+      expect(daemon.status('verity-managed-server-g1')).toBe('running');
+      expect(gateways.get(daemon)).toMatchObject({
+        maintenance: false,
+        backend: 'verity-managed-server-g1',
+      });
+    },
+  );
+
+  it('restores traffic from a recorded missing numbered predecessor during observation', async () => {
+    const { root, daemon, oldContainerId } = await prepared(1);
+    const spec = daemon.spec(MANAGED_SERVER_NAME)!;
+    await daemon.docker.removeContainer(oldContainerId);
+    const name = 'verity-managed-server-g1';
+    const old = await daemon.docker.createContainer({
+      ...spec,
+      name,
+      labels: { ...spec.labels, 'verity.generation': '1' },
+    });
+    await daemon.docker.startContainer(old.id);
+    gatewayControl(daemon);
+    gateways.get(daemon)!.backend = name;
+    const deps = await cutover(root, daemon);
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          await daemon.docker.removeContainer(old.id);
+          gateways.get(daemon)!.backend = name;
+          await (await cutover(root, daemon)).observeCandidate(state);
+        },
+      }),
+    ).resolves.toMatchObject({ phase: 'committed' });
+    expect(gateways.get(daemon)?.backend).toBe('verity-managed-server-g2');
+  });
+  it('preserves the candidate when the rollback hostname changes owners', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await cutover(root, daemon);
+    const list = vi.mocked(daemon.docker.listContainers!).getMockImplementation()!;
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          vi.mocked(daemon.docker.listContainers!).mockImplementation(async () =>
+            (await list()).map((item) =>
+              item.id === oldContainerId ? { ...item, id: 'f'.repeat(64) } : item,
+            ),
+          );
+          gateways.get(daemon)!.backend = MANAGED_SERVER_NAME;
+          await deps.observeCandidate(state);
+        },
+      }),
+    ).rejects.toThrow('Unconfirmed candidate route');
+    expect((await readUpdateJournal(root))?.phase).toBe('observing-candidate');
+    expect(daemon.status('verity-managed-server-g1')).toBe('running');
+  });
+  it('observes under restored traffic before committing', async () => {
+    const { root, daemon } = await prepared();
+    let observing = false;
+    const deps = await cutover(root, daemon, async () => {
+      if (!observing) return;
+      expect(gateways.get(daemon)).toMatchObject({
+        maintenance: false,
+        backend: 'verity-managed-server-g1',
+      });
+      daemon.exitCodes.set('verity-managed-probe-observe-g1', 1);
+    });
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          gateways.get(daemon)!.maintenance = true;
+          observing = true;
+          await deps.observeCandidate(state);
+        },
+      }),
+    ).rejects.toThrow('readiness probe');
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+  });
+  it.each([true, false])('rejects a restart (before observation %s)', async (early) => {
+    const { root, daemon } = await prepared();
+    let restarted = early;
+    const deps = await cutover(root, daemon, async () => {
+      restarted = true;
+    });
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+          vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+            const live = await inspect(id);
+            return id === state.candidateContainerId && restarted
+              ? { ...live, startedAt: new Date(5000).toISOString() }
+              : live;
+          });
+          await deps.observeCandidate(state);
+        },
+      }),
+    ).rejects.toThrow('Unconfirmed candidate route');
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+  });
+  it.each(['gone', 'dead'])('keeps observation retryable with a %s predecessor', async (mode) => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await cutover(root, daemon);
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        observeCandidate: async (state) => {
+          if (mode === 'gone') await daemon.docker.removeContainer(oldContainerId);
+          else {
+            const inspect = vi.mocked(daemon.docker.inspectContainer).getMockImplementation()!;
+            vi.mocked(daemon.docker.inspectContainer).mockImplementation(async (id) => {
+              const live = await inspect(id);
+              return id === oldContainerId ? { ...live, running: false, status: 'dead' } : live;
+            });
+          }
+          gateways.get(daemon)!.backend = 'unknown';
+          await deps.observeCandidate(state);
+        },
+      }),
+    ).rejects.toThrow('Unconfirmed candidate route');
+    expect(daemon.status('verity-managed-server-g1')).toBe('running');
+    expect((await readUpdateJournal(root))?.phase).toBe('observing-candidate');
+    gateways.get(daemon)!.backend = MANAGED_SERVER_NAME;
+    await expect(resumeUpdateCutover(await cutover(root, daemon))).resolves.toMatchObject({
+      phase: 'committed',
+    });
+  });
+
+  it('continues when the predecessor disappears at key handoff', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await cutover(root, daemon);
+    const result = await resumeUpdateCutover({
+      ...deps,
+      handoffKey: async (state) => {
+        await daemon.docker.removeContainer(oldContainerId);
+        await deps.handoffKey(state);
+      },
+    });
+    expect(result.phase).toBe('committed');
+  });
   it('refuses to start when the running Server cannot be identified', async () => {
     const { root, daemon, oldContainerId } = await prepared();
     await daemon.docker.removeContainer(oldContainerId);
@@ -666,11 +881,14 @@ describe('standby promotion cutover', () => {
       gateway: gatewayControl(daemon),
     });
     const state = await createUpdateJournalCutoverStore(root, oldContainerId).read();
+    await daemon.docker.startContainer(state.candidateContainerId);
     const timers = (): number =>
       process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length;
 
     const before = timers();
+    gateways.get(daemon)!.backend = 'verity-managed-server-g1';
     const observing = deps.observeCandidate(state);
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
     expect(timers()).toBe(before + 1);
     await observing;
@@ -744,6 +962,44 @@ describe('standby promotion against a Server that answers the directive', () => 
 
   /** The point of the whole exercise: the maintenance window no longer contains
    *  a container stop, so there is a live process for a rollback to return to. */
+  it('keeps inherited maintenance until the predecessor confirms serving', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await standbyCutover(root, daemon, createStandbyExchange(), 0);
+    gateways.get(daemon)!.maintenance = true;
+    vi.mocked(daemon.docker.listContainers!).mockRejectedValue(new Error('inventory unavailable'));
+    await expect(deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'))).rejects.toThrow(
+      'inventory unavailable',
+    );
+    expect(gateways.get(daemon)?.maintenance).toBe(true);
+  });
+  it('rejects shared serving authority when responder discovery fails', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await standbyCutover(root, daemon, following());
+    gateways.get(daemon)!.maintenance = true;
+    vi.mocked(daemon.docker.listContainers!).mockRejectedValue(new Error('inventory unavailable'));
+    gateways.get(daemon)!.maintenance = true;
+    await expect(deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'))).rejects.toThrow(
+      'inventory unavailable',
+    );
+    expect(gateways.get(daemon)?.maintenance).toBe(true);
+  });
+
+  it('rejects a second running predecessor before accepting a shared acknowledgement', async () => {
+    const { root, daemon, oldContainerId } = await prepared(9);
+    const other = await daemon.docker.createContainer({
+      ...daemon.spec(MANAGED_SERVER_NAME)!,
+      name: 'verity-managed-server-g7',
+    });
+    await daemon.docker.startContainer(other.id);
+    const deps = await standbyCutover(root, daemon, following());
+    gateways.get(daemon)!.maintenance = true;
+    await expect(deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'))).rejects.toThrow(
+      'Multiple possible standby responders',
+    );
+    expect(gateways.get(daemon)?.maintenance).toBe(true);
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
+  });
+
   it('leaves the old Server running once it gives up the control plane', async () => {
     const { root, daemon, oldContainerId } = await prepared();
     const standby = following();
@@ -865,6 +1121,53 @@ describe('standby promotion against a Server that answers the directive', () => 
 
   /** The whole forward path, with the old Server's container never touched
    *  until it is retired outright. */
+  it('prevents a retained standby from auto-starting against the successor after a host restart', async () => {
+    const { root, daemon, oldContainerId } = await prepared();
+    const deps = await standbyCutover(root, daemon, following());
+    const remove = daemon.docker.removeContainer;
+    daemon.docker.removeContainer = async (id) => {
+      if (id === oldContainerId) throw new Error('busy');
+      await remove(id);
+    };
+    await resumeUpdateCutover({
+      ...deps,
+      handoffKey: async (state) => {
+        expect(daemon.spec(MANAGED_SERVER_NAME)?.restartPolicy).toBe('no');
+        await deps.handoffKey(state);
+      },
+    });
+
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
+    expect(daemon.spec(MANAGED_SERVER_NAME)?.restartPolicy).toBe('no');
+    expect(daemon.spec('verity-managed-server-g1')?.restartPolicy).toBe('unless-stopped');
+    await advanceCompanionReconciliation(root, 'committed', 'reconciling-companions');
+    await advanceCompanionReconciliation(root, 'reconciling-companions', 'completed');
+    await daemon.docker.stopContainer(oldContainerId);
+    await recoverRetirement(root, daemon.docker, gatewayControl(daemon).status);
+    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+  });
+
+  it('restores automatic restart on rollback after policy change', async () => {
+    const { root, daemon } = await prepared();
+    const deps = await standbyCutover(root, daemon, following());
+    const transition = deps.store.transition;
+    await expect(
+      resumeUpdateCutover({
+        ...deps,
+        store: {
+          ...deps.store,
+          transition: async (from, to) => {
+            if (to === 'committed') throw new Error('journal unavailable');
+            return transition(from, to);
+          },
+        },
+      }),
+    ).rejects.toThrow('journal unavailable');
+    expect(daemon.docker.setContainerRestartPolicy).toHaveBeenCalledTimes(2);
+    expect(daemon.spec(MANAGED_SERVER_NAME)?.restartPolicy).toBe('unless-stopped');
+    expect((await readUpdateJournal(root))?.phase).toBe('rolled-back');
+  });
+
   it('promotes the candidate without ever stopping the old container', async () => {
     const { root, daemon, oldContainerId } = await prepared();
 
@@ -873,6 +1176,9 @@ describe('standby promotion against a Server that answers the directive', () => 
     ).resolves.toMatchObject({ phase: 'committed' });
 
     expect(ids(daemon.docker.stopContainer)).not.toContain(oldContainerId);
+    expect(daemon.docker.removeContainer).toHaveBeenCalledWith(oldContainerId, {
+      preserveVolumes: true,
+    });
     expect(daemon.names()).toEqual(['verity-managed-server-g1']);
     expect(gateways.get(daemon)).toMatchObject({
       maintenance: false,
@@ -903,15 +1209,10 @@ describe('standby promotion against a Server that answers the directive', () => 
     expect(state.managed && state.spec.image).toBe(oldImage);
   });
 
-  /**
-   * "Answered the directive" is a weaker claim than "is serving", so the probe
-   * still has to pass. A standby that failed to come back is stopped here,
-   * which leaves the next recovery attempt the cold start it would have done
-   * all along.
-   */
   it('stops a standby that answered but does not serve', async () => {
     const { root, daemon, oldContainerId } = await prepared();
-    const deps = await standbyCutover(root, daemon, following());
+    const standby = following();
+    const deps = await standbyCutover(root, daemon, standby);
     daemon.exitCodes.set('verity-managed-probe-rollback-old-g1', 1);
     await deps.quiesceOld(cutoverState(oldContainerId, 'quiescing-old'));
 
@@ -919,6 +1220,10 @@ describe('standby promotion against a Server that answers the directive', () => 
       deps.activateOld(cutoverState(oldContainerId, 'rollback-activating-old')),
     ).rejects.toThrow(/readiness probe \(rollback-old\) failed/);
     expect(daemon.status(MANAGED_SERVER_NAME)).toBe('exited');
+    expect(standby.requested(OPERATION)).toBe('quiesced');
+    daemon.exitCodes.delete('verity-managed-probe-rollback-old-g1');
+    await deps.activateOld(cutoverState(oldContainerId, 'rollback-activating-old'));
+    expect(daemon.status(MANAGED_SERVER_NAME)).toBe('running');
   });
 
   /** End to end: a candidate that never serves gives the generation back to a
@@ -1078,4 +1383,116 @@ describe('the control-plane PostgreSQL reconcile', () => {
     });
     expect(replaced).toEqual([]);
   });
+});
+
+it('recovers a failed retirement only after completion and with the confirmed live backend', async () => {
+  const { root, daemon, oldContainerId } = await prepared();
+  vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
+  const recover = () => recoverRetirement(root, daemon.docker, gatewayControl(daemon).status);
+  await recover();
+  expect(daemon.docker.removeStoppedContainer).not.toHaveBeenCalled();
+  await resumeUpdateCutover(await cutover(root, daemon));
+  expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+  await advanceCompanionReconciliation(root, 'committed', 'reconciling-companions');
+  await advanceCompanionReconciliation(root, 'reconciling-companions', 'completed');
+  gateways.get(daemon)!.maintenance = true;
+  await recover();
+  expect(daemon.find(MANAGED_SERVER_NAME)).toBe(oldContainerId);
+  gateways.get(daemon)!.maintenance = false;
+  await recover();
+  await recover();
+  expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+  expect(daemon.docker.removeStoppedContainer).toHaveBeenCalledTimes(2);
+});
+
+it('isolates removal failures and protects future or inconsistently labelled generations', async () => {
+  const { root, daemon } = await prepared(9);
+  const spec = daemon.spec(MANAGED_SERVER_NAME)!;
+  for (const n of [2, 3, 4, 5, 11]) {
+    const item = await daemon.docker.createContainer({
+      ...spec,
+      name: 'verity-managed-server-g' + String(n),
+      labels: { ...spec.labels, 'verity.generation': String(n === 4 ? 5 : n) },
+    });
+    await daemon.docker.stopContainer(item.id);
+  }
+  const list = daemon.docker.listContainers!;
+  daemon.docker.listContainers = async () =>
+    (await list()).map((item) =>
+      item.names?.includes('verity-managed-server-g5')
+        ? { ...item, created: Math.ceil(Date.now() / 1000) }
+        : item,
+    );
+  const remove = vi.mocked(daemon.docker.removeStoppedContainer!).getMockImplementation()!;
+  vi.mocked(daemon.docker.removeStoppedContainer!).mockImplementation(async (id) => {
+    if (id === daemon.find('verity-managed-server-g2')) throw new Error('busy');
+    await remove(id);
+  });
+  await resumeUpdateCutover(await cutover(root, daemon));
+  expect(daemon.names().sort()).toEqual(
+    [10, 11, 2, 4, 5].map((n) => 'verity-managed-server-g' + String(n)),
+  );
+});
+
+it('still retires after ENOSPC while writing the archive', async () => {
+  const { root, daemon } = await prepared();
+  daemon.logs.set(MANAGED_SERVER_NAME, 'log data');
+  const write = fs.writeFile;
+  let failed = false;
+  const spy = vi.spyOn(fs, 'writeFile').mockImplementation(async (path, data, opts) => {
+    if (typeof path === 'string' && path.includes('verity-managed-server.log.')) {
+      failed = true;
+      throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    }
+    await write(path, data, opts);
+  });
+  try {
+    await expect(resumeUpdateCutover(await cutover(root, daemon))).resolves.toMatchObject({
+      phase: 'committed',
+    });
+    expect(failed).toBe(true);
+    expect(daemon.names()).toEqual(['verity-managed-server-g1']);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('unblocks superseding stalled companions after the predecessor disappears', async () => {
+  const { root, daemon, oldContainerId } = await prepared();
+  vi.mocked(daemon.docker.removeStoppedContainer!).mockRejectedValueOnce(new Error('busy'));
+  await resumeUpdateCutover(await cutover(root, daemon));
+  await setRetirementPending(root, 1, true);
+  await advanceCompanionReconciliation(root, 'committed', 'reconciling-companions');
+  const archive = () => archiveUpdateJournal(root, { supersede: ['reconciling-companions'] });
+  await expect(archive()).rejects.toThrow('Server retirement is pending');
+  await daemon.docker.removeStoppedContainer!(oldContainerId);
+  await recoverRetirement(root, daemon.docker, gatewayControl(daemon).status);
+  await expect(archive()).resolves.toMatchObject({ phase: 'reconciling-companions' });
+});
+
+it('does not evict predecessor evidence on a second sweep of two older generations', async () => {
+  const { root, daemon } = await prepared(9);
+  const spec = daemon.spec(MANAGED_SERVER_NAME)!;
+  for (const n of ['5', '6']) {
+    const name = 'verity-managed-server-g' + n;
+    const old = await daemon.docker.createContainer({
+      ...spec,
+      name,
+      labels: { ...spec.labels, 'verity.generation': n },
+    });
+    await daemon.docker.stopContainer(old.id);
+    daemon.logs.set(name, 'older logs');
+  }
+  daemon.logs.set(MANAGED_SERVER_NAME, 'important predecessor evidence');
+  vi.mocked(daemon.docker.removeStoppedContainer!)
+    .mockRejectedValueOnce(new Error('busy'))
+    .mockRejectedValueOnce(new Error('busy'));
+  await resumeUpdateCutover(await cutover(root, daemon));
+  await advanceCompanionReconciliation(root, 'committed', 'reconciling-companions');
+  await advanceCompanionReconciliation(root, 'reconciling-companions', 'completed');
+  await recoverRetirement(root, daemon.docker, gatewayControl(daemon).status);
+  expect(daemon.names()).toEqual(['verity-managed-server-g10']);
+  expect(await readFile(join(root, 'server-logs', 'verity-managed-server.log'), 'utf8')).toContain(
+    'important predecessor evidence',
+  );
 });

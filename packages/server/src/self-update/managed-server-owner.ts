@@ -31,6 +31,7 @@ export type ManagedServerDocker = Pick<
   | 'listContainers'
   | 'pullImage'
   | 'removeContainer'
+  | 'removeStoppedContainer'
   | 'startContainer'
 >;
 
@@ -44,6 +45,8 @@ export interface ReconcileManagedServerOptions {
   readonly allowDiagnosticMountMigration?: boolean;
   /** Only the existing bootstrap container confirmed by a rolled-back journal may be reused. */
   readonly bootstrapRollbackContainerId?: string;
+  readonly preparedCandidate?: { id?: string; generation: number };
+  readonly rejectedBootstrapCandidate?: { id: string; image: string; generation: number };
   readonly identity?: {
     readonly name: string;
     readonly operationId: string;
@@ -405,6 +408,10 @@ function judgeManagedContainer(
   const expected = environmentByName(
     comparableEnvironment(effectiveEnvironment(imageEnv, desired.env), promoted),
   );
+  // A previous Updater created its candidate before it could publish
+  // standby during recovery. Missing capability is valid on those Servers.
+  if (expected.get('VERITY_EARLY_STANDBY') === '1' && !actual.has('VERITY_EARLY_STANDBY'))
+    expected.delete('VERITY_EARLY_STANDBY');
   const differing = [...new Set([...actual.keys(), ...expected.keys()])]
     .filter((name) => actual.get(name) !== expected.get(name))
     .sort();
@@ -937,12 +944,38 @@ export async function reconcileManagedServer(
   const spec = state.spec;
   const summaries = await listContainers();
   const identity = options.identity;
-  const generationsExist = summaries.some(
+  const generations = summaries.filter(
     (container) =>
       container.labels?.[MANAGED_DEPLOYMENT_LABEL] === spec.deploymentId &&
       container.labels?.[MANAGED_ROLE_LABEL] === MANAGED_ROLE &&
       container.names?.some((name) => /^verity-managed-server-g[1-9][0-9]*$/u.test(name)),
   );
+  const prepared = options.preparedCandidate;
+  let generationsExist = generations.length > 0;
+  const rejected = options.rejectedBootstrapCandidate ?? prepared;
+  if (rejected) {
+    generationsExist = false;
+    for (const item of generations) {
+      if (item.id === prepared?.id || item.names?.includes(identity?.name ?? '')) continue;
+      const old = await options.docker.inspectContainer(item.id);
+      const label = old.labels?.['verity.generation'];
+      if (
+        !label ||
+        !/^[1-9][0-9]*$/u.test(label) ||
+        !item.names?.includes('verity-managed-server-g' + label) ||
+        Number(label) > rejected.generation ||
+        (Number(label) === rejected.generation
+          ? old.id !== rejected.id || !('image' in rejected) || old.image !== rejected.image
+          : old.id === rejected.id) ||
+        old.id !== item.id ||
+        old.running ||
+        !['exited', 'dead', 'created'].includes(old.status ?? '') ||
+        old.labels?.[MANAGED_DEPLOYMENT_LABEL] !== spec.deploymentId ||
+        old.labels[MANAGED_ROLE_LABEL] !== MANAGED_ROLE
+      )
+        throw new Error('Unverified rollback generation');
+    }
+  }
   const bootstrapRollbackExists =
     options.bootstrapRollbackContainerId !== undefined &&
     summaries.some(
@@ -958,6 +991,18 @@ export async function reconcileManagedServer(
   };
   if (!bootstrapRollbackExists) refuseBootstrapCreation();
 
+  let version: string | undefined;
+  if (identity && spec.environment.some((entry) => entry.name === 'VERITY_SERVER_VERSION')) {
+    let env = await options.docker.inspectImageEnv?.(spec.image);
+    if (!env && options.docker.pullImage) {
+      await options.docker.pullImage(spec.image);
+      env = await specImageEnvironment(options.docker, spec.image);
+    }
+    version = env
+      ?.find((entry) => entry.startsWith('VERITY_SERVER_VERSION='))
+      ?.slice('VERITY_SERVER_VERSION='.length);
+    if (!version) throw new Error('target Server image does not declare its version');
+  }
   const withIdentity = (base: ContainerSpec): ContainerSpec => {
     if (identity === undefined) {
       // A deployment sealed before the bootstrap stopped forwarding it still names the
@@ -969,8 +1014,10 @@ export async function reconcileManagedServer(
     const overrides = new Map<string, string>([
       ['VERITY_CONTROL_PLANE_HOLDER_ID', identity.name],
       ['VERITY_CONTROL_PLANE_WAIT_FOR_ACTIVATION', '1'],
+      ['VERITY_EARLY_STANDBY', '1'],
       ['VERITY_UPDATE_ID', identity.operationId],
     ]);
+    if (version) overrides.set('VERITY_SERVER_VERSION', version);
     const env = (base.env ?? []).filter(
       (entry) => !overrides.has(entry.slice(0, entry.indexOf('='))),
     );
@@ -997,8 +1044,17 @@ export async function reconcileManagedServer(
   // Resolving the REST rather than stopping at the first failure is what lets the
   // drift report name every sealed value that has moved, instead of only the one
   // that happened to fail first.
+  const sources = (authority: ServerDeploymentSpec) =>
+    version === undefined
+      ? authority
+      : {
+          ...authority,
+          environment: authority.environment.filter(
+            (entry) => entry.name !== 'VERITY_SERVER_VERSION',
+          ),
+        };
   const resolution = await resolveEnvironment(
-    spec,
+    sources(spec),
     options.environment ?? process.env,
     options.readFile ?? ((path) => readFile(path, 'utf8')),
     'lenient',
@@ -1056,7 +1112,7 @@ export async function reconcileManagedServer(
         // Migrations may add environment sources as well as mounts. Judge the
         // retained generation against its own authority, without new defaults.
         const previousResolution = await resolveEnvironment(
-          previous.spec,
+          sources(previous.spec),
           options.environment ?? process.env,
           options.readFile ?? ((path) => readFile(path, 'utf8')),
           'lenient',
@@ -1123,6 +1179,7 @@ export async function reconcileManagedServer(
     // starting one that lacks a sealed variable.
     requireBuildable();
     if (
+      inspect.status === 'dead' ||
       verdict.kind === 'environment' ||
       projectEgressMountPending ||
       backupMountPending ||
@@ -1144,7 +1201,10 @@ export async function reconcileManagedServer(
       // state. What it costs is the stopped container's identity, which is the
       // thing that is wrong.
       refuseBootstrapCreation();
-      await options.docker.removeContainer(inspect.id);
+      if (inspect.status === 'dead') {
+        if (!options.docker.removeStoppedContainer) throw new Error('Safe removal unavailable');
+        await options.docker.removeStoppedContainer(inspect.id);
+      } else await options.docker.removeContainer(inspect.id);
       return create();
     }
     await options.docker.startContainer(inspect.id);

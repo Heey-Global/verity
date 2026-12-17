@@ -1,6 +1,13 @@
+import { mkdir, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { archivedIncumbent, rollbackTargetPrefix } from './update-journal.js';
 import type { DockerClient } from '../docker.js';
 import { readHostDiagnosticsCapability } from './host-diagnostics.js';
-import { advanceManagedDeploymentImage, readManagedDeployment } from './managed-deployment.js';
+import {
+  type ManagedDeploymentState,
+  advanceManagedDeploymentImage,
+  readManagedDeployment,
+} from './managed-deployment.js';
 import { MANAGED_DEPLOYMENT_LABEL, MANAGED_ROLE_LABEL } from './managed-server-owner.js';
 import {
   DEFAULT_READINESS_PROBE_URL,
@@ -21,8 +28,8 @@ import {
   type CutoverState,
   type UpdateCutoverDeps,
 } from './update-cutover.js';
-import { readUpdateJournal } from './update-journal.js';
-import { archiveRetiredServerLogs } from './retired-server-logs.js';
+import { type UpdateJournal, readUpdateJournal } from './update-journal.js';
+import { assertSinglePredecessor, retireServers } from './retirement.js';
 import { openActivationGate } from './activation-gate.js';
 import { generationOperationId } from './docker-update-preparation.js';
 import { reconcileControlPlanePostgres, type PostgresReconcileOutcome } from './postgres-image.js';
@@ -81,6 +88,7 @@ export type StandbyPromotionDocker = Pick<
   | 'removeContainer'
   | 'removeStoppedContainer'
   | 'replaceContainerImage'
+  | 'setContainerRestartPolicy'
   | 'startContainer'
   | 'stopContainer'
   | 'waitContainer'
@@ -336,119 +344,7 @@ export async function dockerStandbyPromotion(
       });
     },
   };
-  /**
-   * Run the readiness verdict in a throwaway container on the managed network.
-   *
-   * The Updater is `network_mode: none`, so it cannot make the HTTP call
-   * itself; this borrows the target image's own `readiness-probe` entrypoint and
-   * reads the verdict off the exit code. The container carries no environment,
-   * no mounts, and no capabilities — only the URL and its budget.
-   */
-  const probe = async (
-    state: CutoverState,
-    role: string,
-    timeoutMs: number,
-    host: string,
-    image: string,
-    baseUrl: string = probeUrl,
-    schemaDatabaseUrl?: string,
-  ): Promise<void> => {
-    const name = `verity-managed-probe-${role}-g${String(state.candidateGeneration)}`;
-    const labels = {
-      [MANAGED_DEPLOYMENT_LABEL]: journal.deploymentId,
-      [MANAGED_ROLE_LABEL]: `${PROBE_ROLE_PREFIX}${role}`,
-      [UPDATE_ID_LABEL]: journal.updateId,
-      [GENERATION_LABEL]: String(state.candidateGeneration),
-    };
-    const stale = await findNamed(docker, name);
-    if (stale !== undefined) {
-      // A crash can leave a previous attempt's probe behind. Reclaim only our
-      // own: a foreign container on this name is a conflict to report, not
-      // something to delete.
-      const existing = await docker.inspectContainer(stale);
-      if (
-        existing.labels?.[MANAGED_DEPLOYMENT_LABEL] !== labels[MANAGED_DEPLOYMENT_LABEL] ||
-        existing.labels[MANAGED_ROLE_LABEL] !== labels[MANAGED_ROLE_LABEL] ||
-        existing.labels[UPDATE_ID_LABEL] !== labels[UPDATE_ID_LABEL]
-      )
-        throw new Error(`reserved readiness probe name is occupied: ${name}`);
-      await ignoreMissing(() => docker.removeContainer(existing.id));
-    }
-    const created = await docker.createContainer({
-      image,
-      name,
-      labels,
-      ...(schemaDatabaseUrl === undefined
-        ? { command: ['readiness-probe'] }
-        : {
-            entrypoint: ['node'],
-            command: [
-              '--input-type=module',
-              '--eval',
-              "import { createPostgresDb } from '/app/packages/store/dist/index.js'; import { SERVER_COMPAT } from '/app/packages/server/dist/self-update/compat.js'; const db = createPostgresDb(process.env.DATABASE_URL); try { const rows = await db.selectFrom('kysely_migration').select('name').execute(); const current = rows.map(row => row.name).sort().at(-1); process.exitCode = typeof current === 'string' && current >= SERVER_COMPAT.schema.min && current <= SERVER_COMPAT.schema.max ? 0 : 1; } catch { process.exitCode = 1; } finally { await db.destroy(); }",
-            ],
-          }),
-      env:
-        schemaDatabaseUrl === undefined
-          ? [
-              `${READINESS_PROBE_URL_ENV}=${(() => {
-                const url = new URL(baseUrl);
-                url.hostname = host;
-                return url.toString();
-              })()}`,
-              `${READINESS_PROBE_TIMEOUT_ENV}=${String(timeoutMs)}`,
-            ]
-          : [`DATABASE_URL=${schemaDatabaseUrl}`],
-      user: `${String(deployment.spec.user.uid)}:${String(deployment.spec.user.gid)}`,
-      groupAdd: [],
-      binds: [],
-      volumeMounts: [],
-      restartPolicy: 'no',
-      network: deployment.spec.network,
-      platform: `linux/${deployment.spec.platform.architecture}`,
-      readOnlyRootfs: true,
-      securityOpt: ['no-new-privileges=true'],
-      capAdd: [],
-    });
-    const deadlineMs = timeoutMs + probeGraceMs;
-    const diagnostics = async (): Promise<string> => {
-      const probeLogs = await docker.containerLogs!(created.id, 50).catch(
-        () => 'the probe container produced no logs',
-      );
-      const candidateLogs = await docker.containerLogs!(state.candidateContainerId, 100).catch(
-        () => 'the candidate Server logs were unavailable',
-      );
-      return `${probeLogs}\nCandidate Server logs:\n${candidateLogs}`;
-    };
-    try {
-      await docker.startContainer(created.id);
-      let exitCode: number;
-      try {
-        exitCode = await withDeadline(docker.waitContainer!(created.id), deadlineMs);
-      } catch (error) {
-        if (!(error instanceof ProbeDeadlineError)) throw error;
-        // Treated as "not ready", not as an infrastructure error: a probe that
-        // never returns a verdict has not shown the new generation serving, and
-        // the caller must roll back either way.
-        throw new CandidateReadinessError(
-          `candidate readiness probe (${role}) did not finish within ${String(deadlineMs)}ms`,
-          schemaDatabaseUrl === undefined
-            ? await diagnostics()
-            : 'The retained image could not verify the database schema; maintenance remains active.',
-        );
-      }
-      if (exitCode !== 0)
-        throw new CandidateReadinessError(
-          `candidate readiness probe (${role}) failed with exit code ${String(exitCode)}`,
-          schemaDatabaseUrl === undefined
-            ? await diagnostics()
-            : 'The retained image rejected the database schema or could not reach the database; maintenance remains active.',
-        );
-    } finally {
-      await ignoreMissing(() => docker.removeContainer(created.id));
-    }
-  };
-
+  const probe = createManagedProbe(docker, deployment, journal, probeUrl, probeGraceMs);
   /**
    * Ask the old Server for a state, and wait until it reports having reached it.
    *
@@ -538,10 +434,130 @@ export async function dockerStandbyPromotion(
   const store = createUpdateJournalCutoverStore(options.managedRoot, previousContainerId);
   const candidateHost = `verity-managed-server-g${String(journal.generation)}`;
   const resolvedOldHost = await nameOfContainer(docker, previousContainerId);
-  if (resolvedOldHost === undefined && journal.phase !== 'committed')
-    throw new Error('cutover cannot resolve the old Server identity');
+  if (resolvedOldHost && journal.previousContainerId) {
+    const prefix = rollbackTargetPrefix(journal.generation);
+    const recorded = (await readdir(options.managedRoot)).filter((entry) =>
+      entry.startsWith(prefix),
+    );
+    if (recorded.some((entry) => entry !== prefix + resolvedOldHost))
+      throw new Error('Predecessor name conflicts with the rollback target');
+  }
+  if (resolvedOldHost === undefined && journal.phase !== 'committed') {
+    // A resumed observation can still verify the selected candidate when
+    // Docker confirms that retirement has already happened.
+    const gone =
+      [
+        'quiescing-old',
+        'handing-off-key',
+        'activating-candidate',
+        'checking-candidate',
+        'draining-gateway',
+        'switching-gateway',
+        'observing-candidate',
+      ].includes(journal.phase) &&
+      (await docker.inspectContainer(previousContainerId).then(() => false, missing));
+    if (!gone) throw new Error('cutover cannot resolve the old Server identity');
+  }
   const oldHost = resolvedOldHost ?? 'verity-managed-server';
 
+  // The outgoing process retains its key for rollback. Once observed, it
+  // must not boot beside its successor if retirement fails or power is lost.
+  const restart = deployment.spec.restart;
+  const verifiedPredecessor = async (state: CutoverState) => {
+    const old = await docker.inspectContainer(state.oldContainerId);
+    if (
+      old.id !== previousContainerId ||
+      (await findNamed(docker, oldHost)) !== old.id ||
+      old.id === state.candidateContainerId ||
+      old.image !== journal.previousDigest ||
+      old.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+      old.labels[MANAGED_ROLE_LABEL] !== 'server'
+    )
+      throw new Error('Unconfirmed predecessor restart policy owner');
+    return old;
+  };
+  const predecessorRestart = async (state: CutoverState, policy: typeof restart) => {
+    const old = await verifiedPredecessor(state);
+    if (policy === 'no' && !old.running && old.status === 'dead') return;
+    if (old.restartPolicy === policy) return;
+    if (!docker.setContainerRestartPolicy)
+      throw new Error('Server restart policy control unavailable');
+    await docker.setContainerRestartPolicy(old.id, { name: policy, maximumRetryCount: 0 });
+    if ((await docker.inspectContainer(old.id)).restartPolicy !== policy)
+      throw new Error('Server restart policy change not confirmed');
+  };
+
+  const rememberTarget = async () => {
+    if (resolvedOldHost && /^verity-managed-server(?:-g[1-9][0-9]*)?$/u.test(resolvedOldHost))
+      await mkdir(
+        join(options.managedRoot, rollbackTargetPrefix(journal.generation) + resolvedOldHost),
+        {
+          recursive: true,
+          mode: 0o700,
+        },
+      ).catch(() => log('Unable to persist rollback target; restoring the verified Server'));
+  };
+  let readyStart: string | undefined;
+  const confirmCandidate = async (state: CutoverState, expected?: string) => {
+    const live = await docker.inspectContainer(state.candidateContainerId);
+    if (
+      !live.running ||
+      live.status !== 'running' ||
+      !live.startedAt ||
+      (expected && live.startedAt !== expected) ||
+      live.id !== state.candidateContainerId ||
+      live.image !== journal.targetDigest ||
+      live.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
+      live.labels[MANAGED_ROLE_LABEL] !== 'server' ||
+      live.labels[GENERATION_LABEL] !== String(journal.generation) ||
+      (await findNamed(docker, candidateHost)) !== live.id
+    )
+      throw new Error('Unconfirmed candidate route');
+    return live.startedAt;
+  };
+  const confirmRoute = async (host: string) => {
+    if (host === candidateHost) return;
+    const prefix = rollbackTargetPrefix(journal.generation);
+    const names = resolvedOldHost
+      ? []
+      : (await readdir(options.managedRoot)).filter((entry) => entry.startsWith(prefix));
+    const previous =
+      resolvedOldHost ??
+      (names.length === 1
+        ? names[0]?.slice(prefix.length)
+        : names.length === 0
+          ? await archivedIncumbent(options.managedRoot, journal)
+          : undefined);
+    if (host === previous) {
+      const owner = await findNamed(docker, previous);
+      if (owner && owner !== previousContainerId) throw new Error('Unconfirmed candidate route');
+    }
+    if (host !== candidateHost && host !== previous) {
+      if (host !== 'verity-managed-server') throw new Error('Unconfirmed candidate route');
+      const bootstrap = await findNamed(docker, host);
+      if (bootstrap && (await docker.inspectContainer(bootstrap)).running)
+        throw new Error('Unconfirmed candidate route');
+    }
+  };
+  const verifyRollbackTarget = async (state: CutoverState) => {
+    const old = await verifiedPredecessor(state);
+    if (!['running', 'exited', 'created'].includes(old.status ?? ''))
+      throw new Error('Predecessor cannot resume');
+  };
+  const switchGatewayToCandidate = async (state: CutoverState) => {
+    await confirmCandidate(state, readyStart);
+    const status = await gateway.status();
+    await confirmRoute(status.backend.host);
+    if (status.backend.host === candidateHost && !status.maintenance) return;
+    if (!status.maintenance) await gateway.enterMaintenance();
+    await confirmCandidate(state, readyStart);
+    await confirmRoute((await gateway.status()).backend.host);
+    await gateway.switchBackend(candidateHost);
+    if ((await gateway.status()).backend.host !== candidateHost)
+      throw new Error('Unconfirmed candidate route');
+    await confirmCandidate(state, readyStart);
+    await gateway.leaveMaintenance();
+  };
   return {
     store,
 
@@ -561,9 +577,22 @@ export async function dockerStandbyPromotion(
      */
     quiesceOld: async (state) => {
       const wasInMaintenance = (await gateway.status()).maintenance;
+      let unique = !options.standby;
       try {
+        if (options.standby)
+          await assertSinglePredecessor(
+            docker,
+            journal.deploymentId,
+            state.oldContainerId,
+            journal.candidate?.containerId ?? state.candidateContainerId,
+          );
+        unique = true;
+        await rememberTarget();
         if (!wasInMaintenance) await gateway.enterMaintenance();
         await gateway.drain(gatewayDrainTimeoutMs);
+        // Bootstrap and legacy predecessors cannot check standby on boot.
+        // Fence restarts before asking them to surrender authority.
+        await ignoreMissing(() => predecessorRestart(state, 'no'));
         if (!(await awaitStandby('quiesced')))
           await ignoreMissing(() => docker.stopContainer(state.oldContainerId));
       } catch (error) {
@@ -578,8 +607,16 @@ export async function dockerStandbyPromotion(
         // routing to it would send every request into a process that answers
         // none. So the directive is taken back first, and only a standby that
         // says it serves again reopens the Gateway.
-        if (old?.running === true && (await withdrawQuiesceRequest())) {
+        if (
+          unique &&
+          old?.running === true &&
+          old.status === 'running' &&
+          (wasInMaintenance && options.standby
+            ? await awaitStandby('serving')
+            : await withdrawQuiesceRequest())
+        ) {
           try {
+            if (old.restartPolicy !== restart) await predecessorRestart(state, restart);
             await gateway.leaveMaintenance();
           } catch (restoreError) {
             throw new AggregateError(
@@ -619,6 +656,7 @@ export async function dockerStandbyPromotion(
      * component it did not change.
      */
     handoffKey: async (state) => {
+      await ignoreMissing(() => predecessorRestart(state, 'no'));
       // A guided major upgrade takes the place of the digest reconcile, and unlike it
       // fails the cutover when it cannot finish: the operation exists only for it.
       if (
@@ -634,6 +672,7 @@ export async function dockerStandbyPromotion(
 
     /** Advance durable authority and ensure the prepared candidate is running. */
     activateCandidate: async (state) => {
+      await ignoreMissing(() => predecessorRestart(state, 'no'));
       await postgresUpgrade.activate(
         () => databaseUrlOf(state.candidateContainerId),
         state.candidateGeneration,
@@ -650,7 +689,9 @@ export async function dockerStandbyPromotion(
     },
 
     candidateReady: async (state) => {
+      const start = await confirmCandidate(state);
       await probe(state, 'ready', readinessTimeoutMs, candidateHost, journal.targetDigest);
+      readyStart = await confirmCandidate(state, start);
       const deployment = await readManagedDeployment(options.managedRoot);
       if (!deployment.managed) throw new Error(deployment.reason);
       const diagnosticMount = deployment.spec.mounts.find(
@@ -690,18 +731,42 @@ export async function dockerStandbyPromotion(
       const status = await gateway.status();
       if (!status.maintenance) await gateway.enterMaintenance();
     },
-    switchGatewayToCandidate: async () => {
-      const status = await gateway.status();
-      if (status.backend.host === candidateHost && !status.maintenance) return;
-      if (!status.maintenance) await gateway.enterMaintenance();
-      await gateway.switchBackend(candidateHost);
-      await gateway.leaveMaintenance();
-    },
+    switchGatewayToCandidate,
+    verifyRollbackTarget,
     switchGatewayToOld: async (state) => {
+      // The phase is entered only after schema proof and resealing. An
+      // interrupted switch can nevertheless leave the restored process down.
+      const old = await verifiedPredecessor(state);
+      if (!old.running && ['created', 'exited'].includes(old.status ?? ''))
+        await docker.startContainer(old.id);
+      const baseline = await verifiedPredecessor(state);
+      // Activation and routing can straddle a process restart.
+      await probe(
+        state,
+        'rollback-old',
+        rollbackReadinessTimeoutMs,
+        oldHost,
+        journal.previousDigest,
+        rollbackProbeUrl,
+      );
+      const confirm = async () => {
+        const live = await verifiedPredecessor(state);
+        if (
+          !baseline.startedAt ||
+          !live.running ||
+          live.status !== 'running' ||
+          baseline.startedAt !== live.startedAt
+        )
+          throw new Error('Rollback Server unavailable');
+      };
+      await confirm();
+      await rememberTarget();
       const status = await gateway.status();
       if (status.backend.host !== oldHost || status.maintenance) {
         if (!status.maintenance) await gateway.enterMaintenance();
+        await confirm();
         await gateway.switchBackend(oldHost);
+        await confirm();
         await gateway.leaveMaintenance();
       }
       await ignoreMissing(() => docker.removeContainer(state.candidateContainerId));
@@ -711,63 +776,51 @@ export async function dockerStandbyPromotion(
      *  generation that boots and then crashes on its first real work would pass
      *  the first probe and fail this one, which is the point of the phase. */
     observeCandidate: async (state) => {
-      await sleep(observeMs);
-      await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
-    },
-    retireOld: async (state) => {
-      const keepLogs = (containerId: string, containerName: string) =>
-        archiveRetiredServerLogs({
-          managedRoot: options.managedRoot,
-          docker,
-          containerId,
-          containerName,
-          log,
-        });
-      // An earlier cutover whose retirement never completed, or an installer repair
-      // that recreated the bootstrap Server, can leave a stopped Server of this
-      // deployment behind. Nothing retries that removal once its journal is gone,
-      // and the installer refuses to run while two Server containers exist. Only
-      // exited ones are retired: the candidate now serves, and a running or just
-      // created Server under another name is not this cutover's to touch.
-      try {
-        // Without a deployment identity no container can be proven to be ours.
-        const inventory =
-          journal.deploymentId && docker.removeStoppedContainer
-            ? ((await docker.listContainers?.()) ?? [])
-            : [];
-        for (const container of inventory) {
-          if (container.id === state.oldContainerId || container.id === state.candidateContainerId)
-            continue;
-          if (
-            container.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId ||
-            container.labels?.[MANAGED_ROLE_LABEL] !== 'server'
-          )
-            continue;
-          const name = container.names?.find((entry) =>
-            /^verity-managed-server(?:-g[1-9][0-9]{0,9})?$/u.test(entry),
-          );
-          if (name === undefined || name === candidateHost) continue;
-          const inspect = await docker.inspectContainer(container.id).catch((error: unknown) => {
-            if (missing(error)) return undefined;
-            throw error;
-          });
-          // Only a Server that ran and ended is stale; a created, not yet started one
-          // may be a concurrent repair's.
-          if (inspect === undefined || !['exited', 'dead'].includes(inspect.status ?? '')) continue;
-          await keepLogs(container.id, name);
-          await ignoreMissing(() => docker.removeStoppedContainer!(container.id));
-          log(`Removed leftover stopped Server ${name}`);
-        }
-      } catch (error) {
-        // The next committed cutover sweeps again; a leak must not undo a success.
-        log(
-          `Could not remove leftover Server containers: ${error instanceof Error ? error.message : 'unknown error'}`,
-        );
+      const before = await docker.inspectContainer(state.candidateContainerId);
+      const check = async () => {
+        await probe(state, 'observe', observeTimeoutMs, candidateHost, journal.targetDigest);
+        const route = await gateway.status();
+        if (
+          !before.running ||
+          !before.startedAt ||
+          (readyStart !== undefined && before.startedAt !== readyStart) ||
+          before.status !== 'running' ||
+          before.id !== state.candidateContainerId
+        )
+          throw new Error('Unconfirmed candidate route');
+        await confirmCandidate(state, before.startedAt);
+        await confirmRoute(route.backend.host);
+        return route;
+      };
+      const initial = await check();
+      if (initial.maintenance || initial.backend.host !== candidateHost) {
+        readyStart = before.startedAt;
+        await switchGatewayToCandidate(state);
+        const restored = await gateway.status();
+        if (restored.maintenance || restored.backend.host !== candidateHost)
+          throw new Error('Candidate route not restored');
       }
-      // The generation this cutover replaced goes last, so its logs are the newest
-      // copy kept and leftover copies can never evict them.
-      await keepLogs(state.oldContainerId, oldHost);
-      await ignoreMissing(() => docker.removeContainer(state.oldContainerId));
+      await sleep(observeMs);
+      const final = await check();
+      if (final.maintenance || final.backend.host !== candidateHost)
+        throw new Error('Candidate route changed during observation');
+      await ignoreMissing(() => predecessorRestart(state, 'no'));
+    },
+    retireOld: async () => {
+      try {
+        const committed = await readUpdateJournal(options.managedRoot);
+        if (committed?.phase !== 'committed' || committed.updateId !== journal.updateId) return;
+        await retireServers(
+          options.managedRoot,
+          docker,
+          committed,
+          () => gateway.status(),
+          log,
+          options.standby,
+        );
+      } catch {
+        log('Server retirement deferred');
+      }
     },
 
     /**
@@ -791,6 +844,7 @@ export async function dockerStandbyPromotion(
         inspect.labels?.[MANAGED_DEPLOYMENT_LABEL] !== journal.deploymentId
       )
         return;
+      await verifyRollbackTarget(state);
       await ignoreMissing(() => docker.stopContainer(inspect.id));
     },
 
@@ -813,7 +867,7 @@ export async function dockerStandbyPromotion(
       // A forward migration can outgrow the retained image while it is quiesced.
       // Never restore authority or resume its writers until that image proves
       // it can read the actual database, including after an interrupted rollback.
-      const retained = await docker.inspectContainer(state.oldContainerId);
+      const retained = await verifiedPredecessor(state);
       const database = retained.env?.find((entry) => entry.startsWith('DATABASE_URL='));
       if (!database || database === 'DATABASE_URL=')
         throw new Error('rollback schema proof requires the retained Server database');
@@ -837,11 +891,11 @@ export async function dockerStandbyPromotion(
         fromImage: journal.targetDigest,
         toImage: journal.previousDigest,
       });
-      if (!(await awaitStandby('serving'))) {
-        const old = await docker.inspectContainer(state.oldContainerId);
-        if (!old.running) await docker.startContainer(state.oldContainerId);
-      }
+      await predecessorRestart(state, restart);
       try {
+        await awaitStandby('serving');
+        const old = await verifiedPredecessor(state);
+        if (!old.running) await docker.startContainer(old.id);
         await probe(
           state,
           'rollback-old',
@@ -851,11 +905,134 @@ export async function dockerStandbyPromotion(
           rollbackProbeUrl,
         );
       } catch (error) {
+        options.standby?.request(generationOperationId(journal.generation), 'quiesced');
         // Suppress `unless-stopped` restart churn while durable rollback remains
         // incomplete. A later recovery attempt starts this exact container again.
         await ignoreMissing(() => docker.stopContainer(state.oldContainerId));
         throw error;
       }
     },
+  };
+}
+
+export function createManagedProbe(
+  docker: StandbyPromotionDocker,
+  deployment: Extract<ManagedDeploymentState, { managed: true }>,
+  journal: UpdateJournal,
+  probeUrl = DEFAULT_READINESS_PROBE_URL,
+  probeGraceMs = 30000,
+) {
+  /**
+   * Run the readiness verdict in a throwaway container on the managed network.
+   *
+   * The Updater is `network_mode: none`, so it cannot make the HTTP call
+   * itself; this borrows the target image's own `readiness-probe` entrypoint and
+   * reads the verdict off the exit code. The container carries no environment,
+   * no mounts, and no capabilities — only the URL and its budget.
+   */
+  return async (
+    state: Pick<CutoverState, 'candidateGeneration' | 'candidateContainerId'>,
+    role: string,
+    timeoutMs: number,
+    host: string,
+    image: string,
+    baseUrl: string = probeUrl,
+    schemaDatabaseUrl?: string,
+  ): Promise<void> => {
+    const name = `verity-managed-probe-${role}-g${String(state.candidateGeneration)}`;
+    const labels = {
+      [MANAGED_DEPLOYMENT_LABEL]: journal.deploymentId,
+      [MANAGED_ROLE_LABEL]: `${PROBE_ROLE_PREFIX}${role}`,
+      [UPDATE_ID_LABEL]: journal.updateId,
+      [GENERATION_LABEL]: String(state.candidateGeneration),
+    };
+    const stale = await findNamed(docker, name);
+    if (stale !== undefined) {
+      // A crash can leave a previous attempt's probe behind. Reclaim only our
+      // own: a foreign container on this name is a conflict to report, not
+      // something to delete.
+      const existing = await docker.inspectContainer(stale);
+      if (
+        existing.labels?.[MANAGED_DEPLOYMENT_LABEL] !== labels[MANAGED_DEPLOYMENT_LABEL] ||
+        existing.labels[MANAGED_ROLE_LABEL] !== labels[MANAGED_ROLE_LABEL] ||
+        existing.labels[UPDATE_ID_LABEL] !== labels[UPDATE_ID_LABEL]
+      )
+        throw new Error(`reserved readiness probe name is occupied: ${name}`);
+      await ignoreMissing(() => docker.removeContainer(existing.id));
+    }
+    const created = await docker.createContainer({
+      image,
+      name,
+      labels,
+      ...(schemaDatabaseUrl === undefined
+        ? { command: ['readiness-probe'] }
+        : {
+            entrypoint: ['node'],
+            command: [
+              '--input-type=module',
+              '--eval',
+              "import { createPostgresDb } from '/app/packages/store/dist/index.js'; import { SERVER_COMPAT } from '/app/packages/server/dist/self-update/compat.js'; const db = createPostgresDb(process.env.DATABASE_URL); try { const rows = await db.selectFrom('kysely_migration').select('name').execute(); const current = rows.map(row => row.name).sort().at(-1); process.exitCode = typeof current === 'string' && current >= SERVER_COMPAT.schema.min && current <= SERVER_COMPAT.schema.max ? 0 : 1; } catch { process.exitCode = 1; } finally { await db.destroy(); }",
+            ],
+          }),
+      env:
+        schemaDatabaseUrl === undefined
+          ? [
+              `${READINESS_PROBE_URL_ENV}=${(() => {
+                const url = new URL(baseUrl);
+                url.hostname = host;
+                return url.toString();
+              })()}`,
+              `${READINESS_PROBE_TIMEOUT_ENV}=${String(timeoutMs)}`,
+            ]
+          : [`DATABASE_URL=${schemaDatabaseUrl}`],
+      user: `${String(deployment.spec.user.uid)}:${String(deployment.spec.user.gid)}`,
+      groupAdd: [],
+      binds: [],
+      volumeMounts: [],
+      restartPolicy: 'no',
+      network: deployment.spec.network,
+      platform: `linux/${deployment.spec.platform.architecture}`,
+      readOnlyRootfs: true,
+      securityOpt: ['no-new-privileges=true'],
+      capAdd: [],
+    });
+    const deadlineMs = timeoutMs + probeGraceMs;
+    const diagnostics = async (): Promise<string> => {
+      if (role === 'recovery') return 'Recovery probe failed';
+      const probeLogs = await docker.containerLogs!(created.id, 50).catch(
+        () => 'the probe container produced no logs',
+      );
+      const candidateLogs = await docker.containerLogs!(state.candidateContainerId, 100).catch(
+        () => 'the candidate Server logs were unavailable',
+      );
+      return `${probeLogs}\nCandidate Server logs:\n${candidateLogs}`;
+    };
+    try {
+      await docker.startContainer(created.id);
+      let exitCode: number;
+      try {
+        exitCode = await withDeadline(docker.waitContainer!(created.id), deadlineMs);
+      } catch (error) {
+        if (!(error instanceof ProbeDeadlineError)) throw error;
+        // Treated as "not ready", not as an infrastructure error: a probe that
+        // never returns a verdict has not shown the new generation serving, and
+        // the caller must roll back either way.
+        throw new CandidateReadinessError(
+          `candidate readiness probe (${role}) did not finish within ${String(deadlineMs)}ms`,
+          schemaDatabaseUrl === undefined
+            ? await diagnostics()
+            : 'The retained image could not verify the database schema; maintenance remains active.',
+        );
+      }
+      if (exitCode !== 0)
+        throw new CandidateReadinessError(
+          `candidate readiness probe (${role}) failed with exit code ${String(exitCode)}`,
+          schemaDatabaseUrl === undefined
+            ? await diagnostics()
+            : 'The retained image rejected the database schema or could not reach the database; maintenance remains active.',
+        );
+    } finally {
+      await ignoreMissing(() => docker.removeContainer(created.id));
+    }
   };
 }

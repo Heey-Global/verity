@@ -585,6 +585,9 @@ export async function createNativeProtectedBuildHost(options: NativeProtectedBui
     const key = attemptKey(request);
     if (dns.has(key)) return;
     const path = join(folder(request), 'n');
+    // Linux sockaddr_un reserves one byte for the pathname terminator.
+    const length = Buffer.byteLength(path);
+    if (length > 107) throw new Error(`socket_path_too_long=dns:bytes=${length}:limit=107`);
     await rm(path, { force: true });
     let pending = 0;
     const server = createServer((connection) => {

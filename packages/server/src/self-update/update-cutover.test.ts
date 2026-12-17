@@ -96,8 +96,24 @@ describe('update cutover orchestration', () => {
   ])('resumes idempotently from %s', async (phase) => {
     const run = fixture(phase);
     await expect(resumeUpdateCutover(run.deps)).resolves.toMatchObject({ phase: 'committed' });
+    if (phase === 'draining-gateway' || phase === 'switching-gateway')
+      expect(run.deps.candidateReady).toHaveBeenCalledBefore(
+        vi.mocked(run.deps.switchGatewayToCandidate),
+      );
   });
 
+  it('keeps the candidate when a resumed rollback has lost its target', async () => {
+    const run = fixture('rollback-quiescing-candidate');
+    await expect(
+      resumeUpdateCutover({
+        ...run.deps,
+        verifyRollbackTarget: async () => {
+          throw new Error('lost target');
+        },
+      }),
+    ).rejects.toThrow('lost target');
+    expect(run.deps.quiesceCandidate).not.toHaveBeenCalled();
+  });
   it('forward-fences and restores the old generation when readiness fails', async () => {
     const run = fixture();
     vi.mocked(run.deps.candidateReady).mockRejectedValueOnce(new Error('not ready'));

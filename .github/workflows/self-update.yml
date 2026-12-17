@@ -110,6 +110,8 @@ jobs:
             "$RUNNER_TEMP/verity-self-update-harness/verity-self-update-live-smoke"
           install -m 0644 packages/server/src/self-update-live-smoke.ts \
             "$RUNNER_TEMP/verity-self-update-harness/self-update-live-smoke.ts"
+          install -m 0644 packages/server/src/self-update/smoke-standby.ts \
+            "$RUNNER_TEMP/verity-self-update-harness/smoke-standby.ts"
           install -m 0644 packages/server/src/self-update-live-smoke-client.ts \
             "$RUNNER_TEMP/verity-self-update-harness/self-update-live-smoke-client.ts"
           install -m 0644 packages/server/src/self-update-release-compat.ts \
@@ -141,6 +143,8 @@ jobs:
             deploy/bin/verity-self-update-live-smoke
           install -m 0644 "$RUNNER_TEMP/verity-self-update-harness/self-update-live-smoke.ts" \
             packages/server/src/self-update-live-smoke.ts
+          install -m 0644 "$RUNNER_TEMP/verity-self-update-harness/smoke-standby.ts" \
+            packages/server/src/self-update/smoke-standby.ts
           install -m 0644 "$RUNNER_TEMP/verity-self-update-harness/self-update-live-smoke-client.ts" \
             packages/server/src/self-update-live-smoke-client.ts
 

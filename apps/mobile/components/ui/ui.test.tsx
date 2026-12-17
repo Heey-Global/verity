@@ -819,6 +819,27 @@ describe('CardHead', () => {
     expect(screen.getByText(title).props.numberOfLines).toBe(2);
   });
 
+  it.each([
+    'List sessions in demo/project?',
+    'Let the agent check the server status?',
+    'Docker: Read logs?',
+  ])('gives the approval title its own row for %s', async (title) => {
+    await render(
+      <CardHead
+        title={title}
+        wrapTitle
+        leading={{ icon: 'list' }}
+        trailing={<StatusTag intent="needsSetup" label="One run" />}
+        expanded
+        onPress={() => undefined}
+        onDismiss={() => undefined}
+      />,
+    );
+    const column = screen.getByText(title).parent;
+    expect(column).toBe(screen.getByTestId('card-head-trailing').parent);
+    expect(StyleSheet.flatten(column!.props.style)).toMatchObject({ flexDirection: 'column' });
+  });
+
   it('draws a leading mark in the same tile a row uses', async () => {
     await render(<CardHead title="acme/api" leading={{ element: <View testID="host-mark" /> }} />);
     let tile = screen.getByTestId('host-mark').parent;

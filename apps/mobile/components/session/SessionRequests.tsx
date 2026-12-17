@@ -10,8 +10,11 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
+  useLayoutEffect,
   useState,
   type ComponentProps,
+  type ComponentRef,
   type ReactNode,
 } from 'react';
 import {
@@ -30,7 +33,7 @@ import {
 } from '../../hooks/useReopenableSecretApprovals';
 import { DismissedInquiryCards, SessionInquiryRow } from '../project/ProjectInquiryCards';
 import { SecretApprovalCard } from '../SecretApprovalCard';
-import { ApprovalHeight } from '../ui/ApprovalCard';
+import { ApprovalHeight, RegisterPinnedApproval } from '../ui/ApprovalCard';
 import { Button, Card, CardHead, pinnedCardLayout, StatusTag, Text } from '../ui';
 
 /**
@@ -142,15 +145,35 @@ export function SessionRequestsProvider({
 // session column, but measure each card independently of the scroll content.
 export function PinnedApprovalStack({ children }: { children: ReactNode }) {
   const { height } = useWindowDimensions();
+  // A single card must shrink with the viewport so its own body scrolls
+  // before the buttons leave the screen. Keep the same host when siblings arrive.
+  // NetworkApprovalPrompt can be mounted without rendering a card.
+  const [count, setCount] = useState(0);
+  const register = useCallback(() => {
+    setCount((n) => n + 1);
+    return () => setCount((n) => n - 1);
+  }, []);
+  const single = count === 1;
+  const stack = useRef<ComponentRef<typeof ScrollView>>(null);
+  // A remaining card must not inherit the previous stack's scroll offset.
+  useLayoutEffect(() => {
+    if (single) stack.current?.scrollTo({ y: 0, animated: false });
+  }, [single]);
   return (
     <ScrollView
+      ref={stack}
+      bounces={!single}
       testID="pinned-approval-stack"
       nestedScrollEnabled
       keyboardShouldPersistTaps="handled"
       style={[pinnedCardLayout, styles.viewport]}
-      contentContainerStyle={styles.stack}
+      contentContainerStyle={single ? [styles.stack, styles.single] : styles.stack}
     >
-      <ApprovalHeight.Provider value={height * 0.6}>{children}</ApprovalHeight.Provider>
+      <ApprovalHeight.Provider value={height * 0.6}>
+        <RegisterPinnedApproval.Provider value={register}>
+          {children}
+        </RegisterPinnedApproval.Provider>
+      </ApprovalHeight.Provider>
     </ScrollView>
   );
 }
@@ -294,6 +317,7 @@ function InquiryAnswerCard({ inquiry }: { inquiry: ProjectInquiry }) {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  single: { flexShrink: 1 },
   viewport: { flexGrow: 0 },
   stack: { gap: theme.spacing.md },
   separator: { height: theme.spacing.md },

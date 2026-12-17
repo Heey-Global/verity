@@ -34,10 +34,12 @@ describe('preview recovery lifecycle wiring', () => {
   it('claims the active generation before building every serving incarnation', async () => {
     const main = await source('./server-main.ts');
     const start = main.slice(main.indexOf('const startServingStack = async'));
-    expect(start.indexOf('await claimControlPlane(databaseUrl)')).toBeGreaterThan(-1);
-    expect(start.indexOf('await claimControlPlane(databaseUrl)')).toBeLessThan(
-      start.indexOf('await buildAndListen('),
-    );
+    expect(
+      start.indexOf('await claimControlPlane(databaseUrl, standbyDirectiveClient)'),
+    ).toBeGreaterThan(-1);
+    expect(
+      start.indexOf('await claimControlPlane(databaseUrl, standbyDirectiveClient)'),
+    ).toBeLessThan(start.indexOf('await buildAndListen('));
     expect(main).toMatch(/createStandbyLifecycle\([^]*?start: startServingStack/);
   });
 

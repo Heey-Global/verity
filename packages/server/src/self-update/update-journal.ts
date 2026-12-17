@@ -1,7 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { open, readdir, realpath, rename, unlink, type FileHandle } from 'node:fs/promises';
+import {
+  mkdir,
+  rmdir,
+  open,
+  readdir,
+  realpath,
+  rename,
+  unlink,
+  type FileHandle,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 const UPDATE_JOURNAL_SCHEMA_VERSION = 2 as const;
@@ -323,10 +332,37 @@ async function openRoot(root: string): Promise<FileHandle> {
   return directory;
 }
 
-async function readPinned(root: string): Promise<UpdateJournal | null> {
+export async function archivedIncumbent(rootPath: string, current: UpdateJournal) {
+  const directory = await openRoot(rootPath);
+  try {
+    const root = `/proc/self/fd/${directory.fd}`;
+    for (let g = current.generation - 1; g > 0; g--) {
+      const prior = await readPinned(root, 'update-journal-g' + String(g) + '.json');
+      if (!prior || prior.generation !== g || prior.deploymentId !== current.deploymentId)
+        return undefined;
+      if (['completed', 'committed', 'reconciling-companions'].includes(prior.phase)) {
+        const name = 'verity-managed-server-g' + String(g);
+        return prior.targetDigest === current.previousDigest &&
+          prior.candidate?.containerName === name
+          ? name
+          : undefined;
+      }
+      if (
+        !['failed', 'rolled-back'].includes(prior.phase) ||
+        prior.previousDigest !== current.previousDigest
+      )
+        return undefined;
+    }
+    return 'verity-managed-server';
+  } finally {
+    await directory.close();
+  }
+}
+
+async function readPinned(root: string, name = UPDATE_JOURNAL_FILE): Promise<UpdateJournal | null> {
   let file: FileHandle;
   try {
-    file = await open(join(root, UPDATE_JOURNAL_FILE), constants.O_RDONLY | constants.O_NOFOLLOW);
+    file = await open(join(root, name), constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
@@ -617,6 +653,20 @@ export async function advanceCutover(
 
 const TERMINAL_PHASES: readonly UpdatePhase[] = ['completed', 'rolled-back', 'failed'];
 
+// Keep the journal driving the retired Server's standby directive until Docker
+// confirms its disappearance. All admission paths archive under this same lease.
+export const rollbackTargetPrefix = (generation: number) =>
+  '.rollback-target-g' + String(generation) + '-';
+const retirementFence = (generation: number) => '.retiring-g' + String(generation);
+export async function setRetirementPending(root: string, generation: number, pending: boolean) {
+  const path = join(root, retirementFence(generation));
+  if (pending) await mkdir(path, { recursive: true, mode: 0o700 });
+  else
+    await rmdir(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+}
+
 /**
  * Free the single-slot journal once its operation has finished, retaining the
  * record under a generation-derived name.
@@ -641,10 +691,15 @@ export async function archiveUpdateJournal(
     if (current === null) return null;
     if (!TERMINAL_PHASES.includes(current.phase) && !options.supersede?.includes(current.phase))
       throw new Error(`update operation is still in progress: ${current.phase}`);
+    if ((await readdir(root)).includes(retirementFence(current.generation)))
+      throw new RetirementPendingError('Server retirement is pending');
     await rename(
       join(root, UPDATE_JOURNAL_FILE),
       join(root, `update-journal-g${String(current.generation)}.json`),
     );
+    for (const entry of await readdir(root))
+      if (entry.startsWith(rollbackTargetPrefix(current.generation)))
+        await rmdir(join(root, entry)).catch(() => undefined);
     await syncDirectory(root);
     return current;
   } finally {
@@ -704,6 +759,58 @@ export async function failUpdate(
     if (parseUpdateJournal(journal) === null) throw new Error('update failure record is invalid');
     await replacePinned(root, journal);
     return journal;
+  } finally {
+    await directory.close();
+  }
+}
+
+export class RetirementPendingError extends Error {}
+export function journalBusy(error: unknown) {
+  return (
+    error instanceof RetirementPendingError ||
+    (error instanceof Error && error.message.includes('owns the update journal'))
+  );
+}
+
+// Caller holds the journal lease through Docker reconciliation and verification.
+export async function replaceRecoveredServer(
+  rootPath: string,
+  expected: UpdateJournal,
+  id: string,
+  phase:
+    | 'standby'
+    | 'quiescing-old'
+    | 'handing-off-key'
+    | 'activating-candidate'
+    | 'checking-candidate'
+    | 'draining-gateway'
+    | 'switching-gateway'
+    | 'observing-candidate'
+    | 'rolled-back'
+    | 'completed'
+    | 'committed'
+    | 'reconciling-companions',
+) {
+  const directory = await openRoot(rootPath);
+  try {
+    const root = `/proc/self/fd/${directory.fd}`;
+    const current = await readPinned(root);
+    if (
+      current?.phase !== phase ||
+      current.checksum !== expected.checksum ||
+      !current.candidate ||
+      id === (phase === 'rolled-back' ? current.candidate.containerId : current.previousContainerId)
+    )
+      throw new Error('Journal changed during recovery');
+    const next = seal({
+      ...bodyOf(current),
+      ...(phase === 'rolled-back'
+        ? { previousContainerId: id }
+        : { candidate: { ...current.candidate, containerId: id } }),
+      updatedAt: new Date().toISOString(),
+    });
+    if (!parseUpdateJournal(next)) throw new Error('Invalid replacement identity');
+    await replacePinned(root, next);
   } finally {
     await directory.close();
   }

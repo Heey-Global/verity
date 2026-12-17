@@ -1,3 +1,4 @@
+import { readMaintenanceReport } from './retired-server-logs.js';
 import {
   readHostPreparation,
   parseHostPreparation,
@@ -24,6 +25,7 @@ import {
 import { parseServerDeploymentSpec } from './deployment-spec.js';
 import {
   archiveUpdateJournal,
+  journalBusy,
   beginUpdate,
   readHighestGeneration,
   readUpdateJournal,
@@ -272,6 +274,7 @@ export interface UpdaterStatusServerOptions {
    * records the answer and nothing can ask mid-`quiescing-old`, so the cutover
    * falls back to stopping the container.
    */
+  readonly recovering?: () => boolean;
   readonly standby?: StandbyExchange;
   /**
    * Host directory holding the agent-seed toolkit, mounted read-only. The
@@ -569,8 +572,7 @@ async function acceptUpdateRequest(
     journal = await withUpdateJournalLease(journalRoot, begin);
   } catch (error) {
     if (error instanceof UpdaterRequestError) throw error;
-    if ((error as Error).message.includes('owns the update journal'))
-      throw new UpdaterRequestError(409, 'operation-in-progress');
+    if (journalBusy(error)) throw new UpdaterRequestError(409, 'operation-in-progress');
     throw error;
   }
   return { operation: projectUpdateOperation(journal), accepted: journal };
@@ -736,18 +738,7 @@ async function serveHandoffRequest(
 }
 
 /**
- * The standby directive (ADR 0008 D9), derived from the journal on every read.
- *
- * Almost nothing is stored: the phase already says whether the old generation is
- * supposed to be the control plane, so an Updater that crashed mid-cutover and
- * resumed republishes the same directive without reconciling anything. A
- * deployment with no journal at all has no cutover under way and therefore no
- * directive — which the Server reads as "serve", the state it is already in.
- *
- * The exception is the drain (see `standbyDirectiveForPhase`), and losing that
- * request to a restart is safe in the only direction that matters: the phase
- * alone reads as `serving`, so a standby resumes and the resumed cutover drains
- * and asks again.
+ * Derive standby from the durable journal and the live drain request.
  */
 async function resolveStandbyDirective(
   options: UpdaterStatusServerOptions,
@@ -759,6 +750,7 @@ async function resolveStandbyDirective(
     directive: standbyDirectiveForPhase(
       journal.phase,
       options.standby?.requested(operationId) === 'quiesced',
+      options.standby?.requested(operationId) === 'serving',
     ),
     operationId,
     acknowledged: options.standby?.acknowledged(operationId) ?? null,
@@ -853,6 +845,7 @@ export const UPDATER_CONTROL_ROUTES = [
   'GET /v1/capabilities/forward-update-recovery',
   'GET /v1/deployment',
   'GET /v1/reconcile',
+  'GET /v1/maintenance-report',
   'GET /v1/update',
   'GET /v1/update-channel',
   'POST /v1/update-channel',
@@ -892,6 +885,15 @@ async function serveUpdaterRequest(
     res.writeHead(401).end(JSON.stringify({ error: 'unauthorized' }));
     return;
   }
+  if (
+    options.recovering?.() &&
+    req.method === 'POST' &&
+    path !== '/v1/standby' &&
+    !path.startsWith('/v1/handoff')
+  ) {
+    res.writeHead(503).end(JSON.stringify({ error: 'unavailable' }));
+    return;
+  }
   if (path === '/v1/update-channel') {
     try {
       if (req.method === 'POST') {
@@ -923,7 +925,7 @@ async function serveUpdaterRequest(
           ? error.status
           : error instanceof SyntaxError
             ? 400
-            : (error as Error).message.includes('owns the update journal')
+            : journalBusy(error)
               ? 409
               : 503;
       res.writeHead(status).end(
@@ -969,15 +971,12 @@ async function serveUpdaterRequest(
     }
     return;
   }
+  if (path === '/v1/maintenance-report') {
+    res.writeHead(200).end(JSON.stringify(await readMaintenanceReport(options.managedRoot)));
+    return;
+  }
+  // Keep drift names separate from the exact-key deployment envelope.
   if (path === '/v1/reconcile') {
-    // A separate route, and NOT a field on `/v1/deployment`, for the same reason
-    // `/v1/agent-seed` is separate: that payload is parsed with exact key counts
-    // on the Server side, and a cutover deliberately runs two Server generations
-    // at once — widening it would make the outgoing generation reject the
-    // authority it is handing over to.
-    //
-    // Values are never included. A drift report names `DATABASE_URL`; it does not
-    // say what either side thinks `DATABASE_URL` is.
     res.writeHead(200).end(JSON.stringify(options.reconcile ?? { status: 'unknown' }));
     return;
   }

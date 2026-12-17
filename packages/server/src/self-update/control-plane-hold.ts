@@ -1,3 +1,4 @@
+import type { StandbyDirectiveClient } from './server-update-controller.js';
 import {
   CONTROL_PLANE_RECONNECT_BUDGET_MS,
   CONTROL_PLANE_RECONNECT_INTERVAL_MS,
@@ -80,6 +81,11 @@ export interface OpenProcessLockOptions {
   readonly onLost: (error: Error) => void;
   /** Wait out an incumbent that still holds the lock (the activation gate). */
   readonly waitForActivation: boolean;
+  readonly startupStandby?: {
+    operationId: string;
+    client: StandbyDirectiveClient;
+    legacyUpdater?: boolean;
+  };
   /** How long a not-yet-answering database may be waited out at startup. */
   readonly connectBudgetMs?: number;
   readonly connectIntervalMs?: number;
@@ -139,8 +145,39 @@ export async function openControlPlaneProcessLock(
   // re-thrown instead of waited out — the Server would die on precisely the
   // restart this function exists to survive, and only on the slow hand-overs
   // where the window matters most.
+  let warned = false;
+  let parked: string | undefined;
   let deadline: number | undefined;
   for (;;) {
+    // A restarted predecessor has no listeners or lock yet. It can already
+    // confirm quiescence. After doing so it must never race the live Server
+    // to the lock, even if the updater socket temporarily disappears.
+    const standby = options.startupStandby;
+    if (standby && options.waitForActivation) {
+      const state = await standby.client.read().catch(() => undefined);
+      if (state && state.operationId !== standby.operationId) {
+        if (state.directive === 'quiesced') {
+          parked = state.operationId;
+          await standby.client.acknowledge(parked, 'quiesced').catch(() => false);
+        } else if (state.directive === 'serving') parked = undefined;
+      }
+      // Without a directive an activated predecessor and a live successor
+      // are indistinguishable. A timeout cannot establish lock ownership.
+      // A legacy Updater opens the socket only after candidate readiness.
+      // Preserve its startup protocol until a directive has parked us.
+      const blocked = state === undefined && !standby.legacyUpdater;
+      if (blocked && !warned) {
+        console.warn(
+          'Waiting for Updater standby authority before claiming PostgreSQL lock. Check the Updater control socket and token permissions.',
+        );
+        warned = true;
+      }
+      if (blocked || parked) {
+        deadline = undefined;
+        await sleep(options.activationIntervalMs ?? 250);
+        continue;
+      }
+    }
     try {
       return await hold(options.connectionString, options.onLost);
     } catch (error) {

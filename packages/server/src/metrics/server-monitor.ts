@@ -1,3 +1,4 @@
+import { updaterMaintenanceReport } from '../self-update/server-update-controller.js';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
@@ -104,7 +105,11 @@ const monitoringPatch = z.union([
  * diagnostic report. None of these routes is in the paired-route allowlist,
  * so the default administrator policy applies.
  */
-export function installServerMonitoring(app: FastifyInstance, monitor: ServerMonitor): void {
+export function installServerMonitoring(
+  app: FastifyInstance,
+  monitor: ServerMonitor,
+  maintenance = () => updaterMaintenanceReport(),
+): void {
   observeHttp(app, monitor.metrics, monitor.control);
   app.addHook('onClose', (_instance, done) => {
     monitor.close();
@@ -137,6 +142,8 @@ export function installServerMonitoring(app: FastifyInstance, monitor: ServerMon
 
   app.get('/diagnostics/report', async (_request, reply) => {
     void reply.header('cache-control', 'no-store');
-    return monitor.report('hashed');
+    const report = monitor.report('hashed');
+    const evidence = await maintenance().catch(() => undefined);
+    return evidence ? { ...report, maintenance: evidence } : report;
   });
 }
