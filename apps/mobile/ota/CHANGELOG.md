@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.102.4](https://github.com/Heey-Global/verity/compare/mobile-v1.102.3...mobile-v1.102.4) (2026-12-17)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @modelcontextprotocol/ext-apps to v2.1.0 ([#3530](https://github.com/Heey-Global/verity/issues/3530)) ([f79785f](https://github.com/Heey-Global/verity/commit/f79785faf94dbc13b9311436a0d3f2bb7fb8725c))
+* **mobile:** give session coordination details the full card width ([#3533](https://github.com/Heey-Global/verity/issues/3533)) ([053a6f1](https://github.com/Heey-Global/verity/commit/053a6f129b22df9363b7876b185c9e8ea66bbebe))
+
 ## [1.102.3](https://github.com/Heey-Global/verity/compare/mobile-v1.102.2...mobile-v1.102.3) (2026-12-16)
 
 
