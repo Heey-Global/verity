@@ -300,7 +300,8 @@ export async function createAuthTokenRegistry(
       .then((result) => {
         if (result.confirmed || result.reason === 'already-confirmed') {
           pendingByHash.delete(hash);
-          touchedAt.set(id, Date.now());
+          // Revoked meanwhile: nothing left to stamp.
+          if (tokenIdsByHash.get(hash) === id) touchedAt.set(id, Date.now());
         } else if (tokenIdsByHash.get(hash) === id) {
           dropHash(hash);
         }

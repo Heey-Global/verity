@@ -25,6 +25,19 @@ describe('installation keys', () => {
     expect(await keys.installationSecret('srv_b')).not.toEqual(first);
   });
 
+  it('creates one secret when asked twice at once', async () => {
+    const storage = memory();
+    let n = 0;
+    storage.random = () => new Uint8Array(32).fill((n += 1));
+    const keys = createInstallationKeys(storage);
+    const [a, b] = await Promise.all([
+      keys.installationSecret('srv_a'),
+      keys.installationSecret('srv_a'),
+    ]);
+    expect(a).toEqual(b);
+    expect(await keys.installationSecret('srv_a')).toEqual(a);
+  });
+
   it('proves nothing when the secret cannot be kept', async () => {
     // A secret that is gone after the next launch would claim an installation
     // that no longer exists; pairing without a proof is the honest fallback.

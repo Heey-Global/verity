@@ -34,8 +34,20 @@ function decode(value: string): Uint8Array {
 }
 
 export function createInstallationKeys(storage: InstallationKeyStorage) {
+  // A pairing proof and the launch-time binding can ask at once on first use;
+  // two racing creations would each keep a different secret.
+  const inFlight = new Map<string, Promise<Uint8Array | null>>();
+
   /** This installation's secret for `serverId`, created on first use; null if it cannot be kept. */
-  async function installationSecret(serverId: string): Promise<Uint8Array | null> {
+  function installationSecret(serverId: string): Promise<Uint8Array | null> {
+    const running = inFlight.get(serverId);
+    if (running !== undefined) return running;
+    const next = loadOrCreate(serverId).finally(() => inFlight.delete(serverId));
+    inFlight.set(serverId, next);
+    return next;
+  }
+
+  async function loadOrCreate(serverId: string): Promise<Uint8Array | null> {
     try {
       const stored = await storage.read(secretKey(serverId));
       if (stored !== null && SECRET.test(stored)) return decode(stored);
