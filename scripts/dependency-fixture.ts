@@ -1,9 +1,10 @@
 // Shared fixture for the verity-dependencies helper suites: a Git project with a
 // session worktree, a fake npm and one genuinely prepared central inventory.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach } from 'vitest';
 
 export const helper = resolve('agent-seed/bin/verity-dependencies');
@@ -136,4 +137,25 @@ setTimeout(complete, fs.existsSync(${JSON.stringify(join(bin, '.npm-delay'))}) ?
   rmSync(join(root, '.git', 'verity-dependencies'), { recursive: true, force: true });
   rmSync(called, { force: true });
   return { root, worktree, called, run, start, sibling };
+}
+// Policy fixtures exercise managed verification independently of broker leases,
+// which have their own admission/descriptor integration suite.
+export function policyHelperSource(trusted: string): string {
+  const storage = pathToFileURL(resolve('agent-seed/bin/verity-dependency-storage.mjs')).href;
+  writeFileSync(
+    join(trusted, 'policy-storage.mjs'),
+    `export * from ${JSON.stringify(storage)};
+import { beginCapacityLease as begin } from ${JSON.stringify(storage)};
+export const beginCapacityLease = (kind, growth) => begin(kind, growth, { environment: {} });
+`,
+  );
+  return readFileSync(helper, 'utf8')
+    .replace(
+      "const directory = '/usr/local/lib/verity';",
+      `const directory = ${JSON.stringify(trusted)};`,
+    )
+    .replace(
+      "from './verity-dependency-storage.mjs'",
+      `from ${JSON.stringify(pathToFileURL(join(trusted, 'policy-storage.mjs')).href)}`,
+    );
 }
