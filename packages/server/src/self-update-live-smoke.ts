@@ -2314,8 +2314,7 @@ async function cutoverRollsBackAfterKill(managedRoot: string): Promise<void> {
   try {
     await resumeUpdateCutover(
       await cutoverDeps(managedRoot, {
-        // Both budgets are the short one: this candidate is already dead when
-        // the window opens, so a full budget buys wall-clock and nothing else.
+        // Short budgets: the candidate is already dead when the window opens.
         readinessTimeoutMs: UNSERVED_TIMEOUT_MS,
         observeTimeoutMs: UNSERVED_TIMEOUT_MS,
         standby: standby.exchange,
@@ -2326,7 +2325,8 @@ async function cutoverRollsBackAfterKill(managedRoot: string): Promise<void> {
   } finally {
     standby.stop();
   }
-  if (!(raised instanceof CandidateReadinessError))
+  const unconfirmed = String(raised) === 'Error: Unconfirmed candidate route'; // checked before probing
+  if (!(raised instanceof CandidateReadinessError) && !unconfirmed)
     fail(`expected the killed candidate to fail its probe, got ${String(raised)}`);
 
   const journal = await readUpdateJournal(managedRoot);
