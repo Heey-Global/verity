@@ -15,6 +15,8 @@ function knowledge(overrides: Partial<MeetingKnowledge> = {}): MeetingKnowledge 
     reason: 'calendar',
     choose: jest.fn(),
     bind: jest.fn(),
+    unbound: null,
+    problem: () => null,
     ...overrides,
   };
 }

@@ -1,5 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { MeetingKnowledgeChoices, MeetingKnowledgeProject } from '@verity/mobile';
+import {
+  VerityApiError,
+  type MeetingKnowledgeChoices,
+  type MeetingKnowledgeProject,
+} from '@verity/mobile';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { createVerityClient } from './client';
@@ -19,6 +23,10 @@ export interface MeetingKnowledge {
   choose: (projectId: string | null) => void;
   /** Binds a started meeting to `project`, retrying until the meeting has synced. */
   bind: (meetingId: string) => void;
+  /** A started meeting whose binding failed for good: it answers without that project. */
+  unbound: { meetingId: string; project: string } | null;
+  /** The live header's note for `meetingId` when it answers without its project. */
+  problem: (meetingId: string | undefined) => string | null;
 }
 
 /** The project whose repository name appears in a meeting title, if exactly one does. */
@@ -46,6 +54,7 @@ export function useMeetingKnowledge(
   const [choices, setChoices] = useState<MeetingKnowledgeChoices | null>(null);
   const [last, setLast] = useState<string | null | undefined>(undefined);
   const [chosen, setChosen] = useState<{ projectId: string | null } | null>(null);
+  const [unbound, setUnbound] = useState<MeetingKnowledge['unbound']>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -84,25 +93,39 @@ export function useMeetingKnowledge(
     setChosen({ projectId });
     void AsyncStorage.setItem(LAST_CHOICE_KEY, projectId ?? '').catch(() => undefined);
   }, []);
-  const target = choices?.fixed ? null : (resolved.project?.projectId ?? null);
+  const target = choices?.fixed ? null : (resolved.project ?? null);
   const bind = useCallback(
     (meetingId: string) => {
       // A project session's meetings use its project on the server without a binding.
       if (!sessionId || target === null) return;
       const client = createVerityClient();
       if (!client) return;
+      setUnbound(null);
       void (async () => {
         for (let attempt = 1; attempt <= BIND_ATTEMPTS; attempt++) {
           try {
-            await client.meetingKnowledge.setProject(sessionId, meetingId, target);
+            await client.meetingKnowledge.setProject(sessionId, meetingId, target.projectId);
             return;
-          } catch {
-            await new Promise((resolve) => setTimeout(resolve, BIND_DELAY_MS * attempt));
+          } catch (error) {
+            // A refused project (grant revoked, unknown) stays refused; a meeting the
+            // server does not have yet (404) or a lost connection is worth waiting for.
+            if (error instanceof VerityApiError && (error.status === 400 || error.status === 403))
+              break;
+            if (attempt < BIND_ATTEMPTS)
+              await new Promise((resolve) => setTimeout(resolve, BIND_DELAY_MS * attempt));
           }
         }
+        if (alive.current) setUnbound({ meetingId, project: target.name });
       })();
     },
     [sessionId, target],
   );
-  return { choices, ...resolved, choose, bind };
+  const problem = useCallback(
+    (meetingId: string | undefined) =>
+      unbound && unbound.meetingId === meetingId
+        ? `Answering without project knowledge · ${unbound.project} could not be used.`
+        : null,
+    [unbound],
+  );
+  return { choices, ...resolved, choose, bind, unbound, problem };
 }
