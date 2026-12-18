@@ -350,7 +350,9 @@ granted project's repository name appears in the calendar entry's title, otherwi
 choice, and "No project" is always offered. The row navigates to the choice in place
 (docs/design-system.md § 5.2), as the speech recognition row does. The server stores the choice
 per meeting once the meeting has synced, and checks the assistant's grant again every time it
-is used: revoking the grant ends the meeting's access.
+is used: revoking the grant ends the meeting's access. Until the meeting reaches the server the
+phone keeps trying while the meeting screen is open. When the server refuses the project, the
+live header says the meeting answers without project knowledge and names the project.
 
 A research or opinion request then asks the agent to search that project once
 (`verity_assistant` action `knowledge`, or `verity_knowledge` operation `search` in a project

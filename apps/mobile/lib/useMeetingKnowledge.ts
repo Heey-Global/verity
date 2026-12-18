@@ -1,13 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { MeetingKnowledgeChoices, MeetingKnowledgeProject } from '@verity/mobile';
+import {
+  VerityApiError,
+  type MeetingKnowledgeChoices,
+  type MeetingKnowledgeProject,
+} from '@verity/mobile';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { createVerityClient } from './client';
 
 const LAST_CHOICE_KEY = 'verity.meeting.knowledgeProject';
 /** A device recording reaches the server with its first sync; binding waits for it. */
-const BIND_ATTEMPTS = 8;
 const BIND_DELAY_MS = 1_500;
+const BIND_MAX_DELAY_MS = 30_000;
 
 export interface MeetingKnowledge {
   /** Null until loaded, and when the server offers nothing. */
@@ -19,6 +23,10 @@ export interface MeetingKnowledge {
   choose: (projectId: string | null) => void;
   /** Binds a started meeting to `project`, retrying until the meeting has synced. */
   bind: (meetingId: string) => void;
+  /** A started meeting whose binding the server refused: it answers without that project. */
+  unbound: { meetingId: string; project: string } | null;
+  /** The live header's note for `meetingId` when it answers without its project. */
+  problem: (meetingId: string | undefined) => string | null;
 }
 
 /** The project whose repository name appears in a meeting title, if exactly one does. */
@@ -46,7 +54,10 @@ export function useMeetingKnowledge(
   const [choices, setChoices] = useState<MeetingKnowledgeChoices | null>(null);
   const [last, setLast] = useState<string | null | undefined>(undefined);
   const [chosen, setChosen] = useState<{ projectId: string | null } | null>(null);
+  const [unbound, setUnbound] = useState<MeetingKnowledge['unbound']>(null);
   const alive = useRef(true);
+  /** The latest bind; an earlier one that fails later must not report over it. */
+  const binding = useRef(0);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -84,25 +95,51 @@ export function useMeetingKnowledge(
     setChosen({ projectId });
     void AsyncStorage.setItem(LAST_CHOICE_KEY, projectId ?? '').catch(() => undefined);
   }, []);
-  const target = choices?.fixed ? null : (resolved.project?.projectId ?? null);
+  const targetId = choices?.fixed ? null : (resolved.project?.projectId ?? null);
+  const targetName = resolved.project?.name ?? '';
   const bind = useCallback(
     (meetingId: string) => {
       // A project session's meetings use its project on the server without a binding.
-      if (!sessionId || target === null) return;
+      if (!sessionId || targetId === null) return;
       const client = createVerityClient();
       if (!client) return;
+      setUnbound(null);
+      const call = ++binding.current;
       void (async () => {
-        for (let attempt = 1; attempt <= BIND_ATTEMPTS; attempt++) {
+        // A meeting the server does not have yet (404) or a lost connection is worth
+        // waiting for while the screen is open and no newer bind replaced this one.
+        for (let attempt = 1; alive.current && call === binding.current; attempt++) {
           try {
-            await client.meetingKnowledge.setProject(sessionId, meetingId, target);
+            await client.meetingKnowledge.setProject(sessionId, meetingId, targetId);
             return;
-          } catch {
-            await new Promise((resolve) => setTimeout(resolve, BIND_DELAY_MS * attempt));
+          } catch (error) {
+            // A refused request (grant revoked, unknown project, signed out) stays
+            // refused; only "meeting not there yet" and rate limits are retried.
+            if (
+              error instanceof VerityApiError &&
+              error.status >= 400 &&
+              error.status < 500 &&
+              ![404, 408, 429].includes(error.status)
+            ) {
+              if (alive.current && call === binding.current)
+                setUnbound({ meetingId, project: targetName });
+              return;
+            }
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(BIND_DELAY_MS * attempt, BIND_MAX_DELAY_MS)),
+            );
           }
         }
       })();
     },
-    [sessionId, target],
+    [sessionId, targetId, targetName],
   );
-  return { choices, ...resolved, choose, bind };
+  const problem = useCallback(
+    (meetingId: string | undefined) =>
+      unbound && unbound.meetingId === meetingId
+        ? `Answering without project knowledge · ${unbound.project} could not be used.`
+        : null,
+    [unbound],
+  );
+  return { choices, ...resolved, choose, bind, unbound, problem };
 }

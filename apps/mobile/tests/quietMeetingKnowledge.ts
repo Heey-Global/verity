@@ -4,5 +4,13 @@
 import type { MeetingKnowledge } from '../lib/useMeetingKnowledge';
 
 export function useMeetingKnowledge(): MeetingKnowledge {
-  return { choices: null, project: null, reason: null, choose: () => {}, bind: () => {} };
+  return {
+    choices: null,
+    project: null,
+    reason: null,
+    choose: () => {},
+    bind: () => {},
+    unbound: null,
+    problem: () => null,
+  };
 }

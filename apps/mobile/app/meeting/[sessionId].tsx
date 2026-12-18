@@ -1308,7 +1308,8 @@ export default function MeetingScreen() {
       : null) ??
     (syncDelayed && meeting?.serverId !== null
       ? 'Server sync delayed · saved on this device'
-      : null);
+      : null) ??
+    knowledge.problem(meeting?.id);
   const speakers = [
     ...new Set([
       ...(meeting?.speakerTurns ?? []).map((turn) =>
@@ -1441,11 +1442,8 @@ export default function MeetingScreen() {
       const askedAt = meetingRequestTime(card.requestId);
       const note = card.status === 'ready' ? asNote(card.answer) : null;
       const { text: answer, sources } = knowledgeSources(card.answer);
-      const compact =
-        answer
-          .trim()
-          .split('\n')
-          .find((line) => line.trim()) ?? '';
+      // After trimming, the first line is the first one with text.
+      const compact = answer.trim().split('\n')[0] ?? '';
       const expanded = expandedAnswer === card.id;
       return (
         <NoticedCard
