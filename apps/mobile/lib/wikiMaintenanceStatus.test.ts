@@ -21,8 +21,9 @@ it('names a project whose Wiki was never maintained', () => {
   );
 });
 
-it('drops a waiting reason once nothing is open, and says nothing before the first occasion', () => {
-  expect(wikiMaintenanceLine({ ...status, open: 0 }, NOW)).toBe('Last run 3 days ago');
+it('says nothing while nothing waits, and leaves out reasons it does not know', () => {
+  // Nothing open: an up-to-date Wiki gets no To review section of its own.
+  expect(wikiMaintenanceLine({ ...status, open: 0 }, NOW)).toBeUndefined();
   expect(
     wikiMaintenanceLine({ lastRunAt: null, open: 0, waitingReason: null, waitingSince: null }, NOW),
   ).toBeUndefined();

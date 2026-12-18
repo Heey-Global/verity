@@ -26,7 +26,7 @@ const resultSchema = z.object({
 });
 // One worker at a time; further sources wait their turn instead of failing after
 // their original was already stored. Past this many waiting, a request is refused.
-const MAX_WAITING = 16;
+const MAX_WAITING = 4;
 let queue: Promise<unknown> = Promise.resolve();
 let waiting = 0;
 const PROCESS_DATA_LIMIT_BYTES = 768 * 1024 * 1024;

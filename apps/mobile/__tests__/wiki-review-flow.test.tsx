@@ -189,3 +189,19 @@ it('sends a conflict it cannot show both sides of to Files instead of a dead end
   );
   expect(value.resolveWikiConflict).not.toHaveBeenCalled();
 });
+
+it('keeps on screen why a decision was refused while the conflict is read again', async () => {
+  // A page edited meanwhile is refused on purpose; without the message the tap
+  // looks like it did nothing.
+  client({
+    resolveWikiConflict: jest
+      .fn()
+      .mockRejectedValue(new Error('The page changed since the conflict was opened. Reload.')),
+  });
+  await render(<KnowledgeScreen scope={PROJECT} conflict={CONFLICT} />);
+  await fireEvent.press(await screen.findByText('Keep current'));
+  await act(async () => {});
+  expect(
+    await screen.findByText('The page changed since the conflict was opened. Reload.'),
+  ).toBeTruthy();
+});

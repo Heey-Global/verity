@@ -257,8 +257,9 @@ all of these hold:
 - The project is active or sleeping, and not deleted. A paused, failed or still
   provisioning project is never started for its Wiki; Verity Control has none.
 - The newest occasion is at least 2 hours old, so a burst settles into one run.
-  Once the oldest occasion is 14 hours old (the 2 hours plus 12), this and the
-  next rule no longer hold it back.
+  Once the oldest occasion is 14 hours old (the 2 hours plus 12), neither this rule
+  nor the rule about working sessions below holds it back; the 20-hour interval still
+  does.
 - The last run started at least 20 hours ago.
 - A sleeping project is woken only when its oldest occasion is 3 days old or 20
   are open; otherwise its occasions wait.
@@ -270,7 +271,8 @@ merges keep adding occasions, never got a run. Each check records why it did not
 start a run, and since when, in `wiki_maintenance`, written only when the reason
 changes. `GET /projects/:id/knowledge/maintenance` returns the last run, the number
 of open occasions and that reason, which the Wiki's To review shows as its first
-line. The project page counts open proposals and edit conflicts on its Wiki row;
+line while occasions are open. The project page counts what To review lists (open
+proposals, edit conflicts and broken links) on its Wiki row;
 there is no push for them. A proposal an agent makes in chat shows as a card with
 Review in that chat.
 

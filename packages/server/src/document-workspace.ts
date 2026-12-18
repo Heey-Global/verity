@@ -80,16 +80,25 @@ function appendedSince(
   let shared = 0;
   const limit = Math.min(published.length, local.length);
   while (shared < limit && published[shared] === local[shared]) shared += 1;
-  // One pass with a running hash: the digest at each line end of the shared part
-  // is a copy of it, so a long log costs one read, not one hash per line.
+  // One pass with a running hash: the digest at each line boundary of the shared
+  // part is a copy of it, so a long log costs one read, not one hash per line.
+  // The base ends either just after a line end or, when it had none, just before
+  // the line end its appended text starts with.
   const hash = createHash('sha256');
-  let found: number | undefined = hash.copy().digest('hex') === base ? 0 : undefined;
+  const matches = () => hash.copy().digest('hex') === base;
+  let found: number | undefined = matches() ? 0 : undefined;
   let start = 0;
-  for (let end = 1; end <= shared; end += 1) {
-    if (published[end - 1] !== 0x0a) continue;
-    hash.update(published.subarray(start, end));
-    start = end;
-    if (hash.copy().digest('hex') === base) found = end;
+  for (let index = 0; index < shared; index += 1) {
+    if (published[index] !== 0x0a) continue;
+    hash.update(published.subarray(start, index));
+    if (matches()) found = index;
+    hash.update(published.subarray(index, index + 1));
+    start = index + 1;
+    if (matches()) found = index + 1;
+  }
+  if (start < shared) {
+    hash.update(published.subarray(start, shared));
+    if (matches()) found = shared;
   }
   return found === undefined ? undefined : Buffer.concat([published, local.subarray(found)]);
 }
@@ -574,13 +583,35 @@ export class DocumentWorkspace {
         if (isSkipped(local, path)) continue;
         let base = state.files[path] ?? null;
         let next = local[path] ?? null;
+        const guarded = isProtectedPath(path);
         if (
-          next === oversizedVersion ||
-          next === skippedVersion ||
+          (!guarded && (next === oversizedVersion || next === skippedVersion)) ||
           ignoredPath(path) ||
           base === next
         )
           continue;
+        if (guarded) {
+          // Put the published record back instead of publishing over it, whatever
+          // the working copy holds there (also a file too large to read); across a
+          // file/folder collision its entry goes and the next refresh brings ours.
+          let published: Buffer | undefined;
+          try {
+            published = await readDocument(this.documents, path);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code ?? '';
+            if (isOversized(error) || ['ELOOP', 'EACCES'].includes(code)) {
+              this.skippedPaths.add(path);
+              continue;
+            }
+            if (!['ENOTDIR', 'EISDIR'].includes(code)) throw error;
+          }
+          await this.replace(this.view, path, published);
+          if (published === undefined) delete state.files[path];
+          else state.files[path] = digest(published);
+          await this.save(state);
+          result.restored.push(path);
+          continue;
+        }
         let bytes = await readDocument(this.view, path, next === null);
         if ((bytes === undefined ? null : digest(bytes)) !== next)
           throw new Error(`document changed during publication: ${path}`);
@@ -601,18 +632,6 @@ export class DocumentWorkspace {
           // File/directory collisions are conflicts, never recursive replacements.
           current = Buffer.from('directory conflict');
           structural = true;
-        }
-        if (isProtectedPath(path)) {
-          // Put the published record back instead of publishing over it; across
-          // a file/folder collision the working copy's entry goes, and the next
-          // refresh brings the published one.
-          const restored = structural ? undefined : current;
-          await this.replace(this.view, path, restored);
-          if (restored === undefined) delete state.files[path];
-          else state.files[path] = digest(restored);
-          await this.save(state);
-          result.restored.push(path);
-          continue;
         }
         const head = current === undefined ? null : digest(current);
         // Two sessions that each only appended to the log, or a proposal applied

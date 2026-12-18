@@ -30,7 +30,12 @@ export function createServerWikiProposals(app: FastifyInstance, ctx: ServerConte
   const wikiConflicts =
     dataRoot === undefined
       ? undefined
-      : new WikiConflicts((projectId) => ensureProjectKnowledge(dataRoot, projectId));
+      : new WikiConflicts(
+          (projectId) => ensureProjectKnowledge(dataRoot, projectId),
+          // Other open clients read the Wiki's To review and the page again.
+          (projectId) =>
+            resources.invalidate(`/projects/${encodeURIComponent(projectId)}/knowledge/proposals`),
+        );
   const installWikiFiles = () => {
     sessionFiles.current = registerServerSessionFiles(app, deps, conductor);
     if (wikiProposals)

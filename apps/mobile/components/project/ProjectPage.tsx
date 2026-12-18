@@ -483,7 +483,7 @@ function ProjectContent({
           leading={{ icon: folderIcon(area) }}
           title={folderTitle(scope, area)}
           subtitle={folderSubtitle(scope, area)}
-          // The only signal for proposals and conflicts: quiet, no push, no Home item.
+          // The only signal for what the Wiki's To review lists: quiet, no push, no Home item.
           {...(area === 'insights' && toReview > 0
             ? { trailing: <StatusTag intent="action" label={`${String(toReview)} to review`} /> }
             : {})}

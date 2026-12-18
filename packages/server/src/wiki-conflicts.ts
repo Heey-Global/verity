@@ -6,7 +6,7 @@
 // its current version. Resolving keeps one version as the page, puts the other in
 // the page's history and removes the record, all under the Wiki's mutation lock.
 import { constants } from 'node:fs';
-import { lstat, open, rm, rmdir, unlink } from 'node:fs/promises';
+import { lstat, open, readFile, rm, rmdir, unlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
 import { readDocument } from './document-workspace.js';
@@ -99,10 +99,13 @@ export class WikiConflicts {
             : 'The proposed version is missing. Resolve this conflict in Files.',
         );
       const page = `${KNOWLEDGE_INSIGHTS_DIR}/${conflict.path}`;
+      // The history keeps the exact bytes, not text decoded for display.
+      const raw = (relative: string) => readDocument(wiki, relative, false, PAGE_LIMIT);
       if (keep === 'proposed') {
         if (conflict.deletion) {
-          if (conflict.current) {
-            await this.remember(wiki, conflict.path, conflict.current.content, true);
+          const currentBytes = await raw(conflict.path);
+          if (currentBytes) {
+            await this.remember(wiki, conflict.path, currentBytes, version);
             await removeKnowledgeExtraction(root, page).catch(() => undefined);
           }
         } else if (conflict.proposed !== null) {
@@ -123,8 +126,9 @@ export class WikiConflicts {
           }
           await extractKnowledgeFile(root, page).catch(() => undefined);
         }
-      } else if (conflict.proposed !== null) {
-        await this.remember(wiki, conflict.path, conflict.proposed);
+      } else {
+        const proposedBytes = await raw(`Conflicts/${id}/proposed/${basename(conflict.path)}`);
+        if (proposedBytes) await this.remember(wiki, conflict.path, proposedBytes);
       }
       await this.discard(wiki, id);
     } catch (error) {
@@ -197,8 +201,9 @@ export class WikiConflicts {
   private async remember(
     wiki: string,
     path: string,
-    content: string,
-    remove = false,
+    content: Buffer,
+    /** Delete the page afterwards, if it still has this version. */
+    remove?: string | null,
   ): Promise<void> {
     let slot;
     try {
@@ -211,8 +216,15 @@ export class WikiConflicts {
     }
     try {
       await addFileHistoryVersion(slot.directoryPath, slot.name, content);
-      if (remove) {
+      if (remove !== undefined) {
         const target = `${slot.directoryPath}/${slot.name}`;
+        const now = await readFile(target).catch(() => undefined);
+        // Checked again at the pinned file: nothing saved meanwhile is deleted unseen.
+        if (now === undefined || fileVersion(now) !== remove)
+          throw new WikiConflictError(
+            409,
+            'The page changed since the conflict was opened. Reload.',
+          );
         if ((await lstat(target)).isFile()) await unlink(target);
       }
     } finally {

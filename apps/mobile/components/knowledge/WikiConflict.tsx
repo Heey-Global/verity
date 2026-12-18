@@ -31,6 +31,8 @@ export function WikiConflictScreen({
   const { catalog } = useWikiCatalog(client, projectId);
   const [conflict, setConflict] = useState<WikiConflict>();
   const [error, setError] = useState<string>();
+  // Why a decision was refused stays on screen while the conflict is read again.
+  const [decisionError, setDecisionError] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [attempt, setAttempt] = useState(0);
   // A decision may finish after the user left; it must not move another screen.
@@ -69,7 +71,7 @@ export function WikiConflictScreen({
   const resolve = async (keep: 'current' | 'proposed') => {
     if (!conflict) return;
     setSaving(true);
-    setError(undefined);
+    setDecisionError(undefined);
     try {
       await client.resolveWikiConflict(
         projectId,
@@ -81,7 +83,9 @@ export function WikiConflictScreen({
       if (mounted.current) router.back();
     } catch (failure: unknown) {
       if (!mounted.current) return;
-      setError(failure instanceof Error ? failure.message : 'Could not resolve the conflict');
+      setDecisionError(
+        failure instanceof Error ? failure.message : 'Could not resolve the conflict',
+      );
       // The page may have changed; show what it is now.
       setAttempt((value) => value + 1);
     } finally {
@@ -137,8 +141,11 @@ export function WikiConflictScreen({
     <SettingsScaffold
       title="Edit conflict"
       detail
-      state={{ error, saving }}
-      onRetry={() => setAttempt((value) => value + 1)}
+      state={{ error: decisionError ?? error, saving }}
+      onRetry={() => {
+        setDecisionError(undefined);
+        setAttempt((value) => value + 1);
+      }}
       {...(footer ? { footer } : {})}
     >
       {conflict === undefined ? (

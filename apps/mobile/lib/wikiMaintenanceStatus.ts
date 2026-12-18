@@ -23,19 +23,18 @@ function ago(iso: string, now: number): string {
 }
 
 /**
- * The subtitle of the maintenance row, or undefined when there is nothing to
- * say: no run yet and nothing waiting.
+ * The subtitle of the maintenance row, or undefined while nothing is waiting
+ * for maintenance: To review then has nothing to say about it.
  */
 export function wikiMaintenanceLine(
   status: WikiMaintenanceStatus,
   now: number = Date.now(),
 ): string | undefined {
-  if (status.lastRunAt === null && status.open === 0) return undefined;
+  if (status.open === 0) return undefined;
   const parts = [status.lastRunAt ? `Last run ${ago(status.lastRunAt, now)}` : 'No run yet'];
   if (status.open > 0)
     parts.push(`${String(status.open)} new ${status.open === 1 ? 'occasion' : 'occasions'}`);
-  const waiting =
-    status.open > 0 && status.waitingReason ? WAITING[status.waitingReason] : undefined;
+  const waiting = status.waitingReason ? WAITING[status.waitingReason] : undefined;
   if (waiting) parts.push(waiting);
   return parts.join(' · ');
 }

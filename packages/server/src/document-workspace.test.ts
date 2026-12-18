@@ -510,3 +510,13 @@ it('merges a long log without hashing it once per line', async () => {
     (await readFile(join(documents, 'log.md'), 'utf8')).endsWith('| a\n## [2026-12-18] chat | b\n'),
   ).toBe(true);
 });
+it('merges appends to a log that did not end with a line end', async () => {
+  const { documents, a, b } = await fixture();
+  await writeFile(join(documents, 'log.md'), '# Log');
+  await Promise.all([a.prepare(), b.prepare()]);
+  await appendFile(join(a.view, 'log.md'), '\n## a\n');
+  await appendFile(join(b.view, 'log.md'), '\n## b\n');
+  await a.publish();
+  expect((await b.publish()).conflicts).toEqual([]);
+  expect(await readFile(join(documents, 'log.md'), 'utf8')).toBe('# Log\n## a\n\n## b\n');
+});
