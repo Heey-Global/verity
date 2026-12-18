@@ -67,13 +67,6 @@ export {
 import { BEARER_REJECTED_MESSAGE, VerityApiError, errorPayload } from './api-error.js';
 import {
   KnowledgeClient,
-  type KnowledgeDocument,
-  type KnowledgeFolder,
-  type KnowledgeSource,
-  type KnowledgeMovePreview,
-  type KnowledgeRevision,
-  type KnowledgeGrant,
-  type KnowledgeExport,
   type RecentSharedKnowledgeList,
 } from './knowledge-api.js';
 import {
@@ -2421,21 +2414,6 @@ export class VerityClient {
   readonly restoreSessionCodeWorkspace = this.workspaces.restoreSessionCodeWorkspace;
   readonly meetingKnowledge = meetingKnowledgeClient((path, init) => this.request(path, init));
   private readonly knowledge = new KnowledgeClient(this.send, () => this.baseUrl);
-  async exportKnowledgeSourceBundle(folderId: string) {
-    return this.knowledge.exportKnowledgeSourceBundle(folderId);
-  }
-
-  async importKnowledgeSourceBundle(folderId: string, bundle: unknown): Promise<void> {
-    return this.knowledge.importKnowledgeSourceBundle(folderId, bundle);
-  }
-
-  async uploadKnowledgeSource(input: {
-    folderId: string;
-    filename: string;
-    base64: string;
-  }): Promise<KnowledgeDocument> {
-    return this.knowledge.uploadKnowledgeSource(input);
-  }
 
   async saveSessionKnowledge(
     sessionId: string,
@@ -2446,128 +2424,6 @@ export class VerityClient {
     },
   ): Promise<string[]> {
     return this.knowledge.saveSessionKnowledge(sessionId, input);
-  }
-
-  async replaceKnowledgeSource(
-    id: string,
-    input: { expectedRevisionId: string; filename: string; base64: string },
-  ): Promise<KnowledgeDocument> {
-    return this.knowledge.replaceKnowledgeSource(id, input);
-  }
-
-  async getKnowledgeSource(id: string, revisionId: string): Promise<KnowledgeSource | null> {
-    return this.knowledge.getKnowledgeSource(id, revisionId);
-  }
-
-  async downloadKnowledgeOriginal(id: string, revisionId: string): Promise<ArrayBuffer> {
-    return this.knowledge.downloadKnowledgeOriginal(id, revisionId);
-  }
-
-  async listKnowledgeFolders(): Promise<KnowledgeFolder[]> {
-    return this.knowledge.listKnowledgeFolders();
-  }
-
-  async createKnowledgeFolder(input: {
-    name: string;
-    parentId: string | null;
-  }): Promise<KnowledgeFolder> {
-    return this.knowledge.createKnowledgeFolder(input);
-  }
-
-  async updateKnowledgeFolder(
-    id: string,
-    input: { name?: string; parentId?: string | null; expectedPolicyToken?: string },
-  ): Promise<KnowledgeFolder> {
-    return this.knowledge.updateKnowledgeFolder(id, input);
-  }
-
-  async previewKnowledgeFolderMove(
-    id: string,
-    parentId: string | null,
-  ): Promise<KnowledgeMovePreview> {
-    return this.knowledge.previewKnowledgeFolderMove(id, parentId);
-  }
-
-  async previewKnowledgeDocumentMove(id: string, folderId: string): Promise<KnowledgeMovePreview> {
-    return this.knowledge.previewKnowledgeDocumentMove(id, folderId);
-  }
-
-  async deleteKnowledgeFolder(id: string): Promise<void> {
-    return this.knowledge.deleteKnowledgeFolder(id);
-  }
-
-  async listKnowledgeDocuments(
-    folderId?: string,
-    query?: string,
-    offset = 0,
-    limit = 100,
-  ): Promise<KnowledgeDocument[]> {
-    return this.knowledge.listKnowledgeDocuments(folderId, query, offset, limit);
-  }
-
-  async getKnowledgeDocument(id: string, revisionId?: string): Promise<KnowledgeDocument> {
-    return this.knowledge.getKnowledgeDocument(id, revisionId);
-  }
-
-  async createKnowledgeDocument(input: {
-    folderId: string;
-    title: string;
-    bodyMarkdown: string;
-  }): Promise<KnowledgeDocument> {
-    return this.knowledge.createKnowledgeDocument(input);
-  }
-
-  async saveKnowledgeDocument(
-    id: string,
-    input: { title: string; bodyMarkdown: string; expectedRevisionId: string },
-  ): Promise<KnowledgeDocument> {
-    return this.knowledge.saveKnowledgeDocument(id, input);
-  }
-
-  async moveKnowledgeDocument(
-    id: string,
-    folderId: string,
-    expectedPolicyToken: string,
-  ): Promise<KnowledgeDocument> {
-    return this.knowledge.moveKnowledgeDocument(id, folderId, expectedPolicyToken);
-  }
-
-  async deleteKnowledgeDocument(id: string): Promise<void> {
-    return this.knowledge.deleteKnowledgeDocument(id);
-  }
-
-  async listKnowledgeRevisions(id: string, offset = 0, limit = 100): Promise<KnowledgeRevision[]> {
-    return this.knowledge.listKnowledgeRevisions(id, offset, limit);
-  }
-
-  async restoreKnowledgeRevision(
-    id: string,
-    revisionId: string,
-    expectedRevisionId: string,
-  ): Promise<KnowledgeDocument> {
-    return this.knowledge.restoreKnowledgeRevision(id, revisionId, expectedRevisionId);
-  }
-
-  async listKnowledgeGrants(projectId: string): Promise<KnowledgeGrant[]> {
-    return this.knowledge.listKnowledgeGrants(projectId);
-  }
-
-  async saveKnowledgeGrants(
-    projectId: string,
-    grants: KnowledgeGrant[],
-  ): Promise<KnowledgeGrant[]> {
-    return this.knowledge.saveKnowledgeGrants(projectId, grants);
-  }
-
-  async exportKnowledge(folderId: string): Promise<KnowledgeExport> {
-    return this.knowledge.exportKnowledge(folderId);
-  }
-
-  async importKnowledge(
-    folderId: string,
-    documents: KnowledgeExport['documents'],
-  ): Promise<number> {
-    return this.knowledge.importKnowledge(folderId, documents);
   }
 
   async getProjectWiki(projectId: string): Promise<WikiCatalog | null> {

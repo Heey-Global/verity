@@ -9,7 +9,7 @@
 
 
 
-**Status:** Accepted · **Date:** 2026-09-15 · **Revised:** 2026-09-20
+**Status:** Superseded by [ADR 0022](0022-knowledge-folder-and-retrieval.md) · **Date:** 2026-09-15 · **Revised:** 2026-09-20
 
 This revision replaces the original realm-and-namespace proposal with a
 Verity-managed knowledge library and explicit project grants to folders. The

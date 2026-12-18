@@ -12,7 +12,6 @@ import {
   createImageTextExtractor,
   type ImageTextJob,
 } from './knowledge-image-text.js';
-import { registerKnowledgeRoutes } from './knowledge-routes.js';
 import { registerKnowledgeSourceRoutes } from './knowledge-source-routes.js';
 
 export function installKnowledge(
@@ -22,16 +21,10 @@ export function installKnowledge(
 ): void {
   const { deps, conductor } = ctx;
   const { availableModels, projectDefaultModel } = wiring;
-  if (deps.eventStore.knowledge !== undefined) {
-    registerKnowledgeSourceRoutes(app, {
-      knowledge: deps.eventStore.knowledge,
-      store: deps.eventStore,
-      ...(deps.dataRoot !== undefined ? { dataRoot: deps.dataRoot } : {}),
-    });
-    registerKnowledgeRoutes(app, {
-      knowledge: deps.eventStore.knowledge,
-    });
-  }
+  registerKnowledgeSourceRoutes(app, {
+    store: deps.eventStore,
+    ...(deps.dataRoot !== undefined ? { dataRoot: deps.dataRoot } : {}),
+  });
   // Chat images get their text read by the project's default model in the
   // background. Codex and OpenCode use direct model requests without agent tools.
   // Managed installs run without a repository directory (VERITY_REPO_DIR=''),

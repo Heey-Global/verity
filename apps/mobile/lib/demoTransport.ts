@@ -200,13 +200,6 @@ const initialKnowledgeFiles = {
     '# Getting started\n\nConnect your own Verity server to run real AI sessions. This demo stays on your device.\n',
 };
 let knowledgeFiles: Record<string, string> = { ...initialKnowledgeFiles };
-const document = {
-  id: 'demo-guide',
-  folderId: 'demo-knowledge',
-  title: 'Getting started',
-  currentRevisionId: 'demo-revision',
-  bodyMarkdown: knowledgeFiles['getting-started.md'],
-};
 function makeSession(id: string, name: string | null, model = MODEL): DemoSession {
   return {
     detail: {
@@ -654,32 +647,6 @@ const demoFetchImpl: typeof fetch = async (input, init) => {
     return json({ version: 1, enabled: false, reason: 'disabled' });
   if (path === '/api/uplink/diagnostics' && method === 'GET')
     return json({ control: 'disabled', sharing: 'unavailable', remoteControl: 'unavailable' });
-  if (path === '/knowledge/folders' && method === 'GET')
-    return json({
-      folders: [
-        {
-          id: 'demo-knowledge',
-          parentId: null,
-          name: 'Welcome project',
-          role: 'project',
-          projectId: PROJECT_ID,
-        },
-      ],
-    });
-  if (path === '/knowledge/documents' && method === 'GET') return json({ documents: [document] });
-  if (path === '/knowledge/documents/demo-guide' && method === 'GET') return json({ document });
-  if (path === '/knowledge/documents/demo-guide/revisions' && method === 'GET')
-    return json({
-      revisions: [
-        {
-          id: 'demo-revision',
-          documentId: document.id,
-          bodyMarkdown: document.bodyMarkdown,
-          authorIdentity: 'Demo',
-          createdAt: DATE,
-        },
-      ],
-    });
   if (path === '/search/messages' && method === 'GET') return json({ items: [], nextCursor: null });
   const projectMatch = path.match(/^\/projects\/([^/]+)(.*)$/);
   if (projectMatch && projects.has(projectMatch[1]!)) {
@@ -713,9 +680,6 @@ const demoFetchImpl: typeof fetch = async (input, init) => {
         '/secret-grants': { grants: [] },
         '/mcp-bindings': { bindings: [] },
         '/integrations': { sources: [] },
-        '/knowledge-grants': {
-          grants: [{ folderId: 'demo-knowledge', mode: 'read_write', fixed: 'project' }],
-        },
       };
       if (rest in payloads) return json(payloads[rest]);
       if (rest.startsWith('/google/'))

@@ -342,21 +342,27 @@ it('keeps management APIs behind device authentication and returns bounded valid
       for (const method of ['GET', 'POST'] as const) {
         const response = await h.app.inject({
           method,
-          url: '/knowledge/folders',
+          url: method === 'GET' ? '/knowledge/shared/files?path=' : '/knowledge/shared/folders',
           ...(authorization === undefined ? {} : { headers: { authorization } }),
-          ...(method === 'POST' ? { payload: { name: 'Forbidden', parentId: null } } : {}),
+          ...(method === 'POST' ? { payload: { path: 'Forbidden' } } : {}),
         });
         expect(response.statusCode).toBe(401);
       }
     }
     const invalid = await h.app.inject({
       method: 'POST',
-      url: '/knowledge/folders',
+      url: '/knowledge/shared/folders',
       headers: { authorization: 'Bearer device-token' },
-      payload: { name: 'bad/name', parentId: null },
+      payload: { path: '../outside' },
     });
     expect(invalid.statusCode).toBe(400);
-    expect(invalid.json()).toMatchObject({ code: 'invalid' });
+    // The retired database library no longer answers at all.
+    const retired = await h.app.inject({
+      method: 'GET',
+      url: '/knowledge/folders',
+      headers: { authorization: 'Bearer device-token' },
+    });
+    expect(retired.statusCode).toBe(404);
     // The insight exists, so the publication could only fail on the caller.
     const projectInsights = join(h.dataRoot, 'knowledge/p/insights');
     mkdirSync(projectInsights, { recursive: true });

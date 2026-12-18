@@ -816,12 +816,6 @@ export {
 } from './push/meeting.js';
 
 export {
-  type KnowledgeSource,
-  type KnowledgeFolder,
-  type KnowledgeDocument,
-  type KnowledgeRevision,
-  type KnowledgeGrant,
-  type KnowledgeExport,
   type WikiConflict,
   type WikiMaintenanceStatus,
 } from './api.js';
