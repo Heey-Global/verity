@@ -32,7 +32,7 @@ describe('control-plane project initialization', () => {
       getProject: vi.fn(async () => complete),
     };
 
-    await expect(ensureControlPlaneProject(store as never)).resolves.toEqual(complete);
+    await expect(ensureControlPlaneProject(store)).resolves.toEqual(complete);
     expect(store.upsertProject).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'verity-control', kind: 'control_plane' }),
     );
