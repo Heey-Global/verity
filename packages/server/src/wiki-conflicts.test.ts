@@ -99,4 +99,54 @@ describe('Wiki edit conflicts', () => {
     await expect(conflicts.get('p', '../decisions')).rejects.toMatchObject({ status: 404 });
     await expect(conflicts.get('p', '0'.repeat(24))).rejects.toMatchObject({ status: 404 });
   });
+
+  it('refuses both choices when the proposed version is missing, keeping the record', async () => {
+    // Discarding the record would drop the only copy of the other version.
+    const { conflicts, id, wiki } = await conflicted();
+    const { current } = await conflicts.get('p', id);
+    await rm(join(wiki, 'Conflicts', id, 'proposed'), { recursive: true });
+    for (const keep of ['current', 'proposed'] as const)
+      await expect(conflicts.resolve('p', id, keep, current!.version)).rejects.toMatchObject({
+        status: 422,
+      });
+    expect(await readdir(join(wiki, 'Conflicts'))).toEqual([id]);
+  });
+
+  it('refuses instead of dropping a version when the page folder is gone', async () => {
+    const { conflicts, id, wiki } = await conflicted();
+    await rm(join(wiki, 'topics'), { recursive: true });
+    await expect(conflicts.resolve('p', id, 'current', null)).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(await readdir(join(wiki, 'Conflicts'))).toEqual([id]);
+  });
+});
+
+describe('conflict routes', () => {
+  it('answer nothing for a deleted project', async () => {
+    const { registerWikiProposalRoutes } = await import('./wiki-proposal-routes.js');
+    const Fastify = (await import('fastify')).default;
+    const { conflicts, id } = await conflicted();
+    const app = Fastify();
+    registerWikiProposalRoutes(app, {} as never, async () => false, {
+      conflicts,
+      maintenance: async () => ({
+        lastRunAt: null,
+        open: 0,
+        waitingReason: null,
+        waitingSince: null,
+      }),
+    });
+    for (const request of [
+      { method: 'GET' as const, url: `/projects/p/knowledge/conflicts/${id}` },
+      {
+        method: 'POST' as const,
+        url: `/projects/p/knowledge/conflicts/${id}/resolve`,
+        payload: { keep: 'current', version: null },
+      },
+      { method: 'GET' as const, url: '/projects/p/knowledge/maintenance' },
+    ])
+      expect((await app.inject(request)).statusCode).toBe(404);
+    await app.close();
+  });
 });

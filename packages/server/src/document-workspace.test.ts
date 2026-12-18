@@ -463,3 +463,32 @@ it('raises no notice when a script run only left Python caches beside it', async
   expect((await a.publish()).changed).toEqual(['note.md']);
   expect(await readdir(documents)).toEqual(['note.md']);
 });
+it('keeps the log entries of two writers that each only appended', async () => {
+  // A proposal applied in the app appends to the log while a session appends
+  // its own entry: both are additions, and neither may be lost to a conflict.
+  const { documents, a, b } = await fixture();
+  await writeFile(join(documents, 'log.md'), '# Log\n\n## [2026-12-01] chat | First\n');
+  await Promise.all([a.prepare(), b.prepare()]);
+  await appendFile(join(a.view, 'log.md'), '\n## [2026-12-18] chat | From a\n');
+  await appendFile(join(b.view, 'log.md'), '\n## [2026-12-18] chat | From b\n');
+  await a.publish();
+  const result = await b.publish();
+  expect(result.conflicts).toEqual([]);
+  const log = await readFile(join(documents, 'log.md'), 'utf8');
+  expect(log.indexOf('First')).toBeLessThan(log.indexOf('From a'));
+  expect(log.indexOf('From a')).toBeLessThan(log.indexOf('From b'));
+  expect(await readFile(join(b.view, 'log.md'), 'utf8')).toBe(log);
+  expect((await b.publish()).changed).toEqual([]);
+});
+it('puts back a decision path that collides with a folder in the working copy', async () => {
+  const { documents, a } = await fixture();
+  await mkdir(join(documents, 'decisions', 'd1.md'), { recursive: true });
+  await a.prepare();
+  await rm(join(a.view, 'decisions', 'd1.md'), { recursive: true, force: true });
+  await mkdir(join(a.view, 'decisions'), { recursive: true });
+  await writeFile(join(a.view, 'decisions', 'd1.md'), 'invented');
+  const result = await a.publish();
+  expect(result.conflicts).toEqual([]);
+  expect(result.restored).toEqual(['decisions/d1.md']);
+  await expect(readdir(join(documents, 'Conflicts'))).rejects.toThrow();
+});

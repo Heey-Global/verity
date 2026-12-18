@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { readDocument } from './document-workspace.js';
 import { extractKnowledgeFile, removeKnowledgeExtraction } from './knowledge-file-ingest.js';
@@ -73,17 +73,23 @@ export class WikiConflicts {
       const conflict = await this.read(wiki, id);
       if ((conflict.current?.version ?? null) !== version)
         throw new WikiConflictError(409, 'The page changed since the conflict was opened. Reload.');
+      // Without the proposed text in hand, either choice would drop a version
+      // with the record; such a conflict is handled in Files, where both remain.
+      if (!conflict.deletion && conflict.proposed === null)
+        throw new WikiConflictError(
+          422,
+          conflict.binary
+            ? 'A binary file is resolved in Files.'
+            : 'The proposed version is missing. Resolve this conflict in Files.',
+        );
       const page = `${KNOWLEDGE_INSIGHTS_DIR}/${conflict.path}`;
       if (keep === 'proposed') {
         if (conflict.deletion) {
           if (conflict.current) {
-            await this.remember(wiki, conflict.path, conflict.current.content);
-            await unlink(join(wiki, conflict.path));
+            await this.remember(wiki, conflict.path, conflict.current.content, true);
             await removeKnowledgeExtraction(root, page).catch(() => undefined);
           }
-        } else {
-          if (conflict.proposed === null)
-            throw new WikiConflictError(415, 'A binary file is resolved in Files.');
+        } else if (conflict.proposed !== null) {
           const slot = await openKnowledgeFileSlot({ root: 'documents', dir: wiki }, conflict.path);
           try {
             // The save keeps the replaced version in the page's history.
@@ -149,19 +155,44 @@ export class WikiConflicts {
     };
   }
 
-  /** Keeps a version that is not the page any more in the page's history. */
-  private async remember(wiki: string, path: string, content: string): Promise<void> {
-    const directory = join(wiki, dirname(path));
-    if (!(await lstat(directory).catch(() => undefined))?.isDirectory()) return;
-    const history = await openFileHistory(directory);
+  /**
+   * Keeps a version that is not the page any more in the page's history, then
+   * deletes the page when `remove`. Both go through the page's pinned folder, so
+   * a folder swapped for a link meanwhile cannot redirect them; a folder that is
+   * gone refuses rather than dropping the version.
+   */
+  private async remember(
+    wiki: string,
+    path: string,
+    content: string,
+    remove = false,
+  ): Promise<void> {
+    let slot;
     try {
-      const entry = `/proc/self/fd/${String(history.fd)}/save-${randomUUID().replaceAll('-', '')}`;
-      await mkdir(entry, { mode: 0o700 });
-      await writeFile(`${entry}/name`, basename(path), { flag: 'wx', mode: 0o600 });
-      await writeFile(`${entry}/snapshot`, content, { flag: 'wx', mode: 0o600 });
-      await writeFile(`${entry}/complete`, '', { flag: 'wx', mode: 0o600 });
+      slot = await openKnowledgeFileSlot({ root: 'documents', dir: wiki }, path);
+    } catch {
+      throw new WikiConflictError(
+        409,
+        "The page's folder is gone. Resolve this conflict in Files.",
+      );
+    }
+    try {
+      const history = await openFileHistory(slot.directoryPath);
+      try {
+        const entry = `/proc/self/fd/${String(history.fd)}/save-${randomUUID().replaceAll('-', '')}`;
+        await mkdir(entry, { mode: 0o700 });
+        await writeFile(`${entry}/name`, slot.name, { flag: 'wx', mode: 0o600 });
+        await writeFile(`${entry}/snapshot`, content, { flag: 'wx', mode: 0o600 });
+        await writeFile(`${entry}/complete`, '', { flag: 'wx', mode: 0o600 });
+      } finally {
+        await history.close();
+      }
+      if (remove) {
+        const target = `${slot.directoryPath}/${slot.name}`;
+        if ((await lstat(target)).isFile()) await unlink(target);
+      }
     } finally {
-      await history.close();
+      await slot.close();
     }
   }
 

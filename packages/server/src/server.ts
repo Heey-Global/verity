@@ -50,6 +50,7 @@ import {
   createServerProjectSandboxRuntime,
 } from './server-project-runtime.js';
 import { installWikiMaintenance } from './server-wiki-maintenance.js';
+import { agentsAreWorking } from './wiki-maintenance-trigger.js';
 import { createServerVulnerabilities } from './server-vulnerabilities.js';
 import { createServerAuthority } from './server-authority.js';
 import { createServerAutomations } from './server-automations.js';
@@ -605,13 +606,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   installWikiMaintenance(app, ctx, {
     spawn: sessionCreate.spawn,
-    // Only agents at work make maintenance wait; a running dev server or a
-    // shared preview kept the Wiki of an active project from ever being maintained.
     isProjectBusy: async (projectId) =>
-      (await projectActivity(projectId)).observations.some(
-        // Sessions that could not be read count as working, to be safe.
-        (observation) => observation.reason === 'turn' || observation.source === 'sessions',
-      ),
+      agentsAreWorking((await projectActivity(projectId)).observations),
     wikiMaintenanceSessions,
   });
 

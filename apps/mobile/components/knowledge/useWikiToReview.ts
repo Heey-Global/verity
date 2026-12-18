@@ -4,9 +4,9 @@ import { useWikiCatalog } from './useWikiCatalog';
 import { useWikiProposals } from './useWikiProposals';
 
 /**
- * How many Wiki proposals with pending pages and edit conflicts wait for a
- * decision: the same items the Wiki's To review lists, counted where the Wiki
- * is entered. Zero while either cannot be read.
+ * How many items the Wiki's To review lists (proposals with pending pages, edit
+ * conflicts, broken links), counted where the Wiki is entered, so both numbers
+ * agree. Zero while either cannot be read.
  */
 export function useWikiToReview(client: VerityClient, projectId: string): number {
   const proposals = useWikiProposals(client, projectId) ?? [];
@@ -14,6 +14,5 @@ export function useWikiToReview(client: VerityClient, projectId: string): number
   const pending = proposals.filter((proposal) =>
     proposal.changes.some((change) => change.status === 'pending'),
   ).length;
-  const conflicts = (catalog?.review ?? []).filter((item) => item.kind === 'edit_conflict').length;
-  return pending + conflicts;
+  return pending + (catalog?.review.length ?? 0);
 }

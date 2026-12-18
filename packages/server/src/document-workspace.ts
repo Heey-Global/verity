@@ -66,6 +66,32 @@ const PROTECTED_FOLDERS = new Set(['decisions', 'Conflicts']);
 const isProtectedPath = (path: string) => PROTECTED_FOLDERS.has(path.split('/')[0] ?? '');
 /** The Wiki's change log only grows: entries are appended, never rewritten. */
 const APPEND_ONLY = 'log.md';
+/** How many line ends are tried as the end of the shared log before giving up. */
+const LOG_MERGE_TRIES = 4096;
+
+/**
+ * The published log with what `local` appended after their shared `base`
+ * (known only by its digest), or undefined when either side did more than
+ * append. The base ends at a line end both still share.
+ */
+function appendedSince(
+  published: Buffer | undefined,
+  local: Buffer | undefined,
+  base: string,
+): Buffer | undefined {
+  if (published === undefined || local === undefined) return undefined;
+  let shared = 0;
+  const limit = Math.min(published.length, local.length);
+  while (shared < limit && published[shared] === local[shared]) shared += 1;
+  let tries = 0;
+  for (let end = shared; end >= 0 && tries < LOG_MERGE_TRIES; end -= 1) {
+    if (end > 0 && published[end - 1] !== 0x0a) continue;
+    tries += 1;
+    if (digest(published.subarray(0, end)) === base)
+      return Buffer.concat([published, local.subarray(end)]);
+  }
+  return undefined;
+}
 const isOversized = (error: unknown) =>
   (error as NodeJS.ErrnoException).code === 'DOCUMENT_SNAPSHOT_TOO_LARGE';
 
@@ -545,8 +571,8 @@ export class DocumentWorkspace {
       const local = await inventory(this.view, state.files, this.skippedPaths, this.skippedReasons);
       for (const path of new Set([...Object.keys(state.files), ...Object.keys(local)])) {
         if (isSkipped(local, path)) continue;
-        const base = state.files[path] ?? null;
-        const next = local[path] ?? null;
+        let base = state.files[path] ?? null;
+        let next = local[path] ?? null;
         if (
           next === oversizedVersion ||
           next === skippedVersion ||
@@ -554,7 +580,7 @@ export class DocumentWorkspace {
           base === next
         )
           continue;
-        const bytes = await readDocument(this.view, path, next === null);
+        let bytes = await readDocument(this.view, path, next === null);
         if ((bytes === undefined ? null : digest(bytes)) !== next)
           throw new Error(`document changed during publication: ${path}`);
         let current: Buffer | undefined;
@@ -575,16 +601,31 @@ export class DocumentWorkspace {
           current = Buffer.from('directory conflict');
           structural = true;
         }
-        if (!structural && isProtectedPath(path)) {
-          // Put the published record back instead of publishing over it.
-          await this.replace(this.view, path, current);
-          if (current === undefined) delete state.files[path];
-          else state.files[path] = digest(current);
+        if (isProtectedPath(path)) {
+          // Put the published record back instead of publishing over it; across
+          // a file/folder collision the working copy's entry goes, and the next
+          // refresh brings the published one.
+          const restored = structural ? undefined : current;
+          await this.replace(this.view, path, restored);
+          if (restored === undefined) delete state.files[path];
+          else state.files[path] = digest(restored);
           await this.save(state);
           result.restored.push(path);
           continue;
         }
         const head = current === undefined ? null : digest(current);
+        // Two sessions that each only appended to the log, or a proposal applied
+        // meanwhile, keep both: this one's new entries follow the published ones.
+        const merged =
+          path === APPEND_ONLY && !structural && head !== base && base !== null
+            ? appendedSince(current, bytes, base)
+            : undefined;
+        if (merged !== undefined) {
+          await this.replace(this.view, path, merged);
+          bytes = merged;
+          next = digest(merged);
+          base = head;
+        }
         // An edit to the log that does not only append is a conflict, like any
         // edit made against an outdated version.
         const rewritesLog =

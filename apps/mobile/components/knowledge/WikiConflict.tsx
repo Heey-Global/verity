@@ -7,6 +7,7 @@ import { StyleSheet } from 'react-native-unistyles';
 import { proposalPassages } from '../../lib/wikiProposalDiff';
 import { SettingsScaffold } from '../settings/SettingsChrome';
 import { Button, Group, Row, SectionHeader, Text } from '../ui';
+import { pushKnowledge } from './knowledgeScope';
 import { invalidateWikiCatalog, useWikiCatalog } from './useWikiCatalog';
 import { catalogTitle, wikiDayInline } from './WikiViews';
 import { ProposalPassage } from './WikiProposal';
@@ -93,8 +94,22 @@ export function WikiConflictScreen({
       ? catalogTitle(catalog, `insights/${conflict.path}`)
       : (conflict.path.split('/').at(-1) ?? conflict.path)
     : '';
-  const decidable = conflict !== undefined && !readOnly && !conflict.binary;
-  const footer = decidable ? (
+  // Without the proposed text the app cannot keep both versions; Files can.
+  const inFiles = conflict !== undefined && !conflict.deletion && conflict.proposed === null;
+  const decidable = conflict !== undefined && !readOnly && !inFiles;
+  const footer = inFiles ? (
+    <Button
+      label="Open in Files"
+      variant="secondary"
+      onPress={() =>
+        pushKnowledge(
+          { kind: 'project', projectId },
+          { folder: `insights/Conflicts/${conflictId}` },
+        )
+      }
+      fullWidth
+    />
+  ) : decidable ? (
     <View style={styles.footer}>
       <View style={styles.flex}>
         <Button
@@ -143,10 +158,12 @@ export function WikiConflictScreen({
               <View style={styles.passage}>
                 <Text variant="bodySmall">The session deleted this page.</Text>
               </View>
-            ) : conflict.binary ? (
+            ) : inFiles ? (
               <View style={styles.passage}>
                 <Text variant="bodySmall" tone="muted">
-                  This file is not text. Compare both versions in Files.
+                  {conflict.binary
+                    ? 'This file is not text. Compare both versions in Files.'
+                    : 'The proposed version is missing here. Look at the conflict in Files.'}
                 </Text>
               </View>
             ) : passages.length ? (

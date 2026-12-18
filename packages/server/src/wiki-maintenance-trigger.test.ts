@@ -6,7 +6,9 @@
 import { WIKI_MAINTENANCE_SKILL } from '@verity/events';
 import type { ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
+import { observeProjectActivity } from './project-idle-sleep.js';
 import {
+  agentsAreWorking,
   WIKI_MAINTENANCE_PROMPT,
   decideWikiMaintenance,
   startWikiMaintenanceTrigger,
@@ -242,5 +244,37 @@ describe('startWikiMaintenanceTrigger', () => {
     await trigger.runOnce();
     expect(deps.log.warn).toHaveBeenCalled();
     expect(deps.dispatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('agentsAreWorking', () => {
+  // Built from the real activity probe, so a change in how it reports a dev
+  // server or a preview cannot silently make maintenance wait forever again.
+  const probe = (input: {
+    turn?: boolean;
+    devServer?: boolean;
+    preview?: boolean;
+    sessionsFail?: boolean;
+  }) =>
+    observeProjectActivity({
+      projectId: 'p',
+      listSessions: async () => {
+        if (input.sessionsFail) throw new Error('store down');
+        return [{ projectId: 'p', sessionId: 's' }];
+      },
+      isTurnBusy: () => input.turn ?? false,
+      hasRunningDevServers: () => input.devServer ?? false,
+      hasLocalPreviewShares: () => input.preview ?? false,
+      listShares: async () => [],
+    });
+
+  it.each([
+    ['an agent turn', { turn: true }, true],
+    ['sessions that cannot be read', { sessionsFail: true }, true],
+    ['only a running dev server', { devServer: true }, false],
+    ['only a shared preview', { preview: true }, false],
+    ['nothing', {}, false],
+  ])('counts %s', async (_label, input, working) => {
+    expect(agentsAreWorking((await probe(input)).observations)).toBe(working);
   });
 });

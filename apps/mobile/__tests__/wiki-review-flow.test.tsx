@@ -141,7 +141,7 @@ it('shows someone without manage the conflict with nothing to decide', async () 
   expect(screen.queryByText('Keep current')).toBeNull();
 });
 
-it('counts proposals with pending pages and conflicts for the project page', async () => {
+it('counts what To review lists, for the project page', async () => {
   const value = client({
     listWikiProposals: jest.fn().mockResolvedValue([
       { id: 'a', changes: [{ status: 'pending' }] },
@@ -151,6 +151,7 @@ it('counts proposals with pending pages and conflicts for the project page', asy
   });
   const { result } = await renderHook(() => useWikiToReview(value as unknown as VerityClient, 'p'));
   await act(async () => {});
+  // Two proposals with pending pages and the one conflict, as To review lists them.
   expect(result.current).toBe(3);
 });
 
@@ -165,4 +166,24 @@ it('opens a proposal made in chat for review', async () => {
   expect(mockPush).toHaveBeenCalledWith(
     expect.objectContaining({ params: expect.objectContaining({ id: 'p', proposal: 'p-1' }) }),
   );
+});
+
+it('sends a conflict it cannot show both sides of to Files instead of a dead end', async () => {
+  const value = client({
+    getWikiConflict: jest
+      .fn()
+      .mockResolvedValue({ ...conflict, proposed: null, binary: true, current: null }),
+  });
+  await render(<KnowledgeScreen scope={PROJECT} conflict={CONFLICT} />);
+  expect(
+    await screen.findByText('This file is not text. Compare both versions in Files.'),
+  ).toBeTruthy();
+  expect(screen.queryByText('Keep current')).toBeNull();
+  await fireEvent.press(screen.getByText('Open in Files'));
+  expect(mockPush).toHaveBeenCalledWith(
+    expect.objectContaining({
+      params: expect.objectContaining({ folder: `insights/Conflicts/${CONFLICT}` }),
+    }),
+  );
+  expect(value.resolveWikiConflict).not.toHaveBeenCalled();
 });

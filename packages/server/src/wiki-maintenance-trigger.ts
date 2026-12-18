@@ -4,6 +4,18 @@
 // unref'd timer, an overlap guard, state read at run time and a stop function.
 import { WIKI_MAINTENANCE_SKILL } from '@verity/events';
 import type { EventStore, ProjectRecord } from '@verity/store';
+import type { ProjectActivityObservation } from './project-idle-sleep.js';
+
+/**
+ * Whether agents are at work in a project, for maintenance only: a turn, or
+ * sessions that could not be read (to be safe). A running dev server or a shared
+ * preview kept the Wiki of an active project from ever being maintained.
+ */
+export function agentsAreWorking(observations: readonly ProjectActivityObservation[]): boolean {
+  return observations.some(
+    (observation) => observation.reason === 'turn' || observation.source === 'sessions',
+  );
+}
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -130,8 +142,13 @@ export function startWikiMaintenanceTrigger(
     const project = await deps.store.getProject(projectId);
     if (!project || project.hiddenAt !== null || project.kind === 'control_plane') return;
     const at = now();
+    // Nothing open is not waiting: the app then shows no reason at all.
     const waiting = (reason: WikiMaintenanceWaitReason | 'nothing_open' | null) =>
-      deps.store.wikiMaintenance.noteWaiting(projectId, reason, new Date(at));
+      deps.store.wikiMaintenance.noteWaiting(
+        projectId,
+        reason === 'nothing_open' ? null : reason,
+        new Date(at),
+      );
     if (!(await deps.hasWiki(projectId))) {
       const discarded = await deps.store.wikiOccasions.discardOpenBefore(
         projectId,
