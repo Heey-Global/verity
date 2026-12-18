@@ -112,6 +112,19 @@ describe('Wiki edit conflicts', () => {
     expect(await readdir(join(wiki, 'Conflicts'))).toEqual([id]);
   });
 
+  it('keeps a binary page out of the app instead of keeping a mangled copy', async () => {
+    // A deletion proposal carries no bytes of its own; the page being binary
+    // must still keep it from being "kept in the history" as text and deleted.
+    const { conflicts, id, wiki } = await conflicted(null);
+    await writeFile(join(wiki, 'topics', 'page.md'), Buffer.from([0, 255, 0, 254]));
+    const conflict = await conflicts.get('p', id);
+    expect(conflict).toMatchObject({ binary: true, deletion: true, current: { content: '' } });
+    await expect(
+      conflicts.resolve('p', id, 'proposed', conflict.current!.version),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(await readFile(join(wiki, 'topics', 'page.md'))).toEqual(Buffer.from([0, 255, 0, 254]));
+  });
+
   it('refuses instead of dropping a version when the page folder is gone', async () => {
     const { conflicts, id, wiki } = await conflicted();
     await rm(join(wiki, 'topics'), { recursive: true });

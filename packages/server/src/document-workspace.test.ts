@@ -492,3 +492,21 @@ it('puts back a decision path that collides with a folder in the working copy', 
   expect(result.restored).toEqual(['decisions/d1.md']);
   await expect(readdir(join(documents, 'Conflicts'))).rejects.toThrow();
 });
+it('merges a long log without hashing it once per line', async () => {
+  // The merge holds the Wiki's lock; it must stay linear in the log's length.
+  const { documents, a, b } = await fixture();
+  const history = Array.from({ length: 20_000 }, (_, i) => `## [2026-01-01] chat | ${i}\n`).join(
+    '',
+  );
+  await writeFile(join(documents, 'log.md'), history);
+  await Promise.all([a.prepare(), b.prepare()]);
+  await appendFile(join(a.view, 'log.md'), '## [2026-12-18] chat | a\n');
+  await appendFile(join(b.view, 'log.md'), '## [2026-12-18] chat | b\n');
+  await a.publish();
+  const started = Date.now();
+  expect((await b.publish()).conflicts).toEqual([]);
+  expect(Date.now() - started).toBeLessThan(2_000);
+  expect(
+    (await readFile(join(documents, 'log.md'), 'utf8')).endsWith('| a\n## [2026-12-18] chat | b\n'),
+  ).toBe(true);
+});

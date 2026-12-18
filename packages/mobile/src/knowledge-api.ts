@@ -128,7 +128,6 @@ const knowledgeSourceBundleSchema = z.object({
   ),
 });
 
-/** Knowledge resources share the facade's authenticated request transport. */
 const wikiMaintenanceStatusSchema = z.object({
   lastRunAt: z.string().nullable(),
   open: z.number().int().nonnegative(),
@@ -149,6 +148,7 @@ const wikiConflictSchema = z.object({
 });
 export type WikiConflict = z.infer<typeof wikiConflictSchema>;
 
+/** Knowledge resources share the facade's authenticated request transport. */
 export class KnowledgeClient {
   constructor(
     private readonly request: (path: string, init: TransportRequestInit) => Promise<Response>,

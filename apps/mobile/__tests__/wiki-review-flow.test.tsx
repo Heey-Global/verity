@@ -176,7 +176,9 @@ it('sends a conflict it cannot show both sides of to Files instead of a dead end
   });
   await render(<KnowledgeScreen scope={PROJECT} conflict={CONFLICT} />);
   expect(
-    await screen.findByText('This file is not text. Compare both versions in Files.'),
+    await screen.findByText(
+      'This file is not text or too large to compare here. Compare both versions in Files.',
+    ),
   ).toBeTruthy();
   expect(screen.queryByText('Keep current')).toBeNull();
   await fireEvent.press(screen.getByText('Open in Files'));

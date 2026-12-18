@@ -95,7 +95,9 @@ export function WikiConflictScreen({
       : (conflict.path.split('/').at(-1) ?? conflict.path)
     : '';
   // Without the proposed text the app cannot keep both versions; Files can.
-  const inFiles = conflict !== undefined && !conflict.deletion && conflict.proposed === null;
+  const inFiles =
+    conflict !== undefined &&
+    (conflict.binary || (!conflict.deletion && conflict.proposed === null));
   const decidable = conflict !== undefined && !readOnly && !inFiles;
   const footer = inFiles ? (
     <Button
@@ -154,17 +156,17 @@ export function WikiConflictScreen({
 
           <SectionHeader title="Differences" />
           <Group>
-            {conflict.deletion ? (
-              <View style={styles.passage}>
-                <Text variant="bodySmall">The session deleted this page.</Text>
-              </View>
-            ) : inFiles ? (
+            {inFiles ? (
               <View style={styles.passage}>
                 <Text variant="bodySmall" tone="muted">
                   {conflict.binary
-                    ? 'This file is not text. Compare both versions in Files.'
+                    ? 'This file is not text or too large to compare here. Compare both versions in Files.'
                     : 'The proposed version is missing here. Look at the conflict in Files.'}
                 </Text>
+              </View>
+            ) : conflict.deletion ? (
+              <View style={styles.passage}>
+                <Text variant="bodySmall">The session deleted this page.</Text>
               </View>
             ) : passages.length ? (
               passages.map((passage, position) => (

@@ -66,9 +66,6 @@ const PROTECTED_FOLDERS = new Set(['decisions', 'Conflicts']);
 const isProtectedPath = (path: string) => PROTECTED_FOLDERS.has(path.split('/')[0] ?? '');
 /** The Wiki's change log only grows: entries are appended, never rewritten. */
 const APPEND_ONLY = 'log.md';
-/** How many line ends are tried as the end of the shared log before giving up. */
-const LOG_MERGE_TRIES = 4096;
-
 /**
  * The published log with what `local` appended after their shared `base`
  * (known only by its digest), or undefined when either side did more than
@@ -83,14 +80,18 @@ function appendedSince(
   let shared = 0;
   const limit = Math.min(published.length, local.length);
   while (shared < limit && published[shared] === local[shared]) shared += 1;
-  let tries = 0;
-  for (let end = shared; end >= 0 && tries < LOG_MERGE_TRIES; end -= 1) {
-    if (end > 0 && published[end - 1] !== 0x0a) continue;
-    tries += 1;
-    if (digest(published.subarray(0, end)) === base)
-      return Buffer.concat([published, local.subarray(end)]);
+  // One pass with a running hash: the digest at each line end of the shared part
+  // is a copy of it, so a long log costs one read, not one hash per line.
+  const hash = createHash('sha256');
+  let found: number | undefined = hash.copy().digest('hex') === base ? 0 : undefined;
+  let start = 0;
+  for (let end = 1; end <= shared; end += 1) {
+    if (published[end - 1] !== 0x0a) continue;
+    hash.update(published.subarray(start, end));
+    start = end;
+    if (hash.copy().digest('hex') === base) found = end;
   }
-  return undefined;
+  return found === undefined ? undefined : Buffer.concat([published, local.subarray(found)]);
 }
 const isOversized = (error: unknown) =>
   (error as NodeJS.ErrnoException).code === 'DOCUMENT_SNAPSHOT_TOO_LARGE';
@@ -621,7 +622,6 @@ export class DocumentWorkspace {
             ? appendedSince(current, bytes, base)
             : undefined;
         if (merged !== undefined) {
-          await this.replace(this.view, path, merged);
           bytes = merged;
           next = digest(merged);
           base = head;
@@ -702,6 +702,9 @@ export class DocumentWorkspace {
           JSON.stringify({ path, before: base, after: next } satisfies Intent),
         );
         await this.replace(this.documents, path, bytes);
+        // The working copy learns the merged log only once it is published, so
+        // a failure before never leaves it ahead of the Wiki.
+        if (merged !== undefined) await this.replace(this.view, path, merged);
         if (next === null) delete state.files[path];
         else state.files[path] = next;
         await this.save(state);

@@ -105,9 +105,12 @@ file atomically. Explorer edits use the same server-side lock and version checks
 Concurrent edits, deletions and binary changes preserve the canonical version and
 put proposals under Documents → Conflicts. The session's working copy then shows the
 canonical version again, so a conflict is recorded once and does not come back after
-it is resolved. In the Wiki, To review opens each conflict with both versions side by
+it is resolved; a file and a folder colliding at one path is the exception and stays
+in the working copy until someone resolves it there. In the Wiki, To review opens each conflict with both versions side by
 side: Keep current or Use proposed (for a deletion, Delete page) resolves it, keeps
-the other version in the page's history and removes the record
+the other version in the page's history and removes the record. A conflict over a
+file that is not text, larger than 1 MB or whose proposed version is missing opens in
+Files instead, where both versions remain
 (`GET /projects/:id/knowledge/conflicts/:conflictId`, `POST …/resolve` with the page
 version that was shown; a page changed since is refused). Resolving needs the right
 to edit the project's knowledge.

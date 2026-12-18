@@ -710,7 +710,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
               await deps.eventStore.appendPendingNote(
                 session.sessionId,
                 `Document conflicts were preserved at: ${result.conflicts.join(', ')}. ` +
-                  'Your working copy now shows the current version; the user resolves the conflict in the Wiki.',
+                  'Your working copy shows the current version again (except where a file and a folder collide); the user resolves the conflict in the Wiki.',
               );
             if (result.restored.length)
               await deps.eventStore.appendPendingNote(
