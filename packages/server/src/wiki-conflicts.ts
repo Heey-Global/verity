@@ -18,6 +18,13 @@ import { fileVersion, FileWriteError, writeSessionText } from './session-file-wr
 import { isProbablyText, openKnowledgeFileSlot } from './session-files.js';
 
 const CONFLICT_ID = /^[0-9a-f]{24}$/u;
+const PROJECT_ID = /^[A-Za-z0-9_-]{1,128}$/u;
+
+/** Both ids name folders; anything else is refused before it reaches a path. */
+function checkIds(projectId: string, id: string): void {
+  if (!PROJECT_ID.test(projectId) || !CONFLICT_ID.test(id))
+    throw new WikiConflictError(404, 'conflict not found');
+}
 /** Larger versions are compared in Files, like any file too large to edit. */
 const PAGE_LIMIT = 1_000_000;
 
@@ -68,6 +75,7 @@ export class WikiConflicts {
   ) {}
 
   async get(projectId: string, id: string): Promise<WikiConflict> {
+    checkIds(projectId, id);
     const wiki = join(await this.knowledgeRoot(projectId), KNOWLEDGE_INSIGHTS_DIR);
     return await this.read(wiki, id);
   }
@@ -82,6 +90,7 @@ export class WikiConflicts {
     keep: 'current' | 'proposed',
     version: string | null,
   ): Promise<void> {
+    checkIds(projectId, id);
     const root = await this.knowledgeRoot(projectId);
     const wiki = join(root, KNOWLEDGE_INSIGHTS_DIR);
     const release = await acquireKnowledgeMutationLock(root);

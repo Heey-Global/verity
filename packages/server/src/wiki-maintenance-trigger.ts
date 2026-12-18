@@ -61,7 +61,7 @@ export const WIKI_MAINTENANCE_PROMPT =
   WIKI_MAINTENANCE_SKILL;
 
 /** What the app shows a project's maintenance waiting for (see `waitingReason`). */
-export type WikiMaintenanceWaitReason =
+type WikiMaintenanceWaitReason =
   | Exclude<Extract<WikiMaintenanceDecision, { run: false }>['reason'], 'nothing_open'>
   | 'no_wiki'
   | 'could_not_start';
