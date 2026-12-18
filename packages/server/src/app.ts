@@ -723,7 +723,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
                 session.sessionId,
                 `These Wiki files were not published: ${result.binaries.join(', ')}. ` +
                   'Images and other binary files over 1 MB do not belong in the Wiki, which every session copies. ' +
-                  'Import the ones worth keeping into project Sources with verity_knowledge import_source (destination documents), link them from the page, and delete them from the working copy.',
+                  'Import the ones worth keeping into project Sources with verity_knowledge_import_source (destination documents), link them from the page, and delete them from the working copy.',
               );
           }
           await deps.conductor?.settleWorkspace?.(session);

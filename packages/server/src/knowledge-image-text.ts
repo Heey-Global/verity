@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { lstat, opendir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, opendir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import type { AttachmentUpload, ImageMediaType } from '@verity/events';
 
@@ -49,8 +49,8 @@ export interface ImageTextJob {
   /** Path of the stored original, relative to `root`. */
   relativePath: string;
   bytes: Buffer;
-  /** Written once the model was asked, whatever it answered (see backfillImageText). */
-  attempt?: { marker: string; fingerprint: string } | undefined;
+  /** Records the attempt for the backfill: done once answered, else one more failure. */
+  attempt?: { marker: string; fingerprint: string; failures: number } | undefined;
 }
 
 export interface ImageTextExtractorDeps {
@@ -104,12 +104,23 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
       attachments: [{ kind: 'image', mediaType, data: bytes.toString('base64') }],
       ...(model !== undefined ? { model } : {}),
     });
-    // Recorded after the call, so an image waiting in the queue at a restart is
-    // still read later, while one the model cannot read is not sent again.
-    const raw = await asked.finally(() =>
-      job.attempt
-        ? writeFile(job.attempt.marker, job.attempt.fingerprint).catch(() => undefined)
-        : undefined,
+    // Recorded after the call, so an image still waiting at a restart is read later.
+    // An answer settles it; a failed call (maybe only an outage) is retried on a few
+    // more starts, never on every one.
+    const record = async (failures: number) => {
+      if (!job.attempt) return;
+      await mkdir(dirname(job.attempt.marker), { recursive: true });
+      await writeFile(job.attempt.marker, `${job.attempt.fingerprint} ${String(failures)}`);
+    };
+    const raw = await asked.then(
+      async (answer) => {
+        await record(BACKFILL_MAX_FAILURES).catch(() => undefined);
+        return answer;
+      },
+      async (error: unknown) => {
+        await record((job.attempt?.failures ?? 0) + 1).catch(() => undefined);
+        throw error;
+      },
     );
     const text = raw?.trim();
     // An empty answer is a failed call, not an image without text: record nothing.
@@ -151,6 +162,8 @@ const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/iu;
 const BACKFILL_MAX_IMAGES = 500;
 const BACKFILL_MAX_DEPTH = 12;
 const BACKFILL_MAX_ENTRIES = 50_000;
+/** Starts on which the backfill retries an image whose model call failed. */
+const BACKFILL_MAX_FAILURES = 3;
 /** Beside an image's `.text/` artifact: the backfill queued it once. */
 const BACKFILL_MARKER = '.image-text-backfill';
 
@@ -192,14 +205,16 @@ export async function backfillImageText(
         // on every start, and a later file at the same path is still read.
         const marker = `${artifactPath}${BACKFILL_MARKER}`;
         const fingerprint = createHash('sha256').update(bytes).digest('hex');
-        if ((await readFile(marker, 'utf8').catch(() => '')) === fingerprint) continue;
+        const [recorded, count] = (await readFile(marker, 'utf8').catch(() => '')).split(' ');
+        const failures = recorded === fingerprint ? Number(count) || 0 : 0;
+        if (failures >= BACKFILL_MAX_FAILURES) continue;
         if (
           extractor.enqueue({
             projectId: input.projectId,
             root: input.root,
             relativePath: path,
             bytes,
-            attempt: { marker, fingerprint },
+            attempt: { marker, fingerprint, failures },
           })
         )
           queued++;

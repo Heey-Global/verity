@@ -161,20 +161,27 @@ it('transcribes stored images that have no text yet, once', async () => {
   expect(query).toHaveBeenCalledTimes(2);
 });
 
-it('tries an image the model cannot transcribe only once across starts', async () => {
+it('settles an image the model answered and retries a failed call on a few starts only', async () => {
   await ingestKnowledgeBytes(root, RELATIVE, PNG);
-  const failing = extractor(undefined);
-  expect(await backfillImageText(failing.instance, { projectId: 'p1', root })).toBe(1);
-  await failing.instance.idle();
-  expect(failing.onError).toHaveBeenCalledTimes(1);
-  const restarted = extractor(undefined);
-  expect(await backfillImageText(restarted.instance, { projectId: 'p1', root })).toBe(0);
-  await restarted.instance.idle();
-  expect(restarted.query).not.toHaveBeenCalled();
-  // A different image stored later at the same path is read again.
-  const other = Buffer.concat([PNG, Buffer.from([0])]);
-  await writeFile(join(root, RELATIVE), other);
-  expect(await backfillImageText(restarted.instance, { projectId: 'p1', root })).toBe(1);
+  // The model is unreachable: retried on the next starts, then left alone.
+  for (let start = 0; start < 3; start++) {
+    const down = extractor('ignored', {
+      query: vi.fn<ImageTextExtractorDeps['query']>(async () => {
+        throw new Error('gateway unavailable');
+      }),
+    });
+    expect(await backfillImageText(down.instance, { projectId: 'p1', root })).toBe(1);
+    await down.instance.idle();
+  }
+  const later = extractor('Receipt');
+  expect(await backfillImageText(later.instance, { projectId: 'p1', root })).toBe(0);
+  // A different image stored later at the same path is read again, and an answer
+  // without text settles it.
+  await writeFile(join(root, RELATIVE), Buffer.concat([PNG, Buffer.from([0])]));
+  const empty = extractor(undefined);
+  expect(await backfillImageText(empty.instance, { projectId: 'p1', root })).toBe(1);
+  await empty.instance.idle();
+  expect(await backfillImageText(empty.instance, { projectId: 'p1', root })).toBe(0);
 });
 
 it('still reads an image that was only queued when the server stopped', async () => {
