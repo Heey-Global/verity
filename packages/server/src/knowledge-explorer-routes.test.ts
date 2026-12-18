@@ -511,6 +511,18 @@ describe('session explorer knowledge roots', () => {
     expect(existsSync(join(worktree, 'sources/documents/Angebot.txt'))).toBe(false);
   });
 
+  it('tells the Wiki about a source uploaded in the explorer, not about a Wiki page', async () => {
+    // A source that arrives without an occasion never reaches the Wiki.
+    const base = '/projects/p-1/knowledge/files';
+    const source = await upload(`${base}?path=sources/documents&fileName=brief.txt`, 'Brief');
+    expect(source.statusCode).toBe(200);
+    const page = await upload(`${base}?path=insights&fileName=page.md`, 'Page');
+    expect(page.statusCode).toBe(200);
+    expect(
+      (await ctx.store.wikiOccasions.open('p-1')).map((o) => [o.kind, o.ref, o.title]),
+    ).toEqual([['source', 'sources/documents/brief.txt', 'brief.txt']]);
+  });
+
   it('deletes a knowledge file', async () => {
     const file = join(projectKnowledgeDir(dataRoot, 'p-1'), 'insights/gedanke.md');
     await app.inject({ method: 'GET', url: '/sessions/s-knowledge/files?root=knowledge' });

@@ -6,7 +6,9 @@
 import { WIKI_MAINTENANCE_SKILL } from '@verity/events';
 import type { ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
+import { observeProjectActivity } from './project-idle-sleep.js';
 import {
+  agentsAreWorking,
   WIKI_MAINTENANCE_PROMPT,
   decideWikiMaintenance,
   startWikiMaintenanceTrigger,
@@ -79,6 +81,27 @@ describe('decideWikiMaintenance', () => {
   it('does not start while a session of the project works', () => {
     expect(decideWikiMaintenance({ ...base, busy: true })).toMatchObject({ reason: 'busy' });
   });
+
+  it('runs an always active project once its oldest occasion is overdue', () => {
+    // Agents work in an active project almost all the time and merges keep
+    // adding occasions, so waiting for quiet and for settling never ended.
+    const due = RULES.settleMs + RULES.overdueMs;
+    const constant = { count: 30, oldestAt: ago(due - 1), newestAt: ago(10 * 60 * 1000) };
+    expect(decideWikiMaintenance({ ...base, busy: true, pending: constant })).toMatchObject({
+      reason: 'settling',
+    });
+    const overdue = { ...constant, oldestAt: ago(due) };
+    expect(decideWikiMaintenance({ ...base, busy: true, pending: overdue }).run).toBe(true);
+    // The interval between runs still holds.
+    expect(
+      decideWikiMaintenance({
+        ...base,
+        busy: true,
+        pending: overdue,
+        lastRunAt: ago(RULES.minIntervalMs - 1),
+      }),
+    ).toMatchObject({ reason: 'interval' });
+  });
 });
 
 describe('startWikiMaintenanceTrigger', () => {
@@ -115,6 +138,7 @@ describe('startWikiMaintenanceTrigger', () => {
         get: vi.fn(async () => ({ projectId: 'p', sessionId: null, lastRunAt: previous })),
         claimRun: vi.fn(async () => options.claimed ?? true),
         releaseRun: vi.fn(async () => undefined),
+        noteWaiting: vi.fn(async () => undefined),
       },
     };
     const deps = {
@@ -170,6 +194,27 @@ describe('startWikiMaintenanceTrigger', () => {
     expect(busy.store.wikiMaintenance.claimRun).not.toHaveBeenCalled();
   });
 
+  it('records why it waits, and clears the reason once a run started', async () => {
+    const busy = setup({ busy: true });
+    await busy.trigger.runOnce();
+    expect(busy.store.wikiMaintenance.noteWaiting).toHaveBeenCalledWith('p', 'busy', new Date(NOW));
+    const started = setup();
+    await started.trigger.runOnce();
+    expect(started.store.wikiMaintenance.noteWaiting).toHaveBeenCalledWith(
+      'p',
+      null,
+      new Date(NOW),
+    );
+    const failed = setup({ accepted: false });
+    await failed.trigger.runOnce();
+    expect(failed.store.wikiMaintenance.noteWaiting).toHaveBeenCalledWith(
+      'p',
+      'could_not_start',
+      new Date(NOW),
+    );
+    expect(busy.deps.log.warn).not.toHaveBeenCalled();
+  });
+
   it('discards old occasions of a project without a Wiki and starts nothing', async () => {
     const { trigger, deps, store } = setup({ hasWiki: false });
     await trigger.runOnce();
@@ -199,5 +244,37 @@ describe('startWikiMaintenanceTrigger', () => {
     await trigger.runOnce();
     expect(deps.log.warn).toHaveBeenCalled();
     expect(deps.dispatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('agentsAreWorking', () => {
+  // Built from the real activity probe, so a change in how it reports a dev
+  // server or a preview cannot silently make maintenance wait forever again.
+  const probe = (input: {
+    turn?: boolean;
+    devServer?: boolean;
+    preview?: boolean;
+    sessionsFail?: boolean;
+  }) =>
+    observeProjectActivity({
+      projectId: 'p',
+      listSessions: async () => {
+        if (input.sessionsFail) throw new Error('store down');
+        return [{ projectId: 'p', sessionId: 's' }];
+      },
+      isTurnBusy: () => input.turn ?? false,
+      hasRunningDevServers: () => input.devServer ?? false,
+      hasLocalPreviewShares: () => input.preview ?? false,
+      listShares: async () => [],
+    });
+
+  it.each([
+    ['an agent turn', { turn: true }, true],
+    ['sessions that cannot be read', { sessionsFail: true }, true],
+    ['only a running dev server', { devServer: true }, false],
+    ['only a shared preview', { preview: true }, false],
+    ['nothing', {}, false],
+  ])('counts %s', async (_label, input, working) => {
+    expect(agentsAreWorking((await probe(input)).observations)).toBe(working);
   });
 });

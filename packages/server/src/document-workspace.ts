@@ -58,6 +58,58 @@ const isSkipped = (files: Versions, path: string) =>
     .split('/')
     .some((_, index, parts) => files[parts.slice(0, index + 1).join('/')] === skippedVersion);
 const oversizedVersion = 'snapshot-too-large';
+/**
+ * Wiki paths no working copy may change: decision records are written only by
+ * the decision tool, and conflict records only by publication and the app.
+ */
+const PROTECTED_FOLDERS = new Set(['decisions', 'Conflicts']);
+const isProtectedPath = (path: string) => PROTECTED_FOLDERS.has(path.split('/')[0] ?? '');
+/** The Wiki's change log only grows: entries are appended, never rewritten. */
+const APPEND_ONLY = 'log.md';
+/**
+ * The published log with what `local` appended after their shared `base`
+ * (known only by its digest), or undefined when either side did more than
+ * append. The base ends at a line end both still share.
+ */
+function appendedSince(
+  published: Buffer | undefined,
+  local: Buffer | undefined,
+  base: string,
+): Buffer | undefined {
+  if (published === undefined || local === undefined) return undefined;
+  let shared = 0;
+  const limit = Math.min(published.length, local.length);
+  while (shared < limit && published[shared] === local[shared]) shared += 1;
+  // One pass with a running hash: the digest at each line boundary of the shared
+  // part is a copy of it, so a long log costs one read, not one hash per line.
+  // The base ends either just after a line end or, when it had none, just before
+  // the line end its appended text starts with.
+  const hash = createHash('sha256');
+  const matches = () => hash.copy().digest('hex') === base;
+  let found: number | undefined = matches() ? 0 : undefined;
+  let start = 0;
+  for (let index = 0; index < shared; index += 1) {
+    if (published[index] !== 0x0a) continue;
+    hash.update(published.subarray(start, index));
+    if (matches()) found = index;
+    hash.update(published.subarray(index, index + 1));
+    start = index + 1;
+    if (matches()) found = index + 1;
+  }
+  if (start < shared) {
+    hash.update(published.subarray(start, shared));
+    if (matches()) found = shared;
+  }
+  if (found === undefined) return undefined;
+  const appended = local.subarray(found);
+  // Entries stay on lines of their own even when the published log's last one
+  // was appended without a line end.
+  const separator =
+    published.length > 0 && published[published.length - 1] !== 0x0a && appended[0] !== 0x0a
+      ? Buffer.from('\n')
+      : Buffer.alloc(0);
+  return Buffer.concat([published, separator, appended]);
+}
 const isOversized = (error: unknown) =>
   (error as NodeJS.ErrnoException).code === 'DOCUMENT_SNAPSHOT_TOO_LARGE';
 
@@ -528,28 +580,51 @@ export class DocumentWorkspace {
     return copied;
   }
 
-  async publish(): Promise<{ changed: string[]; conflicts: string[] }> {
+  async publish(): Promise<{ changed: string[]; conflicts: string[]; restored: string[] }> {
     const release = await acquireKnowledgeMutationLock(dirname(this.documents));
-    const result = { changed: [] as string[], conflicts: [] as string[] };
+    const result = { changed: [] as string[], conflicts: [] as string[], restored: [] as string[] };
     try {
       const state = await this.state();
       await this.recover(state);
       const local = await inventory(this.view, state.files, this.skippedPaths, this.skippedReasons);
       for (const path of new Set([...Object.keys(state.files), ...Object.keys(local)])) {
         if (isSkipped(local, path)) continue;
-        const base = state.files[path] ?? null;
-        const next = local[path] ?? null;
+        let base = state.files[path] ?? null;
+        let next = local[path] ?? null;
+        const guarded = isProtectedPath(path);
         if (
-          next === oversizedVersion ||
-          next === skippedVersion ||
+          (!guarded && (next === oversizedVersion || next === skippedVersion)) ||
           ignoredPath(path) ||
           base === next
         )
           continue;
-        const bytes = await readDocument(this.view, path, next === null);
+        if (guarded) {
+          // Put the published record back instead of publishing over it, whatever
+          // the working copy holds there (also a file too large to read); across a
+          // file/folder collision its entry goes and the next refresh brings ours.
+          let published: Buffer | undefined;
+          try {
+            published = await readDocument(this.documents, path);
+          } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code ?? '';
+            if (isOversized(error) || ['ELOOP', 'EACCES'].includes(code)) {
+              this.skippedPaths.add(path);
+              continue;
+            }
+            if (!['ENOTDIR', 'EISDIR'].includes(code)) throw error;
+          }
+          await this.replace(this.view, path, published);
+          if (published === undefined) delete state.files[path];
+          else state.files[path] = digest(published);
+          await this.save(state);
+          result.restored.push(path);
+          continue;
+        }
+        let bytes = await readDocument(this.view, path, next === null);
         if ((bytes === undefined ? null : digest(bytes)) !== next)
           throw new Error(`document changed during publication: ${path}`);
         let current: Buffer | undefined;
+        let structural = false;
         try {
           current = await readDocument(this.documents, path);
         } catch (error) {
@@ -564,15 +639,33 @@ export class DocumentWorkspace {
             throw error;
           // File/directory collisions are conflicts, never recursive replacements.
           current = Buffer.from('directory conflict');
+          structural = true;
         }
         const head = current === undefined ? null : digest(current);
+        // Two sessions that each only appended to the log, or a proposal applied
+        // meanwhile, keep both: this one's new entries follow the published ones.
+        const merged =
+          path === APPEND_ONLY && !structural && head !== base && base !== null
+            ? appendedSince(current, bytes, base)
+            : undefined;
+        if (merged !== undefined) {
+          bytes = merged;
+          next = digest(merged);
+          base = head;
+        }
+        // An edit to the log that does not only append is a conflict, like any
+        // edit made against an outdated version.
+        const rewritesLog =
+          path === APPEND_ONLY &&
+          current !== undefined &&
+          (bytes === undefined || !bytes.subarray(0, current.length).equals(current));
         if (head === next) {
           if (next === null) delete state.files[path];
           else state.files[path] = next;
           await this.save(state);
           continue;
         }
-        if (head !== base) {
+        if (head !== base || rewritesLog) {
           const id = digest(Buffer.from(JSON.stringify([this.view, path, base, next, head]))).slice(
             0,
             24,
@@ -601,6 +694,15 @@ export class DocumentWorkspace {
               );
             await this.replace(this.documents, recordPath, Buffer.from(JSON.stringify(note)));
           }
+          // The proposed text now lives in the conflict record. Bring the working
+          // copy up to the current version so the conflict is reported once and
+          // does not come back after someone resolves it.
+          if (!structural) {
+            await this.replace(this.view, path, current);
+            if (current === undefined) delete state.files[path];
+            else state.files[path] = head!;
+            await this.save(state);
+          }
           result.conflicts.push(recordPath);
           continue;
         }
@@ -627,6 +729,9 @@ export class DocumentWorkspace {
           JSON.stringify({ path, before: base, after: next } satisfies Intent),
         );
         await this.replace(this.documents, path, bytes);
+        // The working copy learns the merged log only once it is published, so
+        // a failure before never leaves it ahead of the Wiki.
+        if (merged !== undefined) await this.replace(this.view, path, merged);
         if (next === null) delete state.files[path];
         else state.files[path] = next;
         await this.save(state);

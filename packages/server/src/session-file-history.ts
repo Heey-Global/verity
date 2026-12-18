@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { constants } from 'node:fs';
-import { link, lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { link, lstat, mkdir, open, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
 
 export const FILE_HISTORY_DIR = '.verity-file-history';
 
@@ -15,6 +16,37 @@ export async function openFileHistory(directory: string) {
     `${directory}/${FILE_HISTORY_DIR}`,
     constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
   );
+}
+
+/**
+ * Adds a completed version of `name` to the history of `directory`, the layout
+ * the explorer's Versions action reads (`save-<id>/name|snapshot|complete`), for
+ * a version that is no longer the file itself.
+ */
+export async function addFileHistoryVersion(
+  directory: string,
+  name: string,
+  bytes: Buffer | string,
+): Promise<void> {
+  const history = await openFileHistory(directory);
+  try {
+    const id = randomUUID().replaceAll('-', '');
+    // Built under a name the history ignores and renamed once complete, so a
+    // failed write never leaves an entry that looks like a pending capture.
+    const staging = `/proc/self/fd/${String(history.fd)}/.adding-${id}`;
+    try {
+      await mkdir(staging, { mode: 0o700 });
+      await writeFile(`${staging}/name`, name, { flag: 'wx', mode: 0o600 });
+      await writeFile(`${staging}/snapshot`, bytes, { flag: 'wx', mode: 0o600 });
+      await writeFile(`${staging}/complete`, '', { flag: 'wx', mode: 0o600 });
+      await rename(staging, `/proc/self/fd/${String(history.fd)}/save-${id}`);
+    } catch (error) {
+      await rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
+  } finally {
+    await history.close();
+  }
 }
 
 /** Pending captures are restored exclusively. A completed save must never

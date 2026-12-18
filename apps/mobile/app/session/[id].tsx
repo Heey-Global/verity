@@ -7,12 +7,19 @@ import { SessionPeopleProvider, useMessageSender } from '../../components/Sessio
 import { NetworkApprovalPrompt } from '../../components/NetworkApprovalPrompt';
 import * as Requests from '../../components/session/SessionRequests';
 import { PermissionPrompt } from '../../components/session/PermissionPrompt';
-import { mockupBarView, mockupRoundView, qaAssignmentView } from '@verity/mobile';
+import {
+  mockupBarView,
+  mockupRoundView,
+  qaAssignmentView,
+  wikiProposalToolView,
+} from '@verity/mobile';
 import { connectionFailureKind, projectTitle } from '@verity/mobile';
 import { Card, CardHead } from '../../components/ui/Card';
 import { StatusTag } from '../../components/ui/Status';
 import { McpAppCard } from '../../components/McpAppCard';
 import { QAApprovalCard } from '../../components/QAApprovalCard';
+import { QAAssignmentToolCard } from '../../components/QAAssignmentToolCard';
+import { WikiProposalToolCard } from '../../components/knowledge/WikiProposalToolCard';
 import { AssistantSchedulingOverview } from '../../components/AssistantSchedulingBar';
 import { SchedulingRequestsCard } from '../../components/SchedulingRequestsCard';
 import {
@@ -5264,35 +5271,9 @@ function ToolCard({ message }: { message: ToolCallMessage }) {
       />
     );
   const assignment = qaAssignmentView(message.tool);
-  if (assignment)
-    return (
-      <Card stacked attention={assignment.status === 'blocked' || assignment.status === 'waiting'}>
-        <CardHead
-          title={assignment.title}
-          subtitle={assignment.reason}
-          trailing={
-            <StatusTag
-              intent={
-                assignment.status === 'completed'
-                  ? 'ready'
-                  : assignment.status === 'blocked' || assignment.status === 'waiting'
-                    ? 'needsSetup'
-                    : 'unknown'
-              }
-              label={assignment.label}
-            />
-          }
-        />
-        {assignment.sessionId ? (
-          <Button
-            label="Open project session"
-            onPress={() =>
-              router.push({ pathname: '/session/[id]', params: { id: assignment.sessionId! } })
-            }
-          />
-        ) : null}
-      </Card>
-    );
+  if (assignment) return <QAAssignmentToolCard assignment={assignment} />;
+  const wikiProposal = wikiProposalToolView(message.tool);
+  if (wikiProposal) return <WikiProposalToolCard view={wikiProposal} />;
 
   if (
     planningToolName(message.tool.name) === START_PLANNING_TOOL &&

@@ -19,6 +19,7 @@ import {
   type KnowledgeScope,
 } from './knowledgeScope';
 import { WikiInfoButton } from './WikiGuide';
+import { WikiConflictScreen } from './WikiConflict';
 import { WikiProposalScreen } from './WikiProposal';
 
 /**
@@ -32,6 +33,7 @@ export function KnowledgeScreen({
   file,
   edit = false,
   proposal,
+  conflict,
 }: {
   scope: KnowledgeScope;
   folder?: string | undefined;
@@ -40,6 +42,8 @@ export function KnowledgeScreen({
   edit?: boolean;
   /** A proposed Wiki change to review, by id. */
   proposal?: string | undefined;
+  /** A Wiki edit conflict to resolve, by id. */
+  conflict?: string | undefined;
 }) {
   const client = useMemo(() => createVerityClient(), []);
   if (!client)
@@ -56,6 +60,15 @@ export function KnowledgeScreen({
         client={client}
         projectId={scope.projectId}
         proposalId={proposal}
+        readOnly={!knowledgeWritable(scope)}
+      />
+    );
+  if (conflict && scope.kind === 'project')
+    return (
+      <WikiConflictScreen
+        client={client}
+        projectId={scope.projectId}
+        conflictId={conflict}
         readOnly={!knowledgeWritable(scope)}
       />
     );

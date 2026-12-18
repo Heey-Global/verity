@@ -113,7 +113,7 @@ it('marks a missing predecessor as unresolved instead of treating its successor 
   expect(result.warnings.join()).toContain('predecessor');
 });
 
-it('shares publication locking and retains concurrent manual edits in Documents conflicts', async () => {
+it('shares publication locking and never publishes manual edits of a decision record', async () => {
   const root = await setup();
   const saved = await recordProjectDecision(root, 'p', source, input);
   const documents = join(root, 'knowledge/p/insights');
@@ -131,10 +131,16 @@ it('shares publication locking and retains concurrent manual edits in Documents 
       (await readFile(join(view!, path), 'utf8')).replace('30 days', value!),
     );
   }
-  await a.publish();
-  expect((await b.publish()).conflicts).toHaveLength(1);
-  expect((await lookupProjectDecisions(root, 'p', lookup)).records[0]?.markdown).toContain(
-    '31 days',
+  // A recorded decision changes only through the decision tool; edits in a
+  // working copy are put back, never published and never turned into conflicts.
+  expect((await a.publish()).restored).toEqual([path]);
+  const second = await b.publish();
+  expect(second.restored).toEqual([path]);
+  expect(second.conflicts).toEqual([]);
+  const recorded = (await lookupProjectDecisions(root, 'p', lookup)).records[0]?.markdown;
+  expect(recorded).toContain('30 days');
+  expect(await readFile(join(a.view, path), 'utf8')).toBe(
+    await readFile(join(documents, path), 'utf8'),
   );
   const revision = await recordProjectDecision(root, 'p', source, {
     ...input,

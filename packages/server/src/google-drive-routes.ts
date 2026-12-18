@@ -29,6 +29,7 @@ import { GoogleSheetsError, getSheetsSpreadsheet } from './google-sheets.js';
 import { writeReferenceDocFile } from './reference-docs.js';
 import { ensureProjectKnowledge, KNOWLEDGE_DOCUMENTS_DIR } from './knowledge-folder.js';
 import { extractKnowledgeFile } from './knowledge-file-ingest.js';
+import { noteWikiOccasion } from './wiki-occasions.js';
 import {
   assertDriveFileInLinkedFolder,
   registerProjectGoogleDriveRoutes,
@@ -71,7 +72,7 @@ const WORKSPACE_PICKER_MIME_TYPES = [
 ] as const;
 
 type SettingsStore = Pick<EventStore, 'getVeritySettings' | 'updateVeritySettings'> &
-  Partial<Pick<EventStore, 'googleAccounts'>>;
+  Partial<Pick<EventStore, 'googleAccounts' | 'wikiOccasions'>>;
 interface GoogleDriveRouteDeps {
   eventStore: SettingsStore &
     Pick<
@@ -156,9 +157,14 @@ function registerGoogleDriveRouteHandlers(app: FastifyInstance, deps: GoogleDriv
     if (id === undefined || !own.some((account) => account.id === id)) return undefined;
     return accessToken(id);
   };
+  // Absent in tests and embedded setups without Wiki maintenance.
+  const wikiOccasions = deps.eventStore.wikiOccasions;
+  const occasionStore = wikiOccasions ? { wikiOccasions } : undefined;
   const ownAccounts = async (request: FastifyRequest) =>
     deps.eventStore.googleAccounts?.list(viewerId(request));
   registerProjectGoogleDriveRoutes(app, {
+    noteSource: (projectId, path, title) =>
+      noteWikiOccasion(occasionStore, { projectId, kind: 'source', ref: path, title }, app.log),
     getLinkedFolder: async (projectId, folderId, userId) => {
       if (deps.eventStore.googleAccounts) {
         const links = (await deps.eventStore.googleAccounts.folders(projectId)).filter(
@@ -752,6 +758,13 @@ function registerGoogleDriveRouteHandlers(app: FastifyInstance, deps: GoogleDriv
     const path = `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`;
     await writeReferenceDocFile(importsDir, fileName, bytes);
     await chmod(`${importsDir}/${fileName}`, 0o644);
+    // Every way a source arrives tells the Wiki, or it never learns of it; noted
+    // once stored, so a busy text extraction cannot swallow it.
+    await noteWikiOccasion(
+      occasionStore,
+      { projectId: session.projectId, kind: 'source', ref: path, title: file.name },
+      request.log,
+    );
     await extractKnowledgeFile(root, path);
     return { root: 'knowledge', path, name: file.name };
   });

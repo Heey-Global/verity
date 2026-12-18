@@ -4,6 +4,7 @@ import {
   type WikiDecision,
   type WikiPage,
   type WikiProposalSummary,
+  type WikiMaintenanceStatus,
   type WikiReviewItem,
 } from '@verity/mobile';
 import { useMemo, useState } from 'react';
@@ -25,6 +26,7 @@ import {
   Text,
 } from '../ui';
 import { fileMarkdownItems } from '../../lib/fileMarkdownPreview';
+import { wikiMaintenanceLine } from '../../lib/wikiMaintenanceStatus';
 import { DECISIONS, topicFolder, WIKI_FILES } from './knowledgeScope';
 import { WikiRoles, type WikiSetupMode } from './WikiGuide';
 
@@ -37,6 +39,8 @@ type Open = {
   file: (file: string) => void;
   /** Opens a proposed change for review; absent where it cannot be reviewed. */
   proposal?: (id: string) => void;
+  /** Opens an edit conflict to resolve; absent where only its folder can be shown. */
+  conflict?: (id: string) => void;
 };
 
 /**
@@ -190,7 +194,11 @@ function reviewRow(item: WikiReviewItem, title: (path: string) => string, open: 
         title="Edit conflict"
         subtitle={`${title(item.path)} · changed twice at once`}
         navigates
-        onPress={() => open.folder(item.conflict)}
+        onPress={() => {
+          const id = item.conflict.split('/').at(-1);
+          if (open.conflict && id) open.conflict(id);
+          else open.folder(item.conflict);
+        }}
       />
     );
   const count = item.targets.length;
@@ -293,9 +301,12 @@ export function WikiHome({
   open,
   setup,
   proposals = [],
+  maintenance,
 }: {
   catalog: WikiCatalog;
   open: Open;
+  /** How maintenance is doing, shown first under To review. */
+  maintenance?: WikiMaintenanceStatus | null | undefined;
   /** Proposed changes waiting for review, listed first under To review. */
   proposals?: readonly WikiProposalSummary[];
   /** Starts a setup session; absent where the Wiki cannot be set up from here. */
@@ -322,15 +333,25 @@ export function WikiHome({
     !catalog.truncated;
   if (empty) return <WikiEmpty open={open} {...(setup ? { setup } : {})} />;
   const toReview = proposals.length + catalog.review.length;
-  const review = toReview ? (
-    <>
-      <SectionHeader title={`To review · ${String(toReview)}`} />
-      <Group>
-        {proposals.map((proposal) => proposalRow(proposal, open))}
-        {catalog.review.map((item) => reviewRow(item, title, open))}
-      </Group>
-    </>
-  ) : null;
+  const maintenanceLine = maintenance ? wikiMaintenanceLine(maintenance) : undefined;
+  const review =
+    toReview || maintenanceLine ? (
+      <>
+        <SectionHeader title={toReview ? `To review · ${String(toReview)}` : 'To review'} />
+        <Group>
+          {maintenanceLine ? (
+            <Row
+              key="maintenance"
+              leading={{ icon: 'refresh-cw' }}
+              title="Wiki maintenance"
+              subtitle={maintenanceLine}
+            />
+          ) : null}
+          {proposals.map((proposal) => proposalRow(proposal, open))}
+          {catalog.review.map((item) => reviewRow(item, title, open))}
+        </Group>
+      </>
+    ) : null;
   const topicOf = (path: string) => index?.topics.find((topic) => topic.pages.includes(path));
   return (
     <View style={styles.root} testID="wiki-home">

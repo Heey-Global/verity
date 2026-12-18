@@ -55,10 +55,68 @@ it('retains both concurrent binary edits and does not duplicate conflicts on ret
   expect(
     await readFile(join(documents, result.conflicts[0]!, '..', 'proposed', 'offer.bin')),
   ).toEqual(Buffer.from([0, 3]));
-  await b.publish();
+  // Handed over once: the proposed bytes live in the conflict record and the
+  // working copy shows the current version, so a retry reports nothing new.
+  expect(await readFile(join(b.view, 'offer.bin'))).toEqual(Buffer.from([0, 2]));
+  expect((await b.publish()).conflicts).toEqual([]);
   expect(await readdir(join(documents, 'Conflicts'))).toHaveLength(1);
-  await b.prepare();
-  expect(await readFile(join(b.view, 'offer.bin'))).toEqual(Buffer.from([0, 3]));
+});
+it('reports a conflict once and does not bring it back after it was resolved', async () => {
+  const { documents, a, b } = await fixture();
+  await writeFile(join(documents, 'page.md'), 'base');
+  await Promise.all([a.prepare(), b.prepare()]);
+  await writeFile(join(a.view, 'page.md'), 'a');
+  await writeFile(join(b.view, 'page.md'), 'b');
+  await a.publish();
+  expect((await b.publish()).conflicts).toHaveLength(1);
+  // Resolved in the app: the record is removed from the Wiki.
+  await rm(join(documents, 'Conflicts'), { recursive: true });
+  for (let turn = 0; turn < 3; turn++) {
+    await b.prepare();
+    expect((await b.publish()).conflicts).toEqual([]);
+  }
+  await expect(readdir(join(documents, 'Conflicts'))).rejects.toThrow();
+  expect(await readFile(join(documents, 'page.md'), 'utf8')).toBe('a');
+});
+it('never publishes over decision or conflict records and puts them back', async () => {
+  // A working copy holds the decisions like every Wiki file. An agent editing
+  // one by hand would silently rewrite a confirmed decision for everyone.
+  const { documents, a } = await fixture();
+  await mkdir(join(documents, 'decisions'), { recursive: true });
+  await writeFile(join(documents, 'decisions', 'd1.md'), 'confirmed');
+  await a.prepare();
+  await writeFile(join(a.view, 'decisions', 'd1.md'), 'rewritten');
+  await writeFile(join(a.view, 'decisions', 'd2.md'), 'invented');
+  await mkdir(join(a.view, 'Conflicts', 'x'), { recursive: true });
+  await writeFile(join(a.view, 'Conflicts', 'x', 'conflict.json'), '{}');
+  await writeFile(join(a.view, 'page.md'), 'ordinary');
+  const result = await a.publish();
+  expect(result.restored.sort()).toEqual([
+    'Conflicts/x/conflict.json',
+    'decisions/d1.md',
+    'decisions/d2.md',
+  ]);
+  expect(result.changed).toEqual(['page.md']);
+  expect(await readFile(join(documents, 'decisions', 'd1.md'), 'utf8')).toBe('confirmed');
+  await expect(readFile(join(documents, 'decisions', 'd2.md'))).rejects.toThrow();
+  await expect(readdir(join(documents, 'Conflicts'))).rejects.toThrow();
+  expect(await readFile(join(a.view, 'decisions', 'd1.md'), 'utf8')).toBe('confirmed');
+  await expect(readFile(join(a.view, 'decisions', 'd2.md'))).rejects.toThrow();
+  // Put back once; the next turn has nothing left to restore.
+  expect((await a.publish()).restored).toEqual([]);
+});
+it('publishes log entries that append and turns a rewrite of the log into a conflict', async () => {
+  const { documents, a } = await fixture();
+  await writeFile(join(documents, 'log.md'), '# Log\n\n## [2026-12-01] chat | First\n');
+  await a.prepare();
+  await appendFile(join(a.view, 'log.md'), '\n## [2026-12-18] chat | Second\n');
+  expect((await a.publish()).changed).toEqual(['log.md']);
+  await writeFile(join(a.view, 'log.md'), '# Log\n\n## [2026-12-18] chat | Only this\n');
+  const result = await a.publish();
+  expect(result.changed).toEqual([]);
+  expect(result.conflicts).toHaveLength(1);
+  expect(await readFile(join(documents, 'log.md'), 'utf8')).toContain('First');
+  expect(await readFile(join(a.view, 'log.md'), 'utf8')).toContain('Second');
 });
 it('preserves a deletion proposal when another writer edited the file', async () => {
   const { documents, a } = await fixture();
@@ -404,4 +462,71 @@ it('raises no notice when a script run only left Python caches beside it', async
   expect(a.warning).toBeUndefined();
   expect((await a.publish()).changed).toEqual(['note.md']);
   expect(await readdir(documents)).toEqual(['note.md']);
+});
+it('keeps the log entries of two writers that each only appended', async () => {
+  // A proposal applied in the app appends to the log while a session appends
+  // its own entry: both are additions, and neither may be lost to a conflict.
+  const { documents, a, b } = await fixture();
+  await writeFile(join(documents, 'log.md'), '# Log\n\n## [2026-12-01] chat | First\n');
+  await Promise.all([a.prepare(), b.prepare()]);
+  await appendFile(join(a.view, 'log.md'), '\n## [2026-12-18] chat | From a\n');
+  await appendFile(join(b.view, 'log.md'), '\n## [2026-12-18] chat | From b\n');
+  await a.publish();
+  const result = await b.publish();
+  expect(result.conflicts).toEqual([]);
+  const log = await readFile(join(documents, 'log.md'), 'utf8');
+  expect(log.indexOf('First')).toBeLessThan(log.indexOf('From a'));
+  expect(log.indexOf('From a')).toBeLessThan(log.indexOf('From b'));
+  expect(await readFile(join(b.view, 'log.md'), 'utf8')).toBe(log);
+  expect((await b.publish()).changed).toEqual([]);
+});
+it('puts back a decision path that collides with a folder in the working copy', async () => {
+  const { documents, a } = await fixture();
+  await mkdir(join(documents, 'decisions', 'd1.md'), { recursive: true });
+  await a.prepare();
+  await rm(join(a.view, 'decisions', 'd1.md'), { recursive: true, force: true });
+  await mkdir(join(a.view, 'decisions'), { recursive: true });
+  await writeFile(join(a.view, 'decisions', 'd1.md'), 'invented');
+  const result = await a.publish();
+  expect(result.conflicts).toEqual([]);
+  expect(result.restored).toEqual(['decisions/d1.md']);
+  await expect(readdir(join(documents, 'Conflicts'))).rejects.toThrow();
+});
+it('merges a long log without hashing it once per line', async () => {
+  // The merge holds the Wiki's lock; it must stay linear in the log's length.
+  const { documents, a, b } = await fixture();
+  const history = Array.from({ length: 20_000 }, (_, i) => `## [2026-01-01] chat | ${i}\n`).join(
+    '',
+  );
+  await writeFile(join(documents, 'log.md'), history);
+  await Promise.all([a.prepare(), b.prepare()]);
+  await appendFile(join(a.view, 'log.md'), '## [2026-12-18] chat | a\n');
+  await appendFile(join(b.view, 'log.md'), '## [2026-12-18] chat | b\n');
+  await a.publish();
+  const started = Date.now();
+  expect((await b.publish()).conflicts).toEqual([]);
+  expect(Date.now() - started).toBeLessThan(2_000);
+  expect(
+    (await readFile(join(documents, 'log.md'), 'utf8')).endsWith('| a\n## [2026-12-18] chat | b\n'),
+  ).toBe(true);
+});
+it('merges appends to a log that did not end with a line end', async () => {
+  const { documents, a, b } = await fixture();
+  await writeFile(join(documents, 'log.md'), '# Log');
+  await Promise.all([a.prepare(), b.prepare()]);
+  await appendFile(join(a.view, 'log.md'), '\n## a\n');
+  await appendFile(join(b.view, 'log.md'), '\n## b\n');
+  await a.publish();
+  expect((await b.publish()).conflicts).toEqual([]);
+  expect(await readFile(join(documents, 'log.md'), 'utf8')).toBe('# Log\n## a\n\n## b\n');
+});
+it('keeps merged log entries on lines of their own', async () => {
+  const { documents, a, b } = await fixture();
+  await writeFile(join(documents, 'log.md'), '# Log\n');
+  await Promise.all([a.prepare(), b.prepare()]);
+  await appendFile(join(a.view, 'log.md'), '## a');
+  await appendFile(join(b.view, 'log.md'), '## b\n');
+  await a.publish();
+  expect((await b.publish()).conflicts).toEqual([]);
+  expect(await readFile(join(documents, 'log.md'), 'utf8')).toBe('# Log\n## a\n## b\n');
 });

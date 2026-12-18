@@ -709,7 +709,14 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
             if (result.conflicts.length)
               await deps.eventStore.appendPendingNote(
                 session.sessionId,
-                `Document conflicts were preserved at: ${result.conflicts.join(', ')}`,
+                `Document conflicts were preserved at: ${result.conflicts.join(', ')}. ` +
+                  'Your working copy shows the current version again (except where a file and a folder collide); the user resolves the conflict in the Wiki.',
+              );
+            if (result.restored.length)
+              await deps.eventStore.appendPendingNote(
+                session.sessionId,
+                `These Wiki files were not published and were put back: ${result.restored.join(', ')}. ` +
+                  'Decision records change only through verity_knowledge record_decision, and conflict records only in the app.',
               );
           }
           await deps.conductor?.settleWorkspace?.(session);

@@ -5,7 +5,7 @@ description: Use when setting up, extending or checking a project Wiki.
 
 # Project Wiki
 
-The Wiki explains a project to the people working on it: what it is, how it works and why things were decided. Edit the session's Wiki (Documents) working copy only on explicit user request or confirmation of the concrete change. Verity automatically publishes the working copy after the turn.
+The Wiki explains a project to the people working on it: what it is, how it works and why things were decided. Edit the session's Wiki (Documents) working copy only on explicit user request or confirmation of the concrete change; Verity then publishes those edits after the turn. It never publishes changes to `decisions/` or `Conflicts/`, and a `log.md` that does not only grow at its end becomes an edit conflict.
 
 ## Fixed limits
 

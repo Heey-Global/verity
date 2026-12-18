@@ -50,6 +50,7 @@ import {
   createServerProjectSandboxRuntime,
 } from './server-project-runtime.js';
 import { installWikiMaintenance } from './server-wiki-maintenance.js';
+import { agentsAreWorking } from './wiki-maintenance-trigger.js';
 import { createServerVulnerabilities } from './server-vulnerabilities.js';
 import { createServerAuthority } from './server-authority.js';
 import { createServerAutomations } from './server-automations.js';
@@ -259,7 +260,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     fixPullRequest: (session) => sessionPrCache.get(session),
   });
 
-  const { projectActivity, isProjectBusy } = createServerProjectSandboxRuntime(ctx);
+  const { projectActivity } = createServerProjectSandboxRuntime(ctx);
   const {
     storeAgentCredentials,
     persistPersonal,
@@ -605,7 +606,8 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   installWikiMaintenance(app, ctx, {
     spawn: sessionCreate.spawn,
-    isProjectBusy,
+    isProjectBusy: async (projectId) =>
+      agentsAreWorking((await projectActivity(projectId)).observations),
     wikiMaintenanceSessions,
   });
 

@@ -52,6 +52,8 @@ export type KnowledgeFileRouteDeps = KnowledgeEditRight &
   >;
 
 interface KnowledgeEditRight {
+  /** Tells a project's Wiki that a source was uploaded; best effort. */
+  noteSource?: ((projectId: string, path: string, title: string) => Promise<void>) | undefined;
   /** Whether the requester may change a project's knowledge, as its write routes
    *  require (manage, ADR 0023 §1). Absent, every reader is told they may. */
   mayEditProject?: ((request: FastifyRequest, projectId: string) => Promise<boolean>) | undefined;
@@ -305,7 +307,7 @@ function knowledgeHandlers(deps: KnowledgeFileRouteDeps, resolveScope: ScopeReso
         const scope = await resolveScope(request, reply);
         if (!scope) return reply;
         const target = areaTarget(scope, folder.area);
-        return inArea(
+        const uploaded = inArea(
           await deps.upload(request, reply, target, {
             root: target.root,
             path: folder.rel,
@@ -313,6 +315,18 @@ function knowledgeHandlers(deps: KnowledgeFileRouteDeps, resolveScope: ScopeReso
           }),
           folder.area,
         );
+        // An uploaded source is something the Wiki may need to reflect.
+        if (
+          scope.kind === 'project' &&
+          scope.projectId !== undefined &&
+          folder.area === 'sources' &&
+          reply.statusCode < 300 &&
+          uploaded &&
+          typeof uploaded === 'object' &&
+          'path' in uploaded
+        )
+          await deps.noteSource?.(scope.projectId, String(uploaded.path), query.fileName);
+        return uploaded;
       });
     },
     createFolder: async (request: FastifyRequest, reply: FastifyReply) => {

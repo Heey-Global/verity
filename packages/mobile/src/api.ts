@@ -3,7 +3,6 @@ import {
   type WikiCatalog,
   type WikiProposal,
   type WikiProposalDecision,
-  type WikiProposalSummary,
 } from '@verity/events';
 import type { DeviceSignedApproval } from '@verity/secret-contracts';
 import type { PermissionDecision } from './permission-decision.js';
@@ -2571,23 +2570,14 @@ export class VerityClient {
     return this.knowledge.importKnowledge(folderId, documents);
   }
 
-  /** The project Wiki's catalog for its start page, or null from a server that
-   *  predates it — the app then shows the Wiki as a folder, as before. */
   async getProjectWiki(projectId: string): Promise<WikiCatalog | null> {
     return this.knowledge.getProjectWiki(projectId);
   }
 
-  /** Proposed Wiki changes waiting for review, or null from a server without proposals. */
-  async listWikiProposals(projectId: string): Promise<WikiProposalSummary[] | null> {
-    return this.knowledge.listWikiProposals(projectId);
-  }
-
-  /** One proposal with each page's proposed and current text. */
   async getWikiProposal(projectId: string, proposalId: string): Promise<WikiProposal> {
     return this.knowledge.getWikiProposal(projectId, proposalId);
   }
 
-  /** Applies or rejects a proposal's pending pages, or only the `paths` named. */
   async decideWikiProposal(
     projectId: string,
     proposalId: string,
@@ -2596,6 +2586,13 @@ export class VerityClient {
   ): Promise<WikiProposalDecision> {
     return this.knowledge.decideWikiProposal(projectId, proposalId, decision, paths);
   }
+
+  readonly listWikiProposals = (projectId: string) => this.knowledge.listWikiProposals(projectId);
+  readonly getWikiMaintenance = (projectId: string) => this.knowledge.getWikiMaintenance(projectId);
+  readonly getWikiConflict = (projectId: string, conflictId: string) =>
+    this.knowledge.getWikiConflict(projectId, conflictId);
+  readonly resolveWikiConflict = (...args: Parameters<KnowledgeClient['resolveWikiConflict']>) =>
+    this.knowledge.resolveWikiConflict(...args);
 
   async listProjectKnowledgeFiles(projectId: string, path = ''): Promise<SessionDirectory> {
     return this.knowledge.listProjectKnowledgeFiles(projectId, path);

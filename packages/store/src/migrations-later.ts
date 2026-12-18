@@ -898,3 +898,15 @@ migrations['0273_device_installation_keys'] = {
     await sql`alter table auth_tokens drop column installation_key`.execute(db);
   },
 };
+migrations['0274_wiki_maintenance_status'] = {
+  // Why a project's Wiki maintenance did not start at its last check, and since
+  // when, so the app can say what it is waiting for. Written only on a change.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table wiki_maintenance add column waiting_reason text`.execute(db);
+    await sql`alter table wiki_maintenance add column waiting_since timestamptz`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table wiki_maintenance drop column waiting_since`.execute(db);
+    await sql`alter table wiki_maintenance drop column waiting_reason`.execute(db);
+  },
+};

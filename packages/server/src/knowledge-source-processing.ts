@@ -24,7 +24,12 @@ const resultSchema = z.object({
     )
     .max(20),
 });
-let processing = false;
+// One worker at a time; a further source waits its turn instead of failing after
+// its original was already stored. Past this many (the running one included), a
+// request is refused, so none waits longer than two worker runs.
+const MAX_WAITING = 2;
+let queue: Promise<unknown> = Promise.resolve();
+let waiting = 0;
 const PROCESS_DATA_LIMIT_BYTES = 768 * 1024 * 1024;
 
 /** One bounded process keeps native image allocations outside the long-lived server. */
@@ -42,9 +47,19 @@ export async function processKnowledgeSource(
   ) {
     throw new KnowledgeError('invalid', 'Upload a named file containing at most 10 MiB');
   }
-  if (processing)
-    throw new KnowledgeError('conflict', 'Another source is being processed. Retry shortly.');
-  processing = true;
+  if (waiting >= MAX_WAITING)
+    throw new KnowledgeError('conflict', 'Too many sources are being processed. Retry shortly.');
+  waiting += 1;
+  const turn = queue.then(() => processOne(filename, bytes));
+  queue = turn.catch(() => undefined);
+  try {
+    return await turn;
+  } finally {
+    waiting -= 1;
+  }
+}
+
+async function processOne(filename: string, bytes: Buffer): Promise<KnowledgeSourceInput> {
   let worker: ChildProcessWithoutNullStreams | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -110,6 +125,5 @@ export async function processKnowledgeSource(
   } finally {
     if (timer) clearTimeout(timer);
     worker?.kill('SIGKILL');
-    processing = false;
   }
 }
