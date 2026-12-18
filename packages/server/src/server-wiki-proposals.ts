@@ -32,7 +32,7 @@ export function createServerWikiProposals(app: FastifyInstance, ctx: ServerConte
       ? undefined
       : new WikiConflicts(
           // Reading or resolving never creates a project's knowledge folder.
-          async (projectId) => projectKnowledgeDir(dataRoot, projectId),
+          (projectId) => Promise.resolve(projectKnowledgeDir(dataRoot, projectId)),
           // Other open clients read the Wiki's To review and the page again.
           (projectId) =>
             resources.invalidate(`/projects/${encodeURIComponent(projectId)}/knowledge/proposals`),

@@ -143,12 +143,13 @@ export function startWikiMaintenanceTrigger(
     if (!project || project.hiddenAt !== null || project.kind === 'control_plane') return;
     const at = now();
     // Nothing open is not waiting: the app then shows no reason at all.
+    // Only a status line: a failed write is logged, never fails a run or the pass.
     const waiting = (reason: WikiMaintenanceWaitReason | 'nothing_open' | null) =>
-      deps.store.wikiMaintenance.noteWaiting(
-        projectId,
-        reason === 'nothing_open' ? null : reason,
-        new Date(at),
-      );
+      deps.store.wikiMaintenance
+        .noteWaiting(projectId, reason === 'nothing_open' ? null : reason, new Date(at))
+        .catch((err: unknown) =>
+          deps.log.warn({ err, projectId }, 'wiki maintenance status not recorded'),
+        );
     if (!(await deps.hasWiki(projectId))) {
       const discarded = await deps.store.wikiOccasions.discardOpenBefore(
         projectId,
