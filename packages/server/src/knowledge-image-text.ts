@@ -175,12 +175,13 @@ const BACKFILL_MARKER = '.image-text-backfill';
  */
 export async function backfillImageText(
   extractor: { enqueue(job: ImageTextJob): boolean },
-  input: { projectId: string; root: string },
+  input: { projectId: string; root: string; limit?: number },
 ): Promise<number> {
+  const limit = Math.min(input.limit ?? BACKFILL_MAX_IMAGES, BACKFILL_MAX_IMAGES);
   let queued = 0;
   let visited = 0;
   const visit = async (relative: string, depth: number): Promise<void> => {
-    if (depth > BACKFILL_MAX_DEPTH || queued >= BACKFILL_MAX_IMAGES) return;
+    if (depth > BACKFILL_MAX_DEPTH || queued >= limit) return;
     let dir;
     try {
       dir = await opendir(join(input.root, relative));
@@ -189,7 +190,7 @@ export async function backfillImageText(
     }
     for await (const entry of dir) {
       // Only queued images count toward the cap; the walk itself is bounded too.
-      if (queued >= BACKFILL_MAX_IMAGES || ++visited > BACKFILL_MAX_ENTRIES) break;
+      if (queued >= limit || ++visited > BACKFILL_MAX_ENTRIES) break;
       if (entry.name.startsWith('.')) continue;
       const path = `${relative}/${entry.name}`;
       if (entry.isDirectory()) await visit(path, depth + 1);

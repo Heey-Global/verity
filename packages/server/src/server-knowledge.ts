@@ -64,12 +64,15 @@ export function installKnowledge(
     app.addHook('onReady', async () => {
       backfill = setTimeout(() => {
         void (async () => {
+          // At most 500 images per start across all projects; the rest follow later.
           let queued = 0;
           for (const project of await deps.eventStore.listProjects()) {
+            if (queued >= 500) break;
             if (project.hiddenAt !== null || project.archived) continue;
             queued += await backfillImageText(imageTextExtractor, {
               projectId: project.id,
               root: projectKnowledgeDir(dataRoot, project.id),
+              limit: 500 - queued,
             });
           }
           if (queued) app.log.info({ queued }, 'verity: image text backfill queued');
