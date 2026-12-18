@@ -85,7 +85,7 @@ it('assembles every host asset with verified contents and an executable pinned N
       await readFile(join(root, 'release/protected-build-toolchain.json'), 'utf8'),
     );
     expect(policy.additionalFeatures).toEqual([feature]);
-    expect(policy.nodeOptions).toEqual({ version: '26.15.0' });
+    expect(policy.nodeOptions).toEqual({ version: '26.15.1' });
     // The host must accept the generated policy, including its exact runtime pin.
     await run('python3', [
       '-B',
