@@ -815,10 +815,7 @@ export {
   type MeetingPushIntent,
 } from './push/meeting.js';
 
-export {
-  type WikiConflict,
-  type WikiMaintenanceStatus,
-} from './api.js';
+export { type WikiConflict, type WikiMaintenanceStatus } from './api.js';
 
 export { calendarChangeSummary, type CalendarChangeSummary } from './ui/calendarChangeSummary.js';
 export {

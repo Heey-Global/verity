@@ -65,10 +65,7 @@ export {
   isDevicePairingRequiredError,
 } from './api-error.js';
 import { BEARER_REJECTED_MESSAGE, VerityApiError, errorPayload } from './api-error.js';
-import {
-  KnowledgeClient,
-  type RecentSharedKnowledgeList,
-} from './knowledge-api.js';
+import { KnowledgeClient, type RecentSharedKnowledgeList } from './knowledge-api.js';
 import {
   sessionDirectorySchema,
   sessionFileContentSchema,
