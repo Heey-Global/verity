@@ -175,13 +175,27 @@ it('settles an image the model answered and retries a failed call on a few start
   }
   const later = extractor('Receipt');
   expect(await backfillImageText(later.instance, { projectId: 'p1', root })).toBe(0);
-  // A different image stored later at the same path is read again, and an answer
-  // without text settles it.
+  // A different image stored later at the same path is read again, and a
+  // transcription settles it.
   await writeFile(join(root, RELATIVE), Buffer.concat([PNG, Buffer.from([0])]));
-  const empty = extractor(undefined);
+  const answered = extractor('Receipt');
+  expect(await backfillImageText(answered.instance, { projectId: 'p1', root })).toBe(1);
+  await answered.instance.idle();
+  expect(await backfillImageText(answered.instance, { projectId: 'p1', root })).toBe(0);
+});
+
+it('counts a missing model and an empty answer as failed attempts', async () => {
+  await ingestKnowledgeBytes(root, RELATIVE, PNG);
+  const noModel = extractor('Receipt', { modelFor: async () => undefined });
+  for (let start = 0; start < 2; start++) {
+    expect(await backfillImageText(noModel.instance, { projectId: 'p1', root })).toBe(1);
+    await noModel.instance.idle();
+  }
+  const empty = extractor('  ');
   expect(await backfillImageText(empty.instance, { projectId: 'p1', root })).toBe(1);
   await empty.instance.idle();
   expect(await backfillImageText(empty.instance, { projectId: 'p1', root })).toBe(0);
+  expect(empty.onError).toHaveBeenCalledTimes(1);
 });
 
 it('still reads an image that was only queued when the server stopped', async () => {
