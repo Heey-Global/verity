@@ -234,9 +234,7 @@ function withInstallerState(
 }
 
 it('admits provisioning from the sealed installer state bind without running anything', async () => {
-  expect(
-    await admitProjectEgressProvision(docker() as unknown as DockerClient, journal, spec()),
-  ).toEqual({
+  expect(await admitProjectEgressProvision(docker(), journal, spec())).toEqual({
     deploymentId: 'test',
     operationId: 'update',
     installedDigest: previous,
@@ -249,7 +247,7 @@ it('defers admission without throwing while the installed image lacks the contra
   const onSkip = vi.fn();
   expect(
     await admitProjectEgressProvision(
-      docker(false) as unknown as DockerClient,
+      docker(false),
       journal,
       withInstallerState(undefined),
       onSkip,
@@ -282,9 +280,9 @@ it.each([
   ],
 ])('refuses admission and provisioning for %s', async (_name, mount) => {
   const unsafe = withInstallerState(mount);
-  await expect(
-    admitProjectEgressProvision(docker() as unknown as DockerClient, journal, unsafe),
-  ).rejects.toThrow('Project egress provisioning requires installer state authority');
+  await expect(admitProjectEgressProvision(docker(), journal, unsafe)).rejects.toThrow(
+    'Project egress provisioning requires installer state authority',
+  );
   await expect(
     provisionProjectEgressHost({
       docker: docker() as unknown as DockerClient,

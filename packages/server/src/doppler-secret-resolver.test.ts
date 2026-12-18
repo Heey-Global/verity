@@ -736,9 +736,9 @@ describe('resolveDopplerProjectSecret', () => {
 
   it('returns the value when the config holds the name', async () => {
     const fetch = vi.fn(() => Promise.resolve(response({ KUBECONFIG: 'value' })));
-    await expect(
-      resolveDopplerProjectSecret(options(fetch as unknown as HttpFetch, 'KUBECONFIG')),
-    ).resolves.toEqual(Buffer.from('value'));
+    await expect(resolveDopplerProjectSecret(options(fetch, 'KUBECONFIG'))).resolves.toEqual(
+      Buffer.from('value'),
+    );
   });
 
   // Telling a typo apart from a revoked token used to be impossible: both came
@@ -746,15 +746,15 @@ describe('resolveDopplerProjectSecret', () => {
   // it back leaks nothing.
   it('names the missing secret instead of failing opaquely', async () => {
     const fetch = vi.fn(() => Promise.resolve(response({ KUBECONFIG: 'value' })));
-    await expect(
-      resolveDopplerProjectSecret(options(fetch as unknown as HttpFetch, 'KUBECONFIG_B64')),
-    ).rejects.toThrow(/no secret named KUBECONFIG_B64 is available/u);
+    await expect(resolveDopplerProjectSecret(options(fetch, 'KUBECONFIG_B64'))).rejects.toThrow(
+      /no secret named KUBECONFIG_B64 is available/u,
+    );
   });
 
   it('still fails opaquely when the provider itself refuses', async () => {
     const fetch = vi.fn(() => Promise.resolve(response({ error: 'nope' }, 401)));
-    await expect(
-      resolveDopplerProjectSecret(options(fetch as unknown as HttpFetch, 'KUBECONFIG')),
-    ).rejects.toThrow(/Doppler authentication \(HTTP 401\).*No secret value was exposed/u);
+    await expect(resolveDopplerProjectSecret(options(fetch, 'KUBECONFIG'))).rejects.toThrow(
+      /Doppler authentication \(HTTP 401\).*No secret value was exposed/u,
+    );
   });
 });
