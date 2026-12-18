@@ -52,3 +52,28 @@ export function smokeStandbyMirror(publish: (request: Request) => void) {
   }
   return { exchange, mirror };
 }
+
+/**
+ * An exchange that carries the quiesce and swallows every request to serve
+ * again — the standby whose resume does not land inside the window.
+ *
+ * The Server is real and quiesced for real; what fails is the half of the
+ * exchange that would have told it to come back. That is one of the three
+ * reasons {@link awaitStandby} resolves `false`, and the only one whose Server
+ * is still alive when it does: a directive that never arrives, an
+ * acknowledgement lost on the way, and a Server too slow to answer are the same
+ * event to a cutover, and it must act on the container in all three.
+ *
+ * `requested` deliberately keeps reporting the quiesce. That is what the Updater
+ * would still be holding — nothing withdrew it — and it is what makes the
+ * cutover treat "running" as inconclusive rather than as proof the old Server
+ * can take traffic again.
+ */
+export function withheldServing(exchange: StandbyExchange): StandbyExchange {
+  return {
+    ...exchange,
+    request: (operationId, directive) => {
+      if (directive !== 'serving') exchange.request(operationId, directive);
+    },
+  };
+}

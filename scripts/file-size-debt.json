@@ -24,7 +24,7 @@
   "packages/server/src/provisioner.test.ts": 13768,
   "packages/server/src/provisioner.ts": 7534,
   "packages/server/src/runner-boundary-attestation.test.ts": 1611,
-  "packages/server/src/self-update-live-smoke.ts": 3113,
+  "packages/server/src/self-update-live-smoke.ts": 3095,
   "packages/server/src/self-update/docker-update-preparation.test.ts": 1873,
   "packages/server/src/self-update/managed-server-owner.test.ts": 1726,
   "packages/server/src/self-update/updater-status.test.ts": 1847,

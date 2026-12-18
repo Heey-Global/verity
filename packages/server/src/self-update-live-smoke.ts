@@ -136,7 +136,7 @@ import type { ManagedGatewayBackend, ManagedGatewayStatus } from './self-update/
 import { ACTIVATION_GATE_DIRECTORY } from './self-update/activation-gate.js';
 import { UPDATER_CONTROL_SOCKET } from './self-update/updater-status.js';
 import { AGENT_SEED_MOUNT_PATH } from './self-update/agent-seed-stamp.js';
-import { SMOKE_ACK, smokeStandbyMirror } from './self-update/smoke-standby.js';
+import { SMOKE_ACK, smokeStandbyMirror, withheldServing } from './self-update/smoke-standby.js';
 import { type StandbyDirective, type StandbyExchange } from './self-update/standby-directive.js';
 import { resumeUpdatePreparation } from './self-update/update-preparation.js';
 import {
@@ -1761,31 +1761,6 @@ async function cutoverRollsBackOntoStandby(managedRoot: string): Promise<void> {
 }
 
 /**
- * An exchange that carries the quiesce and swallows every request to serve
- * again — the standby whose resume does not land inside the window.
- *
- * The Server is real and quiesced for real; what fails is the half of the
- * exchange that would have told it to come back. That is one of the three
- * reasons {@link awaitStandby} resolves `false`, and the only one whose Server
- * is still alive when it does: a directive that never arrives, an
- * acknowledgement lost on the way, and a Server too slow to answer are the same
- * event to a cutover, and it must act on the container in all three.
- *
- * `requested` deliberately keeps reporting the quiesce. That is what the Updater
- * would still be holding — nothing withdrew it — and it is what makes the
- * cutover treat "running" as inconclusive rather than as proof the old Server
- * can take traffic again.
- */
-function withheldServing(exchange: StandbyExchange): StandbyExchange {
-  return {
-    ...exchange,
-    request: (operationId, directive) => {
-      if (directive !== 'serving') exchange.request(operationId, directive);
-    },
-  };
-}
-
-/**
  * A standby that quiesced and does not come back (ADR 0008 D7/D9).
  *
  * The ADR's claim is that this costs nothing beyond the fallback: "a standby
@@ -1864,11 +1839,12 @@ async function cutoverStandbyFailsToResume(managedRoot: string): Promise<void> {
  * Finish the rollback the stage above could not, the way the Updater's next
  * start would (ADR 0008 D7/D9).
  *
- * Deliberately without a standby exchange: the Server this resumes is stopped,
- * so there is nothing to ask, and the cutover has to reach the same conclusion
- * from the container alone. What it does then is the cold start the fallback
- * always did — same container, new process — which is the cost the ADR names for
- * a resume that fails, and the reason the store comes back sealed.
+ * The Server is stopped, so no standby can answer and the cutover concludes from
+ * the container alone: the cold start the fallback always did — same container,
+ * new process — which is the reason the store comes back sealed. The exchange is
+ * still passed, empty, as a restarted Updater has one: in `rollback-activating-old`
+ * only the rollback's request for `serving` lifts the journal-derived `quiesced`,
+ * which the cold-started Server would otherwise obey and never answer.
  */
 async function cutoverRecoversRollback(managedRoot: string): Promise<void> {
   const previousDigest = required('VERITY_SMOKE_PREVIOUS_DIGEST');
@@ -1876,9 +1852,15 @@ async function cutoverRecoversRollback(managedRoot: string): Promise<void> {
   const before = await managedServer(client);
   expect(!before.running, 'this stage recovers a stopped Server; it is running');
 
-  const state = await resumeUpdateCutover(
-    await cutoverDeps(managedRoot, { readinessTimeoutMs: READINESS_TIMEOUT_MS }),
-  );
+  const standby = smokeStandbyExchange(managedRoot, await relayContainer(client));
+  const state = await cutoverDeps(managedRoot, {
+    readinessTimeoutMs: READINESS_TIMEOUT_MS,
+    standby: standby.exchange,
+    standbyTimeoutMs: WITHHELD_STANDBY_TIMEOUT_MS, // nothing runs to acknowledge
+  })
+    .then(resumeUpdateCutover)
+    .finally(() => standby.stop());
+  expect(!standby.failures.length, `standby publishing failed: ${String(standby.failures[0])}`);
   expect(state.phase === 'rolled-back', `the resumed rollback settled in ${state.phase}`);
 
   const journal = await readUpdateJournal(managedRoot);
