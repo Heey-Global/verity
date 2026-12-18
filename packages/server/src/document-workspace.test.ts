@@ -15,7 +15,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DocumentWorkspace } from './document-workspace.js';
+import { DocumentWorkspace, MAX_WIKI_BINARY_BYTES } from './document-workspace.js';
 import { sessionFileHistory } from './session-file-history.js';
 const roots: string[] = [];
 afterEach(async () => {
@@ -104,6 +104,30 @@ it('never publishes over decision or conflict records and puts them back', async
   await expect(readFile(join(a.view, 'decisions', 'd2.md'))).rejects.toThrow();
   // Put back once; the next turn has nothing left to restore.
   expect((await a.publish()).restored).toEqual([]);
+});
+it('keeps large images and binaries out of the Wiki without losing them', async () => {
+  // Every session copies the Wiki: one rendered screen set would grow each copy.
+  const { documents, a } = await fixture();
+  const large = Buffer.alloc(MAX_WIKI_BINARY_BYTES + 1, 7);
+  await writeFile(join(documents, 'old.png'), Buffer.from([1, 2, 3]));
+  await a.prepare();
+  await writeFile(join(a.view, 'screen.png'), large);
+  await writeFile(join(a.view, 'old.png'), large);
+  await writeFile(join(a.view, 'dump.dat'), Buffer.concat([Buffer.from([0]), large]));
+  // Large text and small images still publish.
+  await writeFile(join(a.view, 'notes.md'), 'x'.repeat(MAX_WIKI_BINARY_BYTES + 1));
+  await writeFile(join(a.view, 'icon.png'), Buffer.from([9, 9]));
+  const result = await a.publish();
+  expect(result.binaries.sort()).toEqual(['dump.dat', 'old.png', 'screen.png']);
+  expect(result.changed.sort()).toEqual(['icon.png', 'notes.md']);
+  await expect(readFile(join(documents, 'screen.png'))).rejects.toThrow();
+  expect(await readFile(join(documents, 'old.png'))).toEqual(Buffer.from([1, 2, 3]));
+  // The working copy keeps them until they are imported into Sources or deleted.
+  expect(await readFile(join(a.view, 'screen.png'))).toEqual(large);
+  await rm(join(a.view, 'screen.png'));
+  await rm(join(a.view, 'dump.dat'));
+  await writeFile(join(a.view, 'old.png'), Buffer.from([1, 2, 3]));
+  expect((await a.publish()).binaries).toEqual([]);
 });
 it('publishes log entries that append and turns a rewrite of the log into a conflict', async () => {
   const { documents, a } = await fixture();

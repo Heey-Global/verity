@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ingestKnowledgeBytes, knowledgeExtractionPath } from './knowledge-file-ingest.js';
 import {
+  backfillImageText,
   createImageTextExtractor,
   IMAGE_TEXT_HEADING,
   IMAGE_TEXT_MAX_BYTES,
@@ -141,4 +142,21 @@ it('recognises image types by content rather than file name', () => {
   expect(imageMediaType(Buffer.from('GIF89a......'))).toBe('image/gif');
   expect(imageMediaType(Buffer.from('RIFF\0\0\0\0WEBPVP8 '))).toBe('image/webp');
   expect(imageMediaType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(undefined);
+});
+
+// Images stored before extraction ran (or while it was not wired) never got text.
+it('transcribes stored images that have no text yet, once', async () => {
+  const older = 'sources/documents/screens/settings.png';
+  await ingestKnowledgeBytes(root, RELATIVE, PNG);
+  await ingestKnowledgeBytes(root, older, PNG);
+  await ingestKnowledgeBytes(root, 'sources/documents/notes.md', Buffer.from('# Notes'));
+  const { instance, query } = extractor('Settings');
+  expect(await backfillImageText(instance, { projectId: 'p1', root })).toBe(2);
+  await instance.idle();
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(await artifact()).toContain(`## ${IMAGE_TEXT_HEADING}`);
+  // A second start finds nothing left to do.
+  expect(await backfillImageText(instance, { projectId: 'p1', root })).toBe(0);
+  await instance.idle();
+  expect(query).toHaveBeenCalledTimes(2);
 });

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, opendir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { AttachmentUpload, ImageMediaType } from '@verity/events';
@@ -134,4 +134,59 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
     },
     idle: () => tail,
   };
+}
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/iu;
+const BACKFILL_MAX_IMAGES = 500;
+const BACKFILL_MAX_DEPTH = 12;
+
+/**
+ * Queues the images in a project's Sources that have no transcription yet, for
+ * images stored before extraction ran. Bounded, without following links, and
+ * cheap to repeat: the extractor skips an image whose artifact already has text.
+ * Returns how many images were queued.
+ */
+export async function backfillImageText(
+  extractor: { enqueue(job: ImageTextJob): boolean },
+  input: { projectId: string; root: string },
+): Promise<number> {
+  let queued = 0;
+  let seen = 0;
+  const visit = async (relative: string, depth: number): Promise<void> => {
+    if (depth > BACKFILL_MAX_DEPTH || seen >= BACKFILL_MAX_IMAGES) return;
+    let dir;
+    try {
+      dir = await opendir(join(input.root, relative));
+    } catch {
+      return;
+    }
+    for await (const entry of dir) {
+      if (seen >= BACKFILL_MAX_IMAGES) break;
+      if (entry.name.startsWith('.')) continue;
+      const path = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) await visit(path, depth + 1);
+      else if (entry.isFile() && IMAGE_FILE.test(entry.name)) {
+        seen++;
+        const artifact = await readFile(knowledgeExtractionPath(input.root, path), 'utf8').catch(
+          () => '',
+        );
+        if (artifact.includes(`\n## ${IMAGE_TEXT_HEADING}\n`)) continue;
+        const info = await lstat(join(input.root, path)).catch(() => undefined);
+        if (!info?.isFile() || info.size > IMAGE_TEXT_MAX_BYTES) continue;
+        const bytes = await readFile(join(input.root, path)).catch(() => undefined);
+        if (
+          bytes &&
+          extractor.enqueue({
+            projectId: input.projectId,
+            root: input.root,
+            relativePath: path,
+            bytes,
+          })
+        )
+          queued++;
+      }
+    }
+  };
+  await visit('sources', 0);
+  return queued;
 }
