@@ -73,6 +73,16 @@ it('searches only granted projects the user can read, plus shared knowledge', as
     'verity://knowledge/shared/insights/policy.md',
   ]);
   expect(JSON.stringify(result)).not.toContain('Project b');
+  // A granted project the user can no longer read stays out as well.
+  await ctx.store.assistant.setGrant('b', ADMIN, 'tasks');
+  const unreadable = (await executeAssistantTool(deps(['a']), {
+    ...call,
+    request: { action: 'knowledge', query: 'backup' },
+  })) as { results: { link: string }[] };
+  expect(unreadable.results.map((hit) => hit.link).sort()).toEqual([
+    'verity://knowledge/a/insights/backup.md',
+    'verity://knowledge/shared/insights/policy.md',
+  ]);
 });
 
 it('refuses a named project without a grant and says where to grant it', async () => {
