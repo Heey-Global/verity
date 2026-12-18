@@ -1151,7 +1151,14 @@ if [[ "$drift_server_after" != "$drift_server_before" ]]; then
 fi
 echo "the candidate Updater kept $drift_server_after and its sealed environment"
 
-docker rm -f verity-smoke-drift-updater verity-managed-server >/dev/null
+# The Updater first, so it cannot start anything more. Then everything it owns,
+# by deployment label rather than by name: the candidate may already have begun
+# the backup repair the previous Updater scheduled, and its preflight container
+# would otherwise occupy the reserved name the real deployment's preflight needs.
+docker rm -f verity-smoke-drift-updater >/dev/null
+docker ps -aq --filter "label=verity.managed-deployment-id=$drift_deployment_id" |
+  xargs --no-run-if-empty docker rm -f >/dev/null
+docker rm -f verity-managed-server >/dev/null 2>&1 || true
 docker volume rm -f "$drift_deployment_volume" "$drift_control_volume" \
   "$drift_secret_volume" >/dev/null
 
