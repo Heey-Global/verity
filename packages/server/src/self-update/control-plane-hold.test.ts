@@ -271,7 +271,7 @@ describe('opening the control-plane process lock', () => {
     await expect(
       openControlPlaneProcessLock({
         ...base(),
-        hold: async () => lock as PostgresAdvisoryLock,
+        hold: async () => lock,
         waitForActivation: true,
         startupStandby: { client: { read, acknowledge }, operationId },
       }),

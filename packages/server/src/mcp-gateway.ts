@@ -670,17 +670,12 @@ function advertisedInputSchema(schema: JsonSchemaObject): JsonSchemaObject {
 const ADVERTISED_INPUT_SCHEMAS = Object.fromEntries(
   gatewayToolNameSchema.options.map((name) => [
     name,
-    advertisedInputSchema(
-      z.toJSONSchema(TOOL_SCHEMAS[name], { target: 'draft-7' }) as JsonSchemaObject,
-    ),
+    advertisedInputSchema(z.toJSONSchema(TOOL_SCHEMAS[name], { target: 'draft-7' })),
   ]),
 ) as Record<GatewayToolName, JsonSchemaObject>;
 
 export const AGENT_CAPABILITIES = gatewayToolNameSchema.options.flatMap((name) =>
-  capabilityVariants(
-    name,
-    z.toJSONSchema(TOOL_SCHEMAS[name], { target: 'draft-7' }) as JsonSchemaObject,
-  ),
+  capabilityVariants(name, z.toJSONSchema(TOOL_SCHEMAS[name], { target: 'draft-7' })),
 );
 const CAPABILITIES_BY_NAME = new Map(AGENT_CAPABILITIES.map((entry) => [entry.name, entry]));
 if (CAPABILITIES_BY_NAME.size !== AGENT_CAPABILITIES.length)

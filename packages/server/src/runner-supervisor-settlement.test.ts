@@ -10,7 +10,6 @@ import {
   runnerFrameIngestEnvelope,
   tailFrames,
   type RunnerFrame,
-  type RunnerFrameBody,
 } from '@verity/session';
 import { RUNNER_FRAME_PROTOCOL_VERSION } from '@verity/store';
 import { createIsolatedTestDb, type TestDb } from '@verity/store/testing';
@@ -313,7 +312,7 @@ describe('verity-runner supervisor runtime', () => {
       // Server's own function computes over the body it parsed — the algorithm lives
       // in @verity/session and is only mirrored in the toolkit.
       const { protocolVersion, runnerInstanceId, turnId, frameSeq, payloadHash, ...body } = frame;
-      expect(payloadHash).toBe(frameBodyHash(body as RunnerFrameBody));
+      expect(payloadHash).toBe(frameBodyHash(body));
       expect({ protocolVersion, runnerInstanceId, turnId, frameSeq }).toEqual({
         // The Store's constant, not a literal: the supervisor mirrors this number by
         // hand, and the Store refuses a frame whose version it does not ingest. A bump
