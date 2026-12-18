@@ -109,6 +109,17 @@ jest.mock('../lib/liveMeetingSync', () => ({
   followRemoteMeeting: jest.fn(),
   discardFinishedMeeting: jest.fn().mockResolvedValue(undefined),
 }));
+// Binding a meeting to project knowledge has its own tests (useMeetingKnowledge,
+// MeetingKnowledgeSection); these client mocks leave it out.
+jest.mock('../lib/useMeetingKnowledge', () => ({
+  useMeetingKnowledge: () => ({
+    choices: null,
+    project: null,
+    reason: null,
+    choose: () => {},
+    bind: () => {},
+  }),
+}));
 jest.mock('../lib/client', () => ({
   createVerityClient: jest.fn().mockReturnValue(null),
   getActiveMeetingServerId: jest.fn().mockReturnValue(null),
