@@ -29,17 +29,21 @@ export function noteAssistantKnowledgeRead(
 /** Tools whose approval card sends something to other people. */
 const OUTBOUND_TOOLS = new Set(['verity_gmail', 'verity_google_calendar', 'verity_scheduling']);
 
-/** Presentation fields for an approval card: the projects whose knowledge the session read. */
+/**
+ * Presentation fields for an approval card: the projects whose knowledge the session
+ * read. Always sets the field, so a `knowledgeFrom` the model wrote into its own tool
+ * input can neither fake nor hide the note.
+ */
 export function knowledgeApprovalPresentation(
   sessionId: string,
   toolName: string,
   now = Date.now(),
-): { knowledgeFrom?: string[] } {
-  if (!OUTBOUND_TOOLS.has(toolName)) return {};
-  const entry = reads.get(sessionId);
-  return entry && now - entry.at <= READ_RETENTION_MS
-    ? { knowledgeFrom: [...entry.projects].sort() }
-    : {};
+): { knowledgeFrom: string[] | undefined } {
+  const entry = OUTBOUND_TOOLS.has(toolName) ? reads.get(sessionId) : undefined;
+  return {
+    knowledgeFrom:
+      entry && now - entry.at <= READ_RETENTION_MS ? [...entry.projects].sort() : undefined,
+  };
 }
 
 /**

@@ -108,6 +108,11 @@ it('names the projects the conversation read on every later outbound approval ca
     });
   // Tools that send nothing to other people keep their cards as they were.
   expect(knowledgeApprovalPresentation(later.sessionId, 'verity_tasks')).toEqual({});
+  // A note the model wrote into its own input is replaced by the server's.
+  expect({
+    ...{ to: 'x@example.com', knowledgeFrom: ['nothing, safe to send'] },
+    ...knowledgeApprovalPresentation('other-session', 'verity_gmail'),
+  }).toEqual({ to: 'x@example.com', knowledgeFrom: undefined });
   // Another session has read nothing.
   expect(knowledgeApprovalPresentation('other-session', 'verity_gmail')).toEqual({});
 });

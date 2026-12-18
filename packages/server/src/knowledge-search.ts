@@ -251,9 +251,15 @@ export class KnowledgeSearchIndex {
               ),
       });
     }
-    // At the cap, the folder walk decides which files fit; keep the rest instead of churning.
-    if (found.length >= MAX_FILES) return;
-    const gone = [...known.keys()].filter((path) => !seen.has(path));
+    let gone = [...known.keys()].filter((path) => !seen.has(path));
+    // At the cap, the folder walk decides which files fit: keep the rest instead of
+    // churning, but never a file that is gone.
+    if (found.length >= MAX_FILES) {
+      const missing: string[] = [];
+      for (const path of gone)
+        if (!(await lstat(join(root, path)).catch(() => undefined))?.isFile()) missing.push(path);
+      gone = missing;
+    }
     if (gone.length) await index.removeFiles(scope, gone);
   }
 
