@@ -113,8 +113,14 @@ export function useMeetingKnowledge(
             await client.meetingKnowledge.setProject(sessionId, meetingId, targetId);
             return;
           } catch (error) {
-            // A refused project (grant revoked, unknown) stays refused.
-            if (error instanceof VerityApiError && (error.status === 400 || error.status === 403)) {
+            // A refused request (grant revoked, unknown project, signed out) stays
+            // refused; only "meeting not there yet" and rate limits are retried.
+            if (
+              error instanceof VerityApiError &&
+              error.status >= 400 &&
+              error.status < 500 &&
+              ![404, 408, 429].includes(error.status)
+            ) {
               if (alive.current && call === binding.current)
                 setUnbound({ meetingId, project: targetName });
               return;

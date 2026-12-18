@@ -32,19 +32,22 @@ async function startedMeeting() {
 }
 
 // A meeting must not show a project it is not answering from.
-test('reports at once a binding the server refuses, without retrying it', async () => {
-  mockKnowledge.setProject.mockReset().mockRejectedValue(new VerityApiError(403, 'no access'));
-  const { result } = await startedMeeting();
-  await act(async () => result.current.bind('m1'));
-  await waitFor(() =>
-    expect(result.current.unbound).toEqual({ meetingId: 'm1', project: 'team/verity' }),
-  );
-  expect(mockKnowledge.setProject).toHaveBeenCalledTimes(1);
-  expect(result.current.problem('m1')).toBe(
-    'Answering without project knowledge · team/verity could not be used.',
-  );
-  expect(result.current.problem('m2')).toBeNull();
-});
+test.each([400, 401, 403, 422])(
+  'reports at once a binding refused with %i, without retrying it',
+  async (status) => {
+    mockKnowledge.setProject.mockReset().mockRejectedValue(new VerityApiError(status, 'refused'));
+    const { result } = await startedMeeting();
+    await act(async () => result.current.bind('m1'));
+    await waitFor(() =>
+      expect(result.current.unbound).toEqual({ meetingId: 'm1', project: 'team/verity' }),
+    );
+    expect(mockKnowledge.setProject).toHaveBeenCalledTimes(1);
+    expect(result.current.problem('m1')).toBe(
+      'Answering without project knowledge · team/verity could not be used.',
+    );
+    expect(result.current.problem('m2')).toBeNull();
+  },
+);
 
 test('waits for a meeting the server does not have yet and then binds it', async () => {
   mockKnowledge.setProject
