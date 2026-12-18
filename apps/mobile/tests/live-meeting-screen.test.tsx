@@ -7,7 +7,6 @@ import { VerityApiError } from '@verity/mobile';
 import { Alert, FlatList } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { KEYBOARD_BOTTOM_OFFSET } from '../lib/keyboardOffsets';
-
 import MeetingScreen from '../app/meeting/[sessionId]';
 import { requireMeetingStartAccess } from '../lib/meetingStartAccess';
 import {
@@ -109,6 +108,7 @@ jest.mock('../lib/liveMeetingSync', () => ({
   followRemoteMeeting: jest.fn(),
   discardFinishedMeeting: jest.fn().mockResolvedValue(undefined),
 }));
+jest.mock('../lib/useMeetingKnowledge', () => jest.requireActual('./quietMeetingKnowledge'));
 jest.mock('../lib/client', () => ({
   createVerityClient: jest.fn().mockReturnValue(null),
   getActiveMeetingServerId: jest.fn().mockReturnValue(null),

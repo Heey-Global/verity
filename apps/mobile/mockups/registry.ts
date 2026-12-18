@@ -49,6 +49,7 @@ import { teamInvitationsSpec } from './team-invitations';
 import type { MockupScreen, MockupSpec } from './types';
 import { wikiSpec } from './wiki';
 import { wikiMaintenanceSpec } from './wiki-maintenance';
+import { knowledgeAnswersSpec } from './knowledge-answers';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
@@ -102,6 +103,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   teamInvitationsSpec,
   wikiSpec,
   wikiMaintenanceSpec,
+  knowledgeAnswersSpec,
 ];
 
 export function findMockup(

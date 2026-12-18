@@ -21,7 +21,33 @@ interface WikiMaintenanceTable {
   waiting_since: Date | null;
 }
 
+/** One indexed knowledge file; `scope` is a project id or `shared`. */
+interface KnowledgeSearchFilesTable {
+  scope: string;
+  path: string;
+  project_id: string | null;
+  fingerprint: string;
+}
+
+interface KnowledgeSearchChunksTable {
+  scope: string;
+  path: string;
+  chunk: number;
+  title: string;
+  kind: 'overview' | 'wiki' | 'decision' | 'source';
+  text: string;
+}
+
+/** The project whose knowledge a live meeting answers from. */
+interface LiveMeetingKnowledgeTable {
+  meeting_id: string;
+  project_id: string;
+}
+
 export interface WikiDatabase {
   wiki_occasions: WikiOccasionsTable;
   wiki_maintenance: WikiMaintenanceTable;
+  knowledge_search_files: KnowledgeSearchFilesTable;
+  knowledge_search_chunks: KnowledgeSearchChunksTable;
+  live_meeting_knowledge: LiveMeetingKnowledgeTable;
 }

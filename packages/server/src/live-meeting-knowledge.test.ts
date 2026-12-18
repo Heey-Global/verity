@@ -1,42 +1,52 @@
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
-import { meetingKnowledgeExcerpts } from './live-meeting-knowledge.js';
+import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { KnowledgeSearchIndex } from './knowledge-search.js';
+import { meetingKnowledgeExcerpts, meetingKnowledgeQuery } from './live-meeting-knowledge.js';
 
-it('retrieves only relevant files from the session project and ignores symlinks', async () => {
+let ctx: TestDb;
+beforeAll(async () => {
+  ctx = await createTestDb();
+});
+afterAll(async () => {
+  await ctx.close();
+});
+beforeEach(async () => {
+  await truncateAll(ctx.db);
+  for (const id of ['first', 'other'])
+    await ctx.store.createProject({
+      id,
+      owner: 'team',
+      repo: id,
+      containerName: id,
+      state: 'active',
+    });
+});
+
+it('compares the talk with the bound project only and ignores links out of it', async () => {
   const root = await mkdtemp(join(tmpdir(), 'meeting-knowledge-'));
   try {
     const first = join(root, 'knowledge', 'first', 'insights');
     const other = join(root, 'knowledge', 'other', 'insights');
     await mkdir(first, { recursive: true });
     await mkdir(other, { recursive: true });
-    const extracted = join(root, 'knowledge', 'first', '.text', 'sources', 'documents');
-    await mkdir(extracted, { recursive: true });
     await writeFile(join(first, 'plan.md'), 'The delivery date is Tuesday.');
-    await writeFile(
-      join(first, 'long.md'),
-      `Delivery commitment is Thursday. ${'Unrelated details. '.repeat(100)}`,
-    );
-    await writeFile(join(extracted, 'contract.pdf.md'), 'The contract delivery date is Wednesday.');
     await writeFile(join(other, 'private.md'), 'The delivery date is Friday.');
     await symlink(join(other, 'private.md'), join(first, 'linked.md'));
     await symlink(other, join(root, 'knowledge', 'first', 'sources'));
-    await symlink(join(root, 'knowledge', 'other'), join(root, 'knowledge', 'linked'));
-    const excerpts = await meetingKnowledgeExcerpts(root, 'first', 'Is the delivery date Friday?');
-    expect(excerpts).toEqual(
-      expect.arrayContaining([
-        { path: 'insights/plan.md', text: 'The delivery date is Tuesday.' },
-        {
-          path: 'sources/documents/contract.pdf',
-          text: 'The contract delivery date is Wednesday.',
-        },
-      ]),
-    );
-    expect(excerpts).toHaveLength(3);
-    expect(excerpts).toContainEqual(expect.objectContaining({ path: 'insights/long.md' }));
-    expect(await meetingKnowledgeExcerpts(root, 'linked', 'delivery date Friday')).toEqual([]);
+    const index = new KnowledgeSearchIndex(ctx.store, root);
+    const excerpts = await meetingKnowledgeExcerpts(index, 'first', 'Is the delivery date Friday?');
+    expect(excerpts).toEqual([{ path: 'insights/plan.md', text: 'The delivery date is Tuesday.' }]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it('searches for any recent word, not all of them', () => {
+  expect(meetingKnowledgeQuery('Is the delivery date Friday? That will do.')).toBe(
+    'delivery or date or friday',
+  );
+  expect(meetingKnowledgeQuery('ok, ja')).toBe('');
 });

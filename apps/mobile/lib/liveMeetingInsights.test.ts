@@ -62,3 +62,24 @@ test.each([researchPrompt, meetingRequestPrompt])(
     });
   },
 );
+
+// Without the project the agent searches nothing; a parsed card must still read back
+// the request and its reference when the knowledge part sits between them.
+test('points a meeting request at the bound project without changing what reads it back', () => {
+  const prompt = researchPrompt(
+    'meeting-1',
+    'Is the backup nightly?',
+    'We back up daily.',
+    '1700000000000-abc',
+    undefined,
+    undefined,
+    { projectId: 'p1', name: 'team/verity' },
+  );
+  expect(prompt).toContain('verity_assistant action "knowledge" and projectId "p1"');
+  expect(prompt).toContain('verity_knowledge operation "search"');
+  expect(meetingRequestFromPrompt(prompt, 'meeting-1')).toMatchObject({
+    request: 'Is the backup nightly?',
+    requestId: '1700000000000-abc',
+  });
+  expect(researchPrompt('meeting-1', 'Is it?', 'Talk.')).not.toContain('verity_knowledge');
+});

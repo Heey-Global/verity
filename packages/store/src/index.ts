@@ -466,6 +466,14 @@ export {
 } from './sandbox-repair-intents.js';
 
 export {
+  KnowledgeSearchStore,
+  SHARED_KNOWLEDGE_SCOPE,
+  type KnowledgeChunk,
+  type KnowledgeChunkKind,
+  type KnowledgeSearchHit,
+} from './knowledge-search.js';
+
+export {
   WIKI_OCCASION_BODY_LIMIT,
   WikiMaintenanceStore,
   WikiOccasionStore,

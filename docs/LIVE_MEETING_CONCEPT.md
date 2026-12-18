@@ -292,8 +292,9 @@ Deliver On request before Auto. Bind one agent session per meeting on the server
 finalized transcript deltas, and give it the knowledge folder and web search it already has;
 do not build a new model client. Run Auto as a scheduled triage turn in that same session, behind
 a flag, with per-meeting budget and frequency caps, and evaluate it offline on recorded meetings
-before enabling it live. A lightweight full-text index over project knowledge sources is a
-prerequisite for Auto's contradiction checks, not for On request.
+before enabling it live. The full-text index over project knowledge
+([knowledge.md](knowledge.md#knowledge-search)) serves both the contradiction checks and
+On request.
 
 For voice requests, combine tolerant matching of likely name variants with an addressed
 question. Provide visible activation feedback and an Ask Verity button. A local wake-word model is
@@ -339,6 +340,24 @@ the app derives answer elapsed time from session-history timestamps (including q
 Responses are text first; reading aloud is explicit. Accepted findings can become attributed notes
 with source links. Do not automatically send messages, modify external systems or turn unconfirmed
 suggestions into commitments. Research and questioning remain within the self-hosted core boundary.
+
+### Project knowledge in a meeting
+
+A meeting answers questions from one project's knowledge. In a project session that is the
+session's project. In the assistant session the start screen's "Knowledge from" row chooses it
+among the projects granted to the assistant (docs/assistant.md); it is preselected when a
+granted project's repository name appears in the calendar entry's title, otherwise the last
+choice, and "No project" is always offered. The row navigates to the choice in place
+(docs/design-system.md § 5.2), as the speech recognition row does. The server stores the choice
+per meeting once the meeting has synced, and checks the assistant's grant again every time it
+is used: revoking the grant ends the meeting's access.
+
+A research or opinion request then asks the agent to search that project once
+(`verity_assistant` action `knowledge`, or `verity_knowledge` operation `search` in a project
+session), to prefer it over a web search, and to end with the links of the passages it used.
+The answer card shows them as source rows that open the page. The contradiction check uses the
+same index ([knowledge.md](knowledge.md#knowledge-search)) with any recent word of the talk, the
+meeting's project and shared knowledge, and compares only with current decisions.
 
 ## 8. Devices and verification gates
 

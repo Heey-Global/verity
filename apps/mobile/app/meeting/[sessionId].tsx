@@ -3,10 +3,13 @@ import { discardMessage, MeetingResult } from '../../components/meeting/MeetingR
 import { shareMeetingResult } from '../../lib/shareMeetingResult';
 import {
   meetingModelChoice,
-  meetingResearchModel,
   type MeetingModelChoice,
   setMeetingModel,
 } from '../../lib/meetingResearchModel';
+import { meetingRequestTurn } from '../../lib/meetingRequestTurn';
+import { KnowledgeSourceRows } from '../../components/knowledge/KnowledgeSourceRows';
+import { MeetingKnowledgeSection } from '../../components/meeting/MeetingKnowledgeSection';
+import { useMeetingKnowledge } from '../../lib/useMeetingKnowledge';
 import { setMeetingTranscriptVisible, useMeetingPreferences } from '../../lib/meetingPreferences';
 import { subscribeLiveRefresh } from '../../lib/liveConnection';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
@@ -30,6 +33,7 @@ import { KEYBOARD_BOTTOM_OFFSET } from '../../lib/keyboardOffsets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import {
+  knowledgeSources,
   type LiveMeetingInsight,
   type OnlineMeetingStatus,
   type SessionHistoryPage,
@@ -75,9 +79,7 @@ import {
 import {
   meetingQuestionKey,
   meetingRequestId,
-  meetingRequestPrompt,
   meetingRequestTime,
-  researchPrompt,
 } from '../../lib/liveMeetingInsights';
 import {
   meetingAnswerCards,
@@ -234,6 +236,7 @@ export default function MeetingScreen() {
   } | null>(null);
   const [confirm, confirmSheet] = useConfirm();
   const [meetingTitle, setMeetingTitle] = useState('');
+  const knowledge = useMeetingKnowledge(sessionId, selectedCalendarEvent?.title ?? meetingTitle);
   const titledEvent = useRef<string | null>(null);
   const titleEdited = useRef(false);
   useEffect(() => {
@@ -914,31 +917,19 @@ export default function MeetingScreen() {
     setLocalAnswers((current) => [...current, local]);
     try {
       const server = getActiveMeetingServerId();
-      const model = await meetingResearchModel(client, sessionId, meeting.id);
-      if (getActiveMeetingServerId() !== server) throw new Error('Meeting server changed.');
-      await client.sendTurn(sessionId, {
-        ...(model ? { model } : {}),
-        prompt:
-          kind === 'research'
-            ? researchPrompt(
-                meeting.id,
-                question.trim(),
-                meeting.transcript,
-                requestId,
-                questionId,
-                questionTitle,
-              )
-            : meetingRequestPrompt(
-                meeting.id,
-                question.trim(),
-                meeting.transcript,
-                requestId,
-                questionId,
-                questionTitle,
-              ),
-        // Each request needs its own reply; steering would fold it into the running one.
-        queueBehindActiveTurn: true,
+      const turn = await meetingRequestTurn(client, {
+        sessionId,
+        meetingId: meeting.id,
+        kind,
+        request: question.trim(),
+        transcript: meeting.transcript,
+        requestId,
+        questionId,
+        questionTitle,
       });
+      if (getActiveMeetingServerId() !== server) throw new Error('Meeting server changed.');
+      // Each request needs its own reply; steering would fold it into the running one.
+      await client.sendTurn(sessionId, { ...turn, queueBehindActiveTurn: true });
       // A retried card must not clear what is being typed in the composer.
       if (kind === 'request' && askText.current === question) {
         askClearedAfterSend.current = true;
@@ -987,6 +978,7 @@ export default function MeetingScreen() {
               meetingTitle.trim() || undefined,
             );
         await syncMeetingSession(sessionId);
+        knowledge.bind(result.meetingId);
         const synced = (await listMeetings(sessionId)).find((item) => item.id === result.meetingId);
         if (synced) setMeeting(synced);
         setShowNewMeeting(false);
@@ -1009,6 +1001,7 @@ export default function MeetingScreen() {
         },
       );
       if (pendingPermission.current !== permission) return;
+      knowledge.bind(next.id);
       setAudioSafetyBuffer(false);
       setSyncError(true);
       setMeeting(next);
@@ -1447,8 +1440,9 @@ export default function MeetingScreen() {
       const sourceUrl = source ? meetingAnswerSourceUrl(card.answer) : null;
       const askedAt = meetingRequestTime(card.requestId);
       const note = card.status === 'ready' ? asNote(card.answer) : null;
+      const { text: answer, sources } = knowledgeSources(card.answer);
       const compact =
-        card.answer
+        answer
           .trim()
           .split('\n')
           .find((line) => line.trim()) ?? '';
@@ -1499,6 +1493,7 @@ export default function MeetingScreen() {
           }
           source={source}
           sourceUrl={sourceUrl}
+          sources={card.status === 'ready' ? <KnowledgeSourceRows sources={sources} /> : null}
           actions={
             card.status === 'ready'
               ? [
@@ -1543,7 +1538,7 @@ export default function MeetingScreen() {
           }
         >
           {card.status === 'ready' ? (
-            <MeetingAnswerText text={expanded ? card.answer : compact} />
+            <MeetingAnswerText text={expanded ? answer : compact} />
           ) : null}
         </NoticedCard>
       );
@@ -2205,6 +2200,7 @@ export default function MeetingScreen() {
               />
             </Group>
           </View>
+          <MeetingKnowledgeSection knowledge={knowledge} disabled={busy} />
           <CalendarMeetingPicker
             upcoming={upcoming}
             loadFailed={loadFailed}
@@ -2298,7 +2294,7 @@ export default function MeetingScreen() {
                     <Row
                       title={engine?.name ?? 'On device'}
                       leading={{ icon: 'cpu' }}
-                      trailing="Change"
+                      navigates
                       accessibilityLabel="Speech recognition"
                       onPress={() => setShowEngines(true)}
                     />

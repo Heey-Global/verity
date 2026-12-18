@@ -13,8 +13,16 @@ import { useScanResource } from '../../../../lib/useScanResource';
 type Mode = 'off' | 'tasks' | 'delegate';
 
 const MODES: readonly { mode: Mode; title: string; subtitle: string }[] = [
-  { mode: 'off', title: 'Off · no access', subtitle: 'The assistant cannot act in this project' },
-  { mode: 'tasks', title: 'Tasks only', subtitle: 'Files tasks into this project’s backlog' },
+  {
+    mode: 'off',
+    title: 'Off · no access',
+    subtitle: 'The assistant cannot act in this project or read its knowledge',
+  },
+  {
+    mode: 'tasks',
+    title: 'Tasks only',
+    subtitle: 'Reads this project’s knowledge and files tasks into its backlog',
+  },
   {
     mode: 'delegate',
     title: 'Tasks and sessions',
@@ -60,7 +68,7 @@ export default function ProjectAssistantSettingsScreen() {
         title="Project access"
         description={
           enabled
-            ? 'Work the assistant starts here runs with your permissions in this project.'
+            ? 'Work the assistant starts here runs with your permissions in this project. With access it also reads this project’s Wiki, decisions and sources to answer you, and sends nothing from them without your approval.'
             : 'The assistant is off in system settings. Turn it on there before granting access.'
         }
       >

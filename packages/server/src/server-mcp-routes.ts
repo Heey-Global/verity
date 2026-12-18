@@ -92,7 +92,8 @@ import {
 import { readWikiPage } from './wiki-page-reader.js';
 import { publishSharedInsight } from './knowledge-publish.js';
 import { knowledgeToolRequestSchema } from './knowledge-tool.js';
-import { lookupProjectDecisions, recordProjectDecision } from './knowledge-decisions.js';
+import { recordProjectDecision } from './knowledge-decisions.js';
+import { knowledgeApprovalPresentation, knowledgeLookup } from './knowledge-search-tool.js';
 import { createMatrixTool, matrixRequestSchema } from './matrix-tool.js';
 import { registerMcpAppsRoutes } from './mcp-apps-routes.js';
 import { createMcpAppsInterceptor } from './mcp-apps.js';
@@ -441,8 +442,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
         if (!caller) return undefined;
         const session = await deps.eventStore.getSession(caller.sessionId);
         if (session?.projectId !== input.projectId) return undefined;
-        // The Wiki maintenance run reads untrusted text unattended; the project's
-        // connected MCP servers are a way out it must not have.
+        // The unattended Wiki maintenance run must not reach the project's MCP servers.
         if (await deps.eventStore.wikiMaintenance.isSession(caller.sessionId)) return undefined;
         if (deps.authRegistry?.isEnabled() === true) {
           const principal = await runningTurnInitiator(caller.sessionId, caller.turnId);
@@ -515,8 +515,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           message: pending.message,
           invocationId: pending.invocationId,
           approvedByCard: true,
-          // The sending turn has usually ended by now; the user who approved delivery is
-          // the one the message runs for.
+          // The sending turn has usually ended; it runs for the user who approved delivery.
           initiatedBy: decidedBy,
         });
         // The original gateway call recorded a timeout refusal. Pair it with a
@@ -1707,8 +1706,8 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             }
             if (request.operation === 'create_source_folder')
               return createProjectSourceFolder(deps.dataRoot, input.projectId, request);
-            if (request.operation === 'lookup_decisions')
-              return lookupProjectDecisions(deps.dataRoot, input.projectId, request);
+            if (request.operation === 'lookup_decisions' || request.operation === 'search')
+              return knowledgeLookup(deps.eventStore, deps.dataRoot, input.projectId, request);
             if (request.operation === 'record_decision') {
               const running = (await deps.eventStore.listRunningTurns()).find(
                 (turn) => turn.sessionId === input.sessionId,
@@ -1996,6 +1995,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               ...(googleAccount ? { googleAccount } : {}),
               ...presentation,
               ...qaApprovalPresentation(toolName, input, authorizationSnapshot),
+              ...knowledgeApprovalPresentation(sessionId, toolName),
             },
             channel: 'acp',
             ...((toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&

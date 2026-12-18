@@ -2,6 +2,12 @@ import { z } from 'zod';
 
 import type { TransportRequestInit } from './api.js';
 
+export {
+  meetingKnowledgeClient,
+  type MeetingKnowledgeChoices,
+  type MeetingKnowledgeProject,
+} from './meeting-knowledge-api.js';
+
 // Calls that change where a session works: moving it to another project, and
 // restoring its code workspace. `VerityClient` carries them as its own methods
 // (docs/adr/0029-module-boundaries-and-file-size.md).

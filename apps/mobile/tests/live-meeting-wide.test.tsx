@@ -57,6 +57,7 @@ jest.mock('../lib/liveMeetingSync', () => ({
   stopMeetingElsewhere: jest.requireActual('../lib/liveMeetingSync').stopMeetingElsewhere,
   readMeetingControl: jest.requireActual('../lib/liveMeetingSync').readMeetingControl,
 }));
+jest.mock('../lib/useMeetingKnowledge', () => jest.requireActual('./quietMeetingKnowledge'));
 jest.mock('../lib/client', () => ({
   createVerityClient: jest.fn().mockReturnValue(null),
   getActiveMeetingServerId: jest.fn().mockReturnValue(null),

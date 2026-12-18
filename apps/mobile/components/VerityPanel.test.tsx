@@ -357,6 +357,34 @@ it('renders her replies as the session chat does, not as raw Markdown', async ()
   expect(screen.getByText('Wed, 11.11.:')).toBeTruthy();
 });
 
+// A cited page is model output: it opens only as a row that names it, and the raw
+// link list must not be shown a second time in the text above it.
+it('moves cited project knowledge out of the reply into rows that open the page', async () => {
+  const onClose = jest.fn();
+  jest.mocked(useVerity).mockReturnValue({
+    ...ready,
+    conversation: {
+      ...ready.conversation!,
+      items: [
+        {
+          kind: 'reply',
+          id: 'r-1',
+          at: 1,
+          text: 'Devices pair with an installation key.\n\nSources: [Pairing](verity://knowledge/p1/insights/pairing.md)',
+        },
+      ],
+    },
+  });
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
+  expect(screen.queryByText(/Sources:/)).toBeNull();
+  await fireEvent.press(screen.getByLabelText('Open source Pairing'));
+  expect(onClose).toHaveBeenCalled();
+  expect(router.push).toHaveBeenCalledWith({
+    pathname: '/project/[id]/knowledge',
+    params: { id: 'p1', file: 'insights/pairing.md' },
+  });
+});
+
 it('shows the whole conversation, with a heading where a new day starts', async () => {
   const now = new Date(2026, 10, 8, 12).getTime();
   const yesterday = new Date(2026, 10, 7, 9).getTime();

@@ -229,6 +229,10 @@ export function PermissionApprovalCard({
     typeof input === 'object' && input !== null && !Array.isArray(input)
       ? (input as Record<string, unknown>)
       : undefined;
+  // The server names the projects whose knowledge this turn read before it asked to send.
+  const knowledgeFrom = Array.isArray(fields?.knowledgeFrom)
+    ? fields.knowledgeFrom.filter((name): name is string => typeof name === 'string')
+    : [];
   const linked =
     tool === 'verity_send_session_message' &&
     typeof fields?.targetSessionId === 'string' &&
@@ -643,6 +647,13 @@ export function PermissionApprovalCard({
       ) : (
         <PermissionRequestPreview tool={tool} input={input} />
       )}
+      {knowledgeFrom.length > 0 ? (
+        <ApprovalNote icon="alert-circle">
+          {spellOutBidiControls(
+            `May contain project knowledge from ${knowledgeFrom.join(', ')}, read in this conversation. Check what leaves the project before sending.`,
+          )}
+        </ApprovalNote>
+      ) : null}
       {/* A summary words what matters; every field stays one tap away. The
           fallbacks below already list them all. */}
       {worded && packageInstall === null ? <AllDetails input={input} /> : null}

@@ -32,7 +32,7 @@ Project settings → Agents → Functions → Assistant:
 | Mode | The assistant may |
 | --- | --- |
 | Off · no access (default) | nothing in this project |
-| Tasks only | file tasks into the project's backlog |
+| Tasks only | read the project's knowledge and file tasks into its backlog |
 | Tasks and sessions | also hand work to the project's sessions with `verity_session_handoff` |
 
 Granting needs execute permission on the project and an enabled assistant.
@@ -134,6 +134,33 @@ guest, the title and the time, never the guest's link; push notifications still 
 session that made the request. The assistant reads the same overview with
 `verity_assistant` action `scheduling`, without the guests' links.
 
+## Project knowledge
+
+Every grant above "Off" also lets the assistant read the project's knowledge:
+its Wiki, decisions, overview and sources, including the text extracted from
+documents. `verity_assistant` action `knowledge` searches the granted projects
+the turn's user can read, or the one `projectId`, plus shared knowledge. It
+returns ranked passages with the project, the page title, the decision status
+and a link, never whole files; superseded decisions are left out. A named
+project without a grant is refused with the same message as every other action.
+
+The assistant answers from the passages and ends with the links it used. The
+app shows them as source rows under the reply; a tap opens the page.
+
+The assistant also reads mail and messages from other people, which could ask
+it to pass on what a project knows. Three things guard against that:
+
+- Its instructions treat knowledge as confidential to the user who asked and
+  never let a mail or message make it search knowledge for its sender.
+- Nothing leaves without approval: sending mail, changing calendar events and
+  scheduling requests always wait for the user, as before.
+- Once the conversation has read project knowledge, every approval card for
+  `verity_gmail`, `verity_google_calendar` or `verity_scheduling` says "May
+  contain project knowledge from …" with the projects it read, also in later
+  turns. The server remembers the reads per assistant session for six hours, in
+  memory; after a restart the note is missing, but the approval is still
+  required.
+
 ## Live meetings
 
 The assistant can find the meetings of the next hours in the watched meeting
@@ -154,6 +181,10 @@ them. Its `verity_assistant` actions follow the start screen's rules:
   the user explicitly asks it to join, or when the request came from the Apple
   Watch, which has no start screen. In-person meetings are always prepared,
   since the phone records them.
+
+The start screen's "Knowledge from" row chooses the project whose knowledge a
+meeting in the assistant session answers from; see
+[LIVE_MEETING_CONCEPT.md](LIVE_MEETING_CONCEPT.md).
 
 Only meetings from the listing can be prepared or joined, never a link from a
 message or mail. The meetings belong to the server's Google accounts, so these

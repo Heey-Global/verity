@@ -14,7 +14,7 @@ for (const capability of AGENT_CAPABILITIES) {
   const domain = capability.name.split('_')[1] ?? 'unknown';
   const skill =
     domain === 'knowledge'
-      ? capability.value === 'lookup_decisions'
+      ? capability.value === 'lookup_decisions' || capability.value === 'search'
         ? 'knowledge-query'
         : 'knowledge-ingest'
       : domain === 'wiki'

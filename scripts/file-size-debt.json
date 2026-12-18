@@ -1,7 +1,7 @@
 {
   "apps/mobile/__tests__/static-preview-sheet.test.tsx": 1930,
   "apps/mobile/app/index.tsx": 2445,
-  "apps/mobile/app/meeting/[sessionId].tsx": 3377,
+  "apps/mobile/app/meeting/[sessionId].tsx": 3373,
   "apps/mobile/app/session/[id].tsx": 6835,
   "apps/mobile/components/project/StaticPreviewSheet.tsx": 2522,
   "apps/mobile/lib/remoteControlTransport.test.ts": 1848,

@@ -53,6 +53,7 @@ export function createServerAuthority(ctx: ServerContext): ServerExecutionAuthor
       userId === undefined
         ? deps.authRegistry?.isEnabled() !== true
         : deps.eventStore.isActiveAdministrator(userId),
+    ...(deps.dataRoot ? { dataRoot: deps.dataRoot } : {}),
   };
   return { canExecuteAs, runningTurnInitiator, assistantToolDeps };
 }

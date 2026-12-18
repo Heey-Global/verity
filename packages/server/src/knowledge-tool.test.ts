@@ -97,7 +97,6 @@ describe('knowledge tool boundary', () => {
     // operation, not a stray field, can make it fail.
     for (const request of [
       { operation: 'list' },
-      { operation: 'search', query: 'notes' },
       { operation: 'read', documentId: 'doc' },
       { operation: 'read_original', documentId: 'doc' },
       { operation: 'create', folderId: 'folder', title: 'Notes', bodyMarkdown: 'text' },
@@ -111,5 +110,17 @@ describe('knowledge tool boundary', () => {
     ]) {
       expect(knowledgeToolRequestSchema.safeParse(request).success).toBe(false);
     }
+  });
+
+  // `search` is the one retired name that came back: it now ranks the `/knowledge` files.
+  it('searches the knowledge files by words and a scope', () => {
+    expect(
+      knowledgeToolRequestSchema.safeParse({ operation: 'search', query: 'backup', scope: 'all' })
+        .success,
+    ).toBe(true);
+    expect(
+      knowledgeToolRequestSchema.safeParse({ operation: 'search', query: 'backup', scope: 'other' })
+        .success,
+    ).toBe(false);
   });
 });
