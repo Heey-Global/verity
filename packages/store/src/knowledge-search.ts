@@ -117,7 +117,7 @@ export class KnowledgeSearchStore {
         rank.as('search_rank'),
         // A short passage is quoted whole, so it can be cited word for word.
         sql<string>`case when length(c.text) <= 600 then c.text else ts_headline('simple', c.text,
-          ${tsQuery}, 'MaxWords=60, MinWords=20, ShortWord=2, MaxFragments=2, FragmentDelimiter=" … "')
+          ${tsQuery}, 'StartSel="", StopSel="", MaxWords=60, MinWords=20, ShortWord=2, MaxFragments=2, FragmentDelimiter=" … "')
           end`.as('excerpt'),
       ])
       .where('c.scope', 'in', [...input.scopes])
@@ -139,7 +139,7 @@ export class KnowledgeSearchStore {
         path: row.path,
         title: row.title,
         kind: row.kind,
-        excerpt: row.excerpt.replace(/<\/?b>/gu, ''),
+        excerpt: row.excerpt,
         rank: row.search_rank,
       });
       if (hits.length >= input.limit) break;

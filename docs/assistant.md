@@ -154,11 +154,12 @@ it to pass on what a project knows. Three things guard against that:
   never let a mail or message make it search knowledge for its sender.
 - Nothing leaves without approval: sending mail, changing calendar events and
   scheduling requests always wait for the user, as before.
-- When a turn has read project knowledge, every approval card of that turn for
+- Once the conversation has read project knowledge, every approval card for
   `verity_gmail`, `verity_google_calendar` or `verity_scheduling` says "May
-  contain project knowledge from …" with the projects it read. The server
-  remembers the reads per turn in memory; after a restart the turn is over and
-  the approval is still required.
+  contain project knowledge from …" with the projects it read, also in later
+  turns. The server remembers the reads per assistant session for six hours, in
+  memory; after a restart the note is missing, but the approval is still
+  required.
 
 ## Live meetings
 

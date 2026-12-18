@@ -62,7 +62,11 @@ async function candidates(root: string): Promise<Candidate[]> {
   const realRoot = await realpath(root);
   const found: Candidate[] = [];
   const rel = (path: string) => relative(root, path).split(sep).join('/');
-  const visit = async (dir: string, depth: number, onFile: (path: string) => Promise<void> | void) => {
+  const visit = async (
+    dir: string,
+    depth: number,
+    onFile: (path: string) => Promise<void> | void,
+  ) => {
     if (depth > MAX_DEPTH || found.length >= MAX_FILES) return;
     const resolved = await realpath(dir).catch(() => undefined);
     if (resolved === undefined || !within(realRoot, resolved)) return;
@@ -110,7 +114,10 @@ async function candidates(root: string): Promise<Candidate[]> {
     } catch {
       return;
     }
-    if ((await lstat(extracted).catch(() => undefined))?.isFile())
+    // `.text` is written by extraction, but a link there must not pull outside files in.
+    if (!(await lstat(extracted).catch(() => undefined))?.isFile()) return;
+    const resolved = await realpath(extracted).catch(() => undefined);
+    if (resolved !== undefined && within(realRoot, resolved))
       found.push({ path: relativePath, files: [path, extracted], kind: 'source' });
   });
   return found;
@@ -221,7 +228,8 @@ export class KnowledgeSearchIndex {
     const known = await index.fingerprints(scope);
     const root = this.root(scope);
     const seen = new Set<string>();
-    for (const candidate of await candidates(root)) {
+    const found = await candidates(root);
+    for (const candidate of found) {
       const print = await fingerprint(candidate.files);
       if (print === undefined) continue;
       seen.add(candidate.path);
@@ -242,6 +250,8 @@ export class KnowledgeSearchIndex {
               ),
       });
     }
+    // At the cap, the folder walk decides which files fit; keep the rest instead of churning.
+    if (found.length >= MAX_FILES) return;
     const gone = [...known.keys()].filter((path) => !seen.has(path));
     if (gone.length) await index.removeFiles(scope, gone);
   }

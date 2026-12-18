@@ -1,7 +1,7 @@
 // The index is only useful when it says what the files say now. The silent
 // failures: a page published a moment ago not found, a superseded decision
 // answered as the current one, an edit conflict quoted as knowledge.
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
@@ -124,4 +124,22 @@ it('splits long pages along headings and keeps the heading with each passage', (
     text: '## Usage\n\nRun it.',
   });
   expect(chunks.every((chunk) => chunk.text.length <= 1_600)).toBe(true);
+});
+
+it('does not index extracted text that a link places outside the knowledge folder', async () => {
+  const index = new KnowledgeSearchIndex(ctx.store, dataRoot);
+  const root = projectKnowledgeDir(dataRoot, 'p');
+  const outside = await mkdtemp(join(tmpdir(), 'knowledge-outside-'));
+  try {
+    await put(outside, 'documents/offer.pdf.md', 'Private outside walrus.');
+    await put(root, 'sources/documents/offer.pdf', '%PDF');
+    // `.text/sources` points out of the project: the extracted text is not the project's.
+    await mkdir(join(root, '.text'), { recursive: true });
+    await symlink(outside, join(root, '.text', 'sources'));
+    expect(
+      await index.search({ projectIds: ['p'], includeShared: false, query: 'walrus', limit: 5 }),
+    ).toEqual([]);
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
 });

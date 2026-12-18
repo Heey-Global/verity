@@ -89,3 +89,25 @@ it('drops removed files and the rows of a deleted project', async () => {
   await ctx.db.deleteFrom('projects').where('id', '=', 'q').execute();
   expect(await index.fingerprints('q')).toEqual(new Map());
 });
+
+it('quotes passages word for word, short and long, without adding highlight markup', async () => {
+  const index = ctx.store.knowledgeSearch;
+  const short = 'Use <b>bold</b> for the walrus label.';
+  const long = `${'Filler sentence about nothing. '.repeat(40)}The walrus ships on Friday.`;
+  for (const [path, text] of [
+    ['insights/short.md', short],
+    ['insights/long.md', long],
+  ] as const)
+    await index.replaceFile({
+      scope: 'p',
+      projectId: 'p',
+      path,
+      fingerprint: '1',
+      chunks: page(text),
+    });
+  const hits = await index.search({ scopes: ['p'], query: 'walrus', limit: 5 });
+  expect(hits.find((hit) => hit.path === 'insights/short.md')?.excerpt).toBe(short);
+  const excerpt = hits.find((hit) => hit.path === 'insights/long.md')?.excerpt ?? '';
+  expect(excerpt).toContain('The walrus ships on Friday');
+  expect(excerpt).not.toContain('<b>');
+});

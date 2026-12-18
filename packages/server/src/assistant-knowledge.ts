@@ -4,41 +4,42 @@ import { knowledgeLink, knowledgeSearchIndex } from './knowledge-search.js';
 import { ControlPlaneSessionToolError } from './session-handoff-tool.js';
 
 /**
- * Which projects' knowledge each assistant turn has read. The assistant also reads
- * untrusted mail, so a mail could ask it to forward what a project knows; every
- * approval card of that turn that sends something out names those projects, and
- * nothing goes out without that approval (docs/assistant.md). In memory: after a
- * restart the turn is over too, and the approval itself is never skipped.
+ * Which projects' knowledge the assistant conversation has read. The assistant also
+ * reads untrusted mail, so a mail could ask it to forward what a project knows, also
+ * in a later turn while the excerpts are still in its context; every approval card
+ * that sends something out names those projects, and nothing goes out without that
+ * approval (docs/assistant.md). Kept per session for some hours and in memory only:
+ * the approval itself is never skipped.
  */
 const reads = new Map<string, { projects: Set<string>; at: number }>();
 const READ_RETENTION_MS = 6 * 60 * 60 * 1000;
-const key = (sessionId: string, turnId: string) => `${sessionId}\n${turnId}`;
 
 export function noteAssistantKnowledgeRead(
   sessionId: string,
-  turnId: string,
   projects: Iterable<string>,
   now = Date.now(),
 ): void {
   for (const [entry, value] of reads) if (now - value.at > READ_RETENTION_MS) reads.delete(entry);
-  const entry = reads.get(key(sessionId, turnId)) ?? { projects: new Set<string>(), at: now };
+  const entry = reads.get(sessionId) ?? { projects: new Set<string>(), at: now };
   for (const project of projects) entry.projects.add(project);
   entry.at = now;
-  if (entry.projects.size) reads.set(key(sessionId, turnId), entry);
+  if (entry.projects.size) reads.set(sessionId, entry);
 }
 
 /** Tools whose approval card sends something to other people. */
 const OUTBOUND_TOOLS = new Set(['verity_gmail', 'verity_google_calendar', 'verity_scheduling']);
 
-/** Presentation fields for an approval card: the projects whose knowledge the turn read. */
+/** Presentation fields for an approval card: the projects whose knowledge the session read. */
 export function knowledgeApprovalPresentation(
   sessionId: string,
-  turnId: string,
   toolName: string,
+  now = Date.now(),
 ): { knowledgeFrom?: string[] } {
   if (!OUTBOUND_TOOLS.has(toolName)) return {};
-  const entry = reads.get(key(sessionId, turnId));
-  return entry ? { knowledgeFrom: [...entry.projects].sort() } : {};
+  const entry = reads.get(sessionId);
+  return entry && now - entry.at <= READ_RETENTION_MS
+    ? { knowledgeFrom: [...entry.projects].sort() }
+    : {};
 }
 
 /**
@@ -57,8 +58,9 @@ export async function assistantKnowledge(
   const hits = await knowledgeSearchIndex(deps.eventStore, deps.dataRoot).search({
     projectIds: [...names.keys()],
     // Shared knowledge is readable by every project; with none granted it stays closed.
-    includeShared: request.projectId === undefined && names.size > 0,
+    includeShared: names.size > 0,
     query: request.query,
+    decisions: 'not_superseded',
     limit: request.limit ?? 6,
   });
   const read = new Set<string>();
@@ -74,7 +76,7 @@ export async function assistantKnowledge(
       link: knowledgeLink(hit),
     };
   });
-  noteAssistantKnowledgeRead(input.sessionId, input.turnId, read);
+  noteAssistantKnowledgeRead(input.sessionId, read);
   return {
     results,
     ...(results.length === 0

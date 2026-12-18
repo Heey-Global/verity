@@ -28,7 +28,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await truncateAll(ctx.db);
-  call = { sessionId: 'assistant', turnId: `turn-${String(++turn)}` };
+  // A session of its own per test: reads are remembered per session in memory.
+  call = { sessionId: `assistant-${String(++turn)}`, turnId: 'turn-1' };
   dataRoot = await mkdtemp(join(tmpdir(), 'assistant-knowledge-'));
   for (const id of ['a', 'b']) {
     await ctx.store.upsertProject({
@@ -45,7 +46,7 @@ beforeEach(async () => {
   await mkdir(join(sharedKnowledgeDir(dataRoot), 'insights'), { recursive: true });
   await writeFile(join(sharedKnowledgeDir(dataRoot), 'insights', 'policy.md'), 'Backup policy.');
   await ctx.store.assistant.configure(true, ADMIN);
-  await ctx.store.assistant.session('assistant');
+  await ctx.store.assistant.session(call.sessionId);
 });
 afterEach(async () => {
   await rm(dataRoot, { recursive: true, force: true });
@@ -91,28 +92,34 @@ it('refuses a named project without a grant and says where to grant it', async (
   ).rejects.toThrow(ASSISTANT_GRANT_PATH);
 });
 
-it('names the projects read in this turn on every outbound approval card of the turn', async () => {
+it('names the projects the conversation read on every later outbound approval card', async () => {
   await ctx.store.assistant.setGrant('a', ADMIN, 'delegate');
-  expect(knowledgeApprovalPresentation(call.sessionId, call.turnId, 'verity_gmail')).toEqual({});
+  // A later turn of the same conversation.
+  const later = { ...call, turnId: 'turn-2' };
+  expect(knowledgeApprovalPresentation(later.sessionId, 'verity_gmail')).toEqual({});
   await executeAssistantTool(deps(['a']), {
-    ...call,
+    ...later,
     request: { action: 'knowledge', query: 'backup', projectId: 'a' },
   });
+  // Also in a later turn: the excerpts stay in the conversation's context.
   for (const tool of ['verity_gmail', 'verity_google_calendar', 'verity_scheduling'])
-    expect(knowledgeApprovalPresentation(call.sessionId, call.turnId, tool)).toEqual({
+    expect(knowledgeApprovalPresentation(later.sessionId, tool)).toEqual({
       knowledgeFrom: ['team/a'],
     });
   // Tools that send nothing to other people keep their cards as they were.
-  expect(knowledgeApprovalPresentation(call.sessionId, call.turnId, 'verity_tasks')).toEqual({});
-  // Another turn has read nothing.
-  expect(knowledgeApprovalPresentation(call.sessionId, 'other-turn', 'verity_gmail')).toEqual({});
+  expect(knowledgeApprovalPresentation(later.sessionId, 'verity_tasks')).toEqual({});
+  // Another session has read nothing.
+  expect(knowledgeApprovalPresentation('other-session', 'verity_gmail')).toEqual({});
 });
 
-it('forgets reads of long-finished turns', () => {
-  noteAssistantKnowledgeRead('s', 'old', ['team/a'], 0);
-  noteAssistantKnowledgeRead('s', 'new', ['team/b'], 7 * 60 * 60 * 1000);
-  expect(knowledgeApprovalPresentation('s', 'old', 'verity_gmail')).toEqual({});
-  expect(knowledgeApprovalPresentation('s', 'new', 'verity_gmail')).toEqual({
+it('forgets reads after some hours', () => {
+  noteAssistantKnowledgeRead('s', ['team/a'], 0);
+  expect(knowledgeApprovalPresentation('s', 'verity_gmail', 60_000)).toEqual({
+    knowledgeFrom: ['team/a'],
+  });
+  expect(knowledgeApprovalPresentation('s', 'verity_gmail', 7 * 60 * 60 * 1000)).toEqual({});
+  noteAssistantKnowledgeRead('s', ['team/b'], 7 * 60 * 60 * 1000);
+  expect(knowledgeApprovalPresentation('s', 'verity_gmail', 7 * 60 * 60 * 1000)).toEqual({
     knowledgeFrom: ['team/b'],
   });
 });

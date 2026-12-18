@@ -1995,7 +1995,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
               ...(googleAccount ? { googleAccount } : {}),
               ...presentation,
               ...qaApprovalPresentation(toolName, input, authorizationSnapshot),
-              ...knowledgeApprovalPresentation(sessionId, turnId, toolName),
+              ...knowledgeApprovalPresentation(sessionId, toolName),
             },
             channel: 'acp',
             ...((toolName === 'verity_http_request' || toolName === 'verity_secret_run') &&
