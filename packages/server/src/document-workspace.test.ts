@@ -122,8 +122,12 @@ it('keeps large images and binaries out of the Wiki without losing them', async 
   expect(result.changed.sort()).toEqual(['icon.png', 'notes.md']);
   await expect(readFile(join(documents, 'screen.png'))).rejects.toThrow();
   expect(await readFile(join(documents, 'old.png'))).toEqual(Buffer.from([1, 2, 3]));
-  // The working copy keeps them until they are imported into Sources or deleted.
+  // The working copy keeps them until they are imported into Sources or deleted,
+  // and names each version once rather than after every turn.
   expect(await readFile(join(a.view, 'screen.png'))).toEqual(large);
+  expect((await a.publish()).binaries).toEqual([]);
+  await writeFile(join(a.view, 'screen.png'), Buffer.alloc(MAX_WIKI_BINARY_BYTES + 2, 8));
+  expect((await a.publish()).binaries).toEqual(['screen.png']);
   await rm(join(a.view, 'screen.png'));
   await rm(join(a.view, 'dump.dat'));
   await writeFile(join(a.view, 'old.png'), Buffer.from([1, 2, 3]));

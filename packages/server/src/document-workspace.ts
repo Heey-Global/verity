@@ -21,6 +21,8 @@ type Versions = Record<string, string>;
 interface State {
   version: 1;
   files: Versions;
+  /** Large binaries already reported, by digest, so a kept file is named once. */
+  withheld?: Record<string, string>;
 }
 interface Intent {
   path: string;
@@ -645,8 +647,12 @@ export class DocumentWorkspace {
           throw new Error(`document changed during publication: ${path}`);
         if (bytes !== undefined && isLargeBinary(path, bytes)) {
           // Not published and not recorded: the file stays in this working copy
-          // until it is imported into Sources or removed.
-          result.binaries.push(path);
+          // until it is imported into Sources or removed. Named once per version.
+          if (next !== null && state.withheld?.[path] !== next) {
+            state.withheld = { ...state.withheld, [path]: next };
+            await this.save(state);
+            result.binaries.push(path);
+          }
           continue;
         }
         let current: Buffer | undefined;

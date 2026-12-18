@@ -1,4 +1,5 @@
-import { lstat, opendir, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, opendir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { AttachmentUpload, ImageMediaType } from '@verity/events';
@@ -139,6 +140,8 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/iu;
 const BACKFILL_MAX_IMAGES = 500;
 const BACKFILL_MAX_DEPTH = 12;
+/** Beside an image's `.text/` artifact: the backfill queued it once. */
+const BACKFILL_MARKER = '.image-text-backfill';
 
 /**
  * Queues the images in a project's Sources that have no transcription yet, for
@@ -167,13 +170,17 @@ export async function backfillImageText(
       if (entry.isDirectory()) await visit(path, depth + 1);
       else if (entry.isFile() && IMAGE_FILE.test(entry.name)) {
         seen++;
-        const artifact = await readFile(knowledgeExtractionPath(input.root, path), 'utf8').catch(
-          () => '',
-        );
+        const artifactPath = knowledgeExtractionPath(input.root, path);
+        const artifact = await readFile(artifactPath, 'utf8').catch(() => '');
         if (artifact.includes(`\n## ${IMAGE_TEXT_HEADING}\n`)) continue;
+        // Tried once: an image the model cannot read is not sent again on every start.
+        const marker = `${artifactPath}${BACKFILL_MARKER}`;
         const info = await lstat(join(input.root, path)).catch(() => undefined);
         if (!info?.isFile() || info.size > IMAGE_TEXT_MAX_BYTES) continue;
         const bytes = await readFile(join(input.root, path)).catch(() => undefined);
+        // Keyed by content, so a later file at the same path is still read.
+        const fingerprint = bytes && createHash('sha256').update(bytes).digest('hex');
+        if ((await readFile(marker, 'utf8').catch(() => '')) === fingerprint) continue;
         if (
           bytes &&
           extractor.enqueue({
@@ -182,8 +189,10 @@ export async function backfillImageText(
             relativePath: path,
             bytes,
           })
-        )
+        ) {
           queued++;
+          await writeFile(marker, fingerprint ?? '').catch(() => undefined);
+        }
       }
     }
   };

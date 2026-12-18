@@ -160,3 +160,19 @@ it('transcribes stored images that have no text yet, once', async () => {
   await instance.idle();
   expect(query).toHaveBeenCalledTimes(2);
 });
+
+it('tries an image the model cannot transcribe only once across starts', async () => {
+  await ingestKnowledgeBytes(root, RELATIVE, PNG);
+  const failing = extractor(undefined);
+  expect(await backfillImageText(failing.instance, { projectId: 'p1', root })).toBe(1);
+  await failing.instance.idle();
+  expect(failing.onError).toHaveBeenCalledTimes(1);
+  const restarted = extractor(undefined);
+  expect(await backfillImageText(restarted.instance, { projectId: 'p1', root })).toBe(0);
+  await restarted.instance.idle();
+  expect(restarted.query).not.toHaveBeenCalled();
+  // A different image stored later at the same path is read again.
+  const other = Buffer.concat([PNG, Buffer.from([0])]);
+  await writeFile(join(root, RELATIVE), other);
+  expect(await backfillImageText(restarted.instance, { projectId: 'p1', root })).toBe(1);
+});
