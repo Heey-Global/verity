@@ -59,7 +59,7 @@ separately by `TRADEMARKS.md`.
 | CC0-1.0 | 2 |
 | ISC | 62 |
 | LGPL-3.0-or-later | 10 |
-| MIT | 1082 |
+| MIT | 1081 |
 | MIT AND OFL-1.1 | 1 |
 | MIT-0 | 1 |
 | MPL-2.0 | 12 |
@@ -866,7 +866,6 @@ separately by `TRADEMARKS.md`.
 | has-symbols | MIT | [source](https://www.npmjs.com/package/has-symbols) |
 | hashery | MIT | [source](https://www.npmjs.com/package/hashery) |
 | hasown | MIT | [source](https://www.npmjs.com/package/hasown) |
-| he | MIT | [source](https://www.npmjs.com/package/he) |
 | hermes-compiler | MIT | [source](https://www.npmjs.com/package/hermes-compiler) |
 | hermes-estree | MIT | [source](https://www.npmjs.com/package/hermes-estree) |
 | hermes-parser | MIT | [source](https://www.npmjs.com/package/hermes-parser) |
