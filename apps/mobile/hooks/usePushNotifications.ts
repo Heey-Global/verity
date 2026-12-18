@@ -13,6 +13,7 @@ import { getAuthTokenId, getStoredAuthTokenId } from '../lib/authToken';
 import { createPushRegistrationAttempt } from '../lib/pushRegistrationAttempt';
 import { isDemoMode } from '../lib/demoMode';
 import { requestMeetingPrompt } from '../lib/meetingPrompts';
+import { useInstallationKeyBinding } from './useInstallationKeyBinding';
 
 /**
  * Mount push notifications once from the root authenticated screen. Registers this
@@ -26,6 +27,9 @@ import { requestMeetingPrompt } from '../lib/meetingPrompts';
  * idempotent outbox) is the unit-tested `@verity/mobile` core; this hook is glue.
  */
 export function usePushNotifications(client: VerityClient | null, baseUrl: string | null): void {
+  // The other per-device registration this root screen owns: lets a later
+  // re-pair of this installation replace its entry in Devices (web included).
+  useInstallationKeyBinding(client, baseUrl);
   useEffect(() => {
     if (client === null || isDemoMode() || Platform.OS === 'web') return;
     let active = true;

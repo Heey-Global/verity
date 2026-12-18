@@ -955,6 +955,8 @@ const activeUserRoutes = new Set([
   // A device registers only its own push token: the handler refuses any id but
   // the authenticated device's. What it is then sent is targeted per user.
   routeScopeKey('POST', '/devices/:id/push-token'),
+  // A device binds its installation key only to its own entry, proven by signature.
+  routeScopeKey('POST', '/devices/current/installation-key'),
   // Whether public sharing is available on this server; nothing per project.
   routeScopeKey('GET', '/preview-capabilities'),
   // A share is named by its own id; the handler resolves its project and needs

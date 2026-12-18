@@ -89,10 +89,9 @@ it('lists the current device and creates a copyable pairing invitation', async (
   // of its own server — the row marks it, the others carry Remove.
   expect(screen.queryByLabelText('Remove iPhone')).not.toBeOnTheScreen();
   expect(screen.getByLabelText('Remove iPad')).toBeOnTheScreen();
-  // Unseen devices fall back to the pairing date rather than claiming activity.
-  expect(
-    screen.getAllByText(`App · Paired ${new Date(PAIRED_AT).toLocaleDateString()}`),
-  ).toHaveLength(2);
+  // A device the server never stamped has no known activity. The pairing date
+  // used to stand here and read as if the device had been used then.
+  expect(screen.getAllByText('App · Activity unknown')).toHaveLength(2);
 
   // The link is there on arrival, and only one: every invitation is a one-time
   // code on the server, so a re-render must not mint another.
@@ -440,4 +439,72 @@ it('shows real activity once the server has stamped a device', async () => {
   ]);
   await render(<DevicesScreen />);
   expect(await screen.findByText('App · Active 2 hours ago')).toBeOnTheScreen();
+});
+
+it('marks a device unused for 90 days without taking away its Remove', async () => {
+  const lastSeenAt = Date.now() - 120 * 86_400_000;
+  mockList.mockResolvedValue([
+    { id: 'current', label: 'iPhone', createdAt: PAIRED_AT, lastSeenAt: null, isCurrent: true },
+    { id: 'old', label: 'H-iPad', createdAt: PAIRED_AT, lastSeenAt, isCurrent: false },
+  ]);
+  await render(<DevicesScreen />);
+  expect(
+    await screen.findByText(`App · Last active ${new Date(lastSeenAt).toLocaleDateString()}`),
+  ).toBeOnTheScreen();
+  expect(screen.getByText('Inactive')).toBeOnTheScreen();
+  expect(screen.getByLabelText('Remove H-iPad')).toBeOnTheScreen();
+});
+
+it('lists a pairing that never connected apart, with when it lapses', async () => {
+  mockList.mockResolvedValue([
+    { id: 'current', label: 'iPhone', createdAt: PAIRED_AT, lastSeenAt: null, isCurrent: true },
+    {
+      id: 'pending',
+      label: 'iPad',
+      createdAt: PAIRED_AT,
+      lastSeenAt: null,
+      pendingUntil: Date.now() + 22 * 3_600_000 - 60_000,
+      isCurrent: false,
+    },
+  ]);
+  await render(<DevicesScreen />);
+  expect(await screen.findByText('Pending pairing')).toBeOnTheScreen();
+  expect(screen.getByText('App · Never connected · expires in 22 hours')).toBeOnTheScreen();
+  // Removable before it lapses, like any other entry.
+  expect(screen.getByLabelText('Remove iPad')).toBeOnTheScreen();
+  // It is not a connected device, and lapsing is not "inactive".
+  expect(screen.queryByText('Inactive')).not.toBeOnTheScreen();
+  expect(screen.getAllByText('App · Activity unknown')).toHaveLength(1);
+});
+
+it('never lists the device asking as pending, even before its first request is recorded', async () => {
+  mockList.mockResolvedValue([
+    {
+      id: 'current',
+      label: 'iPhone',
+      createdAt: PAIRED_AT,
+      lastSeenAt: null,
+      pendingUntil: Date.now() + 3_600_000,
+      isCurrent: true,
+    },
+  ]);
+  await render(<DevicesScreen />);
+  expect(await screen.findByText('This device')).toBeOnTheScreen();
+  expect(screen.getByText('App · Activity unknown')).toBeOnTheScreen();
+  expect(screen.queryByText('Pending pairing')).not.toBeOnTheScreen();
+});
+
+it('never marks the device asking as inactive, whatever its last stamp says', async () => {
+  mockList.mockResolvedValue([
+    {
+      id: 'current',
+      label: 'iPhone',
+      createdAt: PAIRED_AT,
+      lastSeenAt: Date.now() - 120 * 86_400_000,
+      isCurrent: true,
+    },
+  ]);
+  await render(<DevicesScreen />);
+  expect(await screen.findByText('This device')).toBeOnTheScreen();
+  expect(screen.queryByText('Inactive')).not.toBeOnTheScreen();
 });

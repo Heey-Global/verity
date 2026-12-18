@@ -6,15 +6,20 @@ const mockEnroll = jest.fn();
 const mockRedeem = jest.fn();
 const mockStatus = jest.fn();
 
+let mockAnnounceProofs = false;
 jest.mock('@verity/mobile', () => ({
+  ...jest.requireActual<typeof import('@verity/mobile')>('@verity/mobile'),
   VerityClient: class {
     opts: { getToken?: () => string | null | undefined };
     fetchOnboardingStatus = jest.fn(() => mockStatus());
-    fetchPairingIdentity = jest.fn().mockResolvedValue({
-      identityKey: 'identity-key',
-      serverId: 'server-id',
-      signature: 'signature',
-    });
+    fetchPairingIdentity = jest.fn(() =>
+      Promise.resolve({
+        identityKey: 'identity-key',
+        serverId: 'server-id',
+        signature: 'signature',
+        ...(mockAnnounceProofs ? { installationProof: 1 } : {}),
+      }),
+    );
     enrollPairingInvitation = mockEnroll;
     redeemPairingCode = mockRedeem;
     constructor(opts: { getToken?: () => string | null | undefined }) {
@@ -25,11 +30,14 @@ jest.mock('@verity/mobile', () => ({
 }));
 jest.mock('expo-crypto', () => ({ getRandomBytes: () => new Uint8Array(32).fill(1) }));
 const mockSecureItems = new Map<string, string>();
+const mockSecureOptions = new Map<string, unknown>();
 jest.mock('expo-secure-store', () => ({
   AFTER_FIRST_UNLOCK: 'after-first-unlock',
+  AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 'after-first-unlock-this-device-only',
   getItemAsync: (key: string) => Promise.resolve(mockSecureItems.get(key) ?? null),
-  setItemAsync: (key: string, value: string) => {
+  setItemAsync: (key: string, value: string, options?: unknown) => {
     mockSecureItems.set(key, value);
+    mockSecureOptions.set(key, options);
     return Promise.resolve();
   },
   deleteItemAsync: (key: string) => {
@@ -77,6 +85,54 @@ beforeEach(() => {
   mockSetBaseUrl.mockReset().mockResolvedValue(undefined);
   mockSaveProfile.mockReset().mockResolvedValue(undefined);
   mockSecureItems.clear();
+  mockAnnounceProofs = false;
+});
+
+it('proves the installation with a device-only Keychain key when the server takes proofs', async () => {
+  mockAnnounceProofs = true;
+  await establishPairing(
+    {
+      version: 1,
+      kind: 'device',
+      serverId: 'server-id',
+      identityKey: 'identity-key',
+      tlsPin: 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      pairingCode: 'device-pairing-code-0123456789',
+      suggestedUrl: 'https://verity.example:8082',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    },
+    'https://verity.example:8082',
+  );
+  const [code, enrollmentId, , proof] = mockEnroll.mock.calls[0] as [
+    string,
+    string,
+    string,
+    { publicKey: string; signature: string },
+  ];
+  const { enrollmentProofMessage } =
+    jest.requireActual<typeof import('@verity/mobile')>('@verity/mobile');
+  const { createPublicKey, verify } =
+    jest.requireActual<typeof import('node:crypto')>('node:crypto');
+  const message = enrollmentProofMessage({
+    serverId: 'server-id',
+    enrollmentId,
+    code,
+    browser: false,
+  });
+  const key = createPublicKey({
+    key: { kty: 'OKP', crv: 'Ed25519', x: proof.publicKey },
+    format: 'jwk',
+  });
+  expect(verify(null, Buffer.from(message), key, Buffer.from(proof.signature, 'base64url'))).toBe(
+    true,
+  );
+  // Out of backups: a phone restored from this one's backup is another installation.
+  expect(mockSecureOptions.get('verity.installationKey.v1.server-id')).toEqual({
+    keychainAccessible: 'after-first-unlock-this-device-only',
+  });
+  // Not marked bound: only the server knows whether it kept the key, and the
+  // launch-time binding asks it.
+  expect(mockSecureItems.has('verity.installationKeyBound.v1.server-id')).toBe(false);
 });
 
 it('enrolls a device even when an installer bootstrap is retained for the same server', async () => {

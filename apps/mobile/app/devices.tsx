@@ -42,7 +42,12 @@ import {
 import { settingsStyles as styles } from '../components/settings/settingsStyles';
 import { StatusPill } from '../components/StatusPill';
 import { createVerityClient } from '../lib/client';
-import { deviceActivityLabel } from '../lib/deviceActivity';
+import {
+  deviceActivityLabel,
+  isInactiveDevice,
+  isPendingPairing,
+  pendingPairingLabel,
+} from '../lib/deviceActivity';
 import { createPairingUri } from '../lib/pairing';
 import { getBrowserSession, logoutBrowser } from '../lib/browserSession';
 import { getServerProfile } from '../lib/serverProfile';
@@ -294,6 +299,9 @@ function DevicesView({ client }: { client: VerityClient }) {
   // Inside a browser without a pinned server profile the invitation is the
   // bare code, which the browser sign-in accepts as well but the app does not.
   const invitationIsLink = pairingInvitation?.link.startsWith('verity:') ?? false;
+  // A pairing that never connected is not a device yet; it lapses on its own.
+  const connected = devices.filter((device) => !isPendingPairing(device));
+  const pending = devices.filter(isPendingPairing);
 
   return (
     <SettingsScaffold title="Devices & Web Browsers" detail onRetry={load}>
@@ -429,7 +437,7 @@ function DevicesView({ client }: { client: VerityClient }) {
           </SettingsPanel>
         ) : (
           <SettingsListPanel>
-            {devices.map((device) => (
+            {connected.map((device) => (
               <DeviceRow
                 key={device.id}
                 device={device}
@@ -444,6 +452,23 @@ function DevicesView({ client }: { client: VerityClient }) {
           new pairing link to come back.
         </Text>
       </SettingsGroup>
+      {pending.length > 0 ? (
+        <SettingsGroup title="Pending pairing">
+          <SettingsListPanel>
+            {pending.map((device) => (
+              <DeviceRow
+                key={device.id}
+                device={device}
+                onRename={(label) => rename(device, label)}
+                onRemove={() => revoke(device)}
+              />
+            ))}
+          </SettingsListPanel>
+          <Text style={styles.groupFootnote}>
+            A pairing that never connects is removed automatically after 24 hours.
+          </Text>
+        </SettingsGroup>
+      ) : null}
       {confirmSheet}
     </SettingsScaffold>
   );
@@ -473,7 +498,13 @@ function DeviceRow({
     if (!focused && !hasNewerSubmission) setDraft(stored);
     if (submitted.current === stored) submitted.current = null;
   }
-  const activity = deviceActivityLabel(device);
+  const activity =
+    isPendingPairing(device) && device.pendingUntil != null
+      ? pendingPairingLabel(device.pendingUntil)
+      : deviceActivityLabel(device);
+  // Still valid and removable like any other; the mark only draws the eye.
+  // The device asking is in use right now, whatever its last stamp says.
+  const inactive = !isPendingPairing(device) && !device.isCurrent && isInactiveDevice(device);
   const icon = iconForDevice(device.label);
   const kind = icon === 'globe' ? 'Web Browser' : 'App';
   return (
@@ -519,9 +550,10 @@ function DeviceRow({
             />
           </View>
           {device.isCurrent ? <StatusPill quiet intent="ready" label="This device" /> : null}
+          {inactive ? <StatusPill quiet intent="needsSetup" label="Inactive" /> : null}
         </View>
-        <Text style={styles.navRowSubtitle}>
-          {activity !== undefined ? `${kind} · ${activity}` : kind}
+        <Text style={[styles.navRowSubtitle, inactive ? styles.navRowSubtitleStrong : null]}>
+          {kind} · {activity}
         </Text>
       </View>
       {device.isCurrent ? null : (

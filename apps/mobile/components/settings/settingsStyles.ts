@@ -146,6 +146,11 @@ export const settingsStyles = StyleSheet.create((theme) => ({
     color: theme.colors.textMuted,
     ...theme.typography.subtitle,
   },
+  // A subtitle that needs the reader's attention, such as a long-unused device.
+  navRowSubtitleStrong: {
+    color: theme.colors.text,
+    fontFamily: theme.fonts.semibold,
+  },
   navRowValue: {
     ...theme.typography.body,
     flexShrink: 1,
