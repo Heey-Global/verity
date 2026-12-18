@@ -1059,10 +1059,16 @@ drift_updater_verdict() {
 
 # The three things a host needs from an Updater on the morning after an upstream
 # change, and the ones neither incident had: it is still there, it is answering,
-# and the Server it owns is the one it found rather than a casualty. The last
-# one can only be asked once the Updater's recovery has reconciled that Server.
+# and the Server it owns is the one it found rather than a casualty.
+#
+# `await-verdict` additionally waits for the Updater's recovery to reconcile its
+# Server: the previous release BUILDS the Server there, so asking for it any
+# earlier races that build. The candidate is not held to it. It inherits a live
+# Server, and the previous Updater may have left behind the backup repair it
+# schedules at startup, which this fixture — no network, no database, no
+# Gateway — cannot carry through, so its recovery never returns a verdict here.
 expect_drift_updater_reconciled() {
-  local name="$1" updater_image="$2" message="$3" attempt sealed='' verdict=''
+  local name="$1" updater_image="$2" message="$3" await_verdict="${4:-}" attempt sealed='' verdict=''
   for attempt in $(seq 1 120); do
     if [[ "$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null)" != 'true' ]]; then
       echo "--- $name exited; its last words:" >&2
@@ -1071,6 +1077,10 @@ expect_drift_updater_reconciled() {
       exit 1
     fi
     if [[ -n "$sealed" ]] || sealed="$(drift_updater_deployment "$updater_image" 2>/dev/null)"; then
+      if [[ "$await_verdict" != 'await-verdict' ]]; then
+        echo "$name is serving its control boundary on the deployment sealed at $sealed"
+        return 0
+      fi
       verdict="$(drift_updater_verdict 2>/dev/null || true)"
       if [[ -n "$verdict" && "$verdict" != 'unknown' ]]; then
         echo "$name is serving its control boundary on the deployment sealed at $sealed (reconcile: $verdict)"
@@ -1121,7 +1131,8 @@ docker run --rm --user 0:0 --network none \
 start_drift_updater verity-smoke-drift-updater-previous "$previous_digest" \
   "$compose_dir/previous-updater.env"
 expect_drift_updater_reconciled verity-smoke-drift-updater-previous "$previous_digest" \
-  'the previous release could not run its OWN deployment, so this run cannot say anything about the candidate'
+  'the previous release could not run its OWN deployment, so this run cannot say anything about the candidate' \
+  await-verdict
 drift_server_before="$(expect_drift_server 'the previous release built no managed Server')"
 echo "the previous release's Server is $drift_server_before"
 
