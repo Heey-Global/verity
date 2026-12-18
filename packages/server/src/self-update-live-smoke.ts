@@ -129,7 +129,7 @@ import {
   CandidateReadinessError,
   dockerStandbyPromotion,
 } from './self-update/docker-in-place-cutover.js';
-import type { PreflightCheck, PreflightReport } from './self-update/preflight.js';
+import { preflightCheck, preflightReport } from './self-update/smoke-preflight-report.js';
 import { DEFAULT_READINESS_PROBE_URL } from './self-update/readiness-probe.js';
 import { MANAGED_GATEWAY_CONTROL_SOCKET } from './self-update/managed-gateway-control.js';
 import type { ManagedGatewayBackend, ManagedGatewayStatus } from './self-update/managed-gateway.js';
@@ -784,35 +784,6 @@ async function prepare(managedRoot: string): Promise<void> {
   );
   if (relay !== undefined) await publishStandbyState(managedRoot, null);
   process.stdout.write(`prepared generation ${String(journal.generation)} on ${targetDigest}\n`);
-}
-
-/**
- * The preflight report the failed container printed, recovered from its logs.
- *
- * `JSON.stringify(report, null, 2)` is the entrypoint's only stdout write, so
- * the document opens on a line that is exactly `{` and closes on one that is
- * exactly `}`. Anchoring on those keeps a brace inside some earlier log line
- * out of the parse.
- */
-function preflightReport(diagnostics: string): PreflightReport {
-  const lines = diagnostics.split('\n').map((line) => line.trimEnd());
-  const start = lines.lastIndexOf('{');
-  const end = lines.lastIndexOf('}');
-  if (start < 0 || end <= start) fail(`preflight failure carried no report:\n${diagnostics}`);
-  const body = lines.slice(start, end + 1).join('\n');
-  try {
-    return JSON.parse(body) as PreflightReport;
-  } catch (error) {
-    fail(`preflight report did not parse (${String(error)}):\n${body}`);
-  }
-}
-
-function preflightCheck(report: PreflightReport, name: string): PreflightCheck {
-  const check = report.checks.find((item) => item.name === name);
-  if (check === undefined) {
-    fail(`preflight report carries no ${name} check: ${JSON.stringify(report.checks)}`);
-  }
-  return check;
 }
 
 /** Which half of "database unavailable and schema incompatible" a run drives. */
@@ -1836,6 +1807,29 @@ async function cutoverStandbyFailsToResume(managedRoot: string): Promise<void> {
 }
 
 /**
+ * Resume the operation as a restarted Updater would: with an exchange that is
+ * present. Without one, a rollback cannot lift the journal-derived quiesce, and
+ * a commit cannot retire a predecessor that is still running. `outstanding`
+ * renews a quiesce an earlier stage asked for, since this driver only accepts
+ * acknowledgements of requests it made itself.
+ */
+async function resumeWithRelayStandby(
+  managedRoot: string,
+  client: DockerClient,
+  options: Omit<Parameters<typeof cutoverDeps>[1], 'standby'>,
+  outstanding?: { readonly generation: number },
+) {
+  const standby = smokeStandbyExchange(managedRoot, await relayContainer(client));
+  if (outstanding)
+    standby.exchange.request(generationOperationId(outstanding.generation), 'quiesced');
+  const state = await cutoverDeps(managedRoot, { ...options, standby: standby.exchange })
+    .then(resumeUpdateCutover)
+    .finally(() => standby.stop());
+  expect(!standby.failures.length, `standby publishing failed: ${String(standby.failures[0])}`);
+  return state;
+}
+
+/**
  * Finish the rollback the stage above could not, the way the Updater's next
  * start would (ADR 0008 D7/D9).
  *
@@ -1852,15 +1846,10 @@ async function cutoverRecoversRollback(managedRoot: string): Promise<void> {
   const before = await managedServer(client);
   expect(!before.running, 'this stage recovers a stopped Server; it is running');
 
-  const standby = smokeStandbyExchange(managedRoot, await relayContainer(client));
-  const state = await cutoverDeps(managedRoot, {
+  const state = await resumeWithRelayStandby(managedRoot, client, {
     readinessTimeoutMs: READINESS_TIMEOUT_MS,
-    standby: standby.exchange,
     standbyTimeoutMs: WITHHELD_STANDBY_TIMEOUT_MS, // nothing runs to acknowledge
-  })
-    .then(resumeUpdateCutover)
-    .finally(() => standby.stop());
-  expect(!standby.failures.length, `standby publishing failed: ${String(standby.failures[0])}`);
+  });
   expect(state.phase === 'rolled-back', `the resumed rollback settled in ${state.phase}`);
 
   const journal = await readUpdateJournal(managedRoot);
@@ -2230,15 +2219,22 @@ async function cutoverHaltsAt(managedRoot: string, point: HaltPoint): Promise<vo
 async function cutoverSurvivesActivationKill(managedRoot: string): Promise<void> {
   const targetDigest = required('VERITY_SMOKE_TARGET_DIGEST');
   const client = docker();
-  const candidateId = (await readUpdateJournal(managedRoot))?.candidate?.containerId;
-  if (candidateId === undefined) fail('the activation kill needs a prepared candidate');
+  const killed = await readUpdateJournal(managedRoot);
+  const candidateId = killed?.candidate?.containerId;
+  if (killed === null || candidateId === undefined)
+    fail('the activation kill needs a prepared candidate');
   expect(
     !(await client.inspectContainer(candidateId)).running,
     'this stage resumes a killed candidate; it is still running',
   );
 
-  const state = await resumeUpdateCutover(
-    await cutoverDeps(managedRoot, { readinessTimeoutMs: READINESS_TIMEOUT_MS }),
+  // The quiesced predecessor is still running. Left unretired, it would keep
+  // answering the next operation's key handoff against the live Server.
+  const state = await resumeWithRelayStandby(
+    managedRoot,
+    client,
+    { readinessTimeoutMs: READINESS_TIMEOUT_MS },
+    { generation: killed.generation },
   );
   expect(state.phase === 'committed', `the resumed cutover settled in ${state.phase}`);
 
@@ -2253,6 +2249,9 @@ async function cutoverSurvivesActivationKill(managedRoot: string): Promise<void>
   expect(after.running, 'the restarted candidate is not running');
   expect(after.image === targetDigest, `the restarted candidate runs ${String(after.image)}`);
   await expectNoScaffolding(client, 'the activation kill');
+  const predecessor = killed.previousContainerId;
+  const lingering = (await client.listContainers!()).some(({ id }) => id === predecessor);
+  expect(!lingering, `the commit left its quiesced predecessor ${String(predecessor)} running`);
   process.stdout.write(`committed ${candidateId} after a SIGKILL during activation\n`);
 }
 
