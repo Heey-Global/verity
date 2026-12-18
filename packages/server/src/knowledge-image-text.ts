@@ -49,6 +49,8 @@ export interface ImageTextJob {
   /** Path of the stored original, relative to `root`. */
   relativePath: string;
   bytes: Buffer;
+  /** Written once the model was asked, whatever it answered (see backfillImageText). */
+  attempt?: { marker: string; fingerprint: string } | undefined;
 }
 
 export interface ImageTextExtractorDeps {
@@ -95,13 +97,20 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
     const model = await deps.modelFor(job.projectId);
     // Omitting the model would let the query backend bypass the project's agent rule.
     if (model === undefined) throw new Error('No model is available for image text extraction');
-    const raw = await deps.query({
+    const asked = deps.query({
       prompt: IMAGE_TEXT_PROMPT,
       cwd: deps.cwd,
       signal: AbortSignal.timeout(IMAGE_TEXT_TIMEOUT_MS),
       attachments: [{ kind: 'image', mediaType, data: bytes.toString('base64') }],
       ...(model !== undefined ? { model } : {}),
     });
+    // Recorded after the call, so an image waiting in the queue at a restart is
+    // still read later, while one the model cannot read is not sent again.
+    const raw = await asked.finally(() =>
+      job.attempt
+        ? writeFile(job.attempt.marker, job.attempt.fingerprint).catch(() => undefined)
+        : undefined,
+    );
     const text = raw?.trim();
     // An empty answer is a failed call, not an image without text: record nothing.
     if (!text) throw new Error('Model returned no transcription');
@@ -127,6 +136,7 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
         projectId: job.projectId,
         root: job.root,
         relativePath: job.relativePath,
+        attempt: job.attempt,
       };
       tail = tail.then(() =>
         run(pending, mediaType).catch((error: unknown) => deps.onError?.(error, pending)),
@@ -140,6 +150,7 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/iu;
 const BACKFILL_MAX_IMAGES = 500;
 const BACKFILL_MAX_DEPTH = 12;
+const BACKFILL_MAX_ENTRIES = 50_000;
 /** Beside an image's `.text/` artifact: the backfill queued it once. */
 const BACKFILL_MARKER = '.image-text-backfill';
 
@@ -154,9 +165,9 @@ export async function backfillImageText(
   input: { projectId: string; root: string },
 ): Promise<number> {
   let queued = 0;
-  let seen = 0;
+  let visited = 0;
   const visit = async (relative: string, depth: number): Promise<void> => {
-    if (depth > BACKFILL_MAX_DEPTH || seen >= BACKFILL_MAX_IMAGES) return;
+    if (depth > BACKFILL_MAX_DEPTH || queued >= BACKFILL_MAX_IMAGES) return;
     let dir;
     try {
       dir = await opendir(join(input.root, relative));
@@ -164,35 +175,34 @@ export async function backfillImageText(
       return;
     }
     for await (const entry of dir) {
-      if (seen >= BACKFILL_MAX_IMAGES) break;
+      // Only queued images count toward the cap; the walk itself is bounded too.
+      if (queued >= BACKFILL_MAX_IMAGES || ++visited > BACKFILL_MAX_ENTRIES) break;
       if (entry.name.startsWith('.')) continue;
       const path = `${relative}/${entry.name}`;
       if (entry.isDirectory()) await visit(path, depth + 1);
       else if (entry.isFile() && IMAGE_FILE.test(entry.name)) {
-        seen++;
         const artifactPath = knowledgeExtractionPath(input.root, path);
         const artifact = await readFile(artifactPath, 'utf8').catch(() => '');
         if (artifact.includes(`\n## ${IMAGE_TEXT_HEADING}\n`)) continue;
-        // Tried once: an image the model cannot read is not sent again on every start.
-        const marker = `${artifactPath}${BACKFILL_MARKER}`;
         const info = await lstat(join(input.root, path)).catch(() => undefined);
         if (!info?.isFile() || info.size > IMAGE_TEXT_MAX_BYTES) continue;
         const bytes = await readFile(join(input.root, path)).catch(() => undefined);
-        // Keyed by content, so a later file at the same path is still read.
-        const fingerprint = bytes && createHash('sha256').update(bytes).digest('hex');
+        if (!bytes) continue;
+        // Asked once per content: an image the model cannot read is not sent again
+        // on every start, and a later file at the same path is still read.
+        const marker = `${artifactPath}${BACKFILL_MARKER}`;
+        const fingerprint = createHash('sha256').update(bytes).digest('hex');
         if ((await readFile(marker, 'utf8').catch(() => '')) === fingerprint) continue;
         if (
-          bytes &&
           extractor.enqueue({
             projectId: input.projectId,
             root: input.root,
             relativePath: path,
             bytes,
+            attempt: { marker, fingerprint },
           })
-        ) {
+        )
           queued++;
-          await writeFile(marker, fingerprint ?? '').catch(() => undefined);
-        }
       }
     }
   };

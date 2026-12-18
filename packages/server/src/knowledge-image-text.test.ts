@@ -176,3 +176,13 @@ it('tries an image the model cannot transcribe only once across starts', async (
   await writeFile(join(root, RELATIVE), other);
   expect(await backfillImageText(restarted.instance, { projectId: 'p1', root })).toBe(1);
 });
+
+it('still reads an image that was only queued when the server stopped', async () => {
+  await ingestKnowledgeBytes(root, RELATIVE, PNG);
+  // A queue that never runs, like one cut short by a restart.
+  expect(await backfillImageText({ enqueue: () => true }, { projectId: 'p1', root })).toBe(1);
+  const { instance, query } = extractor('Receipt');
+  expect(await backfillImageText(instance, { projectId: 'p1', root })).toBe(1);
+  await instance.idle();
+  expect(query).toHaveBeenCalledTimes(1);
+});
