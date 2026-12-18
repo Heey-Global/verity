@@ -32,7 +32,9 @@ export function createServerWikiProposals(app: FastifyInstance, ctx: ServerConte
       ? undefined
       : new WikiConflicts(
           // Reading or resolving never creates a project's knowledge folder.
-          (projectId) => Promise.resolve(projectKnowledgeDir(dataRoot, projectId)),
+          // Project ids are plain names; encoding keeps one a single path segment.
+          (projectId) =>
+            Promise.resolve(projectKnowledgeDir(dataRoot, encodeURIComponent(projectId))),
           // Other open clients read the Wiki's To review and the page again.
           (projectId) =>
             resources.invalidate(`/projects/${encodeURIComponent(projectId)}/knowledge/proposals`),

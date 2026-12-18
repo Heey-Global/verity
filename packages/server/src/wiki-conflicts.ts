@@ -136,7 +136,9 @@ export class WikiConflicts {
           await extractKnowledgeFile(root, page).catch(() => undefined);
         }
       } else if (!conflict.deletion) {
-        const proposedBytes = await raw(`Conflicts/${id}/proposed/${basename(conflict.path)}`);
+        const proposedBytes = await raw(
+          `Conflicts/${encodeURIComponent(id)}/proposed/${basename(conflict.path)}`,
+        );
         if (proposedBytes) await this.remember(wiki, conflict.path, proposedBytes);
       }
       await this.discard(wiki, id);
@@ -151,7 +153,8 @@ export class WikiConflicts {
 
   private async read(wiki: string, id: string): Promise<WikiConflict> {
     if (!CONFLICT_ID.test(id)) throw new WikiConflictError(404, 'conflict not found');
-    const recordPath = `Conflicts/${id}/conflict.json`;
+    // The id is checked against a hex pattern; encoding keeps it one path segment.
+    const recordPath = `Conflicts/${encodeURIComponent(id)}/conflict.json`;
     const raw = await readDocument(wiki, recordPath, false, 16_384).catch(() => undefined);
     if (raw === undefined) throw new WikiConflictError(404, 'conflict not found');
     let record: { path?: unknown; workspace?: unknown; deletion?: unknown };
@@ -167,7 +170,7 @@ export class WikiConflicts {
     const deletion = record.deletion === true;
     const proposed = deletion
       ? { bytes: undefined as Buffer | undefined, tooLarge: undefined }
-      : await readVersion(wiki, `Conflicts/${id}/proposed/${basename(path)}`);
+      : await readVersion(wiki, `Conflicts/${encodeURIComponent(id)}/proposed/${basename(path)}`);
     const current = await readVersion(wiki, path);
     const proposedBytes = proposed.bytes;
     const currentBytes = current.bytes;
@@ -252,7 +255,7 @@ export class WikiConflicts {
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
     );
     try {
-      await rm(`/proc/self/fd/${String(handle.fd)}/${id}`, { recursive: true });
+      await rm(`/proc/self/fd/${String(handle.fd)}/${encodeURIComponent(id)}`, { recursive: true });
     } finally {
       await handle.close();
     }
