@@ -739,6 +739,14 @@ settled_seal_count() {
   echo "$got"
 }
 
+# The relay's log without its acknowledgement stamps. The relay prints one for
+# every standby poll, four a second, so a plain tail of it held nothing but
+# those and hid the handoff and standby-state lines that say why a seal is late.
+relay_diagnostics() {
+  docker logs --tail=5000 verity-smoke-handoff-relay 2>&1 |
+    grep -v '^standby-ack ' | tail -n 120 || true
+}
+
 wait_for_new_seal() {
   local base="$1" got=''
   for attempt in $(seq 1 60); do
@@ -748,7 +756,7 @@ wait_for_new_seal() {
       return 0
     fi
     if [[ "$attempt" -eq 60 ]]; then
-      docker logs --tail=120 verity-smoke-handoff-relay >&2 || true
+      relay_diagnostics >&2
       docker logs --tail=120 "$server" >&2 || true
       # The standby too, and never only the pair above. The outgoing Server has
       # nothing to seal to until the standby publishes its offer, so a run that
@@ -801,7 +809,7 @@ expect_agent_seed() {
   local container="$1" version="$2" image="$3" want="$4" got=''
   got="$(agent_seed_state "$container" "$version" "$image" || true)"
   if [[ "$got" != "$want" ]]; then
-    docker logs --tail=120 verity-smoke-handoff-relay >&2 || true
+    relay_diagnostics >&2
     echo "expected $container to report the agent seed as '$want', got '$got'" >&2
     exit 1
   fi
