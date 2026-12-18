@@ -119,17 +119,18 @@ it('extracts Word paragraphs and spreadsheet rich strings with stable worksheet 
   ]);
 });
 
-it('processes sources that arrive together one after another instead of refusing them', async () => {
-  // The original is stored before processing; a refusal left it without
-  // derived text and without telling the Wiki about it.
-  const results = await Promise.all(
+it('processes a source that arrives while another runs, and refuses one more', async () => {
+  // The original is stored before processing; a refusal left it without derived
+  // text. A second source waits its turn; past that, the caller is told to retry
+  // rather than held open longer than two worker runs.
+  const settled = await Promise.allSettled(
     ['a', 'b', 'c'].map((name) =>
       processKnowledgeSource(`${name}.bin`, Buffer.from([0, 1, 2, name.charCodeAt(0)])),
     ),
   );
-  expect(results.map((result) => result.processingState)).toEqual([
+  expect(settled.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled', 'rejected']);
+  // The queue moves on: a later source is processed again.
+  expect((await processKnowledgeSource('d.bin', Buffer.from([0, 1, 2]))).processingState).toBe(
     'unsupported',
-    'unsupported',
-    'unsupported',
-  ]);
+  );
 });

@@ -94,6 +94,25 @@ describe('Wiki edit conflicts', () => {
     ).toBeGreaterThan(0);
   });
 
+  it('keeps the page for a proposed deletion when asked, and clears the record', async () => {
+    const { conflicts, id, wiki } = await conflicted(null);
+    const conflict = await conflicts.get('p', id);
+    await conflicts.resolve('p', id, 'current', conflict.current!.version);
+    expect(await readFile(join(wiki, 'topics', 'page.md'), 'utf8')).toBe('from the Wiki');
+    await expect(readdir(join(wiki, 'Conflicts'))).rejects.toThrow();
+  });
+
+  it('treats text that does not survive UTF-8 as binary instead of saving it changed', async () => {
+    const { conflicts, id, wiki } = await conflicted();
+    const proposed = join(wiki, 'Conflicts', id, 'proposed', 'page.md');
+    await writeFile(proposed, Buffer.from('caf\xe9 au lait', 'latin1'));
+    const conflict = await conflicts.get('p', id);
+    expect(conflict.binary).toBe(true);
+    await expect(
+      conflicts.resolve('p', id, 'proposed', conflict.current!.version),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
   it('refuses ids that are not conflict records', async () => {
     const { conflicts } = await conflicted();
     await expect(conflicts.get('p', '../decisions')).rejects.toMatchObject({ status: 404 });

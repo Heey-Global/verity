@@ -126,7 +126,7 @@ export class WikiConflicts {
           }
           await extractKnowledgeFile(root, page).catch(() => undefined);
         }
-      } else {
+      } else if (!conflict.deletion) {
         const proposedBytes = await raw(`Conflicts/${id}/proposed/${basename(conflict.path)}`);
         if (proposedBytes) await this.remember(wiki, conflict.path, proposedBytes);
       }
@@ -164,11 +164,14 @@ export class WikiConflicts {
     const currentBytes = current.bytes;
     // A side that is not text, or too large to compare here, keeps the conflict
     // out of the app: its versions could only be kept as text, mangling them.
+    // Text the app can show and save back unchanged: UTF-8 that round-trips.
+    const plainText = (bytes: Buffer) =>
+      isProbablyText(bytes) && Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes);
     const binary =
       proposed.tooLarge === true ||
       current.tooLarge === true ||
-      (proposedBytes !== undefined && !isProbablyText(proposedBytes)) ||
-      (currentBytes !== undefined && !isProbablyText(currentBytes));
+      (proposedBytes !== undefined && !plainText(proposedBytes)) ||
+      (currentBytes !== undefined && !plainText(currentBytes));
     const session =
       typeof record.workspace === 'string'
         ? /(?:^|\/)code-([A-Za-z0-9_-]+)$/u.exec(record.workspace)?.[1]
@@ -215,18 +218,19 @@ export class WikiConflicts {
       );
     }
     try {
-      await addFileHistoryVersion(slot.directoryPath, slot.name, content);
+      const target = `${slot.directoryPath}/${slot.name}`;
       if (remove !== undefined) {
-        const target = `${slot.directoryPath}/${slot.name}`;
         const now = await readFile(target).catch(() => undefined);
-        // Checked again at the pinned file: nothing saved meanwhile is deleted unseen.
+        // Checked again at the pinned file, before anything is written: nothing
+        // saved meanwhile is deleted unseen, and a refusal leaves no stray version.
         if (now === undefined || fileVersion(now) !== remove)
           throw new WikiConflictError(
             409,
             'The page changed since the conflict was opened. Reload.',
           );
-        if ((await lstat(target)).isFile()) await unlink(target);
       }
+      await addFileHistoryVersion(slot.directoryPath, slot.name, content);
+      if (remove !== undefined && (await lstat(target)).isFile()) await unlink(target);
     } finally {
       await slot.close();
     }
