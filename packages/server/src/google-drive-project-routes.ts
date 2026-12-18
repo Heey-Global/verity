@@ -67,6 +67,8 @@ export interface ProjectGoogleDriveRouteDeps {
   googleAccessToken(accountId?: string): Promise<string | undefined>;
   googleAccountIdentity?(accountId?: string): Promise<string | undefined>;
   dataRoot?: string;
+  /** Tells the Wiki that a source arrived; best effort, never fails the import. */
+  noteSource?(projectId: string, path: string, title: string): Promise<void>;
 }
 
 export class GoogleDriveFolderAuthorityError extends Error {}
@@ -416,6 +418,7 @@ export function registerProjectGoogleDriveRoutes(
       await writeReferenceDocFile(importsDir, fileName, bytes);
       await chmod(`${importsDir}/${fileName}`, 0o644);
       await extractKnowledgeFile(root, `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`);
+      await deps.noteSource?.(id, `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`, file.name);
       return { path: `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`, fileName };
     },
   );

@@ -58,6 +58,14 @@ const isSkipped = (files: Versions, path: string) =>
     .split('/')
     .some((_, index, parts) => files[parts.slice(0, index + 1).join('/')] === skippedVersion);
 const oversizedVersion = 'snapshot-too-large';
+/**
+ * Wiki paths no working copy may change: decision records are written only by
+ * the decision tool, and conflict records only by publication and the app.
+ */
+const PROTECTED_FOLDERS = new Set(['decisions', 'Conflicts']);
+const isProtectedPath = (path: string) => PROTECTED_FOLDERS.has(path.split('/')[0] ?? '');
+/** The Wiki's change log only grows: entries are appended, never rewritten. */
+const APPEND_ONLY = 'log.md';
 const isOversized = (error: unknown) =>
   (error as NodeJS.ErrnoException).code === 'DOCUMENT_SNAPSHOT_TOO_LARGE';
 
@@ -528,9 +536,9 @@ export class DocumentWorkspace {
     return copied;
   }
 
-  async publish(): Promise<{ changed: string[]; conflicts: string[] }> {
+  async publish(): Promise<{ changed: string[]; conflicts: string[]; restored: string[] }> {
     const release = await acquireKnowledgeMutationLock(dirname(this.documents));
-    const result = { changed: [] as string[], conflicts: [] as string[] };
+    const result = { changed: [] as string[], conflicts: [] as string[], restored: [] as string[] };
     try {
       const state = await this.state();
       await this.recover(state);
@@ -550,6 +558,7 @@ export class DocumentWorkspace {
         if ((bytes === undefined ? null : digest(bytes)) !== next)
           throw new Error(`document changed during publication: ${path}`);
         let current: Buffer | undefined;
+        let structural = false;
         try {
           current = await readDocument(this.documents, path);
         } catch (error) {
@@ -564,15 +573,31 @@ export class DocumentWorkspace {
             throw error;
           // File/directory collisions are conflicts, never recursive replacements.
           current = Buffer.from('directory conflict');
+          structural = true;
+        }
+        if (!structural && isProtectedPath(path)) {
+          // Put the published record back instead of publishing over it.
+          await this.replace(this.view, path, current);
+          if (current === undefined) delete state.files[path];
+          else state.files[path] = digest(current);
+          await this.save(state);
+          result.restored.push(path);
+          continue;
         }
         const head = current === undefined ? null : digest(current);
+        // An edit to the log that does not only append is a conflict, like any
+        // edit made against an outdated version.
+        const rewritesLog =
+          path === APPEND_ONLY &&
+          current !== undefined &&
+          (bytes === undefined || !bytes.subarray(0, current.length).equals(current));
         if (head === next) {
           if (next === null) delete state.files[path];
           else state.files[path] = next;
           await this.save(state);
           continue;
         }
-        if (head !== base) {
+        if (head !== base || rewritesLog) {
           const id = digest(Buffer.from(JSON.stringify([this.view, path, base, next, head]))).slice(
             0,
             24,
@@ -600,6 +625,15 @@ export class DocumentWorkspace {
                 bytes,
               );
             await this.replace(this.documents, recordPath, Buffer.from(JSON.stringify(note)));
+          }
+          // The proposed text now lives in the conflict record. Bring the working
+          // copy up to the current version so the conflict is reported once and
+          // does not come back after someone resolves it.
+          if (!structural) {
+            await this.replace(this.view, path, current);
+            if (current === undefined) delete state.files[path];
+            else state.files[path] = head!;
+            await this.save(state);
           }
           result.conflicts.push(recordPath);
           continue;

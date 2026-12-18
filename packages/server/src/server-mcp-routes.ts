@@ -127,7 +127,7 @@ import { createVulnerabilityScanService } from './vulnerability-scan.js';
 import { createVulnerabilityTool } from './vulnerability-tool.js';
 import { createNetworkStatusTool } from './network-status-tool.js';
 import { PROJECT_SESSION_STANDING_TOOLS } from './session-standing-tools.js';
-import type { WikiProposals } from './wiki-proposals.js';
+import { wikiProposalToolResult, type WikiProposals } from './wiki-proposals.js';
 export interface ServerMcpRouteDeps {
   deps: ServerDeps;
   /** Absent without a knowledge folder; proposing then fails like other knowledge writes. */
@@ -1703,12 +1703,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
                 sessionId: input.sessionId,
                 turnId: input.turnId,
               });
-              return {
-                proposalId: result.proposal?.id ?? null,
-                proposed: result.proposal?.changes.map((change) => change.path) ?? [],
-                skipped: result.skipped,
-                status: result.proposal ? 'awaiting_review' : 'nothing_new',
-              };
+              return wikiProposalToolResult(input.projectId, result);
             }
             if (request.operation === 'create_source_folder')
               return createProjectSourceFolder(deps.dataRoot, input.projectId, request);

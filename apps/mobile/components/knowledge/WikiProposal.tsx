@@ -4,7 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { proposalPassages, type ProposalPassage } from '../../lib/wikiProposalDiff';
+import {
+  proposalPassages,
+  type ProposalPassage as ProposalPassageParts,
+} from '../../lib/wikiProposalDiff';
 import { SettingsScaffold } from '../settings/SettingsChrome';
 import { Button, Group, Row, SectionHeader, Text, ToggleRow, useConfirm } from '../ui';
 import { pushKnowledge, type KnowledgeScope } from './knowledgeScope';
@@ -16,13 +19,20 @@ import { catalogTitle, wikiDayInline } from './WikiViews';
 const PASSAGES_SHOWN = 4;
 
 /** One passage of a page: what it replaces, then what it becomes. */
-function Passage({ passage }: { passage: ProposalPassage }) {
+export function ProposalPassage({
+  passage,
+  labels = { before: 'Before', after: 'After' },
+}: {
+  passage: ProposalPassageParts;
+  /** How the two sides are named, e.g. Current and Proposed for a conflict. */
+  labels?: { before: string; after: string };
+}) {
   return (
     <View style={styles.passage}>
       {passage.before !== undefined ? (
         <>
           <Text variant="footnote" tone="muted">
-            {passage.after !== undefined ? 'Before' : 'Removed'}
+            {passage.after !== undefined ? labels.before : 'Removed'}
           </Text>
           <Text variant="bodySmall" tone="muted">
             {passage.before}
@@ -32,7 +42,7 @@ function Passage({ passage }: { passage: ProposalPassage }) {
       {passage.after !== undefined ? (
         <>
           <Text variant="footnote" tone="muted">
-            {passage.before !== undefined ? 'After' : 'New'}
+            {passage.before !== undefined ? labels.after : 'New'}
           </Text>
           <Text variant="bodySmall">{passage.after}</Text>
         </>
@@ -318,7 +328,7 @@ export function WikiProposalScreen({
                 )}
                 {(expanded.has(change.path) ? passages : passages.slice(0, PASSAGES_SHOWN)).map(
                   (passage, position) => (
-                    <Passage key={position} passage={passage} />
+                    <ProposalPassage key={position} passage={passage} />
                   ),
                 )}
                 {spacing ? (

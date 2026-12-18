@@ -259,7 +259,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     fixPullRequest: (session) => sessionPrCache.get(session),
   });
 
-  const { projectActivity, isProjectBusy } = createServerProjectSandboxRuntime(ctx);
+  const { projectActivity } = createServerProjectSandboxRuntime(ctx);
   const {
     storeAgentCredentials,
     persistPersonal,
@@ -605,7 +605,13 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   installWikiMaintenance(app, ctx, {
     spawn: sessionCreate.spawn,
-    isProjectBusy,
+    // Only agents at work make maintenance wait; a running dev server or a
+    // shared preview kept the Wiki of an active project from ever being maintained.
+    isProjectBusy: async (projectId) =>
+      (await projectActivity(projectId)).observations.some(
+        // Sessions that could not be read count as working, to be safe.
+        (observation) => observation.reason === 'turn' || observation.source === 'sessions',
+      ),
     wikiMaintenanceSessions,
   });
 

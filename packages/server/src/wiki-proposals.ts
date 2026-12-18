@@ -147,6 +147,23 @@ function wikiLogEntry(proposal: WikiProposal, applied: readonly string[]): strin
   ].join('\n');
 }
 
+/**
+ * What the agent's `propose_wiki` call answers. The project lets the chat open
+ * the proposal for review where it was made.
+ */
+export function wikiProposalToolResult(
+  projectId: string,
+  result: { proposal: WikiProposal | null; skipped: string[] },
+) {
+  return {
+    proposalId: result.proposal?.id ?? null,
+    projectId,
+    proposed: result.proposal?.changes.map((change) => change.path) ?? [],
+    skipped: result.skipped,
+    status: result.proposal ? 'awaiting_review' : 'nothing_new',
+  };
+}
+
 /** Proposals of every project, as files under `<dataRoot>/wiki-proposals/<project>/`. */
 export class WikiProposals {
   constructor(

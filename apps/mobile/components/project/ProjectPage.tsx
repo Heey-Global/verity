@@ -19,6 +19,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { useInboxFeed } from '../home/HomeInbox';
 import { KnowledgeColumn } from '../knowledge/KnowledgeBrowser';
+import { useWikiToReview } from '../knowledge/useWikiToReview';
 import { useKnowledgePane } from '../knowledge/KnowledgePane';
 import {
   folderIcon,
@@ -473,6 +474,7 @@ function ProjectContent({
 }) {
   const id = detail.project.id;
   const severe = security !== undefined && security.severe > 0;
+  const toReview = useWikiToReview(client, id);
   return (
     <Group>
       {(['insights', 'sources'] as const).map((area) => (
@@ -481,6 +483,10 @@ function ProjectContent({
           leading={{ icon: folderIcon(area) }}
           title={folderTitle(scope, area)}
           subtitle={folderSubtitle(scope, area)}
+          // The only signal for proposals and conflicts: quiet, no push, no Home item.
+          {...(area === 'insights' && toReview > 0
+            ? { trailing: <StatusTag intent="action" label={`${String(toReview)} to review`} /> }
+            : {})}
           navigates
           onPress={() => onOpenKnowledge(area)}
         />

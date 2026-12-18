@@ -118,3 +118,18 @@ it('extracts Word paragraphs and spreadsheet rich strings with stable worksheet 
     { label: 'xl/worksheets/sheet1.xml', text: 'A1: First cell\nB1: Second' },
   ]);
 });
+
+it('processes sources that arrive together one after another instead of refusing them', async () => {
+  // The original is stored before processing; a refusal left it without
+  // derived text and without telling the Wiki about it.
+  const results = await Promise.all(
+    ['a', 'b', 'c'].map((name) =>
+      processKnowledgeSource(`${name}.bin`, Buffer.from([0, 1, 2, name.charCodeAt(0)])),
+    ),
+  );
+  expect(results.map((result) => result.processingState)).toEqual([
+    'unsupported',
+    'unsupported',
+    'unsupported',
+  ]);
+});

@@ -20,6 +20,12 @@ export const WIKI_MAINTENANCE_RULES = {
   sleepingCount: 20,
   /** Occasions of a project without a Wiki are discarded after this long. */
   noWikiRetentionMs: 30 * DAY_MS,
+  /**
+   * How long past its settle time the oldest occasion may wait before a run
+   * starts even though agents keep working and new occasions keep arriving. A
+   * busy project otherwise never got a run: something is almost always active.
+   */
+  overdueMs: 12 * HOUR_MS,
 } as const;
 
 const PASS_INTERVAL_MS = 15 * 60 * 1000;
@@ -41,6 +47,12 @@ export const WIKI_MAINTENANCE_PROMPT =
   'Change no file, do not leave plan mode or present a plan, and ask no questions. ' +
   'End with one short sentence on what you proposed.\n\n' +
   WIKI_MAINTENANCE_SKILL;
+
+/** What the app shows a project's maintenance waiting for (see `waitingReason`). */
+export type WikiMaintenanceWaitReason =
+  | Exclude<Extract<WikiMaintenanceDecision, { run: false }>['reason'], 'nothing_open'>
+  | 'no_wiki'
+  | 'could_not_start';
 
 export type WikiMaintenanceDecision =
   | { run: true }
@@ -64,10 +76,12 @@ export function decideWikiMaintenance(input: {
   const rules = WIKI_MAINTENANCE_RULES;
   if (pending.count === 0 || pending.newestAt === null || pending.oldestAt === null)
     return { run: false, reason: 'nothing_open' };
+  const overdue = now - pending.oldestAt.getTime() >= rules.settleMs + rules.overdueMs;
   // A paused, failed or still provisioning project is never woken for its Wiki.
   if (input.state !== 'active' && input.state !== 'sleeping')
     return { run: false, reason: 'state' };
-  if (now - pending.newestAt.getTime() < rules.settleMs) return { run: false, reason: 'settling' };
+  if (!overdue && now - pending.newestAt.getTime() < rules.settleMs)
+    return { run: false, reason: 'settling' };
   if (input.lastRunAt !== null && now - input.lastRunAt.getTime() < rules.minIntervalMs)
     return { run: false, reason: 'interval' };
   if (
@@ -76,7 +90,7 @@ export function decideWikiMaintenance(input: {
     pending.count < rules.sleepingCount
   )
     return { run: false, reason: 'sleeping' };
-  if (input.busy) return { run: false, reason: 'busy' };
+  if (input.busy && !overdue) return { run: false, reason: 'busy' };
   return { run: true };
 }
 
@@ -116,6 +130,8 @@ export function startWikiMaintenanceTrigger(
     const project = await deps.store.getProject(projectId);
     if (!project || project.hiddenAt !== null || project.kind === 'control_plane') return;
     const at = now();
+    const waiting = (reason: WikiMaintenanceWaitReason | 'nothing_open' | null) =>
+      deps.store.wikiMaintenance.noteWaiting(projectId, reason, new Date(at));
     if (!(await deps.hasWiki(projectId))) {
       const discarded = await deps.store.wikiOccasions.discardOpenBefore(
         projectId,
@@ -123,14 +139,19 @@ export function startWikiMaintenanceTrigger(
       );
       if (discarded > 0)
         deps.log.info({ projectId, discarded }, 'wiki occasions discarded: no Wiki set up');
-      return;
+      return await waiting('no_wiki');
     }
     const pending = await deps.store.wikiOccasions.pending(projectId);
     const previous = (await deps.store.wikiMaintenance.get(projectId))?.lastRunAt ?? null;
     const base = { state: project.state, pending, lastRunAt: previous, now: at };
     // The busy probe lists every session, so it runs only once nothing else says wait.
-    if (!decideWikiMaintenance({ ...base, busy: false }).run) return;
-    if (!decideWikiMaintenance({ ...base, busy: await deps.isProjectBusy(projectId) }).run) return;
+    const unhurried = decideWikiMaintenance({ ...base, busy: false });
+    if (!unhurried.run) return await waiting(unhurried.reason);
+    const decision = decideWikiMaintenance({
+      ...base,
+      busy: await deps.isProjectBusy(projectId),
+    });
+    if (!decision.run) return await waiting(decision.reason);
     const claimedAt = new Date(at);
     const claimed = await deps.store.wikiMaintenance.claimRun(
       projectId,
@@ -148,6 +169,7 @@ export function startWikiMaintenanceTrigger(
           'wiki maintenance run started',
         );
       else deps.log.warn({ projectId, sessionId }, 'wiki maintenance run could not start');
+      await waiting(started ? null : 'could_not_start');
     } finally {
       // A run that never started must not hold the interval for 20 hours.
       if (!started) await deps.store.wikiMaintenance.releaseRun(projectId, claimedAt, previous);

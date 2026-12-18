@@ -129,6 +129,26 @@ const knowledgeSourceBundleSchema = z.object({
 });
 
 /** Knowledge resources share the facade's authenticated request transport. */
+const wikiMaintenanceStatusSchema = z.object({
+  lastRunAt: z.string().nullable(),
+  open: z.number().int().nonnegative(),
+  waitingReason: z.string().nullable(),
+  waitingSince: z.string().nullable(),
+});
+export type WikiMaintenanceStatus = z.infer<typeof wikiMaintenanceStatusSchema>;
+
+const wikiConflictSchema = z.object({
+  id: z.string(),
+  path: z.string(),
+  current: z.object({ content: z.string(), version: z.string() }).nullable(),
+  proposed: z.string().nullable(),
+  deletion: z.boolean(),
+  binary: z.boolean(),
+  sessionId: z.string().optional(),
+  createdAt: z.string(),
+});
+export type WikiConflict = z.infer<typeof wikiConflictSchema>;
+
 export class KnowledgeClient {
   constructor(
     private readonly request: (path: string, init: TransportRequestInit) => Promise<Response>,
@@ -407,6 +427,47 @@ export class KnowledgeClient {
         return null;
       throw err;
     }
+  }
+
+  /** How the project's Wiki maintenance is doing, or null from a server without the status. */
+  async getWikiMaintenance(projectId: string): Promise<WikiMaintenanceStatus | null> {
+    try {
+      const res = await this.request(
+        `/projects/${encodeURIComponent(projectId)}/knowledge/maintenance`,
+        { method: 'GET' },
+      );
+      return wikiMaintenanceStatusSchema.parse(await res.json());
+    } catch (err) {
+      if (err instanceof VerityApiError && err.status === 404 && err.message === 'Not Found')
+        return null;
+      throw err;
+    }
+  }
+
+  /** An edit conflict with both versions of the page. */
+  async getWikiConflict(projectId: string, conflictId: string): Promise<WikiConflict> {
+    const res = await this.request(
+      `/projects/${encodeURIComponent(projectId)}/knowledge/conflicts/${encodeURIComponent(conflictId)}`,
+      { method: 'GET' },
+    );
+    return wikiConflictSchema.parse(await res.json());
+  }
+
+  /** Keeps one version as the page; `version` is the page version that was shown. */
+  async resolveWikiConflict(
+    projectId: string,
+    conflictId: string,
+    keep: 'current' | 'proposed',
+    version: string | null,
+  ): Promise<void> {
+    await this.request(
+      `/projects/${encodeURIComponent(projectId)}/knowledge/conflicts/${encodeURIComponent(conflictId)}/resolve`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ keep, version }),
+      },
+    );
   }
 
   /** One proposal with each page's proposed and current text. */

@@ -25,6 +25,7 @@ import {
 } from './knowledgeScope';
 import { useKnowledgeExplorer } from './useKnowledgeExplorer';
 import { useWikiCatalog } from './useWikiCatalog';
+import { useWikiMaintenance } from './useWikiMaintenance';
 import { useWikiProposals } from './useWikiProposals';
 import { startWikiSetup, type WikiSetupMode } from './WikiGuide';
 import { WikiDecisions, WikiHome, WikiTopicPages } from './WikiViews';
@@ -83,11 +84,18 @@ export function KnowledgeFolder({
     client,
     scope.kind === 'project' && folder === WIKI ? scope.projectId : null,
   );
+  const maintenance = useWikiMaintenance(
+    client,
+    scope.kind === 'project' && folder === WIKI ? scope.projectId : null,
+  );
   const open = {
     folder: onOpenFolder,
     file: onOpenFile,
     ...(scope.kind === 'project'
-      ? { proposal: (id: string) => pushKnowledge(scope, { proposal: id }) }
+      ? {
+          proposal: (id: string) => pushKnowledge(scope, { proposal: id }),
+          conflict: (id: string) => pushKnowledge(scope, { conflict: id }),
+        }
       : {}),
   };
   const [directory, setDirectory] = useState<SessionDirectory>();
@@ -247,6 +255,7 @@ export function KnowledgeFolder({
               proposals={(proposals ?? []).filter((proposal) =>
                 proposal.changes.some((change) => change.status === 'pending'),
               )}
+              maintenance={maintenance}
               {...(scope.kind === 'project'
                 ? { setup: (mode: WikiSetupMode) => startWikiSetup(scope.projectId, mode) }
                 : {})}

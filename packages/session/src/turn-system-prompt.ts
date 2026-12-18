@@ -74,7 +74,7 @@ const FORGE_CODE_PERMISSION_SYSTEM_PROMPT =
   'A push or pull-request change refused with 403 can mean the person you work for lacks the Code permission: gh and API responses name it, while git push shows only the 403. Do not retry or work around that refusal: tell them their changes stay in this session for a project member with Code permission to add.';
 
 const WIKI_RULE =
-  'Edit the Wiki only on explicit request or confirmation of the concrete change. Verity automatically publishes the working copy after the turn.';
+  'Edit the Wiki only on explicit request or confirmation of the concrete change; Verity then publishes those edits after the turn. Decision records, Conflicts/ and rewrites of log.md are never published from the working copy.';
 
 const LOCAL_COMMIT_RULE =
   'Local commits save checkpoints without code review. The commit hook scans for secrets.';

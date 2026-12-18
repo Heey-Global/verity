@@ -8,12 +8,13 @@ import { useProjectAccess } from '../../../lib/useProjectAccess';
 import { projectIdParam } from '../../../lib/useProjectDetail';
 
 export default function ProjectKnowledgeScreen() {
-  const { id, folder, file, path, proposal, edit } = useLocalSearchParams<{
+  const { id, folder, file, path, proposal, conflict, edit } = useLocalSearchParams<{
     id: string | string[];
     folder?: string;
     file?: string;
     path?: string;
     proposal?: string;
+    conflict?: string;
     edit?: string;
   }>();
   const projectId = projectIdParam(id);
@@ -32,6 +33,7 @@ export default function ProjectKnowledgeScreen() {
       file={file ?? path}
       edit={edit === '1'}
       proposal={proposal}
+      conflict={conflict}
     />
   );
 }

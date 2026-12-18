@@ -216,7 +216,8 @@ export function knowledgeBacklinks(client: VerityClient, scope: KnowledgeScope, 
  *  header's back arrow and the swipe go up exactly one level. */
 export function pushKnowledge(
   scope: KnowledgeScope,
-  target: { folder: string } | { file: string; edit?: '1' } | { proposal: string },
+  target:
+    { folder: string } | { file: string; edit?: '1' } | { proposal: string } | { conflict: string },
 ) {
   if (scope.kind === 'shared') {
     router.push({ pathname: '/settings/shared-knowledge', params: target });

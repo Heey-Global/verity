@@ -815,6 +815,8 @@ export {
   type KnowledgeRevision,
   type KnowledgeGrant,
   type KnowledgeExport,
+  type WikiConflict,
+  type WikiMaintenanceStatus,
 } from './api.js';
 
 export { calendarChangeSummary, type CalendarChangeSummary } from './ui/calendarChangeSummary.js';
@@ -932,6 +934,7 @@ export type {
 } from './audit.js';
 
 export { qaAssignmentView } from './ui/qaAssignment.js';
+export { wikiProposalToolView, type WikiProposalToolView } from './ui/wikiProposalTool.js';
 export type {
   ProjectQAMetrics,
   ProjectQASummary,

@@ -203,7 +203,7 @@ describe.each(['github', 'forgejo', 'local', 'documents'] as const)(
           /unless repository instructions say otherwise|follow the repository/,
         );
         expect(prompt).toContain(
-          'Edit the Wiki only on explicit request or confirmation of the concrete change. Verity automatically publishes the working copy after the turn.',
+          'Edit the Wiki only on explicit request or confirmation of the concrete change; Verity then publishes those edits after the turn. Decision records, Conflicts/ and rewrites of log.md are never published from the working copy.',
         );
         expect(prompt).not.toContain('Push + PR');
         if (host === 'documents') {

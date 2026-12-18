@@ -55,7 +55,10 @@ project overview through its authenticated turn broker. Managed updates reconcil
 these mounts; legacy Compose deployments receive them when the updated stack is applied.
 
 Agents change Wiki content only when the user explicitly asks or confirms the concrete
-change. When their work produces a durable, reusable conclusion grounded in project
+change; Verity then publishes those edits from the session's working copy after the
+turn. Publication never takes changes to `decisions/` (recorded only through the decision
+tool) or `Conflicts/` (resolved in the app) and puts them back in the working copy; a
+`log.md` that does not only grow at its end becomes an edit conflict. When their work produces a durable, reusable conclusion grounded in project
 sources, they offer it as a Wiki change and ask. They prefer updating an existing
 insight, cite relevant source paths, and mark uncertainty. They ask before preserving sensitive
 personal information or a disputed interpretation. Routine progress, transient state,
@@ -100,8 +103,14 @@ Before each turn, unchanged working-copy files refresh from canonical Documents.
 After the turn, Verity compares edits with their base versions and publishes each
 file atomically. Explorer edits use the same server-side lock and version checks.
 Concurrent edits, deletions and binary changes preserve the canonical version and
-put proposals under Documents → Conflicts. Inspect both versions before resolving
-a conflict by editing the canonical document.
+put proposals under Documents → Conflicts. The session's working copy then shows the
+canonical version again, so a conflict is recorded once and does not come back after
+it is resolved. In the Wiki, To review opens each conflict with both versions side by
+side: Keep current or Use proposed (for a deletion, Delete page) resolves it, keeps
+the other version in the page's history and removes the record
+(`GET /projects/:id/knowledge/conflicts/:conflictId`, `POST …/resolve` with the page
+version that was shown; a page changed since is refused). Resolving needs the right
+to edit the project's knowledge.
 
 The Documents tab also opens session working copies and marks whether the current
 session is running or has unpublished edits. Deleting a session retains its working
@@ -214,7 +223,8 @@ log never names fall back to their file age.
 ## Wiki maintenance occasions
 
 The server notes what a project's Wiki may need to reflect, once per item, in
-`wiki_occasions`: an imported or uploaded source, a filed meeting transcript, a
+`wiki_occasions`: a source imported by an agent, saved from chat, imported from
+Google Drive or uploaded in the explorer, a filed meeting transcript, a
 recorded decision, a changed chat day from a connected room, a merged pull request
 of a project session, and a session deleted as done. Noting never fails the event
 that caused it.
@@ -244,10 +254,22 @@ all of these hold:
 - The project is active or sleeping, and not deleted. A paused, failed or still
   provisioning project is never started for its Wiki; Verity Control has none.
 - The newest occasion is at least 2 hours old, so a burst settles into one run.
+  Once the oldest occasion is 14 hours old (the 2 hours plus 12), this and the
+  next rule no longer hold it back.
 - The last run started at least 20 hours ago.
 - A sleeping project is woken only when its oldest occasion is 3 days old or 20
   are open; otherwise its occasions wait.
-- No session of the project is working.
+- No session of the project is working. Only agent turns count; running dev servers
+  and shared previews do not.
+
+Without the overdue rule a project where agents work most of the day, and where
+merges keep adding occasions, never got a run. Each check records why it did not
+start a run, and since when, in `wiki_maintenance`, written only when the reason
+changes. `GET /projects/:id/knowledge/maintenance` returns the last run, the number
+of open occasions and that reason, which the Wiki's To review shows as its first
+line. The project page counts open proposals and edit conflicts on its Wiki row;
+there is no push for them. A proposal an agent makes in chat shows as a card with
+Review in that chat.
 
 The run is a turn in the project's quiet maintenance session, created on first
 use with the project's default model and recorded in `wiki_maintenance` together

@@ -17,6 +17,8 @@ interface WikiMaintenanceTable {
   project_id: string;
   session_id: string | null;
   last_run_at: Date | null;
+  waiting_reason: string | null;
+  waiting_since: Date | null;
 }
 
 export interface WikiDatabase {

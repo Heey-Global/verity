@@ -1,0 +1,185 @@
+// Edit conflicts in a project's Wiki: reading one for review and resolving it.
+//
+// Publication (document-workspace.ts) records a conflict when a session changed
+// a page that changed in the Wiki meanwhile: `Conflicts/<id>/conflict.json` and
+// the proposed bytes under `Conflicts/<id>/proposed/<name>`. The page itself keeps
+// its current version. Resolving keeps one version as the page, puts the other in
+// the page's history and removes the record, all under the Wiki's mutation lock.
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+
+import { readDocument } from './document-workspace.js';
+import { extractKnowledgeFile, removeKnowledgeExtraction } from './knowledge-file-ingest.js';
+import { KNOWLEDGE_INSIGHTS_DIR } from './knowledge-folder.js';
+import { acquireKnowledgeMutationLock } from './knowledge-mutation-lock.js';
+import { openFileHistory } from './session-file-history.js';
+import { fileVersion, FileWriteError, writeSessionText } from './session-file-write.js';
+import { isProbablyText, openKnowledgeFileSlot } from './session-files.js';
+
+const CONFLICT_ID = /^[0-9a-f]{24}$/u;
+
+export interface WikiConflict {
+  id: string;
+  /** The page, relative to the Wiki. */
+  path: string;
+  /** The page as it is now; null when it no longer exists. */
+  current: { content: string; version: string } | null;
+  /** The proposed text; null for a proposed deletion or a binary file. */
+  proposed: string | null;
+  deletion: boolean;
+  binary: boolean;
+  /** The session whose working copy proposed it, when known. */
+  sessionId?: string;
+  createdAt: string;
+}
+
+export class WikiConflictError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class WikiConflicts {
+  constructor(
+    /** The project's knowledge folder (`<data>/knowledge/<project>`). */
+    private readonly knowledgeRoot: (projectId: string) => Promise<string>,
+    private readonly onChange: (projectId: string) => void = () => undefined,
+  ) {}
+
+  async get(projectId: string, id: string): Promise<WikiConflict> {
+    const wiki = join(await this.knowledgeRoot(projectId), KNOWLEDGE_INSIGHTS_DIR);
+    return await this.read(wiki, id);
+  }
+
+  /**
+   * Keep `keep` as the page. `version` is the page version the person saw
+   * (null when it was absent); a page that changed since is refused.
+   */
+  async resolve(
+    projectId: string,
+    id: string,
+    keep: 'current' | 'proposed',
+    version: string | null,
+  ): Promise<void> {
+    const root = await this.knowledgeRoot(projectId);
+    const wiki = join(root, KNOWLEDGE_INSIGHTS_DIR);
+    const release = await acquireKnowledgeMutationLock(root);
+    try {
+      const conflict = await this.read(wiki, id);
+      if ((conflict.current?.version ?? null) !== version)
+        throw new WikiConflictError(409, 'The page changed since the conflict was opened. Reload.');
+      const page = `${KNOWLEDGE_INSIGHTS_DIR}/${conflict.path}`;
+      if (keep === 'proposed') {
+        if (conflict.deletion) {
+          if (conflict.current) {
+            await this.remember(wiki, conflict.path, conflict.current.content);
+            await unlink(join(wiki, conflict.path));
+            await removeKnowledgeExtraction(root, page).catch(() => undefined);
+          }
+        } else {
+          if (conflict.proposed === null)
+            throw new WikiConflictError(415, 'A binary file is resolved in Files.');
+          const slot = await openKnowledgeFileSlot({ root: 'documents', dir: wiki }, conflict.path);
+          try {
+            // The save keeps the replaced version in the page's history.
+            await writeSessionText(slot, conflict.proposed, version, 0o666);
+          } finally {
+            await slot.close();
+          }
+          await extractKnowledgeFile(root, page).catch(() => undefined);
+        }
+      } else if (conflict.proposed !== null) {
+        await this.remember(wiki, conflict.path, conflict.proposed);
+      }
+      await this.discard(wiki, id);
+    } catch (error) {
+      if (error instanceof FileWriteError) throw new WikiConflictError(error.status, error.message);
+      throw error;
+    } finally {
+      release();
+    }
+    this.onChange(projectId);
+  }
+
+  private async read(wiki: string, id: string): Promise<WikiConflict> {
+    if (!CONFLICT_ID.test(id)) throw new WikiConflictError(404, 'conflict not found');
+    const recordPath = `Conflicts/${id}/conflict.json`;
+    const raw = await readDocument(wiki, recordPath, false, 16_384).catch(() => undefined);
+    if (raw === undefined) throw new WikiConflictError(404, 'conflict not found');
+    let record: { path?: unknown; workspace?: unknown; deletion?: unknown };
+    try {
+      record = JSON.parse(raw.toString('utf8')) as typeof record;
+    } catch {
+      throw new WikiConflictError(422, 'The conflict record cannot be read.');
+    }
+    const path = typeof record.path === 'string' ? record.path : '';
+    const parts = path.split('/');
+    if (!path || parts.some((part) => !part || part === '.' || part === '..'))
+      throw new WikiConflictError(422, 'The conflict record names no page.');
+    const deletion = record.deletion === true;
+    const proposedBytes = deletion
+      ? undefined
+      : await readDocument(wiki, `Conflicts/${id}/proposed/${basename(path)}`).catch(
+          () => undefined,
+        );
+    const binary = proposedBytes !== undefined && !isProbablyText(proposedBytes);
+    const currentBytes = await readDocument(wiki, path).catch(() => undefined);
+    const session =
+      typeof record.workspace === 'string'
+        ? /(?:^|\/)code-([A-Za-z0-9_-]+)$/u.exec(record.workspace)?.[1]
+        : undefined;
+    const created = await lstat(join(wiki, recordPath));
+    return {
+      id,
+      path,
+      current:
+        currentBytes === undefined
+          ? null
+          : { content: currentBytes.toString('utf8'), version: fileVersion(currentBytes) },
+      proposed: proposedBytes === undefined || binary ? null : proposedBytes.toString('utf8'),
+      deletion,
+      binary,
+      ...(session ? { sessionId: session } : {}),
+      createdAt: created.mtime.toISOString(),
+    };
+  }
+
+  /** Keeps a version that is not the page any more in the page's history. */
+  private async remember(wiki: string, path: string, content: string): Promise<void> {
+    const directory = join(wiki, dirname(path));
+    if (!(await lstat(directory).catch(() => undefined))?.isDirectory()) return;
+    const history = await openFileHistory(directory);
+    try {
+      const entry = `/proc/self/fd/${String(history.fd)}/save-${randomUUID().replaceAll('-', '')}`;
+      await mkdir(entry, { mode: 0o700 });
+      await writeFile(`${entry}/name`, basename(path), { flag: 'wx', mode: 0o600 });
+      await writeFile(`${entry}/snapshot`, content, { flag: 'wx', mode: 0o600 });
+      await writeFile(`${entry}/complete`, '', { flag: 'wx', mode: 0o600 });
+    } finally {
+      await history.close();
+    }
+  }
+
+  private async discard(wiki: string, id: string): Promise<void> {
+    const conflicts = join(wiki, 'Conflicts');
+    const handle = await open(
+      conflicts,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    try {
+      await rm(`/proc/self/fd/${String(handle.fd)}/${id}`, { recursive: true });
+    } finally {
+      await handle.close();
+    }
+    // The folder goes with its last record, so the Wiki shows no empty folder;
+    // rmdir refuses one that still holds records.
+    const stats = await lstat(conflicts).catch(() => undefined);
+    if (stats?.isDirectory() && !stats.isSymbolicLink())
+      await rmdir(conflicts).catch(() => undefined);
+  }
+}

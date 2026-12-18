@@ -147,3 +147,21 @@ it('knows the maintenance session and forgets it with the session', async () => 
   expect(await runs.isSession('m')).toBe(false);
   expect((await runs.get('p'))?.sessionId).toBeNull();
 });
+
+it('keeps when maintenance began waiting for its current reason, and clears it on a run', async () => {
+  // Checked every few minutes: rewriting the time on each check would make
+  // "waiting since" read as just now forever and cost a write per pass.
+  const maintenance = ctx.store.wikiMaintenance;
+  const first = new Date('2026-12-18T08:00:00Z');
+  await maintenance.noteWaiting('p', 'busy', first);
+  await maintenance.noteWaiting('p', 'busy', new Date('2026-12-18T09:00:00Z'));
+  expect(await maintenance.get('p')).toMatchObject({ waitingReason: 'busy', waitingSince: first });
+  const later = new Date('2026-12-18T10:00:00Z');
+  await maintenance.noteWaiting('p', 'settling', later);
+  expect(await maintenance.get('p')).toMatchObject({
+    waitingReason: 'settling',
+    waitingSince: later,
+  });
+  await maintenance.noteWaiting('p', null, new Date('2026-12-18T11:00:00Z'));
+  expect(await maintenance.get('p')).toMatchObject({ waitingReason: null, waitingSince: null });
+});

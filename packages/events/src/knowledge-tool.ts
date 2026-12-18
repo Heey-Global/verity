@@ -184,8 +184,8 @@ export const KNOWLEDGE_CONTEXT_INSTRUCTIONS =
   'Durable project knowledge is mounted at `/knowledge`. Immutable source material is under ' +
   '`/knowledge/sources`, with documents and meeting artifacts in separate subfolders. ' +
   'When asked to move an existing worktree file into Sources, use `verity_knowledge` with `import_source`, verify the result, then remove the original and update references. Use nested destination paths to organize imports; use `create_source_folder` for empty folders and `move_source` to reorganize existing project Sources files. ' +
-  'Create and revise project documents in the session Documents working copy when a path is supplied. Verity publishes those changes automatically; `/knowledge/insights` is then read-only. Without a Documents working copy, use the writable `/knowledge/insights` folder. ' +
-  'Change Wiki content only when the user explicitly asks or confirms the concrete change; when work ' +
+  'Create and revise project documents in the session Documents working copy when a path is supplied; `/knowledge/insights` is then read-only. Without a Documents working copy, use the writable `/knowledge/insights` folder. ' +
+  'Change Wiki content only when the user explicitly asks or confirms the concrete change; Verity then publishes those edits after the turn, except changes to decision records and `Conflicts/`, which are put back, and rewrites of `log.md`, which become edit conflicts. When work ' +
   'produces a durable, reusable conclusion grounded in project sources, offer it as a Wiki change and ' +
   'ask. Load the wiki-maintain skill before setting up or changing the Wiki. Prefer improving an existing ' +
   'insight over creating a duplicate, cite the relevant source paths, and clearly mark uncertainty. Do not save routine ' +

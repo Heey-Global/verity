@@ -187,6 +187,9 @@ export interface WikiMaintenanceRecord {
   /** The quiet session runs happen in; null before the first run or after it was deleted. */
   sessionId: string | null;
   lastRunAt: Date | null;
+  /** Why the last check did not start a run; null once one started. */
+  waitingReason: string | null;
+  waitingSince: Date | null;
 }
 
 /** Where and when each project's Wiki was last maintained. */
@@ -198,12 +201,35 @@ export class WikiMaintenanceStore {
       project_id: string;
       session_id: string | null;
       last_run_at: Date | null;
-    }>`select project_id,session_id,last_run_at from wiki_maintenance
+      waiting_reason: string | null;
+      waiting_since: Date | null;
+    }>`select project_id,session_id,last_run_at,waiting_reason,waiting_since from wiki_maintenance
       where project_id=${projectId}`.execute(this.db);
     const row = result.rows[0];
     return row
-      ? { projectId: row.project_id, sessionId: row.session_id, lastRunAt: row.last_run_at }
+      ? {
+          projectId: row.project_id,
+          sessionId: row.session_id,
+          lastRunAt: row.last_run_at,
+          waitingReason: row.waiting_reason,
+          waitingSince: row.waiting_since,
+        }
       : undefined;
+  }
+
+  /**
+   * Records why the last check did not start a run (null: it started). Only a
+   * change is written, so `waitingSince` is when the current reason began and a
+   * check every few minutes costs no write.
+   */
+  async noteWaiting(projectId: string, reason: string | null, at: Date): Promise<void> {
+    await sql`insert into wiki_maintenance(project_id,waiting_reason,waiting_since)
+      values(${projectId},${reason},${reason === null ? null : at})
+      on conflict(project_id) do update
+        set waiting_reason=excluded.waiting_reason, waiting_since=excluded.waiting_since
+      where wiki_maintenance.waiting_reason is distinct from excluded.waiting_reason`.execute(
+      this.db,
+    );
   }
 
   /**

@@ -46,6 +46,7 @@ import {
 } from './knowledge-folder.js';
 import { acquireKnowledgeMutationLock } from './knowledge-mutation-lock.js';
 import { markProjectOverviewAuthoritative } from './project-overview-file.js';
+import { noteWikiOccasion } from './wiki-occasions.js';
 import { projectClonePath } from './provisioner.js';
 import { renameWorktreeFile } from './rename-worktree-file.js';
 import { removeSessionDirectory } from './remove-session-directory.js';
@@ -1175,6 +1176,8 @@ export function registerServerSessionFiles(
   registerKnowledgeFileRoutes(app, {
     ...fileDeps,
     mayEditProject: mayEditProjectKnowledge(deps.eventStore),
+    noteSource: (projectId, path, title) =>
+      noteWikiOccasion(deps.eventStore, { projectId, kind: 'source', ref: path, title }, app.log),
   });
 
   /** The project's Wiki as the explorer writes it: `path` is relative to `insights/`. */
