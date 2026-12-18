@@ -2251,7 +2251,7 @@ async function cutoverSurvivesActivationKill(managedRoot: string): Promise<void>
   await expectNoScaffolding(client, 'the activation kill');
   const predecessor = killed.previousContainerId;
   const lingering = (await client.listContainers!()).some(({ id }) => id === predecessor);
-  expect(!lingering, `the commit left its quiesced predecessor ${String(predecessor)} running`);
+  expect(!!predecessor && !lingering, `predecessor ${String(predecessor)} unrecorded or left over`);
   process.stdout.write(`committed ${candidateId} after a SIGKILL during activation\n`);
 }
 
