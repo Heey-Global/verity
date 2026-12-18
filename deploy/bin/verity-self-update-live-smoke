@@ -1021,26 +1021,70 @@ drift_updater_deployment() {
      process.stdout.write(state.spec.image);"
 }
 
+# The startup reconcile's verdict. An Updater opens its control boundary BEFORE
+# it recovers — restarting Servers need the standby route to establish lock
+# eligibility — so an answering socket says nothing about the Server yet: it may
+# still be about to be built. The verdict reads `unknown` until that recovery
+# has reconciled the Server. Asked with the candidate's Node rather than through
+# a shipped client, because the route is all this needs and older images expose
+# no reader for it.
+drift_updater_verdict() {
+  docker run --rm --user 0:0 --network none \
+    --env "VERITY_SMOKE_DRIFT_TOKEN=$drift_updater_token" \
+    --mount "type=volume,src=$drift_control_volume,dst=/run/verity-updater/control" \
+    --entrypoint=node "$image" -e \
+    "const http = await import('node:http');
+     const body = await new Promise((resolve, reject) => {
+       const req = http.request({
+         socketPath: '/run/verity-updater/control/updater.sock',
+         path: '/v1/reconcile',
+         headers: { authorization: 'Bearer ' + process.env.VERITY_SMOKE_DRIFT_TOKEN },
+         timeout: 5000,
+       }, (res) => {
+         let text = '';
+         res.setEncoding('utf8');
+         res.on('data', (chunk) => (text += chunk));
+         res.on('end', () => res.statusCode === 200
+           ? resolve(text)
+           : reject(new Error('HTTP ' + res.statusCode)));
+       });
+       req.once('timeout', () => req.destroy(new Error('timed out')));
+       req.once('error', reject);
+       req.end();
+     });
+     const status = JSON.parse(body).status;
+     if (typeof status !== 'string') process.exit(1);
+     process.stdout.write(status);"
+}
+
 # The three things a host needs from an Updater on the morning after an upstream
 # change, and the ones neither incident had: it is still there, it is answering,
-# and the Server it owns is the one it found rather than a casualty.
+# and the Server it owns is the one it found rather than a casualty. The last
+# one can only be asked once the Updater's recovery has reconciled that Server.
 expect_drift_updater_reconciled() {
-  local name="$1" updater_image="$2" message="$3" attempt sealed
-  for attempt in $(seq 1 90); do
+  local name="$1" updater_image="$2" message="$3" attempt sealed='' verdict=''
+  for attempt in $(seq 1 120); do
     if [[ "$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null)" != 'true' ]]; then
       echo "--- $name exited; its last words:" >&2
       docker logs --tail=60 "$name" >&2 || true
       echo "$message" >&2
       exit 1
     fi
-    if sealed="$(drift_updater_deployment "$updater_image" 2>/dev/null)"; then
-      echo "$name is serving its control boundary on the deployment sealed at $sealed"
-      return 0
+    if [[ -n "$sealed" ]] || sealed="$(drift_updater_deployment "$updater_image" 2>/dev/null)"; then
+      verdict="$(drift_updater_verdict 2>/dev/null || true)"
+      if [[ -n "$verdict" && "$verdict" != 'unknown' ]]; then
+        echo "$name is serving its control boundary on the deployment sealed at $sealed (reconcile: $verdict)"
+        return 0
+      fi
     fi
     sleep 1
   done
   docker logs --tail=60 "$name" >&2 || true
-  echo "$name never opened its control boundary" >&2
+  if [[ -z "$sealed" ]]; then
+    echo "$name never opened its control boundary" >&2
+  else
+    echo "$name opened its control boundary but never finished reconciling its Server (reconcile: ${verdict:-no answer})" >&2
+  fi
   exit 1
 }
 
