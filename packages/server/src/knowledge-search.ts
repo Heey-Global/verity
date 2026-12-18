@@ -316,7 +316,10 @@ export class KnowledgeSearchIndex {
 
 /** The app link that opens a hit; agents cite it so the app can show the source. */
 export function knowledgeLink(result: Pick<KnowledgeSearchResult, 'projectId' | 'path'>): string {
-  const path = result.path.split('/').map(encodeURIComponent).join('/');
+  // Parentheses too: a Markdown link ends at the first ")".
+  const encode = (part: string) =>
+    encodeURIComponent(part).replace(/[()]/gu, (c) => (c === '(' ? '%28' : '%29'));
+  const path = result.path.split('/').map(encode).join('/');
   return `verity://knowledge/${result.projectId ?? SHARED_KNOWLEDGE_SCOPE}/${path}`;
 }
 

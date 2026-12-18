@@ -63,3 +63,10 @@ describe('knowledge sources', () => {
       expect(parseKnowledgeLink(url)).toBeNull();
   });
 });
+
+it('keeps a cited file name with encoded parentheses whole', () => {
+  const { sources } = knowledgeSources(
+    'Valid until March.\n\nSources: [Offer](verity://knowledge/p/sources/offer%20%281%29.pdf)',
+  );
+  expect(sources.map((source) => source.path)).toEqual(['sources/offer (1).pdf']);
+});

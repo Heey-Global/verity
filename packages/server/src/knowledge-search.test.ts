@@ -148,3 +148,9 @@ it('does not index extracted text that a link places outside the knowledge folde
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+it('links a file whose name has parentheses so a Markdown link keeps it whole', () => {
+  expect(knowledgeLink({ projectId: 'p', path: 'sources/offer (1).pdf' })).toBe(
+    'verity://knowledge/p/sources/offer%20%281%29.pdf',
+  );
+});
