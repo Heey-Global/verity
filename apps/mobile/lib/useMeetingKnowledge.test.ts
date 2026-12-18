@@ -65,3 +65,39 @@ test('waits for a meeting the server does not have yet and then binds it', async
     jest.useRealTimers();
   }
 });
+
+test('lets a newer bind replace a refused one', async () => {
+  mockKnowledge.setProject
+    .mockReset()
+    .mockRejectedValueOnce(new VerityApiError(403, 'no access'))
+    .mockResolvedValue({ projectId: 'p1', name: 'team/verity' });
+  const { result } = await startedMeeting();
+  await act(async () => result.current.bind('m1'));
+  await waitFor(() => expect(result.current.unbound?.meetingId).toBe('m1'));
+  await act(async () => result.current.bind('m2'));
+  expect(result.current.unbound).toBeNull();
+  expect(result.current.problem('m1')).toBeNull();
+});
+
+test('keeps waiting for a meeting the server does not have yet instead of giving up', async () => {
+  mockKnowledge.setProject.mockReset().mockRejectedValue(new VerityApiError(404, 'not found'));
+  jest.useFakeTimers();
+  try {
+    const { result, unmount } = await startedMeeting();
+    await act(async () => result.current.bind('m1'));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(mockKnowledge.setProject.mock.calls.length).toBeGreaterThan(8);
+    expect(result.current.unbound).toBeNull();
+    // Closing the screen ends the wait.
+    await unmount();
+    const calls = mockKnowledge.setProject.mock.calls.length;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(mockKnowledge.setProject.mock.calls.length).toBeLessThanOrEqual(calls + 1);
+  } finally {
+    jest.useRealTimers();
+  }
+});

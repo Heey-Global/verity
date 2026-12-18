@@ -10,8 +10,8 @@ import { createVerityClient } from './client';
 
 const LAST_CHOICE_KEY = 'verity.meeting.knowledgeProject';
 /** A device recording reaches the server with its first sync; binding waits for it. */
-const BIND_ATTEMPTS = 8;
 const BIND_DELAY_MS = 1_500;
+const BIND_MAX_DELAY_MS = 30_000;
 
 export interface MeetingKnowledge {
   /** Null until loaded, and when the server offers nothing. */
@@ -23,7 +23,7 @@ export interface MeetingKnowledge {
   choose: (projectId: string | null) => void;
   /** Binds a started meeting to `project`, retrying until the meeting has synced. */
   bind: (meetingId: string) => void;
-  /** A started meeting whose binding failed for good: it answers without that project. */
+  /** A started meeting whose binding the server refused: it answers without that project. */
   unbound: { meetingId: string; project: string } | null;
   /** The live header's note for `meetingId` when it answers without its project. */
   problem: (meetingId: string | undefined) => string | null;
@@ -106,21 +106,24 @@ export function useMeetingKnowledge(
       setUnbound(null);
       const call = ++binding.current;
       void (async () => {
-        for (let attempt = 1; attempt <= BIND_ATTEMPTS; attempt++) {
+        // A meeting the server does not have yet (404) or a lost connection is worth
+        // waiting for while the screen is open and no newer bind replaced this one.
+        for (let attempt = 1; alive.current && call === binding.current; attempt++) {
           try {
             await client.meetingKnowledge.setProject(sessionId, meetingId, targetId);
             return;
           } catch (error) {
-            // A refused project (grant revoked, unknown) stays refused; a meeting the
-            // server does not have yet (404) or a lost connection is worth waiting for.
-            if (error instanceof VerityApiError && (error.status === 400 || error.status === 403))
-              break;
-            if (attempt < BIND_ATTEMPTS)
-              await new Promise((resolve) => setTimeout(resolve, BIND_DELAY_MS * attempt));
+            // A refused project (grant revoked, unknown) stays refused.
+            if (error instanceof VerityApiError && (error.status === 400 || error.status === 403)) {
+              if (alive.current && call === binding.current)
+                setUnbound({ meetingId, project: targetName });
+              return;
+            }
+            await new Promise((resolve) =>
+              setTimeout(resolve, Math.min(BIND_DELAY_MS * attempt, BIND_MAX_DELAY_MS)),
+            );
           }
         }
-        if (alive.current && call === binding.current)
-          setUnbound({ meetingId, project: targetName });
       })();
     },
     [sessionId, targetId, targetName],
