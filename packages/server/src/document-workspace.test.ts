@@ -132,6 +132,9 @@ it('keeps large images and binaries out of the Wiki without losing them', async 
   await rm(join(a.view, 'dump.dat'));
   await writeFile(join(a.view, 'old.png'), Buffer.from([1, 2, 3]));
   expect((await a.publish()).binaries).toEqual([]);
+  // Gone and back: named again.
+  await writeFile(join(a.view, 'dump.dat'), Buffer.concat([Buffer.from([0]), large]));
+  expect((await a.publish()).binaries).toEqual(['dump.dat']);
 });
 it('publishes log entries that append and turns a rewrite of the log into a conflict', async () => {
   const { documents, a } = await fixture();

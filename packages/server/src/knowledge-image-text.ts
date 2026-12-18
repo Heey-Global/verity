@@ -6,6 +6,7 @@ import type { AttachmentUpload, ImageMediaType } from '@verity/events';
 
 import {
   appendKnowledgeExtractionSection,
+  IMAGE_TEXT_ATTEMPT_SUFFIX,
   knowledgeExtractionPath,
 } from './knowledge-file-ingest.js';
 import { acquireKnowledgeMutationLock } from './knowledge-mutation-lock.js';
@@ -164,8 +165,6 @@ const BACKFILL_MAX_DEPTH = 12;
 const BACKFILL_MAX_ENTRIES = 50_000;
 /** Starts on which the backfill retries an image whose model call failed. */
 const BACKFILL_MAX_FAILURES = 3;
-/** Beside an image's `.text/` artifact: the backfill queued it once. */
-const BACKFILL_MARKER = '.image-text-backfill';
 
 /**
  * Queues the images in a project's Sources that have no transcription yet, for
@@ -204,7 +203,7 @@ export async function backfillImageText(
         if (!bytes) continue;
         // Asked once per content: an image the model cannot read is not sent again
         // on every start, and a later file at the same path is still read.
-        const marker = `${artifactPath}${BACKFILL_MARKER}`;
+        const marker = `${artifactPath}${IMAGE_TEXT_ATTEMPT_SUFFIX}`;
         const fingerprint = createHash('sha256').update(bytes).digest('hex');
         const [recorded, count] = (await readFile(marker, 'utf8').catch(() => '')).split(' ');
         const failures = recorded === fingerprint ? Number(count) || 0 : 0;

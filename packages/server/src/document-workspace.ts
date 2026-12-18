@@ -649,9 +649,9 @@ export class DocumentWorkspace {
         if (bytes !== undefined && isLargeBinary(path, bytes)) {
           // Not published and not recorded: the file stays in this working copy
           // until it is imported into Sources or removed. Named once per version.
-          if (next !== null && state.withheld?.[path] !== next) {
+          if (next !== null) {
+            if (state.withheld?.[path] !== next) result.binaries.push(path);
             withheld[path] = next;
-            result.binaries.push(path);
           }
           continue;
         }
@@ -770,9 +770,11 @@ export class DocumentWorkspace {
         await unlink(join(this.stateRoot, 'intent.json'));
         result.changed.push(path);
       }
-      // Remembered only once publication completed, so a failed pass names them again.
-      if (result.binaries.length) {
-        state.withheld = { ...state.withheld, ...withheld };
+      // Remembered only once publication completed, so a failed pass names them again;
+      // a file no longer withheld is forgotten and named again if it comes back.
+      if (JSON.stringify(state.withheld ?? {}) !== JSON.stringify(withheld)) {
+        if (Object.keys(withheld).length) state.withheld = withheld;
+        else delete state.withheld;
         await this.save(state);
       }
       return result;
