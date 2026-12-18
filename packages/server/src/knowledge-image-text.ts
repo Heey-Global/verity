@@ -133,7 +133,6 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
     const text = raw?.trim();
     // An empty answer is a failed call, not an image without text.
     if (!text) return failed(new Error('Model returned no transcription'));
-    await record(BACKFILL_MAX_FAILURES).catch(() => undefined);
     const body =
       text === NO_TEXT
         ? '_No legible text._'
@@ -143,9 +142,13 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
     const release = await acquireKnowledgeMutationLock(job.root);
     try {
       await appendKnowledgeExtractionSection(job.root, job.relativePath, IMAGE_TEXT_HEADING, body);
-    } finally {
+    } catch (error) {
       release();
+      return failed(error instanceof Error ? error : new Error(String(error)));
     }
+    release();
+    // Settled only once the text is in the artifact.
+    await record(BACKFILL_MAX_FAILURES).catch(() => undefined);
   };
 
   return {

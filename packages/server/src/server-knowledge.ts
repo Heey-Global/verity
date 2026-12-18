@@ -61,18 +61,23 @@ export function installKnowledge(
     // Images stored before extraction ran get their text once, a minute after
     // start and one at a time; already transcribed images are skipped.
     let backfill: NodeJS.Timeout | undefined;
+    let closed = false;
     app.addHook('onReady', (done) => {
       backfill = setTimeout(() => {
         void (async () => {
           // At most 500 images per start across all projects; the rest follow later.
           let queued = 0;
           for (const project of await deps.eventStore.listProjects()) {
-            if (queued >= 500) break;
+            if (closed || queued >= 500) break;
             if (project.hiddenAt !== null || project.archived) continue;
+            // One unreadable project must not hold back the others.
             queued += await backfillImageText(imageTextExtractor, {
               projectId: project.id,
               root: projectKnowledgeDir(dataRoot, project.id),
               limit: 500 - queued,
+            }).catch((err: unknown) => {
+              app.log.warn({ err, projectId: project.id }, 'verity: image text backfill skipped');
+              return 0;
             });
           }
           if (queued) app.log.info({ queued }, 'verity: image text backfill queued');
@@ -82,6 +87,7 @@ export function installKnowledge(
       done();
     });
     app.addHook('onClose', (_instance, done) => {
+      closed = true;
       clearTimeout(backfill);
       done();
     });
