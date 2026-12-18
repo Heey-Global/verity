@@ -115,6 +115,7 @@ import { ProjectInquiryStore } from './project-inquiries.js';
 import { SandboxUpdateStateStore } from './sandbox-update-state.js';
 import { SandboxRepairIntentStore } from './sandbox-repair-intents.js';
 import { WikiMaintenanceStore, WikiOccasionStore } from './wiki-occasions.js';
+import { KnowledgeSearchStore } from './knowledge-search.js';
 import {
   egressDestinationDb,
   EgressDestinationStore,
@@ -387,6 +388,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     this.wikiOccasions = new WikiOccasionStore(rootDb);
     this.safeDecoys = new SafeDecoyStore(rootDb);
     this.wikiMaintenance = new WikiMaintenanceStore(rootDb);
+    this.knowledgeSearch = new KnowledgeSearchStore(rootDb);
     this.sandboxUpdateState = new SandboxUpdateStateStore(rootDb);
     this.sandboxRepairIntents = new SandboxRepairIntentStore(rootDb);
     this.scheduling = new SchedulingStore(rootDb, cipher);
@@ -437,6 +439,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   /** The trap secret Verity sets up in each project (ADR 0038). */
   readonly safeDecoys: SafeDecoyStore;
   readonly wikiMaintenance: WikiMaintenanceStore;
+  readonly knowledgeSearch: KnowledgeSearchStore;
   /** Automatic Sandbox repairs still owed after a failed recreate. */
   readonly sandboxUpdateState: SandboxUpdateStateStore;
   readonly sandboxRepairIntents: SandboxRepairIntentStore;

@@ -1,7 +1,9 @@
-import type {
-  AssistantApproval,
-  AssistantConversationItem,
-  AssistantQuestion,
+import {
+  knowledgeSources,
+  type AnswerKnowledgeSource,
+  type AssistantApproval,
+  type AssistantConversationItem,
+  type AssistantQuestion,
 } from '@verity/mobile';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -25,6 +27,7 @@ import { outboxAttachmentShown } from '../lib/verityOutboxFiles';
 import { subscribeVerityShortcut } from '../lib/voiceShortcut';
 import { AttachMenu } from './AttachMenu';
 import { MarkdownText } from './chat/MarkdownText';
+import { KnowledgeSourceRows, openKnowledgeSource } from './knowledge/KnowledgeSourceRows';
 import { Composer, MAX_ATTACHMENTS_PER_TURN } from './composer/Composer';
 import { MessageAttachments } from './MessageAttachments';
 import { Button, Card, CardHead, Sheet, SheetHeaderButton, StatusDot, StatusTag, Text } from './ui';
@@ -156,6 +159,11 @@ export function VerityPanel({
     onClose();
     router.push(`/session/${id}`);
   };
+  const openSource = (source: AnswerKnowledgeSource) => {
+    if (voice.state === 'recording') voice.toggle();
+    onClose();
+    openKnowledgeSource(source);
+  };
   // Without a session there is nowhere to review; the card then offers no way there.
   const review = sessionId ? () => openSession(sessionId) : null;
   // A handoff's approval is decided on its own card; the rest wait at the end.
@@ -276,6 +284,7 @@ export function VerityPanel({
               approvals={approvals}
               onOpenMeeting={sessionId ? openMeeting : null}
               onOpenSession={openSession}
+              onOpenSource={openSource}
               onReview={review}
             />
           </View>
@@ -409,12 +418,14 @@ function ItemView({
   approvals,
   onOpenMeeting,
   onOpenSession,
+  onOpenSource,
   onReview,
 }: {
   item: AssistantConversationItem;
   approvals: readonly AssistantApproval[];
   onOpenMeeting: ((item: MeetingItem) => void) | null;
   onOpenSession: (sessionId: string) => void;
+  onOpenSource: (source: AnswerKnowledgeSource) => void;
   onReview: (() => void) | null;
 }) {
   switch (item.kind) {
@@ -425,7 +436,9 @@ function ItemView({
           {item.text ? <Text variant="bodySmall">{item.text}</Text> : null}
         </View>
       );
-    case 'reply':
+    case 'reply': {
+      // The project knowledge it cites moves out of the text into rows that open it.
+      const { text, sources } = knowledgeSources(item.text);
       // Her words carry her mark, as her recommendations do on Home (§ 5.8).
       return (
         <View style={styles.reply} testID="verity-reply">
@@ -433,15 +446,17 @@ function ItemView({
           {/* Rendered like an agent's reply in a session: lists, bold, links. */}
           <View style={styles.replyText}>
             <MarkdownText
-              content={item.text}
+              content={text}
               onOpenLocalFile={null}
               onOpenAppLink={null}
               sessionFileImageSource={null}
               onOpenImage={ignoreImage}
             />
+            <KnowledgeSourceRows sources={sources} onOpen={onOpenSource} />
           </View>
         </View>
       );
+    }
     case 'task':
       return (
         <Card stacked>
@@ -623,7 +638,7 @@ const styles = StyleSheet.create((theme) => ({
   flex: { flex: 1 },
   // As the transcript's list slot: without minWidth, selectable Text in a row
   // measures as one wide line on iOS and clips at the right edge.
-  replyText: { flex: 1, minWidth: 0 },
+  replyText: { flex: 1, minWidth: 0, gap: theme.spacing.sm },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
   mine: {
     alignSelf: 'flex-end',

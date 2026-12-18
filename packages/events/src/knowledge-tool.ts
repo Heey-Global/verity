@@ -62,6 +62,17 @@ export const knowledgeToolRequestSchema = z.discriminatedUnion('operation', [
     .strict(),
   z
     .object({
+      operation: z.literal('search'),
+      query: z.string().trim().min(1).max(300),
+      /** project: this project's knowledge; shared: shared only; all: both (default). */
+      scope: z.enum(['project', 'shared', 'all']).optional(),
+      limit: z.number().int().min(1).max(20).optional(),
+      /** Also return superseded decisions, for questions about how a decision changed. */
+      includeSuperseded: z.boolean().optional(),
+    })
+    .strict(),
+  z
+    .object({
       operation: z.literal('import_source'),
       sourcePath: z.string().trim().min(1).max(512),
       destination: z.enum(['meetings', 'documents']),
@@ -165,6 +176,7 @@ export const knowledgeToolRequestSchema = z.discriminatedUnion('operation', [
 export const KNOWLEDGE_TOOL_DESCRIPTION =
   'Record explicitly confirmed project decisions with record_decision in the current turn; use a stable requestId for retries, a short title, decision and stated rationale. Confirmation is model-assessed, not verified by the storage receipt. confirmationMessageSeq may reference an earlier user prompt in this session; otherwise the server binds the latest delivered user prompt, including mid-turn steering; peer prompts cannot confirm decisions. ' +
   'Use lookup_decisions before answering decision questions or changing an existing decision; it returns full records, digests, provenance and computed statuses. Supply predecessor id and digest only for a confirmed replacement. Keyword query matches all supplied words; reformulate when needed. Pagination uses offset; warnings and incomplete scans prevent definitive claims. ' +
+  'Use search to find knowledge by content before reading files: it ranks passages across the Wiki, decisions, overview, source files and their extracted text (scope project, shared or all; web search syntax with "quoted phrases" and -excluded words). Each hit has path, title, kind, decision status, an excerpt and a link. Read the full file at its path when the excerpt is not enough. Superseded decisions are left out unless includeSuperseded is true. Cite hits with their link when you answer from them. ' +
   'A record_decision success is a durable-save receipt: acknowledge it briefly with the returned document link; surface errors rather than claiming a save. Do not write structured decision records directly. ' +
   "Import a file from this session worktree into this project's immutable Sources when the user asks to move or preserve it there. " +
   'For import_source, sourcePath is relative to the worktree; destination is meetings or documents; path is relative to that destination folder. Missing subfolders are created. Existing destinations are never overwritten. ' +
@@ -192,7 +204,7 @@ export const KNOWLEDGE_CONTEXT_INSTRUCTIONS =
   'progress, transient state, unsupported speculation, or secrets. Ask before saving sensitive personal ' +
   'information or a disputed interpretation as durable knowledge. ' +
   'Files shared with every project are available read-only at `/knowledge/shared`, organized into ' +
-  '`sources` and `insights`; this is the shared general knowledge scope. For questions or work that depend on project context, preferences, prior decisions, or stored reference material, search both project knowledge and shared general knowledge before answering or implementing. Use targeted filenames and content searches, then read relevant matches; an empty result in one scope does not establish that the other has no relevant knowledge. Use project-specific context to interpret shared guidance, surface relevant conflicts, and cite the source paths supporting the answer. ' +
+  '`sources` and `insights`; this is the shared general knowledge scope. For questions or work that depend on project context, preferences, prior decisions, or stored reference material, search both project knowledge and shared general knowledge before answering or implementing. Start with `verity_knowledge` search, which covers both scopes and extracted source text, then read relevant matches; fall back to targeted filename and content searches when it finds nothing; an empty result in one scope does not establish that the other has no relevant knowledge. Use project-specific context to interpret shared guidance, surface relevant conflicts, and cite the source paths supporting the answer. ' +
   'Use `verity_knowledge` with `publish_shared` only when the user explicitly ' +
   'asks to make an insight shared, global, or available to every project. Before concluding that project information is unavailable, ' +
   'inspect relevant files with ordinary filesystem tools such as `find`, `rg`, and `cat`. ' +

@@ -298,7 +298,7 @@ it('publishes a project contradiction only with an exact quote from its cited so
       sourcePath: 'insights/plan.md',
       evidenceB: 'The delivery date is Tuesday.',
     });
-    expect(knowledge).toHaveBeenCalledWith('session-1', transcript);
+    expect(knowledge).toHaveBeenCalledWith('session-1', 'meeting-1', transcript);
     expect(query.mock.calls[0]?.[1]).toContain('insights/plan.md');
   } finally {
     await analyzed.close();

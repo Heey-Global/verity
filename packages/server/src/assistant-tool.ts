@@ -15,6 +15,7 @@ import type {
   EventStore,
   SequencedEvent,
 } from '@verity/store';
+import { assistantKnowledge } from './assistant-knowledge.js';
 import { OnlineMeetingStartError } from './attendee-meetings.js';
 import {
   CalendarEventAlreadyJoinedError,
@@ -51,6 +52,8 @@ export interface AssistantToolDeps {
   /** Whether `userId` (undefined when auth is off) administers the server. The meeting
    *  calendars belong to the server's Google accounts, as on the start screen. */
   administrator?(userId: string | undefined): Promise<boolean>;
+  /** Where project knowledge lives; without it the "knowledge" action is unavailable. */
+  dataRoot?: string;
 }
 
 /** Every gateway tool the assistant session may call (docs/assistant.md). It reads untrusted
@@ -447,6 +450,25 @@ export async function executeAssistantTool(
   if (request.action === 'scheduling') return { requests: await schedulingOverview(deps, input) };
   if (request.action === 'delegated_results')
     return { results: await delegatedResults(deps, input, request.sessionId) };
+  if (request.action === 'knowledge') {
+    // A named project goes through the same refusal as every other action on it.
+    const projects =
+      request.projectId === undefined
+        ? await grantedProjects(deps, input)
+        : [
+            {
+              projectId: request.projectId,
+              name: (
+                await requireAssistantGrant(
+                  deps,
+                  { ...input, projectId: request.projectId },
+                  'tasks',
+                )
+              ).projectName,
+            },
+          ];
+    return assistantKnowledge(deps, input, request, projects);
+  }
   if (
     request.action === 'meetings' ||
     request.action === 'prepare_meeting' ||

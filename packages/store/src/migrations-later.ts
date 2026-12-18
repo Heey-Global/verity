@@ -910,3 +910,37 @@ migrations['0274_wiki_maintenance_status'] = {
     await sql`alter table wiki_maintenance drop column waiting_reason`.execute(db);
   },
 };
+migrations['0275_knowledge_search'] = {
+  // Full-text index over project and shared knowledge files, kept in step with the
+  // files by fingerprint on every search, and the project a live meeting answers from.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`create table knowledge_search_files (
+      scope text not null,
+      path text not null,
+      project_id text references projects(id) on delete cascade,
+      fingerprint text not null,
+      primary key (scope, path)
+    )`.execute(db);
+    await sql`create table knowledge_search_chunks (
+      scope text not null,
+      path text not null,
+      chunk integer not null,
+      title text not null,
+      kind text not null check (kind in ('overview', 'wiki', 'decision', 'source')),
+      text text not null,
+      primary key (scope, path, chunk),
+      foreign key (scope, path) references knowledge_search_files(scope, path) on delete cascade
+    )`.execute(db);
+    await sql`create index knowledge_search_chunks_fts on knowledge_search_chunks
+      using gin (to_tsvector('simple', title || ' ' || text))`.execute(db);
+    await sql`create table live_meeting_knowledge (
+      meeting_id text primary key references live_meetings(id) on delete cascade,
+      project_id text not null references projects(id) on delete cascade
+    )`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`drop table live_meeting_knowledge`.execute(db);
+    await sql`drop table knowledge_search_chunks`.execute(db);
+    await sql`drop table knowledge_search_files`.execute(db);
+  },
+};

@@ -55,7 +55,7 @@ import { serverDatabaseClient } from './server-database-api.js';
 export * from './people-api.js';
 export * from './project-qa-api.js';
 export * from './session-workspace-api.js';
-import { sessionWorkspaceClient } from './session-workspace-api.js';
+import { meetingKnowledgeClient, sessionWorkspaceClient } from './session-workspace-api.js';
 export * from './knowledge-files-api.js';
 export * from './knowledge-api.js';
 export * from './session-file-schemas.js';
@@ -2419,8 +2419,8 @@ export class VerityClient {
   private readonly workspaces = sessionWorkspaceClient((path, init) => this.request(path, init));
   readonly moveSession = this.workspaces.moveSession;
   readonly restoreSessionCodeWorkspace = this.workspaces.restoreSessionCodeWorkspace;
+  readonly meetingKnowledge = meetingKnowledgeClient((path, init) => this.request(path, init));
   private readonly knowledge = new KnowledgeClient(this.send, () => this.baseUrl);
-
   async exportKnowledgeSourceBundle(folderId: string) {
     return this.knowledge.exportKnowledgeSourceBundle(folderId);
   }

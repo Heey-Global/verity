@@ -948,6 +948,19 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('PUT', '/sessions/:id/live-meetings/:meetingId/commands/:commandId'),
     { kind: 'session', parameter: 'id', permission: 'execute' },
   ],
+  [
+    // The projects a meeting may answer from; the assistant's grants are checked per user.
+    routeScopeKey('GET', '/sessions/:id/live-meetings-knowledge'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('GET', '/sessions/:id/live-meetings/:meetingId/knowledge'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('PUT', '/sessions/:id/live-meetings/:meetingId/knowledge'),
+    { kind: 'session', parameter: 'id', permission: 'execute' },
+  ],
 ]);
 
 const activeUserRoutes = new Set([

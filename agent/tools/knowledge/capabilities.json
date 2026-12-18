@@ -24,6 +24,18 @@
     }
   },
   {
+    "name": "verity_knowledge_search",
+    "title": "Verity · Knowledge · Search",
+    "entryPoint": "tool",
+    "scope": "authenticated-session",
+    "connector": null,
+    "skill": "knowledge-query",
+    "compatibility": {
+      "name": "verity_knowledge",
+      "operation": "search"
+    }
+  },
+  {
     "name": "verity_knowledge_import_source",
     "title": "Verity · Knowledge · Import Source",
     "entryPoint": "tool",

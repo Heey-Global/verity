@@ -303,6 +303,11 @@ export {
   type GmailSendAttachment,
   type GmailSendSummary,
 } from './ui/gmailSendSummary.js';
+export {
+  knowledgeSources,
+  parseKnowledgeLink,
+  type AnswerKnowledgeSource,
+} from './ui/knowledgeSources.js';
 export { permissionOverview, type PermissionOverview } from './ui/permissionOverview.js';
 export {
   briefingExtent,
@@ -544,6 +549,8 @@ export {
   type TurnAccepted,
   type TurnCancelled,
   type TurnRequest,
+  type MeetingKnowledgeChoices,
+  type MeetingKnowledgeProject,
 } from './api.js';
 export type {
   AgentTextMessage,

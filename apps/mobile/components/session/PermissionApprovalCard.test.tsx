@@ -172,3 +172,32 @@ it.each([
   expect(screen.getByText(input.message)).toBeTruthy();
   expect(screen.getByText('project-id')).toBeTruthy();
 });
+
+// The assistant may have read project knowledge before preparing a mail; the card
+// must say so, or the approval is given blind to what may leave the project.
+it('names the projects whose knowledge the turn read on an outbound card', async () => {
+  await render(
+    <PermissionApprovalCard
+      sessionId="s1"
+      pending={{
+        ...exitPlan({
+          action: 'send_draft',
+          draftId: 'd1',
+          to: ['team@example.com'],
+          cc: [],
+          bcc: [],
+          subject: 'Pairing',
+          body: 'Hello',
+          externalUrls: [],
+          attachments: [],
+          knowledgeFrom: ['team/verity'],
+        }),
+        tool: 'verity_gmail',
+      }}
+      deciding={false}
+      dead={false}
+      onDecide={() => {}}
+    />,
+  );
+  expect(screen.getByText(/May contain project knowledge from team\/verity/)).toBeTruthy();
+});

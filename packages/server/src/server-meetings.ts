@@ -13,7 +13,9 @@ import {
 import { registerCalendarWatchRoutes } from './calendar-watch-routes.js';
 import { configuredLiveAudioTranscription } from './live-audio-transcription.js';
 import { registerLiveMeetingIntakeRoutes } from './live-meeting-intake.js';
+import { knowledgeSearchIndex } from './knowledge-search.js';
 import { meetingKnowledgeExcerpts } from './live-meeting-knowledge.js';
+import { meetingKnowledgeProject, registerMeetingKnowledgeRoutes } from './live-meeting-project.js';
 import { registerLiveMeetingRoutes } from './live-meeting-routes.js';
 import {
   configuredMeetingTranscriber,
@@ -92,6 +94,7 @@ export function installMeetings(
   }: MeetingsWiring,
 ): { attendeeMeetings: AttendeeMeetings } {
   const { deps, lifecycle, conductor, pushSender, resources } = ctx;
+  registerMeetingKnowledgeRoutes(app, assistantToolDeps);
   const meetingController = registerLiveMeetingRoutes(app, deps.eventStore, {
     onTasksChanged: () => resources.invalidate('/tasks'),
     onResultChanged: (sessionId, meetingId) =>
@@ -125,11 +128,22 @@ export function installMeetings(
       const failed = steps.find((step) => step.status === 'rejected');
       if (failed) throw failed.reason;
     },
-    knowledge: async (sessionId, transcript) => {
+    knowledge: async (sessionId, meetingId, transcript) => {
       if (!deps.dataRoot) return [];
-      const session = await deps.eventStore.getSession(sessionId);
-      return session?.projectId
-        ? meetingKnowledgeExcerpts(deps.dataRoot, session.projectId, transcript)
+      // On the account of whoever last wrote in the session, as the analysis itself.
+      const person = (await deps.eventStore.latestPromptInitiator(sessionId))?.userId;
+      const project = await meetingKnowledgeProject(
+        assistantToolDeps,
+        sessionId,
+        meetingId,
+        person,
+      );
+      return project
+        ? meetingKnowledgeExcerpts(
+            knowledgeSearchIndex(deps.eventStore, deps.dataRoot),
+            project.projectId,
+            transcript,
+          )
         : [];
     },
     query: async (sessionId, prompt, signal) => {

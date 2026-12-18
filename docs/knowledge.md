@@ -44,7 +44,8 @@ read-only for project agents. Each session receives its own durable Documents
 working copy; local sessions start in it, and Code sessions receive its path in
 their instructions. Global files are available read-only at
 `/knowledge/shared`, with the same `sources/` and `insights/` organization. Agents use ordinary
-file tools such as `ls`, `grep`, and `cat`; there is no separate Knowledge tool.
+file tools such as `ls`, `grep`, and `cat` to read files, and find them with
+[knowledge search](#knowledge-search).
 The built-in `wiki-maintain` Skill describes how agents set up and extend the Wiki
 (see [Wiki setup and change log](#wiki-setup-and-change-log)).
 
@@ -74,6 +75,28 @@ Extraction is bounded and currently supports searchable PDF text and common
 Office formats. Image processing creates technical previews but performs no OCR
 or semantic interpretation. Files beyond the processing limit remain available
 as originals with an extraction note.
+
+## Knowledge search
+
+`verity_knowledge` operation `search` ranks passages across a project's
+knowledge and shared knowledge (`scope`: `project`, `shared` or `all`, the
+default). It covers `overview.md`, the Wiki under `insights/` with its decision
+records, and `sources/`: text files as they are, other files through their
+extracted text, found under the source's own path. Edit conflicts under
+`insights/Conflicts/` and private file history are never indexed. Each hit names
+its `/knowledge` path, title (with the nearest heading), kind, decision status,
+an excerpt and a `verity://knowledge/<project id or shared>/<path>` link that
+agents cite and the app opens. Superseded decisions are left out unless
+`includeSuperseded` is set.
+
+The index is a PostgreSQL full-text index (`simple` configuration, so German and
+English match alike) over passages of about 1,500 characters. The files stay the
+truth: before every search the server compares each file's size and modification
+time with what it indexed and reads again only what changed, so text that a
+publication, an import, an agent or the explorer just wrote is found by the next
+search, whichever path wrote it. A folder is indexed up to 4,000 files and 1 MiB
+per file. The Verity assistant and live meetings use the same search; see
+[assistant.md](assistant.md#project-knowledge).
 
 ## Managing scope
 

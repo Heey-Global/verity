@@ -225,7 +225,11 @@ export function registerLiveMeetingRoutes(
     query?: MeetingInsightQuery;
     onTasksChanged?: () => void;
     onResultChanged?: (sessionId: string, meetingId: string) => void;
-    knowledge?: (sessionId: string, transcript: string) => Promise<MeetingKnowledgeExcerpt[]>;
+    knowledge?: (
+      sessionId: string,
+      meetingId: string,
+      transcript: string,
+    ) => Promise<MeetingKnowledgeExcerpt[]>;
     delayMs?: number;
     minIntervalMs?: number;
     /** Files a finished meeting. Called again after later notes or speaker edits, so
@@ -358,7 +362,7 @@ export function registerLiveMeetingRoutes(
       void (async () => {
         try {
           const knowledge = opts.knowledge
-            ? await opts.knowledge(current.sessionId, current.transcript)
+            ? await opts.knowledge(current.sessionId, meetingId, current.transcript)
             : [];
           const raw = await opts.query!(
             current.sessionId,

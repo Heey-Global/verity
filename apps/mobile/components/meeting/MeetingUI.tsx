@@ -149,6 +149,7 @@ export function NoticedCard({
   onDismiss,
   dismissLabel = 'Dismiss',
   onToggle,
+  sources,
   children,
 }: {
   /** The kind of card when the title does not say it, such as an open question. */
@@ -172,6 +173,8 @@ export function NoticedCard({
   dismissLabel?: string;
   children?: ReactNode;
   onToggle?: () => void;
+  /** Project knowledge the answer rests on, below it and outside its toggle. */
+  sources?: ReactNode;
 }) {
   const { theme } = useUnistyles();
   const colors = theme.colors;
@@ -237,6 +240,7 @@ export function NoticedCard({
         children
       )}
       {working && !children ? <WorkingLines /> : null}
+      {sources}
       {source ? (
         sourceUrl ? (
           <Pressable
