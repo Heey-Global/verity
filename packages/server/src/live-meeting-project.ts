@@ -21,7 +21,7 @@ async function isAssistantSession(store: EventStore, sessionId: string): Promise
 }
 
 /** What the start screen may offer: the session's own project, or the assistant's grants. */
-export async function meetingKnowledgeChoices(
+async function meetingKnowledgeChoices(
   deps: Deps,
   sessionId: string,
   userId: string | undefined,

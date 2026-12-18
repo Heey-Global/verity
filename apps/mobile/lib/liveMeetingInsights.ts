@@ -43,7 +43,7 @@ export interface MeetingKnowledgeContext {
 
 // The meeting may run in the assistant session or in a project session; each has
 // its own search tool, and the agent uses the one it has.
-export function meetingKnowledgeInstructions(knowledge: MeetingKnowledgeContext): string {
+function meetingKnowledgeInstructions(knowledge: MeetingKnowledgeContext): string {
   return [
     `This meeting draws on the knowledge of project ${JSON.stringify(knowledge.name)} (id ${knowledge.projectId}).`,
     `Before answering, search it once with a few precise words: as the Verity assistant with verity_assistant action "knowledge" and projectId "${knowledge.projectId}", in a project session with verity_knowledge operation "search".`,

@@ -14,7 +14,7 @@ type KnowledgeRequest = z.infer<typeof knowledgeToolRequestSchema>;
 export { knowledgeApprovalPresentation } from './assistant-knowledge.js';
 
 /** A hit as an agent receives it: where to read it, how to cite it. */
-export function knowledgeHitForAgent(hit: KnowledgeSearchResult) {
+function knowledgeHitForAgent(hit: KnowledgeSearchResult) {
   return {
     path: knowledgeMountPath(hit),
     title: hit.title,

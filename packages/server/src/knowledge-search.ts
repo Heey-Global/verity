@@ -28,7 +28,7 @@ const MAX_CHUNKS = 400;
 const SKIPPED_FOLDERS = new Set([`${KNOWLEDGE_INSIGHTS_DIR}/Conflicts`]);
 const DECISION_HEADER = /^<!-- verity-decision:v1 .*-->\n/u;
 
-export type KnowledgeDecisionStatus = 'current' | 'superseded' | 'unresolved';
+type KnowledgeDecisionStatus = 'current' | 'superseded' | 'unresolved';
 
 export interface KnowledgeSearchResult {
   /** The project the file belongs to, or null for shared knowledge. */
