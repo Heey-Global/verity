@@ -100,7 +100,15 @@ function appendedSince(
     hash.update(published.subarray(start, shared));
     if (matches()) found = shared;
   }
-  return found === undefined ? undefined : Buffer.concat([published, local.subarray(found)]);
+  if (found === undefined) return undefined;
+  const appended = local.subarray(found);
+  // Entries stay on lines of their own even when the published log's last one
+  // was appended without a line end.
+  const separator =
+    published.length > 0 && published[published.length - 1] !== 0x0a && appended[0] !== 0x0a
+      ? Buffer.from('\n')
+      : Buffer.alloc(0);
+  return Buffer.concat([published, separator, appended]);
 }
 const isOversized = (error: unknown) =>
   (error as NodeJS.ErrnoException).code === 'DOCUMENT_SNAPSHOT_TOO_LARGE';

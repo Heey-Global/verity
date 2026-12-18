@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ServerContext } from './server-context.js';
 import { registerServerSessionFiles } from './server-session-files.js';
-import { ensureProjectKnowledge } from './knowledge-folder.js';
+import { projectKnowledgeDir } from './knowledge-folder.js';
 import { WikiConflicts } from './wiki-conflicts.js';
 import { WikiProposals } from './wiki-proposals.js';
 import { registerWikiProposalRoutes } from './wiki-proposal-routes.js';
@@ -31,7 +31,8 @@ export function createServerWikiProposals(app: FastifyInstance, ctx: ServerConte
     dataRoot === undefined
       ? undefined
       : new WikiConflicts(
-          (projectId) => ensureProjectKnowledge(dataRoot, projectId),
+          // Reading or resolving never creates a project's knowledge folder.
+          async (projectId) => projectKnowledgeDir(dataRoot, projectId),
           // Other open clients read the Wiki's To review and the page again.
           (projectId) =>
             resources.invalidate(`/projects/${encodeURIComponent(projectId)}/knowledge/proposals`),

@@ -165,3 +165,16 @@ it('keeps when maintenance began waiting for its current reason, and clears it o
   await maintenance.noteWaiting('p', null, new Date('2026-12-18T11:00:00Z'));
   expect(await maintenance.get('p')).toMatchObject({ waitingReason: null, waitingSince: null });
 });
+
+it('still claims the first run of a project whose waiting was already noted', async () => {
+  const maintenance = ctx.store.wikiMaintenance;
+  await maintenance.noteWaiting('p', 'settling', new Date('2026-12-18T08:00:00Z'));
+  expect(
+    await maintenance.claimRun(
+      'p',
+      new Date('2026-12-18T10:00:00Z'),
+      new Date('2026-12-17T14:00:00Z'),
+    ),
+  ).toBe(true);
+  expect((await maintenance.get('p'))?.lastRunAt).toEqual(new Date('2026-12-18T10:00:00Z'));
+});

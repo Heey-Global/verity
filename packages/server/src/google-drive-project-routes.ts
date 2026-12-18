@@ -417,8 +417,8 @@ export function registerProjectGoogleDriveRoutes(
       const importsDir = `${root}/${KNOWLEDGE_DOCUMENTS_DIR}`;
       await writeReferenceDocFile(importsDir, fileName, bytes);
       await chmod(`${importsDir}/${fileName}`, 0o644);
-      await extractKnowledgeFile(root, `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`);
       await deps.noteSource?.(id, `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`, file.name);
+      await extractKnowledgeFile(root, `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`);
       return { path: `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`, fileName };
     },
   );

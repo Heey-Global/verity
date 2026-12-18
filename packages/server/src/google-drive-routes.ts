@@ -758,13 +758,14 @@ function registerGoogleDriveRouteHandlers(app: FastifyInstance, deps: GoogleDriv
     const path = `${KNOWLEDGE_DOCUMENTS_DIR}/${fileName}`;
     await writeReferenceDocFile(importsDir, fileName, bytes);
     await chmod(`${importsDir}/${fileName}`, 0o644);
-    await extractKnowledgeFile(root, path);
-    // Every way a source arrives tells the Wiki, or it never learns of it.
+    // Every way a source arrives tells the Wiki, or it never learns of it; noted
+    // once stored, so a busy text extraction cannot swallow it.
     await noteWikiOccasion(
       occasionStore,
       { projectId: session.projectId, kind: 'source', ref: path, title: file.name },
       request.log,
     );
+    await extractKnowledgeFile(root, path);
     return { root: 'knowledge', path, name: file.name };
   });
 }

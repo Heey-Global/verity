@@ -520,3 +520,13 @@ it('merges appends to a log that did not end with a line end', async () => {
   expect((await b.publish()).conflicts).toEqual([]);
   expect(await readFile(join(documents, 'log.md'), 'utf8')).toBe('# Log\n## a\n\n## b\n');
 });
+it('keeps merged log entries on lines of their own', async () => {
+  const { documents, a, b } = await fixture();
+  await writeFile(join(documents, 'log.md'), '# Log\n');
+  await Promise.all([a.prepare(), b.prepare()]);
+  await appendFile(join(a.view, 'log.md'), '## a');
+  await appendFile(join(b.view, 'log.md'), '## b\n');
+  await a.publish();
+  expect((await b.publish()).conflicts).toEqual([]);
+  expect(await readFile(join(documents, 'log.md'), 'utf8')).toBe('# Log\n## a\n## b\n');
+});

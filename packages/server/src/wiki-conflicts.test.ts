@@ -113,6 +113,13 @@ describe('Wiki edit conflicts', () => {
     ).rejects.toMatchObject({ status: 422 });
   });
 
+  it('clears a deletion conflict whose page is already gone', async () => {
+    const { conflicts, id, wiki } = await conflicted(null);
+    await rm(join(wiki, 'topics', 'page.md'));
+    await conflicts.resolve('p', id, 'proposed', null);
+    await expect(readdir(join(wiki, 'Conflicts'))).rejects.toThrow();
+  });
+
   it('refuses ids that are not conflict records', async () => {
     const { conflicts } = await conflicted();
     await expect(conflicts.get('p', '../decisions')).rejects.toMatchObject({ status: 404 });
