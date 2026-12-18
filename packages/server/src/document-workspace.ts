@@ -609,6 +609,7 @@ export class DocumentWorkspace {
       const state = await this.state();
       await this.recover(state);
       const local = await inventory(this.view, state.files, this.skippedPaths, this.skippedReasons);
+      const withheld: Record<string, string> = {};
       for (const path of new Set([...Object.keys(state.files), ...Object.keys(local)])) {
         if (isSkipped(local, path)) continue;
         let base = state.files[path] ?? null;
@@ -649,8 +650,7 @@ export class DocumentWorkspace {
           // Not published and not recorded: the file stays in this working copy
           // until it is imported into Sources or removed. Named once per version.
           if (next !== null && state.withheld?.[path] !== next) {
-            state.withheld = { ...state.withheld, [path]: next };
-            await this.save(state);
+            withheld[path] = next;
             result.binaries.push(path);
           }
           continue;
@@ -769,6 +769,11 @@ export class DocumentWorkspace {
         await this.save(state);
         await unlink(join(this.stateRoot, 'intent.json'));
         result.changed.push(path);
+      }
+      // Remembered only once publication completed, so a failed pass names them again.
+      if (result.binaries.length) {
+        state.withheld = { ...state.withheld, ...withheld };
+        await this.save(state);
       }
       return result;
     } finally {
