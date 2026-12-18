@@ -56,6 +56,8 @@ export function useMeetingKnowledge(
   const [chosen, setChosen] = useState<{ projectId: string | null } | null>(null);
   const [unbound, setUnbound] = useState<MeetingKnowledge['unbound']>(null);
   const alive = useRef(true);
+  /** The latest bind; an earlier one that fails later must not report over it. */
+  const binding = useRef(0);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -93,18 +95,20 @@ export function useMeetingKnowledge(
     setChosen({ projectId });
     void AsyncStorage.setItem(LAST_CHOICE_KEY, projectId ?? '').catch(() => undefined);
   }, []);
-  const target = choices?.fixed ? null : (resolved.project ?? null);
+  const targetId = choices?.fixed ? null : (resolved.project?.projectId ?? null);
+  const targetName = resolved.project?.name ?? '';
   const bind = useCallback(
     (meetingId: string) => {
       // A project session's meetings use its project on the server without a binding.
-      if (!sessionId || target === null) return;
+      if (!sessionId || targetId === null) return;
       const client = createVerityClient();
       if (!client) return;
       setUnbound(null);
+      const call = ++binding.current;
       void (async () => {
         for (let attempt = 1; attempt <= BIND_ATTEMPTS; attempt++) {
           try {
-            await client.meetingKnowledge.setProject(sessionId, meetingId, target.projectId);
+            await client.meetingKnowledge.setProject(sessionId, meetingId, targetId);
             return;
           } catch (error) {
             // A refused project (grant revoked, unknown) stays refused; a meeting the
@@ -115,10 +119,11 @@ export function useMeetingKnowledge(
               await new Promise((resolve) => setTimeout(resolve, BIND_DELAY_MS * attempt));
           }
         }
-        if (alive.current) setUnbound({ meetingId, project: target.name });
+        if (alive.current && call === binding.current)
+          setUnbound({ meetingId, project: targetName });
       })();
     },
-    [sessionId, target],
+    [sessionId, targetId, targetName],
   );
   const problem = useCallback(
     (meetingId: string | undefined) =>
