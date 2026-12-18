@@ -61,7 +61,7 @@ export function installKnowledge(
     // Images stored before extraction ran get their text once, a minute after
     // start and one at a time; already transcribed images are skipped.
     let backfill: NodeJS.Timeout | undefined;
-    app.addHook('onReady', async () => {
+    app.addHook('onReady', (done) => {
       backfill = setTimeout(() => {
         void (async () => {
           // At most 500 images per start across all projects; the rest follow later.
@@ -79,9 +79,11 @@ export function installKnowledge(
         })().catch((err: unknown) => app.log.warn({ err }, 'verity: image text backfill failed'));
       }, 60_000);
       backfill.unref();
+      done();
     });
-    app.addHook('onClose', async () => {
+    app.addHook('onClose', (_instance, done) => {
       clearTimeout(backfill);
+      done();
     });
   }
   registerIntegrationRoutes(app, {
