@@ -931,7 +931,8 @@ export function createManagedProbe(
    * no mounts, and no capabilities — only the URL and its budget.
    */
   return async (
-    state: Pick<CutoverState, 'candidateGeneration' | 'candidateContainerId'>,
+    state: Pick<CutoverState, 'candidateGeneration' | 'candidateContainerId'> &
+      Partial<Pick<CutoverState, 'oldContainerId'>>,
     role: string,
     timeoutMs: number,
     host: string,
@@ -1002,10 +1003,16 @@ export function createManagedProbe(
       const probeLogs = await docker.containerLogs!(created.id, 50).catch(
         () => 'the probe container produced no logs',
       );
-      const candidateLogs = await docker.containerLogs!(state.candidateContainerId, 100).catch(
-        () => 'the candidate Server logs were unavailable',
-      );
-      return `${probeLogs}\nCandidate Server logs:\n${candidateLogs}`;
+      // A rollback probe asks after the retained Server, not the candidate: the
+      // candidate's logs end before the rollback restarted anything, so showing
+      // them hid why the restored process never answered.
+      const retained = role.startsWith('rollback-') ? state.oldContainerId : undefined;
+      const subject = retained === undefined ? 'Candidate' : 'Rollback';
+      const subjectLogs = await docker.containerLogs!(
+        retained ?? state.candidateContainerId,
+        100,
+      ).catch(() => `the ${subject.toLowerCase()} Server logs were unavailable`);
+      return `${probeLogs}\n${subject} Server logs:\n${subjectLogs}`;
     };
     try {
       await docker.startContainer(created.id);

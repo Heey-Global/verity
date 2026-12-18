@@ -129,14 +129,14 @@ import {
   CandidateReadinessError,
   dockerStandbyPromotion,
 } from './self-update/docker-in-place-cutover.js';
-import type { PreflightCheck, PreflightReport } from './self-update/preflight.js';
+import { preflightCheck, preflightReport } from './self-update/smoke-preflight-report.js';
 import { DEFAULT_READINESS_PROBE_URL } from './self-update/readiness-probe.js';
 import { MANAGED_GATEWAY_CONTROL_SOCKET } from './self-update/managed-gateway-control.js';
 import type { ManagedGatewayBackend, ManagedGatewayStatus } from './self-update/managed-gateway.js';
 import { ACTIVATION_GATE_DIRECTORY } from './self-update/activation-gate.js';
 import { UPDATER_CONTROL_SOCKET } from './self-update/updater-status.js';
 import { AGENT_SEED_MOUNT_PATH } from './self-update/agent-seed-stamp.js';
-import { SMOKE_ACK, smokeStandbyMirror } from './self-update/smoke-standby.js';
+import { SMOKE_ACK, smokeStandbyMirror, withheldServing } from './self-update/smoke-standby.js';
 import { type StandbyDirective, type StandbyExchange } from './self-update/standby-directive.js';
 import { resumeUpdatePreparation } from './self-update/update-preparation.js';
 import {
@@ -784,35 +784,6 @@ async function prepare(managedRoot: string): Promise<void> {
   );
   if (relay !== undefined) await publishStandbyState(managedRoot, null);
   process.stdout.write(`prepared generation ${String(journal.generation)} on ${targetDigest}\n`);
-}
-
-/**
- * The preflight report the failed container printed, recovered from its logs.
- *
- * `JSON.stringify(report, null, 2)` is the entrypoint's only stdout write, so
- * the document opens on a line that is exactly `{` and closes on one that is
- * exactly `}`. Anchoring on those keeps a brace inside some earlier log line
- * out of the parse.
- */
-function preflightReport(diagnostics: string): PreflightReport {
-  const lines = diagnostics.split('\n').map((line) => line.trimEnd());
-  const start = lines.lastIndexOf('{');
-  const end = lines.lastIndexOf('}');
-  if (start < 0 || end <= start) fail(`preflight failure carried no report:\n${diagnostics}`);
-  const body = lines.slice(start, end + 1).join('\n');
-  try {
-    return JSON.parse(body) as PreflightReport;
-  } catch (error) {
-    fail(`preflight report did not parse (${String(error)}):\n${body}`);
-  }
-}
-
-function preflightCheck(report: PreflightReport, name: string): PreflightCheck {
-  const check = report.checks.find((item) => item.name === name);
-  if (check === undefined) {
-    fail(`preflight report carries no ${name} check: ${JSON.stringify(report.checks)}`);
-  }
-  return check;
 }
 
 /** Which half of "database unavailable and schema incompatible" a run drives. */
@@ -1761,31 +1732,6 @@ async function cutoverRollsBackOntoStandby(managedRoot: string): Promise<void> {
 }
 
 /**
- * An exchange that carries the quiesce and swallows every request to serve
- * again — the standby whose resume does not land inside the window.
- *
- * The Server is real and quiesced for real; what fails is the half of the
- * exchange that would have told it to come back. That is one of the three
- * reasons {@link awaitStandby} resolves `false`, and the only one whose Server
- * is still alive when it does: a directive that never arrives, an
- * acknowledgement lost on the way, and a Server too slow to answer are the same
- * event to a cutover, and it must act on the container in all three.
- *
- * `requested` deliberately keeps reporting the quiesce. That is what the Updater
- * would still be holding — nothing withdrew it — and it is what makes the
- * cutover treat "running" as inconclusive rather than as proof the old Server
- * can take traffic again.
- */
-function withheldServing(exchange: StandbyExchange): StandbyExchange {
-  return {
-    ...exchange,
-    request: (operationId, directive) => {
-      if (directive !== 'serving') exchange.request(operationId, directive);
-    },
-  };
-}
-
-/**
  * A standby that quiesced and does not come back (ADR 0008 D7/D9).
  *
  * The ADR's claim is that this costs nothing beyond the fallback: "a standby
@@ -1861,14 +1807,38 @@ async function cutoverStandbyFailsToResume(managedRoot: string): Promise<void> {
 }
 
 /**
+ * Resume the operation as a restarted Updater would: with an exchange that is
+ * present. Without one, a rollback cannot lift the journal-derived quiesce, and
+ * a commit cannot retire a predecessor that is still running. `outstanding`
+ * renews a quiesce an earlier stage asked for, since this driver only accepts
+ * acknowledgements of requests it made itself.
+ */
+async function resumeWithRelayStandby(
+  managedRoot: string,
+  client: DockerClient,
+  options: Omit<Parameters<typeof cutoverDeps>[1], 'standby'>,
+  outstanding?: { readonly generation: number },
+) {
+  const standby = smokeStandbyExchange(managedRoot, await relayContainer(client));
+  if (outstanding)
+    standby.exchange.request(generationOperationId(outstanding.generation), 'quiesced');
+  const state = await cutoverDeps(managedRoot, { ...options, standby: standby.exchange })
+    .then(resumeUpdateCutover)
+    .finally(() => standby.stop());
+  expect(!standby.failures.length, `standby publishing failed: ${String(standby.failures[0])}`);
+  return state;
+}
+
+/**
  * Finish the rollback the stage above could not, the way the Updater's next
  * start would (ADR 0008 D7/D9).
  *
- * Deliberately without a standby exchange: the Server this resumes is stopped,
- * so there is nothing to ask, and the cutover has to reach the same conclusion
- * from the container alone. What it does then is the cold start the fallback
- * always did — same container, new process — which is the cost the ADR names for
- * a resume that fails, and the reason the store comes back sealed.
+ * The Server is stopped, so no standby can answer and the cutover concludes from
+ * the container alone: the cold start the fallback always did — same container,
+ * new process — which is the reason the store comes back sealed. The exchange is
+ * still passed, empty, as a restarted Updater has one: in `rollback-activating-old`
+ * only the rollback's request for `serving` lifts the journal-derived `quiesced`,
+ * which the cold-started Server would otherwise obey and never answer.
  */
 async function cutoverRecoversRollback(managedRoot: string): Promise<void> {
   const previousDigest = required('VERITY_SMOKE_PREVIOUS_DIGEST');
@@ -1876,9 +1846,10 @@ async function cutoverRecoversRollback(managedRoot: string): Promise<void> {
   const before = await managedServer(client);
   expect(!before.running, 'this stage recovers a stopped Server; it is running');
 
-  const state = await resumeUpdateCutover(
-    await cutoverDeps(managedRoot, { readinessTimeoutMs: READINESS_TIMEOUT_MS }),
-  );
+  const state = await resumeWithRelayStandby(managedRoot, client, {
+    readinessTimeoutMs: READINESS_TIMEOUT_MS,
+    standbyTimeoutMs: WITHHELD_STANDBY_TIMEOUT_MS, // nothing runs to acknowledge
+  });
   expect(state.phase === 'rolled-back', `the resumed rollback settled in ${state.phase}`);
 
   const journal = await readUpdateJournal(managedRoot);
@@ -2248,15 +2219,22 @@ async function cutoverHaltsAt(managedRoot: string, point: HaltPoint): Promise<vo
 async function cutoverSurvivesActivationKill(managedRoot: string): Promise<void> {
   const targetDigest = required('VERITY_SMOKE_TARGET_DIGEST');
   const client = docker();
-  const candidateId = (await readUpdateJournal(managedRoot))?.candidate?.containerId;
-  if (candidateId === undefined) fail('the activation kill needs a prepared candidate');
+  const killed = await readUpdateJournal(managedRoot);
+  const candidateId = killed?.candidate?.containerId;
+  if (killed === null || candidateId === undefined)
+    fail('the activation kill needs a prepared candidate');
   expect(
     !(await client.inspectContainer(candidateId)).running,
     'this stage resumes a killed candidate; it is still running',
   );
 
-  const state = await resumeUpdateCutover(
-    await cutoverDeps(managedRoot, { readinessTimeoutMs: READINESS_TIMEOUT_MS }),
+  // The quiesced predecessor is still running. Left unretired, it would keep
+  // answering the next operation's key handoff against the live Server.
+  const state = await resumeWithRelayStandby(
+    managedRoot,
+    client,
+    { readinessTimeoutMs: READINESS_TIMEOUT_MS },
+    { generation: killed.generation },
   );
   expect(state.phase === 'committed', `the resumed cutover settled in ${state.phase}`);
 
@@ -2271,6 +2249,9 @@ async function cutoverSurvivesActivationKill(managedRoot: string): Promise<void>
   expect(after.running, 'the restarted candidate is not running');
   expect(after.image === targetDigest, `the restarted candidate runs ${String(after.image)}`);
   await expectNoScaffolding(client, 'the activation kill');
+  const predecessor = killed.previousContainerId;
+  const lingering = (await client.listContainers!()).some(({ id }) => id === predecessor);
+  expect(!!predecessor && !lingering, `predecessor ${String(predecessor)} unrecorded or left over`);
   process.stdout.write(`committed ${candidateId} after a SIGKILL during activation\n`);
 }
 
@@ -2332,8 +2313,7 @@ async function cutoverRollsBackAfterKill(managedRoot: string): Promise<void> {
   try {
     await resumeUpdateCutover(
       await cutoverDeps(managedRoot, {
-        // Both budgets are the short one: this candidate is already dead when
-        // the window opens, so a full budget buys wall-clock and nothing else.
+        // Short budgets: the candidate is already dead when the window opens.
         readinessTimeoutMs: UNSERVED_TIMEOUT_MS,
         observeTimeoutMs: UNSERVED_TIMEOUT_MS,
         standby: standby.exchange,
@@ -2344,7 +2324,8 @@ async function cutoverRollsBackAfterKill(managedRoot: string): Promise<void> {
   } finally {
     standby.stop();
   }
-  if (!(raised instanceof CandidateReadinessError))
+  const unconfirmed = String(raised) === 'Error: Unconfirmed candidate route'; // checked before probing
+  if (!(raised instanceof CandidateReadinessError) && !unconfirmed)
     fail(`expected the killed candidate to fail its probe, got ${String(raised)}`);
 
   const journal = await readUpdateJournal(managedRoot);
