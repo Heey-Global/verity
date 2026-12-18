@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ingestKnowledgeBytes, knowledgeExtractionPath } from './knowledge-file-ingest.js';
 import {
+  backfillImageText,
   createImageTextExtractor,
   IMAGE_TEXT_HEADING,
   IMAGE_TEXT_MAX_BYTES,
@@ -141,4 +142,68 @@ it('recognises image types by content rather than file name', () => {
   expect(imageMediaType(Buffer.from('GIF89a......'))).toBe('image/gif');
   expect(imageMediaType(Buffer.from('RIFF\0\0\0\0WEBPVP8 '))).toBe('image/webp');
   expect(imageMediaType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(undefined);
+});
+
+// Images stored before extraction ran (or while it was not wired) never got text.
+it('transcribes stored images that have no text yet, once', async () => {
+  const older = 'sources/documents/screens/settings.png';
+  await ingestKnowledgeBytes(root, RELATIVE, PNG);
+  await ingestKnowledgeBytes(root, older, PNG);
+  await ingestKnowledgeBytes(root, 'sources/documents/notes.md', Buffer.from('# Notes'));
+  const { instance, query } = extractor('Settings');
+  expect(await backfillImageText(instance, { projectId: 'p1', root })).toBe(2);
+  await instance.idle();
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(await artifact()).toContain(`## ${IMAGE_TEXT_HEADING}`);
+  // A second start finds nothing left to do.
+  expect(await backfillImageText(instance, { projectId: 'p1', root })).toBe(0);
+  await instance.idle();
+  expect(query).toHaveBeenCalledTimes(2);
+});
+
+it('settles an image the model answered and retries a failed call on a few starts only', async () => {
+  await ingestKnowledgeBytes(root, RELATIVE, PNG);
+  // The model is unreachable: retried on the next starts, then left alone.
+  for (let start = 0; start < 3; start++) {
+    const down = extractor('ignored', {
+      query: vi.fn<ImageTextExtractorDeps['query']>(async () => {
+        throw new Error('gateway unavailable');
+      }),
+    });
+    expect(await backfillImageText(down.instance, { projectId: 'p1', root })).toBe(1);
+    await down.instance.idle();
+  }
+  const later = extractor('Receipt');
+  expect(await backfillImageText(later.instance, { projectId: 'p1', root })).toBe(0);
+  // A different image stored later at the same path is read again, and a
+  // transcription settles it.
+  await writeFile(join(root, RELATIVE), Buffer.concat([PNG, Buffer.from([0])]));
+  const answered = extractor('Receipt');
+  expect(await backfillImageText(answered.instance, { projectId: 'p1', root })).toBe(1);
+  await answered.instance.idle();
+  expect(await backfillImageText(answered.instance, { projectId: 'p1', root })).toBe(0);
+});
+
+it('counts a missing model and an empty answer as failed attempts', async () => {
+  await ingestKnowledgeBytes(root, RELATIVE, PNG);
+  const noModel = extractor('Receipt', { modelFor: async () => undefined });
+  for (let start = 0; start < 2; start++) {
+    expect(await backfillImageText(noModel.instance, { projectId: 'p1', root })).toBe(1);
+    await noModel.instance.idle();
+  }
+  const empty = extractor('  ');
+  expect(await backfillImageText(empty.instance, { projectId: 'p1', root })).toBe(1);
+  await empty.instance.idle();
+  expect(await backfillImageText(empty.instance, { projectId: 'p1', root })).toBe(0);
+  expect(empty.onError).toHaveBeenCalledTimes(1);
+});
+
+it('still reads an image that was only queued when the server stopped', async () => {
+  await ingestKnowledgeBytes(root, RELATIVE, PNG);
+  // A queue that never runs, like one cut short by a restart.
+  expect(await backfillImageText({ enqueue: () => true }, { projectId: 'p1', root })).toBe(1);
+  const { instance, query } = extractor('Receipt');
+  expect(await backfillImageText(instance, { projectId: 'p1', root })).toBe(1);
+  await instance.idle();
+  expect(query).toHaveBeenCalledTimes(1);
 });

@@ -21,6 +21,8 @@ type Versions = Record<string, string>;
 interface State {
   version: 1;
   files: Versions;
+  /** Large binaries already reported, by digest, so a kept file is named once. */
+  withheld?: Record<string, string>;
 }
 interface Intent {
   path: string;
@@ -64,6 +66,16 @@ const oversizedVersion = 'snapshot-too-large';
  */
 const PROTECTED_FOLDERS = new Set(['decisions', 'Conflicts']);
 const isProtectedPath = (path: string) => PROTECTED_FOLDERS.has(path.split('/')[0] ?? '');
+/**
+ * Every session copies the Wiki, so large images and other binaries belong in
+ * project Sources. A working copy keeps such a file; publication leaves it out.
+ */
+export const MAX_WIKI_BINARY_BYTES = 1024 * 1024;
+const BINARY_EXTENSION =
+  /\.(png|jpe?g|gif|webp|heic|tiff?|bmp|ico|pdf|zip|gz|tgz|tar|7z|mp3|m4a|wav|mp4|mov|webm|woff2?|ttf|otf|sqlite|db|bin)$/iu;
+const isLargeBinary = (path: string, bytes: Buffer) =>
+  bytes.length > MAX_WIKI_BINARY_BYTES &&
+  (BINARY_EXTENSION.test(path) || bytes.subarray(0, 8192).includes(0));
 /** The Wiki's change log only grows: entries are appended, never rewritten. */
 const APPEND_ONLY = 'log.md';
 /**
@@ -580,13 +592,24 @@ export class DocumentWorkspace {
     return copied;
   }
 
-  async publish(): Promise<{ changed: string[]; conflicts: string[]; restored: string[] }> {
+  async publish(): Promise<{
+    changed: string[];
+    conflicts: string[];
+    restored: string[];
+    binaries: string[];
+  }> {
     const release = await acquireKnowledgeMutationLock(dirname(this.documents));
-    const result = { changed: [] as string[], conflicts: [] as string[], restored: [] as string[] };
+    const result = {
+      changed: [] as string[],
+      conflicts: [] as string[],
+      restored: [] as string[],
+      binaries: [] as string[],
+    };
     try {
       const state = await this.state();
       await this.recover(state);
       const local = await inventory(this.view, state.files, this.skippedPaths, this.skippedReasons);
+      const withheld: Record<string, string> = {};
       for (const path of new Set([...Object.keys(state.files), ...Object.keys(local)])) {
         if (isSkipped(local, path)) continue;
         let base = state.files[path] ?? null;
@@ -623,6 +646,15 @@ export class DocumentWorkspace {
         let bytes = await readDocument(this.view, path, next === null);
         if ((bytes === undefined ? null : digest(bytes)) !== next)
           throw new Error(`document changed during publication: ${path}`);
+        if (bytes !== undefined && isLargeBinary(path, bytes)) {
+          // Not published and not recorded: the file stays in this working copy
+          // until it is imported into Sources or removed. Named once per version.
+          if (next !== null) {
+            if (state.withheld?.[path] !== next) result.binaries.push(path);
+            withheld[path] = next;
+          }
+          continue;
+        }
         let current: Buffer | undefined;
         let structural = false;
         try {
@@ -737,6 +769,13 @@ export class DocumentWorkspace {
         await this.save(state);
         await unlink(join(this.stateRoot, 'intent.json'));
         result.changed.push(path);
+      }
+      // Remembered only once publication completed, so a failed pass names them again;
+      // a file no longer withheld is forgotten and named again if it comes back.
+      if (JSON.stringify(state.withheld ?? {}) !== JSON.stringify(withheld)) {
+        if (Object.keys(withheld).length) state.withheld = withheld;
+        else delete state.withheld;
+        await this.save(state);
       }
       return result;
     } finally {

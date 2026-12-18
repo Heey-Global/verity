@@ -1,10 +1,12 @@
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, opendir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import type { AttachmentUpload, ImageMediaType } from '@verity/events';
 
 import {
   appendKnowledgeExtractionSection,
+  IMAGE_TEXT_ATTEMPT_SUFFIX,
   knowledgeExtractionPath,
 } from './knowledge-file-ingest.js';
 import { acquireKnowledgeMutationLock } from './knowledge-mutation-lock.js';
@@ -48,6 +50,8 @@ export interface ImageTextJob {
   /** Path of the stored original, relative to `root`. */
   relativePath: string;
   bytes: Buffer;
+  /** Records the attempt for the backfill: done once answered, else one more failure. */
+  attempt?: { marker: string; fingerprint: string; failures: number } | undefined;
 }
 
 export interface ImageTextExtractorDeps {
@@ -91,19 +95,44 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
     // before queued work starts, so they are never sent to the model.
     const bytes = await readFile(join(job.root, job.relativePath));
     if (bytes.length > IMAGE_TEXT_MAX_BYTES || imageMediaType(bytes) !== mediaType) return;
+    // For the backfill: an image still waiting at a restart is read later, a
+    // transcription settles it, and a failure (no model, an outage, an empty
+    // answer) is retried on a few more starts, never on every one. Written under
+    // the Knowledge lock and only while the original exists, like its artifact.
+    const record = async (failures: number) => {
+      if (!job.attempt) return;
+      const { marker, fingerprint } = job.attempt;
+      const release = await acquireKnowledgeMutationLock(job.root);
+      try {
+        if (!(await lstat(join(job.root, job.relativePath)).catch(() => undefined))) return;
+        await mkdir(dirname(marker), { recursive: true });
+        await writeFile(marker, `${fingerprint} ${String(failures)}`);
+      } finally {
+        release();
+      }
+    };
+    const failed = (error: Error) =>
+      record((job.attempt?.failures ?? 0) + 1)
+        .catch(() => undefined)
+        .then(() => {
+          throw error;
+        });
     const model = await deps.modelFor(job.projectId);
     // Omitting the model would let the query backend bypass the project's agent rule.
-    if (model === undefined) throw new Error('No model is available for image text extraction');
-    const raw = await deps.query({
-      prompt: IMAGE_TEXT_PROMPT,
-      cwd: deps.cwd,
-      signal: AbortSignal.timeout(IMAGE_TEXT_TIMEOUT_MS),
-      attachments: [{ kind: 'image', mediaType, data: bytes.toString('base64') }],
-      ...(model !== undefined ? { model } : {}),
-    });
+    if (model === undefined)
+      return failed(new Error('No model is available for image text extraction'));
+    const raw = await deps
+      .query({
+        prompt: IMAGE_TEXT_PROMPT,
+        cwd: deps.cwd,
+        signal: AbortSignal.timeout(IMAGE_TEXT_TIMEOUT_MS),
+        attachments: [{ kind: 'image', mediaType, data: bytes.toString('base64') }],
+        model,
+      })
+      .catch((error: unknown) => failed(error instanceof Error ? error : new Error(String(error))));
     const text = raw?.trim();
-    // An empty answer is a failed call, not an image without text: record nothing.
-    if (!text) throw new Error('Model returned no transcription');
+    // An empty answer is a failed call, not an image without text.
+    if (!text) return failed(new Error('Model returned no transcription'));
     const body =
       text === NO_TEXT
         ? '_No legible text._'
@@ -113,9 +142,13 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
     const release = await acquireKnowledgeMutationLock(job.root);
     try {
       await appendKnowledgeExtractionSection(job.root, job.relativePath, IMAGE_TEXT_HEADING, body);
-    } finally {
+    } catch (error) {
       release();
+      return failed(error instanceof Error ? error : new Error(String(error)));
     }
+    release();
+    // Settled only once the text is in the artifact.
+    await record(BACKFILL_MAX_FAILURES).catch(() => undefined);
   };
 
   return {
@@ -126,6 +159,7 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
         projectId: job.projectId,
         root: job.root,
         relativePath: job.relativePath,
+        attempt: job.attempt,
       };
       tail = tail.then(() =>
         run(pending, mediaType).catch((error: unknown) => deps.onError?.(error, pending)),
@@ -134,4 +168,70 @@ export function createImageTextExtractor(deps: ImageTextExtractorDeps): {
     },
     idle: () => tail,
   };
+}
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/iu;
+const BACKFILL_MAX_IMAGES = 500;
+const BACKFILL_MAX_DEPTH = 12;
+const BACKFILL_MAX_ENTRIES = 50_000;
+/** Starts on which the backfill retries an image whose model call failed. */
+const BACKFILL_MAX_FAILURES = 3;
+
+/**
+ * Queues the images in a project's Sources that have no transcription yet, for
+ * images stored before extraction ran. Bounded, without following links, and
+ * cheap to repeat: the extractor skips an image whose artifact already has text.
+ * Returns how many images were queued.
+ */
+export async function backfillImageText(
+  extractor: { enqueue(job: ImageTextJob): boolean },
+  input: { projectId: string; root: string; limit?: number },
+): Promise<number> {
+  const limit = Math.min(input.limit ?? BACKFILL_MAX_IMAGES, BACKFILL_MAX_IMAGES);
+  let queued = 0;
+  let visited = 0;
+  const visit = async (relative: string, depth: number): Promise<void> => {
+    if (depth > BACKFILL_MAX_DEPTH || queued >= limit) return;
+    let dir;
+    try {
+      dir = await opendir(join(input.root, relative));
+    } catch {
+      return;
+    }
+    for await (const entry of dir) {
+      // Only queued images count toward the cap; the walk itself is bounded too.
+      if (queued >= limit || ++visited > BACKFILL_MAX_ENTRIES) break;
+      if (entry.name.startsWith('.')) continue;
+      const path = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) await visit(path, depth + 1);
+      else if (entry.isFile() && IMAGE_FILE.test(entry.name)) {
+        const artifactPath = knowledgeExtractionPath(input.root, path);
+        const artifact = await readFile(artifactPath, 'utf8').catch(() => '');
+        if (artifact.includes(`\n## ${IMAGE_TEXT_HEADING}\n`)) continue;
+        const info = await lstat(join(input.root, path)).catch(() => undefined);
+        if (!info?.isFile() || info.size > IMAGE_TEXT_MAX_BYTES) continue;
+        const bytes = await readFile(join(input.root, path)).catch(() => undefined);
+        if (!bytes) continue;
+        // Asked once per content: an image the model cannot read is not sent again
+        // on every start, and a later file at the same path is still read.
+        const marker = `${artifactPath}${IMAGE_TEXT_ATTEMPT_SUFFIX}`;
+        const fingerprint = createHash('sha256').update(bytes).digest('hex');
+        const [recorded, count] = (await readFile(marker, 'utf8').catch(() => '')).split(' ');
+        const failures = recorded === fingerprint ? Number(count) || 0 : 0;
+        if (failures >= BACKFILL_MAX_FAILURES) continue;
+        if (
+          extractor.enqueue({
+            projectId: input.projectId,
+            root: input.root,
+            relativePath: path,
+            bytes,
+            attempt: { marker, fingerprint, failures },
+          })
+        )
+          queued++;
+      }
+    }
+  };
+  await visit('sources', 0);
+  return queued;
 }

@@ -59,7 +59,8 @@ Agents change Wiki content only when the user explicitly asks or confirms the co
 change; Verity then publishes those edits from the session's working copy after the
 turn. Publication never takes changes to `decisions/` (recorded only through the decision
 tool) or `Conflicts/` (resolved in the app) and puts them back in the working copy; a
-`log.md` that does not only grow at its end becomes an edit conflict. When their work produces a durable, reusable conclusion grounded in project
+`log.md` that does not only grow at its end becomes an edit conflict. Images and other binary files over 1 MB stay in the working copy and are
+not published, because every session copies the Wiki; they belong in project Sources. When their work produces a durable, reusable conclusion grounded in project
 sources, they offer it as a Wiki change and ask. They prefer updating an existing
 insight, cite relevant source paths, and mark uncertainty. They ask before preserving sensitive
 personal information or a disputed interpretation. Routine progress, transient state,
@@ -72,8 +73,9 @@ shows the extracted text when the original binary is previewed. The original is
 always retained if extraction is unsupported or fails.
 
 Extraction is bounded and currently supports searchable PDF text and common
-Office formats. Image processing creates technical previews but performs no OCR
-or semantic interpretation. Files beyond the processing limit remain available
+Office formats. Image processing creates technical previews; chat images and other images in Sources
+also get their text transcribed by the project's model (see
+[the Matrix connector](matrix-knowledge-connector.md)), with no further semantic interpretation. Files beyond the processing limit remain available
 as originals with an extraction note.
 
 ## Knowledge search

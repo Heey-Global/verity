@@ -43,6 +43,9 @@ export function knowledgeExtractionPath(root: string, relativePath: string): str
   return sessionFilePath(root, join(EXTRACTED_TEXT_DIR, dirname(rel), artifactLeaf)).abs;
 }
 
+/** Beside an image's artifact: the image text backfill's last attempt (knowledge-image-text.ts). */
+export const IMAGE_TEXT_ATTEMPT_SUFFIX = '.image-text-backfill';
+
 function extractionMetaPath(root: string, relativePath: string): string {
   return `${knowledgeExtractionPath(root, relativePath)}.meta.json`;
 }
@@ -175,6 +178,7 @@ export async function removeKnowledgeExtraction(root: string, relativePath: stri
     await Promise.all([
       unlink(key).catch(() => undefined),
       unlink(extractionMetaPath(root, relativePath)).catch(() => undefined),
+      unlink(`${key}${IMAGE_TEXT_ATTEMPT_SUFFIX}`).catch(() => undefined),
     ]);
   });
 }
@@ -210,6 +214,8 @@ async function moveKnowledgeExtractionUnlocked(
   }
   await mkdir(dirname(to), { recursive: true, mode: 0o755 });
   await rename(from, to);
+  // A recorded attempt names the old path's bytes; the moved file starts fresh.
+  await unlink(`${from}${IMAGE_TEXT_ATTEMPT_SUFFIX}`).catch(() => undefined);
   const fromMeta = extractionMetaPath(fromRoot, fromRelativePath);
   const toMeta = extractionMetaPath(toRoot, toRelativePath);
   await rename(fromMeta, toMeta).catch((error: unknown) => {

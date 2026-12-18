@@ -6,8 +6,12 @@ import { veritySettingsStore } from './server-support.js';
 import { registerIntegrationRoutes } from './integrations/routes.js';
 import { knowledgeRef, noteWikiOccasion, occasionTitle } from './wiki-occasions.js';
 import { createKnowledgeImageQuery } from './knowledge-image-query.js';
-import { createImageTextExtractor, type ImageTextJob } from './knowledge-image-text.js';
-import { registerKnowledgeRoutes } from './knowledge-routes.js';
+import { projectKnowledgeDir } from './knowledge-folder.js';
+import {
+  backfillImageText,
+  createImageTextExtractor,
+  type ImageTextJob,
+} from './knowledge-image-text.js';
 import { registerKnowledgeSourceRoutes } from './knowledge-source-routes.js';
 
 export function installKnowledge(
@@ -17,20 +21,16 @@ export function installKnowledge(
 ): void {
   const { deps, conductor } = ctx;
   const { availableModels, projectDefaultModel } = wiring;
-  if (deps.eventStore.knowledge !== undefined) {
-    registerKnowledgeSourceRoutes(app, {
-      knowledge: deps.eventStore.knowledge,
-      store: deps.eventStore,
-      ...(deps.dataRoot !== undefined ? { dataRoot: deps.dataRoot } : {}),
-    });
-    registerKnowledgeRoutes(app, {
-      knowledge: deps.eventStore.knowledge,
-    });
-  }
+  registerKnowledgeSourceRoutes(app, {
+    store: deps.eventStore,
+    ...(deps.dataRoot !== undefined ? { dataRoot: deps.dataRoot } : {}),
+  });
   // Chat images get their text read by the project's default model in the
   // background. Codex and OpenCode use direct model requests without agent tools.
+  // Managed installs run without a repository directory (VERITY_REPO_DIR=''),
+  // so the query falls back to the process directory, as task refinement does.
   const imageTextExtractor =
-    deps.refineCwd === undefined
+    deps.dataRoot === undefined
       ? undefined
       : createImageTextExtractor({
           query: createKnowledgeImageQuery({
@@ -48,7 +48,7 @@ export function installKnowledge(
               return baseUrl && apiKey ? { baseUrl, apiKey } : undefined;
             },
           }),
-          cwd: deps.refineCwd,
+          cwd: deps.refineCwd ?? process.cwd(),
           modelFor: (projectId) => projectDefaultModel(projectId),
           onError: (error, job) =>
             app.log.warn(
@@ -56,6 +56,42 @@ export function installKnowledge(
               'verity: image text extraction failed',
             ),
         });
+  if (imageTextExtractor !== undefined && deps.dataRoot !== undefined) {
+    const dataRoot = deps.dataRoot;
+    // Images stored before extraction ran get their text once, a minute after
+    // start and one at a time; already transcribed images are skipped.
+    let backfill: NodeJS.Timeout | undefined;
+    let closed = false;
+    app.addHook('onReady', (done) => {
+      backfill = setTimeout(() => {
+        void (async () => {
+          // At most 500 images per start across all projects; the rest follow later.
+          let queued = 0;
+          for (const project of await deps.eventStore.listProjects()) {
+            if (closed || queued >= 500) break;
+            if (project.hiddenAt !== null || project.archived) continue;
+            // One unreadable project must not hold back the others.
+            queued += await backfillImageText(imageTextExtractor, {
+              projectId: project.id,
+              root: projectKnowledgeDir(dataRoot, project.id),
+              limit: 500 - queued,
+            }).catch((err: unknown) => {
+              app.log.warn({ err, projectId: project.id }, 'verity: image text backfill skipped');
+              return 0;
+            });
+          }
+          if (queued) app.log.info({ queued }, 'verity: image text backfill queued');
+        })().catch((err: unknown) => app.log.warn({ err }, 'verity: image text backfill failed'));
+      }, 60_000);
+      backfill.unref();
+      done();
+    });
+    app.addHook('onClose', (_instance, done) => {
+      closed = true;
+      clearTimeout(backfill);
+      done();
+    });
+  }
   registerIntegrationRoutes(app, {
     store: deps.eventStore.integrations,
     onChatDay: (projectId, path, room) =>

@@ -102,9 +102,6 @@ it('serves the core surfaces through the real validating client', async () => {
   );
   expect((await api.listSessionFiles(id, '', 'knowledge')).root).toBe('knowledge');
   expect((await api.getSessionFileContent(id, 'README.md')).content).toContain('demo');
-  expect(await api.listKnowledgeFolders()).toHaveLength(1);
-  const docs = await api.listKnowledgeDocuments('demo-knowledge');
-  expect((await api.getKnowledgeDocument(docs[0]!.id)).bodyMarkdown).toContain('server');
   expect(await api.listIntegrations()).toEqual({ accounts: [], sources: [] });
   expect(await api.getProjectGoogleConnection(projects[0]!.id, 'gmail')).toMatchObject({
     connected: false,

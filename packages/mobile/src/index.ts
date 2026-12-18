@@ -815,16 +815,7 @@ export {
   type MeetingPushIntent,
 } from './push/meeting.js';
 
-export {
-  type KnowledgeSource,
-  type KnowledgeFolder,
-  type KnowledgeDocument,
-  type KnowledgeRevision,
-  type KnowledgeGrant,
-  type KnowledgeExport,
-  type WikiConflict,
-  type WikiMaintenanceStatus,
-} from './api.js';
+export { type WikiConflict, type WikiMaintenanceStatus } from './api.js';
 
 export { calendarChangeSummary, type CalendarChangeSummary } from './ui/calendarChangeSummary.js';
 export {

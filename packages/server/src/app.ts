@@ -718,6 +718,13 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
                 `These Wiki files were not published and were put back: ${result.restored.join(', ')}. ` +
                   'Decision records change only through verity_knowledge record_decision, and conflict records only in the app.',
               );
+            if (result.binaries.length)
+              await deps.eventStore.appendPendingNote(
+                session.sessionId,
+                `These Wiki files were not published: ${result.binaries.join(', ')}. ` +
+                  'Images and other binary files over 1 MB do not belong in the Wiki, which every session copies. ' +
+                  'Import the ones worth keeping into project Sources with verity_knowledge_import_source (destination documents) and link them from the page. Then delete a new file from the working copy; for a file the Wiki already had, ask the user before replacing or deleting it.',
+              );
           }
           await deps.conductor?.settleWorkspace?.(session);
         },

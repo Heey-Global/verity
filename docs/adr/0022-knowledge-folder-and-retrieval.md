@@ -1,6 +1,6 @@
 # ADR 0022 — Filesystem-backed project knowledge
 
-**Status:** Accepted · **Date:** 2026-09-21
+**Status:** Accepted · **Date:** 2026-09-21 · **Amended:** 2026-12-18
 
 **Supersedes:** [ADR 0018](0018-knowledge-realms-and-namespaces.md)
 
@@ -159,3 +159,24 @@ state and must not become the source of truth.
 5. Remove obsolete application surfaces while retaining backend compatibility needed for
    migration.
 6. Add indexed retrieval later if filesystem search becomes insufficient.
+
+## Amendment (2026-12-18): current state
+
+Later changes refined how this decision is implemented. The filesystem model stands.
+
+- **Read-only mount, one working copy per session.** Project sandboxes mount the whole
+  project folder read-only, including `/knowledge/insights`. Each session gets its own Wiki
+  working copy; Verity publishes the changes made there after the turn, under the same
+  lock as Explorer edits, and records edits made against an outdated version as
+  conflicts under `insights/Conflicts/` (see docs/knowledge.md).
+- **Protected paths.** Publication never takes `decisions/` (written only by the decision
+  tool) or `Conflicts/` (resolved in the app) from a working copy, and `log.md` only grows
+  at its end.
+- **Binaries stay out of the Wiki.** Every session copies the Wiki, so publication leaves
+  out images and other binary files over 1 MB; they belong in project Sources.
+- **Search.** A PostgreSQL full-text index over Wiki pages, decisions, Sources (including
+  extracted `.text/` content) and Shared knowledge reconciles with the files before each
+  search; agents, the Verity assistant and live meetings use it (see docs/knowledge.md).
+- **Database library retired.** Its HTTP routes and client methods are removed. Its tables
+  remain only as the source of the one-time `overview.md` migration and will be dropped in
+  a later release.
