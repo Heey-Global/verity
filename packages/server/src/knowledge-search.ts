@@ -179,8 +179,9 @@ export function knowledgeChunks(
     current = '';
   };
   for (const block of body.split(/\n\s*\n/u)) {
-    const headingMatch = /^#{1,6}\s+(.+)$/mu.exec(block.trimStart());
-    if (headingMatch && block.trimStart().startsWith('#')) {
+    // Only the block's first line can make it a section heading.
+    const headingMatch = /^#{1,6}\s+(.+)$/u.exec(block.trimStart().split('\n', 1)[0]!);
+    if (headingMatch) {
       flush();
       heading = headingMatch[1]!.trim();
     }

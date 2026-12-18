@@ -138,13 +138,16 @@ export function installMeetings(
         meetingId,
         person,
       );
-      return project
-        ? meetingKnowledgeExcerpts(
-            knowledgeSearchIndex(deps.eventStore, deps.dataRoot),
-            project.projectId,
-            transcript,
-          )
-        : [];
+      if (!project) return [];
+      // Knowledge only enriches the analysis; an unreadable index must not stop it.
+      return meetingKnowledgeExcerpts(
+        knowledgeSearchIndex(deps.eventStore, deps.dataRoot),
+        project.projectId,
+        transcript,
+      ).catch((err: unknown) => {
+        app.log.warn({ err }, 'live meeting knowledge lookup failed');
+        return [];
+      });
     },
     query: async (sessionId, prompt, signal) => {
       const session = await deps.eventStore.getSession(sessionId);

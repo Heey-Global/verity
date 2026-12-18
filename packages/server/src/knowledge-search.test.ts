@@ -126,6 +126,11 @@ it('splits long pages along headings and keeps the heading with each passage', (
   expect(chunks.every((chunk) => chunk.text.length <= 1_600)).toBe(true);
 });
 
+it('takes a section heading only from the first line of a block', () => {
+  const chunks = knowledgeChunks('# Guide\n\n#tag note\n## Not a heading here', 'guide', 'wiki');
+  expect(chunks.map((chunk) => chunk.title)).toEqual(['Guide']);
+});
+
 it('does not index extracted text that a link places outside the knowledge folder', async () => {
   const index = new KnowledgeSearchIndex(ctx.store, dataRoot);
   const root = projectKnowledgeDir(dataRoot, 'p');
