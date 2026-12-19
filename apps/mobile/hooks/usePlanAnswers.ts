@@ -1,44 +1,58 @@
-import { planProposalContent } from '@verity/mobile';
-import { useState } from 'react';
+import {
+  planProposal,
+  planProposalRevision,
+  planProposalContent,
+  planDecisionAnswer,
+  type Message,
+} from '@verity/mobile';
+import { useMemo } from 'react';
 
-type Message = { id: string; kind: string; text?: string | undefined; peer?: unknown };
-
+// Read the answer from the same transcript as the proposal, including on remount.
+// Never infer completion from an optimistic echo, a queued send or a peer message.
+export function planAnswered(
+  messages: readonly Message[],
+  revision: number | undefined,
+  markdown: string | null | undefined,
+) {
+  if (!markdown || revision === undefined) return false;
+  const decisions = planProposalContent(markdown).decisions;
+  if (!decisions.length || decisions.some((d) => !d.options.length)) return false;
+  let answered = false;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.kind === 'tool-call') {
+      const presented = planProposal(m.tool);
+      if (presented === null || m.tool.name === 'ExitPlanMode') continue;
+      const version = planProposalRevision(m.tool);
+      return (
+        answered &&
+        presented.trim() === markdown.trim() &&
+        (version === undefined || version === revision)
+      );
+    }
+    if (m?.kind !== 'user-text' || m.peer || answered || m.attachments?.length) continue;
+    const lines = m.text.split('\n');
+    answered =
+      lines.length === decisions.length &&
+      decisions.every((d, j) => d.options.some((o) => planDecisionAnswer(d, o) === lines[j]));
+  }
+  return false;
+}
 export function usePlanAnswers(
-  sessionId: string,
+  active: boolean,
   revision: number | undefined,
   messages: readonly Message[],
   markdown: string | null | undefined,
   send: (answer: string) => Promise<boolean>,
   scroll: (force: boolean) => void,
 ) {
-  const [submission, setSubmission] = useState<{
-    sessionId: string;
-    revision: number;
-    answer: string;
-    after: string | undefined;
-  }>();
-  // A queued or retracted message isn't a delivered answer. Only count operator
-  // messages appended after the question was submitted, never an older duplicate.
-  const current =
-    submission?.sessionId === sessionId && submission.revision === revision
-      ? submission
-      : undefined;
-  const start =
-    current?.after === undefined ? 0 : messages.findIndex((m) => m.id === current.after) + 1;
-  const answeredPlan =
-    current !== undefined &&
-    (current.after === undefined || start > 0) &&
-    messages.some(
-      (m, i) => i >= start && m.kind === 'user-text' && !m.peer && m.text === current.answer,
-    );
+  const answeredPlan = useMemo(
+    () => active && planAnswered(messages, revision, markdown),
+    [active, messages, revision, markdown],
+  );
   function answerPlan(answer: string) {
-    if (revision === undefined || !markdown) return;
-    const after = messages.at(-1)?.id;
     void send(answer).then((accepted) => {
-      if (!accepted) return;
-      if (planProposalContent(markdown).decisions.every((d) => d.options.length > 0))
-        setSubmission({ sessionId, revision, answer, after });
-      scroll(true);
+      if (accepted) scroll(true);
     });
   }
   return { answeredPlan, answerPlan };

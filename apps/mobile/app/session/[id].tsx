@@ -3190,7 +3190,7 @@ export const SessionChat = memo(function SessionChat({
   }, []);
   // A retracted turn returns to the composer only after the server confirms removal.
   const { answeredPlan, answerPlan } = usePlanAnswers(
-    sessionId,
+    planning === 'active',
     planningRevision,
     session.messages,
     planningPlan,
