@@ -777,14 +777,13 @@ export class Conductor {
   // the live stdin. Fine for the single-operator v1; a per-turn steer cap is a
   // follow-up if multi-tenant.
   private readonly turns = new Map<string, SessionTurnHandle>();
-  // In-flight best-effort backend-pointer writes issued from `onSession`, keyed by
-  // session id. Only `clearBackendSessionState` reads them, to avoid deleting a row
-  // that a still-open upsert would then recreate with the id being discarded.
+  // Await old pointer writes before clearing backend state.
   private readonly pendingBindPersists = new Map<string, Promise<void>>();
   // The runner owns response channels and fails closed at settle. Keep pending
   // tool ids and payloads here for decisions and scoped grants.
-  private readonly planExit = new PlanExit((session, id, decision) =>
-    this.decidePermission(session, id, decision),
+  private readonly planExit = new PlanExit(
+    (session, id) => this.queues.get(session)?.some((item) => item.id === id) === true,
+    (session, id, decision) => this.decidePermission(session, id, decision),
   );
   private readonly pendingPermissionRequests = new Map<string, Map<string, PermissionRequest>>();
   private readonly detachedPermissions = new DetachedApprovalLifecycle(() => ({
@@ -3128,16 +3127,14 @@ export class Conductor {
         pending.delete(enqueue);
         if (pending.size === 0) this.pendingEnqueues.delete(sessionId);
       }
-      // If the in-flight turn settled DURING the persist await, its drain already ran
-      // and found the queue empty (we hadn't pushed yet) — kick one now so the item
-      // isn't stranded until the next turn. If it's still in flight, its settle drains.
+      // Restart draining if the live turn settled during persistence.
       if (!accepted) return { queued: false, accepted: false };
       if (
         dispatchOpts.planningRevision !== undefined &&
         running &&
         this.turns.get(sessionId) === running
       )
-        this.planExit.queued(sessionId, running, this.pendingPermissionRequests.get(sessionId));
+        this.planExit.queued(sessionId, running, id, this.pendingPermissionRequests.get(sessionId));
       if (!this.inFlight.has(sessionId)) this.drainNext(sessionId);
       return { queued: true };
     }
@@ -3570,9 +3567,7 @@ export class Conductor {
     const rows = await this.deps.store.listQueuedTurns();
     for (const row of rows) {
       try {
-        // Rehydrate before touching the queue so a row that fails to rehydrate (e.g.
-        // a blob-store error reading its attachment) is skipped cleanly — one bad row
-        // must NOT strand the whole backlog at startup. Logged + skipped, not fatal.
+        // Skip a failed rehydration without stranding the rest of the queue.
         const opts = await toRuntimeOpts(this.deps.store, row.opts);
         const queue = this.queues.get(row.sessionId) ?? [];
         queue.push({
@@ -3588,6 +3583,11 @@ export class Conductor {
           ...originFields(row.opts),
         });
         this.queues.set(row.sessionId, queue);
+        this.planExit.recover(
+          row,
+          this.turns.get(row.sessionId),
+          this.pendingPermissionRequests.get(row.sessionId),
+        );
         sessions.add(row.sessionId);
       } catch (error) {
         this.reportTurnError(row.sessionId, error);
