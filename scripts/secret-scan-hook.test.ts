@@ -691,13 +691,15 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     '[extend]\npath = "rules.toml"\n',
     'extend.path = "rules.toml"\n',
     'extend = { path = "rules.toml" }\n',
-    'extend = { useDefault = true, path = "rules.toml" }\n',
     '[ extend ]\npath = "rules.toml"\n',
     'extend.\'path\' = "rules.toml"\n',
     'extend = { \'path\' = "rules.toml" }\n',
     'extend."p\\u0061th" = "rules.toml"\n',
     '[\'extend\']\npath = "rules.toml"\n',
-  ])('refuses a policy config that extends another file: %j', (config) => {
+    '[extend]\r\npath = "rules.toml"\r\n',
+    'x = """\n[y]\n"""\nextend.path = "rules.toml"\n',
+    '[extend]\ndisabledRules = ["""\n[x]\n"""]\npath = "rules.toml"\n',
+  ])('cannot load an extended config from the working tree: %j', (config) => {
     const root = repo();
     const base = rev(root);
     execFileSync('git', ['-C', root, 'branch', 'trunk']);
@@ -705,10 +707,12 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     commitFile(root, '.gitleaks.toml', config, 'extend');
     execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
     commitFile(root, 'more.txt', 'more\n', 'more');
+    // The extended file exists in the working tree, where a branch could edit it.
+    writeFileSync(join(root, 'rules.toml'), '[extend]\nuseDefault = true\n');
 
     const result = run(scan, ['range', base], root, policy);
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain('[extend] path');
+    expect(result.stderr).toContain('failed to load extended config');
   });
 
   it.each([
