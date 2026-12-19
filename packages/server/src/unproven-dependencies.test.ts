@@ -95,7 +95,7 @@ it('keeps the tree and writes no log when the final confirmation fails', async (
   expect(existsSync(f.logs)).toBe(false);
 });
 
-it('never replaces an earlier log and keeps the directory bounded', async () => {
+it('never replaces an earlier log', async () => {
   const f = await trees();
   const log = {
     version: 1 as const,
@@ -112,9 +112,11 @@ it('never replaces an earlier log and keeps the directory bounded', async () => 
     comparison: 'no-reference' as const,
     deviations: { onlyLocal: 0, onlyLocalBytes: 0, onlyReference: 0, differs: 0, samples: [] },
   };
-  await writeRemovalLog(f.logs, log);
-  await expect(writeRemovalLog(f.logs, log)).rejects.toMatchObject({ code: 'EEXIST' });
-  expect(await readdir(f.logs)).toHaveLength(1);
+  // Two removals in the same sweep with the same relative path both keep a log.
+  const first = await writeRemovalLog(f.logs, log);
+  const second = await writeRemovalLog(f.logs, log);
+  expect(first).not.toBe(second);
+  expect((await readdir(f.logs)).sort()).toEqual([first, second].sort());
 });
 
 async function preserved(ownOriginal: boolean) {

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
@@ -157,10 +157,11 @@ export async function writeRemovalLog(directory: string, log: RemovalLog): Promi
   // The directory itself must not be a link; its parents may be, like a data mount.
   if ((await lstat(directory)).isSymbolicLink())
     throw new Error('Dependency removal log directory is symlinked');
+  // Time first for ordering; a random part keeps names of one sweep apart.
   const name = `${log.removedAt.replaceAll(/[^0-9]/gu, '')}-${createHash('sha256')
     .update(log.path)
     .digest('hex')
-    .slice(0, 16)}.json`;
+    .slice(0, 16)}-${randomUUID().slice(0, 8)}.json`;
   const file = await open(join(directory, name), 'wx', 0o600);
   try {
     await file.writeFile(JSON.stringify(removalLog.parse(log)));
@@ -361,6 +362,8 @@ async function firstSeen(
   }
   if (dryRun) return since;
   await mkdir(join(logs, 'pending'), { recursive: true, mode: 0o700 });
+  if ((await lstat(join(logs, 'pending'))).isSymbolicLink())
+    throw new Error('Dependency retention marker directory is symlinked');
   await writeFile(file, JSON.stringify({ identity, since, last: now }), { mode: 0o600 });
   return since;
 }

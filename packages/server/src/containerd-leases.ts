@@ -127,7 +127,8 @@ async function helper(docker: Docker, image: string, socket: string, command: st
     name: `verity-containerd-leases-${randomUUID().slice(0, 8)}`,
     entrypoint: [command[0]!],
     command: command.slice(1),
-    binds: [`${socket}:${dirname(SOCKET_IN_HELPER)}`],
+    // Read-only: connecting to a socket needs no write access to its mount.
+    binds: [`${socket}:${dirname(SOCKET_IN_HELPER)}:ro`],
     // The socket is owned by root; nothing else of the host is visible.
     user: '0:0',
     network: 'none',

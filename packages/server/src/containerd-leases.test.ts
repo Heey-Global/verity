@@ -102,7 +102,7 @@ it('lists, then deletes stale leases through a confined helper container', async
   // The helper sees the containerd socket and nothing else of the host.
   for (const spec of d.specs)
     expect(spec).toMatchObject({
-      binds: ['/run/containerd:/run/containerd'],
+      binds: ['/run/containerd:/run/containerd:ro'],
       network: 'none',
       readOnlyRootfs: true,
       capDrop: ['ALL'],
