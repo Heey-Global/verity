@@ -622,6 +622,28 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     expect(held.stderr).toContain(`+${fingerprint}`);
   });
 
+  it('refuses an inline allow comment on a branch unrelated to the default branch', () => {
+    const root = repo();
+    execFileSync('git', ['-C', root, 'branch', 'trunk']);
+    execFileSync('git', ['-C', root, 'checkout', '-q', '--orphan', 'orphan']);
+    commitFile(root, 'note.ts', `const x = 1; // gitleaks:${'allow'}\n`, 'inline');
+
+    expect(run(scan, ['history', 'HEAD'], root, policy).status).toBe(5);
+  });
+
+  it('refuses to scan while an ignore file sits in the git directory', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    const gitDir = execFileSync('git', ['-C', root, 'rev-parse', '--absolute-git-dir'], {
+      encoding: 'utf8',
+    }).trim();
+    writeFileSync(join(gitDir, '.gitleaksignore'), `${fingerprint}\n`);
+
+    const result = run(scan, ['range', base], root, policy);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('refusing to scan');
+  });
+
   describe('without a resolvable default branch', () => {
     const noRef = { ...env, VERITY_SECRET_ALLOWLIST_REF: 'origin/does-not-exist' };
 
@@ -643,6 +665,16 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
       const id = /confirm-allowlist ([0-9a-f]{40})/.exec(held.stderr as string)?.[1];
       expect(run(scan, ['confirm-allowlist', id!], root, noRef).status).toBe(0);
       expect(run(scan, ['history', 'HEAD'], root, noRef).status).toBe(0);
+    });
+
+    it('does not trust the allowlist at the range base', () => {
+      const root = repo();
+      const { fingerprint } = leak(root);
+      commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+      const allowed = rev(root);
+      commitFile(root, 'more.txt', 'more\n', 'more');
+
+      expect(run(scan, ['range', allowed], root, noRef).status).toBe(4);
     });
   });
 
