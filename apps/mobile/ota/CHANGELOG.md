@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.102.5](https://github.com/Heey-Global/verity/compare/mobile-v1.102.4...mobile-v1.102.5) (2026-12-19)
+
+
+### Features
+
+* **devices:** recognise a re-paired installation and lapse unused pairings ([#3543](https://github.com/Heey-Global/verity/issues/3543)) ([c6b359c](https://github.com/Heey-Global/verity/commit/c6b359c4debae60bd7bb19aae2fa8e1da0f2942c))
+* **knowledge:** protect Wiki records, resolve conflicts in the app and keep maintenance running ([#3557](https://github.com/Heey-Global/verity/issues/3557)) ([642310a](https://github.com/Heey-Global/verity/commit/642310aed753b8e5f6bd177d6f3b4e4f787615f9))
+* **knowledge:** search project knowledge and cite sources in agents, the assistant and live meetings ([#3558](https://github.com/Heey-Global/verity/issues/3558)) ([d9816c1](https://github.com/Heey-Global/verity/commit/d9816c152386f960c89e5cf44033bff37eeeebcd))
+
+
+### Bug Fixes
+
+* **auth:** keep valid device tokens and stop duplicate device entries ([#3542](https://github.com/Heey-Global/verity/issues/3542)) ([0d4a5f3](https://github.com/Heey-Global/verity/commit/0d4a5f37d727275658f46f62d478f3e2d7d99939))
+* **deps:** update dependency fastify to v5.12.10 ([#3564](https://github.com/Heey-Global/verity/issues/3564)) ([55c7341](https://github.com/Heey-Global/verity/commit/55c7341eaa133b0d118534332b857f142748c68b))
+* **deps:** update dependency sigstore to v5.0.3 ([#3565](https://github.com/Heey-Global/verity/issues/3565)) ([e36e7af](https://github.com/Heey-Global/verity/commit/e36e7afa23842920bff7ed17272830bf48c62eff))
+* **knowledge:** transcribe chat images on managed installs, keep binaries out of the Wiki and retire the database library routes ([#3560](https://github.com/Heey-Global/verity/issues/3560)) ([e5bb319](https://github.com/Heey-Global/verity/commit/e5bb3192d42c4e429526a479d4b91dea62d250eb))
+* **meetings:** report a refused knowledge binding and keep waiting for an unsynced meeting ([#3559](https://github.com/Heey-Global/verity/issues/3559)) ([79fcc9d](https://github.com/Heey-Global/verity/commit/79fcc9d12f2c3b2779bc791aee0e527cfa2afd45))
+
 ## [1.102.4](https://github.com/Heey-Global/verity/compare/mobile-v1.102.3...mobile-v1.102.4) (2026-12-17)
 
 
