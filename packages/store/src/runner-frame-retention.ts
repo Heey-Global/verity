@@ -1,14 +1,13 @@
 import { sql, type Kysely } from 'kysely';
-import { ABANDONED_TURN_FENCE_HASH } from './event-writes.js';
+import { ABANDONED_TURN_FENCE_HASH, RUNNER_FRAME_RETENTION_MS } from './event-writes.js';
 import type { Database } from './schema.js';
 
 /**
  * A settled turn's frames are kept this long before their rows are pruned. The
  * Runner supervisor removes a settled turn's frame file after seven days; the
- * ledger outlives it by a margin, so no file is left that could replay frames
- * whose deduplication rows are gone.
+ * ledger outlives it by a margin. Defined beside ingestion, which relies on it.
  */
-export const RUNNER_FRAME_RETENTION_MS = 10 * 24 * 60 * 60_000;
+export { RUNNER_FRAME_RETENTION_MS };
 
 export interface RunnerFramePrune {
   /** Turns examined in this batch, in primary-key order. */

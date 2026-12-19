@@ -3,7 +3,7 @@ import { lstat, mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/pr
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 import {
-  readProof,
+  proofExists,
   sampleUnresolved,
   usage,
   verifyProof,
@@ -410,15 +410,13 @@ export async function verifyMissingReference(
   // before the comparison, so a file vanishing mid-check never looks like it.
   let absent: boolean;
   try {
-    await readProof(config, tree.root, tree.modules, tree.identity);
-    absent = false;
+    absent = !(await proofExists(config, tree.root, tree.modules));
   } catch (error) {
-    // Unresolved either way: measure what the tree holds, as the check would.
-    await sampleUnresolved(tree.modules, tree.signal, observation.usage);
-    if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT')
-      throw new Error(unproven, { cause: error });
-    absent = true;
+    await sampleUnresolved(tree.modules, tree.signal, observation.usage).catch(() => undefined);
+    throw new Error(unproven, { cause: error });
   }
+  // Unresolved: measure what the tree holds, as the check would.
+  if (absent) await sampleUnresolved(tree.modules, tree.signal, observation.usage);
   if (absent) {
     if (await tree.inputsChanged()) throw new Error(changed);
     await retireUnprovenInstallation(report, unproven, undefined, retire);

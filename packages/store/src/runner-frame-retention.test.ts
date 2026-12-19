@@ -1,3 +1,4 @@
+import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { ABANDONED_TURN_FENCE_HASH } from './event-writes.js';
 import { RUNNER_FRAME_RETENTION_MS, pruneSettledRunnerFrames } from './runner-frame-retention.js';
@@ -109,27 +110,29 @@ it('walks the table in bounded batches and resumes after its cursor', async () =
   expect(await rows()).toEqual(['t1:2', 't2:2', 't3:2']);
 });
 
+const frame = (frameSeq: number, terminal = false) => ({
+  protocolVersion: RUNNER_FRAME_PROTOCOL_VERSION,
+  runnerInstanceId: 'runner-a',
+  turnId: 'turn-a',
+  frameSeq,
+  payloadHash: `h${frameSeq}`,
+  ...(terminal ? { terminal: true as const } : { event: { t: 'text' as const, delta: 'hello' } }),
+});
+const events = async () =>
+  (await ctx.db.selectFrom('events').select('id').where('session_id', '=', 's1').execute()).length;
+
 // A Runner that slept past the retention may still hold the turn's frame file.
 // Replaying it must not append the turn's events a second time.
 it('answers a replay of a pruned turn as a duplicate without new events', async () => {
-  const frame = (frameSeq: number, terminal = false) => ({
-    protocolVersion: RUNNER_FRAME_PROTOCOL_VERSION,
-    runnerInstanceId: 'runner-a',
-    turnId: 'turn-a',
-    frameSeq,
-    payloadHash: `h${frameSeq}`,
-    ...(terminal ? { terminal: true as const } : { event: { t: 'text' as const, delta: 'hello' } }),
-  });
   await ctx.store.ingestRunnerFrame('s1', frame(1));
   await ctx.store.ingestRunnerFrame('s1', frame(2, true));
-  const events = async () =>
-    (await ctx.db.selectFrom('events').select('id').where('session_id', '=', 's1').execute())
-      .length;
   const before = await events();
-  const pruned = await pruneSettledRunnerFrames(ctx.db, {
-    now: Date.now() + RUNNER_FRAME_RETENTION_MS + 60_000,
-    cursor: null,
-  });
+  // The turn settled before the retention window.
+  const settledAt = new Date(Date.now() - RUNNER_FRAME_RETENTION_MS - 60_000).toISOString();
+  await sql`update runner_frames set created_at = ${settledAt} where turn_id = 'turn-a'`.execute(
+    ctx.db,
+  );
+  const pruned = await pruneSettledRunnerFrames(ctx.db, { now: Date.now(), cursor: null });
   expect(pruned.deletedRows).toBe(1);
   expect(await ctx.store.ingestRunnerFrame('s1', frame(1))).toMatchObject({
     outcome: 'duplicate',
@@ -137,4 +140,17 @@ it('answers a replay of a pruned turn as a duplicate without new events', async 
   expect(await events()).toBe(before);
   // A frame past the terminal one is still corruption.
   await expect(ctx.store.ingestRunnerFrame('s1', frame(3))).rejects.toThrow('already terminated');
+});
+
+// Only a turn old enough to have been pruned can miss lower frames; in a recent
+// turn a missing frame is a hole and must stay visible.
+it('still refuses a missing lower frame of a recent turn', async () => {
+  await ctx.store.ingestRunnerFrame('s1', frame(1));
+  await ctx.store.ingestRunnerFrame('s1', frame(2, true));
+  await ctx.db
+    .deleteFrom('runner_frames')
+    .where('turn_id', '=', 'turn-a')
+    .where('frame_seq', '=', 1)
+    .execute();
+  await expect(ctx.store.ingestRunnerFrame('s1', frame(1))).rejects.toThrow('already terminated');
 });

@@ -213,6 +213,17 @@ async function fingerprint(
   };
 }
 
+/** Whether a proof file exists for this tree; any other failure throws. */
+export async function proofExists(config: ProofConfig, root: string, tree: string) {
+  requireProof((await realpath(config.directory)) === config.directory);
+  try {
+    await lstat(location(config, root, tree));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
 function location(config: ProofConfig, root: string, tree: string) {
   requireProof(
     isAbsolute(config.directory) &&
@@ -651,12 +662,9 @@ export function recoveryInspector(
     // A full fingerprint per retained copy on every pass would starve the
     // sweep's budget; one settled assessment a day is enough for diagnostics.
     const prior = report.recoveryAssessment?.rows.find((row) => row.copy === basename(copy));
-    if (
-      prior &&
-      prior.status !== 'interrupted' &&
-      Date.now() - Date.parse(prior.observedAt) < 24 * 60 * 60_000
-    )
-      return;
+    // An interrupted assessment is retried hourly, not on every pass.
+    const age = prior ? Date.now() - Date.parse(prior.observedAt) : Infinity;
+    if (age < (prior?.status === 'interrupted' ? 60 : 24 * 60) * 60_000) return;
     const assessment = await inspectRecovery(
       config,
       root,
