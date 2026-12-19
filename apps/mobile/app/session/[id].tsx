@@ -73,6 +73,7 @@ import {
 } from '../../lib/sessionSwitchTiming';
 import { markSessionSwitch, sessionSwitchTiming } from '@verity/mobile';
 import { PinnedPlan } from '../../components/PinnedPlan';
+import { usePlanAnswers } from '../../hooks/usePlanAnswers';
 import {
   HighlightedSearchText,
   MarkdownText,
@@ -506,6 +507,7 @@ interface SessionActions {
   planning: SessionPlanning | undefined;
   planningRevision: number | undefined;
   planningPlan: string | null | undefined;
+  answeredPlan: boolean;
   decidingPlanning: boolean;
   /** The plan card's "Implement plan": the tap itself is the operator's approval. */
   implementPlan: (revision?: number) => void;
@@ -3344,6 +3346,12 @@ export const SessionChat = memo(function SessionChat({
       },
     ]);
   }, [decidePermission, decidePlanning, planningRevision, session.pendingPermission]);
+  const { answeredPlan, answerPlan } = usePlanAnswers(
+    sessionId,
+    planningRevision,
+    sendTurn,
+    scrollToLatest,
+  );
   const actions = useMemo<SessionActions>(
     () => ({
       sendTurn: sendQuickReply,
@@ -3359,6 +3367,7 @@ export const SessionChat = memo(function SessionChat({
       planning,
       planningRevision,
       planningPlan,
+      answeredPlan,
       decidingPlanning,
       implementPlan,
       sessionId,
@@ -3380,6 +3389,7 @@ export const SessionChat = memo(function SessionChat({
       planning,
       planningRevision,
       planningPlan,
+      answeredPlan,
       decidingPlanning,
       implementPlan,
       sessionId,
@@ -4358,16 +4368,6 @@ export const SessionChat = memo(function SessionChat({
           onRetract={readOnly ? undefined : onRetractWaiting}
         />
       ) : null}
-      <PullRequestBarGroup
-        key={sessionId}
-        confirmHint={() => featureHint.confirm('review-and-pull-requests')}
-        pullRequests={visiblePullRequests}
-        onMerge={access.code ? onMergePullRequest : access.known ? undefined : null}
-        onRefresh={branchesRefresh}
-        onDismiss={dismissPullRequest}
-        codeHost={branches.codeHost}
-        repositoryName={branches.repo}
-      />
       {!visiblePullRequests.some((pr) => pr.repository?.isDefault !== false) &&
       branches.localMergeHasChanges &&
       branches.localMergeBase !== undefined &&
@@ -4393,19 +4393,11 @@ export const SessionChat = memo(function SessionChat({
           onOpenPullRequest={(prompt) => sendTurn(prompt)}
         />
       )}
-      {planning === 'active' && planningPlan != null ? (
+      {planning === 'active' && planningPlan != null && !answeredPlan ? (
         <PinnedPlan
           revision={planningRevision}
           sendNonce={sendNonce}
-          renderMarkdown={(content) => (
-            <MarkdownText
-              content={content}
-              onOpenLocalFile={null}
-              onOpenAppLink={null}
-              sessionFileImageSource={null}
-              onOpenImage={() => undefined}
-            />
-          )}
+          renderMarkdown={renderPlanMarkdown}
           markdown={planningPlan}
           keyboardHeight={keyboardHeight}
           updated={planUpdated}
@@ -4418,11 +4410,7 @@ export const SessionChat = memo(function SessionChat({
           error={planningError}
           onDismiss={dismissPlan}
           onImplement={() => implementPlan(planningRevision)}
-          onAnswerDecision={(answer) => {
-            void sendTurn(answer).then((accepted) => {
-              if (accepted) scrollToLatest(true);
-            });
-          }}
+          onAnswerDecision={answerPlan}
         />
       ) : null}
       {mockupBar !== undefined ? (
@@ -4451,6 +4439,16 @@ export const SessionChat = memo(function SessionChat({
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
       {client ? <SchedulingRequestsCard client={client} sessionId={sessionId} /> : null}
       {client ? <AssistantSchedulingOverview client={client} sessionId={sessionId} /> : null}
+      <PullRequestBarGroup
+        key={sessionId}
+        confirmHint={() => featureHint.confirm('review-and-pull-requests')}
+        pullRequests={visiblePullRequests}
+        onMerge={access.code ? onMergePullRequest : access.known ? undefined : null}
+        onRefresh={branchesRefresh}
+        onDismiss={dismissPullRequest}
+        codeHost={branches.codeHost}
+        repositoryName={branches.repo}
+      />
       <InputBar
         hasPlan={planning === 'active' && planningPlan != null}
         planning={planning === 'active'}
@@ -5551,8 +5549,19 @@ function PlanCard({ plan, latest }: { plan: PlanView; latest: boolean }) {
   );
 }
 
-/** A plan the agent presented for the operator's decision. Only the newest one can
- * be implemented; older versions collapse to one line, expandable. */
+function renderPlanMarkdown(markdown: string) {
+  return (
+    <MarkdownText
+      content={markdown}
+      onOpenLocalFile={null}
+      onOpenAppLink={null}
+      sessionFileImageSource={null}
+      onOpenImage={() => undefined}
+    />
+  );
+}
+
+/** Answered and superseded proposals stay in the scrollable transcript. */
 function PlanProposalCard({
   markdown: presentedMarkdown,
   latest,
@@ -5572,16 +5581,18 @@ function PlanProposalCard({
     actions,
   );
   const decidable = latest && planning === 'active' && actions?.planningPlan !== null;
-  if (decidable) return null;
+  if (decidable && !actions?.answeredPlan) return null;
   const title = planProposalHeadline(markdown);
   const stepCount = planProposalContent(markdown).steps.length;
-  const status = !latest
-    ? 'Earlier version'
-    : planning === 'implemented'
-      ? 'Approved'
-      : planning === 'discarded'
-        ? 'Cancelled'
-        : null;
+  const status = decidable
+    ? 'Answered'
+    : !latest
+      ? 'Earlier version'
+      : planning === 'implemented'
+        ? 'Approved'
+        : planning === 'discarded'
+          ? 'Cancelled'
+          : null;
   return (
     <View
       style={[
@@ -5600,9 +5611,8 @@ function PlanProposalCard({
           style={[
             styles.toolDot,
             {
-              backgroundColor: decidable
-                ? theme.colors.attention
-                : planning === 'implemented' && latest
+              backgroundColor:
+                planning === 'implemented' && latest
                   ? theme.colors.success
                   : theme.colors.textFaint,
             },
@@ -5619,17 +5629,7 @@ function PlanProposalCard({
           color={theme.colors.textFaint}
         />
       </Pressable>
-      {expanded ? (
-        <View style={styles.toolDetail}>
-          <MarkdownText
-            content={markdown}
-            onOpenLocalFile={null}
-            onOpenAppLink={null}
-            sessionFileImageSource={null}
-            onOpenImage={() => undefined}
-          />
-        </View>
-      ) : null}
+      {expanded && <View style={styles.toolDetail}>{renderPlanMarkdown(markdown)}</View>}
     </View>
   );
 }

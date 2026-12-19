@@ -80,6 +80,7 @@ export {
   brokeredGrantToolName,
   type BrokeredGrantToolName,
 } from './brokered-grants.js';
+import { PlanExit } from './plan-exit.js';
 import type { PermissionDecision, PermissionRequest } from '@verity/adapter-claude';
 import { type RunResult, type RunTurnOptions, type SteerMessage } from './backend-contract.js';
 import {
@@ -780,15 +781,11 @@ export class Conductor {
   // session id. Only `clearBackendSessionState` reads them, to avoid deleting a row
   // that a still-open upsert would then recreate with the id being discarded.
   private readonly pendingBindPersists = new Map<string, Promise<void>>();
-  // Per-session map of tool_use_id -> surfaced permission request currently awaiting
-  // the operator's answer (#27). The RunnerTurn owns the actual respond channels; this
-  // tracker lists what's parked ({@link pendingPermissions}) and keeps the request
-  // payload so scoped brokered-HTTP grants (ADR 0011 D2) can be checked/persisted.
-  // Populated by the `onPermissionRequest` hook when the runner surfaces a
-  // `can_use_tool` prompt, and cleared on answer ({@link decidePermission}) or when
-  // the turn settles. A turn can have several pending at once (multiple tool calls),
-  // hence a map per session. The runner already fails any still-pending prompt safe
-  // to DENY when the turn settles, so a dropped entry never lets a tool slip through.
+  // The runner owns response channels and fails closed at settle. Keep pending
+  // tool ids and payloads here for decisions and scoped grants.
+  private readonly planExit = new PlanExit((session, id, decision) =>
+    this.decidePermission(session, id, decision),
+  );
   private readonly pendingPermissionRequests = new Map<string, Map<string, PermissionRequest>>();
   private readonly detachedPermissions = new DetachedApprovalLifecycle(() => ({
     store: this.deps.store,
@@ -2634,6 +2631,7 @@ export class Conductor {
       this.pendingPermissionRequests.get(sessionId) ?? new Map<string, PermissionRequest>();
     pending.set(request.toolUseId, request);
     this.pendingPermissionRequests.set(sessionId, pending);
+    this.planExit.pending(sessionId, this.turns.get(sessionId), request);
     this.maybeAutoApprove(sessionId, request);
   }
 
@@ -3031,11 +3029,7 @@ export class Conductor {
       if (opts.requireStandalone === true) throw new SessionBusyError(sessionId);
       if (!turnHasContent(prompt, opts))
         throw new Error('turn must have a prompt or an attachment');
-      // A `file`-kind attachment can't be steered inline (it's delivered by
-      // materializing to disk + a prompt pointer, which only happens on a fresh turn
-      // dispatch). So a message carrying one skips steering and enqueues instead —
-      // it runs as a `--resume` turn that materializes the file correctly. Images
-      // still steer into the running turn as before.
+      // Files need a fresh turn to materialize on disk. Images can steer inline.
       const hasFileAttachment = opts.attachments?.some((a) => a.kind === 'file') ?? false;
       const currentSession = await this.deps.store.getSession(sessionId);
       const planning = currentSession?.planning === 'active';
@@ -3138,6 +3132,12 @@ export class Conductor {
       // and found the queue empty (we hadn't pushed yet) — kick one now so the item
       // isn't stranded until the next turn. If it's still in flight, its settle drains.
       if (!accepted) return { queued: false, accepted: false };
+      if (
+        dispatchOpts.planningRevision !== undefined &&
+        running &&
+        this.turns.get(sessionId) === running
+      )
+        this.planExit.queued(sessionId, running, this.pendingPermissionRequests.get(sessionId));
       if (!this.inFlight.has(sessionId)) this.drainNext(sessionId);
       return { queued: true };
     }
