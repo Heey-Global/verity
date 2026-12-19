@@ -10,12 +10,16 @@ const exec = promisify(execFile);
 const hash = (/** @type {string | Uint8Array} */ bytes) =>
   createHash('sha256').update(bytes).digest('hex');
 
-/** The paused UI state is an absent, explicitly visible project, not a runtime state. */
+/**
+ * The paused UI state is an absent, explicitly visible project, not a runtime state.
+ * No fixture project is hidden: a hidden project is a delete in progress, which the
+ * restored Server finishes by removing it, so it is not content a restore keeps.
+ */
 export const contentProjects = [
   { id: 'recovery-project', name: 'project', state: 'active', archived: false, hidden: false },
   { id: 'recovery-sleeping', name: 'sleeping', state: 'sleeping', archived: false, hidden: false },
   { id: 'recovery-paused', name: 'paused', state: 'absent', archived: false, hidden: false },
-  { id: 'recovery-retained', name: 'retained', state: 'absent', archived: true, hidden: true },
+  { id: 'recovery-retained', name: 'retained', state: 'absent', archived: true, hidden: false },
 ];
 
 /** @typedef {{files: {path:string, sha256:string}[], git:{path:string, head:string}[], sessions:{session_id:string, project_id:string, worktree:string}[], projects:{id:string,archived:boolean,hidden:boolean}[], attachments:{hash:string,media_type:string,sha256:string}[], revisions:{id:string,document_id:string,body_markdown:string}[], originals:{revision_id:string,filename:string,sha256:string}[]}} ExpectedContent */
