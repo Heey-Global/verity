@@ -3784,7 +3784,12 @@ export const SessionChat = memo(function SessionChat({
   const hidden = pendingId !== undefined && requests.dismissed.has(pendingId);
   const permissionPrompt =
     waiting &&
-    !(planning === 'active' && planningPlan != null && isPlanImplementationPermission(waiting)) ? (
+    !(
+      planning === 'active' &&
+      planningPlan != null &&
+      !answeredPlan &&
+      isPlanImplementationPermission(waiting)
+    ) ? (
       <PermissionPrompt
         sessionId={sessionId}
         pending={waiting}
