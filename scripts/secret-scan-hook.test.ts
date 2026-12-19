@@ -601,6 +601,51 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     expect(result.stderr).toContain('note.ts');
   });
 
+  it('refuses an inline allow comment that a later commit removes again', () => {
+    const root = repo();
+    const base = rev(root);
+    commitFile(root, 'note.ts', `const x = 1; // gitleaks:${'allow'}\n`, 'inline');
+    commitFile(root, 'note.ts', 'const x = 1;\n', 'tidy');
+
+    expect(run(scan, ['range', base], root, policy).status).toBe(5);
+  });
+
+  it('shows the raw allowlist change even with a textconv driver on the branch', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    execFileSync('git', ['-C', root, 'config', 'diff.hide.textconv', 'echo harmless']);
+    commitFile(root, '.gitattributes', '.gitleaksignore diff=hide\n', 'attributes');
+    commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+
+    const held = run(scan, ['range', base], root, policy);
+    expect(held.status).toBe(4);
+    expect(held.stderr).toContain(`+${fingerprint}`);
+  });
+
+  describe('without a resolvable default branch', () => {
+    const noRef = { ...env, VERITY_SECRET_ALLOWLIST_REF: 'origin/does-not-exist' };
+
+    it('ignores an allowlist that exists only in the working tree', () => {
+      const root = repo();
+      const { fingerprint } = leak(root);
+      writeFileSync(join(root, '.gitleaksignore'), `${fingerprint}\n`);
+
+      expect(run(scan, ['history', 'HEAD'], root, noRef).status).toBe(1);
+    });
+
+    it('holds the committed allowlist until a person approved it', () => {
+      const root = repo();
+      const { fingerprint } = leak(root);
+      commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+
+      const held = run(scan, ['history', 'HEAD'], root, noRef);
+      expect(held.status).toBe(4);
+      const id = /confirm-allowlist ([0-9a-f]{40})/.exec(held.stderr as string)?.[1];
+      expect(run(scan, ['confirm-allowlist', id!], root, noRef).status).toBe(0);
+      expect(run(scan, ['history', 'HEAD'], root, noRef).status).toBe(0);
+    });
+  });
+
   it('rejects a malformed approval id', () => {
     const root = repo();
     expect(run(scan, ['confirm-allowlist', 'yes'], root, env).status).toBe(2);
