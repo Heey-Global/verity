@@ -6,6 +6,32 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.133.0](https://github.com/Heey-Global/verity/compare/v4.132.1...v4.133.0) (2026-12-19)
+
+
+### Features
+
+* **devices:** recognise a re-paired installation and lapse unused pairings ([#3543](https://github.com/Heey-Global/verity/issues/3543)) ([c6b359c](https://github.com/Heey-Global/verity/commit/c6b359c4debae60bd7bb19aae2fa8e1da0f2942c))
+* **knowledge:** protect Wiki records, resolve conflicts in the app and keep maintenance running ([#3557](https://github.com/Heey-Global/verity/issues/3557)) ([642310a](https://github.com/Heey-Global/verity/commit/642310aed753b8e5f6bd177d6f3b4e4f787615f9))
+* **knowledge:** search project knowledge and cite sources in agents, the assistant and live meetings ([#3558](https://github.com/Heey-Global/verity/issues/3558)) ([d9816c1](https://github.com/Heey-Global/verity/commit/d9816c152386f960c89e5cf44033bff37eeeebcd))
+* **secrets:** support sandbox builds without Doppler and test the built-in Safe ([#3539](https://github.com/Heey-Global/verity/issues/3539)) ([e0cdda7](https://github.com/Heey-Global/verity/commit/e0cdda7de5dc81cbfd2ef91f8ef2269eb2cd904f))
+* **storage:** resume storage scans and explain growth, cleanup and reserve pressure ([#3540](https://github.com/Heey-Global/verity/issues/3540)) ([e04f841](https://github.com/Heey-Global/verity/commit/e04f841b1c73cd3507e56263ecab2d94face7fff))
+
+
+### Bug Fixes
+
+* **auth:** keep valid device tokens and stop duplicate device entries ([#3542](https://github.com/Heey-Global/verity/issues/3542)) ([0d4a5f3](https://github.com/Heey-Global/verity/commit/0d4a5f37d727275658f46f62d478f3e2d7d99939))
+* **ci:** restore the standby helper when testing older release candidates ([#3536](https://github.com/Heey-Global/verity/issues/3536)) ([142bdbf](https://github.com/Heey-Global/verity/commit/142bdbf04b8adb90c73971678af89c49816dbcce))
+* **deps:** ask for a release-age exception once per central preparation ([#3535](https://github.com/Heey-Global/verity/issues/3535)) ([420c6f4](https://github.com/Heey-Global/verity/commit/420c6f4f62b2efe257616b23e0748de65bf37ff5))
+* **deps:** update dependency @anthropic-ai/claude-code to v2.1.347 ([#3552](https://github.com/Heey-Global/verity/issues/3552)) ([531127f](https://github.com/Heey-Global/verity/commit/531127f33040a2a170d3899148fdb3fb26816635))
+* **deps:** update dependency fastify to v5.12.10 ([#3564](https://github.com/Heey-Global/verity/issues/3564)) ([55c7341](https://github.com/Heey-Global/verity/commit/55c7341eaa133b0d118534332b857f142748c68b))
+* **deps:** update dependency sigstore to v5.0.3 ([#3565](https://github.com/Heey-Global/verity/issues/3565)) ([e36e7af](https://github.com/Heey-Global/verity/commit/e36e7afa23842920bff7ed17272830bf48c62eff))
+* **knowledge:** transcribe chat images on managed installs, keep binaries out of the Wiki and retire the database library routes ([#3560](https://github.com/Heey-Global/verity/issues/3560)) ([e5bb319](https://github.com/Heey-Global/verity/commit/e5bb3192d42c4e429526a479d4b91dea62d250eb))
+* **meetings:** report a refused knowledge binding and keep waiting for an unsynced meeting ([#3559](https://github.com/Heey-Global/verity/issues/3559)) ([79fcc9d](https://github.com/Heey-Global/verity/commit/79fcc9d12f2c3b2779bc791aee0e527cfa2afd45))
+* **planning:** unblock approved implementations and move answered plans into chat ([#3567](https://github.com/Heey-Global/verity/issues/3567)) ([a62b2e2](https://github.com/Heey-Global/verity/commit/a62b2e2ab3f6cce4a103c68b34153bad75d26493))
+* **updater:** preserve fresh standby acknowledgements in the live release test ([#3534](https://github.com/Heey-Global/verity/issues/3534)) ([d3ed1cd](https://github.com/Heey-Global/verity/commit/d3ed1cd18645629fe1da5e8beb48c3d93efc536b))
+* **updater:** wait for the drift fixture's reconcile and show the probed Server on rollback ([#3554](https://github.com/Heey-Global/verity/issues/3554)) ([d35b7d1](https://github.com/Heey-Global/verity/commit/d35b7d1875b0de0d0acef674d07d57b48dc36e41))
+
 ## [4.132.1](https://github.com/Heey-Global/verity/compare/v4.132.0...v4.132.1) (2026-12-17)
 
 
