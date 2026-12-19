@@ -338,7 +338,6 @@ export function createPendingProjectCleanup(options: {
 
   let closing = false;
   async function scanRecords(): Promise<void> {
-    await mkdir(records, { recursive: true, mode: 0o700 });
     await queueHiddenProjects();
     let attempted = 0;
     for (const name of await readdir(records)) {
@@ -360,7 +359,13 @@ export function createPendingProjectCleanup(options: {
       // The row is the last thing to go, so a record without one has finished;
       // only the record itself was left by an interrupted scan.
       if (project === undefined && record.resourcesRemoved) {
-        await rm(path, { force: true });
+        // Data a late writer left after the first pass goes with the record.
+        try {
+          await removeProjectData(id);
+          await rm(path, { force: true });
+        } catch (error) {
+          warn({ projectId: id, err: error }, 'Deleted project data could not be removed');
+        }
         continue;
       }
       // The durable record keeps repository re-adds on a distinct ID
@@ -407,6 +412,8 @@ export function createPendingProjectCleanup(options: {
         // Last: the row is what keeps a re-add of the repository on a new ID.
         if (!(await purgeProject(id, project.createdAt)))
           throw new Error('Project record could not be removed');
+        // Once more without the row: nothing can write for the project any more.
+        await removeProjectData(id);
         await rm(path, { force: true });
       } catch (error) {
         const failures = record.failures + 1;
