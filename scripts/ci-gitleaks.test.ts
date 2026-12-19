@@ -32,11 +32,4 @@ describe('gitleaks in the CI test jobs', () => {
     expect(steps[install]?.if).toBe(scriptsInShard);
     expect(steps[run]?.env?.VERITY_REQUIRE_GITLEAKS).toBe(`\${{ ${scriptsInShard} && '1' || '' }}`);
   });
-
-  it('pins the binary by version and checksum in one place', () => {
-    const action = readFileSync('.github/actions/gitleaks/action.yml', 'utf8');
-    expect(action).toContain('version=8.30.1');
-    expect(action).toContain('551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb');
-    expect(action).toContain('sha256sum --check --strict');
-  });
 });

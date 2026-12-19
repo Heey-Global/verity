@@ -699,7 +699,9 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     '[extend]\r\npath = "rules.toml"\r\n',
     'x = """\n[y]\n"""\nextend.path = "rules.toml"\n',
     '[extend]\ndisabledRules = ["""\n[x]\n"""]\npath = "rules.toml"\n',
-  ])('cannot load an extended config from the working tree: %j', (config) => {
+    '[extend]\npath = "/tmp/rules.toml"\n',
+    '[extend]\npath = "../../../rules.toml"\n',
+  ])('refuses a policy config that extends another file: %j', (config) => {
     const root = repo();
     const base = rev(root);
     execFileSync('git', ['-C', root, 'branch', 'trunk']);
@@ -712,12 +714,13 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
 
     const result = run(scan, ['range', base], root, policy);
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain('failed to load extended config');
+    expect(result.stderr).toContain('[extend] path');
   });
 
   it.each([
     '[extend]\nuseDefault = true\ndisabledRules = ["generic-api-key"]\n',
     'extend = { useDefault = true, disabledRules = ["a", "b"] }\n',
+    "[extend]\nuseDefault = true\n\n[[allowlists]]\npaths = ['''^docs/fixtures\\.json$''']\n",
   ])('accepts a policy config that only extends the default rules: %j', (config) => {
     const root = repo();
     const base = rev(root);
