@@ -81,6 +81,21 @@ describe('central dependency progress', () => {
     owner.clear();
     expect(existsSync(path)).toBe(false);
   });
+  it('follows sustained progress after another waiter takes the lock', async () => {
+    const { owner, wait, path, now } = simulation();
+    const next = dependencyProgress(path, now);
+    owner.begin('comparing');
+    await expect(
+      wait((elapsed) => {
+        if (elapsed === 40000) next.begin('activating');
+        else if (elapsed < 40000) owner.file();
+        else if (elapsed <= 200000) next.file();
+        else return 0;
+        return 75;
+      }),
+    ).resolves.toBe(0);
+    expect(now()).toBe(210000);
+  });
   it('extends for a phase transition but stops after the owner dies', async () => {
     const { owner, wait, now } = simulation();
     owner.begin('sealing');

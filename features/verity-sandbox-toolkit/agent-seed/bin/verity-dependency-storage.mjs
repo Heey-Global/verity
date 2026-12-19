@@ -1442,8 +1442,11 @@ export async function waitForDependencyProgress(
     // Exit 75 means flock exhausted this entire slice.
     elapsed = Math.max(elapsed + slice, clock.now() - start);
     const current = readProgress(path, now());
-    if (current && !previous) previous = current;
-    else if (
+    // A competing waiter may acquire the lock first. A new run establishes
+    // a baseline, but only subsequent work by that owner extends the wait.
+    if (current && (!previous || (current.run !== previous.run && current.at > previous.at))) {
+      previous = current;
+    } else if (
       current &&
       current.run === previous.run &&
       current.at > previous.at &&
