@@ -476,6 +476,15 @@ function findGitleaks(): string | undefined {
 
 const gitleaks = findGitleaks();
 
+// CI installs the pinned binary for these suites; there a missing binary must
+// fail instead of silently skipping every real-scanner case below.
+it.runIf(process.env.VERITY_REQUIRE_GITLEAKS === '1')(
+  'has the real gitleaks binary where CI requires it',
+  () => {
+    expect(gitleaks).toBeDefined();
+  },
+);
+
 describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary', () => {
   /**
    * A GitHub PAT shaped like the real thing, generated per run: a literal in the
@@ -682,6 +691,8 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     '[extend]\npath = "rules.toml"\n',
     'extend.path = "rules.toml"\n',
     'extend = { path = "rules.toml" }\n',
+    'extend = { useDefault = true, path = "rules.toml" }\n',
+    '[ extend ]\npath = "rules.toml"\n',
   ])('refuses a policy config that extends another file: %j', (config) => {
     const root = repo();
     const base = rev(root);
@@ -694,6 +705,46 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     const result = run(scan, ['range', base], root, policy);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('[extend] path');
+  });
+
+  it.each(['[extend]\nuseDefault = true\n', 'extend = { useDefault = true }\n'])(
+    'accepts a policy config that only extends the default rules: %j',
+    (config) => {
+      const root = repo();
+      const base = rev(root);
+      execFileSync('git', ['-C', root, 'branch', 'trunk']);
+      execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
+      commitFile(root, '.gitleaks.toml', config, 'extend');
+      execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
+      commitFile(root, 'more.txt', 'more\n', 'more');
+
+      expect(run(scan, ['range', base], root, policy).status).toBe(0);
+    },
+  );
+
+  it('accepts a SHA-256 approval id', () => {
+    const root = repo();
+    expect(run(scan, ['confirm-allowlist', 'a'.repeat(64)], root, env).status).toBe(0);
+  });
+
+  it('gates an allowlist change from a subdirectory even with diff.relative set', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+    mkdirSync(join(root, 'sub'));
+    execFileSync('git', ['-C', root, 'config', 'diff.relative', 'true']);
+
+    expect(run(scan, ['range', base], join(root, 'sub'), policy).status).toBe(4);
+  });
+
+  it('refuses an inline allow comment outside the current directory with diff.relative set', () => {
+    const root = repo();
+    const base = rev(root);
+    commitFile(root, 'note.ts', `const x = 1; // gitleaks:${'allow'}\n`, 'inline');
+    mkdirSync(join(root, 'sub'));
+    execFileSync('git', ['-C', root, 'config', 'diff.relative', 'true']);
+
+    expect(run(scan, ['range', base], join(root, 'sub'), policy).status).toBe(5);
   });
 
   it('gates an allowlist change when run from a subdirectory', () => {

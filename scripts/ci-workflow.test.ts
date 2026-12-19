@@ -2418,6 +2418,30 @@ describe('GitHub-hosted runner boundary', () => {
     );
   });
 
+  it('runs the secret-scan suites against the real gitleaks wherever scripts are tested', () => {
+    const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
+      jobs: Record<string, Job>;
+    };
+    const contract = ci.jobs['contract-test']?.steps ?? [];
+    const contractInstall = contract.findIndex(
+      (step) => step.uses === './.github/actions/gitleaks',
+    );
+    const contractRun = contract.findIndex(
+      (step) => step.name === 'Run repository contract suites',
+    );
+    expect(contractInstall).toBeGreaterThan(-1);
+    expect(contractInstall).toBeLessThan(contractRun);
+    expect(contract[contractRun]?.env?.VERITY_REQUIRE_GITLEAKS).toBe('1');
+
+    const shard = ci.jobs.test?.steps ?? [];
+    const shardInstall = shard.find((step) => step.uses === './.github/actions/gitleaks');
+    const shardRun = shard.find((step) => step.name === 'Run one isolated test shard');
+    const scriptsInShard =
+      "matrix.shard != 'embedded' && needs.resolve-check-plan.outputs.contract_test != 'true'";
+    expect(shardInstall?.if).toBe(scriptsInShard);
+    expect(shardRun?.env?.VERITY_REQUIRE_GITLEAKS).toBe(`\${{ ${scriptsInShard} && '1' || '' }}`);
+  });
+
   it('always scans the public snapshot on its own hosted runner', () => {
     const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
       jobs: Record<string, Job>;
@@ -2427,11 +2451,11 @@ describe('GitHub-hosted runner boundary', () => {
     expect(snapshot?.needs).toBeUndefined();
     expect(snapshot?.['runs-on']).toBe('ubuntu-26.04');
     const install = (snapshot?.steps ?? []).find((step) => step.name === 'Install pinned Gitleaks');
-    expect(install?.run).toContain('version=8.30.1');
-    expect(install?.run).toContain(
-      '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb',
-    );
-    expect(install?.run).toContain('sha256sum --check --strict');
+    expect(install?.uses).toBe('./.github/actions/gitleaks');
+    const action = readFileSync('.github/actions/gitleaks/action.yml', 'utf8');
+    expect(action).toContain('version=8.30.1');
+    expect(action).toContain('551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb');
+    expect(action).toContain('sha256sum --check --strict');
     const sourceScan = (snapshot?.steps ?? []).find(
       (step) => step.name === 'Scan public source tree',
     );
