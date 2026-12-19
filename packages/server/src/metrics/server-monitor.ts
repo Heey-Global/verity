@@ -52,7 +52,7 @@ export function createServerMonitor(options: {
       if (measuring || cause === 'switch') metrics.reset();
       if (measuring) period = { since: metrics.since, until: null };
       else period = cause === 'switch' || period === null ? null : { ...period, until: now() };
-      sampler.setActive(measuring);
+      sampler.setActive(measuring, cause !== 'switch');
       outbound.setActive(measuring);
     },
     // Each detail period reports only its own slow requests, whoever starts it.
