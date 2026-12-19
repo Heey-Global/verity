@@ -21,8 +21,8 @@ import type { DockerClient } from './docker.js';
  * uses. containerd's own collector then removes that content.
  *
  * The Server has no containerd client. It runs `ctr` from its own image in a
- * short-lived helper container without network that mounts only the
- * containerd socket, through the Docker access it already holds.
+ * short-lived helper container without network that mounts only containerd's
+ * runtime directory with its socket, through the Docker access it already holds.
  */
 export const LEASE_MIN_AGE_MS = 7 * 24 * 60 * 60_000;
 /**

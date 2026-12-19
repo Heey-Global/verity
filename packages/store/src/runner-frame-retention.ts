@@ -28,6 +28,7 @@ export interface RunnerFramePrune {
  * deleted once the turn has a terminal frame, holds no running marker and no
  * recovery fence, and its newest frame is older than the retention.
  *
+ * Each pruned turn keeps its terminal row, a few dozen bytes.
  * The walk follows the primary key `(turn_id, frame_seq)` in bounded batches,
  * so no additional index or full scan is needed on a large table. Fenced turns
  * keep their rows: the fence is what refuses a stale Runner's late frames.
@@ -59,11 +60,15 @@ export async function pruneSettledRunnerFrames(
   let prunedTurns = 0;
   if (candidates.length > 0) {
     const result = await db.transaction().execute(async (tx) => {
-      // Re-check inside the delete: a frame or marker that arrived since the
-      // read keeps its turn.
+      // Re-check inside the delete. A marker committed concurrently may be
+      // missed; the kept terminal claim still refuses any later frame.
       const deleted = await tx
         .deleteFrom('runner_frames')
         .where('turn_id', 'in', candidates)
+        // The terminal claim stays: it binds the turn to its Runner and session
+        // and makes ingestion answer any replay of the turn as a duplicate, even
+        // from a frame file that outlived this retention.
+        .where('terminal', '=', false)
         .where((eb) =>
           eb.not(
             eb.exists(

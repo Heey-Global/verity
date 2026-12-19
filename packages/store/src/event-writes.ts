@@ -490,6 +490,10 @@ export class EventWriteStore {
           .where('terminal', '=', true)
           .executeTakeFirst();
         if (terminal !== undefined) {
+          // Retention keeps only the terminal claim of a long-settled turn
+          // (runner-frame-retention.ts). Contiguity put every lower frame below
+          // it, so a missing lower frame is a replay of a pruned one.
+          if (frame.frameSeq < Number(terminal.frame_seq)) return { outcome: 'duplicate' };
           throw new Error(
             `runner frame corruption: turn ${frame.turnId} already terminated at seq ` +
               `${terminal.frame_seq}, refusing seq ${frame.frameSeq}`,

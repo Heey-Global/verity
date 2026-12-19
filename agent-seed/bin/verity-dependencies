@@ -1967,8 +1967,11 @@ function declaredCommands(source, path, commands, directories) {
   if (basename(path) !== 'package.json') return;
   const pkg = dirname(path);
   const parent = dirname(pkg);
-  const scoped = basename(parent).startsWith('@') && basename(dirname(parent)) === 'node_modules';
-  if (pkg === source || (basename(parent) !== 'node_modules' && !scoped)) return;
+  // A package root sits directly in a `node_modules` tree or in a scope inside
+  // it, including the tree being activated whatever its own name.
+  const tree = (path) => path === source || basename(path) === 'node_modules';
+  const scoped = basename(parent).startsWith('@') && tree(dirname(parent));
+  if (pkg === source || (!tree(parent) && !scoped)) return;
   let manifest;
   try {
     manifest = JSON.parse(readFileSync(path, 'utf8'));

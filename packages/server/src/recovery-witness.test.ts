@@ -203,3 +203,18 @@ it('does not trust a receipt when the server evidence directory is inaccessible'
     await inspectRecovery({ ...f.config, directory: alias }, f.root, f.workspace, f.copy, f.signal),
   ).toMatchObject({ status: 'unavailable', protected: true });
 });
+
+// A full fingerprint of every retained copy on every pass starved the sweep.
+it('assesses a retained copy at most once a day unless it was interrupted', async () => {
+  const { recoveryInspector } = await import('./dependency-proof.js');
+  const f = await fixture();
+  const report: { recoveryAssessment?: RecoveryResults } = {};
+  const inspect = recoveryInspector(f.config, f.root, f.workspace, f.signal, report);
+  await inspect(f.copy);
+  const first = report.recoveryAssessment!.rows[0]!;
+  await inspect(f.copy);
+  expect(report.recoveryAssessment!.rows[0]).toBe(first);
+  first.observedAt = new Date(Date.now() - 25 * 60 * 60_000).toISOString();
+  await inspect(f.copy);
+  expect(report.recoveryAssessment!.rows[0]).not.toBe(first);
+});

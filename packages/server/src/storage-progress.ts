@@ -303,7 +303,9 @@ export function summarize(
 ) {
   const a = scan.attribution;
   const complete = !partial && !scan.unreadable && !scan.approximate;
-  return inventory.parse({
+  // An out-of-range value leaves this sample out instead of failing the
+  // whole history record.
+  const parsed = inventory.safeParse({
     at: Date.parse(scan.observedAt),
     started: Date.parse(scan.startedAt),
     entries: scan.entries,
@@ -320,6 +322,7 @@ export function summarize(
     capacity,
     busy,
   });
+  return parsed.success ? parsed.data : undefined;
 }
 export function keepInventory(state: z.infer<typeof inventories>, sample: Inventory) {
   if (sample.at <= (state.complete?.at ?? 0) || sample.at < (state.partial?.at ?? 0)) return;
