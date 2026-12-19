@@ -193,6 +193,25 @@ function markLatest(rows: Row[], kind: 'plan' | 'plan-proposal', from = 0): void
   }
 }
 
+/** A native mode request cannot replace a Verity questionnaire in the same round. */
+export function currentPlanProposal(messages: readonly Message[]): ToolCallMessage | undefined {
+  let native: ToolCallMessage | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.kind !== 'tool-call') continue;
+    if (
+      message.tool.state === 'completed' &&
+      planningToolName(message.tool.name) === START_PLANNING_TOOL
+    )
+      break;
+    if (planProposal(message.tool) !== null) {
+      if (message.tool.name !== 'ExitPlanMode') return message;
+      native ??= message;
+    }
+  }
+  return native;
+}
+
 /** Group a flat message list into renderable rows (see {@link Row}). Order is
  * preserved; sub-agent children are lifted out of the top level and nested under
  * their dispatch. A child whose parent isn't present (it hasn't streamed in yet,
@@ -217,20 +236,7 @@ export function groupRows(messages: readonly Message[], previousRows: readonly R
     const parent = messageParentToolId(m);
     return parent === undefined || !toolIds.has(parent);
   });
-  let latestProposal: string | null = null;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (message?.kind !== 'tool-call') continue;
-    if (
-      message.tool.state === 'completed' &&
-      planningToolName(message.tool.name) === START_PLANNING_TOOL
-    )
-      break;
-    if (planProposal(message.tool) !== null) {
-      latestProposal = message.id;
-      break;
-    }
-  }
+  const latestProposal = currentPlanProposal(messages)?.id;
   // A delegated subtree must not independently approve an older proposal.
   const selectProposal = (rows: Row[]): Row[] =>
     rows.map((row) =>

@@ -1,4 +1,5 @@
 import {
+  currentPlanProposal,
   planProposal,
   planProposalRevision,
   planProposalContent,
@@ -17,22 +18,23 @@ export function planAnswerId(
   if (!markdown || revision === undefined) return undefined;
   const decisions = planProposalContent(markdown).decisions;
   if (!decisions.length || decisions.some((d) => !d.options.length)) return undefined;
-  let answered: string | undefined;
+  const proposal = currentPlanProposal(messages);
+  if (
+    !proposal ||
+    planProposalRevision(proposal.tool) !== revision ||
+    planProposal(proposal.tool)?.trim() !== markdown.trim()
+  )
+    return undefined;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m?.kind === 'tool-call') {
-      const presented = planProposal(m.tool);
-      if (presented === null) continue;
-      const version = planProposalRevision(m.tool);
-      return presented.trim() === markdown.trim() && version === revision ? answered : undefined;
-    }
-    if (m?.kind !== 'user-text' || m.peer || answered || m.attachments?.length) continue;
+    if (m === proposal) break;
+    if (m?.kind !== 'user-text' || m.peer || m.attachments?.length) continue;
     const lines = m.text.split('\n');
     if (
       lines.length === decisions.length &&
       decisions.every((d, j) => d.options.some((o) => planDecisionAnswer(d, o) === lines[j]))
     )
-      answered = m.id;
+      return m.id;
   }
   return undefined;
 }

@@ -141,6 +141,7 @@ export {
 export {
   groupRows,
   reconcileTranscriptRows,
+  currentPlanProposal,
   withPlanningSnapshot,
   rowKey,
   rowRecycleType,
