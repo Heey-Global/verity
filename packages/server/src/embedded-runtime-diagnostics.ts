@@ -18,7 +18,16 @@ import { databaseStorageBytes } from './embedded-build-storage.js';
 import { readNativeReclamation } from './storage-reclamation.js';
 import { sessionStorageDiagnostics } from './session-storage.js';
 import { dockerGcDiagnostics, type DockerGcReport } from './docker-gc.js';
+import { maintenanceStatus } from './embedded-maintenance.js';
 import type { ProjectEgressHealth } from './project-egress-health.js';
+
+/** Lease sweeps and ledger pruning run on their own timers; show their last result. */
+function maintenanceView() {
+  const status = maintenanceStatus();
+  return status
+    ? { containerdLeases: status.containerdLeases ?? null, runnerFrames: status.runnerFrames }
+    : null;
+}
 
 export function createEmbeddedRuntimeDiagnostics(ctx: {
   config: Pick<
@@ -71,6 +80,7 @@ export function createEmbeddedRuntimeDiagnostics(ctx: {
         accounting:
           'Image and dependency sizes are estimates with shared layers/reflinks; do not sum categories. Unknown measurements are null. No freed-byte claim is inferred from apparent sizes.',
         lastGc: lastDockerGcReport ? dockerGcDiagnostics(lastDockerGcReport) : null,
+        maintenance: maintenanceView(),
         dataVolume: volumeUsage?.diagnostics() ?? null,
         worktrees: report ? sessionStorageDiagnostics(report) : null,
         runnerCaches: runnerCacheStorage?.lastReport ?? null,

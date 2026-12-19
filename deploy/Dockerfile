@@ -143,8 +143,8 @@ RUN npm ci --omit=dev --ignore-scripts --workspace=@verity/server
 # ---------------------------------------------------------------------------
 # The runtime spawns sibling containers by exec'ing the `docker` CLI against the
 # mounted host socket (VERITY_DOCKER_BASE_URL=unix:///var/run/docker.sock). Only
-# the client binary from the static bundle and the buildx/compose CLI plugins
-# are needed — not dockerd/containerd.
+# the client binaries (`docker`, `ctr`) from the static bundle and the
+# buildx/compose CLI plugins are needed — not dockerd/containerd.
 # renovate: datasource=docker depName=node
 FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS docker-cli
 
@@ -196,8 +196,9 @@ RUN set -eux; \
       -o /tmp/docker.tgz \
       "https://download.docker.com/linux/static/stable/${docker_arch}/docker-${DOCKER_CLI_VERSION}.tgz"; \
     echo "${docker_sha}  /tmp/docker.tgz" | sha256sum -c -; \
-    tar -xzf /tmp/docker.tgz -C /tmp docker/docker; \
+    tar -xzf /tmp/docker.tgz -C /tmp docker/docker docker/ctr; \
     install -m 0755 /tmp/docker/docker /usr/local/bin/docker; \
+    install -m 0755 /tmp/docker/ctr /usr/local/bin/ctr; \
     mkdir -p /usr/local/lib/docker/cli-plugins; \
     curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
       -o /tmp/docker-buildx \
@@ -219,6 +220,7 @@ RUN set -eux; \
     rm -rf /tmp/docker.tgz /tmp/docker; \
     rm -f /tmp/docker-buildx /tmp/docker-compose; \
     docker --version; \
+    ctr --version; \
     docker buildx version; \
     docker compose version; \
     docker-compose version
@@ -257,7 +259,10 @@ RUN set -eux; \
     apt-get install -y --no-install-recommends git ca-certificates tini openssh-client openssl ffmpeg expect util-linux systemd jq python3 python3-samba smbclient; \
     rm -rf /var/lib/apt/lists/*
 
-COPY --from=docker-cli /usr/local/bin/cosign /usr/local/bin/docker /usr/local/bin/docker-compose /usr/local/bin/
+# `ctr` comes from the same verified static bundle. The Server never talks to
+# containerd itself; it runs `ctr` in a short-lived helper container to retire
+# containerd leases that pin unreferenced snapshots (containerd-leases.ts).
+COPY --from=docker-cli /usr/local/bin/cosign /usr/local/bin/ctr /usr/local/bin/docker /usr/local/bin/docker-compose /usr/local/bin/
 COPY --from=docker-cli /usr/local/lib/docker/cli-plugins/docker-buildx /usr/local/lib/docker/cli-plugins/docker-compose /usr/local/lib/docker/cli-plugins/
 COPY deploy/bin/verity-transcribe-meeting /usr/local/bin/verity-transcribe-meeting
 

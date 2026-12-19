@@ -736,6 +736,29 @@ it('names the holding build only to an unscoped read or a read for the same proj
 it('retains storage pinning reasons through the diagnostics schema', async () => {
   const storage = {
     accounting: 'Estimates overlap; unknown measurements are null.',
+    // Lease sweeps and ledger pruning are only visible here; a schema that
+    // dropped them would hide whether the host's snapshots are being freed.
+    maintenance: {
+      containerdLeases: {
+        observedAt: '2026-12-19T12:00:00.000Z',
+        state: 'complete' as const,
+        leases: 576,
+        unlabeled: 576,
+        oldestUnlabeledAt: '2026-10-20T08:42:29.000Z',
+        deleted: 576,
+        snapshots: 1389,
+        error: null,
+        dryRun: false,
+      },
+      runnerFrames: {
+        lastRunAt: '2026-12-19T12:00:00.000Z',
+        lastDeletedRows: 40,
+        lastPrunedTurns: 4,
+        totalDeletedRows: 40,
+        walkedToEnd: true,
+        lastError: null,
+      },
+    },
     databaseBytes: null,
     nativeBuildkit: null,
     activeBuildkitBytes: null,
