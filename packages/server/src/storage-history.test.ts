@@ -326,3 +326,214 @@ it.each(['volume', 'sessions'] as const)('breaks forecast continuity on %s failu
     expect(result?.hours[0]?.removedTrees).toBeUndefined();
   }),
 );
+
+import {
+  appendPass,
+  buildOutlook,
+  observation,
+  progressJournal,
+  view,
+} from './storage-progress.js';
+import { observeCoverage } from './session-storage-usage.js';
+import type { SessionStorageReport } from './session-storage.js';
+import type { ProjectRecord, SessionRecord } from '@verity/store';
+
+const epoch = Date.parse('2026-12-19T17:29:05Z');
+const interval = 15 * 60000;
+function attempt(time: number) {
+  const start = new Date(epoch).toISOString();
+  return {
+    observedAt: new Date(time).toISOString(),
+    sessions: { total: 261 },
+    cycle: { startedAt: start, sessionsVisited: 168 },
+    coverage: {
+      uniqueSessions: 198,
+      pendingSessions: 67,
+      interrupted: true,
+      passEndedAt: new Date(time).toISOString(),
+    },
+  } as SessionStorageReport;
+}
+it('counts four open retries exactly once in the 261 session fixture', () => {
+  const report = attempt(epoch);
+  const sessions = Array.from({ length: 261 }, (_, i) => ({
+    sessionId: String(i),
+    projectId: 'private',
+  })) as SessionRecord[];
+  const visited = new Set(
+    sessions
+      .slice(0, 198)
+      .map((s, i) => (i >= 194 ? 'retry:' : '') + JSON.stringify(['private', s.sessionId])),
+  );
+  observeCoverage(
+    report,
+    [{ id: 'private' } as ProjectRecord],
+    sessions,
+    visited,
+  )(report.cycle, AbortSignal.abort(), epoch);
+  expect(observation(epoch, report)).toMatchObject({
+    managedFirstVisits: 168,
+    total: 261,
+    visited: 198,
+    pending: 67,
+    retryOverlap: 4,
+    untouched: 63,
+  });
+});
+it('waits for due attempts and tracks known objects across restart and rolling arrivals', () => {
+  let log = progressJournal.parse({ passes: [], scopes: {} });
+  const a = 'a'.repeat(16),
+    b = 'b'.repeat(16),
+    c = 'c'.repeat(16);
+  const add = (i: number, open: string[], done: string[]) => {
+    const time = epoch + interval * i;
+    return appendPass(
+      log,
+      observation(time, attempt(time), undefined, undefined, false, false, interval)!,
+      { open, done },
+      0,
+    );
+  };
+  add(0, [a], []);
+  expect(view(log, epoch + 240000, 0)[0]?.status).toBe('waiting');
+  expect(view(log, epoch + interval + 1, 0)[0]?.status).toBe('overdue');
+  add(1, [a, b], []);
+  log = progressJournal.parse(JSON.parse(JSON.stringify(log)));
+  expect(add(1, [a, b], [])).toBe(false);
+  add(2, [a, b], [c]);
+  expect(view(log, epoch + 2 * interval, 0).at(-1)?.status).toBe('stalled');
+  add(3, [b, c], [a]);
+  expect(view(log, epoch + 3 * interval, 0).at(-1)).toMatchObject({
+    progress: 'advanced',
+    misses: 0,
+    status: 'waiting',
+  });
+  expect(view(log, epoch + 3 * interval, epoch + 3 * interval).at(-1)?.status).toBe('gap');
+  for (let i = 4; i < 55; i++) add(i, [b], [a]);
+  expect(log.passes).toHaveLength(32);
+});
+it('persists two distinct completions across replays and a restart', () =>
+  fixture(async (root) => {
+    const base = Date.now() - 10000;
+    for (const i of [0, 1, 2, 3]) {
+      const { sessions, history } = setup(root);
+      const r = sessions.lastReport!;
+      r.observedAt = new Date(base + i).toISOString();
+      r.cycle!.startedAt = new Date(base + Math.floor(i / 2) * 2).toISOString();
+      await history.record('sessions');
+      await history.record('sessions');
+    }
+    const result = await setup(root).history.snapshot();
+    expect(result?.hours.reduce((n, h) => n + h.cycles, 0)).toBe(2);
+    expect(result?.hours.reduce((n, h) => n + (h.removedTrees ?? 0), 0)).toBe(2);
+  }));
+it('retains the last finished inventory during a bounded rescan after restart', () =>
+  fixture(async (root) => {
+    const first = setup(root);
+    await writeFile(join(root, 'PRIVATE-NAME'), 'x');
+    await first.volume.runOnce();
+    await first.history.stop();
+    const volume = new DataVolumeUsage({
+      root,
+      persist: true,
+      entryBudget: 1,
+      continueAfterMs: 0,
+      listProjects: async () => [],
+    });
+    await writeFile(join(root, 'zzz'), 'x');
+    const next = new StorageHistory({
+      root,
+      volume,
+      build: first.build,
+      sessions: undefined,
+      runner: undefined,
+      docker: () => undefined,
+    });
+    await volume.runOnce();
+    await next.stop();
+    const snapshot = await setup(root).history.snapshot();
+    expect(snapshot?.inventory?.complete?.entries).toBeGreaterThan(0);
+    expect(snapshot?.inventory?.partial).toMatchObject({
+      entries: 1,
+      remainderBytes: null,
+      complete: false,
+    });
+    expect(snapshot?.inventory?.growth).toBeNull();
+    expect(await readFile(join(root, 'storage-history.json'), 'utf8')).not.toContain(
+      'PRIVATE-NAME',
+    );
+  }));
+it('separates estimated build shortfall from current reserve', () => {
+  const disk = capacity(
+    { available: 1000, free: 1000, total: 2000, totalInodes: 50, inodes: 50 },
+    {
+      reserveBytes: 100,
+      reserveInodes: 5,
+      active: 100,
+      dependencies: 100,
+      unresolved: 100,
+      dependencyInodes: 0,
+      estimate: 11472973824 + 600,
+    },
+    null,
+  );
+  expect(disk.belowReserve).toBe(false);
+  expect(buildOutlook(disk.afterEstimatedBuild)).toEqual({
+    status: 'shortfall',
+    shortfallBytes: 11472973824,
+  });
+  expect(buildOutlook(null)).toEqual({ status: 'unknown', shortfallBytes: null });
+});
+it('accumulates rotated runner coverage without claiming a complete usage measurement', () => {
+  const log = progressJournal.parse({ passes: [], scopes: {} });
+  const keys = ['a', 'b'].map((x) => x.repeat(16));
+  for (const [i, key] of keys.entries()) {
+    const t = epoch + i * interval;
+    const r = {
+      observedAt: new Date(t).toISOString(),
+      usageComplete: false,
+      coverage: { interrupted: true, total: 2, pending: 1, visited: 1 },
+    } as import('./storage-evidence.js').RunnerObservation;
+    appendPass(
+      log,
+      observation(t, undefined, r)!,
+      { done: [key], open: keys.filter((x) => x !== key) },
+      0,
+    );
+  }
+  expect(log.passes[1]).toMatchObject({
+    cycle: log.passes[0]?.cycle,
+    roundVisited: 2,
+    roundPending: 0,
+    stop: 'interrupted',
+    progress: 'advanced',
+  });
+});
+it('only compares dated complete volume samples from matching capacity and uninterrupted history', async () => {
+  const { describeInventory, inventories } = await import('./storage-progress.js');
+  const sample = (at: number, size: number) => ({
+    at,
+    started: at - 1,
+    entries: 1,
+    unreadable: 0,
+    approximate: false,
+    complete: true,
+    attributed: true,
+    categories: { git: size },
+    sharedBytes: 0,
+    unassignedBytes: 0,
+    omitted: 0,
+    projects: [{ project: 'b'.repeat(16), bytes: size, categories: { git: size } }],
+    remainderBytes: 0,
+    capacity: 800,
+    busy: false,
+  });
+  const state = inventories.parse({ baseline: sample(10, 100), complete: sample(20, 120) });
+  expect(describeInventory(state, 30, 0).growth).toMatchObject({
+    categories: { git: 20 },
+    projects: [{ bytes: 20, categories: { git: 20 } }],
+  });
+  expect(describeInventory(state, 30, 15).growth).toBeNull();
+  state.complete!.capacity++;
+  expect(describeInventory(state, 30, 0).growth).toBeNull();
+});

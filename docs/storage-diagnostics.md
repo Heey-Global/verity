@@ -96,3 +96,53 @@ Inspect the issue flag before relying on restart continuity.
   reserved capacity, post-cycle category changes and net filesystem movement.
   Investigate sustained growth, stalled scans and unexplained deficits before
   declaring stability. Preserve private changes and recovery material throughout.
+
+## Compare live snapshots without starting maintenance
+
+Read the protected snapshot twice on the same server and volume. Keep the
+release digest and capture times with the observations. Select the last row
+for each collector in `history.progress`. Compare its `cycle` and `pass`
+with the next observation. Times in this history are Unix milliseconds.
+A matching pass means the report has been read again. It supplies no new
+evidence of a failed attempt.
+
+For example, a worktree pass can report 261 sessions, 198 visited and 67
+pending. Four sessions are both attempted and awaiting retry, 63 are untouched
+and 194 have a final visit marker. A final marker can include a protective
+deferral. The independent cumulative `managedFirstVisits` counter (168 in this
+example) excludes unmanaged layouts and retries. Membership can change across
+passes. Use `roundPending` and `roundVisited` for current final-marker coverage.
+Runner rotation tracks completed project requests across passes separately
+from the completeness of any one usage measurement.
+
+- Compare `at` with `due` and check `resume`. A timer due in 15 minutes
+  should still be waiting after four minutes. A missing deadline for regular
+  maintenance reflects variable scheduling. A retry threshold (`retryAt`)
+  is the earliest known retry opportunity.
+- Check `stop`, `progress` and `status` together. An overdue timer alone
+  cannot establish a stall. Two due attempts without advancement of known
+  open objects or of the volume cursor indicate a stall. New arrivals alone
+  cannot establish progress. A checkpoint error or a dropped observation
+  breaks continuity. Compare later attempts after a gap. The older
+  `history.stalled` field still describes a volume round older than 24 hours.
+- The journal keeps 32 passes per collector. It compares hashed object sets
+  for up to 1,024 sessions or 1,000 valid runner projects. With missing scope,
+  use the reported counts and obtain fresh coverage before diagnosing a stall.
+  A volume scan has no known final entry count until traversal ends.
+- Read `history.inventory.complete` alongside `partial`. Check age, unreadable
+  entries, linked allocation, unassigned bytes and omitted projects. A partial
+  sample has unknown remaining bytes. Each sample retains up to 20 project
+  totals with categories. Growth compares two complete, idle observations
+  on the same volume and capacity within 30 hours, without a recorded gap.
+  Project deltas require reliable attribution and a matching ID in both samples.
+- For each blocker, compare reports with distinct objects and measured objects.
+  Follow `nextCheck` and inspect `unknownReason`. For missing references verify
+  the original generation. For Git permission failures check repository read
+  access. For runner ownership check the session mapping and unsettled turns.
+  Project cache totals cannot identify the bytes held by a specific turn.
+  `exclusiveUnknown` flags missing independent block evidence.
+- A healthy current reserve can coexist with
+  `history.build = {"status":"shortfall","shortfallBytes":11472973824}`.
+  The estimate covers byte capacity only. Verify inode headroom separately.
+  Missing pressure data yields an unknown estimate. The admission decision
+  still belongs to the build service.

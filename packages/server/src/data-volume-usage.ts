@@ -1,3 +1,4 @@
+import { evidenceId } from './storage-evidence.js';
 import { VolumeAttribution, type Attribution } from './data-volume-attribution.js';
 import { restoreVolume, saveVolume, checkpoints } from './data-volume-checkpoint.js';
 import { constants } from 'node:fs';
@@ -203,12 +204,14 @@ export class DataVolumeUsage {
     return this.flight ?? Promise.resolve();
   }
 
+  passStarted = 0;
   /** One bounded run; joins a run in flight. Never rejects. */
   runOnce(): Promise<void> {
     if (this.shutdown.signal.aborted) return Promise.resolve();
     if (this.flight) return this.flight;
     clearTimeout(this.continuation);
     this.continuation = undefined;
+    this.passStarted = Date.now();
     this.lastPassFailed = false;
     this.checkpointIssue = undefined;
     this.flight = this.run()
@@ -271,6 +274,19 @@ export class DataVolumeUsage {
   }
 
   /** Progress of the unfinished round, for diagnostics. */
+  historySample(at: number) {
+    const r = this.round;
+    return {
+      scan: r ? this.publish(r, at) : this.lastComplete,
+      cursor: r
+        ? evidenceId(JSON.stringify(r.stack.map((f) => [f.segments, f.next, f.listingRetry])))
+        : null,
+      delay:
+        r && !this.shutdown.signal.aborted
+          ? (this.deps.continueAfterMs ?? CONTINUE_AFTER_MS)
+          : null,
+    };
+  }
   progress(): { startedAt: string; entries: number } | null {
     return this.round
       ? { startedAt: new Date(this.round.startedAt).toISOString(), entries: this.round.entries }

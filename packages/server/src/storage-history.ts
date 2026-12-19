@@ -1,3 +1,18 @@
+import { reportScopes } from './session-storage-usage.js';
+import {
+  category,
+  appendPass,
+  observation,
+  progressJournal,
+  progressView,
+  view,
+  buildOutlook,
+  inventories,
+  inventoryView,
+  summarize,
+  keepInventory,
+  describeInventory,
+} from './storage-progress.js';
 import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -13,23 +28,6 @@ import type { DockerGcReport } from './docker-gc.js';
 const hour = 3600000,
   limit = 4 * 1024 * 1024;
 const n = z.number().int().nonnegative();
-const category = z.enum([
-  'dependencies',
-  'preservedDependencies',
-  'dependencyStore',
-  'packageCache',
-  'toolCaches',
-  'sources',
-  'git',
-  'sessionHomes',
-  'turns',
-  'runnerState',
-  'knowledge',
-  'documentArchives',
-  'backups',
-  'buildStorage',
-  'unknown',
-]);
 const project = z.object({ project: z.string().regex(/^[a-f0-9]{16}$/), bytes: n });
 const measurement = z.object({
   at: n,
@@ -63,6 +61,9 @@ const slot = z.object({
 export type Hour = z.infer<typeof slot>;
 const journal = z.object({
   version: z.literal(1),
+  progress: progressJournal.optional(),
+  inventory: inventories.optional(),
+  lastCycle: n.optional(),
   volume: z.string().max(120),
   droppedAt: n.optional(),
   hours: z.array(slot).max(720),
@@ -104,6 +105,11 @@ export const historySchema = z.object({
   droppedObservations: z.boolean(),
   stalled: z.boolean(),
   reserveAlert: z.boolean().nullable(),
+  progress: progressView.optional(),
+  inventory: inventoryView.optional(),
+  build: z
+    .object({ status: z.enum(['fits', 'shortfall', 'unknown']), shortfallBytes: n.nullable() })
+    .optional(),
 });
 type Scan = z.infer<typeof measurement>;
 export function forecast(hours: Hour[], now: number): z.infer<typeof trend> {
@@ -188,9 +194,43 @@ export class StorageHistory {
       (event === 'volume' && volume?.lastPassFailed) ||
       !!session?.blockers?.some((b) => b.reason === 'Cannot save storage cycle');
     const v = event === 'volume' ? volume?.diagnostics() : undefined;
+    const now = Date.now();
+    const sample = localSample(root, build, null);
+    const detail = event === 'volume' ? volume?.historySample(now) : undefined;
+    const scan = detail?.scan?.volumeId === sample.id && !gap ? detail.scan : undefined;
+    const failed =
+      !!gap ||
+      !!v?.checkpointIssue ||
+      !!session?.blockers?.some((b) => b.reason.includes('checkpoint capacity')) ||
+      !!cache?.blockers?.some((x) => x.includes('checkpoint'));
+    const pass = observation(
+      now,
+      session,
+      cache,
+      scan,
+      !!v?.round,
+      failed,
+      session
+        ? (sessions?.resumeDelay ?? null)
+        : cache
+          ? (runner?.resumeDelay ?? null)
+          : (detail?.delay ?? null),
+      detail?.cursor,
+      volume?.passStarted,
+    );
     return {
-      ...localSample(root, build, null),
-      now: Date.now(),
+      ...sample,
+      now,
+      pass,
+      scope: session ? reportScopes.get(session) : cache ? runner?.scope : undefined,
+      inventory: scan
+        ? summarize(
+            scan,
+            !!v?.round || failed,
+            sample.disk.total,
+            !sample.disk.pressure || !!sample.disk.pressure.active,
+          )
+        : undefined,
       gap,
       session:
         !gap && session
@@ -301,6 +341,9 @@ export class StorageHistory {
   }
   private async append({
     now,
+    pass,
+    scope,
+    inventory,
     id,
     disk,
     gap,
@@ -325,6 +368,14 @@ export class StorageHistory {
       this.overflow = 0;
     }
     state.hours = state.hours.filter((h) => h.at > now - 720 * hour && h.at <= now);
+    if (pass)
+      appendPass(
+        (state.progress ??= { passes: [], scopes: {} }),
+        pass,
+        scope,
+        state.droppedAt ?? 0,
+      );
+    if (inventory) keepInventory((state.inventory ??= {}), inventory);
     const existing = state.hours.find((h) => h.at === at);
     const row: Hour = existing ?? { at, cycles: 0 };
     if (!existing) {
@@ -338,7 +389,9 @@ export class StorageHistory {
         row.passAt = key;
         row.passes = (row.passes ?? 0) + 1;
         row.partial = !session.completed;
-        if (session.finished && session.cycle) {
+        const cycle = Date.parse(session.cycle?.startedAt ?? session.observedAt);
+        if (session.finished && session.cycle && cycle > (state.lastCycle ?? 0)) {
+          state.lastCycle = cycle;
           if (session.completed) {
             row.cycles++;
             row.cycleAt = session.endedAt ? Date.parse(session.endedAt) : now;
@@ -446,6 +499,9 @@ export class StorageHistory {
         issue: this.issue,
         stalled: !!v?.round && now - Date.parse(v.round.startedAt) > 24 * hour,
         reserveAlert,
+        build: buildOutlook(sample.disk.afterEstimatedBuild),
+        progress: view(this.state!.progress, now, gap),
+        inventory: describeInventory(this.state!.inventory, now, gap),
       });
     } catch {
       return undefined;

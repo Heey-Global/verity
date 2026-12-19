@@ -679,6 +679,9 @@ export class SessionStorage {
     report.cycle = { ...cycle };
     this.cycle = report.completed ? undefined : cycle;
   }
+  get resumeDelay() {
+    return this.continuation ? (this.deps.continueAfterMs ?? CONTINUE_AFTER) : null;
+  }
   private scheduleContinuation(): void {
     const delay = this.deps.continueAfterMs ?? CONTINUE_AFTER;
     if (delay <= 0 || this.continuation !== undefined) return;

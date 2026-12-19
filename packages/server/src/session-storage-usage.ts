@@ -316,6 +316,7 @@ export const coverageSchema = z.object({
 });
 export type Coverage = z.infer<typeof coverageSchema>;
 
+export const reportScopes = new WeakMap<SessionStorageReport, { done: string[]; open: string[] }>();
 export function observeCoverage(
   report: SessionStorageReport,
   projects: ProjectRecord[],
@@ -333,8 +334,15 @@ export function observeCoverage(
   function finish(cycle: SessionStorageCycle | undefined, signal: AbortSignal, end: number) {
     let uniqueSessions = 0,
       pendingSessions = 0;
+    const scope: { done: string[]; open: string[] } = { done: [], open: [] };
+    if (keys.size <= 1024) reportScopes.set(report, scope);
     for (const key of keys) {
       const done = visited.has(key);
+      if (keys.size <= 1024)
+        (done ? scope.done : scope.open).push(
+          createHash('sha256').update(key).digest('hex').slice(0, 16),
+        );
+
       if (done || visited.has('retry:' + key)) uniqueSessions++;
       if (!done) pendingSessions++;
     }

@@ -127,6 +127,10 @@ interface RunnerRuntime {
 export class RunnerCacheStorage {
   onPass?: () => void;
   private flight: Promise<void> | undefined;
+  scope: { done: string[]; open: string[] } | undefined;
+  get resumeDelay() {
+    return this.continuationTimer ? 1000 : null;
+  }
   private report: RunnerObservation | undefined;
   private readonly maxBytes: number;
   private restored = false;
@@ -203,6 +207,7 @@ export class RunnerCacheStorage {
     const coverage: NonNullable<RunnerObservation['coverage']> = {
       endedAt: report.observedAt,
       visited: 0,
+      deferred: 0,
       pending: null,
       retried: 0,
       interrupted: false,
@@ -211,7 +216,12 @@ export class RunnerCacheStorage {
       omitted: 0,
       retryAfter: [],
     };
+    this.scope = undefined;
+    const remaining = new Set<string>(),
+      done: string[] = [];
     const publish = () => {
+      if (coverage.total !== undefined && coverage.total === remaining.size + done.length)
+        this.scope = { done, open: [...remaining] };
       coverage.endedAt = new Date(now()).toISOString();
       coverage.cursor = this.nextProject ? evidenceId(this.nextProject) : null;
       for (const [project, retry] of this.retries) {
@@ -250,7 +260,7 @@ export class RunnerCacheStorage {
     }
     try {
       const runtimes = await this.deps.listRuntimes();
-      coverage.pending = runtimes.length;
+      coverage.total = coverage.pending = runtimes.length;
       if (runtimes.length > MAX_RUNTIMES) {
         incomplete(
           'Runner cache inventory exceeds the per-pass runtime limit; remaining caches retained.',
@@ -269,6 +279,8 @@ export class RunnerCacheStorage {
               !duplicates.has(projectId) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(projectId),
           )
           .sort((a, b) => a.projectId.localeCompare(b.projectId));
+        if (ordered.length <= MAX_RUNTIMES)
+          for (const r of ordered) remaining.add(evidenceId(r.projectId));
         if (ordered.length !== runtimes.length)
           incomplete('Runner cache inventory has ambiguous project ownership; caches retained.');
         const start =
@@ -326,6 +338,7 @@ export class RunnerCacheStorage {
           }
           const retry = this.retries.get(runtime.projectId);
           if (retry && retry.after > now()) {
+            coverage.deferred = (coverage.deferred ?? 0) + 1;
             incomplete(
               `Project ${runtime.projectId}: runner cache maintenance retry deferred until ${new Date(retry.after).toISOString()}; caches retained where unverified.`,
             );
@@ -366,7 +379,11 @@ export class RunnerCacheStorage {
               this.pendingProjects.delete(runtime.projectId);
               this.livePending.delete(runtime.projectId);
             }
-            if (!response.maintenancePending) coverage.pending--;
+            if (!response.maintenancePending) {
+              coverage.pending--;
+              const key = evidenceId(runtime.projectId);
+              if (remaining.delete(key)) done.push(key);
+            }
             rememberRunnerSample(coverage, {
               project: evidenceId(runtime.projectId),
               sharedBytes: project.sharedBytes,
