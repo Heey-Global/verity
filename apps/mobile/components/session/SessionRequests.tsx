@@ -319,6 +319,6 @@ function InquiryAnswerCard({ inquiry }: { inquiry: ProjectInquiry }) {
 const styles = StyleSheet.create((theme) => ({
   single: { flexShrink: 1 },
   viewport: { flexGrow: 0 },
-  stack: { gap: theme.spacing.md },
+  stack: { gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg },
   separator: { height: theme.spacing.md },
 }));
