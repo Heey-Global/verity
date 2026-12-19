@@ -115,6 +115,13 @@ Project containers mount `/opt/agent-seed` read-only and prepend
   container that was never provisioned for it. `git commit --no-verify` remains
   possible for a commit; the push scan catches it again, and the git wrapper
   refuses `git push --no-verify`.
+  The push scan takes `.gitleaksignore` and the gitleaks config from the
+  default branch (the review base ref), not from the pushed branch, so a branch
+  cannot exempt its own secret. A branch that changes either file is held until
+  a person approves that exact change and the agent records it with
+  `verity-secret-scan confirm-allowlist <id>`; new inline allow comments are
+  refused in favour of `.gitleaksignore` entries. The pre-commit scan still
+  reads the working tree as an early warning.
 
 - `bin/verity-dev-server` manages dev servers that Verity runs for the agent.
   `add`, `update` and `remove` maintain a project-wide entry (name, command,

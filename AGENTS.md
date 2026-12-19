@@ -117,7 +117,12 @@ to a private npm installation. A requested push authorizes this preparation with
 confirmation. Installation failures stop the push. An explicit
 `verity-local-checks skip` remains valid until dependency inputs change. The scan is the last point at which a leaked credential
 is still local; once pushed it is burned and has to be rotated, whoever
-force-updates the branch afterwards. Do not commit credentials, private
+force-updates the branch afterwards. The push scan reads `.gitleaksignore` and
+the gitleaks config from `origin/main`. If a branch changes them, the push stops
+until a person approves that exception; ask them with file, line, rule and
+reasoning, never the secret value, and only then run the
+`verity-secret-scan confirm-allowlist` command the scan prints. Prefer changing
+a falsely matching value over adding an exception. Do not commit credentials, private
 deployment data, generated local state, or `.env` files in the first place.
 
 In the final reply, briefly state what changed, which checks passed, and any

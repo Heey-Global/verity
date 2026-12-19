@@ -107,11 +107,12 @@ scan_tip() {
     base=$(git merge-base "$BASE_REF" "$tip" 2>/dev/null || true)
   fi
 
+  # The allowlist comes from the default branch, never from the pushed branch.
   if [ -n "$base" ]; then
-    "$SECRET_SCAN" range "$base" "$tip" || status=$?
+    VERITY_SECRET_ALLOWLIST_REF="$BASE_REF" "$SECRET_SCAN" range "$base" "$tip" || status=$?
   else
     echo "pre-push: no base for ${tip} — scanning full history for secrets…" >&2
-    "$SECRET_SCAN" history "$tip" || status=$?
+    VERITY_SECRET_ALLOWLIST_REF="$BASE_REF" "$SECRET_SCAN" history "$tip" || status=$?
   fi
   return "$status"
 }
@@ -219,13 +220,37 @@ if [ "$SECRET_STATUS" -eq 1 ]; then
 ============================================================
 PUSH BLOCKED - secret detected in the commits being pushed
 
-gitleaks matched the finding(s) above (secret values redacted). Removing the
-file in a later commit is NOT enough — the secret stays in the history being
-pushed. Rewrite the offending commit(s), and rotate the credential if it ever
-existed outside this container.
+gitleaks matched the finding(s) above (secret values redacted).
 
-False positive? Add the reported fingerprint to .gitleaksignore with a comment
-saying why; CI scans the same fingerprints.
+1. A real credential: remove it. Removing the file in a later commit is NOT
+   enough — the secret stays in the history being pushed. Rewrite the
+   offending commit(s), and rotate the credential if it ever existed outside
+   this container.
+2. Not a credential: change the value so it no longer matches, where the code
+   allows it. Then no exception is needed.
+3. Only if neither works: add the reported fingerprint to .gitleaksignore with
+   a comment saying why. The next push stops until a person approves that
+   exception; the scan explains how.
+============================================================
+EOF
+  exit 2
+elif [ "$SECRET_STATUS" -eq 4 ]; then
+  cat >&2 <<'EOF'
+============================================================
+PUSH BLOCKED - secret-scan allowlist change awaits a person's approval
+
+Stop and ask the person as described above. Do not change the allowlist again
+to get past this gate.
+============================================================
+EOF
+  exit 2
+elif [ "$SECRET_STATUS" -eq 5 ]; then
+  cat >&2 <<'EOF'
+============================================================
+PUSH BLOCKED - inline secret-scan allow comment
+
+Remove the inline allow comment named above and rewrite the commit(s) that
+added it. Use a .gitleaksignore entry instead.
 ============================================================
 EOF
   exit 2
