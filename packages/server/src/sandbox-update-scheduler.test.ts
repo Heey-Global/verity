@@ -10,7 +10,12 @@ it('preserves unknown discovery through the scheduler and distinguishes confirme
   const statusAll = vi
     .fn()
     .mockRejectedValueOnce(new Error('Discovery unavailable'))
-    .mockResolvedValue(new Map());
+    .mockResolvedValue(
+      new Map([
+        ['current-project', { state: 'current' }],
+        ['unknown-project', { state: 'unknown' }],
+      ]),
+    );
   const reconcileRelays = vi.fn(async () => undefined);
   const stop = startProjectRelayMigrationScheduler(
     {
@@ -26,16 +31,18 @@ it('preserves unknown discovery through the scheduler and distinguishes confirme
     expect(reconcileRelays).toHaveBeenCalledTimes(1);
     const first = reconcileRelays.mock.calls[0] as unknown as [
       unknown,
-      { updateAvailable?: ReadonlySet<string> },
+      { updateAvailable?: ReadonlySet<string>; updateCurrent?: ReadonlySet<string> },
     ];
     expect(first[1].updateAvailable).toBeUndefined();
+    expect(first[1].updateCurrent).toBeUndefined();
     await vi.advanceTimersByTimeAsync(2000);
     expect(reconcileRelays).toHaveBeenCalledTimes(2);
     const next = reconcileRelays.mock.calls[1] as unknown as [
       unknown,
-      { updateAvailable?: ReadonlySet<string> },
+      { updateAvailable?: ReadonlySet<string>; updateCurrent?: ReadonlySet<string> },
     ];
     expect(next[1].updateAvailable).toEqual(new Set());
+    expect(next[1].updateCurrent).toEqual(new Set(['current-project']));
   } finally {
     stop();
   }

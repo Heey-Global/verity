@@ -182,3 +182,62 @@ it('reports overdue blockers immediately and does not reuse recovery from an old
     await server.close();
   }
 });
+
+it('drops stale blocker messages for sleeping sandboxes and preserves update failures', async () => {
+  const id = 'sleeping-update-status';
+  await ctx.store.upsertProject({
+    id,
+    owner: 'test',
+    repo: id,
+    containerName: id,
+    state: 'sleeping',
+  });
+  const since = Date.now() - 25 * 60 * 60_000;
+  const failure = { at: Date.now(), message: 'Replacement failed' };
+  let exhausted = false;
+  const server = buildServer({
+    eventStore: ctx.store,
+    bus,
+    conductor,
+    sandboxUpdates: {
+      status: async () => ({ ...AVAILABLE_SANDBOX_UPDATE }),
+      statusAll: async (projects) =>
+        new Map(projects.map((project) => [project.id, AVAILABLE_SANDBOX_UPDATE])),
+    },
+    provisioner: {
+      provision: vi.fn(),
+      sandboxUpdateStates: () =>
+        new Map([[id, { since, reasons: ['dev_server', 'preview'], reportedAt: since }]]),
+      turnBlockedSandboxes: () => new Set([id]),
+      unrepairedSandboxes: () => new Set(exhausted ? [id] : []),
+      sandboxRepairLastFailures: () => new Map(exhausted ? [[id, failure]] : []),
+    },
+  });
+  async function readUpdate(): Promise<SandboxUpdateStatus> {
+    const response = await server.inject({ method: 'GET', url: `/projects/${id}` });
+    expect(response.statusCode).toBe(200);
+    return response.json<{ project: { sandboxUpdate: SandboxUpdateStatus } }>().project
+      .sandboxUpdate;
+  }
+  try {
+    const pending = await readUpdate();
+    expect(pending).toMatchObject({
+      state: 'available',
+      selfRepair: 'converging',
+      blockedBy: [],
+      turnBlocked: false,
+    });
+    expect(pending.scheduledTonight).toBeUndefined();
+    expect(pending.overdue).toBeUndefined();
+
+    exhausted = true;
+    expect(await readUpdate()).toMatchObject({
+      selfRepair: 'stalled',
+      blockedBy: [],
+      turnBlocked: false,
+      lastRepairFailure: { at: new Date(failure.at).toISOString(), message: failure.message },
+    });
+  } finally {
+    await server.close();
+  }
+});

@@ -47,13 +47,13 @@ function setup() {
     ['p1', projectRecord()],
     ['p2', projectRecord({ id: 'p2', name: 'P2', state: 'active' })],
   ]);
-  const observers = new Set<(projectId: string, status: SandboxUpdateStatus) => void>();
+  const observers = new Set<Parameters<NonNullable<SandboxUpdateChecker['observe']>>[0]>();
   let nextStatus = status('current');
-  // Like the real checker, which inspects the running container: a sandbox
-  // that is not running cannot be judged.
+  // Model the checker's supported running and retained sleeping sandboxes.
   const statusCalls = vi.fn(async (project: ProjectRecord) => {
-    const reported = project.state === 'active' ? nextStatus : status('unknown');
-    for (const observer of observers) observer(project.id, reported);
+    const reported =
+      project.state === 'active' || project.state === 'sleeping' ? nextStatus : status('unknown');
+    for (const observer of observers) observer(project.id, reported, project);
     return reported;
   });
   const sandboxUpdates: SandboxUpdateChecker = {
@@ -176,8 +176,8 @@ describe('installProjectEvents', () => {
     // Same state written again (a heartbeat-like rewrite): nothing new.
     w.write({ state: 'container_starting' });
     w.write({ state: 'sleeping' });
-    await vi.waitFor(() => expect(w.events()).toHaveLength(3));
-    expect(w.events()).toEqual([
+    await vi.waitFor(() => expect(w.others()).toHaveLength(3));
+    expect(w.others()).toEqual([
       expect.objectContaining({ t: 'sandbox.lifecycle', state: 'container_starting' }),
       // First sight of the project also states its overview fields.
       expect.objectContaining({ t: 'project.changed', patch: { name: 'P1', ...FIRST_SIGHT } }),
@@ -189,9 +189,9 @@ describe('installProjectEvents', () => {
     ]);
     const revs = w.events().map((event) => event.rev);
     expect(revs).toEqual([...revs].sort((a, b) => a - b));
-    // Neither a starting nor a sleeping sandbox can be judged: no Docker
-    // inspect is spent on asking.
-    expect(w.statusCalls).not.toHaveBeenCalled();
+    expect(w.statusCalls).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ state: 'sleeping' }),
+    );
   });
 
   it('publishes a failure whose message changed while the state stayed failed', async () => {
@@ -613,7 +613,7 @@ describe('installProjectEvents', () => {
   // A slow registry read that began while the sandbox ran can land after it
   // failed, before or after the status asked for the failed sandbox; taken,
   // it would show an update the routes no longer report.
-  it('takes no update status for a sandbox that is not running', async () => {
+  it('takes no available update status for a failed or absent sandbox', async () => {
     const w = setup();
     w.setStatus(status('available'));
     w.write({ state: 'active' });
@@ -632,9 +632,9 @@ describe('installProjectEvents', () => {
     await vi.waitFor(() => expect(w.updates()).toHaveLength(2));
     // ...and after it.
     for (const observer of w.observers) observer('p1', status('available'));
-    w.write({ state: 'sleeping' });
+    w.write({ state: 'absent' });
     await vi.waitFor(() =>
-      expect(w.others().at(-1)).toEqual(expect.objectContaining({ lifecycleState: 'sleeping' })),
+      expect(w.others().at(-1)).toEqual(expect.objectContaining({ state: 'absent' })),
     );
     for (const observer of w.observers) observer('p1', status('available'));
     w.tick();
@@ -642,6 +642,34 @@ describe('installProjectEvents', () => {
     expect(w.updates()[1]).toEqual(
       expect.objectContaining({ update: expect.objectContaining({ state: 'unknown' }) }),
     );
+  });
+
+  it('publishes sleeping sandbox updates without old blockers', async () => {
+    const w = setup();
+    w.setStatus(status('available'));
+    w.turnBlocked.add('p1');
+    w.write({ state: 'active' });
+    await vi.waitFor(() =>
+      expect(w.updates().at(-1)).toEqual(
+        expect.objectContaining({ update: expect.objectContaining({ turnBlocked: true }) }),
+      ),
+    );
+
+    const legacy = w.statusCalls.mock.calls[0]![0];
+    w.write({ state: 'sleeping' });
+    await vi.waitFor(() =>
+      expect(w.updates().at(-1)).toEqual(
+        expect.objectContaining({ available: true, update: { state: 'available' } }),
+      ),
+    );
+    w.setStatus(status('current'));
+    w.write({ imageRef: 'image:2' });
+    await vi.waitFor(() =>
+      expect(w.updates().at(-1)).toEqual(expect.objectContaining({ available: false })),
+    );
+    const count = w.updates().length;
+    for (const observer of w.observers) observer('p1', status('available'), legacy);
+    expect(w.updates()).toHaveLength(count);
   });
 
   // Views saw the sandbox fail in between; the same status after it came back

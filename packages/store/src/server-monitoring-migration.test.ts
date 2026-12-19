@@ -9,7 +9,7 @@ it('switches background measurement off on existing installations and for new ro
   const ctx = createRawDb();
   try {
     const migrations = await migrationProvider.getMigrations();
-    const pending = '0277_server_monitoring_off_by_default';
+    const pending = '0278_server_monitoring_off_by_default';
     const released = Object.fromEntries(
       Object.entries(migrations).filter(([name]) => name < pending),
     );

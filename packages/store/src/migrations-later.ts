@@ -969,4 +969,18 @@ migrations['0276_starter_project_survives_delete'] = {
       foreign key (project_id) references projects(id) on delete cascade`.execute(db);
   },
 };
-migrations['0277_server_monitoring_off_by_default'] = serverMonitoringOffByDefaultMigration;
+
+migrations['0277_sandbox_repair_return_to_sleep'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sandbox_repair_intents add column return_to_sleep boolean not null default false, add column sleeping_since timestamptz, add column sleep_fingerprint text`.execute(
+      db,
+    );
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sandbox_repair_intents drop column return_to_sleep, drop column sleeping_since, drop column sleep_fingerprint`.execute(
+      db,
+    );
+  },
+};
+
+migrations['0278_server_monitoring_off_by_default'] = serverMonitoringOffByDefaultMigration;

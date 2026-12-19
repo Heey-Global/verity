@@ -43,7 +43,7 @@ server restarts resumes until its end. What a window counted stays in reports
 until the next window starts.
 
 An earlier version measured by default and used windows only for the slow
-request detail. Migration `0277_server_monitoring_off_by_default` turns the
+request detail. Migration `0278_server_monitoring_off_by_default` turns the
 stored always-on switch (`measurementEnabled`) off on existing installations
 and makes off its default. The switch stays in the API for older apps; when
 one sets it, counting runs as before until it is switched off.
