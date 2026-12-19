@@ -533,6 +533,7 @@ export async function reclaimPreservedDependencies(
                 );
           if (!removed) throw new Error(reason);
           recordUnproven(report, removed);
+          report.comparedDependencyBytes += removed.bytes;
           report.dependenciesRemoved.push(copy);
           delete observed[entry.name];
           if (!dryRun) await rm(evidence, { force: true }).catch(() => undefined);

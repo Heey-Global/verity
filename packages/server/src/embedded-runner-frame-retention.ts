@@ -41,6 +41,8 @@ export function installEmbeddedRunnerFrameRetention(
     running = true;
     let deletedRows = 0;
     let prunedTurns = 0;
+    // A new walk starts from the beginning; it has not reached the end yet.
+    if (cursor === null) status.walkedToEnd = false;
     try {
       for (let index = 0; index < BATCHES; index++) {
         const result = await store.pruneSettledRunnerFrames({ now: now(), cursor });

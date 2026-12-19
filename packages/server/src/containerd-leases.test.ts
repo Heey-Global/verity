@@ -200,3 +200,14 @@ it('never deletes the lease of an existing container, however old', async () => 
   ).toMatchObject({ state: 'failed', deleted: 0 });
   expect(blind.commands).toHaveLength(1);
 });
+
+it('accepts a content-addressed image ID as a pinned helper image', async () => {
+  const d = docker(['TOTAL 0 0 0\n']);
+  expect(
+    await sweepContainerdLeases({
+      docker: d.client as never,
+      image: `sha256:${'b'.repeat(64)}`,
+      now: NOW,
+    }),
+  ).toMatchObject({ state: 'complete', deleted: 0 });
+});

@@ -180,7 +180,8 @@ export async function sweepContainerdLeases(options: {
     dryRun: options.dryRun === true,
   };
   // Only a digest-pinned image is known to carry the verified `ctr`.
-  if (!options.image || !/@sha256:[a-f0-9]{64}$/u.test(options.image)) {
+  // A content-addressed image ID pins it as well as a repository digest.
+  if (!options.image || !/(?:@|^)sha256:[a-f0-9]{64}$/u.test(options.image)) {
     report.state = 'unavailable';
     report.error = 'The Server image is not digest-pinned';
     return report;

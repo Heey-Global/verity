@@ -193,7 +193,7 @@ it('keeps an idle installation whose comparison inputs changed', async () => {
     confirm: async () => {},
     inputsChanged: async () => changed,
   };
-  const report = { dependenciesRemoved: [] as string[] };
+  const report = { dependenciesRemoved: [] as string[], comparedDependencyBytes: 0 };
   await expect(verifyMissingReference(report, undefined, tree)).rejects.toThrow(
     'Dependency comparison inputs changed',
   );
@@ -215,6 +215,8 @@ it('keeps an idle installation whose comparison inputs changed', async () => {
   expect(await readdir(f.logs)).toEqual(['pending']);
   expect(await verifyMissingReference(report, undefined, tree)).toBe(undefined);
   expect(existsSync(f.tree)).toBe(false);
+  // Freed bytes reach the cycle totals like any other removal.
+  expect(report.comparedDependencyBytes).toBeGreaterThan(0);
   // The marker goes with the tree.
   expect(await readdir(join(f.logs, 'pending'))).toEqual([]);
 });
@@ -242,7 +244,7 @@ it('keeps the tree when reading its proof fails for another reason', async () =>
     confirm: async () => {},
     inputsChanged: async () => false,
   };
-  const report = { dependenciesRemoved: [] as string[] };
+  const report = { dependenciesRemoved: [] as string[], comparedDependencyBytes: 0 };
   // Two sweeps a full retention apart: an unprovable tree would be gone by now.
   for (const now of [tree.now, tree.now + 2 * UNPROVEN_RETENTION_MS])
     await expect(
@@ -270,7 +272,7 @@ it('starts the window afresh after a dry run or a gap in sightings', async () =>
     confirm: async () => {},
     inputsChanged: async () => false,
   };
-  const report = { dependenciesRemoved: [] as string[] };
+  const report = { dependenciesRemoved: [] as string[], comparedDependencyBytes: 0 };
   await expect(verifyMissingReference(report, undefined, tree)).rejects.toThrow('unavailable');
   expect(existsSync(f.logs)).toBe(false);
   const live = { ...tree, dryRun: false };

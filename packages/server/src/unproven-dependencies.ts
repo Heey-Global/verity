@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 import {
@@ -154,7 +154,8 @@ export function deviations(local: TreeScan, reference: TreeScan | undefined) {
 /** Writes a log that never replaces another, then prunes the oldest beyond the cap. */
 export async function writeRemovalLog(directory: string, log: RemovalLog): Promise<string> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  if ((await realpath(directory)) !== directory)
+  // The directory itself must not be a link; its parents may be, like a data mount.
+  if ((await lstat(directory)).isSymbolicLink())
     throw new Error('Dependency removal log directory is symlinked');
   const name = `${log.removedAt.replaceAll(/[^0-9]/gu, '')}-${createHash('sha256')
     .update(log.path)
@@ -276,7 +277,11 @@ export interface UnprovenInstallation {
  * installation, or kept by throwing `reason`.
  */
 export async function retireUnprovenInstallation(
-  report: { unprovenRemovals?: UnprovenRemovals; dependenciesRemoved: string[] },
+  report: {
+    unprovenRemovals?: UnprovenRemovals;
+    dependenciesRemoved: string[];
+    comparedDependencyBytes: number;
+  },
   reason: string,
   cause: unknown,
   tree: UnprovenInstallation,
@@ -319,6 +324,7 @@ export async function retireUnprovenInstallation(
   if (!tree.dryRun && tree.logs !== undefined)
     await rm(marker(tree.logs, tree.modules), { force: true });
   recordUnproven(report, removed);
+  report.comparedDependencyBytes += removed.bytes;
   report.dependenciesRemoved.push(tree.modules);
 }
 
@@ -371,6 +377,7 @@ export async function verifyMissingReference(
     inventoryProofs?: InventoryObservation[];
     unprovenRemovals?: UnprovenRemovals;
     dependenciesRemoved: string[];
+    comparedDependencyBytes: number;
   },
   config: ProofConfig | undefined,
   tree: UnprovenInstallation & { inputsChanged: () => Promise<boolean> },

@@ -273,7 +273,7 @@ export class DataVolumeUsage {
     };
   }
 
-  /** Progress of the unfinished round, for diagnostics. */
+  /** What the storage history records for this collector at `at`. */
   historySample(at: number) {
     const r = this.round;
     return {
@@ -287,6 +287,7 @@ export class DataVolumeUsage {
           : null,
     };
   }
+  /** Progress of the unfinished round, for diagnostics. */
   progress(): { startedAt: string; entries: number } | null {
     return this.round
       ? { startedAt: new Date(this.round.startedAt).toISOString(), entries: this.round.entries }

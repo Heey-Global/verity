@@ -573,7 +573,9 @@ export async function inspectRecovery(
         (name, stat) => {
           requireProof(!changed);
           if (stat.isDirectory()) {
-            requireProof(watchers.length < 20000);
+            // Diagnostics only: stay far below the per-user inotify limit the
+            // Server's change detection relies on; a larger copy is unavailable.
+            requireProof(watchers.length < 2000);
             watchers.push(
               watch(join(copy, name), { persistent: false }, invalidate).on('error', invalidate),
             );
