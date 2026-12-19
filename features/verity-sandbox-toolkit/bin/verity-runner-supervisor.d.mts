@@ -226,6 +226,8 @@ export function runSupervisor(options?: {
   scriptSandboxPath?: string;
   /** The result of {@link probeScriptSandbox}, for tests. Production probes the helper. */
   scriptIsolation?: ScriptSandboxProbe;
+  /** Settled-turn retention schedule; `false` disables it. */
+  turnRetention?: false | { intervalMs?: number; initialDelayMs?: number };
 }): Promise<{
   runtimeDir: string;
   socketPath: string;
@@ -236,3 +238,33 @@ export function validateStartTurnRequest(request: unknown): Record<string, unkno
   attachments?: Array<{ kind: 'image'; mediaType: string; data: string }>;
 };
 export function probeSupervisor(runtimeDir?: string, timeoutMs?: number): Promise<boolean>;
+
+/** Counters of one settled-turn retention pass, also reported by `status`. */
+export interface TurnRetentionReport {
+  completedAt: number;
+  inspected: number;
+  removed: number;
+  bytesFreed: number;
+  wrapped: boolean;
+  skipped: {
+    unsettled: number;
+    recent: number;
+    missingState: number;
+    invalidState: number;
+    lockHeld: number;
+    busy: number;
+    failed: number;
+  };
+}
+/** How long a settled turn directory stays unchanged before it is removed. */
+export const TURN_RETENTION_MS: number;
+/** One bounded pass over `<runtimeDir>/turns`; the walk resumes where the last pass stopped. */
+export function retainSettledTurns(
+  runtimeDir: string,
+  options?: { now?: number; retentionMs?: number; maxRemovals?: number; maxInspected?: number },
+): Promise<TurnRetentionReport>;
+export function scheduleTurnRetention(
+  runtimeDir: string,
+  options?: { intervalMs?: number; initialDelayMs?: number },
+): () => void;
+export const turnRetentionReports: Map<string, TurnRetentionReport>;
