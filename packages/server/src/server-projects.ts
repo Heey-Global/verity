@@ -788,9 +788,18 @@ export function installProjects(
       // — unless a session survived, which keeps it (and its id) until a retry.
       if (deps.projectCleanup === undefined) {
         try {
-          await projectDeleteStore(deps.eventStore).purgeDeletedProject(id, project.createdAt);
+          if (
+            !(await projectDeleteStore(deps.eventStore).purgeDeletedProject(id, project.createdAt))
+          )
+            request.log.warn(
+              { projectId: id },
+              'deleted project row kept: a session survived or the project is not absent; deleting it again retries',
+            );
         } catch (error) {
-          request.log.warn({ err: error, projectId: id }, 'deleted project row kept for a retry');
+          request.log.warn(
+            { err: error, projectId: id },
+            'deleted project row kept; deleting it again retries',
+          );
         }
       }
       return { code: 200, body: { projectId: id } };
