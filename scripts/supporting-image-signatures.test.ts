@@ -24,20 +24,25 @@ const workflow = parse(readFileSync('.github/workflows/release.yml', 'utf8')) as
 };
 const digest = `sha256:${'a'.repeat(64)}`;
 
-for (const jobName of [
-  'publish-sandbox',
-  'publish-toolkit',
-  'publish-project-relay',
-  'publish-preview-images',
-]) {
-  describe(`${jobName} signatures`, () => {
+// Every container image the release publishes, by job and (for matrix jobs) component.
+const signedPublications: { jobName: string; component?: string }[] = [
+  { jobName: 'publish-sandbox' },
+  { jobName: 'publish-toolkit' },
+  { jobName: 'publish-project-relay' },
+  { jobName: 'publish-preview-images', component: 'edge' },
+  { jobName: 'publish-preview-images', component: 'connector' },
+  { jobName: 'publish-matrix-connector' },
+];
+
+for (const { jobName, component } of signedPublications) {
+  describe(`${jobName}${component ? ` (${component})` : ''} signatures`, () => {
     const job = workflow.jobs[jobName]!;
     const signing = job.steps.find((step) => step.name === 'Sign and verify published artifacts')!;
     const installer = job.steps.find((step) => step.name === 'Install release signature verifier')!;
     const publication = job.steps.find((step) => step.name?.startsWith('Publish ') && step.run)!;
-    const connector = job.strategy?.matrix.include.find((entry) => entry.component === 'connector');
-    const repositories = connector
-      ? [`${job.env.REGISTRY}/${connector.image}`]
+    const entry = job.strategy?.matrix.include.find((include) => include.component === component);
+    const repositories = entry
+      ? [`${job.env.REGISTRY}/${entry.image}`]
       : job.env.IMAGE_NAME
         ? [job.env.IMAGE_NAME, job.env.IMAGE_NAME_NEW]
             .filter((name): name is string => Boolean(name))
@@ -66,9 +71,12 @@ for (const jobName of [
             PATH: `${root}:${process.env.PATH ?? ''}`,
             MOCK_LOG: log,
             MOCK_DIGEST: digest,
-            ...(connector && {
-              IMAGE_NAME: connector.image,
+            ...(entry && {
+              IMAGE_NAME: entry.image,
               DIGEST: overrides.MOCK_DIGEST ?? digest,
+            }),
+            ...(jobName === 'publish-matrix-connector' && {
+              REFERENCE: `${repositories[0]}@${overrides.MOCK_DIGEST ?? digest}`,
             }),
             ...overrides,
           },
@@ -100,10 +108,10 @@ for (const jobName of [
     });
 
     if (jobName === 'publish-preview-images') {
-      it('verifies the published connector index before uploading its reference', () => {
-        expect(connector).toBeDefined();
-        expect(signing.if).toBe("matrix.component == 'connector'");
-        expect(installer.if).toBe(signing.if);
+      it('verifies the published index before uploading its reference', () => {
+        expect(entry).toBeDefined();
+        expect(signing.if).toBeUndefined();
+        expect(installer.if).toBeUndefined();
         expect(signing.env).toEqual({
           IMAGE_NAME: '${{ matrix.image }}',
           DIGEST: '${{ steps.publish.outputs.digest }}',
@@ -117,6 +125,22 @@ for (const jobName of [
         const upload = job.steps.find((step) => step.name === 'Upload immutable image reference')!;
         expect(job.steps.indexOf(record)).toBeGreaterThan(job.steps.indexOf(signing));
         expect(job.steps.indexOf(upload)).toBeGreaterThan(job.steps.indexOf(record));
+      });
+    }
+
+    if (jobName === 'publish-matrix-connector') {
+      it('signs exactly the digest the Server bundles, after it is recorded', () => {
+        const record = job.steps.find((step) => step.id === 'connector-reference')!;
+        expect(signing.env).toEqual({
+          REFERENCE: '${{ steps.connector-reference.outputs.image }}',
+        });
+        expect(job.steps.indexOf(signing)).toBeGreaterThan(job.steps.indexOf(record));
+      });
+
+      it('rejects a reference from another repository', () => {
+        const result = run({ REFERENCE: `ghcr.io/example/other@${digest}` });
+        expect(result.status).not.toBe(0);
+        expect(result.calls).toBe('');
       });
     }
 

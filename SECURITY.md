@@ -35,9 +35,9 @@ Release notes identify required coordinated upgrades.
   operations provide bounded, approval-visible access where a backend supports
   the attested tool channel.
 - Images and artifacts are selected by digest in production paths. The release
-  workflow signs the Server, Sandbox, project-relay, and toolkit artifacts.
-  Signature coverage for the remaining published images stays an open
-  release-readiness gate.
+  workflow signs every container image it publishes (Server, Sandbox,
+  project-relay, Matrix connector, preview connector and preview edge) and the
+  toolkit Feature. The website image is not cosign-signed.
 - The secret store is encrypted at rest and starts sealed after a cold restart.
 
 The detailed architecture and decisions live in
@@ -141,22 +141,27 @@ must equal the `serverImage` digest in `payload.json`.
 ### Supporting artifact signatures
 
 The release workflow signs and immediately verifies the digest of the Sandbox
-image (both repository names), the project-relay image, and the sandbox-toolkit
+image (both repository names), the project-relay image, the Matrix connector
+image, the preview connector and preview edge images, and the sandbox-toolkit
 OCI Feature. They use the same keyless release-workflow identity and issuer as
 the Server. Apply the Server verification command above to the artifact's own
 repository and digest; toolkit signatures cover the OCI Feature artifact rather
 than a runnable container image.
 
 This applies to releases published with this workflow; historical artifacts are
-not automatically signed retroactively. Runtime enforcement for supporting
-artifacts remains a separate rollout step. A signature proves the release
+not automatically signed retroactively. A signature proves the release
 publisher's identity and artifact integrity, not that agent code is safe.
+
+At runtime a released Server verifies the signature of the official Sandbox and
+preview connector images by digest before it uses them. The project-relay and
+Matrix connector digests are baked into the signed Server image, so they are
+covered by the Server's own signature. A Sandbox image an operator configures
+from another repository is not verified.
 
 ### What is not signed yet
 
-Preview, matrix-connector, and website images remain outside this cosign signing
-coverage. The website image carries builder-generated provenance and an SBOM
-but no cosign signature. SLSA provenance coverage described above remains
+The website image carries builder-generated provenance and an SBOM but no
+cosign signature. SLSA provenance coverage described above remains
 Server-specific; signing supporting artifacts does not add provenance
 attestations for them. These gaps remain open release-readiness gates.
 

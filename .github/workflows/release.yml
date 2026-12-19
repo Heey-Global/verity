@@ -2835,13 +2835,11 @@ jobs:
 
       # renovate: datasource=github-actions depName=sigstore/cosign-installer
       - name: Install release signature verifier
-        if: matrix.component == 'connector'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
 
       - name: Sign and verify published artifacts
-        if: matrix.component == 'connector'
         shell: bash
         env:
           IMAGE_NAME: ${{ matrix.image }}
@@ -2949,6 +2947,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     env:
       REGISTRY: ghcr.io
       IMAGE_NAME: heey-global/verity/verity-matrix-connector
@@ -2999,6 +2998,27 @@ jobs:
           digest="$(docker buildx imagetools inspect "${image}:v${VERSION}" --format '{{ .Manifest.Digest }}')"
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
+
+      # renovate: datasource=github-actions depName=sigstore/cosign-installer
+      - name: Install release signature verifier
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      # The Server pins this digest, so it needs no signature at runtime; the
+      # signature lets an operator verify the connector like every other image.
+      - name: Sign and verify published artifacts
+        shell: bash
+        env:
+          REFERENCE: ${{ steps.connector-reference.outputs.image }}
+        run: |
+          set -euo pipefail
+          [[ "$REFERENCE" =~ ^"${REGISTRY}/${IMAGE_NAME}"@sha256:[a-f0-9]{64}$ ]]
+          cosign sign --yes "$REFERENCE"
+          cosign verify \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity https://github.com/Heey-Global/verity/.github/workflows/release.yml@refs/heads/main \
+            "$REFERENCE" >/dev/null
 
   finalize-backend-release:
     needs:
