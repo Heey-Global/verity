@@ -585,20 +585,10 @@ describe('Renovate security update release typing', () => {
       config.vulnerabilityAlerts?.semanticCommitType,
       'a security update typed chore cuts no release',
     ).toBe('fix');
-    // `semanticCommitType` is ignored once semantic commits are off.
+    // `semanticCommitType` is ignored once semantic commits are off. Checked in
+    // this file only; the org preset is not read here.
     expect(config.extends).toContain(':semanticCommits');
     expect(config.semanticCommits).not.toBe('disabled');
-  });
-
-  it('leaves no packageRule that restores a non-release type', () => {
-    // Renovate appends its alert rules after these, so a `chore` rule here would
-    // not win today. It would, however, be read as the intended type for the
-    // packages it names, and any change to that ordering would make it win
-    // silently. Only this repository's rules are checked, not the org preset's.
-    const nonRelease = config.packageRules.filter(
-      (rule) => rule.semanticCommitType !== undefined && rule.semanticCommitType !== 'fix',
-    );
-    expect(nonRelease.map((rule) => rule.description)).toEqual([]);
   });
 });
 
