@@ -38,6 +38,7 @@ interface RenovateConfig {
     prConcurrentLimit?: number;
   }>;
   dockerfile?: { managerFilePatterns?: string[]; fileMatch?: string[] };
+  vulnerabilityAlerts?: { semanticCommitType?: string };
 }
 
 describe('Renovate generated dependency artifacts', () => {
@@ -567,6 +568,27 @@ describe('Renovate website release typing', () => {
         );
       }
     }
+  });
+});
+
+/**
+ * Renovate keeps an update's usual commit type when it fixes a vulnerability,
+ * and release-please cuts no release for `chore`. Without this setting a
+ * security fix in a development dependency would sit on main until something
+ * unrelated released, with nothing failing.
+ */
+describe('Renovate security update release typing', () => {
+  const config = JSON.parse(readFileSync('renovate.json', 'utf8')) as RenovateConfig;
+
+  it('types every security update as a release', () => {
+    expect(
+      config.vulnerabilityAlerts?.semanticCommitType,
+      'a security update typed chore cuts no release',
+    ).toBe('fix');
+    // `semanticCommitType` is ignored once semantic commits are off. Checked in
+    // this file only; the org preset is not read here.
+    expect(config.extends).toContain(':semanticCommits');
+    expect(config.semanticCommits).not.toBe('disabled');
   });
 });
 
