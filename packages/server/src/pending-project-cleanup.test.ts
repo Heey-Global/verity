@@ -259,4 +259,24 @@ describe('pending project cleanup', () => {
     // Recorded, but gone: a fresh install does not create it a second time.
     expect(await ctx.store.getStarterProjectId()).toBeNull();
   });
+
+  it("removes a deleted project's resources and data when its row went first", async () => {
+    const id = 'p-row-went-first';
+    await deletedProject(id);
+    const project = await ctx.store.getProject(id);
+    if (project === undefined) throw new Error('missing fixture project');
+    const { cleanup } = cleanupFor();
+    await cleanup.stage(project, []);
+    await ctx.store.projectLifecycle.deleteProject(id);
+    const owned = [join(root, 'runners', id, 'state'), join(root, 'knowledge', id, 'overview.md')];
+    for (const file of owned) {
+      await mkdir(join(file, '..'), { recursive: true });
+      await writeFile(file, 'fixture');
+    }
+
+    await cleanup.scan();
+
+    for (const file of owned) expect(await present(file)).toBe(false);
+    expect(await present(join(root, 'pending-project-cleanup', `${id}.json`))).toBe(false);
+  });
 });

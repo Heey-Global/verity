@@ -387,11 +387,17 @@ export function createPendingProjectCleanup(options: {
       }
       if (record.projectId !== id || record.retryAt > Date.now()) continue;
       const project = await getProjectInTx(db, id);
-      // The row is the last thing to go, so a record without one has finished;
-      // only the record itself was left by an interrupted scan.
-      if (project === undefined && record.resourcesRemoved) {
-        // Data a late writer left after the first pass goes with the record.
+      // The row is normally the last thing to go, so a record without one has
+      // finished and only data a late writer left remains. A row removed before
+      // the cleanup ran leaves its resources too; with the row gone no project
+      // owns that id any more, so they go now, without the sandbox's name.
+      if (project === undefined) {
         try {
+          if (!record.resourcesRemoved) {
+            await clean(record, '');
+            record = { ...record, resourcesRemoved: true, failures: 0, retryAt: 0 };
+            await writeRecord(path, record);
+          }
           await removeProjectData(id);
           await rm(path, { force: true });
         } catch (error) {
