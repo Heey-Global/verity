@@ -27,6 +27,8 @@ const UNREACHABLE_PATTERNS: readonly RegExp[] = [
   /Uplink (?:routing|setup|admission|attachment|probe)/u,
   /[Dd]irect Core requests? failed/u,
   /Remote (?:admission|Core probe|tunnel)/u,
+  // The live connection's own wording for the same failures (`liveConnectionFailure`).
+  /Could not open the session: Core is unreachable\b/u,
 ];
 
 /** A cancellation by the caller, also where `DOMException` is not an `Error`. */

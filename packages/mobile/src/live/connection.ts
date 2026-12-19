@@ -10,6 +10,7 @@ import {
   type DomainTopic,
 } from '@verity/events';
 import { VerityApiError } from '../api.js';
+import { SERVER_MAINTENANCE_MESSAGE, connectionFailureKind } from '../connection.js';
 import { LiveTopics, type LiveTopicSink } from './topics.js';
 
 /** The WebSocket surface the live connection uses. The platform `WebSocket`
@@ -82,7 +83,12 @@ export interface LiveConnectionOptions {
 
 // Ticket issuance is an HTTP request; a transport failure is not evidence of
 // invalid credentials. Never forward an arbitrary server body or native message.
+// A server update or an unreachable Core keeps wording `connectionFailureKind`
+// recognizes: the header's connection bar already reports those, and a session
+// banner that no longer classifies would repeat the outage beside it.
 export function liveConnectionFailure(error: unknown): string {
+  const kind = connectionFailureKind(error);
+  if (kind === 'maintenance') return `Could not open the session: ${SERVER_MAINTENANCE_MESSAGE}`;
   if (
     error instanceof VerityApiError &&
     Number.isInteger(error.status) &&
@@ -121,6 +127,8 @@ export function liveConnectionFailure(error: unknown): string {
     }
     return 'Could not open the session: the connection failed. Check your connection and retry.';
   }
+  if (kind === 'unreachable')
+    return 'Could not open the session: Core is unreachable. Check your connection and retry.';
   return 'Could not open the session: the connection failed before Core could authorize the connection. Retry in a moment.';
 }
 
