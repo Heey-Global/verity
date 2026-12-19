@@ -415,10 +415,9 @@ export interface ProjectsTable {
   provision_error: ColumnType<string | null, string | null | undefined, string | null>;
   /** Non-fatal provisioning warning when `state='active'`; NULL otherwise. */
   provision_warning: ColumnType<string | null, string | null | undefined, string | null>;
-  /** Soft-delete marker (#174 follow-up). NULL = visible in the picker; a
-   *  timestamp = operator-hidden. Set by `hideProject` (the UI delete), cleared
-   *  by an explicit restore. The installation-sync upsert leaves it untouched so
-   *  a hidden repo is not resurrected by the next `GET /projects`. */
+  /** NULL = visible; a timestamp = deleted, cleanup still running (`purgeDeletedProject`
+   *  then drops the row); `'infinity'` = reserved while a repository is linked. The
+   *  installation-sync upsert leaves it untouched. */
   hidden_at: ColumnType<Date | null, string | null | undefined, string | null>;
   /** Operator-defined overview order. NULL = never manually ordered; those rows
    *  sort after ordered projects by their stable creation order. */
@@ -1409,7 +1408,8 @@ interface SecretProviderPermissionsTable {
 
 interface StarterProjectTable {
   singleton: boolean;
-  project_id: string;
+  /** NULL once the starter project was deleted; the row records that it existed. */
+  project_id: ColumnType<string | null, string, string | null>;
   welcome_session_id: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: ColumnType<Date, string | undefined, never>;
 }

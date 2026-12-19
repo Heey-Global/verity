@@ -269,7 +269,27 @@ after a restart; a chat day or re-filed meeting opens its occasion again. A
 maintenance run closes only the version it read, so an occasion reopened while the
 run works stays open with its new text. Until a maintenance run reads them, open
 occasions and their kept text remain stored, also while a deleted project is
-hidden; they are removed only with the project's database row.
+still being cleaned up; they are removed with the project's database row.
+
+## Deleting a project
+
+Deleting a project removes it for good. It leaves Home at once and accepts no new
+sessions; the server then stops its sandbox and deletes its sessions. A durable
+cleanup queue on the data volume removes what is left: containers, volumes and
+Runner folders, then the project's knowledge (`knowledge/<id>`: Wiki, Raw Sources
+and extracted text), its Wiki proposals and document working copies, migrations
+and archives, and last the database row with everything that cascades from it
+(settings, secrets, QA, integrations). Tasks of the project remain without a
+project. Re-adding the repository creates a new, empty project.
+
+Files the sandbox user owns are removed by a maintenance container without
+network that sees only that folder. A failed step is retried with backoff, at
+most once an hour, and never given up; sessions a delete could not stop are
+reaped after 15 minutes. A project still not removed a day after its delete is
+logged as an error once a day with the reason, because what is left then needs
+someone with access to the host. Projects that earlier versions only hid are
+queued and removed the same way. Backups keep their copies until their own
+retention removes them.
 
 ## Wiki maintenance runs
 

@@ -884,7 +884,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
   /**
    * Record the starter project a fresh installation created for itself. Only the
    * first call wins; the record keeps pointing at that project after it is
-   * deleted (projects are soft-deleted), so it is never recreated.
+   * deleted (its id becomes NULL), so it is never recreated.
    */
   async recordStarterProject(projectId: string): Promise<boolean> {
     return this.starterProjects.recordStarterProject(projectId);
@@ -906,7 +906,7 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     return this.starterProjects.recordStarterWelcomeSession(sessionId);
   }
 
-  async getStarterProjectId(): Promise<string | undefined> {
+  async getStarterProjectId(): Promise<string | null | undefined> {
     return this.starterProjects.getStarterProjectId();
   }
 

@@ -357,6 +357,8 @@ export function createEmbeddedProvisioning({
           root: config.dataVolumeRoot,
           ...(config.dataVolume === undefined ? {} : { dataVolume: config.dataVolume }),
           warn: (fields, message) => runtime.log.warn(fields, message),
+          purgeProject: (projectId, createdAt) =>
+            eventStore.purgeDeletedProject(projectId, createdAt),
         });
   const deprovisioner = new DeprovisionerImpl(
     eventStore,
@@ -399,5 +401,5 @@ export function createEmbeddedProvisioning({
       await projectCleanup.stop();
     });
   }
-  return { provisioner, deprovisioner, installProjectCleanup };
+  return { provisioner, deprovisioner, installProjectCleanup, projectCleanup };
 }

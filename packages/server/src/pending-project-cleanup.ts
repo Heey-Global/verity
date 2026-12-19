@@ -9,11 +9,13 @@ import type { Database } from '@verity/store';
 import { sql, type Kysely } from 'kysely';
 import { z } from 'zod';
 import type { DockerClient } from './docker.js';
+import { projectKnowledgeDir } from './knowledge-folder.js';
+import { acquireKnowledgeMutationLock } from './knowledge-mutation-lock.js';
 import { createSessionCleanupWorker } from './pending-session-cleanup.js';
 import { getProjectInTx } from './project-persistence.js';
 import { projectRelayContainerName } from './project-relay-identity.js';
 import { CONTAINER_GENERATION_LABEL } from './project-relay-migration.js';
-import { projectNodeModulesVolumeName } from './sandbox-identity.js';
+import { projectNodeModulesVolumeName, sandboxPersonTag } from './sandbox-identity.js';
 
 const projectIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/);
 const pendingSchema = z.object({
@@ -26,9 +28,17 @@ const pendingSchema = z.object({
   retryAt: z.number(),
   reason: z.string().optional(),
   resourcesRemoved: z.boolean().optional(),
+  /** When the last "still not removed" error was logged, once a day. */
+  reportedAt: z.number().optional(),
 });
 type Pending = z.infer<typeof pendingSchema>;
-const maxAttempts = 8;
+// No attempt limit: what fails here is mostly transient (Docker, the database,
+// a volume still attached for a moment). Retries back off to once an hour, and
+// a project not gone a day after its delete is logged as an error, once a day,
+// with the reason; what is left then needs someone with access to the host.
+const RETRY_CAP_MS = 3_600_000;
+const SESSION_REAP_GRACE_MS = 15 * 60_000;
+const REPORT_AFTER_MS = 24 * 3_600_000;
 export const PROJECT_CLEANUP_UNRECORDED = 'Project resources could not be fully removed or queued';
 
 // A recursive walk can stall inside the filesystem. Keep it out of the Server
@@ -101,34 +111,45 @@ export function createPendingProjectCleanup(options: {
   root: string;
   dataVolume?: string;
   warn: (fields: Record<string, unknown>, message: string) => void;
+  /** For a deleted project still not removed a day later; defaults to `warn`. */
+  error?: (fields: Record<string, unknown>, message: string) => void;
+  /** Drops the row of a deleted project once nothing of it is left. */
+  purgeProject: (projectId: string, createdAt: Date) => Promise<boolean>;
 }) {
-  const { db, docker, root, dataVolume, warn } = options;
+  const { db, docker, root, dataVolume, warn, purgeProject } = options;
+  const logError = options.error ?? warn;
+  /** Stops and deletes sessions a project delete left behind; set by the routes. */
+  let reapSessions: ((projectId: string) => Promise<void>) | undefined;
   const records = join(root, 'pending-project-cleanup');
   const runners = join(root, 'runners');
   const pathFor = (id: string) => join(records, `${id}.json`);
 
-  async function removeRunner(projectId: string, personTag?: string): Promise<void> {
-    const parent = personTag === undefined ? runners : join(runners, personTag);
-    const path = join(parent, projectId);
-    if (
-      !(await directoryExists(root)) ||
-      !(await directoryExists(runners)) ||
-      !(await directoryExists(parent)) ||
-      !(await directoryExists(path))
-    )
-      return;
+  /**
+   * Remove `<root>/<subpath>`. Files the sandbox user owns refuse the Server
+   * (EACCES); those go through a maintenance container that sees only this
+   * directory.
+   */
+  async function removeTree(
+    projectId: string,
+    subpath: string,
+    kind: 'project-runner' | 'project-data',
+  ): Promise<void> {
+    const path = join(root, subpath);
+    const parents = subpath.split('/').slice(0, -1);
+    for (let depth = 0; depth <= parents.length; depth++) {
+      if (!(await directoryExists(join(root, ...parents.slice(0, depth))))) return;
+    }
+    if (!(await directoryExists(path))) return;
     const status = await removeRunnerLocally(path);
     if (status !== 0) {
       if (status !== 13 || !dataVolume || !docker.waitContainer)
-        throw new Error('Local Runner removal failed');
+        throw new Error('Local removal failed');
       // Use the installed Server image, never a project-selected image. The
       // maintenance container sees only this Runner's directory and has no network.
       const self = await docker.inspectContainer(hostname());
       if (!self.imageId || !/^sha256:[a-f0-9]{64}$/.test(self.imageId))
         throw new Error('Trusted maintenance image unavailable');
       const name = `verity-query-${randomUUID()}`;
-      const subpath =
-        personTag === undefined ? `runners/${projectId}` : `runners/${personTag}/${projectId}`;
       const { id } = await docker.createContainer({
         name,
         image: self.imageId,
@@ -146,19 +167,50 @@ export function createPendingProjectCleanup(options: {
         labels: {
           'verity.project-id': projectId,
           'verity.component': 'storage-maintenance',
-          'verity.cleanup-kind': 'project-runner',
+          'verity.cleanup-kind': kind,
         },
       });
       try {
         await docker.startContainer(id);
         if ((await docker.waitContainer(id, { timeoutMs: 15_000 })) !== 0)
-          throw new Error('Runner maintenance failed');
+          throw new Error('Maintenance container failed');
       } finally {
         await docker.removeContainer(id);
       }
       if (await directoryExists(path)) await rmdir(path);
     }
-    if (await directoryExists(path)) throw new Error('Runner directory is still present');
+    if (await directoryExists(path)) throw new Error('Directory is still present');
+  }
+
+  async function removeRunner(projectId: string, personTag?: string): Promise<void> {
+    if (!(await directoryExists(runners))) return;
+    const subpath =
+      personTag === undefined ? `runners/${projectId}` : `runners/${personTag}/${projectId}`;
+    await removeTree(projectId, subpath, 'project-runner');
+  }
+
+  /**
+   * The project's knowledge (Wiki, Raw Sources, extracted text), its Wiki
+   * proposals and the document working copies, migrations and archives. Only
+   * after the resources and sessions are gone: until then a session can still
+   * publish into them.
+   */
+  async function removeProjectData(projectId: string): Promise<void> {
+    const knowledge = projectKnowledgeDir(root, projectId);
+    const release = await acquireKnowledgeMutationLock(knowledge);
+    try {
+      await removeTree(projectId, `knowledge/${projectId}`, 'project-data');
+    } finally {
+      release();
+    }
+    for (const parent of [
+      'wiki-proposals',
+      'document-workspaces',
+      'document-migrations',
+      'document-archives',
+    ]) {
+      await removeTree(projectId, `${parent}/${projectId}`, 'project-data');
+    }
   }
 
   async function clean(record: Pending, containerName: string): Promise<void> {
@@ -171,7 +223,9 @@ export function createPendingProjectCleanup(options: {
     for (const container of containers) {
       const ownedHelper =
         container.labels?.['verity.component'] === 'storage-maintenance' &&
-        container.labels['verity.cleanup-kind'] === 'project-runner' &&
+        ['project-runner', 'project-data'].includes(
+          container.labels['verity.cleanup-kind'] ?? '',
+        ) &&
         container.names?.some((name) => /^verity-query-[a-f0-9-]{36}$/.test(name));
       const stopped = ['exited', 'dead'].includes(container.state ?? '');
       const removable = stopped || container.state === 'created';
@@ -230,8 +284,60 @@ export function createPendingProjectCleanup(options: {
     if (failures.length > 0) throw new Error([...new Set(failures)].join('; '));
   }
 
+  /**
+   * Projects that were deleted before deletion removed their row, or whose
+   * cleanup could not be queued at delete time, are only hidden. Queue them,
+   * fenced from the time they were hidden, so they go the same way.
+   */
+  async function queueHiddenProjects(): Promise<void> {
+    const hidden = await db
+      .selectFrom('projects')
+      .select(['id', 'created_at', 'hidden_at'])
+      .where('hidden_at', 'is not', null)
+      .where('hidden_at', '<', sql<Date>`'infinity'::timestamptz`)
+      .where('state', '=', 'absent')
+      .execute();
+    for (const project of hidden) {
+      if (closing) return;
+      if (!(project.hidden_at instanceof Date)) continue;
+      const hiddenAt = project.hidden_at.getTime();
+      if (!Number.isFinite(hiddenAt)) continue;
+      const path = pathFor(project.id);
+      const present = await lstat(path).then(
+        () => true,
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return false;
+          throw error;
+        },
+      );
+      if (present) continue;
+      const people = await db
+        .selectFrom('project_sandboxes')
+        .select('user_id')
+        .where('project_id', '=', project.id)
+        .where('project_default', '=', false)
+        .execute();
+      const parsed = pendingSchema.safeParse({
+        projectId: project.id,
+        createdAt: project.created_at.getTime(),
+        queuedAt: hiddenAt,
+        volumeCutoff: hiddenAt,
+        personTags: people.map((person) => sandboxPersonTag(person.user_id)),
+        failures: 0,
+        retryAt: 0,
+      });
+      if (!parsed.success) {
+        warn({ projectId: project.id }, 'Deleted project cannot be queued for cleanup');
+        continue;
+      }
+      await writeRecord(path, parsed.data);
+    }
+  }
+
   let closing = false;
   async function scanRecords(): Promise<void> {
+    await mkdir(records, { recursive: true, mode: 0o700 });
+    await queueHiddenProjects();
     let attempted = 0;
     for (const name of await readdir(records)) {
       if (closing) break;
@@ -247,9 +353,14 @@ export function createPendingProjectCleanup(options: {
         warn({ projectId: id, err: error }, 'Project resource cleanup record could not be read');
         continue;
       }
-      if (record.projectId !== id || record.retryAt > Date.now() || record.failures >= maxAttempts)
-        continue;
+      if (record.projectId !== id || record.retryAt > Date.now()) continue;
       const project = await getProjectInTx(db, id);
+      // The row is the last thing to go, so a record without one has finished;
+      // only the record itself was left by an interrupted scan.
+      if (project === undefined && record.resourcesRemoved) {
+        await rm(path, { force: true });
+        continue;
+      }
       // The durable record keeps repository re-adds on a distinct ID
       // throughout cleanup, even if a DB connection is interrupted.
       if (
@@ -275,24 +386,54 @@ export function createPendingProjectCleanup(options: {
           .where('project_id', '=', id)
           .limit(1)
           .executeTakeFirst();
-        if (!session) await rm(path, { force: true });
+        if (session) {
+          // The delete request removes them right after hiding the project; ones
+          // still there later were left behind (a turn that would not stop), so
+          // the Server reaps them itself.
+          if (Date.now() - project.hiddenAt.getTime() < SESSION_REAP_GRACE_MS) continue;
+          if (!reapSessions) throw new Error('Sessions of the deleted project are still present');
+          await reapSessions(id);
+          const left = await db
+            .selectFrom('sessions')
+            .select('session_id')
+            .where('project_id', '=', id)
+            .limit(1)
+            .executeTakeFirst();
+          if (left) throw new Error('Sessions of the deleted project could not be removed');
+        }
+        await removeProjectData(id);
+        // Last: the row is what keeps a re-add of the repository on a new ID.
+        if (!(await purgeProject(id, project.createdAt)))
+          throw new Error('Project record could not be removed');
+        await rm(path, { force: true });
       } catch (error) {
         const failures = record.failures + 1;
         const reason = error instanceof Error ? error.message : 'Project cleanup failed';
+        const now = Date.now();
+        const overdue =
+          now - project.hiddenAt.getTime() >= REPORT_AFTER_MS &&
+          now - (record.reportedAt ?? 0) >= REPORT_AFTER_MS;
         await writeRecord(path, {
           ...record,
           failures,
           reason,
-          retryAt: Date.now() + Math.min(30_000 * 2 ** (failures - 1), 3_600_000),
+          retryAt: now + Math.min(30_000 * 2 ** Math.min(failures - 1, 20), RETRY_CAP_MS),
+          ...(overdue ? { reportedAt: now } : {}),
         });
-        warn({ projectId: id, failures, reason }, 'Project resource cleanup did not complete');
+        if (overdue)
+          logError(
+            { projectId: id, failures, reason },
+            'Deleted project is still not fully removed a day later; the host needs attention',
+          );
+        else warn({ projectId: id, failures, reason }, 'Project resource cleanup did not complete');
       }
       if (attempted >= 4) break;
     }
   }
 
   async function scan(): Promise<void> {
-    if (closing || !(await directoryExists(records))) return;
+    if (closing || !(await directoryExists(root))) return;
+    await mkdir(records, { recursive: true, mode: 0o700 });
     // The inherited descriptor shares the directory's open file description.
     // Keep it open until the scan finishes so competing workers cannot release
     // a record's restore fence while this worker is still removing resources.
@@ -318,6 +459,10 @@ export function createPendingProjectCleanup(options: {
   );
   return {
     worker,
+    /** The routes own session teardown; the worker asks them for leftovers. */
+    setSessionReaper(this: void, reaper: (projectId: string) => Promise<void>) {
+      reapSessions = reaper;
+    },
     async stop() {
       closing = true;
       worker.stop();

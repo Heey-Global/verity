@@ -103,7 +103,7 @@ function ProjectSettingsIndexView({
     secretCount,
     refresh: refreshConnections,
   } = useProjectConnections(client, projectId);
-  const [deleting, remove] = useDeleteProject(client, setError);
+  const [deleting, remove, deleteSheet] = useDeleteProject(client, setError);
   // Before the early returns below: a hook. The Safe tells only people with Manage.
   const viewerAccess = projectAccess(detail?.viewer);
   const [stop] = useEmergencyStop(
@@ -505,13 +505,11 @@ function ProjectSettingsIndexView({
               onPress={() => remove(project)}
             />
           </View>
-          <Text style={styles.footnote}>
-            Removes the project from Verity, stops its secure workspace, and deletes the local clone
-            and the project's sessions.
-          </Text>
+          <Text style={styles.footnote}>Permanently deletes everything in this project.</Text>
         </View>
       ) : null}
       {textPrompt.dialog}
+      {deleteSheet}
     </SettingsScaffold>
   );
 }

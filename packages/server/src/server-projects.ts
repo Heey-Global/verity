@@ -571,7 +571,7 @@ export function installProjects(
   });
 
   async function runProjectDelete(
-    request: FastifyRequest,
+    request: Pick<FastifyRequest, 'log' | 'localUserId'>,
     id: string,
   ): Promise<ProjectDeleteOutcome> {
     const project = await deps.eventStore.getProject(id);
@@ -587,7 +587,7 @@ export function installProjects(
       return { code: 503, body: { error: 'multi-repo provisioning is not configured' } };
     }
     // The project's sessions have to go with it. They are bound by
-    // `project_id`, and the soft delete below keeps that row — so nothing ever
+    // `project_id`, and the hidden row below outlives this request — so nothing ever
     // unbound them: `GET /projects` stopped listing the project while
     // `GET /sessions` kept returning its sessions, and the overview collected
     // the strays under a permanent "Inactive project / Project unavailable"
@@ -705,16 +705,17 @@ export function installProjects(
             throw error;
           }
         }
-        // Soft-delete: the row (and its stable id/settings) stays, marked hidden,
-        // so the GitHub-installation sync can't resurrect it on the next
-        // `GET /projects`. The container is already gone via the deprovision
-        // above, whose resource cleanup is best-effort by design: a wedged relay
-        // or an unremovable clone directory reports itself in the log rather than
-        // leaving the project stuck in the overview forever. Its credential
-        // revocation is not — a deprovision that could not revoke the project's
-        // capabilities throws, and we never reach this line, so no project is
-        // hidden while a leaked capability still redeems.
-        // Re-adding the same repo (POST /projects, restore) un-hides it.
+        // Hidden first, removed later: the project leaves the overview now and
+        // refuses new sessions, while the cleanup queue removes its data and,
+        // last, the row (docs/knowledge.md "Deleting a project"). Until then the
+        // hidden row keeps a re-add of the repository on a new id. The container
+        // is already gone via the deprovision above, whose resource cleanup is
+        // best-effort by design: a wedged relay or an unremovable clone directory
+        // reports itself in the log rather than leaving the project stuck in the
+        // overview forever. Its credential revocation is not — a deprovision that
+        // could not revoke the project's capabilities throws, and we never reach
+        // this line, so no project is hidden while a leaked capability still
+        // redeems.
         const hidden = await projectDeleteStore(deps.eventStore).hideProject(id);
         if (!hidden) {
           return { code: 404, body: { error: `project ${id} not found` } };
@@ -782,6 +783,16 @@ export function installProjects(
           ctx.deleteSession(sessionId, purgeBudget),
         );
       }
+      // With a cleanup queue, the worker removes the row once the project's data
+      // is gone too. Without one, nothing else is left to remove, so it goes now
+      // — unless a session survived, which keeps it (and its id) until a retry.
+      if (deps.projectCleanup === undefined) {
+        try {
+          await projectDeleteStore(deps.eventStore).purgeDeletedProject(id, project.createdAt);
+        } catch (error) {
+          request.log.warn({ err: error, projectId: id }, 'deleted project row kept for a retry');
+        }
+      }
       return { code: 200, body: { projectId: id } };
     } finally {
       // A failed teardown leaves the project visible and the delete
@@ -797,18 +808,28 @@ export function installProjects(
     }
   }
 
+  const deleteProject = async (
+    request: Pick<FastifyRequest, 'log' | 'localUserId'>,
+    id: string,
+  ): Promise<ProjectDeleteOutcome> => {
+    const joined = projectDeletesInFlight.get(id);
+    if (joined !== undefined) return joined;
+    const teardown = runProjectDelete(request, id);
+    projectDeletesInFlight.set(id, teardown);
+    try {
+      return await teardown;
+    } finally {
+      projectDeletesInFlight.delete(id);
+    }
+  };
+  // Sessions a delete could not stop stay behind with the hidden row; the
+  // cleanup worker runs the delete again for them, which retries exactly that.
+  deps.projectCleanup?.setSessionReaper(async (id) => {
+    const outcome = await deleteProject({ log: app.log, localUserId: null }, id);
+    if (outcome.code !== 200) throw new Error(`Project session cleanup answered ${outcome.code}`);
+  });
   registerProjectLifecycleRoutes(app, {
-    deleteProject: async (request, id) => {
-      const joined = projectDeletesInFlight.get(id);
-      if (joined !== undefined) return joined;
-      const teardown = runProjectDelete(request, id);
-      projectDeletesInFlight.set(id, teardown);
-      try {
-        return await teardown;
-      } finally {
-        projectDeletesInFlight.delete(id);
-      }
-    },
+    deleteProject,
     deprovision: async (request, id, purge) => {
       if (!deps.deprovisioner) {
         return { code: 503, error: 'multi-repo provisioning is not configured' };
