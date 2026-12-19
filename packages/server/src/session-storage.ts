@@ -1,5 +1,7 @@
+import { recordAssessment, type RecoveryResults } from './recovery-witness.js';
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
 import {
+  regenerableOutput,
   dryRunSnapshot,
   linksOnly,
   summarizePass,
@@ -15,6 +17,7 @@ import {
 } from './session-storage-checkpoint.js';
 import {
   usage,
+  inspectRecovery,
   verifyProof,
   readProof,
   witness,
@@ -109,6 +112,7 @@ export interface SessionStorageReport {
   cycle?: SessionStorageCycle;
   inventoryProofs?: InventoryObservation[];
   recoveryHolds?: RecoveryHolds;
+  recoveryAssessment?: RecoveryResults;
   dependencyCopies?: DependencyCopyObservation[];
   observedAt: string;
   /** Set once a pass has visited every project; absent while running or after a cut-short pass. */
@@ -229,28 +233,7 @@ export function storageHold(input: {
   return local > 0 || publicShare ? 'Public preview is active' : undefined;
 }
 
-/** Ignored paths a build or install recreates from tracked sources. Anything
- *  else ignored (an `.env`, local notes, data) still keeps a worktree. */
-const REGENERABLE_DIRECTORIES = new Set([
-  'node_modules',
-  'dist',
-  'build',
-  'coverage',
-  '.turbo',
-  '.next',
-  '.nuxt',
-  '.vite',
-  '.cache',
-  '.expo',
-]);
-export function regenerableOutput(path: string): boolean {
-  if (path.endsWith('.tsbuildinfo')) return true;
-  return path
-    .split('/')
-    .slice(0, -1)
-    .some((part) => REGENERABLE_DIRECTORIES.has(part));
-}
-
+export { regenerableOutput } from './session-storage-usage.js';
 export class SessionStorage {
   onPass?: () => void;
   private endCoverage: (() => void) | undefined;
@@ -629,6 +612,7 @@ export class SessionStorage {
               this.priorProofs,
               this.proofsTruncated,
               this.deps,
+              report.recoveryAssessment,
             );
             if (result === 'partial') {
               this.cycle = undefined;
@@ -708,6 +692,8 @@ export class SessionStorage {
       usageComplete: false,
       dryRun: this.deps.dryRun ?? false,
     };
+    if (this.cycle && this.lastReport?.recoveryAssessment)
+      report.recoveryAssessment = structuredClone(this.lastReport.recoveryAssessment);
     this.activeReport = report;
     const checkpoint = this.deps.checkpoint;
     if (checkpoint && !this.restored) {
@@ -716,6 +702,8 @@ export class SessionStorage {
         const saved = await restoreSweep(checkpoint, this.deps);
         if (saved) {
           this.cycle = saved.cycle;
+          if (saved.cycle && saved.recoveryAssessment)
+            report.recoveryAssessment = saved.recoveryAssessment;
           this.proofsTruncated = saved.proofsTruncated ?? false;
           this.priorProofs = saved.proofs ?? [];
           this.projectCursor = saved.project;
@@ -1165,6 +1153,19 @@ export class SessionStorage {
       signal,
       this.passStartedAt,
       this.deps.dryRun,
+      async (copy) => {
+        const assessment = await inspectRecovery(
+          this.deps.proofs,
+          root,
+          path,
+          copy,
+          AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+        );
+        recordAssessment(
+          (report.recoveryAssessment ??= { rows: [], truncated: false }),
+          assessment,
+        );
+      },
     );
   }
   /** Idle age permits comparison, never deletion of unknown package edits.

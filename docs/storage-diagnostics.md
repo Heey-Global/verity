@@ -146,3 +146,50 @@ from the completeness of any one usage measurement.
   The estimate covers byte capacity only. Verify inode headroom separately.
   Missing pressure data yields an unknown estimate. The admission decision
   still belongs to the build service.
+
+## Assessing preserved installations
+
+Read `storageReclamation.worktrees.recoveryAssessment` through the existing
+protected runtime snapshot. Reading a snapshot starts no work. The collector
+reports retained copies it reached, up to 100 rows per session sweep. Check
+`truncated`, `observedAt` and sweep coverage. A missing row proves nothing
+about an installation. Group by the full identity and keep each copy separate.
+The checkpoint carries observations across passes. Retries replace rows and
+restart validation of the interrupted copy from its root. A saved observation
+never authorizes a mutation.
+
+| Status | Next check |
+| --- | --- |
+| legacy | Obtain an independently authenticated, generation-bound original. An identity-only receipt cannot identify the original activation. |
+| missing | Check the protected archive and authorized historical backups for the exact generation and installation binding. |
+| unavailable | Check access, mounts, malformed evidence, watcher limits and concurrent changes. |
+| interrupted | Retry on a subsequent sweep within the normal budgets. |
+| mismatch | Investigate local changes and preserve the copy. |
+| verified | The copy matched its activation witness. Check live host holds separately. |
+
+The broker observes sealed central workspace declarations before activation.
+The helper can add missing command links when npm skipped unbuilt workspace
+executables. A separate comparison accepts just the declared command and exact
+relative target for an absent central entry. It records hashes of the link
+and workspace target, the full activated tree, exact modes and original digest
+in a create-only server archive. Each workspace has room for 256 records, each
+with at most 64 added links. A failed or full archive leaves no usable new
+evidence. The strict comparison for active retirement and preserved cleanup
+receives no exception. Cache directories ignored by ordinary cleanup can still
+cause a mismatch in the exact diagnostic replay.
+
+The binding includes the original workspace path, identity, generation,
+device, inode and birth time. A rename can preserve it. Reinstalling, copying
+a matching tree or editing a receipt cannot establish it. Without independent
+historical evidence, never backfill a record from local copies. The server
+checks at most 400,000 entries per replay under a 20-second deadline and the
+parent sweep budget. Mount changes, ambiguous links and incomplete reads
+cannot result in a verified match.
+
+`allocatedBytes` counts blocks once per inode within a copy. `externalLinkBytes`
+is the subset with additional names outside it. Both can be unknown. Never
+sum across copies without deduplicating inodes. All rows retain
+`protected: true` and `reclaimableBytes: null`. A separate live operation would
+require explicit authorization, fresh authenticated evidence, exclusion of
+active users and writers, checks for mounts and leases, and another complete
+comparison immediately before any mutation.

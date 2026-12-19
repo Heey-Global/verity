@@ -278,6 +278,7 @@ export function sessionStorageDiagnostics(report: SessionStorageReport) {
     comparedDependencyBytes: report.comparedDependencyBytes,
     sharedDependencyBytes: report.sharedDependencyBytes,
     recoveryHolds: report.recoveryHolds,
+    recoveryAssessment: report.recoveryAssessment,
     dependencyCopies: report.dependencyCopies,
     blockerUsage: blockerUsage(report),
     inventoryProofs,
@@ -390,4 +391,26 @@ export function dryRunSnapshot(report: SessionStorageReport) {
     report.worktreesRetired.length = trees;
     report.comparedDependencyBytes = bytes;
   };
+}
+
+/** Ignored paths a build or install recreates from tracked sources. Anything
+ *  else ignored (an `.env`, local notes, data) still keeps a worktree. */
+const REGENERABLE_DIRECTORIES = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  '.turbo',
+  '.next',
+  '.nuxt',
+  '.vite',
+  '.cache',
+  '.expo',
+]);
+export function regenerableOutput(path: string): boolean {
+  if (path.endsWith('.tsbuildinfo')) return true;
+  return path
+    .split('/')
+    .slice(0, -1)
+    .some((part) => REGENERABLE_DIRECTORIES.has(part));
 }

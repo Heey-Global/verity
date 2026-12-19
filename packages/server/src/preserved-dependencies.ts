@@ -403,6 +403,7 @@ export async function reclaimPreservedDependencies(
   signal: AbortSignal,
   now: number,
   dryRun = false,
+  inspect?: (copy: string) => Promise<void>,
 ): Promise<void> {
   if (dirname(gitDir) !== join(root, '.git', 'worktrees') || (await realpath(gitDir)) !== gitDir)
     throw new Error('Worktree Git directory is unknown or symlinked');
@@ -532,6 +533,8 @@ export async function reclaimPreservedDependencies(
       } finally {
         for (const watcher of watchers) watcher.close();
       }
+      // Only inspect retained copies. No diagnostic result enters the removal decision.
+      if (inspect && observed[entry.name] !== undefined) await inspect(copy).catch(() => undefined);
     }
     reachedAll = true;
   } finally {

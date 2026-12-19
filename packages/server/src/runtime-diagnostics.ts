@@ -1,3 +1,4 @@
+import { recoveryResults } from './recovery-witness.js';
 import { historySchema } from './storage-history.js';
 import { runnerEvidenceCoverage, evidenceSchema } from './storage-evidence.js';
 import { attributionSchema } from './data-volume-attribution.js';
@@ -287,6 +288,7 @@ const storageReclamationSchema = z.object({
             .max(100),
         })
         .optional(),
+      recoveryAssessment: recoveryResults.optional(),
       recoveryHolds: z
         .object({
           count: number,
