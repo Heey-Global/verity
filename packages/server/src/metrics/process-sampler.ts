@@ -14,19 +14,24 @@ export interface ProcessResources {
 /**
  * Process-level resources. The event-loop delay histogram samples every 20 ms
  * and only while measurement is on; it is the cheapest signal that the server
- * is too busy to answer promptly, independent of any single request.
+ * is too busy to answer promptly, independent of any single request. A span
+ * that ends keeps its histogram for the next report, like the counters do;
+ * the next span starts a new one.
  */
 export class ProcessSampler {
   private loop: ReturnType<typeof monitorEventLoopDelay> | null = null;
+  private active = false;
 
-  setActive(active: boolean): void {
-    if (active && this.loop === null) {
+  /** `keep: false` also forgets what the ended span recorded. */
+  setActive(active: boolean, keep = true): void {
+    if (active && !this.active) {
       this.loop = monitorEventLoopDelay({ resolution: 20 });
       this.loop.enable();
     } else if (!active && this.loop !== null) {
-      this.loop.disable();
-      this.loop = null;
+      if (this.active) this.loop.disable();
+      if (!keep) this.loop = null;
     }
+    this.active = active;
   }
 
   sample(): ProcessResources {

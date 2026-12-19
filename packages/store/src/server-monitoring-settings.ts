@@ -5,7 +5,8 @@ import type { Database } from './schema.js';
 export type DetailModeStarter = 'app' | 'control';
 
 export interface ServerMonitoringSettings {
-  /** In-memory request, traffic and resource counters. On unless switched off. */
+  /** Legacy always-on switch for the in-memory counters, kept for older apps.
+   *  Off by default: measurement runs inside a recording window (detail mode). */
   measurementEnabled: boolean;
   /** Detail mode runs until this instant; null or past means it is off. */
   detailUntil: Date | null;
@@ -13,14 +14,14 @@ export interface ServerMonitoringSettings {
 }
 
 export const DEFAULT_SERVER_MONITORING_SETTINGS: ServerMonitoringSettings = {
-  measurementEnabled: true,
+  measurementEnabled: false,
   detailUntil: null,
   detailStartedBy: null,
 };
 
 /**
  * The installation's monitoring settings (ADR 0032). A missing row means the
- * defaults: measurement on, detail mode off.
+ * defaults: nothing measured, no recording window.
  */
 export class ServerMonitoringSettingsStore {
   constructor(private readonly db: Kysely<Database>) {}

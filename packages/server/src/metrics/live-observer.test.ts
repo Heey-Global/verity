@@ -11,18 +11,21 @@ function fakeSocket() {
   return socket;
 }
 
-it('counts frames each way and the connection per client', () => {
+it('counts frames each way and the connection per client', async () => {
   const metrics = new ServerMetrics();
   const socket = fakeSocket();
+  const control = new MonitoringControl(undefined);
+  await control.startDetailMode(15, 'app');
   observeLiveSocket(
     socket as unknown as WebSocket,
     { 'x-verity-client': 'ios/1.95.4' },
     metrics,
-    new MonitoringControl(undefined),
+    control,
   );
   socket.send('hello');
   socket.emit('message', Buffer.from('abc'));
   socket.emit('close');
+  control.close();
   expect(metrics.live.get('ios/1.95.4')).toMatchObject({
     opened: 1,
     active: 0,
@@ -38,6 +41,7 @@ it('counts frames each way and the connection per client', () => {
 it('leaves a socket opened before a reset out of the new period', async () => {
   const metrics = new ServerMetrics();
   const control = new MonitoringControl(undefined, Date.now, () => metrics.reset());
+  await control.setMeasurementEnabled(true);
   const socket = fakeSocket();
   observeLiveSocket(socket as unknown as WebSocket, {}, metrics, control);
   await control.setMeasurementEnabled(false);

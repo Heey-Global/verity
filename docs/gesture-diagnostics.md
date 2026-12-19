@@ -1,13 +1,15 @@
-# Overview gesture diagnostics
+Inside a *Verity is watching* window, the app records how session rows in the
+overview react to touches. A person starts the window from Settings › Diagnostics
+› *Something isn't working* → *No, only now and then*; it lasts up to one hour
+(see [ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md)). Recording is
+never on outside a window. A window survives an app restart, but the events
+recorded before the restart do not. Outside a window no observer is attached and
+no event is collected.
 
-Settings → Diagnostics → Record interaction diagnostics records how session rows in
-the overview react to touches. It is off on every launch, is never persisted,
-and discards what it collected when switched off. A restart ends recording.
-While it is off, no observer is attached and no event is collected.
-
-Settings → Diagnostics → Export app update logs includes the recording as
-`gestureDiagnostics`: at most the latest 300 events, with `dropped` counting the
-older ones that were discarded. Session IDs, titles and branch names are
+The support report created at the end of the window includes the recording as
+`gestureDiagnostics` in its app diagnostics (`app.diagnostics`): at most the
+latest 300 events, with `dropped` counting the older ones that were discarded.
+Session IDs, titles and branch names are
 excluded. Rows are identified by an opaque `row` number that is stable for one
 recording, and labelled with their `projectKind` (`local`, `github`, …).
 
@@ -31,12 +33,14 @@ recording, and labelled with their `projectKind` (`local`, `github`, …).
 ## Reproduction
 
 1. Install a client build or OTA update containing this instrumentation.
-2. Open Settings → Diagnostics and switch on Record interaction diagnostics.
+2. Open Settings › Diagnostics › *Something isn't working* and choose
+   *No, only now and then* to start *Verity is watching*.
 3. Swipe one session row in each project kind being compared, once to the left
    and once to the right.
-4. Export the app update logs right away, then switch recording off.
+4. Choose *It happened – create report* right away. This ends the window and
+   switches recording off; share the report with *Share via…*.
 
-The observer exists only while recording. Switching recording on or off
+The observer exists only while recording. Starting or ending a window
 remounts the overview's session rows, and the observer adds a gesture
 recognizer to each row. A fault that disappears while recording therefore
 narrows the cause to row mounting or gesture arbitration, without telling the
@@ -45,10 +49,11 @@ two apart.
 
 ## Runtime responsiveness
 
-The same switch also enables `runtimeDiagnostics` in the existing app-update
-export (report schema 6). Enable it while the app is responsive, use the app
-normally, then export while it feels slow, before restarting. Switching recording
-off discards the samples; restarting starts with recording off.
+The same window also enables `runtimeDiagnostics` in the app diagnostics of the
+support report (report schema 6 and later). Start the window while the app is
+responsive, use the app normally, then create the report while it feels slow,
+before restarting. Cancelling the window discards the samples; a restart loses
+the samples taken before it.
 
 The export keeps the initial foreground sample and up to 120 recent samples,
 collected every five seconds (roughly ten minutes). `dropped` includes samples
@@ -96,8 +101,9 @@ use the switch's JS clock and do not establish physical paint completion. Compar
 them with selection commit and session render/history request start, rather than
 attributing the entire pre-request gap to network latency or either frame callback.
 
-To compare responsiveness, enable recording soon after launch, use session
-switching and Settings normally, and export while slow before restarting. Confirm
+To compare responsiveness, start a *Verity is watching* window soon after launch,
+use session switching and Settings normally, and create the report while slow,
+before restarting. Confirm
 the delivered app/update identity, then compare request-group deltas and peaks,
 JS timer lateness and deferred-pane phases. Device latency and the cause of a
 slow interval require this comparison; local lifecycle tests establish only that
@@ -136,8 +142,8 @@ JS return includes result conversion and delivery scheduling. These measurements
 do not establish physical touch-to-paint latency.
 
 After separately delivering this JavaScript update, verify the loaded commit and
-update ID, enable recording while responsive, and repeat the same session/Settings
-sequence shortly after launch and after prolonged use. Export while slow before
+update ID, start a window while responsive, and repeat the same session/Settings
+sequence shortly after launch and after prolonged use. Create the report while slow before
 restart. Compare subgroup deltas and peaks with timer lateness and correlated
 transport phases. This instrumentation needs no new native API; native timings
 are available only on builds that already expose them. Do not infer a leak or
@@ -147,19 +153,19 @@ choose a scheduling rewrite from request totals alone.
 ## Scroll diagnostic traffic
 
 Session scroll reports (`POST /sessions/:id/debug/scroll`) are sent only while
-interaction diagnostic recording is enabled. Outside recording, no scroll report
-payload is built and no scroll diagnostic request is started. While recording,
+a *Verity is watching* window records interaction diagnostics. Outside recording,
+no scroll report payload is built and no scroll diagnostic request is started. While recording,
 reports share an app-wide limit of one start per second and one request in flight.
 Extra events are dropped, never queued or retried, so server scroll logs are a
-sample rather than a complete event sequence. Turning recording off prevents new
+sample rather than a complete event sequence. Ending the window prevents new
 reports; an already dispatched request may finish. History loading and scroll
 position behavior do not depend on report delivery.
 
 
-## Optional switch measurements
+## Optional window measurements
 
-The interaction-recording switch also controls component-body totals, client-activity
-aggregates, the 100 ms JS stall probe, and UI frame-gap sampling. While recording is
+The interaction recording of a *Verity is watching* window also controls
+component-body totals, client-activity aggregates, the 100 ms JS stall probe, and UI frame-gap sampling. While recording is
 off these probes collect no new measurements, stall timers and frame polling are
 stopped, and queued results from an earlier recording cannot enter a later one.
 Session navigation, request transport and readiness lifecycle milestones retain

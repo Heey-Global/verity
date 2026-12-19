@@ -1,10 +1,13 @@
 # Optimized iOS CPU capture
 
-Regular **iOS staging** includes a manually started Hermes sampler with Release
-optimization, the normal staging runtime and Expo Updates enabled. Production
-omits the sampler. Install a new native staging build containing this integration;
-an OTA update cannot add it to an older binary. Do not attach DevTools, start a
-Worklets profiler or run another Hermes sampler during capture.
+Regular **iOS staging** includes a Hermes sampler with Release optimization, the
+normal staging runtime and Expo Updates enabled. Production omits the sampler.
+The app starts it only inside a *Verity is watching* window
+([ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md)); the manual
+**Record CPU activity** controls were removed. Install a new native staging build
+containing this integration; an OTA update cannot add it to an older binary. Do
+not attach DevTools, start a Worklets profiler or run another Hermes sampler
+during capture.
 
 ## Build and retain the matching map
 
@@ -46,17 +49,22 @@ original commit/map digest pair. Prefer regular staging for new captures.
 
 ## Capture on the affected iPad
 
-1. Open Settings → Diagnostics and select **Record CPU activity**. This also
-   enables the existing interaction diagnostics, which remain available for export.
-2. Immediately repeat the slow session switches for 10–20 seconds, keeping the
-   app foregrounded. Sampling is 100 Hz and stops natively after 30 seconds, even
-   when the JavaScript event loop cannot execute timers. Backgrounding also stops
-   recording; bridge invalidation disables the sampler.
-3. Return to Diagnostics, select **Stop CPU recording** if still running, then
-   **Export CPU capture**. The previous local recording is replaced on next start.
-   Share only through the system share sheet; there is no automatic upload.
-4. Keep the original capture, exact build/map pair, device model and repeat steps.
-   Repeat at least three short recordings rather than one long run.
+1. Open Settings › Diagnostics › *Something isn't working* and choose
+   *No, only now and then* to start *Verity is watching*. The window also
+   enables the interaction diagnostics.
+2. Repeat the slow session switches, keeping the app foregrounded. When the
+   five-second runtime sample measures a hang (a timer delivered at least one
+   second late), the app samples the JavaScript thread for the following ten
+   seconds, at most once per window. Sampling is 100 Hz; the native deadline of 30
+   seconds still applies, even when the JavaScript event loop cannot execute
+   timers. Backgrounding stops recording; bridge invalidation disables the
+   sampler.
+3. Choose *It happened – create report*. The report carries the capture under
+   `cpuProfile` (`capturedAt`, `durationMs` and the exported capture as
+   `profile`). Share it only through *Share via…*; there is no automatic upload.
+   Save `cpuProfile.profile` as its own JSON file for the converter below.
+4. Keep the original report, exact build/map pair, device model and repeat steps.
+   Repeat with several windows rather than relying on one capture.
 
 The native exporter refuses empty/oversized profiles and profiles without the
 calling JS thread ID. A failed export is a capability failure, not a successful
@@ -107,7 +115,7 @@ measure React component commits; use the existing commit timing markers.
 - The regular staging configuration compiles on Apple with the pinned Hermes API.
 - The affected iPad produces non-empty app-JS samples, imports into the viewer and
   resolves known application frames using the exact source map.
-- Manual stop, native deadline, background stop, restart and export failures behave
+- Timed stop, native deadline, background stop, restart and export failures behave
   correctly; no sampler remains active after stop/invalidation.
 - A proposed behavior fix addresses an observed stack and improves repeated
   same-device switches against the baseline; report any remaining slow cases.
@@ -125,7 +133,7 @@ Verify the loaded JavaScript commit/update ID as well as the native build before
 comparing releases. Use the same device, project/session set, sidebar collapse
 state, network route and foreground workflow for both versions.
 
-1. With interaction and CPU recording off, repeat at least ten session opens,
+1. Without a *Verity is watching* window, repeat at least ten session opens,
    overview returns, scroll/swipe interactions and Settings transitions. Include
    both a fresh launch and prolonged use. Check narrow navigation and the iPad
    split layout separately; the visible split sidebar must keep updating.
@@ -134,12 +142,12 @@ state, network route and foreground workflow for both versions.
    or publishing an obsolete in-flight response. Repeat across background/resume
    and a connection interruption. Confirm actual preview changes and local
    collapse/status changes still appear.
-3. Toggle interaction recording repeatedly while a session is visible. Verify
+3. Start and end *Verity is watching* repeatedly while a session is visible. Verify
    scroll position, swipe actions, long press and drag/drop still work, including
-   cancellation and returning from the background. With recording off, no switch
+   cancellation and returning from the background. Outside a window, no switch
    stall timer or UI-frame measurement should continue to collect samples.
-4. If delays persist, repeat the same workflow with a short CPU recording whose
-   timestamps overlap the slow interaction. Compare touch delivery, native
+4. If delays persist, repeat the same workflow inside a window until it takes a
+   CPU capture whose timestamps overlap the slow interaction. Compare touch delivery, native
    request/response timing and JavaScript continuation separately. A recording
    can add overhead; do not compare its latency directly to an unrecorded run.
 

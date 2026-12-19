@@ -1,7 +1,8 @@
 # Session switch timing diagnostics
 
-Settings → Diagnostics → Export app update logs includes `sessionSwitchTimings`.
-The export identifies the running release, native build, stamped JavaScript commit,
+The support report (Settings › Diagnostics › *Something isn't working*, see
+[ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md)) includes
+`sessionSwitchTimings` in its app diagnostics (`app.diagnostics`). The report identifies the running release, native build, stamped JavaScript commit,
 OTA update ID and runtime/channel. Timings are held only in memory: export them
 before restarting the app. No new diagnostic network requests are sent.
 
@@ -49,7 +50,8 @@ completion. Absence of a phase alone does not prove a stage never ran.
    Confirm its commit or update ID in the exported report; marketing version
    alone is insufficient. A server update is not required.
 2. Switch between the same two sessions three times, allowing each to finish.
-   Export immediately through Settings → Diagnostics. If useful, repeat once
+   Create a support report immediately through Settings › Diagnostics
+   (*Something isn't working* → *Yes*). If useful, repeat once
    with rapid switches to distinguish superseded callbacks.
 3. Compare adjacent phase timestamps within each switch, then correlate its wall
    clock with server request durations. Do not subtract server and client clocks

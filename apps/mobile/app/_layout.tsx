@@ -1,6 +1,7 @@
 import { ForegroundUpdateSync } from '../components/ForegroundUpdateSync';
 import { completeMcpOAuthPopup } from '../lib/mcpOAuth';
 import { startRuntimeDiagnostics, setRuntimeDiagnosticsScreen } from '../lib/runtimeDiagnostics';
+import { connectWatching, purgeRetiredDiagnostics, resumeWatching } from '../lib/watching';
 // Root layout mounts the provider stack (gesture handler + safe area) and the themed router
 // Stack. The header colors come from the live theme via useUnistyles; the app is
 // locked to the dark theme (unistyles `initialTheme: 'dark'`, not OS-adaptive).
@@ -52,7 +53,7 @@ import { installHardwareKeyboardDetection } from '../hardwareKeyboard';
 import { useOnboardingGate } from '../hooks/useOnboardingGate';
 import { restoreUnprotectedAuthToken } from '../lib/authToken';
 import { applyStartupUpdate } from '../lib/automaticUpdates';
-import { getVerityBaseUrl, hydrateVerityBaseUrl } from '../lib/client';
+import { createVerityClient, getVerityBaseUrl, hydrateVerityBaseUrl } from '../lib/client';
 import { isDemoMode, useDemoRevision } from '../lib/demoMode';
 import { restoreOtherServerCredentials, useServerRevision } from '../lib/serverSwitch';
 import { isDemoShowcase } from '../lib/demoShowcase';
@@ -110,6 +111,14 @@ function announceLastCrash(): void {
 
 function RootLayoutContent() {
   useEffect(() => startRuntimeDiagnostics(), []);
+  // A "Verity is watching" window outlives an app restart until it ends by itself.
+  // The connection is read when the window ends, so a server switch or a late
+  // hydration never stops a window on the wrong server.
+  useEffect(() => {
+    connectWatching({ url: getVerityBaseUrl, client: createVerityClient });
+    void resumeWatching();
+    void purgeRetiredDiagnostics();
+  }, []);
   const { theme } = useUnistyles();
   const demoRevision = useDemoRevision();
   const serverRevision = useServerRevision();
@@ -339,6 +348,7 @@ function HydratedRoot() {
               />
               <Stack.Screen name="settings/premium" options={{ title: 'Verity Premium' }} />
               <Stack.Screen name="settings/diagnostics" options={{ title: 'Diagnostics' }} />
+              <Stack.Screen name="settings/support-report" options={{ title: 'Your report' }} />
               <Stack.Screen name="settings/design-system" options={{ title: 'Design system' }} />
               <Stack.Screen name="settings/remote-access" options={{ title: 'Verity Premium' }} />
               <Stack.Screen name="settings/secret-store" options={{ title: 'Secret store' }} />

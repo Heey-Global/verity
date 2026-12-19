@@ -65,8 +65,8 @@ compilation or device scheduling. No merge or release is implied by this PR.
 
 After a new staging native build is delivered:
 
-1. Export diagnostics and confirm native build/runtime, OTA commit/update ID,
-   schema 7 and `native-queued-start`; retain the identities with every capture.
+1. Create a support report and confirm, in its app diagnostics, native
+   build/runtime, OTA commit/update ID, schema 7 or later and `native-queued-start`; retain the identities with every capture.
 2. Repeat at least 20 session switches on the same iPad, pairing and network,
    including cold/warm opens, quick switches and a session with a saved anchor.
 3. Compare the JS-to-native entry gap, native work/network duration, native-ready
@@ -86,7 +86,8 @@ unproven until device verification.
 
 ### Selection scheduling probes
 
-With **Record interaction diagnostics** enabled, gesture events with source
+Inside a *Verity is watching* window (Settings › Diagnostics, see
+[ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md)), gesture events with source
 `scheduling` record sidebar/session layout and passive effects, followed by
 microtask and zero-delay timer callback waits (`waitMs`). These are scheduling
 boundaries, not measurements of continuous JS blockage or paint. The fixed

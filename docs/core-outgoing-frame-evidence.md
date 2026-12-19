@@ -18,6 +18,9 @@ endpoint and the opt-in admission hold described in
 Uplink-issued session ID to the current Core reservation, then requires a validated
 Uplink preparing ACK before App DATA. The static pool selector above remains a
 compatibility option; it is not an activation procedure by itself.
+The app no longer starts this recording
+([ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md)); the endpoint
+remains for administrator tools.
 
 Existing limits remain 128 detailed events, 64 stream summaries, bounded summary
 output, and an absolute consent expiry within ten minutes. Overflow is explicit.

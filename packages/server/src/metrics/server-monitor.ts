@@ -27,7 +27,7 @@ export interface ServerMonitor {
   noteSessionsWithoutProject(count: number): void;
   /** Records how many sessions without a project startup gave to Verity Control. */
   noteSessionsAdoptedIntoControl(count: number): void;
-  /** Stops the event-loop sampler and outbound observation; the server is shutting down. */
+  /** Stops the window timer, the event-loop sampler and outbound observation; the server is shutting down. */
   close(): void;
 }
 
@@ -41,23 +41,25 @@ export function createServerMonitor(options: {
   const metrics = new ServerMetrics(now);
   const sampler = new ProcessSampler();
   const outbound = new ExternalCallObserver((call) => metrics.recordExternal(call));
-  // Switching measurement off drops what was counted: the next report covers
-  // only the time measurement was on, and memory returns to the baseline.
+  // The span the counters cover; null until something was measured.
+  let period: { since: Date; until: Date | null } | null = null;
+  // A new measuring span starts from zero. A recording window that ends keeps
+  // what it counted for the next report; the legacy switch turned off drops it.
   const control = new MonitoringControl(
     options.store,
     () => now().getTime(),
-    (enabled) => {
-      metrics.reset();
-      sampler.setActive(enabled);
-      outbound.setActive(enabled);
+    (measuring, cause) => {
+      if (measuring || cause === 'switch') metrics.reset();
+      if (measuring) period = { since: metrics.since, until: null };
+      else period = cause === 'switch' || period === null ? null : { ...period, until: now() };
+      sampler.setActive(measuring, cause !== 'switch');
+      outbound.setActive(measuring);
     },
     // Each detail period reports only its own slow requests, whoever starts it.
     () => {
       metrics.slowRequests = [];
     },
   );
-  sampler.setActive(control.measuring);
-  outbound.setActive(control.measuring);
   let sessionsWithoutProject: number | null = null;
   let sessionsAdoptedIntoControl: number | null = null;
   return {
@@ -65,6 +67,7 @@ export function createServerMonitor(options: {
     control,
     observeLiveSocket: (socket, headers) => observeLiveSocket(socket, headers, metrics, control),
     close: () => {
+      control.close();
       sampler.setActive(false);
       outbound.setActive(false);
     },
@@ -78,6 +81,8 @@ export function createServerMonitor(options: {
       buildDiagnosticReport({
         metrics,
         monitoring: control.state(),
+        measuring: control.measuring,
+        period,
         resources: sampler.sample(),
         server: { version: options.version, startedAt },
         dataQuality: { sessionsWithoutProject, sessionsAdoptedIntoControl },
@@ -119,7 +124,7 @@ export function installServerMonitoring(
     try {
       await monitor.control.load();
     } catch (error) {
-      // The defaults (measuring, no detail mode) stay in effect.
+      // The defaults (nothing measured, no recording window) stay in effect.
       app.log.warn({ err: error }, 'monitoring: settings could not be loaded; using defaults');
     }
   });

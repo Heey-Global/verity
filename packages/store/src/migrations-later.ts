@@ -11,7 +11,10 @@ import { githubRepositoryIdentityMigration } from './github-repository-identity-
 import { dopplerConnectionsMigration } from './doppler-connections-migration.js';
 import { networkShareMemberAccessMigration } from './network-share-member-access-migration.js';
 import { networkSharesMigration } from './network-shares-migration.js';
-import { serverMonitoringMigration } from './server-monitoring-migration.js';
+import {
+  serverMonitoringMigration,
+  serverMonitoringOffByDefaultMigration,
+} from './server-monitoring-migration.js';
 import { qaActivityMigration } from './qa-activity-migration.js';
 import { qaCaseSessionsMigration } from './qa-case-sessions-migration.js';
 import { qaRepairNowMigration } from './qa-repair-now-migration.js';
@@ -979,3 +982,5 @@ migrations['0277_sandbox_repair_return_to_sleep'] = {
     );
   },
 };
+
+migrations['0278_server_monitoring_off_by_default'] = serverMonitoringOffByDefaultMigration;

@@ -2,19 +2,24 @@
 
 Verity counts its own requests, traffic and resource use in memory so that an
 administrator can see what loads the server and which client causes which
-traffic. The design is recorded in
-[ADR 0032](adr/0032-server-metrics-and-diagnostics.md).
+traffic. It counts only inside a recording window; outside one, only the normal
+logs run. The design is recorded in
+[ADR 0032](adr/0032-server-metrics-and-diagnostics.md), amended by
+[ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md).
 
 ## In the app
 
-Settings › Diagnostics › Server monitoring, visible to administrators:
+The app has no separate server monitoring controls. Settings › Diagnostics ›
+*Something isn't working* covers both cases:
 
-- **Measure server load and traffic** — on by default. Switching it off stops
-  counting and discards what was counted.
-- **Detail mode** — additionally keeps the slowest requests with their request
-  ID, for 15 minutes, 1 hour or 4 hours. It ends on its own.
-- **Create diagnostic report** — shows a summary and the full report, which can
-  be copied, saved as a file or shared. Nothing leaves the server otherwise.
+- *No, only now and then* starts **Verity is watching**. For an administrator
+  this also opens a one-hour server recording window (detail mode), which ends
+  on its own. *It happened – create report* ends it early; *Cancel* ends it and
+  discards the app's recording.
+- The support report then includes this server report under `server` for
+  administrators, whether or not a window was recorded. It is shown before it
+  leaves the device and is sent only through *Share via…* or *Discuss with
+  Verity*. Nothing leaves the server otherwise.
 
 ## What the report contains
 
@@ -22,7 +27,7 @@ Settings › Diagnostics › Server monitoring, visible to administrators:
 | -------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `server`       | Version, start time, uptime, Node.js version                                                                     |
 | `dataQuality` | Sessions outside a project, checked once at startup (`null` until then). In advanced mode they are moved to the Verity Control project, counted in `sessionsAdoptedIntoControl`; `sessionsWithoutProject` counts those left, other than the Verity Control session outside advanced mode. Nothing is deleted |
-| `monitoring`   | Measurement and detail-mode state, and the period the counters cover                                             |
+| `monitoring`   | Measurement and detail-mode state, the period the counters cover, and whether the counters are `recording`, `kept` from an ended window, or `none` |
 | `availability` | Requests, 4xx and 5xx counts, latency p50/p95/p99/max, the slowest routes                                        |
 | `traffic`      | Bytes per client, top routes by bytes per client, top sessions by bytes (hashed), live WebSocket use per client  |
 | `resources`    | Process memory and heap limit, CPU time, event-loop delay                                                        |
@@ -75,7 +80,9 @@ Administrator only:
 - `GET /diagnostics/monitoring` — current state.
 - `PATCH /diagnostics/monitoring` — one change per request:
   `{ "measurementEnabled": false }`, `{ "detailMode": { "minutes": 60 } }`
-  (15, 60 or 240) or `{ "detailMode": null }`.
+  (15, 60 or 240) or `{ "detailMode": null }`. A detail-mode window is the
+  recording window. `measurementEnabled` is the earlier always-on switch, off by
+  default and kept for older apps.
 - `GET /diagnostics/report` — the report, `verity.diagnostic-report/1`.
 
 ## Overhead

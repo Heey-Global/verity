@@ -19,6 +19,22 @@ let baseline: Sample | null = null;
 let samples: Sample[] = [];
 let dropped = 0;
 let recordingStartedAt = 0;
+/** A timer that fires this late means the JavaScript thread was blocked: a hang. */
+export const STALL_LAG_MS = 1_000;
+/**
+ * A timer this late was frozen with the app, not blocked by it: iOS can
+ * suspend JavaScript before the background event is handled, and the stale
+ * timer then fires on resume. iOS ends an app whose main thread hangs this
+ * long, so a real hang never looks like this.
+ */
+export const SUSPENDED_LAG_MS = 30_000;
+const stallListeners = new Set<(lagMs: number) => void>();
+
+/** Called with the lag whenever a recorded sample shows the app hanging. */
+export function subscribeRuntimeStall(listener: (lagMs: number) => void): () => void {
+  stallListeners.add(listener);
+  return () => stallListeners.delete(listener);
+}
 
 /** Classify locally; never retain route parameters, session IDs or settings paths. */
 export function setRuntimeDiagnosticsScreen(path: string): void {
@@ -57,6 +73,16 @@ export function startRuntimeDiagnostics(): () => void {
       dropped++;
     }
     samples.push(sample);
+    if (sample.timerLagMs >= STALL_LAG_MS && sample.timerLagMs < SUSPENDED_LAG_MS) {
+      for (const listener of stallListeners) {
+        // A failing listener must not end sampling for the rest of the run.
+        try {
+          listener(sample.timerLagMs);
+        } catch {
+          // Ignored: sampling matters more than one listener.
+        }
+      }
+    }
   };
   const schedule = () => {
     const due = now() + INTERVAL_MS;

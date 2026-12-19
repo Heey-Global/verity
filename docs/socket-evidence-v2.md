@@ -1,6 +1,6 @@
 # Socket evidence exports
 
-Connection recording version 2 retains selected Uplink socket snapshots with explicit
+Socket evidence version 2 retains selected Uplink socket snapshots with explicit
 socket lifetime, process boot, session and observer generation identifiers. It is a
 bounded diagnostic, not a transport fix or proof of Gateway forwarding.
 
@@ -9,9 +9,11 @@ The control connection advertises `remote-diagnostics-v2` alongside version 1.
 The version remains fixed for the run. Status, stop and export requests keep their
 existing fields. A missing capability or a mismatched response fails explicitly.
 The paired Core HTTP start endpoint follows the same default. Saved version 2
-runs retain their expected version for collection. New App captures use the
+runs retain their expected version for collection. New captures use the
 [selected-session version 3 contract](socket-evidence-v3.md). Old apps can continue
-to request version 1.
+to request version 1. The current app no longer starts connection recordings
+([ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md)); the server routes
+remain for administrator tools.
 
 Uplink samples selected sockets at a target interval of 100 milliseconds. Actual
 interval and lag are observations; scheduling does not promise a precise cadence.
@@ -28,8 +30,9 @@ The SHA-256 input is UTF-8 JSON with object keys sorted recursively using JavaSc
 all evidence metadata and the complete records array, excluding `exportHash` and
 control/page fields (`type`, `requestId`, `cursor`, `nextCursor`). Core verifies
 consistent metadata across pages, sequence/ownership/count, the full-document
-limit including `exportHash`, and the digest before returning the export. The app
-uses the same strict schema and independently verifies the digest. Unknown version
+limit including `exportHash`, and the digest before returning the export. The client
+library (`@verity/mobile`) uses the same strict schema and independently verifies
+the digest. Unknown version
 2 fields are rejected rather than projected away. Version 1 retains its existing
 metadata projection rules.
 

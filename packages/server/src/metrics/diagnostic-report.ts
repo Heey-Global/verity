@@ -24,6 +24,10 @@ const NOT_YET_MEASURED = ['database', 'error_groups', 'cost', 'sandbox_lifecycle
 export interface ReportInput {
   metrics: ServerMetrics;
   monitoring: MonitoringState;
+  /** Whether counters are being added to right now. */
+  measuring: boolean;
+  /** The span the counters cover; null when nothing was measured since startup. */
+  period: { since: Date; until: Date | null } | null;
   resources: ProcessResources;
   server: { version: string; startedAt: Date };
   /** Records that break a product rule, counted once at startup; null until then. */
@@ -230,10 +234,21 @@ export function buildDiagnosticReport(input: ReportInput) {
     // Sessions outside a project other than Verity Control: none should exist;
     // the count tells an administrator how many to delete by hand.
     dataQuality: { ...input.dataQuality },
+    // Nothing is measured outside a recording window. `counters` says whether
+    // the request, traffic and outbound sections below hold anything at all:
+    // `none` means they are empty because nothing was recorded, not because
+    // nothing happened; `kept` means they are from a window that has ended.
     monitoring: {
       ...monitoring,
-      measuringSince: metrics.since.toISOString(),
-      coveredSeconds: Math.round((now.getTime() - metrics.since.getTime()) / 1000),
+      counters: input.measuring ? 'recording' : input.period === null ? 'none' : 'kept',
+      measuringSince: input.period?.since.toISOString() ?? null,
+      measuredUntil: input.period?.until?.toISOString() ?? null,
+      coveredSeconds:
+        input.period === null
+          ? 0
+          : Math.round(
+              ((input.period.until ?? now).getTime() - input.period.since.getTime()) / 1000,
+            ),
     },
     availability: {
       requests,
@@ -276,6 +291,8 @@ export function buildDiagnosticReport(input: ReportInput) {
       untrackedSessions: metrics.droppedSessions,
       live: live.map((entry: LiveSeries) => ({ ...entry })).sort((a, b) => b.bytesOut - a.bytesOut),
     },
+    // Taken when the report is built, with or without a window; event-loop
+    // delay is null unless a window is sampling it.
     resources,
     externalCalls: externalCalls(metrics),
     // The last detail period stays in reports until the next one starts, so a

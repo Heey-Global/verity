@@ -257,6 +257,7 @@ export function makeProject(
 export type ClientOverrides = {
   /** `client.people.myProfile`; by default the signed-in person administers the server. */
   myProfile?: jest.Mock;
+  getHealth?: jest.Mock;
   /** `client.doppler` (ADR 0031); unset methods are not implemented. */
   doppler?: Partial<Record<keyof VerityClient['doppler'], jest.Mock>>;
   /** `client.monitoring` (ADR 0032); by default the server offers no monitoring. */
@@ -340,7 +341,7 @@ export function makeClient(status: SecretStatus, opts: ClientOverrides = {}): Ve
       opts.getSigningKey ?? jest.fn().mockResolvedValue({ configured: false, publicKey: null }),
     generateSigningKey: opts.generateSigningKey ?? jest.fn(notImplemented('generateSigningKey')),
     getSecretStatus: opts.getSecretStatus ?? jest.fn().mockResolvedValue(status),
-    getHealth: jest.fn().mockResolvedValue({ status: 'ok', version: '9.9.9' }),
+    getHealth: opts.getHealth ?? jest.fn().mockResolvedValue({ status: 'ok', version: '9.9.9' }),
     initSecretPassword: opts.init ?? jest.fn().mockResolvedValue(undefined),
     unlockSecret: opts.unlock ?? jest.fn().mockResolvedValue(undefined),
     updateVeritySettings:

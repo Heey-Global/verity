@@ -258,3 +258,42 @@ it('shows the connector failure reason alongside its account status', async () =
 
   expect(await screen.findByText('2 message imports are retrying')).toBeOnTheScreen();
 });
+
+// Import errors moved here from Diagnostics: they belong to the room they happened in.
+it('shows import problems of the connected account with their room', async () => {
+  const failing = {
+    ...source,
+    accountId: 'matrix-account',
+    displayName: 'Release room',
+    status: 'active' as const,
+    importDiagnostics: [
+      {
+        eventId: '$event',
+        code: 'attachment_too_large' as const,
+        httpStatus: 413,
+        attempts: 3,
+        lastAttemptAt: '2026-12-19T07:00:00Z',
+      },
+    ],
+    importDiagnosticsTruncated: false,
+  };
+  const healthy = {
+    ...failing,
+    sourceId: '!fine:example.test',
+    displayName: 'Quiet room',
+    importDiagnostics: [],
+  };
+  mockCreateVerityClient.mockReturnValue({
+    getMatrixConfig: jest.fn().mockResolvedValue(null),
+    listIntegrations: jest.fn().mockResolvedValue({
+      accounts: [{ id: 'matrix-account', provider: 'matrix', status: 'online', lastError: null }],
+      sources: [failing, healthy],
+    }),
+  } as unknown as VerityClient);
+  setSearchParams({});
+  await render(<MatrixScreen />);
+  expect(await screen.findByText('Import problems')).toBeOnTheScreen();
+  expect(screen.getByText('Release room')).toBeOnTheScreen();
+  expect(screen.getByText(/The attachment exceeds the 50 MiB limit/)).toBeOnTheScreen();
+  expect(screen.queryByText('Quiet room')).toBeNull();
+});

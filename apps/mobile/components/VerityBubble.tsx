@@ -26,6 +26,7 @@ import { saveTaskPreferences, useTaskPreferences } from '../lib/taskPreferences'
 import { subscribeVerityShortcut } from '../lib/voiceShortcut';
 import { useVerity } from '../lib/verityConversation';
 import { subscribeTasksPanel } from '../lib/taskPanelEvents';
+import { subscribeVerityPrefill } from '../lib/verityPrefill';
 import { VerityPanel } from './VerityPanel';
 import { startWatchInbox } from '../lib/watchCapture';
 import { TasksPanel } from './TasksPanel';
@@ -74,6 +75,8 @@ export function VerityBubble() {
   /** Verity's panel and how it opened; null while minimised. */
   const [verity, setVerity] = useState<'voice' | 'text' | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
+  // A screen handing something to Verity opens her panel for typing.
+  useEffect(() => subscribeVerityPrefill(() => setVerity('text')), []);
   const gesture = useTaskCaptureGesture(
     () => setVerity('voice'),
     () => setVerity('text'),

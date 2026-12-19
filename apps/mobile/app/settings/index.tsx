@@ -560,13 +560,12 @@ function SettingsIndexView({ client, baseUrl }: { client: VerityClient; baseUrl:
               }}
             />
           ) : null}
-          {administrator || (access !== 'denied' && accessError !== undefined) ? (
-            <SettingsNavRow
-              icon="activity"
-              title="Diagnostics"
-              onPress={() => router.push('/settings/diagnostics')}
-            />
-          ) : null}
+          {/* Everyone may have a problem to report; server parts stay with administrators. */}
+          <SettingsNavRow
+            icon="activity"
+            title="Diagnostics"
+            onPress={() => router.push('/settings/diagnostics')}
+          />
           {!isDemoMode() ? (
             <SettingsNavRow
               icon="play"
