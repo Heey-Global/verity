@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, open, readdir, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 import {
@@ -275,8 +275,18 @@ export async function retireUnprovenInstallation(
   cause: unknown,
   tree: UnprovenInstallation,
 ): Promise<void> {
+  // The window starts when the missing original was first seen, never earlier
+  // than the idle time: a briefly absent inventory restarts nothing it should not.
+  const firstMissing =
+    tree.logs === undefined
+      ? undefined
+      : await firstSeen(tree.logs, tree.modules, tree.identity, tree.now);
+  const since =
+    tree.idleSince === undefined || firstMissing === undefined
+      ? undefined
+      : Math.max(tree.idleSince, firstMissing);
   const removed =
-    tree.idleSince === undefined
+    since === undefined
       ? undefined
       : await removeUnproven(
           tree.root,
@@ -286,7 +296,7 @@ export async function retireUnprovenInstallation(
             tree: tree.modules,
             identity: tree.identity,
             reason,
-            since: tree.idleSince,
+            since,
             reference: tree.reference,
           },
           tree.now,
@@ -300,8 +310,28 @@ export async function retireUnprovenInstallation(
           },
         );
   if (!removed) throw new Error(reason, cause === undefined ? undefined : { cause });
+  if (!tree.dryRun && tree.logs !== undefined)
+    await rm(marker(tree.logs, tree.modules), { force: true });
   recordUnproven(report, removed);
   report.dependenciesRemoved.push(tree.modules);
+}
+
+const marker = (logs: string, tree: string) =>
+  join(logs, 'pending', `${createHash('sha256').update(tree).digest('hex')}.json`);
+/** When this tree was first seen without its original, recorded on first sight. */
+async function firstSeen(logs: string, tree: string, identity: string, now: number) {
+  const file = marker(logs, tree);
+  const record = z.object({ identity: z.string(), since: z.number().int().positive() });
+  try {
+    const saved = record.safeParse(JSON.parse(await readFile(file, 'utf8')));
+    if (saved.success && saved.data.identity === identity) return Math.min(saved.data.since, now);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError))
+      return undefined;
+  }
+  await mkdir(join(logs, 'pending'), { recursive: true, mode: 0o700 });
+  await writeFile(file, JSON.stringify({ identity, since: now }), { mode: 0o600 });
+  return now;
 }
 
 /**
@@ -366,6 +396,10 @@ export async function verifyMissingReference(
         : 'unverified';
     if (observation.reason === 'different') throw new Error(unproven, { cause: error });
     if (error instanceof Error && error.message === changed) throw error;
+    // Only a proof that does not exist makes the tree unprovable. An unreadable
+    // or rejected proof, an I/O failure or a change during the check keeps it.
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT')
+      throw new Error(unproven, { cause: error });
     if (await tree.inputsChanged()) throw new Error(changed, { cause: error });
     await retireUnprovenInstallation(report, unproven, error, retire);
     return undefined;

@@ -147,3 +147,34 @@ describe.skipIf(process.getuid?.() === 0)(
     });
   },
 );
+
+// npm re-modes every command a manifest declares, in each of its `bin` forms.
+// A missed form would share a file npm later makes writable, withdrawing the
+// inventory for every session.
+describe.skipIf(process.getuid?.() === 0)('command targets in every manifest form', () => {
+  it('keeps string bins and directories.bin targets private', async () => {
+    const f = fixture();
+    const both = (path: string, contents: string, mode: number) => {
+      for (const [base, m] of [
+        [f.central, mode],
+        [f.modules, mode | 0o200],
+      ] as const) {
+        mkdirSync(dirname(join(base, path)), { recursive: true });
+        writeFileSync(join(base, path), contents);
+        chmodSync(join(base, path), m);
+      }
+    };
+    both('single/package.json', JSON.stringify({ name: 'single', bin: 'run.js' }), 0o444);
+    both('single/run.js', 'single', 0o555);
+    both('@tools/dir/package.json', JSON.stringify({ directories: { bin: './scripts' } }), 0o444);
+    both('@tools/dir/scripts/tool', 'tool', 0o555);
+    both('@tools/dir/lib/helper', 'helper', 0o555);
+    await shareDependencyFiles(f.root, f.worktree, new AbortController().signal);
+    for (const path of ['single/run.js', '@tools/dir/scripts/tool'])
+      expect(statSync(join(f.modules, path)).nlink).toBe(1);
+    // An executable outside the declared directory is not a command.
+    expect(inode(join(f.modules, '@tools/dir/lib/helper'))).toBe(
+      inode(join(f.central, '@tools/dir/lib/helper')),
+    );
+  });
+});

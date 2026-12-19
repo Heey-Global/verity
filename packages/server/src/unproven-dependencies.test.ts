@@ -198,14 +198,53 @@ it('keeps an idle installation whose comparison inputs changed', async () => {
     'Dependency comparison inputs changed',
   );
   expect(existsSync(f.tree)).toBe(true);
+  // The first sweep that sees the original missing only starts the window.
+  changed = false;
+  const first = { ...tree, now: Date.now() };
+  await expect(verifyMissingReference(report, undefined, first)).rejects.toThrow(
+    'comparison unavailable',
+  );
+  expect(existsSync(f.tree)).toBe(true);
   // The inputs turn stale only once confirmation runs: still kept.
   let calls = 0;
-  changed = false;
   const late = { ...tree, inputsChanged: async () => ++calls > 1 };
   await expect(verifyMissingReference(report, undefined, late)).rejects.toThrow('inputs changed');
   expect(existsSync(f.tree)).toBe(true);
-  expect(existsSync(f.logs)).toBe(false);
-  changed = false;
+  expect(await readdir(f.logs)).toEqual(['pending']);
   expect(await verifyMissingReference(report, undefined, tree)).toBe(undefined);
   expect(existsSync(f.tree)).toBe(false);
+  // The marker goes with the tree.
+  expect(await readdir(join(f.logs, 'pending'))).toEqual([]);
+});
+
+// Only a proof that does not exist makes a tree unprovable; an unreadable proof
+// store says nothing about the tree and must never lead to its removal.
+it('keeps the tree when reading its proof fails for another reason', async () => {
+  const { verifyMissingReference } = await import('./unproven-dependencies.js');
+  const { lstat } = await import('node:fs/promises');
+  const f = await trees();
+  // A file where the proof directory should be: reading a proof fails with ENOTDIR.
+  const blocked = join(f.root, 'proofs');
+  await writeFile(blocked, 'not a directory');
+  const tree = {
+    root: f.root,
+    logs: f.logs,
+    modules: f.tree,
+    identity: 'e'.repeat(64),
+    idleSince: 1,
+    reference: f.reference,
+    now: Date.now() + 10 * UNPROVEN_RETENTION_MS,
+    signal,
+    dryRun: false,
+    rootStat: await lstat(f.tree),
+    confirm: async () => {},
+    inputsChanged: async () => false,
+  };
+  const report = { dependenciesRemoved: [] as string[] };
+  // Two sweeps a full retention apart: an unprovable tree would be gone by now.
+  for (const now of [tree.now, tree.now + 2 * UNPROVEN_RETENTION_MS])
+    await expect(
+      verifyMissingReference(report, { mode: 'enforce', directory: blocked }, { ...tree, now }),
+    ).rejects.toThrow('no matching trusted proof');
+  expect(existsSync(f.tree)).toBe(true);
 });
