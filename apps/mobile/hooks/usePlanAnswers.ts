@@ -5,7 +5,7 @@ import {
   planDecisionAnswer,
   type Message,
 } from '@verity/mobile';
-import { useMemo } from 'react';
+import { useMemo, useState, useCallback } from 'react';
 
 // Read the answer from the same transcript as the proposal, including on remount.
 // Never infer completion from an optimistic echo, a queued send or a peer message.
@@ -24,11 +24,7 @@ export function planAnswered(
       const presented = planProposal(m.tool);
       if (presented === null || m.tool.name === 'ExitPlanMode') continue;
       const version = planProposalRevision(m.tool);
-      return (
-        answered &&
-        presented.trim() === markdown.trim() &&
-        (version === undefined || version === revision)
-      );
+      return answered && presented.trim() === markdown.trim() && version === revision;
     }
     if (m?.kind !== 'user-text' || m.peer || answered || m.attachments?.length) continue;
     const lines = m.text.split('\n');
@@ -46,14 +42,19 @@ export function usePlanAnswers(
   send: (answer: string) => Promise<boolean>,
   scroll: (force: boolean) => void,
 ) {
+  const [reopened, setReopened] = useState<number>();
+  const reopenPlan = useCallback(() => setReopened(revision), [revision]);
   const answeredPlan = useMemo(
     () => active && planAnswered(messages, revision, markdown),
     [active, messages, revision, markdown],
   );
   function answerPlan(answer: string) {
     void send(answer).then((accepted) => {
-      if (accepted) scroll(true);
+      if (accepted) {
+        setReopened(undefined);
+        scroll(true);
+      }
     });
   }
-  return { answeredPlan, answerPlan };
+  return { answeredPlan: answeredPlan && reopened !== revision, answerPlan, reopenPlan };
 }

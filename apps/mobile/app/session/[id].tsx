@@ -508,6 +508,7 @@ interface SessionActions {
   planningRevision: number | undefined;
   planningPlan: string | null | undefined;
   answeredPlan: boolean;
+  reopenPlan: () => void;
   decidingPlanning: boolean;
   /** The plan card's "Implement plan": the tap itself is the operator's approval. */
   implementPlan: (revision?: number) => void;
@@ -3189,7 +3190,7 @@ export const SessionChat = memo(function SessionChat({
     };
   }, []);
   // A retracted turn returns to the composer only after the server confirms removal.
-  const { answeredPlan, answerPlan } = usePlanAnswers(
+  const { answeredPlan, answerPlan, reopenPlan } = usePlanAnswers(
     planning === 'active',
     planningRevision,
     session.messages,
@@ -3362,6 +3363,7 @@ export const SessionChat = memo(function SessionChat({
       planningRevision,
       planningPlan,
       answeredPlan,
+      reopenPlan,
       decidingPlanning,
       implementPlan,
       sessionId,
@@ -3384,6 +3386,7 @@ export const SessionChat = memo(function SessionChat({
       planningRevision,
       planningPlan,
       answeredPlan,
+      reopenPlan,
       decidingPlanning,
       implementPlan,
       sessionId,
@@ -5583,8 +5586,10 @@ function PlanProposalCard({
   if (decidable && !actions?.answeredPlan) return null;
   const title = planProposalHeadline(markdown);
   const stepCount = planProposalContent(markdown).steps.length;
+  const dotColor =
+    planning === 'implemented' && latest ? theme.colors.success : theme.colors.textFaint;
   const status = decidable
-    ? 'Answered'
+    ? 'Answered · Reopen'
     : !latest
       ? 'Earlier version'
       : planning === 'implemented'
@@ -5601,22 +5606,12 @@ function PlanProposalCard({
     >
       <Pressable
         style={styles.toolHeader}
-        onPress={() => setExpanded((e) => !e)}
+        onPress={decidable ? actions?.reopenPlan : () => setExpanded((e) => !e)}
         accessibilityRole="button"
-        accessibilityState={{ expanded }}
+        accessibilityState={decidable ? undefined : { expanded }}
         accessibilityLabel={status === null ? title : `${title}, ${status}`}
       >
-        <View
-          style={[
-            styles.toolDot,
-            {
-              backgroundColor:
-                planning === 'implemented' && latest
-                  ? theme.colors.success
-                  : theme.colors.textFaint,
-            },
-          ]}
-        />
+        <View style={[styles.toolDot, { backgroundColor: dotColor }]} />
         <Text style={styles.permissionTitle} numberOfLines={1}>
           Plan
         </Text>
