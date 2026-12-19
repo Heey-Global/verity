@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.102.6](https://github.com/Heey-Global/verity/compare/mobile-v1.102.5...mobile-v1.102.6) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** update agent clis ([#3566](https://github.com/Heey-Global/verity/issues/3566)) ([6650e2e](https://github.com/Heey-Global/verity/commit/6650e2eebfcd528427e16ebc4a6c8e004e015417))
+* **mobile:** leave server updates to the connection bar in sessions ([#3572](https://github.com/Heey-Global/verity/issues/3572)) ([bebfdb2](https://github.com/Heey-Global/verity/commit/bebfdb20298095d87f523dd61315bb0910a054f5))
+* **mobile:** move plan tools below the plan content ([#3573](https://github.com/Heey-Global/verity/issues/3573)) ([d1c31b6](https://github.com/Heey-Global/verity/commit/d1c31b6390f004a54530a98e0b30d59debcb524e))
+* **projects:** delete projects for good, with their knowledge and data ([#3569](https://github.com/Heey-Global/verity/issues/3569)) ([72f7cfa](https://github.com/Heey-Global/verity/commit/72f7cfaf249d778c8ab98a3ed1a8eb42784e379b))
+
 ## [1.102.5](https://github.com/Heey-Global/verity/compare/mobile-v1.102.4...mobile-v1.102.5) (2026-12-19)
 
 
