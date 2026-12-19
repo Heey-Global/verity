@@ -220,6 +220,11 @@ it('measures its bound against the part of the window the keyboard leaves', asyn
   expect(style.maxHeight).toBe(Math.round((height - 300) * PINNED_PLAN_MAX_HEIGHT_SHARE));
   const scroll = within(getNativeHost(screen, 'RCTScrollView'));
   expect(scroll.getByLabelText('Copy plan')).toBeOnTheScreen();
+  expect(
+    scroll
+      .getAllByText(/^(Decision 1 of 3|Full plan|Copy plan)$/)
+      .map((node) => node.props.children),
+  ).toEqual(['Decision 1 of 3', 'Full plan', 'Copy plan']);
   // With the keyboard up, the first tap on an answer must select it.
   expect(getNativeHost(screen, 'RCTScrollView').props.keyboardShouldPersistTaps).toBe('handled');
 });

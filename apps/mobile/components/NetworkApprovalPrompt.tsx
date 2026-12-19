@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { useConnectionRecovered, useHidesConnectionError } from '../hooks/useServerConnection';
 import { portLabel } from '../lib/networkEgressTarget';
 import { FIREWALL_ICON, firewallLeading } from './network/firewallLeading';
 import { ApprovalCard, ApprovalFlow, ApprovalNote, Text, type ApprovalAction } from './ui';
@@ -23,7 +24,9 @@ export function NetworkApprovalPrompt({
     policy: ProjectEgressPolicy;
   }>();
   const [selectedTarget, setSelectedTarget] = useState<string>();
-  const [error, setError] = useState<string>();
+  // A failed refresh keeps what failed: a server update or outage is the header
+  // bar's to report, so the card does not repeat it beside the bar.
+  const [error, setError] = useState<{ text: string; loadFailure?: unknown }>();
   const [working, setWorking] = useState(false);
   const refresh = useRef<(() => Promise<void>) | undefined>(undefined);
   const busy = useRef(false);
@@ -46,13 +49,20 @@ export function NetworkApprovalPrompt({
       const version = policyVersion.current;
       try {
         const policy = await client.getProjectEgress(projectId);
-        if (!stopped && policyVersion.current === version) setSnapshot({ projectId, policy });
+        if (!stopped && policyVersion.current === version) {
+          setSnapshot({ projectId, policy });
+          // A later successful refresh ends a refresh failure, not a failed decision.
+          setError((current) => (current && 'loadFailure' in current ? undefined : current));
+        }
       } catch (caught) {
         // A failed refresh must not leave stale approval buttons actionable.
         if (!stopped && policyVersion.current === version) {
           setSnapshot(undefined);
           if (!(caught instanceof VerityApiError && [403, 404].includes(caught.status)))
-            setError('Could not refresh network requests. Try again.');
+            setError({
+              text: 'Could not refresh network requests. Try again.',
+              loadFailure: caught,
+            });
         }
       } finally {
         fetching = false;
@@ -74,6 +84,11 @@ export function NetworkApprovalPrompt({
       subscription.remove();
     };
   }, [client, projectId, sessionId]);
+
+  const hidesLoadFailure = useHidesConnectionError(error?.loadFailure);
+  useConnectionRecovered(() => {
+    if (error?.loadFailure !== undefined) void refresh.current?.();
+  });
 
   const policy = snapshot?.projectId === projectId ? snapshot.policy : undefined;
   const pending = Object.values(policy?.requests ?? {})
@@ -118,13 +133,14 @@ export function NetworkApprovalPrompt({
     } catch (caught) {
       if (generation.current === current) {
         setSnapshot(undefined);
-        setError(
-          caught instanceof VerityApiError && caught.status === 403
-            ? 'Managing network requests requires project management permission.'
-            : caught instanceof VerityApiError && caught.status === 409
-              ? 'Network rules changed. Review the refreshed request before deciding.'
-              : 'Could not save your network decision. Try again.',
-        );
+        setError({
+          text:
+            caught instanceof VerityApiError && caught.status === 403
+              ? 'Managing network requests requires project management permission.'
+              : caught instanceof VerityApiError && caught.status === 409
+                ? 'Network rules changed. Review the refreshed request before deciding.'
+                : 'Could not save your network decision. Try again.',
+        });
       }
     } finally {
       if (generation.current === current) {
@@ -135,7 +151,7 @@ export function NetworkApprovalPrompt({
     }
   };
 
-  if (!request && !error) return null;
+  if (!request && (!error || hidesLoadFailure)) return null;
   const expired = request?.expiresAt != null && request.expiresAt <= Date.now();
   const stale = request !== undefined && (request.revision !== policy?.revision || expired);
   const refreshAction: ApprovalAction = {
@@ -196,7 +212,7 @@ export function NetworkApprovalPrompt({
                 : 'Network rules changed. Review this request again before approving it.'}
             </Text>
           ) : null}
-          {error ? <Text tone="attention">{error}</Text> : null}
+          {error ? <Text tone="attention">{error.text}</Text> : null}
         </>
       }
     >

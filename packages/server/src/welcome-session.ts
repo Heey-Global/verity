@@ -51,7 +51,7 @@ type StarterStore = Pick<
  * Fresh means no master password yet and no project besides the built-in control
  * project. An upgraded installation with a projects history never gets one, and a
  * managed one always has a master password as well; neither does an installation whose operator deleted the starter project,
- * because the soft-deleted row still counts as a project. Provisioning a local
+ * because its record outlives the deleted project. Provisioning a local
  * project needs no secret, so it runs while the store is still sealed — the one
  * place the server provisions without the operator having unlocked first.
  *
@@ -236,7 +236,7 @@ export function registerWelcomeRoutes(
           ),
           deps.canRestore,
         )
-      : starterProjectId === undefined
+      : starterProjectId == null
         ? undefined
         : await deps.eventStore.getProject(starterProjectId);
     if (project === undefined || project.hiddenAt !== null) {

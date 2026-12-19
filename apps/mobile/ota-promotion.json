@@ -1,14 +1,30 @@
 {
   "schema": 1,
-  "version": "1.102.1",
+  "version": "1.102.5",
   "runtime": "1.102.0",
   "channel": "production",
-  "commit": "490c3f7baaba10d492ea1f1b239dfbc067594d9b",
-  "tag": "mobile-v1.102.1",
-  "branch": "staging-mobile-v1.102.1-490c3f7baaba10d492ea1f1b239dfbc067594d9b",
-  "baseline": "mobile-v1.102.0",
-  "group": "427f1515-a58c-44e4-b0fd-0b0ba562262a",
+  "commit": "699cc74be7008bde3066d0e9280e795fa7f49243",
+  "tag": "mobile-v1.102.5",
+  "branch": "staging-mobile-v1.102.5-699cc74be7008bde3066d0e9280e795fa7f49243",
+  "baseline": "mobile-v1.102.1",
+  "group": "3bdee08b-7922-400e-ac99-1efe9f2a8bb7",
   "notes": [
-    "admit builds and dependency installs for measured growth (#3499)"
+    "unblock approved implementations and move answered plans into chat (#3567)",
+    "transcribe chat images on managed installs, keep binaries out of the Wiki and retire the database library routes (#3560)",
+    "report a refused knowledge binding and keep waiting for an unsynced meeting (#3559)",
+    "search project knowledge and cite sources in agents, the assistant and live meetings (#3558)",
+    "protect Wiki records, resolve conflicts in the app and keep maintenance running (#3557)",
+    "recognise a re-paired installation and lapse unused pairings (#3543)",
+    "keep valid device tokens and stop duplicate device entries (#3542)",
+    "give session coordination details the full card width (#3533)",
+    "update dependency @modelcontextprotocol/ext-apps to v2.1.0 (#3530)",
+    "keep approval titles readable and actions visible (#3524)",
+    "clarify credential access and unify approval cards (#3518)",
+    "inherit linked models and make plans easier to read and copy (#3517)",
+    "reclaim under low disk and name the cause of refused rebuilds (#3512)",
+    "say that \"Allow for now\" covers the whole project (#3513)",
+    "keep the ExitPlanMode warning when its input is not summarised (#3511)",
+    "one readable approval card for every request (#3507)",
+    "approve sandbox destinations and resume sessions (#3497)"
   ]
 }

@@ -799,11 +799,12 @@ export class ProjectLifecycleStore {
   }
 
   /**
-   * Soft-delete: mark a project hidden (`hidden_at = now()`) instead of dropping
-   * the row. Keeps the row — and its stable id/settings — so the
-   * GitHub-installation sync's re-upsert can't resurrect it (the sync leaves
-   * `hidden_at` untouched; only an explicit restore clears it). Idempotent: a
-   * second hide just refreshes the timestamp. Returns whether a row matched.
+   * The first step of a project delete: mark it hidden (`hidden_at = now()`) so
+   * it leaves every list and refuses new sessions at once. The row stays until
+   * the project's cleanup has removed its resources and data, then
+   * {@link purgeDeletedProject} drops it; until then a re-add of the repository
+   * gets a new id. Idempotent: a second hide just refreshes the timestamp.
+   * Returns whether a row matched.
    */
   async hideProject(id: string): Promise<boolean> {
     const hidden = await this.db.transaction().execute(async (tx) => {
@@ -813,21 +814,7 @@ export class ProjectLifecycleStore {
         .set({ hidden_at: sql`now()`, updated_at: sql`now()` })
         .where('id', '=', id)
         .executeTakeFirst();
-      const projectSessions = tx
-        .selectFrom('sessions')
-        .select('session_id')
-        .where('project_id', '=', id);
-      await tx
-        .deleteFrom('session_links')
-        .where((eb) =>
-          eb.or([eb('session_a', 'in', projectSessions), eb('session_b', 'in', projectSessions)]),
-        )
-        .execute();
-      await tx
-        .updateTable('knowledge_folders')
-        .set({ archived: true, project_id: null })
-        .where('project_id', '=', id)
-        .execute();
+      await detachProjectInTx(tx, id);
       await tx.deleteFrom('project_knowledge_spaces').where('project_id', '=', id).execute();
       return result.numUpdatedRows > 0n;
     });
@@ -837,34 +824,53 @@ export class ProjectLifecycleStore {
   }
 
   async deleteProject(id: string): Promise<boolean> {
+    return this.removeProjectRow(id);
+  }
+
+  /**
+   * The last step of a project delete: drop the row of a project that
+   * `hideProject` removed, together with everything that cascades from it.
+   * Only the same incarnation, still hidden by a delete (not reserved with
+   * `'infinity'` for repository linking), and without sessions goes; anything
+   * else returns `false` and stays. A re-add during cleanup gets its own id, so
+   * the guard never touches the new project.
+   */
+  async purgeDeletedProject(id: string, createdAt: Date): Promise<boolean> {
+    return this.removeProjectRow(id, createdAt);
+  }
+
+  private async removeProjectRow(id: string, deletedIncarnation?: Date): Promise<boolean> {
     const result = await this.db.transaction().execute(async (tx) => {
       await sql`select pg_advisory_xact_lock(1447383636, 18)`.execute(tx);
-      await tx
+      const current = await tx
         .selectFrom('projects')
-        .select('id')
+        .select(['id', 'created_at', 'hidden_at', 'state'])
         .where('id', '=', id)
         .forUpdate()
         .executeTakeFirst();
-      const projectSessions = tx
-        .selectFrom('sessions')
-        .select('session_id')
-        .where('project_id', '=', id);
-      await tx
-        .deleteFrom('session_links')
-        .where((eb) =>
-          eb.or([eb('session_a', 'in', projectSessions), eb('session_b', 'in', projectSessions)]),
+      if (deletedIncarnation !== undefined) {
+        if (
+          current === undefined ||
+          current.created_at.getTime() !== deletedIncarnation.getTime() ||
+          !(current.hidden_at instanceof Date) ||
+          !Number.isFinite(current.hidden_at.getTime()) ||
+          current.state !== 'absent'
         )
-        .execute();
-      await tx
-        .updateTable('knowledge_folders')
-        .set({ archived: true, project_id: null })
-        .where('project_id', '=', id)
-        .execute();
+          return undefined;
+        const session = await tx
+          .selectFrom('sessions')
+          .select('session_id')
+          .where('project_id', '=', id)
+          .limit(1)
+          .executeTakeFirst();
+        if (session !== undefined) return undefined;
+      }
+      await detachProjectInTx(tx, id);
       await tx.deleteFrom('project_identity_claims').where('project_id', '=', id).execute();
       await tx.deleteFrom('integration_sources').where('project_id', '=', id).execute();
       return tx.deleteFrom('projects').where('id', '=', id).executeTakeFirst();
     });
-    const deleted = result.numDeletedRows > 0n;
+    const deleted = result !== undefined && result.numDeletedRows > 0n;
     if (deleted) this.changes?.announce(id);
     return deleted;
   }
@@ -1150,4 +1156,27 @@ export class ProjectLifecycleStore {
     });
     return this.readProjects();
   }
+}
+
+/**
+ * What a hidden or removed project leaves behind outside the cascade: links of
+ * its sessions to other sessions, and legacy knowledge folders, which are
+ * archived rather than deleted with it.
+ */
+async function detachProjectInTx(tx: Transaction<Database>, id: string): Promise<void> {
+  const projectSessions = tx
+    .selectFrom('sessions')
+    .select('session_id')
+    .where('project_id', '=', id);
+  await tx
+    .deleteFrom('session_links')
+    .where((eb) =>
+      eb.or([eb('session_a', 'in', projectSessions), eb('session_b', 'in', projectSessions)]),
+    )
+    .execute();
+  await tx
+    .updateTable('knowledge_folders')
+    .set({ archived: true, project_id: null })
+    .where('project_id', '=', id)
+    .execute();
 }

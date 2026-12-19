@@ -381,6 +381,8 @@ export interface ControlPlaneDeps {
   deprovisioner?: Deprovisioner | undefined;
   /** Post-delete image cleanup. Without forwarding, a deleted project's images stayed on disk. */
   onProjectHidden?: ServerDeps['onProjectHidden'];
+  /** The durable cleanup of deleted projects; without it the delete removes the row at once. */
+  projectCleanup?: ServerDeps['projectCleanup'];
   /** Durable audit trail (ADR 0028). */
   audit?: ServerDeps['audit'];
   /** Computes whether a running project container should be rebuilt/recreated to
@@ -673,6 +675,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
     ...(deps.sessionStorage ? { sessionStorage: deps.sessionStorage } : {}),
     ...(deps.deprovisioner !== undefined ? { deprovisioner: deps.deprovisioner } : {}),
     ...(deps.onProjectHidden !== undefined ? { onProjectHidden: deps.onProjectHidden } : {}),
+    ...(deps.projectCleanup !== undefined ? { projectCleanup: deps.projectCleanup } : {}),
     ...(deps.audit !== undefined ? { audit: deps.audit } : {}),
     ...(deps.sandboxUpdates !== undefined ? { sandboxUpdates: deps.sandboxUpdates } : {}),
     // Factory form: called with the app logger so the sink logs through it.

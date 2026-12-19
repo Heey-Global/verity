@@ -199,3 +199,43 @@ it('requires explicit reopening of an expired request from an older server', asy
   await screen.findByText('Always allow');
   expect(client.decideProjectEgress).not.toHaveBeenCalled();
 });
+
+// A server update is the header's connection bar's to report. The card polls
+// every five seconds, so without this each failed poll put a second, red copy
+// of the outage into every open session — and kept it after the server returned.
+it('leaves an outage to the connection bar and reloads once the server is back', async () => {
+  const { SERVER_MAINTENANCE_MESSAGE } =
+    jest.requireActual<typeof import('@verity/mobile')>('@verity/mobile');
+  const { serverConnection } =
+    jest.requireActual<typeof import('../lib/serverConnection')>('../lib/serverConnection');
+  serverConnection.reportFailure('maintenance', SERVER_MAINTENANCE_MESSAGE);
+  try {
+    const client = clientMock();
+    client.getProjectEgress.mockRejectedValue(new VerityApiError(503, SERVER_MAINTENANCE_MESSAGE));
+    await render(
+      <NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />,
+    );
+    await waitFor(() => expect(client.getProjectEgress).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByText('Could not refresh network requests. Try again.')).toBeNull();
+    expect(screen.queryByText('Network access')).toBeNull();
+    client.getProjectEgress.mockResolvedValue(policy);
+    await act(() => serverConnection.reportSuccess());
+    expect(await screen.findByText('example.com')).toBeTruthy();
+    expect(screen.queryByText('Could not refresh network requests. Try again.')).toBeNull();
+  } finally {
+    await act(() => serverConnection.reset());
+  }
+});
+
+it('still reports a refresh failure the connection bar does not show', async () => {
+  jest.useFakeTimers();
+  const client = clientMock();
+  client.getProjectEgress.mockRejectedValueOnce(new VerityApiError(500, 'internal'));
+  await render(<NetworkApprovalPrompt client={client as unknown as VerityClient} projectId="p1" />);
+  expect(await screen.findByText('Could not refresh network requests. Try again.')).toBeTruthy();
+  // The next successful poll ends the failure instead of leaving it beside the request.
+  await act(async () => jest.advanceTimersByTime(5000));
+  expect(screen.getByText('example.com')).toBeTruthy();
+  expect(screen.queryByText('Could not refresh network requests. Try again.')).toBeNull();
+});

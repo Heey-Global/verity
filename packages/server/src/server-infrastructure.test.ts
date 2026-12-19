@@ -181,7 +181,7 @@ describe('startProjectRelayMigrationScheduler', () => {
       .fn()
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValue(undefined);
-    const warn = vi.fn();
+    const info = vi.fn();
     const stop = startProjectRelayMigrationScheduler(
       {
         eventStore: ctx.store,
@@ -193,12 +193,12 @@ describe('startProjectRelayMigrationScheduler', () => {
           attachProjectBusyProbe: vi.fn(),
         },
       },
-      { info: vi.fn(), warn } as unknown as FastifyBaseLogger,
+      { info, warn: vi.fn(), debug: vi.fn() } as unknown as FastifyBaseLogger,
       vi.fn(async () => false),
     );
 
     await vi.advanceTimersByTimeAsync(0);
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(2_000);
     expect(reconcileRelays).toHaveBeenCalledTimes(2);
     stop();

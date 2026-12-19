@@ -225,13 +225,15 @@ export function unchangedSince(directory, record, includeTop) {
 
 // Include directory and link identities so a cache-only root change can be
 // ignored without overlooking a removed package directory or command link.
-export function dependencyFingerprint(directory, version = 3, record) {
+export function dependencyFingerprint(directory, version = 3, record, progress) {
+  const report = progress?.file;
   const top = lstatSync(directory, { bigint: true });
   const files = version === 3 ? [JSON.stringify(['', String(top.ino), String(top.mode)])] : [];
   const pending = readdirSync(directory).map((entry) => join(directory, entry));
   while (pending.length) {
     const current = pending.pop();
     const stat = lstatSync(current, { bigint: true });
+    report?.();
     const name = relative(directory, current);
     if (stat.dev !== top.dev) throw new Error('Dependency entry is on another filesystem');
     if (version === 3 && stat.isDirectory() && DEPENDENCY_CACHE_DIRECTORIES.includes(name))
@@ -1341,4 +1343,142 @@ export function reconcileActivationPins(gitDir, scope, root, recorded) {
     if (!unresolved.length) rmSync(path);
     else if (unresolved.length !== trees.length) writeActivationPin(path, unresolved);
   }
+}
+
+// Advisory only. A progress record never grants access to the inventory.
+const IDLE_MS = 90_000;
+const LIMIT_MS = 30 * 60_000;
+const REPORT_MS = 30_000;
+const SAMPLE_MS = 10_000;
+function removeProgress(path) {
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    // An orphaned record cannot extend a wait without fresh advances.
+  }
+}
+const phases = ['preparing', 'sealing', 'comparing', 'activating'];
+export function dependencyProgress(path, now = Date.now) {
+  const run = randomUUID();
+  let phase;
+  let files = 0;
+  let last;
+  function publish() {
+    last = now();
+    const temporary = path + '.' + run;
+    try {
+      writeFileSync(temporary, JSON.stringify({ run, phase, files, at: last }), {
+        flag: 'wx',
+        mode: 0o600,
+      });
+      renameSync(temporary, path);
+    } catch {
+      // A reporting failure must not invalidate an installation.
+      removeProgress(temporary);
+    }
+  }
+  return {
+    begin(next) {
+      if (phase === next) return;
+      phase = next;
+      files = 0;
+      publish();
+    },
+    file() {
+      files++;
+      if (now() - last >= SAMPLE_MS) publish();
+    },
+    clear() {
+      removeProgress(path);
+    },
+  };
+}
+
+function readProgress(path, now) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > 256) return;
+    const data = Buffer.alloc(256);
+    const size = readSync(fd, data);
+    const { run, phase, files, at } = JSON.parse(data.toString('utf8', 0, size));
+    if (
+      typeof run === 'string' &&
+      PRESERVED_COPY_ID.test(run) &&
+      phases.includes(phase) &&
+      Number.isSafeInteger(files) &&
+      files >= 0 &&
+      Number.isSafeInteger(at) &&
+      at <= now &&
+      now - at < IDLE_MS
+    )
+      return { run, phase, files, at };
+  } catch {
+    // Older helpers and interrupted writes provide no evidence of progress.
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+export async function waitForDependencyProgress(
+  path,
+  operation,
+  acquire,
+  checkCancellation,
+  clock = performance,
+  now = Date.now,
+  log = console.log,
+) {
+  const start = clock.now();
+  let previous = readProgress(path, now());
+  let elapsed = 0;
+  let lastAdvance = 0;
+  let nextReport = REPORT_MS;
+  const summary = () =>
+    previous
+      ? previous.phase +
+        ', ' +
+        previous.files +
+        (previous.phase === 'activating' ? ' file operations' : ' files')
+      : 'progress unavailable';
+  log('Waiting for ' + operation + ' (90 seconds without progress, 30 minutes maximum)…');
+  while (elapsed < LIMIT_MS) {
+    checkCancellation();
+    const slice = Math.min(SAMPLE_MS, LIMIT_MS - elapsed, IDLE_MS - (elapsed - lastAdvance));
+    const status = await acquire(['-w', String(slice / 1000)]);
+    if (status !== 75) return status;
+    // Exit 75 means flock exhausted this entire slice.
+    elapsed = Math.max(elapsed + slice, clock.now() - start);
+    const current = readProgress(path, now());
+    // A competing waiter may acquire the lock first. A new run establishes
+    // a baseline, but only subsequent work by that owner extends the wait.
+    if (current && (!previous || (current.run !== previous.run && current.at > previous.at))) {
+      previous = current;
+    } else if (
+      current &&
+      current.run === previous.run &&
+      current.at > previous.at &&
+      (phases.indexOf(current.phase) > phases.indexOf(previous.phase) ||
+        (current.phase === previous.phase && current.files > previous.files))
+    ) {
+      previous = current;
+      lastAdvance = elapsed;
+    }
+    if (elapsed >= nextReport) {
+      log('Waiting for ' + operation + ' (' + Math.floor(elapsed / 1000) + 's, ' + summary() + ')');
+      nextReport += REPORT_MS;
+    }
+    if (elapsed - lastAdvance >= IDLE_MS || elapsed >= LIMIT_MS) break;
+  }
+  const reason = elapsed >= LIMIT_MS ? '30 minutes total' : '90 seconds without progress';
+  throw new Error(
+    'Timed out after ' +
+      reason +
+      ' waiting for ' +
+      operation +
+      '. Last observation: ' +
+      summary() +
+      '. Retry after the active operation finishes.',
+  );
 }

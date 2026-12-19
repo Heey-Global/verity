@@ -454,7 +454,15 @@ export interface ServerDeps {
    * client to take that echo for the truth.
    */
   invalidateProjectList?: () => void;
-  /** Best-effort image cleanup after a successful project soft-delete. */
+  /**
+   * The durable cleanup of deleted projects. It removes their resources, data
+   * and finally the row; without it the delete request removes the row itself.
+   * The routes hand it a way to remove sessions a delete left behind.
+   */
+  projectCleanup?: {
+    setSessionReaper(reaper: (projectId: string) => Promise<void>): void;
+  };
+  /** Best-effort image cleanup once a deleted project is hidden. */
   onProjectHidden?: (projectId: string) => Promise<void>;
   /** Durable audit trail (ADR 0028): project deletion and the admin read API. */
   audit?:

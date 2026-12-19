@@ -72,6 +72,25 @@ describe('ensureStarterProject', () => {
     expect(await store.listProjects({ includeHidden: true })).toHaveLength(1);
   });
 
+  // Deleting a project removes its row; the record that the starter existed
+  // stays, so a fresh install whose operator deleted it never gets it back.
+  it('does not recreate a starter project that was deleted for good', async () => {
+    const store = storeWith(createSealableSecretCipher());
+    const provision = vi.fn(async () => undefined);
+    const project = await ensureStarterProject({ store, provision, log });
+    if (project === undefined) throw new Error('starter project was not created');
+    await store.updateProjectState(project.id, 'absent');
+    await store.hideProject(project.id);
+    expect(await store.projectLifecycle.purgeDeletedProject(project.id, project.createdAt)).toBe(
+      true,
+    );
+    expect(await store.getStarterProjectId()).toBeNull();
+
+    expect(await ensureStarterProject({ store, provision, log })).toBeUndefined();
+    expect(provision).toHaveBeenCalledTimes(1);
+    expect(await store.listProjects({ includeHidden: true })).toHaveLength(0);
+  });
+
   // An upgraded server always has a master password; it must never grow a
   // project its operator did not ask for.
   it('leaves an installation with a master password alone', async () => {

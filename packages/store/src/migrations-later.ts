@@ -944,8 +944,30 @@ migrations['0275_knowledge_search'] = {
     await sql`drop table knowledge_search_files`.execute(db);
   },
 };
+migrations['0276_starter_project_survives_delete'] = {
+  // Deleting a project removes its row for good. The record that a fresh
+  // installation already created its starter project must outlive that row, or
+  // deleting the starter would bring it back on the next boot.
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table starter_project drop constraint starter_project_project_id_fkey`.execute(
+      db,
+    );
+    await sql`alter table starter_project alter column project_id drop not null`.execute(db);
+    await sql`alter table starter_project add constraint starter_project_project_id_fkey
+      foreign key (project_id) references projects(id) on delete set null`.execute(db);
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table starter_project drop constraint starter_project_project_id_fkey`.execute(
+      db,
+    );
+    await sql`delete from starter_project where project_id is null`.execute(db);
+    await sql`alter table starter_project alter column project_id set not null`.execute(db);
+    await sql`alter table starter_project add constraint starter_project_project_id_fkey
+      foreign key (project_id) references projects(id) on delete cascade`.execute(db);
+  },
+};
 
-migrations['0276_sandbox_repair_return_to_sleep'] = {
+migrations['0277_sandbox_repair_return_to_sleep'] = {
   async up(db: Kysely<unknown>): Promise<void> {
     await sql`alter table sandbox_repair_intents add column return_to_sleep boolean not null default false, add column sleeping_since timestamptz, add column sleep_fingerprint text`.execute(
       db,

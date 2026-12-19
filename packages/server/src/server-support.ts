@@ -142,6 +142,7 @@ export function startProjectRelayMigrationScheduler(
   let stopped = false;
   let running = false;
   const handoffRetryUntil = Date.now() + PROJECT_RELAY_HANDOFF_RETRY_WINDOW_MS;
+  let handoffFailureLogged = false;
   const scheduleNext = (): void => {
     if (stopped) return;
     const delay =
@@ -253,7 +254,19 @@ export function startProjectRelayMigrationScheduler(
           ),
       });
     } catch (err) {
-      log.warn({ err }, 'relay migration reconcile failed');
+      // Right after a start the outgoing Server or Docker may still hold what this
+      // pass needs, and the prompt retries would repeat the same failure every two
+      // seconds. Say it once with its reason; a failure that outlasts the handoff
+      // window is logged as a warning on every tick as before.
+      if (Date.now() >= handoffRetryUntil) log.warn({ err }, 'relay migration reconcile failed');
+      else if (handoffFailureLogged) log.debug({ err }, 'relay migration reconcile failed');
+      else {
+        handoffFailureLogged = true;
+        log.info(
+          { err },
+          'relay migration reconcile failed during the startup handoff; retrying every two seconds',
+        );
+      }
     } finally {
       running = false;
       scheduleNext();
