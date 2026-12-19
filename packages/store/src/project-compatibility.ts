@@ -33,7 +33,6 @@ export abstract class ProjectCompatibility extends GoogleConnectionCompatibility
     | 'reorderProjects'
     | 'hideProject'
     | 'deleteProject'
-    | 'purgeDeletedProject'
     | 'updateProjectState'
     | 'updateProjectSleepState'
     | 'recordProjectImageRef'
@@ -231,11 +230,6 @@ export abstract class ProjectCompatibility extends GoogleConnectionCompatibility
 
   async deleteProject(id: string): Promise<boolean> {
     return this.projectLifecycle.deleteProject(id);
-  }
-
-  /** See {@link ProjectLifecycleStore.purgeDeletedProject}. */
-  async purgeDeletedProject(id: string, createdAt: Date): Promise<boolean> {
-    return this.projectLifecycle.purgeDeletedProject(id, createdAt);
   }
 
   /**

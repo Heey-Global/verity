@@ -212,7 +212,6 @@ export interface ProjectSettingsStore extends EventStore {
 
 export interface ProjectDeleteStore extends EventStore {
   hideProject(projectId: string): Promise<boolean>;
-  purgeDeletedProject(projectId: string, createdAt: Date): Promise<boolean>;
 }
 
 /**

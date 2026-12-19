@@ -297,12 +297,7 @@ export function projectSettingsStore(store: EventStore): ProjectSettingsStore {
 }
 
 function hasProjectDeleteStore(store: EventStore): store is ProjectDeleteStore {
-  return (
-    'hideProject' in store &&
-    typeof store.hideProject === 'function' &&
-    'purgeDeletedProject' in store &&
-    typeof store.purgeDeletedProject === 'function'
-  );
+  return 'hideProject' in store && typeof store.hideProject === 'function';
 }
 
 export function projectDeleteStore(store: EventStore): ProjectDeleteStore {

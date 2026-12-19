@@ -197,7 +197,18 @@ for attempt in $(seq 1 90); do
   fi
   sleep 1
 done
-[[ "$cleanup_ready" == 1 ]] || { echo 'project Runner cleanup did not complete' >&2; exit 1; }
+if [[ "$cleanup_ready" != 1 ]]; then
+  echo 'project Runner cleanup did not complete' >&2
+  # The record holds only the project id, counters and a short reason.
+  server_exec sh -ec '
+    if test -e "$1"; then echo "Runner folder: present"; else echo "Runner folder: removed"; fi
+    test ! -e "$2" || node -e "
+      const r = JSON.parse(require(\"node:fs\").readFileSync(process.argv[1], \"utf8\"));
+      console.log(\"Cleanup record:\", JSON.stringify({ failures: r.failures, resourcesRemoved: r.resourcesRemoved ?? false, reason: r.reason ?? null }));
+    " "$2"
+  ' sh "$cleanup_runner" "$cleanup_pending" >&2 || true
+  exit 1
+fi
 cleanup_filters=(
   --filter "label=verity.project-id=$cleanup_target"
   --filter label=verity.component=storage-maintenance

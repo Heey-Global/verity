@@ -81,7 +81,9 @@ describe('ensureStarterProject', () => {
     if (project === undefined) throw new Error('starter project was not created');
     await store.updateProjectState(project.id, 'absent');
     await store.hideProject(project.id);
-    expect(await store.purgeDeletedProject(project.id, project.createdAt)).toBe(true);
+    expect(await store.projectLifecycle.purgeDeletedProject(project.id, project.createdAt)).toBe(
+      true,
+    );
     expect(await store.getStarterProjectId()).toBeNull();
 
     expect(await ensureStarterProject({ store, provision, log })).toBeUndefined();

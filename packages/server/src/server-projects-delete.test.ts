@@ -165,7 +165,7 @@ describe('DELETE /projects/:id', () => {
       warn,
       dataVolume: 'test-data',
       purgeProject: (projectId: string, createdAt: Date) =>
-        ctx.store.purgeDeletedProject(projectId, createdAt),
+        ctx.store.projectLifecycle.purgeDeletedProject(projectId, createdAt),
     };
     const cleanup = createPendingProjectCleanup(options);
     const deprovisioner = new DeprovisionerImpl(
@@ -336,7 +336,8 @@ describe('DELETE /projects/:id', () => {
       db: ctx.db,
       docker,
       warn: vi.fn(),
-      purgeProject: (projectId, createdAt) => ctx.store.purgeDeletedProject(projectId, createdAt),
+      purgeProject: (projectId, createdAt) =>
+        ctx.store.projectLifecycle.purgeDeletedProject(projectId, createdAt),
     });
     const deprovisioner = new DeprovisionerImpl(
       ctx.store,
@@ -407,7 +408,8 @@ describe('DELETE /projects/:id', () => {
       db: ctx.db,
       docker,
       warn: vi.fn(),
-      purgeProject: (projectId, createdAt) => ctx.store.purgeDeletedProject(projectId, createdAt),
+      purgeProject: (projectId, createdAt) =>
+        ctx.store.projectLifecycle.purgeDeletedProject(projectId, createdAt),
     });
     const pending = join(root, 'pending-project-cleanup', `${id}.json`);
     try {

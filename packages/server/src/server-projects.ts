@@ -788,9 +788,7 @@ export function installProjects(
       // — unless a session survived, which keeps it (and its id) until a retry.
       if (deps.projectCleanup === undefined) {
         try {
-          if (
-            !(await projectDeleteStore(deps.eventStore).purgeDeletedProject(id, project.createdAt))
-          )
+          if (!(await deps.eventStore.projectLifecycle.purgeDeletedProject(id, project.createdAt)))
             request.log.warn(
               { projectId: id },
               'deleted project row kept: a session survived or the project is not absent; deleting it again retries',

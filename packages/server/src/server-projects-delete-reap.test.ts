@@ -28,7 +28,8 @@ describe('project cleanup and the delete route', () => {
       db: ctx.db,
       docker,
       warn: vi.fn(),
-      purgeProject: (projectId, createdAt) => ctx.store.purgeDeletedProject(projectId, createdAt),
+      purgeProject: (projectId, createdAt) =>
+        ctx.store.projectLifecycle.purgeDeletedProject(projectId, createdAt),
     });
     const d = {
       deprovision: vi.fn(async (projectId: string): Promise<ProjectRecord> => {

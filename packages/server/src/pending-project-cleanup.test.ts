@@ -47,7 +47,8 @@ function cleanupFor(overrides: Parameters<typeof fakeDocker>[0] = {}) {
     root,
     warn,
     error,
-    purgeProject: (projectId, createdAt) => ctx.store.purgeDeletedProject(projectId, createdAt),
+    purgeProject: (projectId, createdAt) =>
+      ctx.store.projectLifecycle.purgeDeletedProject(projectId, createdAt),
   });
   return { cleanup, warn, error };
 }
@@ -224,10 +225,10 @@ describe('pending project cleanup', () => {
     await deletedProject(id, 0, 's-claimed');
     const project = await ctx.store.getProject(id);
     if (project === undefined) throw new Error('missing fixture project');
-    expect(await ctx.store.purgeDeletedProject(id, project.createdAt)).toBe(false);
+    expect(await ctx.store.projectLifecycle.purgeDeletedProject(id, project.createdAt)).toBe(false);
     await ctx.store.deleteSession('s-claimed');
-    expect(await ctx.store.purgeDeletedProject(id, new Date(0))).toBe(false);
-    expect(await ctx.store.purgeDeletedProject(id, project.createdAt)).toBe(true);
+    expect(await ctx.store.projectLifecycle.purgeDeletedProject(id, new Date(0))).toBe(false);
+    expect(await ctx.store.projectLifecycle.purgeDeletedProject(id, project.createdAt)).toBe(true);
     expect(await ctx.store.getProject(id)).toBeUndefined();
   });
 
