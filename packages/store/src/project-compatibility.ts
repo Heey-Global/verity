@@ -223,13 +223,7 @@ export abstract class ProjectCompatibility extends GoogleConnectionCompatibility
     return this.projectLifecycle.reorderProjects(ids);
   }
 
-  /**
-   * Soft-delete: mark a project hidden (`hidden_at = now()`) instead of dropping
-   * the row. Keeps the row — and its stable id/settings — so the
-   * GitHub-installation sync's re-upsert can't resurrect it (the sync leaves
-   * `hidden_at` untouched; only an explicit restore clears it). Idempotent: a
-   * second hide just refreshes the timestamp. Returns whether a row matched.
-   */
+  /** See {@link ProjectLifecycleStore.hideProject}. */
   async hideProject(id: string): Promise<boolean> {
     return this.projectLifecycle.hideProject(id);
   }

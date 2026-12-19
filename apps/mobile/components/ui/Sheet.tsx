@@ -20,6 +20,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Icon, type IconName } from '../Icon';
 import { Button } from './Button';
 import { Group, ToggleRow } from './Card';
+import { tint } from './tint';
 
 // How far the sheet has to be dragged down before letting go closes it.
 const DISMISS_DISTANCE = 80;
@@ -222,6 +223,7 @@ export function ConfirmSheet({
   message,
   confirmLabel,
   destructive = false,
+  icon,
   option,
   onConfirm,
   onCancel,
@@ -234,11 +236,15 @@ export function ConfirmSheet({
   /** A verb: "Turn off", "Remove key". */
   confirmLabel: string;
   destructive?: boolean;
+  /** A badge beside the message for a consequence that must not be read past,
+   *  such as a permanent delete; drawn in the warning tone when destructive. */
+  icon?: IconName | undefined;
   /** One switch below the message for a choice that goes with the action. */
   option?: ConfirmOption & { value: boolean; onValueChange: (value: boolean) => void };
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }) {
+  const { theme } = useUnistyles();
   // `running` follows the action, not visibility: a sheet reopened while its
   // previous action is still pending shows the spinner until that settles.
   const [running, setRunning] = useState(false);
@@ -291,7 +297,30 @@ export function ConfirmSheet({
         </View>
       }
     >
-      <Text style={styles.message}>{message}</Text>
+      {icon ? (
+        <View style={styles.warning}>
+          <View
+            style={[
+              styles.warningBadge,
+              {
+                backgroundColor: tint(
+                  destructive ? theme.colors.attention : theme.colors.textMuted,
+                  'neutral',
+                ),
+              },
+            ]}
+          >
+            <Icon
+              name={icon}
+              size={24}
+              color={destructive ? theme.colors.attention : theme.colors.textMuted}
+            />
+          </View>
+          <Text style={[styles.message, styles.warningMessage]}>{message}</Text>
+        </View>
+      ) : (
+        <Text style={styles.message}>{message}</Text>
+      )}
       {option ? (
         <Group>
           <ToggleRow
@@ -319,6 +348,7 @@ export type ConfirmRequest = {
   message: string;
   confirmLabel: string;
   destructive?: boolean;
+  icon?: IconName;
   option?: ConfirmOption;
   /**
    * Asked right after another sheet was closed: it appears once that sheet has
@@ -360,6 +390,7 @@ export function useConfirm(): [(request: ConfirmRequest) => void, ReactNode] {
         message={request.message}
         confirmLabel={request.confirmLabel}
         destructive={request.destructive ?? false}
+        icon={request.icon}
         {...(request.option
           ? { option: { ...request.option, value: chosen, onValueChange: setChosen } }
           : {})}
@@ -417,6 +448,15 @@ const styles = StyleSheet.create((theme) => ({
   },
   footer: { paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.lg },
   message: { ...theme.typography.body, color: theme.colors.textMuted },
+  warning: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md },
+  warningBadge: {
+    width: 48,
+    height: 48,
+    borderRadius: theme.radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  warningMessage: { flex: 1 },
   confirmButtons: { flexDirection: 'row', gap: theme.spacing.sm },
   confirmButton: { flex: 1 },
 }));

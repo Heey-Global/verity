@@ -346,33 +346,31 @@ describe('project settings index — destinations', () => {
   it('pops back to the existing overview after deleting a project', async () => {
     const deleteProject = jest.fn().mockResolvedValue({ projectId: 'p/1' });
     mockCreateVerityClient.mockReturnValue(makeClient({ deleteProject }));
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
-      buttons?.find((button) => button.text === 'Delete')?.onPress?.();
-    });
     await render(<ProjectSettingsIndexScreen />);
 
     await fireEvent.press(await screen.findByLabelText(/^Delete project(,|$)/));
+    await fireEvent.press(await screen.findByLabelText(/^Delete(,|$)/));
 
     await waitFor(() => expect(deleteProject).toHaveBeenCalledWith('p/1'));
     await waitFor(() => expect(mockDismissTo).toHaveBeenCalledWith('/'));
     expect(mockReplace).not.toHaveBeenCalledWith('/');
-    alert.mockRestore();
   });
 
-  // The server deletes a project's sessions along with it, so the confirmation
-  // must not promise the operator that they survive somewhere in the list.
-  it('warns that the project sessions go with the project', async () => {
-    mockCreateVerityClient.mockReturnValue(makeClient({}));
-    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  // The server deletes a project's sessions, knowledge, secrets and settings for
+  // good, so the confirmation says so and promises nothing survives.
+  it('warns that everything in the project is permanently deleted', async () => {
+    const deleteProject = jest.fn();
+    mockCreateVerityClient.mockReturnValue(makeClient({ deleteProject }));
     await render(<ProjectSettingsIndexScreen />);
 
     await fireEvent.press(await screen.findByLabelText(/^Delete project(,|$)/));
 
-    const [title, message] = alert.mock.calls[0];
-    expect(title).toBe('Delete project?');
-    expect(message).toContain('sessions and their history');
-    expect(message).not.toContain('stay in the list');
-    alert.mockRestore();
+    expect(
+      await screen.findByText('Sessions, knowledge, secrets and settings are permanently deleted.'),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(/^Delete .+\?$/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByLabelText(/^Cancel(,|$)/));
+    expect(deleteProject).not.toHaveBeenCalled();
   });
 });
 

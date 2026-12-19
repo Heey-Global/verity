@@ -17,8 +17,8 @@ export class StarterProjectStore {
 
   /**
    * Record the starter project a fresh installation created for itself. Only the
-   * first call wins; the record keeps pointing at that project after it is
-   * deleted (projects are soft-deleted), so it is never recreated.
+   * first call wins; the record outlives the project when it is deleted (its
+   * id becomes NULL), so it is never recreated.
    */
   async recordStarterProject(projectId: string): Promise<boolean> {
     const result = await this.db
@@ -40,7 +40,7 @@ export class StarterProjectStore {
         .selectFrom('starter_project')
         .select('project_id')
         .executeTakeFirst();
-      if (recorded) {
+      if (recorded?.project_id != null) {
         const existing = await tx
           .selectFrom('projects')
           .selectAll()
@@ -123,7 +123,8 @@ export class StarterProjectStore {
       .execute();
   }
 
-  async getStarterProjectId(): Promise<string | undefined> {
+  /** `undefined`: never created; `null`: created and since deleted. */
+  async getStarterProjectId(): Promise<string | null | undefined> {
     const row = await this.db.selectFrom('starter_project').select('project_id').executeTakeFirst();
     return row?.project_id;
   }

@@ -23,6 +23,7 @@ import { projectRelayContainerName } from './project-relay-identity.js';
 import { fakeDocker } from './provisioner.test-helper.js';
 import { projectNodeModulesVolumeName, sandboxPersonTag } from './sandbox-identity.js';
 import { buildServer } from './server.js';
+import { listedInProjectCollection } from './server-support.js';
 
 describe('DELETE /projects/:id', () => {
   function fakeDeprovisioner() {
@@ -47,6 +48,17 @@ describe('DELETE /projects/:id', () => {
         stateChangedAt: new Date('2026-06-26T00:00:00.000Z'),
       })),
     };
+  }
+
+  /** Like the real one, it leaves the project `absent` behind. */
+  function absentDeprovisioner() {
+    const d = fakeDeprovisioner();
+    d.deprovision.mockImplementation(async (projectId: string) => {
+      const project = await ctx.store.updateProjectState(projectId, 'absent');
+      if (project === undefined) throw new Error('missing fixture project');
+      return project;
+    });
+    return d;
   }
 
   it('resumes permission and volume cleanup after deletion and restart', async () => {
@@ -146,7 +158,15 @@ describe('DELETE /projects/:id', () => {
       },
     });
     const warn = vi.fn();
-    const options = { root, db: ctx.db, docker, warn, dataVolume: 'test-data' };
+    const options = {
+      root,
+      db: ctx.db,
+      docker,
+      warn,
+      dataVolume: 'test-data',
+      purgeProject: (projectId: string, createdAt: Date) =>
+        ctx.store.projectLifecycle.purgeDeletedProject(projectId, createdAt),
+    };
     const cleanup = createPendingProjectCleanup(options);
     const deprovisioner = new DeprovisionerImpl(
       ctx.store,
@@ -311,7 +331,14 @@ describe('DELETE /projects/:id', () => {
         throw new Error('volume is in use');
       },
     });
-    const cleanup = createPendingProjectCleanup({ root, db: ctx.db, docker, warn: vi.fn() });
+    const cleanup = createPendingProjectCleanup({
+      root,
+      db: ctx.db,
+      docker,
+      warn: vi.fn(),
+      purgeProject: (projectId, createdAt) =>
+        ctx.store.projectLifecycle.purgeDeletedProject(projectId, createdAt),
+    });
     const deprovisioner = new DeprovisionerImpl(
       ctx.store,
       ctx.db,
@@ -333,7 +360,13 @@ describe('DELETE /projects/:id', () => {
       cleanup.canRestore,
       cleanup.cleanWithoutRecord,
     );
-    const a = buildServer({ eventStore: ctx.store, bus, conductor, deprovisioner });
+    const a = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      deprovisioner,
+      projectCleanup: cleanup,
+    });
     try {
       await ctx.store.upsertProject({
         id,
@@ -370,7 +403,14 @@ describe('DELETE /projects/:id', () => {
     };
     const removeVolume = vi.fn(async () => {});
     const { client: docker } = fakeDocker({ listVolumes: async () => [volume], removeVolume });
-    const cleanup = createPendingProjectCleanup({ root, db: ctx.db, docker, warn: vi.fn() });
+    const cleanup = createPendingProjectCleanup({
+      root,
+      db: ctx.db,
+      docker,
+      warn: vi.fn(),
+      purgeProject: (projectId, createdAt) =>
+        ctx.store.projectLifecycle.purgeDeletedProject(projectId, createdAt),
+    });
     const pending = join(root, 'pending-project-cleanup', `${id}.json`);
     try {
       await ctx.store.upsertProject({
@@ -507,7 +547,7 @@ describe('DELETE /projects/:id', () => {
     }
   });
 
-  it('purges the container and soft-deletes (hides) the store row', async () => {
+  it('purges the container and removes the store row with what cascades from it', async () => {
     await ctx.store.upsertProject({
       id: 'p-delete',
       owner: 'heey-global',
@@ -516,17 +556,22 @@ describe('DELETE /projects/:id', () => {
       state: 'active',
     });
     await ctx.store.createDevServer({ projectId: 'p-delete', name: 'Web' });
-    const d = fakeDeprovisioner();
+    const d = absentDeprovisioner();
     const a = buildServer({ eventStore: ctx.store, bus, conductor, deprovisioner: d });
     try {
       const res = await a.inject({ method: 'DELETE', url: '/projects/p-delete' });
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ projectId: 'p-delete' });
       expect(d.deprovision).toHaveBeenCalledWith('p-delete', { purge: true, deleting: true });
-      // Soft-delete: the row survives (hidden) so the installation-sync can't
-      // resurrect it, but it drops out of the picker's listProjects.
-      expect((await ctx.store.getProject('p-delete'))?.hiddenAt).toBeInstanceOf(Date);
-      expect(await ctx.store.listProjects()).toHaveLength(0);
+      // Without a cleanup queue nothing else is left to remove: the row goes now.
+      expect(await ctx.store.getProject('p-delete')).toBeUndefined();
+      expect(await ctx.store.listProjects({ includeHidden: true })).toHaveLength(0);
+      const devServers = await ctx.db
+        .selectFrom('dev_servers')
+        .select('project_id')
+        .where('project_id', '=', 'p-delete')
+        .execute();
+      expect(devServers).toHaveLength(0);
     } finally {
       await a.close();
     }
@@ -1353,20 +1398,24 @@ describe('DELETE /projects/:id', () => {
       containerName: 'dev-heey-global-verity',
       state: 'active',
     });
-    const d = fakeDeprovisioner();
+    const d = absentDeprovisioner();
     const a = buildServer({ eventStore: ctx.store, bus, conductor, deprovisioner: d });
     try {
       await a.inject({ method: 'DELETE', url: '/projects/p-resurrect' });
-      // Simulate the GitHub-installation sync re-upserting the still-installed
-      // repo (state='absent', no restore) — the whole bug this fix addresses.
+      // The GitHub-installation sync re-upserts the still-installed repo
+      // (state='absent', no restore). With the old row gone it finds nothing to
+      // revive: it caches a picker row under a new id that is not on Home.
       await ctx.store.upsertProject({
-        id: 'ignored-new-id',
+        id: 'p-resurrect-picker',
         owner: 'heey-global',
         repo: 'verity',
         containerName: 'dev-heey-global-verity',
         state: 'absent',
       });
-      expect(await ctx.store.listProjects()).toHaveLength(0); // stays gone
+      expect(await ctx.store.getProject('p-resurrect')).toBeUndefined();
+      const projects = await ctx.store.listProjects();
+      expect(projects.map((project) => project.id)).toEqual(['p-resurrect-picker']);
+      expect(projects.filter((project) => listedInProjectCollection(project))).toHaveLength(0);
     } finally {
       await a.close();
     }
@@ -1385,7 +1434,7 @@ describe('DELETE /projects/:id', () => {
     }
   });
 
-  it('hides absent projects without a deprovisioner', async () => {
+  it('removes absent projects without a deprovisioner or cleanup queue for good', async () => {
     await ctx.store.upsertProject({
       id: 'p-absent-delete',
       owner: 'heey-global',
@@ -1397,8 +1446,8 @@ describe('DELETE /projects/:id', () => {
     const res = await app.inject({ method: 'DELETE', url: '/projects/p-absent-delete' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ projectId: 'p-absent-delete' });
-    expect((await ctx.store.getProject('p-absent-delete'))?.hiddenAt).toBeInstanceOf(Date);
-    expect(await ctx.store.listProjects()).toHaveLength(0);
+    expect(await ctx.store.getProject('p-absent-delete')).toBeUndefined();
+    expect(await ctx.store.listProjects({ includeHidden: true })).toHaveLength(0);
   });
 
   it('503s active projects when no deprovisioner is configured', async () => {

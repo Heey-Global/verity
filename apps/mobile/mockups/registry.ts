@@ -33,6 +33,7 @@ import { networkSharesSpec } from './network-shares';
 import { openCodeUnifiedSpec } from './opencode-unified';
 import { meetingRecoverySpec } from './meeting-recovery';
 import { planCardSpec } from './plan-card';
+import { projectDeleteSpec } from './project-delete';
 import { projectInquiryApprovalSpec } from './project-inquiry-approval';
 import { projectNamesSpec } from './project-names';
 import { projectQASpec } from './project-qa';
@@ -53,6 +54,7 @@ import { knowledgeAnswersSpec } from './knowledge-answers';
 
 /** Every spec with mockups. A new spec folder is added here. */
 export const MOCKUP_SPECS: readonly MockupSpec[] = [
+  projectDeleteSpec,
   approvalCardsSpec,
   compactApprovalsSpec,
   chatSecretPasteSpec,

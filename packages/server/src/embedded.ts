@@ -552,6 +552,7 @@ export async function buildEmbeddedServer(
   let provisioner: ProvisionerImpl | undefined;
   let installProjectCleanup:
     ReturnType<typeof createEmbeddedProvisioning>['installProjectCleanup'] | undefined;
+  let projectCleanup: ReturnType<typeof createEmbeddedProvisioning>['projectCleanup'];
   let stopNativeEvidence: (() => void) | undefined;
   let buildStorage: BuildStorage | undefined;
   let dependencyCapacity: ReturnType<typeof createEmbeddedBuildStorage>['dependencyCapacity'];
@@ -745,63 +746,64 @@ export async function buildEmbeddedServer(
       config,
       eventStore,
     ));
-    ({ provisioner, deprovisioner, installProjectCleanup } = createEmbeddedProvisioning({
-      config,
-      dockerBaseUrl,
-      buildStorage,
-      imageReferences,
-      auditRecorder,
-      buildDiagnostics,
-      eventStore,
-      db,
-      docker,
-      defaultProjectImage,
-      projectTokenMint,
-      forgeRepositoryAccess,
-      githubForge,
-      secretRoot,
-      durableServerRoot,
-      ghTokenCapabilities,
-      forgeIdentity,
-      forgeProxyEnabled,
-      projectRelayControl,
-      claudeEgressIdentity,
-      claudeEgressServerName,
-      agentGatewayUrl,
-      projectSandboxLifecycleTelemetry,
-      withPreviewProjectMutation,
-      baseMintOpts,
-      devcontainerFeature,
-      signingCapabilities,
-      projectEgress,
-      hostCloneRoot: config.hostCloneRoot,
-      runtime: {
-        get log() {
-          return app.log;
+    ({ provisioner, deprovisioner, installProjectCleanup, projectCleanup } =
+      createEmbeddedProvisioning({
+        config,
+        dockerBaseUrl,
+        buildStorage,
+        imageReferences,
+        auditRecorder,
+        buildDiagnostics,
+        eventStore,
+        db,
+        docker,
+        defaultProjectImage,
+        projectTokenMint,
+        forgeRepositoryAccess,
+        githubForge,
+        secretRoot,
+        durableServerRoot,
+        ghTokenCapabilities,
+        forgeIdentity,
+        forgeProxyEnabled,
+        projectRelayControl,
+        claudeEgressIdentity,
+        claudeEgressServerName,
+        agentGatewayUrl,
+        projectSandboxLifecycleTelemetry,
+        withPreviewProjectMutation,
+        baseMintOpts,
+        devcontainerFeature,
+        signingCapabilities,
+        projectEgress,
+        hostCloneRoot: config.hostCloneRoot,
+        runtime: {
+          get log() {
+            return app.log;
+          },
+          get managedDevServerManager() {
+            return managedDevServerManager;
+          },
+          get localPreviewManager() {
+            return localPreviewManager;
+          },
+          get previewShareManager() {
+            return previewShareManager;
+          },
+          get runPendingCleanup() {
+            return runPendingCleanup;
+          },
+          get projectTurnReconciler() {
+            return projectTurnReconciler;
+          },
+          get listenerDiscovery() {
+            return listenerDiscovery;
+          },
+          get projectAgentGatewayIdentity() {
+            return projectAgentGatewayIdentity;
+          },
         },
-        get managedDevServerManager() {
-          return managedDevServerManager;
-        },
-        get localPreviewManager() {
-          return localPreviewManager;
-        },
-        get previewShareManager() {
-          return previewShareManager;
-        },
-        get runPendingCleanup() {
-          return runPendingCleanup;
-        },
-        get projectTurnReconciler() {
-          return projectTurnReconciler;
-        },
-        get listenerDiscovery() {
-          return listenerDiscovery;
-        },
-        get projectAgentGatewayIdentity() {
-          return projectAgentGatewayIdentity;
-        },
-      },
-    }));
+      }));
   }
 
   // Runner transport and the control plane share the event bus for live streams.
@@ -1287,6 +1289,7 @@ export async function buildEmbeddedServer(
       log: () => app.log,
     }),
     ...(deprovisioner !== undefined ? { deprovisioner } : {}),
+    ...(projectCleanup !== undefined ? { projectCleanup } : {}),
     // Per-project session worktree factory whose `refreshBase` fetch carries the
     // project-scoped token (only wired when the App-token mint + docker/clone-root
     // are configured — same guard as `refreshProjectToken`).

@@ -144,9 +144,9 @@ export interface ProjectUpsertInput {
   state: ProjectState;
   archived?: boolean;
   /** When `true`, an upsert that hits an existing (owner, repo) row clears its
-   *  `hidden_at` — the "re-add a previously deleted project" path (POST
-   *  /projects). The GitHub-installation sync omits it, so a re-sync never
-   *  un-hides an operator-removed project. */
+   *  `hidden_at` (POST /projects). A deleted project whose cleanup is queued
+   *  cannot be restored and the re-add gets a new id; once cleaned up its row
+   *  is gone. The GitHub-installation sync omits it. */
   restore?: boolean;
   /** Mark this repo as intentionally added to the project overview. Installation
    *  sync omits it so unadded `absent` repos stay picker-only. */

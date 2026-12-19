@@ -72,6 +72,13 @@ describe('buildControlPlane dependency forwarding', () => {
     expect(got.audit).toBe(audit);
   });
 
+  // Dropped here, the delete route removed the row itself and the cleanup worker
+  // skipped the record, leaving the project's Runner folder and data behind.
+  it('passes the deleted-project cleanup queue through', () => {
+    const projectCleanup = { setSessionReaper: vi.fn() };
+    expect(forward({ projectCleanup }).projectCleanup).toBe(projectCleanup);
+  });
+
   it('passes the Knowledge data root through to the session file routes', () => {
     const got = forward({ dataRoot: '/srv/verity' });
     expect(got.dataRoot).toBe('/srv/verity');
