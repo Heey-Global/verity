@@ -348,8 +348,13 @@ export async function withSleepingSessionGit<T>(
         ...(opts.maintenance ? ['-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0'] : []),
         ...args,
       ]).catch((error: unknown) => {
-        // A container that went away is never handed out again.
-        if (error instanceof SandboxUnavailableError) lease.retire();
+        // A container that went away, or one whose command ran into the timeout,
+        // is never handed out again.
+        if (
+          error instanceof SandboxUnavailableError ||
+          (error as { killed?: unknown } | null)?.killed === true
+        )
+          lease.retire();
         throw error;
       });
       commands.push(command);
@@ -370,7 +375,10 @@ interface QueryLease {
   retire(): void;
 }
 
-type QueryDocker = Pick<DockerClient, 'createContainer' | 'startContainer' | 'removeContainer'>;
+type QueryDocker = Pick<
+  DockerClient,
+  'createContainer' | 'startContainer' | 'removeContainer' | 'inspectContainer'
+>;
 
 async function createQueryContainer(
   docker: QueryDocker,
@@ -449,6 +457,7 @@ async function leaseQueryContainer(
   };
   const key = JSON.stringify(spec);
   let entry = projects.get(projectId);
+  const reused = entry !== undefined;
   if (entry && (entry.key !== key || Date.now() - entry.createdAt >= QUERY_REUSE_MS)) {
     retire(entry);
     entry = undefined;
@@ -489,6 +498,16 @@ async function leaseQueryContainer(
     current.users -= 1;
     retire(current);
     throw error;
+  }
+  // One that stopped outside the Server (OOM, daemon restart) is replaced before
+  // the read rather than failing it; an inspect is far cheaper than a container.
+  if (
+    reused &&
+    !(await sandboxIsRunning(() => docker.inspectContainer(current.name)).catch(() => false))
+  ) {
+    retire(current);
+    await release();
+    return leaseQueryContainer(docker, projectId, spec);
   }
   return { name: current.name, release, retire: () => retire(current) };
 }

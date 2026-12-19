@@ -168,11 +168,28 @@ it('never reuses a query container after an image change, past its age, or once 
   }
   expect(names()).toHaveLength(3);
 
+  // One that stopped outside the Server is replaced before the next read.
   gone = names()[2]!;
+  await git(['status']);
+  expect(docker.removeContainer).toHaveBeenCalledWith(gone);
+  expect(names()).toHaveLength(4);
+
+  // One that dies during a read fails that read and is not handed out again.
+  exec.mockImplementationOnce(async (_command, args) => {
+    gone = args[3]!;
+    throw new Error('No such container');
+  });
   await expect(git(['status'])).rejects.toBeInstanceOf(SandboxUnavailableError);
   expect(docker.removeContainer).toHaveBeenCalledWith(gone);
+
+  // So is one whose command ran into the timeout.
   await git(['status']);
-  expect(names()).toHaveLength(4);
+  const wedged = names().at(-1)!;
+  exec.mockRejectedValueOnce(Object.assign(new Error('timed out'), { killed: true }));
+  await expect(git(['status'])).rejects.toThrow('timed out');
+  expect(docker.removeContainer).toHaveBeenCalledWith(wedged);
+  await git(['status']);
+  expect(names().at(-1)).not.toBe(wedged);
 });
 
 it('keeps a query container until sibling commands of a failed read settle', async () => {
