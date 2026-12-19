@@ -751,7 +751,7 @@ function sharedReady(root, base, ignorePrivate = false) {
   }
   return false;
 }
-async function lock(path, operation, wait = true, progressPath) {
+async function lock(path, operation, wait = true, progressPath, checkCancellation) {
   mkdirSync(dirname(path), { recursive: true });
   // flock locks the shared open-file description. Children inherit descriptor 3,
   // retaining the lock even if the supervising helper is killed before they exit.
@@ -770,7 +770,13 @@ async function lock(path, operation, wait = true, progressPath) {
     let status = await acquire(['-n']);
     if (status === 75 && wait) {
       waitingSince = started;
-      if (progressPath) status = await waitForDependencyProgress(progressPath, operation, acquire);
+      if (progressPath)
+        status = await waitForDependencyProgress(
+          progressPath,
+          operation,
+          acquire,
+          checkCancellation,
+        );
       else {
         console.log(`Waiting up to 90 seconds for ${operation}…`);
         status = await acquire(['-w', '90']);
@@ -1215,11 +1221,14 @@ async function main(action, repository, root) {
     process.on(signal, handler);
     return [signal, handler];
   });
-  const checkInputs = () => {
+  const checkCancellation = () => {
     if (cancelled)
       throw new Error(
         `Dependency preparation interrupted (${cancelled}); no activation was published.`,
       );
+  };
+  const checkInputs = () => {
+    checkCancellation();
     if (identity(root) !== currentIdentity)
       throw new Error(
         'Dependency inputs changed during preparation; no ready receipt was published.',
@@ -1238,6 +1247,7 @@ async function main(action, repository, root) {
       'central preparation of these dependencies',
       true,
       progressPath,
+      checkCancellation,
     );
     progress = dependencyProgress(progressPath);
     progress.begin('preparing');

@@ -16,6 +16,7 @@ const { dependencyProgress, waitForDependencyProgress } = (await import(
     path: string,
     operation: string,
     acquire: (args: string[]) => Promise<number>,
+    checkCancellation: () => void,
     clock: { now: () => number },
     now: () => number,
     log: (message: string) => void,
@@ -31,7 +32,10 @@ describe('central dependency progress', () => {
     const now = () => time;
     const owner = dependencyProgress(path, now);
     const logs: string[] = [];
-    function wait(step: (elapsed: number) => number) {
+    function wait(
+      step: (elapsed: number) => number,
+      checkCancellation: () => void = () => undefined,
+    ) {
       return waitForDependencyProgress(
         path,
         'central preparation',
@@ -39,6 +43,7 @@ describe('central dependency progress', () => {
           time += Number(args[1]) * 1000;
           return step(time);
         },
+        checkCancellation,
         { now },
         now,
         (message) => logs.push(message),
@@ -46,6 +51,18 @@ describe('central dependency progress', () => {
     }
     return { path, owner, wait, logs, now };
   }
+  it('stops between lock attempts on cancellation', async () => {
+    const { wait, now } = simulation();
+    await expect(
+      wait(
+        () => 75,
+        () => {
+          if (now() >= 10000) throw new Error('interrupted');
+        },
+      ),
+    ).rejects.toThrow('interrupted');
+    expect(now()).toBe(10000);
+  });
   it('throttles writes while publishing new phases immediately', () => {
     const { path } = simulation();
     let time = 0;

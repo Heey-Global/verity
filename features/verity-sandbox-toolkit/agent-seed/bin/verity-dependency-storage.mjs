@@ -1425,6 +1425,7 @@ export async function waitForDependencyProgress(
   path,
   operation,
   acquire,
+  checkCancellation,
   clock = performance,
   now = Date.now,
   log = console.log,
@@ -1443,6 +1444,7 @@ export async function waitForDependencyProgress(
       : 'progress unavailable';
   log('Waiting for ' + operation + ' (90 seconds without progress, 30 minutes maximum)…');
   while (elapsed < LIMIT_MS) {
+    checkCancellation();
     const slice = Math.min(SAMPLE_MS, LIMIT_MS - elapsed, IDLE_MS - (elapsed - lastAdvance));
     const status = await acquire(['-w', String(slice / 1000)]);
     if (status !== 75) return status;
