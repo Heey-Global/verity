@@ -5,7 +5,12 @@ import { relative, isAbsolute } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { GitOutput } from './branches.js';
-import { DockerError, type DockerClient, type ContainerInspect } from './docker.js';
+import {
+  DockerError,
+  type ContainerInspect,
+  type ContainerSpec,
+  type DockerClient,
+} from './docker.js';
 import { containerPathFor, dockerHostFor } from './project-backend.js';
 
 const execFileAsync = promisify(execFile);
@@ -210,6 +215,19 @@ export async function sandboxIsRunning(inspect: SandboxInspect): Promise<boolean
   }
 }
 
+/**
+ * Read-only queries of a sleeping project share one container. Every git command
+ * used to create, start and remove its own gVisor container, which added up to
+ * about 100,000 containers a day on a server whose projects were mostly asleep.
+ * The shared one has the same isolation (no network, read-only root and /work, no
+ * capabilities); it goes 60 s after its last read, is not handed out once it is
+ * 5 min old, and its `sleep` ends after 15 min, so one a crashed Server left
+ * behind stops by itself and the stopped-container GC removes it.
+ */
+const QUERY_IDLE_MS = 60_000;
+const QUERY_REUSE_MS = 5 * 60_000;
+const QUERY_LIFETIME_SECONDS = 15 * 60;
+
 interface SleepingGitFallback {
   imageId: string;
   runtime: string;
@@ -280,9 +298,7 @@ export async function withSleepingSessionGit<T>(
     await opts.docker.pullImage(image);
   }
   if (!image) throw new Error('Metadata query image is unavailable');
-  const name = `verity-query-${randomUUID()}`;
-  await opts.docker.createContainer({
-    name,
+  const spec: Omit<ContainerSpec, 'name' | 'labels'> = {
     image,
     ...(opts.dataVolume
       ? {
@@ -298,7 +314,7 @@ export async function withSleepingSessionGit<T>(
       : { binds: [`${opts.hostRoot}:/work:${opts.maintenance ? 'rw' : 'ro'}`] }),
     user: parent.user || '1000:1000',
     entrypoint: ['sleep'],
-    command: [opts.maintenance ? '120' : 'infinity'],
+    command: [opts.maintenance ? '120' : String(QUERY_LIFETIME_SECONDS)],
     ...(opts.maintenance ? {} : { network: 'none' }),
     readOnlyRootfs: true,
     capDrop: ['ALL'],
@@ -312,20 +328,17 @@ export async function withSleepingSessionGit<T>(
     ...(parent.memorySwapBytes !== undefined ? { memorySwapBytes: parent.memorySwapBytes } : {}),
     ...(parent.nanoCpus ? { nanoCpus: parent.nanoCpus } : {}),
     ...(parent.pidsLimit ? { pidsLimit: parent.pidsLimit } : {}),
-    labels: {
-      'verity.project-id': opts.projectId,
-      'verity.session-id': name,
-      ...(opts.maintenance ? { 'verity.component': 'storage-maintenance' } : {}),
-    },
-  });
+  };
+  const lease = opts.maintenance
+    ? await maintenanceContainer(opts.docker, opts.projectId, spec)
+    : await leaseQueryContainer(opts.docker, opts.projectId, spec);
   const commands: Promise<string>[] = [];
   try {
-    await opts.docker.startContainer(name);
     const git = createSandboxGit({
-      containerName: name,
+      containerName: lease.name,
       hostRoot: opts.hostRoot,
       dockerBaseUrl: opts.dockerBaseUrl,
-      inspect: () => opts.docker.inspectContainer(name),
+      inspect: () => opts.docker.inspectContainer(lease.name),
       timeoutMs: 10_000,
       ...(opts.exec ? { exec: opts.exec } : {}),
     });
@@ -334,13 +347,147 @@ export async function withSleepingSessionGit<T>(
         '--no-optional-locks',
         ...(opts.maintenance ? ['-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0'] : []),
         ...args,
-      ]);
+      ]).catch((error: unknown) => {
+        // A container that went away is never handed out again.
+        if (error instanceof SandboxUnavailableError) lease.retire();
+        throw error;
+      });
       commands.push(command);
       return command;
     });
   } finally {
     // An operation may reject while sibling reads still use this sandbox.
     await Promise.allSettled(commands);
-    await opts.docker.removeContainer(name);
+    await lease.release();
   }
+}
+
+interface QueryLease {
+  name: string;
+  /** Called once every command of the operation has settled. */
+  release(): Promise<void>;
+  /** Stops handing the container out; it goes once its last user releases it. */
+  retire(): void;
+}
+
+type QueryDocker = Pick<DockerClient, 'createContainer' | 'startContainer' | 'removeContainer'>;
+
+async function createQueryContainer(
+  docker: QueryDocker,
+  projectId: string,
+  name: string,
+  spec: Omit<ContainerSpec, 'name' | 'labels'>,
+  maintenance: boolean,
+): Promise<void> {
+  await docker.createContainer({
+    ...spec,
+    name,
+    labels: {
+      'verity.project-id': projectId,
+      'verity.session-id': name,
+      ...(maintenance ? { 'verity.component': 'storage-maintenance' } : {}),
+    },
+  });
+  try {
+    await docker.startContainer(name);
+  } catch (error) {
+    await docker.removeContainer(name);
+    throw error;
+  }
+}
+
+/** Maintenance writes and fetches with network access: one container per operation. */
+async function maintenanceContainer(
+  docker: QueryDocker,
+  projectId: string,
+  spec: Omit<ContainerSpec, 'name' | 'labels'>,
+): Promise<QueryLease> {
+  const name = `verity-query-${randomUUID()}`;
+  await createQueryContainer(docker, projectId, name, spec, true);
+  return { name, release: () => docker.removeContainer(name), retire: () => undefined };
+}
+
+interface PooledQuery {
+  name: string;
+  /** Image, mount, isolation and limits: a change gets a new container. */
+  key: string;
+  createdAt: number;
+  /** Rejects with the original failure for every caller that waited on it. */
+  ready: Promise<void>;
+  started: Promise<boolean>;
+  users: number;
+  retired: boolean;
+  idle?: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** Per Docker client, so separate daemons (and test doubles) never share one. */
+const queryPools = new WeakMap<object, Map<string, PooledQuery>>();
+
+async function leaseQueryContainer(
+  docker: QueryDocker,
+  projectId: string,
+  spec: Omit<ContainerSpec, 'name' | 'labels'>,
+): Promise<QueryLease> {
+  let pool = queryPools.get(docker);
+  if (pool === undefined) {
+    pool = new Map();
+    queryPools.set(docker, pool);
+  }
+  const projects = pool;
+  const remove = async (entry: PooledQuery): Promise<void> => {
+    // One that never started was already removed by its creator.
+    if (await entry.started) await docker.removeContainer(entry.name).catch(() => undefined);
+  };
+  const retire = (entry: PooledQuery): void => {
+    if (entry.retired) return;
+    entry.retired = true;
+    if (projects.get(projectId) === entry) projects.delete(projectId);
+    if (entry.idle !== undefined) clearTimeout(entry.idle);
+    entry.idle = undefined;
+    if (entry.users === 0) void remove(entry);
+  };
+  const key = JSON.stringify(spec);
+  let entry = projects.get(projectId);
+  if (entry && (entry.key !== key || Date.now() - entry.createdAt >= QUERY_REUSE_MS)) {
+    retire(entry);
+    entry = undefined;
+  }
+  if (entry === undefined) {
+    const name = `verity-query-${randomUUID()}`;
+    // Concurrent callers wait for this one creation; a failed one is not reused.
+    const ready = createQueryContainer(docker, projectId, name, spec, false);
+    const created: PooledQuery = {
+      name,
+      key,
+      createdAt: Date.now(),
+      users: 0,
+      retired: false,
+      ready,
+      started: ready.then(
+        () => true,
+        () => false,
+      ),
+    };
+    projects.set(projectId, created);
+    entry = created;
+  }
+  const current = entry;
+  current.users += 1;
+  if (current.idle !== undefined) clearTimeout(current.idle);
+  current.idle = undefined;
+  const release = async (): Promise<void> => {
+    current.users -= 1;
+    if (current.users > 0) return;
+    if (current.retired) return remove(current);
+    current.idle = setTimeout(() => retire(current), QUERY_IDLE_MS);
+    current.idle.unref?.();
+  };
+  try {
+    await current.ready;
+  } catch (error) {
+    current.users -= 1;
+    retire(current);
+    throw error;
+  }
+  return { name: current.name, release, retire: () => retire(current) };
 }

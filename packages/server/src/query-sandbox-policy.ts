@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
- * Git reads against a sleeping project sandbox start a throwaway query container
+ * Git reads against a sleeping project sandbox start a query container
  * (`withSleepingSessionGit`). That is worth it when someone opens a session, but
  * not for speculative background refreshes: the session list polled them for every
  * retained worktree, which created and removed roughly one container per second
