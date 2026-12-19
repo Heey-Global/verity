@@ -148,6 +148,23 @@ describe('pending project cleanup', () => {
       .where('id', '=', 'p-reserved')
       .execute();
     await mkdir(join(root, 'knowledge', 'p-visible', 'insights'), { recursive: true });
+    // A delete whose teardown failed after staging leaves a record for a project
+    // that is still visible; the worker must not touch it.
+    const visible = await ctx.store.getProject('p-visible');
+    if (visible === undefined) throw new Error('missing fixture project');
+    await mkdir(join(root, 'pending-project-cleanup'), { recursive: true });
+    await writeFile(
+      join(root, 'pending-project-cleanup', 'p-visible.json'),
+      JSON.stringify({
+        projectId: 'p-visible',
+        createdAt: visible.createdAt.getTime(),
+        queuedAt: 0,
+        volumeCutoff: 0,
+        personTags: [],
+        failures: 0,
+        retryAt: 0,
+      }),
+    );
 
     const { cleanup } = cleanupFor();
     await cleanup.scan();
@@ -157,7 +174,7 @@ describe('pending project cleanup', () => {
       await ctx.db.selectFrom('projects').where('id', '=', 'p-reserved').select('id').execute(),
     ).toHaveLength(1);
     expect(await present(join(root, 'knowledge', 'p-visible', 'insights'))).toBe(true);
-    expect(await present(join(root, 'pending-project-cleanup', 'p-visible.json'))).toBe(false);
+    expect(await present(join(root, 'pending-project-cleanup', 'p-visible.json'))).toBe(true);
     expect(await present(join(root, 'pending-project-cleanup', 'p-reserved.json'))).toBe(false);
   });
 
