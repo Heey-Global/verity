@@ -687,45 +687,93 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     });
   });
 
+  /** Commits files on the default branch the allowlist is read from. */
+  function onTrunk(root: string, files: Record<string, string>): void {
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
+    for (const [file, body] of Object.entries(files)) commitFile(root, file, body, file);
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
+  }
+
+  const allowsLeak =
+    "[extend]\nuseDefault = true\n\n[[allowlists]]\npaths = ['''^config\\.env$''']\n";
+  const defaultsOnly = '[extend]\nuseDefault = true\n';
+
   it.each([
     '[extend]\npath = "rules.toml"\n',
     'extend.path = "rules.toml"\n',
-    '[EXTEND]\nPath = "../../../rules.toml"\n',
-    'extend.PATH = "/tmp/rules.toml"\n',
+    '[EXTEND]\nPath = "rules.toml"\n',
     'extend = { path = "rules.toml" }\n',
-    '[ extend ]\npath = "rules.toml"\n',
+    "[ extend ]\npath = 'rules.toml'\n",
+    '[\'extend\']\npath = "./rules.toml"\n',
     'extend.\'path\' = "rules.toml"\n',
-    'extend = { \'path\' = "rules.toml" }\n',
-    'extend."p\\u0061th" = "rules.toml"\n',
-    '[\'extend\']\npath = "rules.toml"\n',
     '[extend]\r\npath = "rules.toml"\r\n',
-    'x = """\n[y]\n"""\nextend.path = "rules.toml"\n',
-    '[extend]\ndisabledRules = ["""\n[x]\n"""]\npath = "rules.toml"\n',
-    '[extend]\npath = "/tmp/rules.toml"\n',
-    '[extend]\npath = "../../../rules.toml"\n',
-    // Fails closed on purpose: a rule-level path filter is refused as well.
-    "[[rules]]\nid = 'x'\nregex = '''x'''\npath = '''^a$'''\n",
-  ])('refuses a policy config that extends another file: %j', (config) => {
+  ])('reads an extended rules file from the default branch: %j', (config) => {
+    const root = repo();
+    const { base } = leak(root);
+    onTrunk(root, { '.gitleaks.toml': config, 'rules.toml': allowsLeak });
+
+    // Only the default branch has rules.toml; its allowlist clears the leak.
+    expect(run(scan, ['range', base], root, policy).status).toBe(0);
+  });
+
+  it('ignores the working-tree copy of an extended rules file', () => {
+    const root = repo();
+    const { base } = leak(root);
+    onTrunk(root, {
+      '.gitleaks.toml': '[extend]\npath = "rules.toml"\n',
+      'rules.toml': defaultsOnly,
+    });
+    writeFileSync(join(root, 'rules.toml'), allowsLeak);
+
+    expect(run(scan, ['range', base], root, policy).status).toBe(1);
+  });
+
+  it('holds a branch change to an extended rules file until a person approved it', () => {
+    const root = repo();
+    // The branch forks from a default branch that already extends rules.toml.
+    commitFile(root, '.gitleaks.toml', '[extend]\npath = "rules.toml"\n', 'config');
+    commitFile(root, 'rules.toml', defaultsOnly, 'rules');
+    const { base } = leak(root);
+    commitFile(root, 'rules.toml', allowsLeak, 'widen rules');
+
+    const held = run(scan, ['range', base], root, policy);
+    expect(held.status).toBe(4);
+    expect(held.stderr).toContain('rules.toml');
+    const id = /confirm-allowlist ([0-9a-f]{40})/.exec(held.stderr as string)?.[1];
+    expect(run(scan, ['confirm-allowlist', id!], root, policy).status).toBe(0);
+    expect(run(scan, ['range', base], root, policy).status).toBe(0);
+  });
+
+  it.each([
+    ['an absolute path', '[extend]\npath = "/tmp/rules.toml"\n', {}],
+    ['a path outside the repository', '[extend]\npath = "../rules.toml"\n', {}],
+    ['an escaped path', 'extend.path = "rul\\u0065s.toml"\n', {}],
+    ['a multi-line string', '[extend]\npath = """rules.toml"""\n', {}],
+    ['a file the branch lacks', '[extend]\npath = "missing.toml"\n', {}],
+    [
+      'a chained extend',
+      '[extend]\npath = "rules.toml"\n',
+      { 'rules.toml': '[extend]\npath = "more.toml"\n', 'more.toml': defaultsOnly },
+    ],
+  ])('refuses a config that extends %s', (_case, config, files) => {
     const root = repo();
     const base = rev(root);
     execFileSync('git', ['-C', root, 'branch', 'trunk']);
-    execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
-    commitFile(root, '.gitleaks.toml', config, 'extend');
-    execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
+    onTrunk(root, { '.gitleaks.toml': config, ...files });
     commitFile(root, 'more.txt', 'more\n', 'more');
-    // The extended file exists in the working tree, where a branch could edit it.
-    writeFileSync(join(root, 'rules.toml'), '[extend]\nuseDefault = true\n');
 
     const result = run(scan, ['range', base], root, policy);
     expect(result.status).toBe(2);
-    expect(result.stderr).toContain('[extend] path');
+    expect(result.stderr).toMatch(/cannot pin|does not contain|chained extends/);
   });
 
   it.each([
     '[extend]\nuseDefault = true\ndisabledRules = ["generic-api-key"]\n',
     'extend = { useDefault = true, disabledRules = ["a", "b"] }\n',
     "[extend]\nuseDefault = true\n\n[[allowlists]]\npaths = ['''^docs/fixtures\\.json$''']\n",
-  ])('accepts a policy config that only extends the default rules: %j', (config) => {
+    "[extend]\nuseDefault = true\n\n[[rules]]\nid = 'x'\nregex = '''x'''\npath = '''^a$'''\n",
+    "[extend]\nuseDefault = true\n\n[[allowlists]]\ndescription = \"fixture path\"\npaths = ['''^a$''']\n",
+  ])('accepts a policy config without an extended file: %j', (config) => {
     const root = repo();
     const base = rev(root);
     execFileSync('git', ['-C', root, 'branch', 'trunk']);
