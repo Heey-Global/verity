@@ -3194,10 +3194,17 @@ export const SessionChat = memo(function SessionChat({
   // retracted turn is GONE from the queue by then, so its text would be lost if not
   // surfaced — when a draft is already in progress, prepend the retracted text (with a
   // blank line) rather than clobbering what the operator typed.
+  const { answeredPlan, answerPlan, restoreAnswers } = usePlanAnswers(
+    sessionId,
+    planningRevision,
+    sendTurn,
+    scrollToLatest,
+  );
   const onRetractWaiting = useCallback(
     (id: string) => {
       void cancelWaiting(id).then((restored) => {
         if (restored === undefined) return;
+        restoreAnswers([restored]);
         setDraft(draft.trim().length > 0 ? `${restored.prompt}\n\n${draft}` : restored.prompt);
         if (restored.attachments) {
           setAttachments((current) => [...restored.attachments!, ...current]);
@@ -3205,7 +3212,7 @@ export const SessionChat = memo(function SessionChat({
         focusInput();
       });
     },
-    [cancelWaiting, setDraft, focusInput, draft],
+    [restoreAnswers, cancelWaiting, setDraft, focusInput, draft],
   );
   const onDismissPendingEcho = useCallback(
     (id: string) => {
@@ -3216,13 +3223,11 @@ export const SessionChat = memo(function SessionChat({
     },
     [dismissPending, setDraft, focusInput, draft],
   );
-  // Every stop drops the pending backlog server-side, so whoever asked for it owes
-  // the operator their typed text back. Shared by Stop and by the force-release
-  // below — that one clears the same backlog, and losing it there would be worse,
-  // since a fenced session is exactly where prompts pile up.
+  // Stop and force-release both return queued messages to the composer.
   const restoreStoppedTurns = useCallback(
     (turns: RestoredQueuedTurn[]) => {
       if (turns.length === 0) return;
+      restoreAnswers(turns);
       const restored = turns.map((turn) => turn.prompt).join('\n\n');
       setDraft((current) => (current.trim().length > 0 ? `${restored}\n\n${current}` : restored));
       const restoredAttachments = turns.flatMap((turn) => turn.attachments ?? []);
@@ -3234,7 +3239,7 @@ export const SessionChat = memo(function SessionChat({
       }
       focusInput();
     },
-    [setDraft, setAttachments, focusInput],
+    [restoreAnswers, setDraft, setAttachments, focusInput],
   );
   const onStop = useCallback(() => {
     void cancel().then(restoreStoppedTurns);
@@ -3346,12 +3351,6 @@ export const SessionChat = memo(function SessionChat({
       },
     ]);
   }, [decidePermission, decidePlanning, planningRevision, session.pendingPermission]);
-  const { answeredPlan, answerPlan } = usePlanAnswers(
-    sessionId,
-    planningRevision,
-    sendTurn,
-    scrollToLatest,
-  );
   const actions = useMemo<SessionActions>(
     () => ({
       sendTurn: sendQuickReply,

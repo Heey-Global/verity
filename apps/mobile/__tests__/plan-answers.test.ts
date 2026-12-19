@@ -15,3 +15,14 @@ it('unpins only successfully submitted answers for the current plan', async () =
   await view.rerender(2);
   expect(view.result.current.answeredPlan).toBe(false);
 });
+
+it('restores a withdrawn answer without resetting unrelated questions', async () => {
+  const view = await renderHook(() => usePlanAnswers('s', 1, async () => true, jest.fn()));
+  await act(async () => view.result.current.answerPlan('Yes'));
+  await act(async () => view.result.current.restoreAnswers([{ prompt: 'Other' }]));
+  expect(view.result.current.answeredPlan).toBe(true);
+  await act(async () =>
+    view.result.current.restoreAnswers([{ prompt: 'Other' }, { prompt: 'Yes' }]),
+  );
+  expect(view.result.current.answeredPlan).toBe(false);
+});

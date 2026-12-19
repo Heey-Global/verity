@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 
 export function usePlanAnswers(
   sessionId: string,
@@ -6,15 +6,31 @@ export function usePlanAnswers(
   send: (answer: string) => Promise<boolean>,
   scroll: (force: boolean) => void,
 ) {
-  const [answered, setAnswered] = useState<{ sessionId: string; revision: number }>();
+  const [answered, setAnswered] = useState<{
+    sessionId: string;
+    revision: number;
+    answer: string;
+  }>();
   const answeredPlan = answered?.sessionId === sessionId && answered.revision === revision;
   function answerPlan(answer: string) {
     if (revision === undefined) return;
     void send(answer).then((accepted) => {
       if (!accepted) return;
-      setAnswered({ sessionId, revision });
+      setAnswered({ sessionId, revision, answer });
       scroll(true);
     });
   }
-  return { answeredPlan, answerPlan };
+  const restoreAnswers = useCallback(
+    (turns: readonly { prompt: string }[]) => {
+      setAnswered((current) =>
+        current?.sessionId === sessionId &&
+        current.revision === revision &&
+        turns.some((turn) => turn.prompt === current.answer)
+          ? undefined
+          : current,
+      );
+    },
+    [sessionId, revision],
+  );
+  return { answeredPlan, answerPlan, restoreAnswers };
 }
