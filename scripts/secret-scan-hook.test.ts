@@ -678,18 +678,31 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     });
   });
 
-  it('refuses a policy config that extends another file', () => {
+  it.each([
+    '[extend]\npath = "rules.toml"\n',
+    'extend.path = "rules.toml"\n',
+    'extend = { path = "rules.toml" }\n',
+  ])('refuses a policy config that extends another file: %j', (config) => {
     const root = repo();
     const base = rev(root);
     execFileSync('git', ['-C', root, 'branch', 'trunk']);
     execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
-    commitFile(root, '.gitleaks.toml', '[extend]\npath = "rules.toml"\n', 'extend');
+    commitFile(root, '.gitleaks.toml', config, 'extend');
     execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
     commitFile(root, 'more.txt', 'more\n', 'more');
 
     const result = run(scan, ['range', base], root, policy);
     expect(result.status).toBe(2);
     expect(result.stderr).toContain('[extend] path');
+  });
+
+  it('gates an allowlist change when run from a subdirectory', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+    mkdirSync(join(root, 'sub'));
+
+    expect(run(scan, ['range', base], join(root, 'sub'), policy).status).toBe(4);
   });
 
   it('rejects a malformed approval id and an unknown range', () => {
