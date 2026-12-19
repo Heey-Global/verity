@@ -22,6 +22,13 @@
 # The pre-push gate itself: the secret scan and the code review receipt. A
 # change that weakens these also removes the check that would have caught it.
 /agent-seed/                  @h-teske
+/features/verity-sandbox-toolkit/agent-seed/ @h-teske
+
+# What the secret scan is allowed to ignore. A branch can add exceptions here,
+# and the scan then lets the matching secret through.
+/.gitleaksignore              @h-teske
+/.gitleaks.toml               @h-teske
+/gitleaks.toml                @h-teske
 
 # The secret catalogue and its audit rules — what a brokered request is
 # allowed to resolve at all.

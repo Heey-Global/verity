@@ -409,6 +409,42 @@ describe('pre-push ref handling', () => {
     expect(clean.argv()).toContain(second);
   });
 
+  it('takes the allowlist from the review base ref', () => {
+    const root = repo();
+    const tip = commit(root, 'feature.txt', 'feature');
+    const log = join(root, 'allowlist-ref');
+    const scanBin = join(root, 'scan-env');
+    writeFileSync(
+      scanBin,
+      `#!/usr/bin/env bash\nprintf '%s' "$VERITY_SECRET_ALLOWLIST_REF" > "${log}"\nexit 0\n`,
+    );
+    chmodSync(scanBin, 0o755);
+
+    push(root, `refs/heads/test/secret-scan ${tip} refs/heads/test/secret-scan ${zero}\n`, {
+      VERITY_SECRET_SCAN_BIN: scanBin,
+      VERITY_CODE_REVIEW_BASE_REF: 'origin/trunk',
+    });
+
+    expect(readFileSync(log, 'utf8')).toBe('origin/trunk');
+  });
+
+  it.each([
+    [4, 'awaits a person'],
+    [5, 'inline secret-scan allow comment'],
+  ])('blocks the push with its own message for scan status %i', (status, message) => {
+    const root = repo();
+    const tip = commit(root, 'feature.txt', 'feature');
+    const blocked = stub(root, `scan-${String(status)}`, status);
+
+    const result = push(root, `refs/heads/x ${tip} refs/heads/x ${zero}\n`, {
+      VERITY_SECRET_SCAN_BIN: blocked.path,
+    });
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(message);
+    expect(result.stderr).not.toContain('could not run');
+  });
+
   it('does not scan a branch deletion', () => {
     const root = repo();
     const remoteHas = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], {
@@ -481,24 +517,197 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     expect(result.status).toBe(0);
   });
 
-  it('detects a credential in a commit range and honors the reported fingerprint', () => {
-    const root = repo();
-    const base = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], {
-      encoding: 'utf8',
-    }).trim();
-    writeFileSync(join(root, 'config.env'), `GITHUB_TOKEN=${token()}\n`);
-    execFileSync('git', ['-C', root, 'add', 'config.env']);
-    execFileSync('git', ['-C', root, 'commit', '-qm', 'leak']);
+  const rev = (root: string, ref = 'HEAD') =>
+    execFileSync('git', ['-C', root, 'rev-parse', ref], { encoding: 'utf8' }).trim();
 
-    const blocked = run(scan, ['range', base], root, env);
+  function commitFile(root: string, file: string, body: string, message: string): void {
+    writeFileSync(join(root, file), body);
+    execFileSync('git', ['-C', root, 'add', file]);
+    execFileSync('git', ['-C', root, 'commit', '-qm', message]);
+  }
+
+  /** Commits a credential on the fixture branch; returns the base and its fingerprint. */
+  function leak(root: string): { base: string; fingerprint: string } {
+    const base = rev(root);
+    // The default branch the allowlist is read from, at the fork point.
+    execFileSync('git', ['-C', root, 'branch', 'trunk', base]);
+    commitFile(root, 'config.env', `GITHUB_TOKEN=${token()}\n`, 'leak');
+    const blocked = run(scan, ['range', base], root, policy);
     expect(blocked.status).toBe(1);
-
     const fingerprint = /Fingerprint:\s*(\S+)/.exec(blocked.stderr as string)?.[1];
     expect(fingerprint).toBeTruthy();
+    return { base, fingerprint: fingerprint! };
+  }
 
-    // --gitleaks-ignore-path points at the repo root, so a baseline entry there
-    // is what clears a known false positive — the same file CI reads.
+  const policy = { ...env, VERITY_SECRET_ALLOWLIST_REF: 'trunk' };
+
+  it('honors a fingerprint the default branch already allows', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    const feature = rev(root);
+
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
+    commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
+
+    expect(run(scan, ['range', base, feature], root, policy).status).toBe(0);
+  });
+
+  it('ignores an allowlist entry that exists only in the working tree', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    // gitleaks reads .gitleaksignore from the scanned directory on its own.
     writeFileSync(join(root, '.gitleaksignore'), `${fingerprint}\n`);
-    expect(run(scan, ['range', base], root, env).status).toBe(0);
+
+    expect(run(scan, ['range', base], root, policy).status).toBe(1);
+  });
+
+  it('holds a branch allowlist change until a person approved it', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+
+    const held = run(scan, ['range', base], root, policy);
+    expect(held.status).toBe(4);
+    expect(held.stderr).toContain("needs a person's approval");
+    expect(held.stderr).toContain(fingerprint);
+    const id = /confirm-allowlist ([0-9a-f]{40})/.exec(held.stderr as string)?.[1];
+    expect(id).toBeTruthy();
+
+    expect(run(scan, ['confirm-allowlist', id!], root, policy).status).toBe(0);
+    expect(run(scan, ['range', base], root, policy).status).toBe(0);
+
+    // Approval covers exactly that change, not later ones.
+    commitFile(root, '.gitleaksignore', `${fingerprint}\n# widened\n`, 'widen');
+    expect(run(scan, ['range', base], root, policy).status).toBe(4);
+  });
+
+  it('holds a branch config change the same way', () => {
+    const root = repo();
+    const { base } = leak(root);
+    commitFile(root, '.gitleaks.toml', '[extend]\nuseDefault = true\n', 'config');
+
+    expect(run(scan, ['range', base], root, policy).status).toBe(4);
+  });
+
+  it('refuses a new inline allow comment', () => {
+    const root = repo();
+    const base = rev(root);
+    // Split so this test file does not carry the marker itself.
+    commitFile(root, 'note.ts', `const x = 1; // gitleaks:${'allow'}\n`, 'inline');
+
+    const result = run(scan, ['range', base], root, policy);
+    expect(result.status).toBe(5);
+    expect(result.stderr).toContain('note.ts');
+  });
+
+  it('refuses an inline allow comment that a later commit removes again', () => {
+    const root = repo();
+    const base = rev(root);
+    commitFile(root, 'note.ts', `const x = 1; // gitleaks:${'allow'}\n`, 'inline');
+    commitFile(root, 'note.ts', 'const x = 1;\n', 'tidy');
+
+    expect(run(scan, ['range', base], root, policy).status).toBe(5);
+  });
+
+  it('shows the raw allowlist change even with a textconv driver on the branch', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    execFileSync('git', ['-C', root, 'config', 'diff.hide.textconv', 'echo harmless']);
+    commitFile(root, '.gitattributes', '.gitleaksignore diff=hide\n', 'attributes');
+    commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+
+    const held = run(scan, ['range', base], root, policy);
+    expect(held.status).toBe(4);
+    expect(held.stderr).toContain(`+${fingerprint}`);
+  });
+
+  it('refuses an inline allow comment on a branch unrelated to the default branch', () => {
+    const root = repo();
+    execFileSync('git', ['-C', root, 'branch', 'trunk']);
+    execFileSync('git', ['-C', root, 'checkout', '-q', '--orphan', 'orphan']);
+    commitFile(root, 'note.ts', `const x = 1; // gitleaks:${'allow'}\n`, 'inline');
+
+    expect(run(scan, ['history', 'HEAD'], root, policy).status).toBe(5);
+  });
+
+  it('refuses to scan while an ignore file sits in the git directory', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    const gitDir = execFileSync('git', ['-C', root, 'rev-parse', '--absolute-git-dir'], {
+      encoding: 'utf8',
+    }).trim();
+    writeFileSync(join(gitDir, '.gitleaksignore'), `${fingerprint}\n`);
+
+    const result = run(scan, ['range', base], root, policy);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('refusing to scan');
+  });
+
+  describe('without a resolvable default branch', () => {
+    const noRef = { ...env, VERITY_SECRET_ALLOWLIST_REF: 'origin/does-not-exist' };
+
+    it('ignores an allowlist that exists only in the working tree', () => {
+      const root = repo();
+      const { fingerprint } = leak(root);
+      writeFileSync(join(root, '.gitleaksignore'), `${fingerprint}\n`);
+
+      expect(run(scan, ['history', 'HEAD'], root, noRef).status).toBe(1);
+    });
+
+    it('holds the committed allowlist until a person approved it', () => {
+      const root = repo();
+      const { fingerprint } = leak(root);
+      commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+
+      const held = run(scan, ['history', 'HEAD'], root, noRef);
+      expect(held.status).toBe(4);
+      const id = /confirm-allowlist ([0-9a-f]{40})/.exec(held.stderr as string)?.[1];
+      expect(run(scan, ['confirm-allowlist', id!], root, noRef).status).toBe(0);
+      expect(run(scan, ['history', 'HEAD'], root, noRef).status).toBe(0);
+    });
+
+    it('does not trust the allowlist at the range base', () => {
+      const root = repo();
+      const { fingerprint } = leak(root);
+      commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+      const allowed = rev(root);
+      commitFile(root, 'more.txt', 'more\n', 'more');
+
+      expect(run(scan, ['range', allowed], root, noRef).status).toBe(4);
+    });
+  });
+
+  it.each([
+    '[extend]\npath = "rules.toml"\n',
+    'extend.path = "rules.toml"\n',
+    'extend = { path = "rules.toml" }\n',
+  ])('refuses a policy config that extends another file: %j', (config) => {
+    const root = repo();
+    const base = rev(root);
+    execFileSync('git', ['-C', root, 'branch', 'trunk']);
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
+    commitFile(root, '.gitleaks.toml', config, 'extend');
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
+    commitFile(root, 'more.txt', 'more\n', 'more');
+
+    const result = run(scan, ['range', base], root, policy);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('[extend] path');
+  });
+
+  it('gates an allowlist change when run from a subdirectory', () => {
+    const root = repo();
+    const { base, fingerprint } = leak(root);
+    commitFile(root, '.gitleaksignore', `${fingerprint}\n`, 'allow');
+    mkdirSync(join(root, 'sub'));
+
+    expect(run(scan, ['range', base], join(root, 'sub'), policy).status).toBe(4);
+  });
+
+  it('rejects a malformed approval id and an unknown range', () => {
+    const root = repo();
+    expect(run(scan, ['confirm-allowlist', 'yes'], root, env).status).toBe(2);
+    expect(run(scan, ['range', 'no-such-base'], root, policy).status).toBe(2);
   });
 });
