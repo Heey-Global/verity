@@ -205,12 +205,16 @@ runtime snapshot, and deletes nothing outside its stated conditions.
 | Shared dependency files | Activation hardlinks every unchanged file of the sealed central inventory, executables included. Only npm command targets (`.bin` link targets and `bin` / `directories.bin` of a package manifest) and top-level receipts stay private copies, because npm resets their mode. The session sweep links existing byte-identical copies the same way. | `storageReclamation.worktrees.sharedDependencyBytes` |
 | Dependency trees without a provable original | An idle installation or a preserved recovery copy whose named central inventory is gone, and that no trusted proof vouches for, is removed once it has not changed for 14 days and was first seen at least 14 days earlier. A copy that differs from an existing original is kept. Before removal, a create-only log in `<data volume>/dependency-removals/` records size, file count and every path that exists only locally, only in the nearest inventory, or with a different type or size. | `storageReclamation.worktrees.unprovenRemovals` |
 | containerd leases | Every six hours the Server runs `ctr` from its own digest-pinned image in a helper container without network that mounts only the containerd socket. Leases without any label that are older than seven days are deleted; containerd then collects the content nothing else references. | `storageReclamation.maintenance.containerdLeases` |
-| Runner frame ledger | Hourly, rows of turns with a terminal frame, no running marker and no recovery fence are deleted once their newest frame is older than seven days. The walk follows the primary key in bounded batches. Transcripts, events and attachments are session history and are only deleted with their session. | `storageReclamation.maintenance.runnerFrames` |
+| Runner frame ledger | Hourly, rows of turns with a terminal frame, no running marker and no recovery fence are deleted once their newest frame is older than ten days, three days after the Runner supervisor removed the turn's frame file. The walk follows the primary key in bounded batches. Transcripts, events and attachments are session history and are only deleted with their session. | `storageReclamation.maintenance.runnerFrames` |
 | Devcontainer images | A protected build reuses its derived tag when the tag resolves to the image ID the Server recorded for its own successful build of the same project, tag and input hash. Image collection removes an untagged image only when its ID is recorded as a Verity build and no container or project references it, after one hour. Other untagged images are kept with the reason `unproven-untagged`. | `storageReclamation.lastGc` |
 | Runner turn directories | The Runner supervisor removes, hourly and in bounded passes, turn directories whose state is settled and unchanged for seven days, under the turn claim barrier and a free worker lock. | Supervisor `status` response, `turnRetention` |
 
 Postgres reuses the space of deleted rows for new rows but does not return it
 to the file system. The database stops growing instead of shrinking.
+
+This retention is independent of `VERITY_DEPENDENCY_PROOFS`: the proof mode
+decides only whether a verified proof may remove a tree early. A tree that a
+proof shows to differ from its original is never removed by the retention.
 
 A removal log is the only record of what an unprovable tree held. Keep the log
 directory with the data volume backup when you need to trace a local edit.

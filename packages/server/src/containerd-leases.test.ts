@@ -53,7 +53,7 @@ it('retires only unlabeled leases past the minimum age', () => {
   ).toEqual(['older', 'stale']);
 });
 
-function docker(outputs: string[], status = 0) {
+function docker(outputs: string[], status = 0, containers: string[] = []) {
   const commands: string[][] = [];
   const specs: Record<string, unknown>[] = [];
   return {
@@ -69,6 +69,7 @@ function docker(outputs: string[], status = 0) {
       waitContainer: vi.fn(async () => status),
       containerLogs: vi.fn(async () => outputs.shift() ?? ''),
       removeContainer: vi.fn(async () => {}),
+      listContainers: vi.fn(async () => containers.map((id) => ({ id, imageId: 'sha256:x' }))),
     },
   };
 }
@@ -101,7 +102,7 @@ it('lists, then deletes stale leases through a confined helper container', async
   // The helper sees the containerd socket and nothing else of the host.
   for (const spec of d.specs)
     expect(spec).toMatchObject({
-      binds: ['/run/containerd/containerd.sock:/run/containerd/containerd.sock'],
+      binds: ['/run/containerd:/run/containerd'],
       network: 'none',
       readOnlyRootfs: true,
       capDrop: ['ALL'],
@@ -178,3 +179,24 @@ it.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+// Docker's containerd image store holds a container's writable layer through an
+// unlabeled lease named after the container; deleting it would let containerd
+// collect that layer under a running or stopped container.
+it('never deletes the lease of an existing container, however old', async () => {
+  const id = 'c'.repeat(64);
+  const d = docker(
+    [`${id} 2026-09-01T00:00:00Z -\nstale 2026-10-20T10:55:38Z -\nTOTAL 2 2 3\n`, ''],
+    0,
+    [id],
+  );
+  const report = await sweepContainerdLeases({ docker: d.client as never, image: IMAGE, now: NOW });
+  expect(report.deleted).toBe(1);
+  expect(d.commands[1]?.slice(-1)).toEqual(['stale']);
+  const blind = docker(['stale 2026-10-20T10:55:38Z -\nTOTAL 1 1 1\n']);
+  blind.client.listContainers.mockRejectedValueOnce(new Error('daemon busy'));
+  expect(
+    await sweepContainerdLeases({ docker: blind.client as never, image: IMAGE, now: NOW }),
+  ).toMatchObject({ state: 'failed', deleted: 0 });
+  expect(blind.commands).toHaveLength(1);
+});

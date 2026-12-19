@@ -589,3 +589,31 @@ it('separates checkpoint failure from project names even with a full blocker lis
     expect((await history.snapshot())?.progress?.at(-1)?.stop).toBe('checkpoint');
     await runner.stop();
   }));
+// Continuation passes share their cycle's start. A cut-short pass that was
+// recorded first used to hide the pass that completed the same cycle.
+it('counts a cycle once and all of its removals across continuation passes', () =>
+  fixture(async (root) => {
+    const { sessions, history } = setup(root);
+    // The fixture report is a partial stand-in; change it the way passes do.
+    const report = sessions.lastReport as unknown as {
+      observedAt: string;
+      coverage?: { deferredProjects: number };
+      cycle: Record<string, unknown>;
+    };
+    const startedAt = new Date(Date.now() - 60_000).toISOString();
+    report.cycle = { ...report.cycle, startedAt };
+    report.coverage = { deferredProjects: 1 };
+    await history.record('sessions');
+    report.observedAt = new Date(Date.parse(report.observedAt) + 1000).toISOString();
+    delete report.coverage;
+    report.cycle = {
+      ...report.cycle,
+      worktreesRetired: 3,
+      dependenciesRemoved: 2,
+      dependencyBytesRemoved: 96,
+    };
+    await history.record('sessions');
+    expect((await history.snapshot())?.hours).toMatchObject([
+      { cycles: 1, removedTrees: 3, removedDependencies: 2, dependencyAllocation: 96 },
+    ]);
+  }));

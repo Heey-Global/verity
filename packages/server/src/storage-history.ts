@@ -64,6 +64,10 @@ const journal = z.object({
   progress: progressJournal.optional(),
   inventory: inventories.optional(),
   lastCycle: n.optional(),
+  /** Cumulative totals of `lastCycle` already counted, and whether it completed. */
+  lastCycleCounted: z
+    .object({ trees: n, dependencies: n, bytes: n, completed: z.boolean() })
+    .optional(),
   volume: z.string().max(120),
   droppedAt: n.optional(),
   hours: z.array(slot).max(720),
@@ -393,18 +397,38 @@ export class StorageHistory {
         row.passes = (row.passes ?? 0) + 1;
         row.partial = !session.completed;
         const cycle = Date.parse(session.cycle?.startedAt ?? session.observedAt);
-        if (session.finished && session.cycle && cycle > (state.lastCycle ?? 0)) {
+        // Continuation passes share their cycle's start and report its
+        // cumulative totals. Each finished pass adds only what grew since the
+        // last counted pass of the same cycle, and the cycle counts once, when
+        // a pass completes it: a cut-short pass must not hide the rest.
+        if (session.finished && session.cycle && cycle >= (state.lastCycle ?? 0)) {
+          const same = cycle === state.lastCycle;
+          const prior =
+            same && state.lastCycleCounted
+              ? state.lastCycleCounted
+              : { trees: 0, dependencies: 0, bytes: 0, completed: false };
+          const totals = {
+            trees: session.cycle.worktreesRetired,
+            dependencies: session.cycle.dependenciesRemoved,
+            bytes: session.cycle.dependencyBytesRemoved,
+          };
           state.lastCycle = cycle;
-          if (session.completed) {
+          if (session.completed && !prior.completed) {
             row.cycles++;
             row.cycleAt = session.endedAt ? Date.parse(session.endedAt) : now;
             row.firstCycleAt ??= row.cycleAt;
           }
-          row.removedTrees = (row.removedTrees ?? 0) + session.cycle.worktreesRetired;
+          row.removedTrees = (row.removedTrees ?? 0) + Math.max(0, totals.trees - prior.trees);
           row.removedDependencies =
-            (row.removedDependencies ?? 0) + session.cycle.dependenciesRemoved;
+            (row.removedDependencies ?? 0) + Math.max(0, totals.dependencies - prior.dependencies);
           row.dependencyAllocation =
-            (row.dependencyAllocation ?? 0) + session.cycle.dependencyBytesRemoved;
+            (row.dependencyAllocation ?? 0) + Math.max(0, totals.bytes - prior.bytes);
+          state.lastCycleCounted = {
+            trees: Math.max(totals.trees, prior.trees),
+            dependencies: Math.max(totals.dependencies, prior.dependencies),
+            bytes: Math.max(totals.bytes, prior.bytes),
+            completed: prior.completed || session.completed === true,
+          };
         }
       }
     }

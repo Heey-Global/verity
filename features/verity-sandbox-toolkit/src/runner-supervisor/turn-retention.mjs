@@ -16,10 +16,10 @@ import {
  * Every turn the Runner ever ran kept its directory — request, event frames,
  * attachments — so the runtime grew without bound. A settled turn's directory
  * only serves a replay of its frame file into the Server's `runner_frames`
- * ledger, and the Server prunes that ledger for settled turns after the same
- * seven days (packages/store/src/runner-frame-retention.ts). Past that point a
- * replay is no longer needed, and could no longer be deduplicated anyway, so the
- * directory is removed here once it has not changed for as long.
+ * ledger. The directory is removed here once it has not changed for seven
+ * days, while the Server keeps that ledger for ten
+ * (packages/store/src/runner-frame-retention.ts): a frame file never outlives
+ * the rows that deduplicate a replay of it.
  *
  * Only a proven settlement retires a turn. A missing or unreadable state, any
  * other status, a held worker lock, or a claim or package-cache inventory in
@@ -103,8 +103,8 @@ async function removeTree(path) {
 
 /** Newest modification of the directory itself and its top-level entries. */
 async function newestChange(turnDir) {
-  const directory = await opendir(turnDir);
   let newest = (await lstat(turnDir)).mtimeMs;
+  const directory = await opendir(turnDir);
   let entries = 0;
   try {
     for await (const entry of directory) {

@@ -327,10 +327,21 @@ export async function verifyMissingReference(
     usage: usage(),
   };
   (report.inventoryProofs ??= []).push(observation);
+  const changed = 'Dependency comparison inputs changed';
+  // Removal re-checks the inputs last: a reappearing inventory or a tracked
+  // installation makes the ordinary comparison responsible again.
+  const retire = {
+    ...tree,
+    confirm: async () => {
+      await tree.confirm();
+      if (await tree.inputsChanged()) throw new Error(changed);
+    },
+  };
   const unavailable = 'Dependency reference missing, comparison unavailable';
   const unproven = 'Dependency reference missing, no matching trusted proof';
   if (!config) {
-    await retireUnprovenInstallation(report, unavailable, undefined, tree);
+    if (await tree.inputsChanged()) throw new Error(changed);
+    await retireUnprovenInstallation(report, unavailable, undefined, retire);
     return undefined;
   }
   let bytes: number;
@@ -345,7 +356,7 @@ export async function verifyMissingReference(
       async () => {
         if (config.mode !== 'enforce') return;
         await tree.confirm();
-        if (await tree.inputsChanged()) throw new Error('Dependency comparison inputs changed');
+        if (await tree.inputsChanged()) throw new Error(changed);
       },
     );
   } catch (error) {
@@ -354,7 +365,9 @@ export async function verifyMissingReference(
         ? 'different'
         : 'unverified';
     if (observation.reason === 'different') throw new Error(unproven, { cause: error });
-    await retireUnprovenInstallation(report, unproven, error, tree);
+    if (error instanceof Error && error.message === changed) throw error;
+    if (await tree.inputsChanged()) throw new Error(changed, { cause: error });
+    await retireUnprovenInstallation(report, unproven, error, retire);
     return undefined;
   }
   observation.reason = 'verified';

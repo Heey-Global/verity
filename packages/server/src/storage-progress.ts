@@ -237,9 +237,13 @@ export function appendPass(log: Log, p: Pass, current: Scope | undefined, gap: n
       }
     }
   }
+  // One out-of-range value must not fail the whole history append: the
+  // record keeps its other observations and this pass is left out.
+  const parsed = pass.safeParse(p);
+  if (!parsed.success) return false;
   if (current) log.scopes[kind] = current;
   else delete log.scopes[kind];
-  log.passes.push(pass.parse(p));
+  log.passes.push(parsed.data);
   const same = log.passes.filter((q) => q.collector === kind);
   if (same.length > 32) log.passes.splice(log.passes.indexOf(same[0]!), 1);
   return true;

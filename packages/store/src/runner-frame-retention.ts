@@ -2,8 +2,13 @@ import { sql, type Kysely } from 'kysely';
 import { ABANDONED_TURN_FENCE_HASH } from './event-writes.js';
 import type { Database } from './schema.js';
 
-/** A settled turn's frames are kept this long before their rows are pruned. */
-export const RUNNER_FRAME_RETENTION_MS = 7 * 24 * 60 * 60_000;
+/**
+ * A settled turn's frames are kept this long before their rows are pruned. The
+ * Runner supervisor removes a settled turn's frame file after seven days; the
+ * ledger outlives it by a margin, so no file is left that could replay frames
+ * whose deduplication rows are gone.
+ */
+export const RUNNER_FRAME_RETENTION_MS = 10 * 24 * 60 * 60_000;
 
 export interface RunnerFramePrune {
   /** Turns examined in this batch, in primary-key order. */
@@ -59,19 +64,21 @@ export async function pruneSettledRunnerFrames(
       const deleted = await tx
         .deleteFrom('runner_frames')
         .where('turn_id', 'in', candidates)
-        .where(({ not, exists, selectFrom }) =>
-          not(
-            exists(
-              selectFrom('running_turns')
+        .where((eb) =>
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('running_turns')
                 .select('turn_id')
                 .whereRef('running_turns.turn_id', '=', 'runner_frames.turn_id'),
             ),
           ),
         )
-        .where(({ not, exists, selectFrom }) =>
-          not(
-            exists(
-              selectFrom('runner_frames as newer')
+        .where((eb) =>
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('runner_frames as newer')
                 .select('newer.turn_id')
                 .whereRef('newer.turn_id', '=', 'runner_frames.turn_id')
                 .where((eb) =>

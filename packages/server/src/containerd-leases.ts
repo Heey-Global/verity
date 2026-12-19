@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
 import type { DockerClient } from './docker.js';
 
 /**
@@ -24,7 +25,12 @@ import type { DockerClient } from './docker.js';
  * containerd socket, through the Docker access it already holds.
  */
 export const LEASE_MIN_AGE_MS = 7 * 24 * 60 * 60_000;
-export const CONTAINERD_SOCKET = '/run/containerd/containerd.sock';
+/**
+ * The host directory holding containerd's socket. The directory, not the
+ * socket, is mounted: Docker creates a missing bind source as a directory, and
+ * a directory where containerd expects its socket would break a later start.
+ */
+export const CONTAINERD_DIRECTORY = '/run/containerd';
 const NAMESPACE = 'moby';
 /** Lease ids per `ctr leases delete` call, well below argument limits. */
 const DELETE_CHUNK = 200;
@@ -89,7 +95,12 @@ export interface LeaseSweepReport {
 
 type Docker = Pick<
   DockerClient,
-  'createContainer' | 'startContainer' | 'waitContainer' | 'containerLogs' | 'removeContainer'
+  | 'createContainer'
+  | 'startContainer'
+  | 'waitContainer'
+  | 'containerLogs'
+  | 'removeContainer'
+  | 'listContainers'
 >;
 
 const SOCKET_IN_HELPER = '/run/containerd/containerd.sock';
@@ -114,7 +125,7 @@ async function helper(docker: Docker, image: string, socket: string, command: st
     name: `verity-containerd-leases-${randomUUID().slice(0, 8)}`,
     entrypoint: [command[0]!],
     command: command.slice(1),
-    binds: [`${socket}:${SOCKET_IN_HELPER}`],
+    binds: [`${socket}:${dirname(SOCKET_IN_HELPER)}`],
     // The socket is owned by root; nothing else of the host is visible.
     user: '0:0',
     network: 'none',
@@ -154,6 +165,7 @@ export async function sweepContainerdLeases(options: {
   image: string | undefined;
   now: number;
   dryRun?: boolean;
+  /** Host directory of the containerd socket. */
   socket?: string;
 }): Promise<LeaseSweepReport> {
   const report: LeaseSweepReport = {
@@ -173,7 +185,7 @@ export async function sweepContainerdLeases(options: {
     report.error = 'The Server image is not digest-pinned';
     return report;
   }
-  const socket = options.socket ?? CONTAINERD_SOCKET;
+  const socket = options.socket ?? CONTAINERD_DIRECTORY;
   try {
     const inventory = parseInventory(
       await helper(options.docker, options.image, socket, ['sh', '-c', INVENTORY]),
@@ -184,7 +196,16 @@ export async function sweepContainerdLeases(options: {
     report.snapshots = inventory.snapshots;
     const oldest = Math.min(...leases.filter((l) => l.labels.length === 0).map((l) => l.createdAt));
     report.oldestUnlabeledAt = Number.isFinite(oldest) ? new Date(oldest).toISOString() : null;
-    const doomed = planLeaseSweep(leases, options.now);
+    // With the containerd image store, Docker holds a container's writable
+    // layer through an unlabeled lease named after the container. Such a lease
+    // lives as long as the container, however old: never a candidate. Without
+    // a complete container inventory nothing is deleted.
+    if (!options.docker.listContainers) throw new Error('Container inventory unavailable');
+    const containers = new Set((await options.docker.listContainers()).map((c) => c.id));
+    const doomed = planLeaseSweep(
+      leases.filter((lease) => !containers.has(lease.id)),
+      options.now,
+    );
     if (options.dryRun) {
       report.deleted = doomed.length;
       return report;

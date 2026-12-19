@@ -169,3 +169,43 @@ it('keeps a preserved copy that differs from its existing original, however old'
   expect(existsSync(f.copy)).toBe(true);
   expect(existsSync(f.logs)).toBe(false);
 });
+
+// An inventory that reappears, or an installation that became tracked, makes
+// the ordinary comparison responsible again; the retention must not act.
+it('keeps an idle installation whose comparison inputs changed', async () => {
+  const { verifyMissingReference } = await import('./unproven-dependencies.js');
+  const f = await trees();
+  const later = Date.now() + UNPROVEN_RETENTION_MS + DAY;
+  const { lstat } = await import('node:fs/promises');
+  const stat = await lstat(f.tree);
+  let changed = true;
+  const tree = {
+    root: f.root,
+    logs: f.logs,
+    modules: f.tree,
+    identity: 'e'.repeat(64),
+    idleSince: Date.now() - UNPROVEN_RETENTION_MS - DAY,
+    reference: f.reference,
+    now: later,
+    signal,
+    dryRun: false,
+    rootStat: stat,
+    confirm: async () => {},
+    inputsChanged: async () => changed,
+  };
+  const report = { dependenciesRemoved: [] as string[] };
+  await expect(verifyMissingReference(report, undefined, tree)).rejects.toThrow(
+    'Dependency comparison inputs changed',
+  );
+  expect(existsSync(f.tree)).toBe(true);
+  // The inputs turn stale only once confirmation runs: still kept.
+  let calls = 0;
+  changed = false;
+  const late = { ...tree, inputsChanged: async () => ++calls > 1 };
+  await expect(verifyMissingReference(report, undefined, late)).rejects.toThrow('inputs changed');
+  expect(existsSync(f.tree)).toBe(true);
+  expect(existsSync(f.logs)).toBe(false);
+  changed = false;
+  expect(await verifyMissingReference(report, undefined, tree)).toBe(undefined);
+  expect(existsSync(f.tree)).toBe(false);
+});

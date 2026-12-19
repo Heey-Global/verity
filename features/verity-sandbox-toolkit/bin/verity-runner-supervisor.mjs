@@ -1397,8 +1397,8 @@ async function removeTree(path) {
   return bytes;
 }
 async function newestChange(turnDir) {
-  const directory = await opendir(turnDir);
   let newest = (await lstat3(turnDir)).mtimeMs;
+  const directory = await opendir(turnDir);
   let entries = 0;
   try {
     for await (const entry of directory) {

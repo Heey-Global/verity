@@ -196,3 +196,13 @@ describe('settled turn retention', () => {
     }
   });
 });
+
+// A frame file that outlives its deduplication rows would be ingested again as
+// new events on a replay. The supervisor must drop files well before the Server
+// prunes the ledger.
+it('removes turn files before the Server forgets their frames', async () => {
+  const { RUNNER_FRAME_RETENTION_MS } = await import('@verity/store');
+  expect(RUNNER_FRAME_RETENTION_MS - TURN_RETENTION_MS).toBeGreaterThanOrEqual(
+    2 * 24 * 60 * 60_000,
+  );
+});
