@@ -34,7 +34,7 @@ interface Entry {
   kind: 'file' | 'directory' | 'symlink' | 'other';
   size: number;
 }
-export interface TreeScan {
+interface TreeScan {
   entries: Map<string, Entry>;
   files: number;
   allocatedBytes: number;
@@ -45,7 +45,7 @@ export interface TreeScan {
 }
 
 /** Walks a tree without following links, bounded by entry count. */
-export async function scanTree(tree: string, signal: AbortSignal): Promise<TreeScan> {
+async function scanTree(tree: string, signal: AbortSignal): Promise<TreeScan> {
   const root = await lstat(tree);
   if (!root.isDirectory()) throw new Error('Dependency tree is not a directory');
   const scan: TreeScan = {
@@ -116,7 +116,7 @@ export const removalLog = z.object({
 export type RemovalLog = z.infer<typeof removalLog>;
 
 /** Type and size comparison; equal sizes say nothing about equal bytes. */
-export function deviations(local: TreeScan, reference: TreeScan | undefined) {
+function deviations(local: TreeScan, reference: TreeScan | undefined) {
   // Largest first, so a bounded sample names what mattered most.
   const ordered = [...local.entries].sort((a, b) => b[1].size - a[1].size);
   const result: RemovalLog['deviations'] = {
@@ -278,7 +278,7 @@ export interface UnprovenInstallation {
  * for: removed after the retention, logged against the project's own
  * installation, or kept by throwing `reason`.
  */
-export async function retireUnprovenInstallation(
+async function retireUnprovenInstallation(
   report: {
     unprovenRemovals?: UnprovenRemovals;
     dependenciesRemoved: string[];

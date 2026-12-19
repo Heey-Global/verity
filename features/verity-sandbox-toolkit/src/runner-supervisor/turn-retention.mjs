@@ -30,12 +30,12 @@ import {
  */
 export const TURN_RETENTION_MS = 7 * 24 * 60 * 60_000;
 /** Directories retired per pass; each one is a recursive removal. */
-export const TURN_RETENTION_MAX_REMOVALS = 64;
+const TURN_RETENTION_MAX_REMOVALS = 64;
 /** Turn states read per pass; the cursor carries the walk across passes. */
-export const TURN_RETENTION_MAX_INSPECTED = 512;
-export const TURN_RETENTION_INTERVAL_MS = 60 * 60_000;
+const TURN_RETENTION_MAX_INSPECTED = 512;
+const TURN_RETENTION_INTERVAL_MS = 60 * 60_000;
 /** First pass after start: recovery and adoption settle first. */
-export const TURN_RETENTION_INITIAL_DELAY_MS = 10 * 60_000;
+const TURN_RETENTION_INITIAL_DELAY_MS = 10 * 60_000;
 /** Bounds the byte measurement of one directory; a larger tree is still removed. */
 const MEASURE_MAX_ENTRIES = 100_000;
 /** A turn directory holds a handful of files; more is not a turn we recognize. */

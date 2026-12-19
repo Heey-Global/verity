@@ -30,7 +30,7 @@ export const LEASE_MIN_AGE_MS = 7 * 24 * 60 * 60_000;
  * socket, is mounted: Docker creates a missing bind source as a directory, and
  * a directory where containerd expects its socket would break a later start.
  */
-export const CONTAINERD_DIRECTORY = '/run/containerd';
+const CONTAINERD_DIRECTORY = '/run/containerd';
 const NAMESPACE = 'moby';
 /** Lease ids per `ctr leases delete` call, well below argument limits. */
 const DELETE_CHUNK = 200;
