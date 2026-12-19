@@ -1,0 +1,23 @@
+name: Pinned Gitleaks
+description: >-
+  Install the pinned gitleaks binary, verified by checksum, and put it on PATH.
+  The version matches the sandbox image so CI scans and the real-binary secret
+  scan tests behave like the pre-push gate.
+runs:
+  using: composite
+  steps:
+    - name: Install pinned Gitleaks
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=8.30.1
+        archive="$RUNNER_TEMP/gitleaks.tar.gz"
+        bin_dir="$RUNNER_TEMP/gitleaks-bin"
+        curl -fsSL --retry 5 --retry-all-errors \
+          -o "$archive" \
+          "https://github.com/gitleaks/gitleaks/releases/download/v${version}/gitleaks_${version}_linux_x64.tar.gz"
+        echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  '"$archive" \
+          | sha256sum --check --strict
+        mkdir -p "$bin_dir"
+        tar --no-same-owner -xzf "$archive" -C "$bin_dir" gitleaks
+        echo "$bin_dir" >> "$GITHUB_PATH"
