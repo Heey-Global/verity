@@ -28,6 +28,8 @@ import { basename, dirname, join, resolve, isAbsolute, relative } from 'node:pat
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  dependencyProgress,
+  waitForDependencyProgress,
   activationRecord,
   unchangedSince,
   recordActivation,
@@ -749,7 +751,7 @@ function sharedReady(root, base, ignorePrivate = false) {
   }
   return false;
 }
-async function lock(path, operation, wait = true) {
+async function lock(path, operation, wait = true, progressPath, checkCancellation) {
   mkdirSync(dirname(path), { recursive: true });
   // flock locks the shared open-file description. Children inherit descriptor 3,
   // retaining the lock even if the supervising helper is killed before they exit.
@@ -768,12 +770,21 @@ async function lock(path, operation, wait = true) {
     let status = await acquire(['-n']);
     if (status === 75 && wait) {
       waitingSince = started;
-      console.log(`Waiting up to 90 seconds for ${operation}…`);
-      status = await acquire(['-w', '90']);
-      if (status === 75)
-        throw new Error(
-          `Timed out after 90 seconds waiting for ${operation}. Retry after the active operation finishes.`,
+      if (progressPath)
+        status = await waitForDependencyProgress(
+          progressPath,
+          operation,
+          acquire,
+          checkCancellation,
         );
+      else {
+        console.log(`Waiting up to 90 seconds for ${operation}…`);
+        status = await acquire(['-w', '90']);
+        if (status === 75)
+          throw new Error(
+            `Timed out after 90 seconds waiting for ${operation}. Retry after the active operation finishes.`,
+          );
+      }
     }
     if (status === 75) {
       closeSync(fd);
@@ -1195,6 +1206,7 @@ async function main(action, repository, root) {
   );
   rootLockFd = unlockRoot.fd;
   let unlockIdentity;
+  let progress;
   let capacity;
   let storageLease;
   let stage;
@@ -1209,11 +1221,14 @@ async function main(action, repository, root) {
     process.on(signal, handler);
     return [signal, handler];
   });
-  const checkInputs = () => {
+  const checkCancellation = () => {
     if (cancelled)
       throw new Error(
         `Dependency preparation interrupted (${cancelled}); no activation was published.`,
       );
+  };
+  const checkInputs = () => {
+    checkCancellation();
     if (identity(root) !== currentIdentity)
       throw new Error(
         'Dependency inputs changed during preparation; no ready receipt was published.',
@@ -1226,10 +1241,16 @@ async function main(action, repository, root) {
         '.npmrc in ' + JSON.stringify(packagePath) + ' is ignored by Git and cannot be staged.',
       );
     currentIdentity = identity(root);
+    const progressPath = join(cacheRoot, currentIdentity + '.progress.json');
     unlockIdentity = await lock(
       join(cacheRoot, currentIdentity + '.lock'),
       'central preparation of these dependencies',
+      true,
+      progressPath,
+      checkCancellation,
     );
+    progress = dependencyProgress(progressPath);
+    progress.begin('preparing');
     checkInputs();
     if (ready(true)) {
       await verify();
@@ -1420,7 +1441,7 @@ async function main(action, repository, root) {
           !activationScope && !moduleProject && (await witnessInstallation(currentIdentity));
         // Let the filesystem clock advance before creating the witnessed root.
         if (proof) await delay(25);
-        const share = process.getuid?.() !== 0 && sealInventory(cache);
+        const share = process.getuid?.() !== 0 && sealInventory(cache, progress);
         const drifted = read(join(cache, 'sealed')) === 'v1' ? () => withdraw(cache) : undefined;
         const copied = { files: 0, bytes: 0 };
         const recorded = new Map();
@@ -1431,17 +1452,17 @@ async function main(action, repository, root) {
             throw new Error('Workspace dependency parent must stay inside the project.');
           const copy = candidate + '-workspace-' + workspaceCopies.length;
           workspaceCopies.push({ copy, destination });
-          shareTree(tree, copy, copied, drifted, share);
+          shareTree(tree, copy, copied, drifted, share, progress);
           rewire(root, copy, path + '/');
-          recorded.set(destination, dependencyFingerprint(copy));
+          recorded.set(destination, dependencyFingerprint(copy, undefined, undefined, progress));
         }
-        shareTree(join(cache, 'node_modules'), candidate, copied, drifted, share);
+        shareTree(join(cache, 'node_modules'), candidate, copied, drifted, share, progress);
         if (copied.files > 0)
           console.log(
             `Copied ${copied.files} private dependency files (${copied.bytes} allocated bytes); full-copy admission bound ${footprint.bytes} bytes.`,
           );
         rewire(root, candidate);
-        recorded.set(modules, dependencyFingerprint(candidate));
+        recorded.set(modules, dependencyFingerprint(candidate, undefined, undefined, progress));
         checkInputs();
         // Workspace-local packages take precedence over hoisted dependencies.
         // Preserve those trees too, even when the root receipt is already valid.
@@ -1658,7 +1679,7 @@ async function main(action, repository, root) {
       // Stage the same workspace command links that activation supplies when
       // npm omitted an executable whose build output does not exist yet.
       rewire(stage, join(stage, 'node_modules'));
-      sealInventory(stage);
+      sealInventory(stage, progress);
       const publication = await lock(
         join(cacheRoot, 'publication.lock'),
         'central dependency publication',
@@ -1685,7 +1706,7 @@ async function main(action, repository, root) {
         const deadline = performance.now() + 65_000;
         await snapshotSlot(cacheRoot, currentIdentity, outgoingIdentities, deadline);
         // Under the publication lock, so no other inventory is retired meanwhile.
-        const reused = dedupeInventory(stage, cacheRoot, currentIdentity);
+        const reused = dedupeInventory(stage, cacheRoot, currentIdentity, progress);
         if (reused.files > 0)
           console.log(
             `Shared ${reused.files} unchanged dependency files (${Math.round(reused.bytes / 1024 ** 2)} MiB) with an earlier dependency version.`,
@@ -1751,6 +1772,7 @@ async function main(action, repository, root) {
     if (stage) rmSync(stage, { recursive: true, force: true });
     await storageLease?.release();
     capacity?.release();
+    progress?.clear();
     unlockIdentity?.release();
     unlockRoot.release();
     rootLockFd = undefined;
@@ -1783,11 +1805,15 @@ function ownTrees(root) {
   );
 }
 /** Drops the write bits of an inventory's files once, under its identity lock; false when it cannot. */
-function sealInventory(cache) {
+function sealInventory(cache, progress) {
   try {
     if (read(join(cache, 'sealed')) !== 'v1') {
       // Strict: a directory it cannot read would stay unsealed behind the marker.
-      const seal = (path, stat) => stat.mode & 0o222 && chmodSync(path, stat.mode & 0o7555);
+      progress.begin('sealing');
+      const seal = (path, stat) => {
+        if (stat.mode & 0o222) chmodSync(path, stat.mode & 0o7555);
+        progress.file();
+      };
       for (const tree of ownTrees(cache)) eachFile(tree, seal, true);
       writeFileSync(join(cache, 'sealed'), 'v1');
     }
@@ -1806,7 +1832,8 @@ function sealInventory(cache) {
  * the inventory's own, as in {@link shareTree}. Root does not seal, so it never
  * links; a filesystem that refuses a link keeps the copy.
  */
-function dedupeInventory(stage, cacheRoot, identity) {
+function dedupeInventory(stage, cacheRoot, identity, progress) {
+  progress.begin('comparing');
   const reused = { files: 0, bytes: 0 };
   if (process.getuid?.() === 0 || read(join(stage, 'sealed')) !== 'v1') return reused;
   const others = readdirSync(cacheRoot)
@@ -1821,6 +1848,7 @@ function dedupeInventory(stage, cacheRoot, identity) {
     eachFile(
       tree,
       (path, stat) => {
+        progress.file();
         const name = relative(tree, path);
         if (dirname(path) === tree || name.startsWith('.') || stat.mode & 0o222) return false;
         const rel = relative(stage, path);
@@ -1876,7 +1904,8 @@ function sameContent(left, right) {
   }
 }
 /** Rebuilds `source` at `destination`: own directories and receipts, shared files. */
-function shareTree(source, destination, copied, drifted, share) {
+function shareTree(source, destination, copied, drifted, share, progress) {
+  progress.begin('activating');
   const regular = [];
   const pending = [[source, destination]];
   while (pending.length > 0) {
@@ -1890,6 +1919,7 @@ function shareTree(source, destination, copied, drifted, share) {
       for (const entry of readdirSync(from)) pending.push([join(from, entry), join(to, entry)]);
     } else if (!stat.isFile()) throw new Error('Unsupported entry in the central inventory.');
     else regular.push([from, to, stat]);
+    progress.file();
   }
   for (const [from, to, stat] of regular) {
     const name = relative(source, from);
@@ -1900,12 +1930,14 @@ function shareTree(source, destination, copied, drifted, share) {
     if (share && dirname(from) !== source && !name.startsWith('.') && !(stat.mode & 0o111)) {
       try {
         linkSync(from, to);
+        progress.file();
         continue;
       } catch (error) {
         if (!['EXDEV', 'EPERM', 'EMLINK', 'ENOTSUP', 'EACCES'].includes(error.code)) throw error;
       }
     }
     copyFileSync(from, to);
+    progress.file();
     copied.files++;
     copied.bytes += lstatSync(to).blocks * 512;
     chmodSync(to, (stat.mode & 0o7777) | 0o200);

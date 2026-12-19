@@ -715,6 +715,11 @@ describe('shared dependency reuse', () => {
       ),
     );
     expect(statuses).toEqual([0, 0]);
+    expect(
+      readdirSync(join(f.root, '.git', 'verity-dependencies')).filter((name) =>
+        name.endsWith('.progress.json'),
+      ),
+    ).toEqual([]);
     expect(readFileSync(f.called, 'utf8').match(/\nci\n/g)).toHaveLength(1);
   });
   it.each([
@@ -741,6 +746,12 @@ exec "${flock}" "$@"
     );
     const result = f.run('install');
     expect(result.status).toBe(1);
+    if (lock === '[0-9a-f]*.lock') {
+      expect(result.stdout).toContain('90s, progress unavailable');
+      expect(result.stderr).toContain('90 seconds without progress');
+      expect(existsSync(f.called)).toBe(false);
+      return;
+    }
     expect(result.stdout).toContain(`Waiting up to 90 seconds for ${operation}`);
     expect(result.stderr).toContain(`Timed out after 90 seconds waiting for ${operation}`);
     expect(existsSync(f.called)).toBe(false);
