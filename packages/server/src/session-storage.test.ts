@@ -636,7 +636,14 @@ describe('safe session storage reclamation', () => {
   it('removes an unprovable idle installation after the retention and logs it', async () => {
     const f = fixture();
     const logs = join(f.dir, 'removals');
-    const service = new SessionStorage({ ...f.deps, removalLogs: logs });
+    let clock = Date.now();
+    const idleAt = clock - 4 * 86400000;
+    const service = new SessionStorage({
+      ...f.deps,
+      removalLogs: logs,
+      now: () => clock,
+      activity: async () => idleAt,
+    });
     service.bind(
       async (_, operation) => ({ ran: true, value: await operation() }),
       () => false,
@@ -647,17 +654,14 @@ describe('safe session storage reclamation', () => {
       JSON.stringify({ identity: 'e'.repeat(64) }),
     );
     writeFileSync(join(modules, 'dep', 'patch.js'), 'local');
-    f.idleDays(4);
-    await service.runOnce();
+    // Daily sweeps: the window opens at the first sighting, not at the idle time.
+    for (let day = 0; day <= 12; day++, clock += 86400000) await service.runOnce();
     expect(existsSync(join(modules, 'dep'))).toBe(true);
-    f.advance();
-    f.advance();
-    f.idleDays(15);
-    await service.runOnce();
+    for (let day = 13; day <= 15; day++, clock += 86400000) await service.runOnce();
     expect(existsSync(join(modules, 'dep')), JSON.stringify(service.lastReport?.blockers)).toBe(
       false,
     );
-    const [name] = service.lastReport!.unprovenRemovals!.logs;
+    const [name] = readdirSync(logs).filter((entry) => entry.endsWith('.json'));
     const log = JSON.parse(readFileSync(join(logs, name!), 'utf8'));
     expect(log).toMatchObject({ kind: 'idle-installation', identity: 'e'.repeat(64) });
     expect(log.deviations.samples).toContainEqual(

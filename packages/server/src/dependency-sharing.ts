@@ -232,6 +232,17 @@ async function commandTargets(
     const directory = inside(pkg, manifest?.directories?.bin);
     if (directory !== undefined) directories.push(directory + sep);
   }
+  // npm re-modes the file a command finally resolves to; follow link chains.
+  for (const start of [...files]) {
+    let name = start;
+    for (let hop = 0; hop < 8; hop++) {
+      const target = await readlink(join(central, name)).catch(() => undefined);
+      const next = inside(dirname(name), target);
+      if (next === undefined) break;
+      files.add(next);
+      name = next;
+    }
+  }
   return {
     has: (name) => files.has(name) || directories.some((directory) => name.startsWith(directory)),
   };

@@ -3,6 +3,8 @@ import { lstat, mkdir, open, readFile, readdir, realpath, rm, writeFile } from '
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 import {
+  readProof,
+  sampleUnresolved,
   usage,
   verifyProof,
   type InventoryObservation,
@@ -115,6 +117,8 @@ export type RemovalLog = z.infer<typeof removalLog>;
 
 /** Type and size comparison; equal sizes say nothing about equal bytes. */
 export function deviations(local: TreeScan, reference: TreeScan | undefined) {
+  // Largest first, so a bounded sample names what mattered most.
+  const ordered = [...local.entries].sort((a, b) => b[1].size - a[1].size);
   const result: RemovalLog['deviations'] = {
     onlyLocal: 0,
     onlyLocalBytes: 0,
@@ -125,8 +129,10 @@ export function deviations(local: TreeScan, reference: TreeScan | undefined) {
   const add = (entry: RemovalLog['deviations']['samples'][number]) => {
     if (result.samples.length < MAX_SAMPLES) result.samples.push(entry);
   };
-  if (!reference) return result;
-  for (const [path, entry] of local.entries) {
+  // Without an inventory every entry is local; the samples still name them.
+  reference ??= { entries: new Map() } as unknown as TreeScan;
+  for (const [path, entry] of ordered) {
+    if (entry.kind === 'directory') continue;
     const other = reference.entries.get(path);
     if (!other) {
       result.onlyLocal++;
@@ -280,7 +286,7 @@ export async function retireUnprovenInstallation(
   const firstMissing =
     tree.logs === undefined
       ? undefined
-      : await firstSeen(tree.logs, tree.modules, tree.identity, tree.now);
+      : await firstSeen(tree.logs, tree.modules, tree.identity, tree.now, tree.dryRun);
   const since =
     tree.idleSince === undefined || firstMissing === undefined
       ? undefined
@@ -318,20 +324,39 @@ export async function retireUnprovenInstallation(
 
 const marker = (logs: string, tree: string) =>
   join(logs, 'pending', `${createHash('sha256').update(tree).digest('hex')}.json`);
-/** When this tree was first seen without its original, recorded on first sight. */
-async function firstSeen(logs: string, tree: string, identity: string, now: number) {
+/** Sweeps run hours apart; a longer silence means the state was not continuous. */
+const CONTINUITY_MS = 2 * 24 * 60 * 60_000;
+/**
+ * When this tree was first seen without its original, in an unbroken series of
+ * sightings. A sighting after a longer gap, for example once the inventory
+ * reappeared and went again, starts a new window. A dry run records nothing.
+ */
+async function firstSeen(
+  logs: string,
+  tree: string,
+  identity: string,
+  now: number,
+  dryRun: boolean,
+) {
   const file = marker(logs, tree);
-  const record = z.object({ identity: z.string(), since: z.number().int().positive() });
+  const record = z.object({
+    identity: z.string(),
+    since: z.number().int().positive(),
+    last: z.number().int().positive(),
+  });
+  let since = now;
   try {
     const saved = record.safeParse(JSON.parse(await readFile(file, 'utf8')));
-    if (saved.success && saved.data.identity === identity) return Math.min(saved.data.since, now);
+    if (saved.success && saved.data.identity === identity && now - saved.data.last <= CONTINUITY_MS)
+      since = Math.min(saved.data.since, now);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError))
       return undefined;
   }
+  if (dryRun) return since;
   await mkdir(join(logs, 'pending'), { recursive: true, mode: 0o700 });
-  await writeFile(file, JSON.stringify({ identity, since: now }), { mode: 0o600 });
-  return now;
+  await writeFile(file, JSON.stringify({ identity, since, last: now }), { mode: 0o600 });
+  return since;
 }
 
 /**
@@ -374,6 +399,24 @@ export async function verifyMissingReference(
     await retireUnprovenInstallation(report, unavailable, undefined, retire);
     return undefined;
   }
+  // Only a proof file that does not exist makes the tree unprovable. Asked
+  // before the comparison, so a file vanishing mid-check never looks like it.
+  let absent: boolean;
+  try {
+    await readProof(config, tree.root, tree.modules, tree.identity);
+    absent = false;
+  } catch (error) {
+    // Unresolved either way: measure what the tree holds, as the check would.
+    await sampleUnresolved(tree.modules, tree.signal, observation.usage);
+    if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT')
+      throw new Error(unproven, { cause: error });
+    absent = true;
+  }
+  if (absent) {
+    if (await tree.inputsChanged()) throw new Error(changed);
+    await retireUnprovenInstallation(report, unproven, undefined, retire);
+    return undefined;
+  }
   let bytes: number;
   try {
     bytes = await verifyProof(
@@ -396,13 +439,8 @@ export async function verifyMissingReference(
         : 'unverified';
     if (observation.reason === 'different') throw new Error(unproven, { cause: error });
     if (error instanceof Error && error.message === changed) throw error;
-    // Only a proof that does not exist makes the tree unprovable. An unreadable
-    // or rejected proof, an I/O failure or a change during the check keeps it.
-    if ((error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT')
-      throw new Error(unproven, { cause: error });
-    if (await tree.inputsChanged()) throw new Error(changed, { cause: error });
-    await retireUnprovenInstallation(report, unproven, error, retire);
-    return undefined;
+    // The proof exists: whatever failed, it may still vouch for the tree later.
+    throw new Error(unproven, { cause: error });
   }
   observation.reason = 'verified';
   if (config.mode !== 'enforce') throw new Error('Dependency proof verified in observation mode');

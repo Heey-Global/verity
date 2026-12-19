@@ -169,8 +169,15 @@ describe.skipIf(process.getuid?.() === 0)('command targets in every manifest for
     both('@tools/dir/package.json', JSON.stringify({ directories: { bin: './scripts' } }), 0o444);
     both('@tools/dir/scripts/tool', 'tool', 0o555);
     both('@tools/dir/lib/helper', 'helper', 0o555);
+    // A `.bin` link through another link: npm re-modes the final file.
+    both('chain/real.js', 'real', 0o555);
+    for (const base of [f.central, f.modules]) {
+      mkdirSync(join(base, '.bin'), { recursive: true });
+      symlinkSync('real.js', join(base, 'chain/alias.js'));
+      symlinkSync('../chain/alias.js', join(base, '.bin', 'chain'));
+    }
     await shareDependencyFiles(f.root, f.worktree, new AbortController().signal);
-    for (const path of ['single/run.js', '@tools/dir/scripts/tool'])
+    for (const path of ['single/run.js', '@tools/dir/scripts/tool', 'chain/real.js'])
       expect(statSync(join(f.modules, path)).nlink).toBe(1);
     // An executable outside the declared directory is not a command.
     expect(inode(join(f.modules, '@tools/dir/lib/helper'))).toBe(

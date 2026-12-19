@@ -198,12 +198,14 @@ it('keeps an idle installation whose comparison inputs changed', async () => {
     'Dependency comparison inputs changed',
   );
   expect(existsSync(f.tree)).toBe(true);
-  // The first sweep that sees the original missing only starts the window.
+  // The first sweep that sees the original missing only starts the window, and
+  // daily sweeps keep it running.
   changed = false;
-  const first = { ...tree, now: Date.now() };
-  await expect(verifyMissingReference(report, undefined, first)).rejects.toThrow(
-    'comparison unavailable',
-  );
+  const start = tree.now - UNPROVEN_RETENTION_MS - DAY;
+  for (let day = 0; day <= 13; day++)
+    await expect(
+      verifyMissingReference(report, undefined, { ...tree, now: start + day * DAY }),
+    ).rejects.toThrow('comparison unavailable');
   expect(existsSync(f.tree)).toBe(true);
   // The inputs turn stale only once confirmation runs: still kept.
   let calls = 0;
@@ -246,5 +248,35 @@ it('keeps the tree when reading its proof fails for another reason', async () =>
     await expect(
       verifyMissingReference(report, { mode: 'enforce', directory: blocked }, { ...tree, now }),
     ).rejects.toThrow('no matching trusted proof');
+  expect(existsSync(f.tree)).toBe(true);
+});
+
+// A dry run or a sighting months ago must not let a later sweep delete at once.
+it('starts the window afresh after a dry run or a gap in sightings', async () => {
+  const { verifyMissingReference } = await import('./unproven-dependencies.js');
+  const { lstat } = await import('node:fs/promises');
+  const f = await trees();
+  const tree = {
+    root: f.root,
+    logs: f.logs,
+    modules: f.tree,
+    identity: 'e'.repeat(64),
+    idleSince: 1,
+    reference: f.reference,
+    now: Date.now(),
+    signal,
+    dryRun: true,
+    rootStat: await lstat(f.tree),
+    confirm: async () => {},
+    inputsChanged: async () => false,
+  };
+  const report = { dependenciesRemoved: [] as string[] };
+  await expect(verifyMissingReference(report, undefined, tree)).rejects.toThrow('unavailable');
+  expect(existsSync(f.logs)).toBe(false);
+  const live = { ...tree, dryRun: false };
+  await expect(verifyMissingReference(report, undefined, live)).rejects.toThrow('unavailable');
+  // Seen again only after the retention: the earlier sighting no longer counts.
+  const later = { ...live, now: live.now + UNPROVEN_RETENTION_MS + DAY };
+  await expect(verifyMissingReference(report, undefined, later)).rejects.toThrow('unavailable');
   expect(existsSync(f.tree)).toBe(true);
 });

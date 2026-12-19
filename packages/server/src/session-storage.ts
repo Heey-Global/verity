@@ -1164,9 +1164,9 @@ export class SessionStorage {
       this.deps.removalLogs,
     );
   }
-  /** Idle age permits comparison, never deletion of unknown package edits.
-   *  Only a byte-identical reference permits removing a private installation;
-   *  tracked files and symlinked roots remain protected. */
+  /** Idle age permits comparison. A byte-identical reference or proof removes a
+   *  private installation; one whose original and proof are both gone goes only
+   *  after the logged retention. Tracked files and symlinked roots stay. */
   private async removeIdleDependencies(
     root: string,
     path: string,

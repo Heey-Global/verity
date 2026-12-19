@@ -18,8 +18,9 @@ import {
  * only serves a replay of its frame file into the Server's `runner_frames`
  * ledger. The directory is removed here once it has not changed for seven
  * days, while the Server keeps that ledger for ten
- * (packages/store/src/runner-frame-retention.ts): a frame file never outlives
- * the rows that deduplicate a replay of it.
+ * (packages/store/src/runner-frame-retention.ts). A file kept longer, for
+ * example while the supervisor was stopped, is still safe: the Server keeps
+ * each settled turn's terminal claim and answers a replay as a duplicate.
  *
  * Only a proven settlement retires a turn. A missing or unreadable state, any
  * other status, a held worker lock, or a claim or package-cache inventory in

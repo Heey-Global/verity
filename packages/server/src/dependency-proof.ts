@@ -430,7 +430,7 @@ export async function verifyProof(
 
 // Metadata only, even when there is no trustworthy receipt. Sample a bounded
 // prefix and report its coverage separately from validated inventory bytes.
-async function sampleUnresolved(tree: string, signal: AbortSignal, meter: ProofUsage) {
+export async function sampleUnresolved(tree: string, signal: AbortSignal, meter: ProofUsage) {
   const seen = new Set<string>();
   async function visit(path: string, depth: number): Promise<boolean> {
     signal.throwIfAborted();

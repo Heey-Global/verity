@@ -1926,6 +1926,15 @@ function shareTree(source, destination, copied, drifted, share, progress) {
   }
   const commandDirectories = [];
   for (const [from] of regular) declaredCommands(source, from, commands, commandDirectories);
+  // npm re-modes the file a command finally resolves to; follow link chains.
+  for (const start of [...commands]) {
+    let path = start;
+    for (let hop = 0; hop < 8; hop++) {
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) break;
+      path = resolve(dirname(path), readlinkSync(path));
+      commands.add(path);
+    }
+  }
   const command = (path) =>
     commands.has(path) || commandDirectories.some((directory) => path.startsWith(directory + '/'));
   for (const [from, to, stat] of regular) {
