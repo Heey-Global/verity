@@ -574,8 +574,8 @@ describe('Renovate website release typing', () => {
 /**
  * Renovate keeps an update's usual commit type when it fixes a vulnerability,
  * and release-please cuts no release for `chore`. Without this setting a
- * security fix in a development dependency, Docker image or GitHub Action
- * would sit on main until something unrelated released, with nothing failing.
+ * security fix in a development dependency would sit on main until something
+ * unrelated released, with nothing failing.
  */
 describe('Renovate security update release typing', () => {
   const config = JSON.parse(readFileSync('renovate.json', 'utf8')) as RenovateConfig;
@@ -588,6 +588,17 @@ describe('Renovate security update release typing', () => {
     // `semanticCommitType` is ignored once semantic commits are off.
     expect(config.extends).toContain(':semanticCommits');
     expect(config.semanticCommits).not.toBe('disabled');
+  });
+
+  it('leaves no packageRule that restores a non-release type', () => {
+    // Renovate appends its alert rules after these, so a `chore` rule here would
+    // not win today. It would, however, be read as the intended type for the
+    // packages it names, and any change to that ordering would make it win
+    // silently. Only this repository's rules are checked, not the org preset's.
+    const nonRelease = config.packageRules.filter(
+      (rule) => rule.semanticCommitType !== undefined && rule.semanticCommitType !== 'fix',
+    );
+    expect(nonRelease.map((rule) => rule.description)).toEqual([]);
   });
 });
 
