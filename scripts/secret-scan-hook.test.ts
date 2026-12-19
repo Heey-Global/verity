@@ -690,6 +690,8 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
   it.each([
     '[extend]\npath = "rules.toml"\n',
     'extend.path = "rules.toml"\n',
+    '[EXTEND]\nPath = "../../../rules.toml"\n',
+    'extend.PATH = "/tmp/rules.toml"\n',
     'extend = { path = "rules.toml" }\n',
     '[ extend ]\npath = "rules.toml"\n',
     'extend.\'path\' = "rules.toml"\n',
