@@ -124,7 +124,10 @@ Project containers mount `/opt/agent-seed` read-only and prepend
   branch, the branch's whole allowlist needs that approval. The pre-commit scan
   still reads the working tree as an early warning. This stops an agent from
   silently exempting its own finding; it is not an isolation boundary, since the
-  sandbox can also change refs, environment and the approval record.
+  sandbox can also change refs, environment and the approval record. The scan
+  refuses a gitleaks config that mentions `path` or contains a unicode escape,
+  because `[extend] path` would load a file the gate never shows; this also
+  blocks rule-level `path` filters, so use allowlist `paths` instead.
 
 - `bin/verity-dev-server` manages dev servers that Verity runs for the agent.
   `add`, `update` and `remove` maintain a project-wide entry (name, command,

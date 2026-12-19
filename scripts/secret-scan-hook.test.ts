@@ -701,6 +701,8 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     '[extend]\ndisabledRules = ["""\n[x]\n"""]\npath = "rules.toml"\n',
     '[extend]\npath = "/tmp/rules.toml"\n',
     '[extend]\npath = "../../../rules.toml"\n',
+    // Fails closed on purpose: a rule-level path filter is refused as well.
+    "[[rules]]\nid = 'x'\nregex = '''x'''\npath = '''^a$'''\n",
   ])('refuses a policy config that extends another file: %j', (config) => {
     const root = repo();
     const base = rev(root);
