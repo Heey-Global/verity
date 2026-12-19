@@ -3188,15 +3188,12 @@ export const SessionChat = memo(function SessionChat({
       if (raf !== undefined) cancelAnimationFrame(raf);
     };
   }, []);
-  // Tap a "waiting to send" bubble (#80): retract that queued turn and drop its text
-  // back into the input so the operator can edit it and resend (or clear it). Only
-  // restores the input when the server confirms the retract (returns the prompt). The
-  // retracted turn is GONE from the queue by then, so its text would be lost if not
-  // surfaced — when a draft is already in progress, prepend the retracted text (with a
-  // blank line) rather than clobbering what the operator typed.
-  const { answeredPlan, answerPlan, restoreAnswers } = usePlanAnswers(
+  // A retracted turn returns to the composer only after the server confirms removal.
+  const { answeredPlan, answerPlan } = usePlanAnswers(
     sessionId,
     planningRevision,
+    session.messages,
+    planningPlan,
     sendTurn,
     scrollToLatest,
   );
@@ -3204,7 +3201,6 @@ export const SessionChat = memo(function SessionChat({
     (id: string) => {
       void cancelWaiting(id).then((restored) => {
         if (restored === undefined) return;
-        restoreAnswers([restored]);
         setDraft(draft.trim().length > 0 ? `${restored.prompt}\n\n${draft}` : restored.prompt);
         if (restored.attachments) {
           setAttachments((current) => [...restored.attachments!, ...current]);
@@ -3212,7 +3208,7 @@ export const SessionChat = memo(function SessionChat({
         focusInput();
       });
     },
-    [restoreAnswers, cancelWaiting, setDraft, focusInput, draft],
+    [cancelWaiting, setDraft, focusInput, draft],
   );
   const onDismissPendingEcho = useCallback(
     (id: string) => {
@@ -3227,7 +3223,6 @@ export const SessionChat = memo(function SessionChat({
   const restoreStoppedTurns = useCallback(
     (turns: RestoredQueuedTurn[]) => {
       if (turns.length === 0) return;
-      restoreAnswers(turns);
       const restored = turns.map((turn) => turn.prompt).join('\n\n');
       setDraft((current) => (current.trim().length > 0 ? `${restored}\n\n${current}` : restored));
       const restoredAttachments = turns.flatMap((turn) => turn.attachments ?? []);
@@ -3239,7 +3234,7 @@ export const SessionChat = memo(function SessionChat({
       }
       focusInput();
     },
-    [restoreAnswers, setDraft, setAttachments, focusInput],
+    [setDraft, setAttachments, focusInput],
   );
   const onStop = useCallback(() => {
     void cancel().then(restoreStoppedTurns);
