@@ -51,6 +51,7 @@ COPY apps/mobile/package.json apps/mobile/
 RUN npm ci --ignore-scripts \
     && rm -rf node_modules/@openai/codex-linux-* \
         node_modules/@agentclientprotocol/codex-acp/node_modules/@openai/codex-linux-* \
+        node_modules/@openai/codex/node_modules/@openai/codex-linux-* \
         node_modules/@anthropic-ai/claude-agent-sdk-linux-*
 
 FROM builder-deps AS builder

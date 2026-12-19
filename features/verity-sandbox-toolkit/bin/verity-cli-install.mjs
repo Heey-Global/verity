@@ -172,8 +172,14 @@ function installLocked(id, override, bundleRoot, env) {
   // those roots untrusted. Hooks and host `projects` now pass as app-server
   // startup overrides; both initial option sites and INITIAL_AGENT_MODE
   // precedence are unchanged. Modes are filtered by managed requirements only.
-  if (id === 'codex-acp' && version !== '2.15.0')
-    throw new Error('Codex ACP security hardening requires audited adapter version 2.15.0');
+  // Audited 2.15.0 -> 2.16.0: both hardened sites are unchanged. Resumed sessions
+  // restore saved thread permissions only when INITIAL_AGENT_MODE matches no mode,
+  // and the saved model only under the same provider. Standard `session/rewind`
+  // needs the client capability. Additional-directory skills keep their scope.
+  // Its bundled @openai/codex range lags the CLI pin; the spawn broker's
+  // CODEX_PATH makes sessions run the pinned CLI, not the bundled copy.
+  if (id === 'codex-acp' && version !== '2.16.0')
+    throw new Error('Codex ACP security hardening requires audited adapter version 2.16.0');
   if (!/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?(?:\+[\da-zA-Z.-]+)?$/.test(version)) {
     throw new Error('CLI version must be exact');
   }
