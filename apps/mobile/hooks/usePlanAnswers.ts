@@ -22,7 +22,7 @@ export function planAnswered(
     const m = messages[i];
     if (m?.kind === 'tool-call') {
       const presented = planProposal(m.tool);
-      if (presented === null || m.tool.name === 'ExitPlanMode') continue;
+      if (presented === null) continue;
       const version = planProposalRevision(m.tool);
       return answered && presented.trim() === markdown.trim() && version === revision;
     }

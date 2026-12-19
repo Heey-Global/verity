@@ -49,3 +49,9 @@ it('reopens the decision controls from an answered proposal', async () => {
   await act(async () => view.result.current.reopenPlan());
   expect(view.result.current.answeredPlan).toBe(false);
 });
+
+it('does not transfer answers to a later native proposal', () => {
+  const native = proposal(plan);
+  if (native.kind === 'tool-call') native.tool.name = 'ExitPlanMode';
+  expect(planAnswered([proposal(plan), answer, native], 2, plan)).toBe(false);
+});
