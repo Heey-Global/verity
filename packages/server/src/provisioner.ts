@@ -4269,9 +4269,9 @@ export class ProvisionerImpl implements Provisioner {
       const state = listed.get(projectId)?.state;
       if (
         state === 'absent' ||
-        (state === 'sleeping' && callbacks.updateCurrent?.has(projectId)) ||
-        (state === 'sleeping_starting' &&
-          !this.sandboxRepairIntentDetails.get(projectId)?.returnToSleep) ||
+        ((state === 'sleeping' || state === 'sleeping_starting') &&
+          (!this.sandboxRepairIntentDetails.get(projectId)?.returnToSleep ||
+            (state === 'sleeping' && callbacks.updateCurrent?.has(projectId)))) ||
         state === 'waking'
       ) {
         this.forgetSandboxRepairIntent(projectId);
