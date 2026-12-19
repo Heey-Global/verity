@@ -16,9 +16,7 @@ import {
   saveSweep,
 } from './session-storage-checkpoint.js';
 import {
-  usage,
   recoveryInspector,
-  verifyProof,
   readProof,
   witness,
   latestProofs,
@@ -1229,7 +1227,7 @@ export class SessionStorage {
         root,
         logs: this.deps.removalLogs,
         modules,
-        identity: identity as string,
+        identity,
         idleSince,
         reference: (await exists(rootModules)) ? rootModules : undefined,
         now: this.passStartedAt,
