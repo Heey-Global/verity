@@ -336,6 +336,34 @@ export function createPendingProjectCleanup(options: {
     }
   }
 
+  /** Back off, and once a day after the delete report it as an error. */
+  async function recordFailure(
+    path: string,
+    record: Pending,
+    deletedAt: number,
+    error: unknown,
+  ): Promise<void> {
+    const { projectId } = record;
+    const failures = record.failures + 1;
+    const reason = error instanceof Error ? error.message : 'Project cleanup failed';
+    const now = Date.now();
+    const overdue =
+      now - deletedAt >= REPORT_AFTER_MS && now - (record.reportedAt ?? 0) >= REPORT_AFTER_MS;
+    await writeRecord(path, {
+      ...record,
+      failures,
+      reason,
+      retryAt: now + Math.min(30_000 * 2 ** Math.min(failures - 1, 20), RETRY_CAP_MS),
+      ...(overdue ? { reportedAt: now } : {}),
+    });
+    if (overdue)
+      logError(
+        { projectId, failures, reason },
+        'Deleted project is still not fully removed a day later; the host needs attention',
+      );
+    else warn({ projectId, failures, reason }, 'Project resource cleanup did not complete');
+  }
+
   let closing = false;
   async function scanRecords(): Promise<void> {
     await queueHiddenProjects();
@@ -364,7 +392,7 @@ export function createPendingProjectCleanup(options: {
           await removeProjectData(id);
           await rm(path, { force: true });
         } catch (error) {
-          warn({ projectId: id, err: error }, 'Deleted project data could not be removed');
+          await recordFailure(path, record, record.queuedAt, error);
         }
         continue;
       }
@@ -416,25 +444,7 @@ export function createPendingProjectCleanup(options: {
         await removeProjectData(id);
         await rm(path, { force: true });
       } catch (error) {
-        const failures = record.failures + 1;
-        const reason = error instanceof Error ? error.message : 'Project cleanup failed';
-        const now = Date.now();
-        const overdue =
-          now - project.hiddenAt.getTime() >= REPORT_AFTER_MS &&
-          now - (record.reportedAt ?? 0) >= REPORT_AFTER_MS;
-        await writeRecord(path, {
-          ...record,
-          failures,
-          reason,
-          retryAt: now + Math.min(30_000 * 2 ** Math.min(failures - 1, 20), RETRY_CAP_MS),
-          ...(overdue ? { reportedAt: now } : {}),
-        });
-        if (overdue)
-          logError(
-            { projectId: id, failures, reason },
-            'Deleted project is still not fully removed a day later; the host needs attention',
-          );
-        else warn({ projectId: id, failures, reason }, 'Project resource cleanup did not complete');
+        await recordFailure(path, record, project.hiddenAt.getTime(), error);
       }
       if (attempted >= 4) break;
     }
