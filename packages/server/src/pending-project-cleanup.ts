@@ -331,6 +331,8 @@ export function createPendingProjectCleanup(options: {
         continue;
       }
       await writeRecord(path, parsed.data);
+      // Irreversible from here on: say which project goes.
+      warn({ projectId: project.id }, 'Deleted project queued for permanent removal');
     }
   }
 

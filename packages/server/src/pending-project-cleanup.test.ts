@@ -109,7 +109,7 @@ describe('pending project cleanup', () => {
       await writeFile(file, 'fixture');
     }
 
-    const { cleanup } = cleanupFor();
+    const { cleanup, warn } = cleanupFor();
     // The first scan queues the project, which was deleted before deletes
     // removed rows, and removes it.
     await cleanup.scan();
@@ -117,6 +117,10 @@ describe('pending project cleanup', () => {
     expect(await ctx.store.getProject(id)).toBeUndefined();
     for (const file of owned) expect(await present(file)).toBe(false);
     for (const file of others) expect(await present(file)).toBe(true);
+    expect(warn).toHaveBeenCalledWith(
+      { projectId: id },
+      'Deleted project queued for permanent removal',
+    );
     expect(await present(join(root, 'knowledge', id))).toBe(false);
     expect(await present(join(root, 'pending-project-cleanup', `${id}.json`))).toBe(false);
     expect(await ctx.store.getProject('p-kept')).toBeDefined();
@@ -175,7 +179,7 @@ describe('pending project cleanup', () => {
     // Left behind an hour ago: reaped, then removed.
     expect(reaper).toHaveBeenCalledWith(stale);
     expect(await ctx.store.getProject(stale)).toBeUndefined();
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('did not'));
   });
 
   it('never gives up and reports a project still not removed a day later once a day', async () => {
@@ -209,7 +213,9 @@ describe('pending project cleanup', () => {
     expect(retried.retryAt).toBe(now + 3 * HOUR);
     // Reported within the last day: a warning this time, not another error.
     expect(error).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledTimes(1);
+    expect(
+      warn.mock.calls.filter(([, message]) => String(message).includes('did not complete')),
+    ).toHaveLength(1);
     expect(await ctx.store.getProject(id)).toBeDefined();
   });
 
