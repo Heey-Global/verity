@@ -75,7 +75,7 @@ export function getWatching(): WatchingState | null {
   return state;
 }
 
-export function subscribeWatching(listener: () => void): () => void {
+function subscribeWatching(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -300,7 +300,7 @@ export async function resumeWatching(now: () => number = Date.now): Promise<void
  * up to a few megabytes per server of session hashes, installation
  * fingerprints and return-path records that no screen shows any more.
  */
-export const RETIRED_DIAGNOSTIC_PREFIXES = [
+const RETIRED_DIAGNOSTIC_PREFIXES = [
   'verity.connectionRecording.v1.',
   'verity.connectionRecording.hold.v1.',
   'verity.selectedConnectionTest.v1.',

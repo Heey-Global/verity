@@ -7,16 +7,7 @@ import { Pressable, Text, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { Icon, type IconName } from '../Icon';
-import {
-  Button,
-  Group,
-  Row,
-  SectionHeader,
-  StatusDot as StatusWord,
-  StatusTag,
-  TextField,
-  ToggleRow,
-} from '../ui';
+import { Button, Group, Row, SectionHeader, StatusTag, TextField, ToggleRow } from '../ui';
 import { Dot, type StatusIntent } from '../ui/Status';
 import { tint } from '../ui/tint';
 
@@ -106,11 +97,6 @@ export function CardText({ title, subtitle }: { title: string; subtitle?: string
   );
 }
 
-/** A card of divided rows, as on the Diagnostics screen. */
-export function RowCard({ children }: { children: ReactNode }) {
-  return <Group>{children}</Group>;
-}
-
 export function CardRow({
   title,
   subtitle,
@@ -153,11 +139,6 @@ export function CardRow({
       {...(accessibilityLabel !== undefined ? { accessibilityLabel } : {})}
     />
   );
-}
-
-/** Muted trailing text with a status dot, e.g. `● Connected`. */
-export function DotValue({ tone, label }: { tone: DotTone; label: string }) {
-  return <StatusWord intent={DOT_INTENT[tone]} label={label} />;
 }
 
 export function TrailingValue({ children }: { children: string }) {

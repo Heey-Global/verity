@@ -8,7 +8,7 @@ import {
   SettingsScaffold,
 } from '../../components/settings/SettingsChrome';
 import type { IconName } from '../../components/Icon';
-import { Button, Card, CardHero, Group, Row, StatusDot, Text } from '../../components/ui';
+import { Button, Card, CardHero, Group, Row, StatusDot } from '../../components/ui';
 
 export const ignore = () => undefined;
 
@@ -20,8 +20,6 @@ export function Body({ children }: { children: ReactNode }) {
   return <View style={styles.body}>{children}</View>;
 }
 
-export const value = (text: string) => <Text variant="bodySmall">{text}</Text>;
-
 export interface Connection {
   ok: boolean;
   icon: IconName;
@@ -31,7 +29,7 @@ export interface Connection {
   hops?: readonly { title: string; ok: boolean }[];
 }
 
-export const CONNECTED: Connection = {
+const CONNECTED: Connection = {
   ok: true,
   icon: 'wifi',
   title: 'Verity is reachable',
