@@ -56,6 +56,15 @@ describe.skipIf(!enforcesModes)('dependency files shared between sessions', () =
     const command = statSync(join(f.worktree, 'node_modules', 'private', 'cli.js'));
     expect(command.nlink).toBe(1);
     expect(command.mode & 0o200).toBe(0o200);
+    const shadowed = statSync(join(f.worktree, 'node_modules', 'private', 'shadowed.js'));
+    expect(shadowed.nlink).toBe(1);
+    // Native agent binaries are executables npm never re-modes. Copying them
+    // gave every session over a gigabyte of private duplicates.
+    const native = (root: string) => statSync(join(root, 'private', 'vendor', 'native'));
+    expect(native(join(f.worktree, 'node_modules')).ino).toBe(native(central).ino);
+    expect(native(join(sibling, 'node_modules')).ino).toBe(native(central).ino);
+    expect(native(central).mode & 0o222).toBe(0);
+    expect(native(central).mode & 0o111).not.toBe(0);
     // npm rewrites its hidden lockfile in place; a shared one would fail every npm run.
     const receipt = statSync(join(f.worktree, 'node_modules', '.package-lock.json'));
     expect(receipt.nlink).toBe(1);

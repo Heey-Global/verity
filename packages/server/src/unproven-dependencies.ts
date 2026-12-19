@@ -1,0 +1,243 @@
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, open, readdir, realpath, rm } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { z } from 'zod';
+
+/**
+ * Dependency trees whose original installation can no longer be proven.
+ *
+ * A preserved recovery copy or an idle session's installation is normally
+ * removed only after a byte comparison with the central inventory its receipt
+ * names. When that inventory is gone and no trusted proof exists, nothing can
+ * ever prove the tree redundant, so it used to stay forever and filled the
+ * data volume. Such a tree is regenerable from the lockfile; what it may hold
+ * beyond that is a local edit. After {@link UNPROVEN_RETENTION_MS} without any
+ * change, the tree is removed, and before that a create-only log records how it
+ * differs from the nearest available inventory, so an edit stays traceable.
+ */
+export const UNPROVEN_RETENTION_MS = 14 * 24 * 60 * 60_000;
+/** A larger tree is not removed on this path; its scan would not be bounded. */
+const MAX_ENTRIES = 400_000;
+const MAX_SAMPLES = 200;
+/** Logs beyond this count are pruned oldest first. */
+const MAX_LOGS = 2000;
+
+interface Entry {
+  kind: 'file' | 'directory' | 'symlink' | 'other';
+  size: number;
+}
+export interface TreeScan {
+  entries: Map<string, Entry>;
+  files: number;
+  allocatedBytes: number;
+  /** Allocated bytes of files with no other name: what removal frees. */
+  exclusiveBytes: number;
+  newestChangeMs: number;
+  rootKey: string;
+}
+
+/** Walks a tree without following links, bounded by entry count. */
+export async function scanTree(tree: string, signal: AbortSignal): Promise<TreeScan> {
+  const root = await lstat(tree);
+  if (!root.isDirectory()) throw new Error('Dependency tree is not a directory');
+  const scan: TreeScan = {
+    entries: new Map(),
+    files: 0,
+    allocatedBytes: 0,
+    exclusiveBytes: 0,
+    newestChangeMs: Math.max(root.ctimeMs, root.mtimeMs),
+    rootKey: `${root.dev}:${root.ino}`,
+  };
+  const pending = [''];
+  while (pending.length > 0) {
+    const directory = pending.pop()!;
+    for (const entry of await readdir(join(tree, directory), { withFileTypes: true })) {
+      signal.throwIfAborted();
+      if (scan.entries.size >= MAX_ENTRIES) throw new Error('Dependency tree is too large to log');
+      const name = directory === '' ? entry.name : `${directory}/${entry.name}`;
+      const stat = await lstat(join(tree, name));
+      scan.newestChangeMs = Math.max(scan.newestChangeMs, stat.ctimeMs, stat.mtimeMs);
+      const kind = stat.isFile()
+        ? 'file'
+        : stat.isDirectory()
+          ? 'directory'
+          : stat.isSymbolicLink()
+            ? 'symlink'
+            : 'other';
+      scan.entries.set(name, { kind, size: kind === 'file' ? stat.size : 0 });
+      if (kind === 'directory') pending.push(name);
+      if (kind === 'file') {
+        scan.files++;
+        scan.allocatedBytes += stat.blocks * 512;
+        if (stat.nlink === 1) scan.exclusiveBytes += stat.blocks * 512;
+      }
+    }
+  }
+  return scan;
+}
+
+const sample = z.object({
+  path: z.string(),
+  change: z.enum(['only-local', 'only-reference', 'differs']),
+  size: z.number().int().nonnegative().nullable(),
+  referenceSize: z.number().int().nonnegative().nullable(),
+});
+export const removalLog = z.object({
+  version: z.literal(1),
+  kind: z.enum(['preserved-copy', 'idle-installation']),
+  /** Relative to the project checkout. */
+  path: z.string(),
+  identity: z.string().nullable(),
+  reason: z.string(),
+  unchangedSince: z.iso.datetime(),
+  removedAt: z.iso.datetime(),
+  files: z.number().int().nonnegative(),
+  allocatedBytes: z.number().int().nonnegative(),
+  exclusiveBytes: z.number().int().nonnegative(),
+  /** Relative to the project checkout, or null when no inventory was left. */
+  reference: z.string().nullable(),
+  comparison: z.enum(['type-and-size', 'no-reference']),
+  deviations: z.object({
+    onlyLocal: z.number().int().nonnegative(),
+    onlyLocalBytes: z.number().int().nonnegative(),
+    onlyReference: z.number().int().nonnegative(),
+    differs: z.number().int().nonnegative(),
+    samples: z.array(sample).max(MAX_SAMPLES),
+  }),
+});
+export type RemovalLog = z.infer<typeof removalLog>;
+
+/** Type and size comparison; equal sizes say nothing about equal bytes. */
+export function deviations(local: TreeScan, reference: TreeScan | undefined) {
+  const result: RemovalLog['deviations'] = {
+    onlyLocal: 0,
+    onlyLocalBytes: 0,
+    onlyReference: 0,
+    differs: 0,
+    samples: [],
+  };
+  const add = (entry: RemovalLog['deviations']['samples'][number]) => {
+    if (result.samples.length < MAX_SAMPLES) result.samples.push(entry);
+  };
+  if (!reference) return result;
+  for (const [path, entry] of local.entries) {
+    const other = reference.entries.get(path);
+    if (!other) {
+      result.onlyLocal++;
+      result.onlyLocalBytes += entry.size;
+      add({ path, change: 'only-local', size: entry.size, referenceSize: null });
+    } else if (other.kind !== entry.kind || other.size !== entry.size) {
+      result.differs++;
+      add({ path, change: 'differs', size: entry.size, referenceSize: other.size });
+    }
+  }
+  for (const [path, entry] of reference.entries)
+    if (!local.entries.has(path)) {
+      result.onlyReference++;
+      add({ path, change: 'only-reference', size: null, referenceSize: entry.size });
+    }
+  return result;
+}
+
+/** Writes a log that never replaces another, then prunes the oldest beyond the cap. */
+export async function writeRemovalLog(directory: string, log: RemovalLog): Promise<string> {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  if ((await realpath(directory)) !== directory)
+    throw new Error('Dependency removal log directory is symlinked');
+  const name = `${log.removedAt.replaceAll(/[^0-9]/gu, '')}-${createHash('sha256')
+    .update(log.path)
+    .digest('hex')
+    .slice(0, 16)}.json`;
+  const file = await open(join(directory, name), 'wx', 0o600);
+  try {
+    await file.writeFile(JSON.stringify(removalLog.parse(log)));
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+  const logs = (await readdir(directory)).filter((entry) => entry.endsWith('.json')).sort();
+  for (const old of logs.slice(0, Math.max(0, logs.length - MAX_LOGS)))
+    await rm(join(directory, old), { force: true });
+  return name;
+}
+
+export interface UnprovenRemoval {
+  kind: RemovalLog['kind'];
+  tree: string;
+  identity: string | null;
+  reason: string;
+  /** When the tree was first known to lack a provable original. */
+  since: number;
+  reference: string | undefined;
+}
+
+/**
+ * Removes a tree without a provable original once it and its first sighting
+ * are older than the retention. Returns the freed bytes, or undefined when the
+ * tree must stay for now. `confirm` runs right before removal and throws when
+ * the caller's exclusion or the tree's owner changed.
+ */
+export async function removeUnproven(
+  root: string,
+  logs: string | undefined,
+  removal: UnprovenRemoval,
+  now: number,
+  signal: AbortSignal,
+  dryRun: boolean,
+  confirm: () => Promise<void> = async () => {},
+): Promise<{ bytes: number; log: string | null } | undefined> {
+  if (!logs || now - removal.since < UNPROVEN_RETENTION_MS) return undefined;
+  const first = await scanTree(removal.tree, signal);
+  if (now - first.newestChangeMs < UNPROVEN_RETENTION_MS) return undefined;
+  const reference =
+    removal.reference === undefined
+      ? undefined
+      : await scanTree(removal.reference, signal).catch(() => undefined);
+  const log: RemovalLog = {
+    version: 1,
+    kind: removal.kind,
+    path: relative(root, removal.tree),
+    identity: removal.identity,
+    reason: removal.reason,
+    unchangedSince: new Date(first.newestChangeMs).toISOString(),
+    removedAt: new Date(now).toISOString(),
+    files: first.files,
+    allocatedBytes: first.allocatedBytes,
+    exclusiveBytes: first.exclusiveBytes,
+    reference:
+      reference && removal.reference !== undefined ? relative(root, removal.reference) : null,
+    comparison: reference ? 'type-and-size' : 'no-reference',
+    deviations: deviations(first, reference),
+  };
+  // A write during the scan must keep the tree: compare a second walk.
+  const second = await scanTree(removal.tree, signal);
+  if (
+    second.rootKey !== first.rootKey ||
+    second.newestChangeMs !== first.newestChangeMs ||
+    second.entries.size !== first.entries.size
+  )
+    throw new Error('Dependency tree changed while it was logged');
+  if (dryRun) return { bytes: first.exclusiveBytes, log: null };
+  await confirm();
+  const name = await writeRemovalLog(logs, log);
+  signal.throwIfAborted();
+  await rm(removal.tree, { recursive: true });
+  return { bytes: first.exclusiveBytes, log: name };
+}
+
+export const unprovenRemovals = z.object({
+  count: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+  /** Newest log names, bounded; the log directory keeps the full records. */
+  logs: z.array(z.string()).max(50),
+});
+export type UnprovenRemovals = z.infer<typeof unprovenRemovals>;
+export function recordUnproven(
+  report: { unprovenRemovals?: UnprovenRemovals },
+  removed: { bytes: number; log: string | null },
+): void {
+  const summary = (report.unprovenRemovals ??= { count: 0, bytes: 0, logs: [] });
+  summary.count++;
+  summary.bytes += removed.bytes;
+  if (removed.log !== null) summary.logs = [...summary.logs, removed.log].slice(-50);
+}

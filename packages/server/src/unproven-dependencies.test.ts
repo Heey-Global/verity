@@ -1,0 +1,171 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { reclaimPreservedDependencies } from './preserved-dependencies.js';
+import {
+  UNPROVEN_RETENTION_MS,
+  removalLog,
+  removeUnproven,
+  writeRemovalLog,
+} from './unproven-dependencies.js';
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true });
+});
+const DAY = 86_400_000;
+const signal = new AbortController().signal;
+
+async function trees() {
+  const root = await mkdtemp(join(tmpdir(), 'unproven-'));
+  roots.push(root);
+  const tree = join(root, 'tree');
+  const reference = join(root, 'reference');
+  for (const base of [tree, reference]) {
+    await mkdir(join(base, 'dep'), { recursive: true });
+    await writeFile(join(base, 'dep', 'index.js'), 'same');
+  }
+  await writeFile(join(tree, 'dep', 'patch.js'), 'local edit');
+  await writeFile(join(reference, 'dep', 'index.js'), 'longer reference');
+  await writeFile(join(reference, 'dep', 'new.js'), 'only there');
+  const logs = join(root, 'logs');
+  const removal = {
+    kind: 'preserved-copy' as const,
+    tree,
+    identity: null,
+    reason: 'original gone',
+    since: Date.now(),
+    reference,
+  };
+  return { root, tree, reference, logs, removal };
+}
+
+it('keeps a tree until both its first sighting and its last change pass the retention', async () => {
+  const f = await trees();
+  const later = Date.now() + UNPROVEN_RETENTION_MS + DAY;
+  // Sighted just now: the window starts at the sighting, never earlier.
+  expect(await removeUnproven(f.root, f.logs, f.removal, Date.now(), signal, false)).toBe(
+    undefined,
+  );
+  // Sighted long ago, but changed within the window: a tree in use stays.
+  const recent = { ...f.removal, since: Date.now() - UNPROVEN_RETENTION_MS - DAY };
+  expect(await removeUnproven(f.root, f.logs, recent, Date.now(), signal, false)).toBe(undefined);
+  // Without a log directory nothing is removed, however old.
+  expect(await removeUnproven(f.root, undefined, f.removal, later, signal, false)).toBe(undefined);
+  expect(existsSync(f.tree)).toBe(true);
+  expect(existsSync(f.logs)).toBe(false);
+});
+
+it('logs every difference from the nearest inventory before it removes the tree', async () => {
+  const f = await trees();
+  const later = Date.now() + UNPROVEN_RETENTION_MS + DAY;
+  const dry = await removeUnproven(f.root, f.logs, f.removal, later, signal, true);
+  expect(dry).toMatchObject({ log: null });
+  expect(existsSync(f.tree)).toBe(true);
+  const removed = await removeUnproven(f.root, f.logs, f.removal, later, signal, false);
+  expect(removed!.bytes).toBeGreaterThan(0);
+  expect(existsSync(f.tree)).toBe(false);
+  const log = removalLog.parse(JSON.parse(await readFile(join(f.logs, removed!.log!), 'utf8')));
+  expect(log).toMatchObject({
+    path: 'tree',
+    reference: 'reference',
+    comparison: 'type-and-size',
+    deviations: { onlyLocal: 1, onlyReference: 1, differs: 1 },
+  });
+  expect(log.deviations.samples.map((s) => [s.path, s.change])).toEqual(
+    expect.arrayContaining([
+      ['dep/patch.js', 'only-local'],
+      ['dep/new.js', 'only-reference'],
+      ['dep/index.js', 'differs'],
+    ]),
+  );
+});
+
+it('keeps the tree and writes no log when the final confirmation fails', async () => {
+  const f = await trees();
+  const later = Date.now() + UNPROVEN_RETENTION_MS + DAY;
+  await expect(
+    removeUnproven(f.root, f.logs, f.removal, later, signal, false, async () => {
+      throw new Error('Session became active');
+    }),
+  ).rejects.toThrow('Session became active');
+  expect(existsSync(f.tree)).toBe(true);
+  expect(existsSync(f.logs)).toBe(false);
+});
+
+it('never replaces an earlier log and keeps the directory bounded', async () => {
+  const f = await trees();
+  const log = {
+    version: 1 as const,
+    kind: 'idle-installation' as const,
+    path: 'x',
+    identity: null,
+    reason: 'r',
+    unchangedSince: new Date(0).toISOString(),
+    removedAt: new Date(DAY).toISOString(),
+    files: 0,
+    allocatedBytes: 0,
+    exclusiveBytes: 0,
+    reference: null,
+    comparison: 'no-reference' as const,
+    deviations: { onlyLocal: 0, onlyLocalBytes: 0, onlyReference: 0, differs: 0, samples: [] },
+  };
+  await writeRemovalLog(f.logs, log);
+  await expect(writeRemovalLog(f.logs, log)).rejects.toMatchObject({ code: 'EEXIST' });
+  expect(await readdir(f.logs)).toHaveLength(1);
+});
+
+async function preserved(ownOriginal: boolean) {
+  const root = await mkdtemp(join(tmpdir(), 'unproven-preserved-'));
+  roots.push(root);
+  const gitDir = join(root, '.git', 'worktrees', 'session');
+  const identity = 'a'.repeat(64);
+  const copy = join(
+    gitDir,
+    'verity-dependencies-preserved',
+    '11111111-1111-4111-8111-111111111111',
+  );
+  await mkdir(join(copy, 'package'), { recursive: true });
+  await writeFile(join(copy, 'package', 'file.js'), 'edited in the copy');
+  await writeFile(join(copy, '.verity-install.json'), JSON.stringify({ identity }));
+  if (ownOriginal) {
+    const central = join(root, '.git', 'verity-dependencies', identity, 'node_modules');
+    await mkdir(join(central, 'package'), { recursive: true });
+    await writeFile(join(central, 'package', 'file.js'), 'baseline');
+    await writeFile(join(central, '.verity-install.json'), JSON.stringify({ identity }));
+  }
+  const report = {
+    blockers: [] as { path: string; reason: string }[],
+    comparedDependencyBytes: 0,
+    dependenciesRemoved: [] as string[],
+  };
+  const logs = join(root, 'logs');
+  const pass = (now: number) =>
+    reclaimPreservedDependencies(root, gitDir, report, signal, now, false, undefined, logs);
+  return { copy, report, logs, pass };
+}
+
+it('removes a preserved copy whose original is gone only after the retention', async () => {
+  const f = await preserved(false);
+  await f.pass(Date.now());
+  expect(existsSync(f.copy)).toBe(true);
+  // The first sighting is journaled, so a restart does not reset the window.
+  await f.pass(Date.now() + UNPROVEN_RETENTION_MS + DAY);
+  expect(existsSync(f.copy), JSON.stringify(f.report.blockers)).toBe(false);
+  expect(f.report.dependenciesRemoved).toContain(f.copy);
+  const [name] = await readdir(f.logs);
+  expect(JSON.parse(await readFile(join(f.logs, name!), 'utf8'))).toMatchObject({
+    kind: 'preserved-copy',
+    identity: 'a'.repeat(64),
+  });
+});
+
+it('keeps a preserved copy that differs from its existing original, however old', async () => {
+  const f = await preserved(true);
+  await f.pass(Date.now());
+  await f.pass(Date.now() + 10 * UNPROVEN_RETENTION_MS);
+  expect(existsSync(f.copy)).toBe(true);
+  expect(existsSync(f.logs)).toBe(false);
+});

@@ -97,6 +97,14 @@ const complete = () => {
         fs.chmodSync(path.join(file,'cli.js'),0o755);
         fs.mkdirSync('node_modules/.bin',{recursive:true});
         fs.symlinkSync('../private/cli.js','node_modules/.bin/private');
+        // A declared command whose .bin name another package won, and a native
+        // executable npm never links: only the former is a command target.
+        fs.writeFileSync(path.join(file, 'package.json'), JSON.stringify({version:value.version,bin:{private:'cli.js',shadowed:'shadowed.js'}}));
+        fs.writeFileSync(path.join(file,'shadowed.js'),'// shadowed cli');
+        fs.chmodSync(path.join(file,'shadowed.js'),0o755);
+        fs.mkdirSync(path.join(file,'vendor'),{recursive:true});
+        fs.writeFileSync(path.join(file,'vendor','native'),'native binary');
+        fs.chmodSync(path.join(file,'vendor','native'),0o755);
       }
     }
   }

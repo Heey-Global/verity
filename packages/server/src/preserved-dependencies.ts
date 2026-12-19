@@ -17,6 +17,7 @@ import { digest } from './dependency-sharing.js';
 import { readBoundedJson } from './dependency-recovery.js';
 import type { WorkspaceDependencyLinks } from './dependency-workspace-links.js';
 import type { SessionStorageReport } from './session-storage.js';
+import { recordUnproven, removeUnproven } from './unproven-dependencies.js';
 
 async function optionalStat(path: string) {
   try {
@@ -241,6 +242,10 @@ export function dependencyTreeMount(tree: string, mountinfo: string): string | u
   }
 }
 
+async function copyIdentity(copy: string): Promise<string | null> {
+  const identity = (await recoveryMetadata(join(copy, '.verity-install.json'))).identity;
+  return typeof identity === 'string' && /^[a-f0-9]{64}$/u.test(identity) ? identity : null;
+}
 async function recoveryMetadata(
   path: string,
 ): Promise<{ identity?: unknown; treePath?: unknown; below?: unknown; key?: unknown }> {
@@ -398,12 +403,14 @@ export async function reclaimPreservedDependencies(
   gitDir: string,
   report: Pick<
     SessionStorageReport,
-    'blockers' | 'comparedDependencyBytes' | 'dependenciesRemoved'
+    'blockers' | 'comparedDependencyBytes' | 'dependenciesRemoved' | 'unprovenRemovals'
   >,
   signal: AbortSignal,
   now: number,
   dryRun = false,
   inspect?: (copy: string) => Promise<void>,
+  /** Where removals of copies without a provable original are logged; none disables them. */
+  removalLogs?: string,
 ): Promise<void> {
   if (dirname(gitDir) !== join(root, '.git', 'worktrees') || (await realpath(gitDir)) !== gitDir)
     throw new Error('Worktree Git directory is unknown or symlinked');
@@ -491,8 +498,46 @@ export async function reclaimPreservedDependencies(
           }
         }
         // Without a matching reference the copy may be the only one: a recovery
-        // hold, never deleted on age alone.
-        if (bytes === undefined) throw new Error(unmatched ?? UNAVAILABLE);
+        // hold. Only a copy whose own original is gone (`unmatched`) is removed,
+        // after the retention without change and with a log of its differences;
+        // one that differs from its existing original keeps a real edit.
+        if (bytes === undefined) {
+          const reason = unmatched ?? UNAVAILABLE;
+          const removed =
+            unmatched === undefined
+              ? undefined
+              : await removeUnproven(
+                  root,
+                  removalLogs,
+                  {
+                    kind: 'preserved-copy',
+                    tree: copy,
+                    identity: await copyIdentity(copy),
+                    reason,
+                    since,
+                    reference: references[0]?.central,
+                  },
+                  now,
+                  signal,
+                  dryRun,
+                  async () => {
+                    if (process.platform === 'linux') {
+                      const mount = dependencyTreeMount(
+                        copy,
+                        await readFile('/proc/self/mountinfo', 'utf8'),
+                      );
+                      if (mount) throw new Error('Dependency tree contains a mount: ' + mount);
+                    }
+                    if (changed) throw new Error('Dependency entry changed during comparison');
+                  },
+                );
+          if (!removed) throw new Error(reason);
+          recordUnproven(report, removed);
+          report.dependenciesRemoved.push(copy);
+          delete observed[entry.name];
+          if (!dryRun) await rm(evidence, { force: true }).catch(() => undefined);
+          continue;
+        }
         // A nested in-place write leaves the recovery root's inode unchanged.
         const revalidate = async () => {
           for (const [path, stamp] of observedEntries) {

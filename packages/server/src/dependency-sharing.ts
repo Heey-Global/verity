@@ -1,8 +1,18 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { link, lstat, open, readFile, readdir, realpath, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import {
+  link,
+  lstat,
+  open,
+  readFile,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+} from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -77,6 +87,8 @@ export async function shareOwnDependencyFiles(
   }
   // Files are replaced after the walk, so every candidate is known first.
   const candidates: string[] = [];
+  const commandLinks: string[] = [];
+  const manifests: string[] = [];
   const pending = [''];
   while (pending.length > 0) {
     const directory = pending.pop()!;
@@ -89,12 +101,17 @@ export async function shareOwnDependencyFiles(
     for (const entry of entries) {
       signal.throwIfAborted();
       const name = join(directory, entry.name);
-      if (entry.isDirectory()) pending.push(name);
+      if (entry.name === 'package.json') manifests.push(name);
+      if (entry.isDirectory()) {
+        pending.push(name);
+        if (entry.name === '.bin') commandLinks.push(name);
+      }
       // npm rewrites its top-level receipts in place, and generators rewrite their
       // dot-directories such as `.prisma`; those stay private.
       else if (entry.isFile() && directory !== '' && !name.startsWith('.')) candidates.push(name);
     }
   }
+  const commands = await commandTargets(modules, central, commandLinks, manifests, signal);
   for (const name of candidates) {
     signal.throwIfAborted();
     const path = join(modules, name);
@@ -115,8 +132,9 @@ export async function shareOwnDependencyFiles(
       // Write bits are the only difference sharing introduces.
       (source.mode & 0o7555) !== (before.mode & 0o7555) ||
       // npm resets the mode of command targets whenever it links commands, so
-      // executables stay private, as `verity-dependencies` keeps them.
-      before.mode & 0o111 ||
+      // they stay private, as `verity-dependencies` keeps them. Other
+      // executables, such as native agent binaries, are shared like any file.
+      (before.mode & 0o111 && commands.has(name)) ||
       (await digest(path, signal)) !== (await digest(shared, signal))
     )
       continue;
@@ -156,6 +174,67 @@ export async function shareOwnDependencyFiles(
     result.bytes += before.blocks * 512;
   }
   return result;
+}
+
+/**
+ * Relative paths of the files npm treats as command targets: what any `.bin`
+ * link in the session or its inventory points to, and what a package manifest
+ * of the inventory declares under `bin` or `directories.bin`. Erring towards a
+ * command only keeps a copy; missing one would let npm make a shared file
+ * writable and withdraw the inventory for every session.
+ */
+async function commandTargets(
+  modules: string,
+  central: string,
+  links: readonly string[],
+  manifests: readonly string[],
+  signal: AbortSignal,
+): Promise<{ has(name: string): boolean }> {
+  const files = new Set<string>();
+  const directories: string[] = [];
+  const inside = (base: string, value: unknown) => {
+    if (typeof value !== 'string' || value === '') return undefined;
+    const target = normalize(join(base, value));
+    return target === base || target.startsWith('..') || isAbsolute(target) ? undefined : target;
+  };
+  for (const directory of links)
+    for (const tree of [modules, central]) {
+      signal.throwIfAborted();
+      const entries = await readdir(join(tree, directory), { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (!entry.isSymbolicLink()) continue;
+        const target = await readlink(join(tree, directory, entry.name)).catch(() => undefined);
+        const name = inside(directory, target);
+        if (name !== undefined) files.add(name);
+      }
+    }
+  for (const name of manifests) {
+    signal.throwIfAborted();
+    const pkg = dirname(name);
+    const parent = basename(dirname(pkg));
+    const outer = dirname(dirname(pkg));
+    const scoped = parent.startsWith('@') && (outer === '.' || basename(outer) === 'node_modules');
+    // The root of the tree and files deeper inside a package are not manifests.
+    if (dirname(pkg) !== '.' && parent !== 'node_modules' && !scoped) continue;
+    let manifest: { bin?: unknown; directories?: { bin?: unknown } } | null;
+    try {
+      manifest = JSON.parse(await readFile(join(central, name), 'utf8')) as typeof manifest;
+    } catch {
+      continue;
+    }
+    const bin = manifest?.bin;
+    const values =
+      typeof bin === 'string' ? [bin] : bin && typeof bin === 'object' ? Object.values(bin) : [];
+    for (const value of values) {
+      const target = inside(pkg, value);
+      if (target !== undefined) files.add(target);
+    }
+    const directory = inside(pkg, manifest?.directories?.bin);
+    if (directory !== undefined) directories.push(directory + sep);
+  }
+  return {
+    has: (name) => files.has(name) || directories.some((directory) => name.startsWith(directory)),
+  };
 }
 
 const run = promisify(execFile);

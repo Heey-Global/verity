@@ -41,6 +41,7 @@ import {
   reclaimPreservedDependencies,
 } from './preserved-dependencies.js';
 import { shareDependencyFiles } from './dependency-sharing.js';
+import { recordUnproven, removeUnproven, type UnprovenRemovals } from './unproven-dependencies.js';
 import { createHash } from 'node:crypto';
 import { lstat, open, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
@@ -114,6 +115,8 @@ export interface SessionStorageReport {
   recoveryHolds?: RecoveryHolds;
   recoveryAssessment?: RecoveryResults;
   dependencyCopies?: DependencyCopyObservation[];
+  /** Trees removed after the retention because no original could prove them redundant. */
+  unprovenRemovals?: UnprovenRemovals;
   observedAt: string;
   /** Set once a pass has visited every project; absent while running or after a cut-short pass. */
   completed?: boolean;
@@ -264,6 +267,8 @@ export class SessionStorage {
       checkpoint?: string;
       sessionBudget?: number;
       proofs?: ProofConfig;
+      /** Where removals of dependency trees without a provable original are logged. */
+      removalLogs?: string;
       listProjects: () => Promise<ProjectRecord[]>;
       listSessions: () => Promise<SessionRecord[]>;
       activity: (id: string) => Promise<number | null>;
@@ -837,6 +842,7 @@ export class SessionStorage {
                       now - latest >= WEEK,
                       now - latest >= IDLE_DEPENDENCIES,
                       mutate === this.deps.mutate,
+                      latest,
                     ),
                   );
                   if (report.worktreesRetired.length > retired)
@@ -979,6 +985,7 @@ export class SessionStorage {
     signal: AbortSignal,
     idleDependencies: boolean,
     confirm: () => Promise<void>,
+    idleSince?: number,
   ): Promise<void> {
     // Separate steps: a preserved copy that fails must not keep the private
     // installation of an idle session in place, nor the other way round.
@@ -987,7 +994,7 @@ export class SessionStorage {
       // An idle session gives its installation up; an active one shares it.
       async () => {
         if (idleDependencies)
-          await this.removeIdleDependencies(root, path, git, report, signal, confirm);
+          await this.removeIdleDependencies(root, path, git, report, signal, confirm, idleSince);
         else
           report.sharedDependencyBytes += (
             await shareDependencyFiles(root, path, signal, this.deps.dryRun)
@@ -1014,6 +1021,7 @@ export class SessionStorage {
     retireWorktree = true,
     idleDependencies = false,
     exclusive = false,
+    idleSince?: number,
   ): Promise<void> {
     const root = await this.safeRoot(project, path);
     const firstRemoval = report.dependenciesRemoved.length;
@@ -1056,6 +1064,7 @@ export class SessionStorage {
           )
             throw new Error('Dependency activity or owner changed');
         },
+        idleSince,
       );
       if (!(await exists(path))) return;
       const holds = report.blockers.slice(firstBlocker).map((hold) => ({
@@ -1166,6 +1175,7 @@ export class SessionStorage {
           assessment,
         );
       },
+      this.deps.removalLogs,
     );
   }
   /** Idle age permits comparison, never deletion of unknown package edits.
@@ -1178,6 +1188,7 @@ export class SessionStorage {
     report: SessionStorageReport,
     signal: AbortSignal,
     confirm: () => Promise<void>,
+    idleSince?: number,
   ): Promise<void> {
     if (!(await exists(path))) return;
     const modules = join(path, 'node_modules');
@@ -1224,6 +1235,38 @@ export class SessionStorage {
     }
     let bytes: number;
     if (missing && reference === central) {
+      // The named inventory is gone. A proof may still vouch for the tree;
+      // without one, nothing ever will, so a long idle and unchanged tree goes
+      // after the retention, logged against the project's own installation.
+      const unproven = async (reason: string, cause?: unknown) => {
+        const removed =
+          idleSince === undefined
+            ? undefined
+            : await removeUnproven(
+                root,
+                this.deps.removalLogs,
+                {
+                  kind: 'idle-installation',
+                  tree: modules,
+                  identity: typeof identity === 'string' ? identity : null,
+                  reason,
+                  since: idleSince,
+                  reference: (await exists(rootModules)) ? rootModules : undefined,
+                },
+                this.passStartedAt,
+                signal,
+                this.deps.dryRun ?? false,
+                async () => {
+                  await confirm();
+                  const latest = await lstat(modules);
+                  if (latest.ino !== stat.ino || latest.dev !== stat.dev)
+                    throw new Error('Dependency root changed');
+                },
+              );
+        if (!removed) throw new Error(reason, cause === undefined ? undefined : { cause });
+        recordUnproven(report, removed);
+        report.dependenciesRemoved.push(modules);
+      };
       const observation: InventoryObservation = {
         path: modules,
         identity,
@@ -1232,7 +1275,7 @@ export class SessionStorage {
       };
       (report.inventoryProofs ??= []).push(observation);
       const config = this.deps.proofs;
-      if (!config) throw new Error('Dependency reference missing, comparison unavailable');
+      if (!config) return unproven('Dependency reference missing, comparison unavailable');
       try {
         bytes = await verifyProof(
           config,
@@ -1256,9 +1299,12 @@ export class SessionStorage {
           error instanceof Error && error.message === 'Dependency contents changed'
             ? 'different'
             : 'unverified';
-        throw new Error('Dependency reference missing, no matching trusted proof', {
-          cause: error,
-        });
+        // A proof that shows different contents keeps the edit for good.
+        if (observation.reason === 'different')
+          throw new Error('Dependency reference missing, no matching trusted proof', {
+            cause: error,
+          });
+        return unproven('Dependency reference missing, no matching trusted proof', error);
       }
       observation.reason = 'verified';
       if (config.mode !== 'enforce')
