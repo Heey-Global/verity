@@ -230,7 +230,6 @@ export function appendPass(log: Log, p: Pass, current: Scope | undefined, gap: n
         p.misses = prev.misses + 1;
       } else {
         p.misses = prev.misses;
-        p.due = prev.due;
       }
     }
   }
@@ -350,9 +349,10 @@ export function describeInventory(
   const age = (s?: Inventory) => (s ? { ...s, ageMs: Math.max(0, now - s.at) } : null);
   const diff = (a: Partial<Record<string, number>>, b: Partial<Record<string, number>>) =>
     Object.fromEntries(
-      Object.keys(a)
-        .filter((k) => Object.hasOwn(b, k))
-        .map((k) => [k, a[k]! - b[k]!]),
+      [...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [
+        k,
+        (a[k] ?? 0) - (b[k] ?? 0),
+      ]),
     );
   const growth =
     b &&

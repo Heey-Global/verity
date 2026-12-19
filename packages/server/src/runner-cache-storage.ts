@@ -128,8 +128,10 @@ export class RunnerCacheStorage {
   onPass?: () => void;
   private flight: Promise<void> | undefined;
   scope: { done: string[]; open: string[] } | undefined;
+  checkpointFailed = false;
+  private resumeAt = 0;
   get resumeDelay() {
-    return this.continuationTimer ? 1000 : null;
+    return this.continuationTimer ? Math.max(1, this.resumeAt - Date.now()) : null;
   }
   private report: RunnerObservation | undefined;
   private readonly maxBytes: number;
@@ -179,6 +181,7 @@ export class RunnerCacheStorage {
     this.flight = this.collect().finally(() => {
       this.flight = undefined;
       if (!this.stopped && this.pendingProjects.size > 0 && this.continuationTimer === undefined) {
+        this.resumeAt = Date.now() + 1000;
         this.continuationTimer = setTimeout(() => {
           this.continuationTimer = undefined;
           void this.runOnce().catch(() => undefined);
@@ -239,6 +242,7 @@ export class RunnerCacheStorage {
       report.legacyBytes = null;
       if (report.blockers.length < 100) report.blockers.push(reason);
     };
+    this.checkpointFailed = false;
     const checkpoint = this.deps.checkpoint;
     if (checkpoint && !this.restored) {
       try {
@@ -246,6 +250,7 @@ export class RunnerCacheStorage {
         this.nextProject = saved?.next;
         for (const id of saved?.pending ?? []) this.pendingProjects.add(id);
       } catch {
+        this.checkpointFailed = true;
         incomplete('Runner cache checkpoint unavailable; caches retained.');
         try {
           await saveRunnerQueue(checkpoint, undefined, new Set());
@@ -472,9 +477,12 @@ export class RunnerCacheStorage {
     if (checkpoint && this.restored) {
       try {
         await saveRunnerQueue(checkpoint, this.nextProject, this.pendingProjects);
-        if (this.pendingProjects.size > MAX_RUNTIMES)
+        if (this.pendingProjects.size > MAX_RUNTIMES) {
+          this.checkpointFailed = true;
           incomplete('Runner cache checkpoint pending list truncated; rotation preserved.');
+        }
       } catch {
+        this.checkpointFailed = true;
         incomplete('Cannot save runner cache checkpoint.');
       }
     }

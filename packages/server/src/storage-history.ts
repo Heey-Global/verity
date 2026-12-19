@@ -201,8 +201,10 @@ export class StorageHistory {
     const failed =
       !!gap ||
       !!v?.checkpointIssue ||
-      !!session?.blockers?.some((b) => b.reason.includes('checkpoint capacity')) ||
-      !!cache?.blockers?.some((x) => x.includes('checkpoint'));
+      !!session?.blockers?.some(
+        (b) => b.reason === 'Partial cycle: checkpoint capacity exceeded',
+      ) ||
+      (!!cache && runner?.checkpointFailed === true);
     const pass = observation(
       now,
       session,

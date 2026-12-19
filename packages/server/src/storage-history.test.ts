@@ -533,7 +533,55 @@ it('only compares dated complete volume samples from matching capacity and unint
     categories: { git: 20 },
     projects: [{ bytes: 20, categories: { git: 20 } }],
   });
+  state.baseline!.projects[0]!.categories.sources = 11;
+  state.complete!.projects[0]!.categories.turns = 12;
+  expect(describeInventory(state, 30, 0).growth?.projects?.[0]?.categories).toEqual({
+    git: 20,
+    sources: -11,
+    turns: 12,
+  });
   expect(describeInventory(state, 30, 15).growth).toBeNull();
   state.complete!.capacity++;
   expect(describeInventory(state, 30, 0).growth).toBeNull();
 });
+it('uses the replacement deadline after an early pass', () => {
+  const log = progressJournal.parse({ passes: [], scopes: {} });
+  for (const offset of [0, 240000, interval]) {
+    const time = epoch + offset;
+    appendPass(
+      log,
+      observation(time, attempt(time), undefined, undefined, false, false, interval)!,
+      { done: [], open: ['a'.repeat(16)] },
+      0,
+    );
+  }
+  expect(log.passes.at(-1)).toMatchObject({ due: epoch + 2 * interval, misses: 0 });
+});
+it('separates checkpoint failure from project names even with a full blocker list', () =>
+  fixture(async (root) => {
+    const { RunnerCacheStorage } = await import('./runner-cache-storage.js');
+    const runner = new RunnerCacheStorage({
+      listRuntimes: async () => [{ projectId: 'checkpoint', sessionIds: [] }],
+      request: async () => {
+        throw new Error('test');
+      },
+    });
+    await runner.runOnce();
+    const { build } = setup(root);
+    const history = new StorageHistory({
+      root,
+      build,
+      runner,
+      volume: undefined,
+      sessions: undefined,
+      docker: () => undefined,
+    });
+    await history.record('runner');
+    expect((await history.snapshot())?.progress?.at(-1)?.stop).not.toBe('checkpoint');
+    runner.lastReport!.observedAt = new Date(Date.now() + 1).toISOString();
+    runner.lastReport!.blockers = Array(100).fill('unrelated');
+    runner.checkpointFailed = true;
+    await history.record('runner');
+    expect((await history.snapshot())?.progress?.at(-1)?.stop).toBe('checkpoint');
+    await runner.stop();
+  }));
