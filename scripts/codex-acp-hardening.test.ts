@@ -225,16 +225,21 @@ it('hardens the installed pinned adapter rather than only a source fixture', () 
 // From 2.6.0 a configured Codex permission profile can become the starting mode.
 // Verity relies on the spawn broker's INITIAL_AGENT_MODE winning over it; an
 // adapter that consulted the profile first would start sessions in whatever
-// mode a Codex config names, with every test above still green.
+// mode a Codex config names, with every test above still green. From 2.16.0 a
+// resumed session can also restore its saved thread permissions; the pinned mode
+// must win over those too, and must not carry them along.
 it('lets the pinned starting mode take precedence over a configured permission profile', () => {
   const require = createRequire(import.meta.url);
   const source = readFileSync(require.resolve('@agentclientprotocol/codex-acp'), 'utf8');
-  const start = source.indexOf('static getInitialAgentMode(');
-  expect(start, 'getInitialAgentMode is gone; re-audit the starting mode').toBeGreaterThan(-1);
+  const start = source.indexOf('static initialSelection(');
+  expect(start, 'initialSelection is gone; re-audit the starting mode').toBeGreaterThan(-1);
   const body = source.slice(start, source.indexOf('\n  }\n', start));
   const pinned = body.indexOf('process.env["INITIAL_AGENT_MODE"]');
   expect(pinned).toBeGreaterThan(-1);
-  const profile = body.indexOf('activePermissionProfileId !== null');
-  if (profile !== -1) expect(pinned).toBeLessThan(profile);
-  expect(body.slice(pinned, profile === -1 ? undefined : profile)).toMatch(/return /);
+  const override = body.indexOf('if (override) return { agentMode: override };');
+  expect(override, 'the pinned mode no longer returns first').toBeGreaterThan(pinned);
+  for (const later of ['activePermissionProfileId &&', 'restored.', 'restoredPermissions']) {
+    const index = body.indexOf(later);
+    expect(index, later).toBeGreaterThan(override);
+  }
 });
