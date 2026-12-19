@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DockerError } from './docker.js';
 import {
   sandboxIsRunning,
@@ -25,6 +25,13 @@ function fakeExec(result: { stdout?: string; stderr?: string } | Error): {
   return { exec, calls };
 }
 
+afterEach(() => vi.useRealTimers());
+
+/** Lets a released query container's idle window run out. */
+async function expireIdleQueries(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(60_000);
+}
+
 function queryDocker() {
   return {
     inspectContainer: vi.fn(async (name: string) => ({
@@ -44,6 +51,7 @@ function queryDocker() {
 }
 
 it('uses one protected query container for an entire metadata operation and bounds commands', async () => {
+  vi.useFakeTimers();
   const docker = queryDocker();
   const exec = vi.fn<SandboxExec>(async () => ({ stdout: 'main', stderr: '' }));
   const options = {
@@ -63,7 +71,6 @@ it('uses one protected query container for an entire metadata operation and boun
   ).toEqual(['main', 'main']);
   expect(docker.createContainer).toHaveBeenCalledOnce();
   expect(docker.startContainer).toHaveBeenCalledOnce();
-  expect(docker.removeContainer).toHaveBeenCalledOnce();
   expect(docker.createContainer).toHaveBeenCalledWith(
     expect.objectContaining({
       runtime: 'runsc-project',
@@ -73,20 +80,120 @@ it('uses one protected query container for an entire metadata operation and boun
       binds: ['/data/p:/work:ro'],
       capDrop: ['ALL'],
       securityOpt: ['no-new-privileges=true'],
+      // Bounded, so a container a crashed Server left behind stops by itself.
+      command: ['900'],
     }),
   );
   for (const call of exec.mock.calls) {
     expect(call[1]).toContain('--no-optional-locks');
     expect(call[2]).toMatchObject({ timeout: 10_000 });
   }
-  await Promise.all([
-    withSleepingSessionGit(options, async () => 'a'),
-    withSleepingSessionGit(options, async () => 'b'),
-  ]);
-  expect(new Set(docker.createContainer.mock.calls.map(([spec]) => spec.name)).size).toBe(3);
+  expect(docker.removeContainer).not.toHaveBeenCalled();
+  await expireIdleQueries();
+  expect(docker.removeContainer).toHaveBeenCalledOnce();
 });
 
-it('drains sibling commands before removing a failed query sandbox', async () => {
+it('reuses one query container per project across reads and removes it once idle', async () => {
+  vi.useFakeTimers();
+  const docker = queryDocker();
+  const exec = vi.fn<SandboxExec>(async () => ({ stdout: 'main', stderr: '' }));
+  const options = {
+    docker,
+    templateContainer: 'parent',
+    projectId: 'p',
+    hostRoot: '/data/p',
+    exec,
+  };
+  // Concurrent callers share a single creation.
+  await Promise.all([
+    createSleepingSessionGit(options)(['status']),
+    createSleepingSessionGit(options)(['log']),
+    withSleepingSessionGit(options, (git) => git(['diff'])),
+  ]);
+  await vi.advanceTimersByTimeAsync(59_000);
+  await createSleepingSessionGit(options)(['rev-parse', 'HEAD']);
+  expect(docker.createContainer).toHaveBeenCalledOnce();
+  const [{ name }] = docker.createContainer.mock.calls[0]!;
+  expect(new Set(exec.mock.calls.map(([, args]) => args[3]))).toEqual(new Set([name]));
+  // The idle window restarts with each read.
+  await vi.advanceTimersByTimeAsync(59_000);
+  expect(docker.removeContainer).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(docker.removeContainer).toHaveBeenCalledExactlyOnceWith(name);
+  await createSleepingSessionGit(options)(['status']);
+  expect(docker.createContainer).toHaveBeenCalledTimes(2);
+  // Another project never shares it.
+  await createSleepingSessionGit({ ...options, projectId: 'q', hostRoot: '/data/q' })(['status']);
+  expect(docker.createContainer).toHaveBeenCalledTimes(3);
+});
+
+it('never reuses a query container after an image change, past its age, or once it is gone', async () => {
+  vi.useFakeTimers();
+  const docker = queryDocker();
+  let image = 'sha256:pinned';
+  docker.inspectContainer.mockImplementation(async (name: string) => ({
+    id: name,
+    running: name !== 'parent' && name !== gone,
+    imageId: image,
+    runtime: 'runsc-project',
+    memoryBytes: 6 * 1024 ** 3,
+  }));
+  let gone = '';
+  const exec = vi.fn<SandboxExec>(async (_command, args) => {
+    if (args[3] === gone) throw new Error('No such container');
+    return { stdout: 'main', stderr: '' };
+  });
+  const git = createSleepingSessionGit({
+    docker,
+    templateContainer: 'parent',
+    projectId: 'p',
+    hostRoot: '/data/p',
+    exec,
+  });
+  const names = () => docker.createContainer.mock.calls.map(([spec]) => spec.name);
+  await git(['status']);
+  image = 'sha256:next';
+  await git(['status']);
+  expect(docker.createContainer.mock.calls.map(([spec]) => spec.image)).toEqual([
+    'sha256:pinned',
+    'sha256:next',
+  ]);
+  // The outdated one goes as soon as its last read is done.
+  expect(docker.removeContainer).toHaveBeenCalledExactlyOnceWith(names()[0]);
+
+  // Kept busy, it is still replaced once it is five minutes old.
+  for (let minute = 0; minute < 6; minute += 1) {
+    await vi.advanceTimersByTimeAsync(59_000);
+    await git(['status']);
+  }
+  expect(names()).toHaveLength(3);
+
+  // One that stopped outside the Server is replaced before the next read.
+  gone = names()[2]!;
+  await git(['status']);
+  expect(docker.removeContainer).toHaveBeenCalledWith(gone);
+  expect(names()).toHaveLength(4);
+
+  // One that dies during a read fails that read and is not handed out again.
+  exec.mockImplementationOnce(async (_command, args) => {
+    gone = args[3]!;
+    throw new Error('No such container');
+  });
+  await expect(git(['status'])).rejects.toBeInstanceOf(SandboxUnavailableError);
+  expect(docker.removeContainer).toHaveBeenCalledWith(gone);
+
+  // So is one whose command ran into the timeout.
+  await git(['status']);
+  const wedged = names().at(-1)!;
+  exec.mockRejectedValueOnce(Object.assign(new Error('timed out'), { killed: true }));
+  await expect(git(['status'])).rejects.toThrow('timed out');
+  expect(docker.removeContainer).toHaveBeenCalledWith(wedged);
+  await git(['status']);
+  expect(names().at(-1)).not.toBe(wedged);
+});
+
+it('keeps a query container until sibling commands of a failed read settle', async () => {
+  vi.useFakeTimers();
   const docker = queryDocker();
   const failure = new Error('Git failed');
   let release!: (value: { stdout: string; stderr: string }) => void;
@@ -101,11 +208,13 @@ it('drains sibling commands before removing a failed query sandbox', async () =>
     async (git) => Promise.all([git(['fail']), git(['slow'])]),
   );
   const caught = result.catch((error: unknown) => error);
-  await new Promise((done) => setImmediate(done));
-  // Early rejection must not destroy the sandbox under another running command.
+  // Early rejection must not let the idle window run under another running command.
+  await expireIdleQueries();
   expect(docker.removeContainer).not.toHaveBeenCalled();
   release({ stdout: '', stderr: '' });
   expect(await caught).toBe(failure);
+  expect(docker.removeContainer).not.toHaveBeenCalled();
+  await expireIdleQueries();
   expect(docker.removeContainer).toHaveBeenCalledOnce();
 });
 
@@ -326,6 +435,7 @@ describe('createSandboxGit', () => {
 it.each(['sleeping', 'absent'])(
   'queries %s sessions in a disposable read-only container',
   async () => {
+    vi.useFakeTimers();
     const docker = {
       inspectContainer: vi.fn(async () => ({
         id: 'parent',
@@ -363,6 +473,7 @@ it.each(['sleeping', 'absent'])(
     );
     expect(calls[0]!.args).toContain('--no-optional-locks');
     expect(docker.startContainer).not.toHaveBeenCalledWith('parent');
+    await expireIdleQueries();
     expect(docker.removeContainer).toHaveBeenCalledOnce();
   },
 );

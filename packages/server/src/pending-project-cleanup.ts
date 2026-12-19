@@ -227,6 +227,14 @@ export function createPendingProjectCleanup(options: {
           container.labels['verity.cleanup-kind'] ?? '',
         ) &&
         container.names?.some((name) => /^verity-query-[a-f0-9-]{36}$/.test(name));
+      // A read-only git query container waits up to a minute after its last read.
+      const ownedQuery =
+        container.labels?.['verity.component'] === undefined &&
+        container.names?.some(
+          (name) =>
+            /^verity-query-[a-f0-9-]{36}$/.test(name) &&
+            container.labels?.['verity.session-id'] === name,
+        );
       const stopped = ['exited', 'dead'].includes(container.state ?? '');
       const removable = stopped || container.state === 'created';
       const tag = container.labels?.['verity.sandbox-person'];
@@ -244,7 +252,7 @@ export function createPendingProjectCleanup(options: {
         container.names?.includes(projectRelayContainerName({ projectId, containerGeneration }));
       if (
         ownedSandbox ||
-        ((ownedHelper || ownedRelay) && (removable || container.state === 'running'))
+        ((ownedHelper || ownedQuery || ownedRelay) && (removable || container.state === 'running'))
       ) {
         if (container.state === 'running') await docker.stopContainer(container.id);
         await docker.removeContainer(container.id);

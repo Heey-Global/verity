@@ -200,6 +200,52 @@ describe('pending project cleanup', () => {
     expect(warn).not.toHaveBeenCalledWith(expect.anything(), expect.stringContaining('did not'));
   });
 
+  it("removes a waiting git query container but not someone else's running container", async () => {
+    const id = 'p-query';
+    await deletedProject(id);
+    const query = 'verity-query-0b0c3c1e-8f5a-4c1e-9f0a-2b7d8f6e1a23';
+    const stopContainer = vi.fn(async () => undefined);
+    const removeContainer = vi.fn(async () => undefined);
+    let foreign = true;
+    const { cleanup } = cleanupFor({
+      listContainers: async () => [
+        {
+          id: 'query-id',
+          imageId: 'sha256:query',
+          names: [query],
+          state: 'running',
+          labels: { 'verity.project-id': id, 'verity.session-id': query },
+        },
+        ...(foreign
+          ? [
+              {
+                id: 'foreign-id',
+                imageId: 'sha256:query',
+                names: ['verity-query-1b0c3c1e-8f5a-4c1e-9f0a-2b7d8f6e1a23'],
+                state: 'running',
+                // Named like one, but not labelled as its own query session.
+                labels: { 'verity.project-id': id },
+              },
+            ]
+          : []),
+      ],
+      stopContainer,
+      removeContainer,
+    });
+    await cleanup.scan();
+    expect(removeContainer).not.toHaveBeenCalledWith('foreign-id');
+    expect(await ctx.store.getProject(id)).toBeDefined();
+
+    foreign = false;
+    const record = join(root, 'pending-project-cleanup', `${id}.json`);
+    const stored = JSON.parse(await readFile(record, 'utf8')) as Record<string, unknown>;
+    await writeFile(record, JSON.stringify({ ...stored, retryAt: 0 }));
+    await cleanup.scan();
+    expect(stopContainer).toHaveBeenCalledWith('query-id');
+    expect(removeContainer).toHaveBeenCalledWith('query-id');
+    expect(await ctx.store.getProject(id)).toBeUndefined();
+  });
+
   it('never gives up and reports a project still not removed a day later once a day', async () => {
     const id = 'p-stuck';
     await deletedProject(id, 2 * 24 * HOUR);
