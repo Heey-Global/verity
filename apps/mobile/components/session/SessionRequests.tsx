@@ -167,7 +167,7 @@ export function PinnedApprovalStack({ children }: { children: ReactNode }) {
       nestedScrollEnabled
       keyboardShouldPersistTaps="handled"
       style={[pinnedCardLayout, styles.viewport]}
-      contentContainerStyle={single ? [styles.stack, styles.single] : styles.stack}
+      contentContainerStyle={single ? [styles.pinnedStack, styles.single] : styles.pinnedStack}
     >
       <ApprovalHeight.Provider value={height * 0.6}>
         <RegisterPinnedApproval.Provider value={register}>
@@ -320,5 +320,6 @@ const styles = StyleSheet.create((theme) => ({
   single: { flexShrink: 1 },
   viewport: { flexGrow: 0 },
   stack: { gap: theme.spacing.md },
+  pinnedStack: { gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg },
   separator: { height: theme.spacing.md },
 }));

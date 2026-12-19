@@ -127,7 +127,7 @@ it('scrolls the stack while bounding each approval independently of its siblings
   const { rerender } = await render(alone);
   expect(
     StyleSheet.flatten(screen.getByTestId('pinned-approval-stack').props.contentContainerStyle),
-  ).toMatchObject({ flexShrink: 1 });
+  ).toMatchObject({ flexShrink: 1, paddingHorizontal: 16 });
   expect(screen.getByTestId('pinned-approval-stack').props.bounces).toBe(false);
   const cap = Dimensions.get('window').height * 0.6;
   expect(screen.getByTestId('first')).toHaveStyle({ maxHeight: cap });
@@ -143,14 +143,14 @@ it('scrolls the stack while bounding each approval independently of its siblings
   expect(stack.props.nestedScrollEnabled).toBe(true);
   expect(stack.props.bounces).toBe(true);
   expect(StyleSheet.flatten(stack.props.contentContainerStyle).flexShrink).toBeUndefined();
-  expect(stack.props.contentContainerStyle).toMatchObject({ gap: 12 });
+  expect(stack.props.contentContainerStyle).toMatchObject({ gap: 12, paddingHorizontal: 16 });
   expect(stack).toHaveStyle({ maxHeight: '60%' });
   for (const id of ['first', 'second'])
     expect(screen.getByTestId(id)).toHaveStyle({ maxHeight: cap });
   await rerender(alone);
   expect(
     StyleSheet.flatten(screen.getByTestId('pinned-approval-stack').props.contentContainerStyle),
-  ).toMatchObject({ flexShrink: 1 });
+  ).toMatchObject({ flexShrink: 1, paddingHorizontal: 16 });
 });
 
 it('separates adjacent approval cells without adding space next to ordinary messages', async () => {

@@ -73,6 +73,7 @@ import {
 } from '../../lib/sessionSwitchTiming';
 import { markSessionSwitch, sessionSwitchTiming } from '@verity/mobile';
 import { PinnedPlan } from '../../components/PinnedPlan';
+import { usePlanAnswers } from '../../hooks/usePlanAnswers';
 import {
   HighlightedSearchText,
   MarkdownText,
@@ -506,6 +507,8 @@ interface SessionActions {
   planning: SessionPlanning | undefined;
   planningRevision: number | undefined;
   planningPlan: string | null | undefined;
+  answeredPlan: boolean;
+  reopenPlan: () => void;
   decidingPlanning: boolean;
   /** The plan card's "Implement plan": the tap itself is the operator's approval. */
   implementPlan: (revision?: number) => void;
@@ -3186,12 +3189,15 @@ export const SessionChat = memo(function SessionChat({
       if (raf !== undefined) cancelAnimationFrame(raf);
     };
   }, []);
-  // Tap a "waiting to send" bubble (#80): retract that queued turn and drop its text
-  // back into the input so the operator can edit it and resend (or clear it). Only
-  // restores the input when the server confirms the retract (returns the prompt). The
-  // retracted turn is GONE from the queue by then, so its text would be lost if not
-  // surfaced — when a draft is already in progress, prepend the retracted text (with a
-  // blank line) rather than clobbering what the operator typed.
+  // A retracted turn returns to the composer only after the server confirms removal.
+  const { answeredPlan, answerPlan, reopenPlan } = usePlanAnswers(
+    planning === 'active',
+    planningRevision,
+    session.messages,
+    planningPlan,
+    sendTurn,
+    scrollToLatest,
+  );
   const onRetractWaiting = useCallback(
     (id: string) => {
       void cancelWaiting(id).then((restored) => {
@@ -3214,10 +3220,7 @@ export const SessionChat = memo(function SessionChat({
     },
     [dismissPending, setDraft, focusInput, draft],
   );
-  // Every stop drops the pending backlog server-side, so whoever asked for it owes
-  // the operator their typed text back. Shared by Stop and by the force-release
-  // below — that one clears the same backlog, and losing it there would be worse,
-  // since a fenced session is exactly where prompts pile up.
+  // Stop and force-release both return queued messages to the composer.
   const restoreStoppedTurns = useCallback(
     (turns: RestoredQueuedTurn[]) => {
       if (turns.length === 0) return;
@@ -3359,6 +3362,8 @@ export const SessionChat = memo(function SessionChat({
       planning,
       planningRevision,
       planningPlan,
+      answeredPlan,
+      reopenPlan,
       decidingPlanning,
       implementPlan,
       sessionId,
@@ -3380,6 +3385,8 @@ export const SessionChat = memo(function SessionChat({
       planning,
       planningRevision,
       planningPlan,
+      answeredPlan,
+      reopenPlan,
       decidingPlanning,
       implementPlan,
       sessionId,
@@ -3780,7 +3787,12 @@ export const SessionChat = memo(function SessionChat({
   const hidden = pendingId !== undefined && requests.dismissed.has(pendingId);
   const permissionPrompt =
     waiting &&
-    !(planning === 'active' && planningPlan != null && isPlanImplementationPermission(waiting)) ? (
+    !(
+      planning === 'active' &&
+      planningPlan != null &&
+      !answeredPlan &&
+      isPlanImplementationPermission(waiting)
+    ) ? (
       <PermissionPrompt
         sessionId={sessionId}
         pending={waiting}
@@ -4358,16 +4370,6 @@ export const SessionChat = memo(function SessionChat({
           onRetract={readOnly ? undefined : onRetractWaiting}
         />
       ) : null}
-      <PullRequestBarGroup
-        key={sessionId}
-        confirmHint={() => featureHint.confirm('review-and-pull-requests')}
-        pullRequests={visiblePullRequests}
-        onMerge={access.code ? onMergePullRequest : access.known ? undefined : null}
-        onRefresh={branchesRefresh}
-        onDismiss={dismissPullRequest}
-        codeHost={branches.codeHost}
-        repositoryName={branches.repo}
-      />
       {!visiblePullRequests.some((pr) => pr.repository?.isDefault !== false) &&
       branches.localMergeHasChanges &&
       branches.localMergeBase !== undefined &&
@@ -4393,19 +4395,11 @@ export const SessionChat = memo(function SessionChat({
           onOpenPullRequest={(prompt) => sendTurn(prompt)}
         />
       )}
-      {planning === 'active' && planningPlan != null ? (
+      {planning === 'active' && planningPlan != null && !answeredPlan ? (
         <PinnedPlan
           revision={planningRevision}
           sendNonce={sendNonce}
-          renderMarkdown={(content) => (
-            <MarkdownText
-              content={content}
-              onOpenLocalFile={null}
-              onOpenAppLink={null}
-              sessionFileImageSource={null}
-              onOpenImage={() => undefined}
-            />
-          )}
+          renderMarkdown={renderPlanMarkdown}
           markdown={planningPlan}
           keyboardHeight={keyboardHeight}
           updated={planUpdated}
@@ -4418,11 +4412,7 @@ export const SessionChat = memo(function SessionChat({
           error={planningError}
           onDismiss={dismissPlan}
           onImplement={() => implementPlan(planningRevision)}
-          onAnswerDecision={(answer) => {
-            void sendTurn(answer).then((accepted) => {
-              if (accepted) scrollToLatest(true);
-            });
-          }}
+          onAnswerDecision={answerPlan}
         />
       ) : null}
       {mockupBar !== undefined ? (
@@ -4451,6 +4441,16 @@ export const SessionChat = memo(function SessionChat({
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
       {client ? <SchedulingRequestsCard client={client} sessionId={sessionId} /> : null}
       {client ? <AssistantSchedulingOverview client={client} sessionId={sessionId} /> : null}
+      <PullRequestBarGroup
+        key={sessionId}
+        confirmHint={() => featureHint.confirm('review-and-pull-requests')}
+        pullRequests={visiblePullRequests}
+        onMerge={access.code ? onMergePullRequest : access.known ? undefined : null}
+        onRefresh={branchesRefresh}
+        onDismiss={dismissPullRequest}
+        codeHost={branches.codeHost}
+        repositoryName={branches.repo}
+      />
       <InputBar
         hasPlan={planning === 'active' && planningPlan != null}
         planning={planning === 'active'}
@@ -5551,8 +5551,19 @@ function PlanCard({ plan, latest }: { plan: PlanView; latest: boolean }) {
   );
 }
 
-/** A plan the agent presented for the operator's decision. Only the newest one can
- * be implemented; older versions collapse to one line, expandable. */
+function renderPlanMarkdown(markdown: string) {
+  return (
+    <MarkdownText
+      content={markdown}
+      onOpenLocalFile={null}
+      onOpenAppLink={null}
+      sessionFileImageSource={null}
+      onOpenImage={() => undefined}
+    />
+  );
+}
+
+/** Answered and superseded proposals stay in the scrollable transcript. */
 function PlanProposalCard({
   markdown: presentedMarkdown,
   latest,
@@ -5572,16 +5583,20 @@ function PlanProposalCard({
     actions,
   );
   const decidable = latest && planning === 'active' && actions?.planningPlan !== null;
-  if (decidable) return null;
+  if (decidable && !actions?.answeredPlan) return null;
   const title = planProposalHeadline(markdown);
   const stepCount = planProposalContent(markdown).steps.length;
-  const status = !latest
-    ? 'Earlier version'
-    : planning === 'implemented'
-      ? 'Approved'
-      : planning === 'discarded'
-        ? 'Cancelled'
-        : null;
+  const dotColor =
+    planning === 'implemented' && latest ? theme.colors.success : theme.colors.textFaint;
+  const status = decidable
+    ? 'Answered · Reopen'
+    : !latest
+      ? 'Earlier version'
+      : planning === 'implemented'
+        ? 'Approved'
+        : planning === 'discarded'
+          ? 'Cancelled'
+          : null;
   return (
     <View
       style={[
@@ -5591,23 +5606,12 @@ function PlanProposalCard({
     >
       <Pressable
         style={styles.toolHeader}
-        onPress={() => setExpanded((e) => !e)}
+        onPress={decidable ? actions?.reopenPlan : () => setExpanded((e) => !e)}
         accessibilityRole="button"
-        accessibilityState={{ expanded }}
+        accessibilityState={decidable ? undefined : { expanded }}
         accessibilityLabel={status === null ? title : `${title}, ${status}`}
       >
-        <View
-          style={[
-            styles.toolDot,
-            {
-              backgroundColor: decidable
-                ? theme.colors.attention
-                : planning === 'implemented' && latest
-                  ? theme.colors.success
-                  : theme.colors.textFaint,
-            },
-          ]}
-        />
+        <View style={[styles.toolDot, { backgroundColor: dotColor }]} />
         <Text style={styles.permissionTitle} numberOfLines={1}>
           Plan
         </Text>
@@ -5619,17 +5623,7 @@ function PlanProposalCard({
           color={theme.colors.textFaint}
         />
       </Pressable>
-      {expanded ? (
-        <View style={styles.toolDetail}>
-          <MarkdownText
-            content={markdown}
-            onOpenLocalFile={null}
-            onOpenAppLink={null}
-            sessionFileImageSource={null}
-            onOpenImage={() => undefined}
-          />
-        </View>
-      ) : null}
+      {expanded && <View style={styles.toolDetail}>{renderPlanMarkdown(markdown)}</View>}
     </View>
   );
 }
