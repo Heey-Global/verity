@@ -14,21 +14,19 @@ export class PlanExit {
     ) => Promise<boolean>,
   ) {}
   recover(
-    row: {
-      id: string;
-      sessionId: string;
-      prompt: string;
-      opts: { displayPrompt?: string | undefined };
-    },
+    sessionId: string,
+    queue:
+      readonly { id?: string; prompt: string; displayPrompt?: string | undefined }[] | undefined,
     turn: object | undefined,
     requests?: Map<string, PermissionRequest>,
   ) {
-    if (
-      turn &&
-      row.opts.displayPrompt === IMPLEMENT_PLAN_DISPLAY &&
-      row.prompt.startsWith(IMPLEMENT_PLAN_PROMPT)
-    )
-      this.queued(row.sessionId, turn, row.id, requests);
+    if (!turn || this.superseded.has(turn)) return;
+    const row = queue?.find(
+      (item) =>
+        item.displayPrompt === IMPLEMENT_PLAN_DISPLAY &&
+        item.prompt.startsWith(IMPLEMENT_PLAN_PROMPT),
+    );
+    if (row?.id) this.queued(sessionId, turn, row.id, requests);
   }
   queued(sessionId: string, turn: object, id: string, requests?: Map<string, PermissionRequest>) {
     this.superseded.set(turn, id);

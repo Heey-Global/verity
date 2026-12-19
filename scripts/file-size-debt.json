@@ -40,7 +40,7 @@
   "packages/session/src/acp-codex-backend.test.ts": 1710,
   "packages/session/src/broker-spawner.test.ts": 1686,
   "packages/session/src/conductor.test.ts": 9981,
-  "packages/session/src/conductor.ts": 4741,
+  "packages/session/src/conductor.ts": 4737,
   "packages/session/src/runner-supervisor-client.test.ts": 3688,
   "packages/session/src/runner-supervisor-client.ts": 2258,
   "packages/store/src/migrations.ts": 5586,

@@ -2634,6 +2634,14 @@ export class Conductor {
     this.maybeAutoApprove(sessionId, request);
   }
 
+  private restorePlanExit(id: string) {
+    this.planExit.recover(
+      id,
+      this.queues.get(id),
+      this.turns.get(id),
+      this.pendingPermissionRequests.get(id),
+    );
+  }
   /** ADR 0011 D2: a matching persisted grant answers the brokered-secret prompt; any
    * error leaves the prompt pending for a manual decision. */
   private maybeAutoApprove(
@@ -3583,11 +3591,7 @@ export class Conductor {
           ...originFields(row.opts),
         });
         this.queues.set(row.sessionId, queue);
-        this.planExit.recover(
-          row,
-          this.turns.get(row.sessionId),
-          this.pendingPermissionRequests.get(row.sessionId),
-        );
+        this.restorePlanExit(row.sessionId);
         sessions.add(row.sessionId);
       } catch (error) {
         this.reportTurnError(row.sessionId, error);
@@ -3864,16 +3868,7 @@ export class Conductor {
     }
   }
 
-  /**
-   * ADR 0006 D7 step 4: reattach to a still-live Runner discovered for an abandoned
-   * marker. Registers the session's control handle (so steer/cancel/answer reach the
-   * reattached turn), re-tails its durable stream through {@link RunnerClient.attach}
-   * (idempotent — a replayed frame is a no-op), and continues in the BACKGROUND until
-   * the replayed-or-new terminal frame settles it. On settle it records the terminal
-   * event (if the log still lacks one) and clears the marker, exactly like a normal
-   * turn end. Falls back to settling if the session vanished or the runner cannot
-   * reattach.
-   */
+  /** ADR 0006 D7 step 4: reattach a live runner and resume its durable stream. */
   private async reattachRecoveredTurn(
     marker: RunningTurnRecord,
     target: RunnerAttachTarget,
@@ -3940,6 +3935,7 @@ export class Conductor {
         },
       );
       boundHandle.delegate = turn;
+      this.restorePlanExit(marker.sessionId);
       // Continue tailing in the background; settle when the terminal frame arrives.
       void turn.result.then(
         (result) => this.settleReattachedTurn(marker, boundHandle, result),

@@ -25,16 +25,9 @@ it('restores a queued implementation and stops declining exits after retraction'
   const guard = new PlanExit((_, id) => queue.has(id), deny);
   const turn = {};
   const request = { toolName: 'ExitPlanMode', toolUseId: 'exit', requestId: '1', input: {} };
-  guard.recover(
-    {
-      sessionId: 's',
-      id: 'id',
-      prompt: IMPLEMENT_PLAN_PROMPT,
-      opts: { displayPrompt: IMPLEMENT_PLAN_DISPLAY },
-    },
-    turn,
-    new Map([['exit', request]]),
-  );
+  const rows = [{ id: 'id', prompt: IMPLEMENT_PLAN_PROMPT, displayPrompt: IMPLEMENT_PLAN_DISPLAY }];
+  guard.recover('s', rows, undefined);
+  guard.recover('s', rows, turn, new Map([['exit', request]]));
   expect(deny).toHaveBeenCalledTimes(1);
   queue.clear();
   guard.pending('s', turn, request);
