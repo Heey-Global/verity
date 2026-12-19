@@ -162,9 +162,10 @@ export async function writeRemovalLog(directory: string, log: RemovalLog): Promi
     .update(log.path)
     .digest('hex')
     .slice(0, 16)}-${randomUUID().slice(0, 8)}.json`;
+  const content = JSON.stringify(removalLog.parse(log));
   const file = await open(join(directory, name), 'wx', 0o600);
   try {
-    await file.writeFile(JSON.stringify(removalLog.parse(log)));
+    await file.writeFile(content);
     await file.sync();
   } finally {
     await file.close();

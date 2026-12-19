@@ -279,6 +279,7 @@ export function sessionStorageDiagnostics(report: SessionStorageReport) {
     sharedDependencyBytes: report.sharedDependencyBytes,
     recoveryHolds: report.recoveryHolds,
     recoveryAssessment: report.recoveryAssessment,
+    ...(report.unprovenRemovals ? { unprovenRemovals: { ...report.unprovenRemovals } } : {}),
     dependencyCopies: report.dependencyCopies,
     blockerUsage: blockerUsage(report),
     inventoryProofs,

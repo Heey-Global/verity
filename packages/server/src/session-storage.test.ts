@@ -664,6 +664,7 @@ describe('safe session storage reclamation', () => {
     const [name] = readdirSync(logs).filter((entry) => entry.endsWith('.json'));
     const log = JSON.parse(readFileSync(join(logs, name!), 'utf8'));
     expect(log).toMatchObject({ kind: 'idle-installation', identity: 'e'.repeat(64) });
+    expect(sessionStorageDiagnostics(service.lastReport!).unprovenRemovals?.logs).toEqual([name]);
     expect(log.deviations.samples).toContainEqual(
       expect.objectContaining({ path: 'dep/patch.js' }),
     );
