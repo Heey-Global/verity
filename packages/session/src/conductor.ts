@@ -777,10 +777,7 @@ export class Conductor {
   // the live stdin. Fine for the single-operator v1; a per-turn steer cap is a
   // follow-up if multi-tenant.
   private readonly turns = new Map<string, SessionTurnHandle>();
-  // Await old pointer writes before clearing backend state.
   private readonly pendingBindPersists = new Map<string, Promise<void>>();
-  // The runner owns response channels and fails closed at settle. Keep pending
-  // tool ids and payloads here for decisions and scoped grants.
   private readonly planExit = new PlanExit(
     (session, id) => this.queues.get(session)?.some((item) => item.id === id) === true,
     (session, id, decision) => this.decidePermission(session, id, decision),
@@ -2630,7 +2627,11 @@ export class Conductor {
       this.pendingPermissionRequests.get(sessionId) ?? new Map<string, PermissionRequest>();
     pending.set(request.toolUseId, request);
     this.pendingPermissionRequests.set(sessionId, pending);
-    this.planExit.pending(sessionId, this.turns.get(sessionId), request);
+    const turn = this.turns.get(sessionId);
+    queueMicrotask(() => {
+      if (turn === this.turns.get(sessionId) && pending.get(request.toolUseId) === request)
+        this.planExit.pending(sessionId, turn, request);
+    });
     this.maybeAutoApprove(sessionId, request);
   }
 
@@ -3036,7 +3037,6 @@ export class Conductor {
       if (opts.requireStandalone === true) throw new SessionBusyError(sessionId);
       if (!turnHasContent(prompt, opts))
         throw new Error('turn must have a prompt or an attachment');
-      // Files need a fresh turn to materialize on disk. Images can steer inline.
       const hasFileAttachment = opts.attachments?.some((a) => a.kind === 'file') ?? false;
       const currentSession = await this.deps.store.getSession(sessionId);
       const planning = currentSession?.planning === 'active';
