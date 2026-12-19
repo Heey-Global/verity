@@ -162,7 +162,8 @@ export function startProjectRelayMigrationScheduler(
       await provisioner.reconcileProjectNetworks?.().catch((err: unknown) => {
         log.warn({ err }, 'project network cleanup deferred');
       });
-      const updateStatuses = await deps.sandboxUpdates
+      const updateChecker = deps.sandboxUpdates;
+      const updateStatuses = await updateChecker
         ?.statusAll(projects.filter((project) => project.kind !== 'control_plane'))
         .catch((err: unknown) => {
           // Update discovery is additive. It must never prevent the same pass from
@@ -170,16 +171,22 @@ export function startProjectRelayMigrationScheduler(
           log.warn({ err }, 'sandbox update discovery failed');
           return undefined;
         });
-      const updateAvailable =
-        updateStatuses === undefined
-          ? undefined
-          : new Set(
-              [...updateStatuses.entries()]
-                .filter(([, status]) => status.state === 'available')
-                .map(([projectId]) => projectId),
-            );
+      const updateAvailable = updateStatuses && new Set<string>();
+      const updateCurrent = updateStatuses && new Set<string>();
+      for (const [id, status] of updateStatuses ?? []) {
+        if (status.state === 'available') updateAvailable?.add(id);
+        if (status.state === 'current') updateCurrent?.add(id);
+      }
       await reconcileRelays?.(projects, {
-        ...(updateAvailable === undefined ? {} : { updateAvailable }),
+        ...(updateAvailable === undefined || updateCurrent === undefined
+          ? {}
+          : { updateAvailable, updateCurrent }),
+        ...(updateChecker
+          ? {
+              confirmImageUpdate: async (project: ProjectRecord) =>
+                (await updateChecker.status(project, { fresh: true })).state === 'available',
+            }
+          : {}),
         // `activity` names what holds the sandbox — a turn, a dev server or a
         // shared preview — because each one ends differently, and a log that
         // always said "turn" sent readers looking for turns that did not exist.

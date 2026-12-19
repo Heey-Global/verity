@@ -10,6 +10,7 @@ import { DockerProjectRuntime, type DockerProjectRuntimeOptions } from './projec
 import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import { containerGenerationOf, PROJECT_ID_LABEL } from './project-relay-migration.js';
 import { projectNetworkName } from './sandbox-identity.js';
+import { resolvePublicOciImageVersion } from './oci-ref.js';
 import { createSandboxUpdateChecker } from './sandbox-updates.js';
 
 export function createEmbeddedProjectRuntimeBindings(ctx: {
@@ -84,6 +85,8 @@ export function createEmbeddedProjectRuntimeBindings(ctx: {
             docker: projectDocker,
             defaultProjectImage,
             defaultProjectImageVersion: config.defaultProjectImageVersion,
+            freshProjectImageVersion: (ref) =>
+              resolvePublicOciImageVersion(ref, AbortSignal.timeout(10_000)),
             toolkitFeatureRef:
               devcontainerFeature === undefined
                 ? undefined

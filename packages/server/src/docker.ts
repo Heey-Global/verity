@@ -125,8 +125,8 @@ export interface DockerClient {
    *  named volumes are unaffected by `v` — so taking them down with the
    *  container is both safe and the only correct lifetime. */
   removeContainer(id: string, options?: { preserveVolumes: true }): Promise<void>;
-  /** GC only: never stop a running container and never delete attached volumes. */
-  removeStoppedContainer?(id: string): Promise<void>;
+  /** Atomically refuse to remove a running container. */
+  removeStoppedContainer?(id: string, options?: { removeAnonymousVolumes: true }): Promise<void>;
   /** Replace one host-infrastructure container with the same Docker config and
    * mounts but a different immutable image. The real client rolls the original
    * config back if creation or startup of the successor fails. Optional config
@@ -1829,10 +1829,10 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
       // including the rollback of a start that never got the container running.
       if (!res.ok && res.status !== 304) throw await toDockerError(res, id);
     },
-    removeStoppedContainer: async (id) => {
+    removeStoppedContainer: async (id, options) => {
       const res = await callDocker(
         doFetch,
-        `${base}/containers/${encodeURIComponent(id)}?force=false&v=false`,
+        `${base}/containers/${encodeURIComponent(id)}?force=false&v=${options?.removeAnonymousVolumes === true}`,
         'DELETE',
         timeoutMs,
       );

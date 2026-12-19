@@ -28,6 +28,9 @@ export interface SandboxRepairIntent {
   /** The last failure was a build-storage capacity refusal, so released
    *  storage may let the retry run early. */
   storageRefused: boolean;
+  returnToSleep?: true;
+  sleepingSince?: Date;
+  sleepFingerprint?: string;
   lastFailureAt: Date;
   lastFailureMessage: string;
 }
@@ -42,6 +45,9 @@ interface Row {
   failures: number;
   retry_at: Date;
   storage_refused: boolean;
+  return_to_sleep: boolean;
+  sleeping_since: Date | null;
+  sleep_fingerprint: string | null;
   last_failure_at: Date;
   last_failure_message: string;
 }
@@ -56,6 +62,9 @@ const fromRow = (row: Row): SandboxRepairIntent => ({
   failures: Number(row.failures),
   retryAt: new Date(row.retry_at),
   storageRefused: row.storage_refused,
+  ...(row.return_to_sleep ? { returnToSleep: true } : {}),
+  ...(row.sleeping_since ? { sleepingSince: row.sleeping_since } : {}),
+  ...(row.sleep_fingerprint ? { sleepFingerprint: row.sleep_fingerprint } : {}),
   lastFailureAt: new Date(row.last_failure_at),
   lastFailureMessage: row.last_failure_message,
 });
@@ -65,26 +74,29 @@ export class SandboxRepairIntentStore {
 
   async list(): Promise<SandboxRepairIntent[]> {
     const result =
-      await sql<Row>`select project_id,version,attempt_id,status,source_generation,target_image_ref,failures,retry_at,storage_refused,
+      await sql<Row>`select project_id,version,attempt_id,status,source_generation,target_image_ref,failures,retry_at,storage_refused,return_to_sleep,sleeping_since,sleep_fingerprint,
       last_failure_at,last_failure_message from sandbox_repair_intents
       order by project_id`.execute(this.db);
     return result.rows.map(fromRow);
   }
 
-  /** Starts an automatic recreate. Deleted or explicitly stopped projects cannot
-   * acquire a new automatic repair mandate from a stale reconcile snapshot. */
-  async record(intent: SandboxRepairIntent): Promise<void> {
+  /** Sleeping image updates must still match the sleep transition that was observed. */
+  async record(intent: SandboxRepairIntent, sleepingStateChangedAt?: Date): Promise<void> {
     const message = intent.lastFailureMessage.slice(0, SANDBOX_REPAIR_MESSAGE_LIMIT);
-    await sql`insert into sandbox_repair_intents(project_id,version,attempt_id,status,source_generation,target_image_ref,failures,retry_at,storage_refused,
+    const allowedState = sleepingStateChangedAt
+      ? sql`state = 'sleeping' and date_trunc('milliseconds', state_changed_at) = ${sleepingStateChangedAt}`
+      : sql`state in ('active','failed','container_starting')`;
+    await sql`insert into sandbox_repair_intents(project_id,version,attempt_id,status,source_generation,target_image_ref,failures,retry_at,storage_refused,return_to_sleep,sleeping_since,sleep_fingerprint,
         last_failure_at,last_failure_message)
       select ${intent.projectId},${intent.version},${intent.attemptId},${intent.status},${intent.sourceGeneration},${intent.targetImageRef},${Math.max(0, Math.trunc(intent.failures))},${intent.retryAt},
-        ${intent.storageRefused},${intent.lastFailureAt},${message}
-      where exists (select 1 from projects where id=${intent.projectId} and state in ('active','failed','container_starting'))
+        ${intent.storageRefused},${intent.returnToSleep ?? false},${intent.sleepingSince ?? null},${intent.sleepFingerprint ?? null},${intent.lastFailureAt},${message}
+      where exists (select 1 from projects where id=${intent.projectId} and (${allowedState}))
       on conflict(project_id) do update set version=excluded.version,
         attempt_id=excluded.attempt_id,status=excluded.status,
         source_generation=excluded.source_generation,target_image_ref=excluded.target_image_ref,
         failures=excluded.failures,
         retry_at=excluded.retry_at, storage_refused=excluded.storage_refused,
+        return_to_sleep=excluded.return_to_sleep, sleeping_since=excluded.sleeping_since, sleep_fingerprint=excluded.sleep_fingerprint,
         last_failure_at=excluded.last_failure_at,
         last_failure_message=excluded.last_failure_message`.execute(this.db);
   }

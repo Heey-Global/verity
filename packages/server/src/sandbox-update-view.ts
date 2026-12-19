@@ -45,7 +45,11 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
     // remedy. `available` only: a blocked update the checker cannot even see is
     // not something to report a turn about.
     const durable = deps.provisioner?.sandboxUpdateStates?.().get(project.id);
+    // Deferrals describe activity from before the sandbox stopped. Recovery
+    // results can still be relevant, even while the sandbox is sleeping.
+    const sleeping = project.state === 'sleeping';
     const blocked =
+      !sleeping &&
       status.state === 'available' &&
       (verdicts.turnBlocked.has(project.id) || !!durable?.reasons.length);
     const unrepaired =
@@ -58,6 +62,7 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
     // the status is `converging` and the failure is plainly an earlier one.
     const failure = status.state === 'current' ? undefined : verdicts.lastFailures?.get(project.id);
     const scheduledTonight =
+      !sleeping &&
       !unrepaired &&
       status.state === 'available' &&
       durable?.reasons.length &&

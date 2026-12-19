@@ -2,7 +2,11 @@ import type { ProjectActivityReason } from './project-idle-sleep.js';
 import type { ProjectRecord } from '@verity/store';
 import { DockerError, type DockerClient, type ContainerInspect } from './docker.js';
 import { SIGNING_BROKER_TOKEN_HASH_LABEL } from './git-signer.js';
-import { CONTAINER_GENERATION_LABEL } from './project-relay-migration.js';
+import {
+  CONTAINER_GENERATION_LABEL,
+  PROJECT_ID_LABEL,
+  containerGenerationOf,
+} from './project-relay-migration.js';
 
 type SandboxUpdateKind = 'normal' | 'security';
 type SandboxUpdateCategory = 'software' | 'security' | 'configuration';
@@ -110,8 +114,14 @@ interface SandboxUpdateTarget {
   targetLabels?: Record<string, string> | undefined;
 }
 
+export type SandboxUpdateObservation = (
+  projectId: string,
+  status: SandboxUpdateStatus,
+  source?: Pick<ProjectRecord, 'state' | 'stateChangedAt' | 'imageRef' | 'imageOverrideRef'>,
+) => void;
+
 export interface SandboxUpdateChecker {
-  status(project: ProjectRecord): Promise<SandboxUpdateStatus>;
+  status(project: ProjectRecord, options?: { fresh?: boolean }): Promise<SandboxUpdateStatus>;
   /**
    * Check many projects against one shared target, keyed by project id.
    *
@@ -126,7 +136,7 @@ export interface SandboxUpdateChecker {
    * it, so a change can be announced to live views (ADR 0033) without a
    * checker of its own. Returns the function that stops listening.
    */
-  observe?(listener: (projectId: string, status: SandboxUpdateStatus) => void): () => void;
+  observe?(listener: SandboxUpdateObservation): () => void;
   /**
    * Reuse each project's last container inspection while `source` follows
    * Docker's event stream, until an event names the project or the stream may
@@ -186,19 +196,27 @@ export function createSandboxUpdateChecker(args: {
   docker: DockerClient;
   defaultProjectImage: SandboxRefSource;
   defaultProjectImageVersion?: SandboxVersionSource | undefined;
+  freshProjectImageVersion?: SandboxVersionSource | undefined;
   toolkitFeatureRef?: SandboxRefSource | undefined;
   signingBrokerTokenHash?: (() => Promise<string | null | undefined>) | undefined;
   /** Override {@link TARGET_TTL_MS} (tests). `0` disables the cache. */
   targetTtlMs?: number | undefined;
 }): SandboxUpdateChecker {
-  const resolveTargetUncached = async (): Promise<SandboxUpdateTarget | undefined> => {
-    const defaultProjectImage = await resolveSandboxRefSource(args.defaultProjectImage);
+  const resolveTargetUncached = async (
+    pinned?: string,
+    fresh = false,
+  ): Promise<SandboxUpdateTarget | undefined> => {
+    const defaultProjectImage = pinned ?? (await resolveSandboxRefSource(args.defaultProjectImage));
     if (defaultProjectImage === undefined) return undefined;
     const [targetLabels, toolkitFeatureRef, signingBrokerTokenHash] = await Promise.all([
       inspectImageLabels(args.docker, defaultProjectImage),
       resolveSandboxRefSource(args.toolkitFeatureRef),
       resolveSigningBrokerTokenHash(args.signingBrokerTokenHash),
     ]);
+    const pinnedRegistry = pinned?.split('/')[0];
+    const canResolveVersion =
+      !pinned || (pinned.includes('/') && /[.:]/u.test(pinnedRegistry ?? ''));
+    const versionSource = fresh ? args.freshProjectImageVersion : args.defaultProjectImageVersion;
     return {
       defaultProjectImage,
       targetLabels,
@@ -207,12 +225,29 @@ export function createSandboxUpdateChecker(args: {
       // present, labels intact — an eagerly resolved version is a three-request
       // manifest walk whose result is then discarded.
       targetVersion:
-        imageVersion(targetLabels) === null
-          ? await resolveSandboxVersion(args.defaultProjectImageVersion, defaultProjectImage)
+        canResolveVersion && imageVersion(targetLabels) === null
+          ? await resolveSandboxVersion(
+              pinned && typeof versionSource === 'string' ? undefined : versionSource,
+              defaultProjectImage,
+            )
           : undefined,
       toolkitFeatureRef,
       signingBrokerTokenHash,
     };
+  };
+
+  const targetWaiters: Array<() => void> = [];
+  let activeTargets = 0;
+  const resolveBoundedTarget = async (ref?: string, fresh = false) => {
+    if (activeTargets >= 8) await new Promise<void>((resume) => targetWaiters.push(resume));
+    else activeTargets++;
+    try {
+      return await resolveTargetUncached(ref, fresh);
+    } finally {
+      const next = targetWaiters.shift();
+      if (next) next();
+      else activeTargets--;
+    }
   };
 
   // Stale-while-revalidate around that resolution, plus single-flight so a burst
@@ -222,30 +257,52 @@ export function createSandboxUpdateChecker(args: {
   // throws (see the catch below): retrying a broken registry on every poll is
   // what the cache exists to stop.
   const ttl = args.targetTtlMs ?? TARGET_TTL_MS;
-  let cachedTarget: { target: SandboxUpdateTarget | undefined; at: number } | undefined;
-  let inFlight: Promise<SandboxUpdateTarget | undefined> | undefined;
-  const refreshTarget = (): Promise<SandboxUpdateTarget | undefined> => {
-    inFlight ??= resolveTargetUncached()
-      .then((target) => {
-        cachedTarget = { target, at: Date.now() };
-        return target;
-      })
-      .catch(() => {
-        // Keep the last target on refresh failure and pace retries even on a cold cache.
-        cachedTarget = { target: cachedTarget?.target, at: Date.now() };
-        return cachedTarget.target;
-      })
-      .finally(() => {
-        inFlight = undefined;
-      });
-    return inFlight;
-  };
-  const resolveTarget = async (): Promise<SandboxUpdateTarget | undefined> => {
-    if (ttl <= 0) return refreshTarget();
-    const cached = cachedTarget;
-    if (cached === undefined) return refreshTarget();
-    if (Date.now() - cached.at >= ttl) void refreshTarget();
-    return cached.target;
+  const targets = new Map<
+    string | undefined,
+    {
+      cached?: { target: SandboxUpdateTarget | undefined; at: number };
+      inFlight?: Promise<SandboxUpdateTarget | undefined> | undefined;
+    }
+  >();
+  const targetLookups = new Map<string | undefined, Promise<SandboxUpdateTarget | undefined>>();
+  const resolveTarget = async (pinned?: string): Promise<SandboxUpdateTarget | undefined> => {
+    let entry = targets.get(pinned);
+    if (!entry) {
+      entry = {};
+      if (targets.size >= 128) {
+        for (const [ref, target] of targets) {
+          if (target.cached && !target.inFlight && Date.now() - target.cached.at >= ttl) {
+            targets.delete(ref);
+            break;
+          }
+        }
+      }
+      if (targets.size < 128) targets.set(pinned, entry);
+    }
+    const current = entry;
+    const refresh = () => {
+      const existing = targetLookups.get(pinned);
+      if (existing) return existing;
+      current.inFlight = resolveBoundedTarget(pinned)
+        .then((target) => {
+          current.cached = { target, at: Date.now() };
+          return target;
+        })
+        .catch(() => {
+          const retained = current.cached?.target;
+          current.cached = { target: retained, at: Date.now() };
+          return retained;
+        })
+        .finally(() => {
+          current.inFlight = undefined;
+          targetLookups.delete(pinned);
+        });
+      targetLookups.set(pinned, current.inFlight);
+      return current.inFlight;
+    };
+    if (ttl <= 0 || !current.cached) return refresh();
+    if (Date.now() - current.cached.at >= ttl) void refresh();
+    return current.cached.target;
   };
 
   // Inspections held while the event stream vouches for them. `generation`
@@ -261,11 +318,14 @@ export function createSandboxUpdateChecker(args: {
   const heldKey = (project: ProjectRecord): string =>
     JSON.stringify([
       project.containerName,
+      project.state,
       project.stateChangedAt?.getTime() ?? null,
       project.imageRef ?? null,
     ]);
-  const inspectProject = async (project: ProjectRecord): Promise<Inspection> => {
-    if (project.state !== 'active') return { ok: false, status: unknown('project is not active') };
+  const inspectProject = async (project: ProjectRecord, fresh = false): Promise<Inspection> => {
+    if (project.state !== 'active' && project.state !== 'sleeping')
+      return { ok: false, status: unknown('project is not active') };
+    if (fresh) return inspectContainerOf(project);
     const trusted = trust?.following() === true;
     const kept = trusted ? held.get(project.id) : undefined;
     if (kept !== undefined && kept.key === heldKey(project)) return kept.inspection;
@@ -292,25 +352,47 @@ export function createSandboxUpdateChecker(args: {
       }
       return { ok: false, status: unknown('container inspect failed'), transient: true };
     }
-    if (!inspected.running) return { ok: false, status: unknown('container is not running') };
+    if (project.state === 'sleeping') {
+      if (
+        inspected.running ||
+        inspected.labels?.[PROJECT_ID_LABEL] !== project.id ||
+        containerGenerationOf(inspected) === undefined
+      ) {
+        return { ok: false, status: unknown('sleeping sandbox could not be verified') };
+      }
+    } else if (!inspected.running) {
+      return { ok: false, status: unknown('container is not running') };
+    }
     return { ok: true, inspected };
   };
 
-  const statusFrom = (
+  const statusFrom = async (
+    project: ProjectRecord,
     inspection: Inspection,
-    target: SandboxUpdateTarget | undefined,
-  ): SandboxUpdateStatus =>
-    !inspection.ok
-      ? inspection.status
-      : target === undefined
-        ? unknown('default project image is unavailable')
-        : statusForInspect(inspection.inspected, target);
+    lookup = resolveTarget,
+  ): Promise<SandboxUpdateStatus> => {
+    if (!inspection.ok) return inspection.status;
+    const target = await lookup(project.imageOverrideRef || undefined);
+    return target === undefined
+      ? unknown(
+          project.imageOverrideRef
+            ? 'pinned project image is unavailable'
+            : 'default project image is unavailable',
+        )
+      : statusForInspect(inspection.inspected, {
+          ...target,
+          ...(project.imageOverrideRef === inspection.inspected.image && project.imageOverrideRef
+            ? { toolkitFeatureRef: undefined }
+            : {}),
+          requireComparableBase: project.state === 'sleeping' || Boolean(project.imageOverrideRef),
+        });
+  };
 
-  const listeners = new Set<(projectId: string, status: SandboxUpdateStatus) => void>();
-  const report = (projectId: string, status: SandboxUpdateStatus): SandboxUpdateStatus => {
+  const listeners = new Set<SandboxUpdateObservation>();
+  const report = (project: ProjectRecord, status: SandboxUpdateStatus): SandboxUpdateStatus => {
     for (const listener of [...listeners]) {
       try {
-        listener(projectId, status);
+        listener(project.id, status, project);
       } catch {
         // A listener must not fail the read that computed the status.
       }
@@ -319,29 +401,42 @@ export function createSandboxUpdateChecker(args: {
   };
 
   return {
-    async status(project) {
-      const inspection = await inspectProject(project);
-      // Only a project that can use the target pays for resolving it: an
-      // inactive or stopped container costs no image inspect and no registry
-      // round trip, as before.
+    async status(project, options) {
+      const inspection = await inspectProject(project, options?.fresh);
       return report(
-        project.id,
-        statusFrom(inspection, inspection.ok ? await resolveTarget() : undefined),
+        project,
+        await statusFrom(
+          project,
+          inspection,
+          options?.fresh ? (ref) => resolveBoundedTarget(ref, true) : resolveTarget,
+        ),
       );
     },
     async statusAll(projects) {
-      const inspections = await Promise.all(
-        projects.map(async (project) => [project, await inspectProject(project)] as const),
-      );
-      const target = inspections.some(([, inspection]) => inspection.ok)
-        ? await resolveTarget()
-        : undefined;
-      return new Map(
-        inspections.map(([project, inspection]) => [
-          project.id,
-          report(project.id, statusFrom(inspection, target)),
-        ]),
-      );
+      const requested = new Map<string | undefined, ReturnType<typeof resolveTarget>>();
+      const lookup = (ref?: string) => {
+        const existing = requested.get(ref);
+        if (existing) return existing;
+        const resolution = resolveTarget(ref);
+        requested.set(ref, resolution);
+        return resolution;
+      };
+      const results = new Array<[string, SandboxUpdateStatus]>(projects.length);
+      let cursor = 0;
+      const checkNext = async () => {
+        for (;;) {
+          const index = cursor++;
+          const project = projects[index];
+          if (!project) return;
+          const inspection = await inspectProject(project);
+          results[index] = [
+            project.id,
+            report(project, await statusFrom(project, inspection, lookup)),
+          ];
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(8, projects.length) }, checkNext));
+      return new Map(results);
     },
     observe(listener) {
       listeners.add(listener);
@@ -463,6 +558,7 @@ export function statusForInspect(
     toolkitFeatureRef?: string | undefined;
     signingBrokerTokenHash?: string | undefined;
     targetLabels?: Record<string, string> | undefined;
+    requireComparableBase?: boolean;
   },
 ): SandboxUpdateStatus {
   const image = inspected.image ?? null;
@@ -538,10 +634,17 @@ export function statusForInspect(
   // were handled above; matching base metadata plus a matching toolkit is the
   // authoritative current identity for this image.
   if (toolkit !== null) {
-    if (
-      labels['org.opencontainers.image.title'] === 'heey-global/verity-sandbox' &&
-      sandboxBaseMetadataDiffers(labels, args.targetLabels, args.targetVersion)
-    ) {
+    const managedBase = labels['org.opencontainers.image.title'] === 'heey-global/verity-sandbox';
+    const baseDrift =
+      managedBase &&
+      sandboxBaseMetadataDiffers(
+        labels,
+        args.targetLabels,
+        args.targetVersion,
+        args.requireComparableBase,
+      );
+    if (baseDrift === undefined) return unknown('sandbox base image metadata is unavailable');
+    if (baseDrift) {
       return available({
         reason: 'sandbox image update available',
         current: image,
@@ -647,11 +750,21 @@ function sandboxBaseMetadataDiffers(
   currentLabels: Record<string, string>,
   targetLabels: Record<string, string> | undefined,
   fallbackTargetVersion: string | undefined,
-): boolean {
+  requireComparable = false,
+): boolean | undefined {
   const currentVersion = imageVersion(currentLabels);
   const targetVersion = imageVersion(targetLabels) ?? fallbackTargetVersion ?? null;
   const currentRevision = imageRevision(currentLabels);
   const targetRevision = imageRevision(targetLabels);
+  if (requireComparable) {
+    const versions = currentVersion !== null && targetVersion !== null;
+    const revisions = currentRevision !== null && targetRevision !== null;
+    if (!versions && !revisions) return undefined;
+    return (
+      (versions && currentVersion !== targetVersion) ||
+      (revisions && currentRevision !== targetRevision)
+    );
+  }
   // A derived image id cannot be compared with its base image id. Without one
   // complete comparable metadata dimension we cannot prove that the inherited
   // base is current, so keep the update visible rather than suppressing a real

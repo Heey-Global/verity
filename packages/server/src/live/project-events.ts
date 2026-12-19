@@ -2,7 +2,11 @@ import { domainTopic, PROJECTS_COLLECTION_TOPIC, type DomainEvent } from '@verit
 import type { ProjectChangeFeed, ProjectRecord } from '@verity/store';
 import { cachedTrustedToolkitIdentity } from '../runner-boundary-attestation.js';
 import { createSandboxUpdateView } from '../sandbox-update-view.js';
-import type { SandboxUpdateChecker, SandboxUpdateStatus } from '../sandbox-updates.js';
+import type {
+  SandboxUpdateChecker,
+  SandboxUpdateObservation,
+  SandboxUpdateStatus,
+} from '../sandbox-updates.js';
 import type { ServerContext } from '../server-context.js';
 import { listedInProjectCollection } from '../server-support.js';
 import { reportedToolkitDrift } from '../toolkit-drift.js';
@@ -26,6 +30,10 @@ const TOUCH_SETTLE_MS = 100;
 
 /** The server's own toolkit identity could not be read. */
 const UNREADABLE = Symbol('unreadable');
+
+function canCheckSandboxImage(project: ProjectRecord): boolean {
+  return project.state === 'active' || project.state === 'sleeping';
+}
 
 interface Remembered {
   lifecycle: string;
@@ -79,7 +87,14 @@ export function installProjectEvents(
   const remembered = new Map<string, Remembered>();
   const updateView = createSandboxUpdateView(deps);
   /** The checker's last status and the project it was last seen with. */
-  const lastStatus = new Map<string, SandboxUpdateStatus>();
+  type ObservationSource = Parameters<SandboxUpdateObservation>[2];
+  const lastStatus = new Map<string, { status: SandboxUpdateStatus; source: ObservationSource }>();
+  const matches = (project: ProjectRecord, source: ObservationSource) =>
+    source === undefined ||
+    (source.state === project.state &&
+      source.stateChangedAt?.getTime() === project.stateChangedAt?.getTime() &&
+      source.imageRef === project.imageRef &&
+      source.imageOverrideRef === project.imageOverrideRef);
   const lastProject = new Map<string, ProjectRecord>();
   const publishedUpdate = new Map<string, string>();
   // Cached process-wide on success. A failed lookup is a fault of this server,
@@ -168,16 +183,17 @@ export function installProjectEvents(
   };
 
   const publishUpdate = (projectId: string, verdicts = currentVerdicts()): void => {
-    const status = lastStatus.get(projectId);
+    const report = lastStatus.get(projectId);
     const project = lastProject.get(projectId);
-    if (status === undefined || project === undefined) return;
-    // `unknown` (a stopped sandbox, a failed inspect or registry read) says
+    if (report === undefined || project === undefined || !matches(project, report.source)) return;
+    const { status } = report;
+    // `unknown` (an unverifiable sandbox, a failed inspect or registry read) says
     // nothing about the update, so the last state published stands rather than
     // every viewer's banner changing whenever the registry stumbles. A failed
     // sandbox is the exception: `unknown` is its status, and the routes report
     // it as an update that is not repairing itself.
     if (status.state === 'unknown' && project.state !== 'failed') return;
-    if (status.state !== 'unknown' && project.state !== 'active') return;
+    if (status.state !== 'unknown' && !canCheckSandboxImage(project)) return;
     const update = updateView.withSelfRepair(project, status, verdicts);
     const fingerprint = JSON.stringify(update);
     if (publishedUpdate.get(projectId) === fingerprint) return;
@@ -213,19 +229,10 @@ export function installProjectEvents(
       }
       return;
     }
-    // A status from before a lifecycle change says nothing about the sandbox
-    // now; a running one is checked again below, a failed one reports
-    // `unknown` at the checker's next look. Forgetting what was published too
-    // lets the next status go out even when it repeats one from before. In the
-    // same step as holding the new record, so that no tick or checker report
-    // judges the new record by the old status in between.
-    // Keyed on the state alone: a new provision warning changes nothing about
-    // the image. A status the checker reported while this read was out may
-    // already have been published for the old record; it is dropped here, and
-    // the check below asks again for the state read.
+    // A previous lifecycle snapshot cannot describe this container image.
     const held = lastProject.get(projectId);
-    const stateChanged = held !== undefined && held.state !== project.state;
-    if (stateChanged) {
+    const sourceChanged = held !== undefined && !matches(project, held);
+    if (sourceChanged) {
       lastStatus.delete(projectId);
       publishedUpdate.delete(projectId);
     }
@@ -291,15 +298,13 @@ export function installProjectEvents(
     }
     publishUpdate(projectId);
     // A sandbox that came up or was rebuilt may have changed its update
-    // status, and one whose state changed has just lost its last status. Only
-    // a running or failed one can be judged; for the others the checker can
-    // only answer `unknown`.
-    const judged = project.state === 'active' || project.state === 'failed';
+    // status, and one whose state changed has just lost its last status.
+    const checkableImage = canCheckSandboxImage(project);
     if (
       updates !== undefined &&
-      judged &&
-      (stateChanged ||
-        (project.state === 'active' &&
+      (checkableImage || project.state === 'failed') &&
+      (sourceChanged ||
+        (checkableImage &&
           (previous?.lifecycle !== next.lifecycle || previous.image !== next.image)))
     ) {
       // Not awaited: a slow registry must not hold back this project's next
@@ -383,20 +388,20 @@ export function installProjectEvents(
     if (touchTimer !== undefined) clearTimeout(touchTimer);
   });
 
-  const stopObserving = updates?.observe?.((projectId, status) => {
+  const stopObserving = updates?.observe?.((projectId, status, source) => {
     const project = lastProject.get(projectId);
     if (project !== undefined) {
-      // Only a running sandbox has an image to compare. For any other,
-      // `unknown` is the only status that describes it; anything else is a
-      // read that began while it still ran and landed late.
-      if (project.state !== 'active' && status.state !== 'unknown') return;
-      // A running one's `unknown` is a failed inspect or registry read, which
+      if (!matches(project, source)) return;
+      // Outside active and sleeping, a status other than `unknown` can only be
+      // a read from before the lifecycle transition that landed late.
+      if (!canCheckSandboxImage(project) && status.state !== 'unknown') return;
+      // A sandbox's `unknown` can come from a failed inspect or registry read, which
       // says nothing about the update: the last state published stands rather
       // than every banner changing whenever the registry stumbles.
       if (status.state === 'unknown' && project.state !== 'failed') return;
     }
     // Kept for a project not read yet, and judged once its record is held.
-    bounded(lastStatus, projectId, status);
+    bounded(lastStatus, projectId, { status, source });
     // A project seen before is judged with the record its last check read, so
     // a checker sweep over the whole fleet costs no store read. One not seen
     // yet is read only when someone watches it; the tick catches up one that

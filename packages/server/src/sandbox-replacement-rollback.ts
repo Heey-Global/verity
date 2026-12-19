@@ -28,11 +28,15 @@ import { RetainedResumeError } from './sandbox-retained-resume.js';
  * remove-first behaviour.
  */
 
-/** Infix of a parked Sandbox's name: `<containerName>--retained-<generation>`. */
+/** The parked name records whether recovery must leave the container stopped. */
 const RETAINED_SANDBOX_INFIX = '--retained-';
 
-export function retainedSandboxName(containerName: string, generation: string): string {
-  return `${containerName}${RETAINED_SANDBOX_INFIX}${generation}`;
+export function retainedSandboxName(
+  containerName: string,
+  generation: string,
+  sleeping = false,
+): string {
+  return `${containerName}${RETAINED_SANDBOX_INFIX}${sleeping ? 'sleeping-' : ''}${generation}`;
 }
 
 /** A Sandbox container stopped and renamed aside while its replacement starts. */
@@ -40,6 +44,7 @@ export interface ParkedSandbox {
   containerId: string;
   generation: string;
   name: string;
+  sleeping?: true;
   /** Sleep-compatibility fingerprint taken before parking; a restore requires it unchanged. */
   fingerprint: string;
 }
@@ -55,6 +60,8 @@ export interface ReplacementRollbackHost {
   /** Egress protection is off and the host holds no generation for the project. */
   egressIdle(projectId: string): Promise<boolean>;
   fingerprint(inspect: ContainerInspect): string;
+  /** Restore a stopped source without starting it or reissuing authority. */
+  restoreSleeping?(project: ProjectRecord, fingerprint: string): Promise<void>;
   /** Revoke the Sandbox's authority and stop it, as for sleep. */
   quiesce(project: ProjectRecord): Promise<void>;
   /** Start a retained container again in place, as for wake, then `commit` it. */
@@ -72,10 +79,34 @@ class UnrestorableParkedSandbox extends Error {
   override readonly name = 'UnrestorableParkedSandbox';
 }
 
+class SleepingSandboxChanged extends Error {}
+
+export async function removeStoppedSandbox(
+  docker: DockerClient,
+  project: ProjectRecord,
+  generation: string | null,
+): Promise<void> {
+  try {
+    const current = await docker.inspectContainer(project.containerName);
+    if (
+      current.running ||
+      current.labels?.[PROJECT_ID_LABEL] !== project.id ||
+      (containerGenerationOf(current) ?? null) !== generation
+    )
+      throw new SleepingSandboxChanged('The sleeping Sandbox changed before replacement');
+    if (!docker.removeStoppedContainer) throw new Error('Stopped Sandbox removal is unavailable');
+    await docker.removeStoppedContainer(current.id, { removeAnonymousVolumes: true });
+  } catch (error) {
+    if (!(error instanceof DockerError && error.kind === 'container_not_found')) throw error;
+  }
+}
+
 /** Whether this recreate can keep the previous Sandbox, without touching anything. */
 async function parkable(
   host: ReplacementRollbackHost,
   project: ProjectRecord,
+  retainSleeping: boolean,
+  expectedGeneration?: string | null,
 ): Promise<{ inspect: ContainerInspect; generation: string } | undefined> {
   if (
     host.projectRelay.sleep === undefined ||
@@ -90,8 +121,17 @@ async function parkable(
     if (error instanceof DockerError && error.kind === 'container_not_found') return undefined;
     throw error;
   }
+  if (retainSleeping && inspect.running)
+    throw new SleepingSandboxChanged('The sleeping Sandbox started before parking');
   const generation = containerGenerationOf(inspect);
-  if (!inspect.running || inspect.labels?.[PROJECT_ID_LABEL] !== project.id || !generation)
+  if (expectedGeneration !== undefined && (generation ?? null) !== expectedGeneration)
+    throw new SleepingSandboxChanged('The sleeping Sandbox generation changed before parking');
+  if (
+    (!inspect.running &&
+      (!retainSleeping || project.state !== 'sleeping' || host.restoreSleeping === undefined)) ||
+    inspect.labels?.[PROJECT_ID_LABEL] !== project.id ||
+    !generation
+  )
     return undefined;
   if (!(await host.egressIdle(project.id).catch(() => false))) return undefined;
   return { inspect, generation };
@@ -104,13 +144,16 @@ async function parkable(
 export async function parkSandboxForReplacement(
   host: ReplacementRollbackHost,
   project: ProjectRecord,
+  retainSleeping = false,
+  expectedGeneration?: string | null,
 ): Promise<ParkedSandbox | undefined> {
-  const candidate = await parkable(host, project);
+  const candidate = await parkable(host, project, retainSleeping, expectedGeneration);
   if (candidate === undefined) return undefined;
   const { inspect, generation } = candidate;
   const fingerprint = host.fingerprint(inspect);
-  await host.quiesce(project);
-  const name = retainedSandboxName(project.containerName, generation);
+  if (inspect.running) await host.quiesce(project);
+  const sleeping = !inspect.running;
+  const name = retainedSandboxName(project.containerName, generation, sleeping);
   try {
     await host.docker.renameContainer!(inspect.id, name);
   } catch (error) {
@@ -125,7 +168,28 @@ export async function parkSandboxForReplacement(
       });
     throw error;
   }
-  return { containerId: inspect.id, generation, name, fingerprint };
+  if (sleeping) {
+    try {
+      if ((await host.docker.inspectContainer(inspect.id)).running)
+        throw new Error('The sleeping Sandbox started while being parked');
+    } catch (error) {
+      await host.docker.renameContainer!(inspect.id, project.containerName).catch(
+        (renameError: unknown) => {
+          throw new SleepingSandboxChanged(
+            `${host.describe(error)}; restoring the container name failed: ${host.describe(renameError)}`,
+          );
+        },
+      );
+      throw new SleepingSandboxChanged(host.describe(error));
+    }
+  }
+  return {
+    containerId: inspect.id,
+    generation,
+    name,
+    fingerprint,
+    ...(sleeping ? { sleeping: true } : {}),
+  };
 }
 
 /** {@link parkSandboxForReplacement}, falling back to removing the Sandbox as before
@@ -133,10 +197,13 @@ export async function parkSandboxForReplacement(
 export async function parkForReplacement(
   host: ReplacementRollbackHost,
   project: ProjectRecord,
+  retainSleeping = false,
+  expectedGeneration?: string | null,
 ): Promise<ParkedSandbox | undefined> {
   try {
-    return await parkSandboxForReplacement(host, project);
+    return await parkSandboxForReplacement(host, project, retainSleeping, expectedGeneration);
   } catch (error) {
+    if (error instanceof SleepingSandboxChanged) throw error;
     console.warn(
       `Could not keep the Sandbox of ${project.id} during its replacement; replacing it without a fallback: ${host.describe(error)}`,
     );
@@ -148,14 +215,22 @@ export async function parkForReplacement(
 async function discardParkedSandbox(
   host: Pick<ReplacementRollbackHost, 'docker' | 'projectRelay'>,
   projectId: string,
-  parked: Pick<ParkedSandbox, 'containerId' | 'generation'>,
+  parked: Pick<ParkedSandbox, 'containerId' | 'generation' | 'sleeping'>,
 ): Promise<unknown[]> {
   const failures: unknown[] = [];
   try {
-    await host.docker.removeContainer(parked.containerId);
+    if (parked.sleeping) {
+      if (!host.docker.removeStoppedContainer)
+        throw new Error('Stopped Sandbox removal is unavailable');
+      await host.docker.removeStoppedContainer(parked.containerId, {
+        removeAnonymousVolumes: true,
+      });
+    } else await host.docker.removeContainer(parked.containerId);
   } catch (error) {
-    if (!(error instanceof DockerError && error.kind === 'container_not_found'))
+    if (!(error instanceof DockerError && error.kind === 'container_not_found')) {
+      if (parked.sleeping) return [error];
       failures.push(error);
+    }
   }
   try {
     await host.projectRelay.discardGeneration?.({
@@ -203,7 +278,10 @@ export async function restoreParkedSandbox(
   const renamed = current?.id !== parked.containerId;
   if (renamed) await host.docker.renameContainer!(parked.containerId, project.containerName);
   try {
-    await host.resume(project, retained, parked.generation, commit);
+    if (parked.sleeping) {
+      if (!host.restoreSleeping) throw new Error('Sleeping Sandbox recovery is unavailable');
+      await host.restoreSleeping(project, parked.fingerprint);
+    } else await host.resume(project, retained, parked.generation, commit);
   } catch (error) {
     // The resume stopped it again. Back under its parked name it stays findable,
     // so a later pass can retry instead of a repair recreating over it.
@@ -237,12 +315,16 @@ async function replaceWithParkedSandbox(
   } catch (cause) {
     try {
       // Protection turned on meanwhile: the parked generation would start outside it.
-      if (!(await host.egressIdle(project.id).catch(() => false)))
+      if (!parked.sleeping && !(await host.egressIdle(project.id).catch(() => false)))
         throw new UnrestorableParkedSandbox('project egress protection is on');
       await restoreParkedSandbox(host, project, parked, () => restored(cause));
       return { outcome: 'restored', cause };
     } catch (restoreError) {
-      const leftovers = await discardParkedSandbox(host, project.id, parked);
+      // A stopped source can still be recovered by the inventory sweep.
+      const leftovers =
+        parked.sleeping && !unrestorable(restoreError)
+          ? []
+          : await discardParkedSandbox(host, project.id, parked);
       return { outcome: 'lost', cause, restoreError, leftovers };
     }
   }
@@ -289,21 +371,22 @@ export async function replaceKeepingParked(
 export interface RetainedSandboxRecord {
   containerId: string;
   generation: string;
+  sleeping?: true;
 }
 
-/** Parked Sandboxes of `project` in a container inventory. */
 export function retainedSandboxesOf(
   containers: Awaited<ReturnType<NonNullable<DockerClient['listContainers']>>>,
   project: Pick<ProjectRecord, 'id' | 'containerName'>,
 ): RetainedSandboxRecord[] {
-  const prefix = `${project.containerName}${RETAINED_SANDBOX_INFIX}`;
-  return containers.flatMap((container) => {
+  return containers.flatMap<RetainedSandboxRecord>((container) => {
     const generation = container.labels?.[CONTAINER_GENERATION_LABEL];
     if (container.labels?.[PROJECT_ID_LABEL] !== project.id || !generation) return [];
-    const named = (container.names ?? []).some(
-      (name) => name.replace(/^\//, '') === `${prefix}${generation}`,
-    );
-    return named ? [{ containerId: container.id, generation }] : [];
+    const names = (container.names ?? []).map((name) => name.replace(/^\//, ''));
+    if (names.includes(retainedSandboxName(project.containerName, generation, true)))
+      return [{ containerId: container.id, generation, sleeping: true }];
+    return names.includes(retainedSandboxName(project.containerName, generation))
+      ? [{ containerId: container.id, generation }]
+      : [];
   });
 }
 
@@ -357,18 +440,21 @@ export async function reconcileRetainedSandboxes(
     // both copies until normal repair establishes whether it can run.
     if (
       current !== undefined &&
-      (!current.running ||
-        project.state !== 'active' ||
-        current.labels?.[PROJECT_ID_LABEL] !== project.id)
+      (current.labels?.[PROJECT_ID_LABEL] !== project.id ||
+        !(current.running
+          ? project.state === 'active'
+          : project.state === 'sleeping' &&
+            host.fingerprint(current) === project.sleepCompatibilityFingerprint))
     )
       continue;
     // A running replacement owns the live name.
     // A vacant name can be left by a restart in any provisioning phase.
     const vacant = current === undefined;
-    // Protection may have been turned on while the Server was down; a parked
-    // generation would then start outside it.
+    // A sleeping source is only renamed. Restoring a running source requires
+    // checking that it can safely resume under the current protection policy.
+    const sleepingSource = vacant ? retained.find((entry) => entry.sleeping) : undefined;
     let restore = false;
-    if (vacant) {
+    if (vacant && !sleepingSource) {
       try {
         restore = await host.egressIdle(project.id);
       } catch (error) {
@@ -378,9 +464,9 @@ export async function reconcileRetainedSandboxes(
       }
     }
     let lost: string | undefined =
-      vacant && !restore ? 'project egress protection is on' : undefined;
+      vacant && !restore && !sleepingSource ? 'project egress protection is on' : undefined;
     for (const parked of retained) {
-      if (restore) {
+      if (parked === sleepingSource || restore) {
         restore = false;
         try {
           await hooks.serialize(project, async () => {
@@ -394,7 +480,11 @@ export async function reconcileRetainedSandboxes(
               project,
               {
                 ...parked,
-                name: retainedSandboxName(project.containerName, parked.generation),
+                name: retainedSandboxName(
+                  project.containerName,
+                  parked.generation,
+                  parked.sleeping,
+                ),
                 fingerprint: host.fingerprint(inspect),
               },
               async () => {

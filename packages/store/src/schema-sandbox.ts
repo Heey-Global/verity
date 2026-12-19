@@ -20,6 +20,9 @@ export interface SandboxRepairIntentsTable {
   failures: number;
   retry_at: Date;
   storage_refused: boolean;
+  return_to_sleep: boolean;
+  sleeping_since: Date | null;
+  sleep_fingerprint: string | null;
   last_failure_at: Date;
   last_failure_message: string;
 }

@@ -1342,7 +1342,7 @@ describe('ProvisionerImpl (#174)', () => {
     const id = await seedProject('active');
     await ctx.store.updateProjectSleepState(id, 'sleeping_starting', {
       sleepCompatibilityFingerprint: 'retained-fingerprint',
-      sleepingSince: null,
+      sleepingSince: new Date(1),
       wakeStartedAt: null,
     });
     const { client: docker, calls } = fakeDocker({
@@ -1370,7 +1370,7 @@ describe('ProvisionerImpl (#174)', () => {
 
     const result = await provisioner.recoverInterruptedSleep(id);
 
-    expect(result).toMatchObject({ state: 'sleeping' });
+    expect(result).toMatchObject({ state: 'sleeping', sleepingSince: new Date(1) });
     expect(slept).toEqual([id]);
     expect(egress.revoked).toEqual([id]);
     expect(calls.find((call) => call.method === 'stopContainer')).toBeDefined();
@@ -11759,18 +11759,16 @@ describe('reconcileRelays + provision hard-stop (Stage 5 legacy migration)', () 
   });
 
   it('stops recreating a sandbox whose image update never lands, and reports it stalled', async () => {
-    // The loop this bounds: a recreate that rebuilds the same stale image leaves
-    // the update reported, and every tick tore the project container — and all of
-    // the sessions in it — down again while sessions were working.
     const p = await seedActive('image-loop', 'dev-image-loop');
     const { client } = dockerInspecting({ 'dev-image-loop': migratedInspect(p.id) });
     const provisioner = makeProvisioner(client);
     provisioner.attachProjectBusyProbe(async () => false);
     const recreate = vi.spyOn(provisioner, 'recreateContainer').mockResolvedValue(p);
     const unresolved = vi.fn();
-    const tick = (updateAvailable?: ReadonlySet<string>) =>
+    const tick = (updateAvailable?: ReadonlySet<string>, updateCurrent?: ReadonlySet<string>) =>
       provisioner.reconcileRelays([p], {
         ...(updateAvailable !== undefined ? { updateAvailable } : {}),
+        ...(updateCurrent !== undefined ? { updateCurrent } : {}),
         onImageUpdateUnresolved: unresolved,
       });
 
@@ -11780,13 +11778,15 @@ describe('reconcileRelays + provision hard-stop (Stage 5 legacy migration)', () 
     expect(unresolved).toHaveBeenCalledWith(p.id, { attempts: IMAGE_UPDATE_RECREATE_LIMIT });
     expect([...provisioner.unrepairedSandboxes()]).toEqual([p.id]);
 
-    // A pass whose update discovery failed says nothing about the image.
     await tick(undefined);
     await tick(new Set([p.id]));
     expect(recreate).toHaveBeenCalledTimes(IMAGE_UPDATE_RECREATE_LIMIT);
 
-    // The update landed (no longer reported): a later update gets a fresh budget.
-    await tick(new Set());
+    await tick(new Set(), new Set());
+    await tick(new Set([p.id]));
+    expect(recreate).toHaveBeenCalledTimes(IMAGE_UPDATE_RECREATE_LIMIT);
+
+    await tick(new Set(), new Set([p.id]));
     await tick(new Set([p.id]));
     expect(recreate).toHaveBeenCalledTimes(IMAGE_UPDATE_RECREATE_LIMIT + 1);
   });
