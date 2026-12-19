@@ -35,9 +35,9 @@ Release notes identify required coordinated upgrades.
   operations provide bounded, approval-visible access where a backend supports
   the attested tool channel.
 - Images and artifacts are selected by digest in production paths. The release
-  workflow signs every container image it publishes (Server, Sandbox,
-  project-relay, Matrix connector, preview connector and preview edge) and the
-  toolkit Feature. The website image is not cosign-signed.
+  workflow signs every container image it publishes except the website image
+  (Server, Sandbox, project-relay, Matrix connector, preview connector and
+  preview edge), and the toolkit Feature.
 - The secret store is encrypted at rest and starts sealed after a cold restart.
 
 The detailed architecture and decisions live in
