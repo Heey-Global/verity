@@ -68,7 +68,12 @@ export async function recordedDevcontainerBuildImageIds(
  * a new multi-GB image (observed: one tag rebuilt four times in six hours, each
  * leaving a 5.85 GB untagged image behind). Reuse is sound when the tag resolves
  * to the image ID the Server recorded after its own successful build of this
- * project with this input hash. The protected hash also covers the project id,
+ * project with this input hash. The input hash (`devcontainerContentHash` in
+ * provisioner.ts) covers the `.devcontainer` content, the base image, the
+ * toolkit Feature identity and, for protected builds only, a
+ * `protected-build-v1:<project>` marker. A build made before protection was
+ * enabled therefore has another tag and fingerprint and never matches; a Feature
+ * or base image upgrade changes the hash and rebuilds. The protected hash also covers the project id,
  * and the record is matched on project, tag and hash, so another project's build
  * never vouches for this one. Any failure answers false and keeps the rebuild.
  */

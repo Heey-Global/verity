@@ -114,7 +114,9 @@ export const INVENTORY = [
   'set -eu',
   `${CTR} leases ls > /tmp/leases`,
   `awk 'NR > 1 && $3 == "-" { print $1, $2, $3 }' /tmp/leases | sort -k2 | head -n 900`,
-  `echo "TOTAL $(awk 'NR > 1' /tmp/leases | wc -l) $(awk 'NR > 1 && $3 == "-"' /tmp/leases | wc -l) $(${CTR} snapshots ls | awk 'NR > 1' | wc -l)"`,
+  // Written to a file first: a failing `ctr` inside `$(…)` would read as zero.
+  `${CTR} snapshots ls > /tmp/snapshots`,
+  `echo "TOTAL $(awk 'NR > 1' /tmp/leases | wc -l) $(awk 'NR > 1 && $3 == "-"' /tmp/leases | wc -l) $(awk 'NR > 1' /tmp/snapshots | wc -l)"`,
 ].join('\n');
 
 /** Runs one command in a confined helper container and returns its output. */

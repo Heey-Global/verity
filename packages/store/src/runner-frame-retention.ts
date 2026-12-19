@@ -37,7 +37,10 @@ export async function pruneSettledRunnerFrames(
   options: { now: number; cursor: string | null; batch?: number; retentionMs?: number },
 ): Promise<RunnerFramePrune> {
   const batch = Math.max(1, Math.min(options.batch ?? 500, 5000));
-  const cutoff = new Date(options.now - (options.retentionMs ?? RUNNER_FRAME_RETENTION_MS));
+  // Never shorter than ingestion assumes: it answers a replay of a pruned turn
+  // as a duplicate only past this window.
+  const retention = Math.max(options.retentionMs ?? 0, RUNNER_FRAME_RETENTION_MS);
+  const cutoff = new Date(options.now - retention);
   const after = options.cursor ?? '';
   const rows = await db
     .selectFrom('runner_frames')
