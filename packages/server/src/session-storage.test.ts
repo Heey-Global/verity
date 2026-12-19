@@ -649,22 +649,23 @@ describe('safe session storage reclamation', () => {
       () => false,
     );
     const modules = join(f.path, 'node_modules');
-    writeFileSync(
-      join(modules, '.verity-install.json'),
-      JSON.stringify({ identity: 'e'.repeat(64) }),
-    );
+    const identity = JSON.stringify({ identity: 'e'.repeat(64) });
+    writeFileSync(join(modules, '.verity-install.json'), identity);
     writeFileSync(join(modules, 'dep', 'patch.js'), 'local');
     // Daily sweeps: the window opens at the first sighting, not at the idle time.
     for (let day = 0; day <= 12; day++, clock += 86400000) await service.runOnce();
     expect(existsSync(join(modules, 'dep'))).toBe(true);
-    for (let day = 13; day <= 15; day++, clock += 86400000) await service.runOnce();
-    expect(existsSync(join(modules, 'dep')), JSON.stringify(service.lastReport?.blockers)).toBe(
-      false,
-    );
+    const reported: string[] = []; // whichever pass first sees the full window
+    for (let day = 13; day <= 15; day++, clock += 86400000) {
+      await service.runOnce();
+      const pass = sessionStorageDiagnostics(service.lastReport!);
+      reported.push(...(pass.unprovenRemovals?.logs ?? []));
+    }
+    expect(existsSync(join(modules, 'dep'))).toBe(false);
     const [name] = readdirSync(logs).filter((entry) => entry.endsWith('.json'));
     const log = JSON.parse(readFileSync(join(logs, name!), 'utf8'));
     expect(log).toMatchObject({ kind: 'idle-installation', identity: 'e'.repeat(64) });
-    expect(sessionStorageDiagnostics(service.lastReport!).unprovenRemovals?.logs).toEqual([name]);
+    expect(reported).toEqual([name]);
     expect(log.deviations.samples).toContainEqual(
       expect.objectContaining({ path: 'dep/patch.js' }),
     );

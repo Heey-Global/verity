@@ -1,5 +1,4 @@
 import { SessionOrderStore } from './session-order.js';
-import { pruneSettledRunnerFrames } from './runner-frame-retention.js';
 import { PackageProtectionStore } from './package-protection.js';
 import { AttendeeStateStore } from './attendee-state.js';
 import { EventHistoryStore, type SequencedEvent } from './event-history.js';
@@ -280,10 +279,6 @@ export class EventStore extends SessionMoveCompatibility implements EventSink {
     return this.egressDestinations.readEgressDestinationUrls();
   }
 
-  /** Prunes the Runner frame ledger of long-settled turns; see runner-frame-retention.ts. */
-  pruneSettledRunnerFrames(options: Parameters<typeof pruneSettledRunnerFrames>[1]) {
-    return pruneSettledRunnerFrames(this.rootDb, options);
-  }
   private get db(): Kysely<Database> {
     return egressDestinationDb(this.rootDb);
   }

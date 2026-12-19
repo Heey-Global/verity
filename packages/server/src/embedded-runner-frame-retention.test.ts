@@ -23,7 +23,7 @@ it('prunes in bounded batches, resumes its cursor and reports each pass', async 
       return results.shift() ?? { turns: 0, prunedTurns: 0, deletedRows: 0, cursor: null };
     }),
   };
-  const status = installEmbeddedRunnerFrameRetention(app, store);
+  const status = installEmbeddedRunnerFrameRetention(app, store.pruneSettledRunnerFrames);
   // No work at startup: the first pass waits until the Server settled.
   expect(store.pruneSettledRunnerFrames).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(5 * 60_000);

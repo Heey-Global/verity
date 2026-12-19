@@ -1,4 +1,5 @@
-import type { EventStore } from '@verity/store';
+import { pruneSettledRunnerFrames, type Database } from '@verity/store';
+import type { Kysely } from 'kysely';
 import type { FastifyInstance } from 'fastify';
 
 /** What the last pass did, for the runtime diagnostics. */
@@ -23,7 +24,9 @@ const BATCHES = 40;
  */
 export function installEmbeddedRunnerFrameRetention(
   app: FastifyInstance,
-  store: Pick<EventStore, 'pruneSettledRunnerFrames'>,
+  prune: (
+    options: Parameters<typeof pruneSettledRunnerFrames>[1],
+  ) => ReturnType<typeof pruneSettledRunnerFrames>,
   now: () => number = Date.now,
 ): RunnerFrameRetentionStatus {
   const status: RunnerFrameRetentionStatus = {
@@ -45,7 +48,7 @@ export function installEmbeddedRunnerFrameRetention(
     if (cursor === null) status.walkedToEnd = false;
     try {
       for (let index = 0; index < BATCHES; index++) {
-        const result = await store.pruneSettledRunnerFrames({ now: now(), cursor });
+        const result = await prune({ now: now(), cursor });
         deletedRows += result.deletedRows;
         prunedTurns += result.prunedTurns;
         cursor = result.cursor;
@@ -75,3 +78,8 @@ export function installEmbeddedRunnerFrameRetention(
   });
   return status;
 }
+
+/** Binds the ledger pruning to the Server's database. */
+export const pruneWith =
+  (db: Kysely<Database>) => (options: Parameters<typeof pruneSettledRunnerFrames>[1]) =>
+    pruneSettledRunnerFrames(db, options);

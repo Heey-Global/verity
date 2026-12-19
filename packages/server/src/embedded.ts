@@ -1400,7 +1400,7 @@ export async function buildEmbeddedServer(
       previewRecoveryReady = ready;
     },
   });
-  await installEmbeddedMaintenance(app, { trustedCliOutput, eventStore, projectDocker });
+  await installEmbeddedMaintenance(app, { trustedCliOutput, db, projectDocker });
   installEmbeddedPersonalSandboxSleep(app, eventStore, managedDevServerManager, provisioner);
   installEmbeddedBuildStorage(app, { config, buildStorage, provisioner, dependencyCapacity });
   installEmbeddedDockerExecDiagnostics(app);

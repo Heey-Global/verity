@@ -1,10 +1,12 @@
 import { hostname } from 'node:os';
-import type { EventStore } from '@verity/store';
+import type { Database } from '@verity/store';
+import type { Kysely } from 'kysely';
 import type { FastifyInstance } from 'fastify';
 import { sweepContainerdLeases, type LeaseSweepReport } from './containerd-leases.js';
 import type { DockerClient } from './docker.js';
 import {
   installEmbeddedRunnerFrameRetention,
+  pruneWith,
   type RunnerFrameRetentionStatus,
 } from './embedded-runner-frame-retention.js';
 import { installEmbeddedTrustedCli } from './embedded-trusted-cli.js';
@@ -17,7 +19,7 @@ const LEASE_SWEEP_INTERVAL_MS = 6 * 60 * 60_000;
 export async function installEmbeddedMaintenance(
   app: FastifyInstance,
   ctx: Parameters<typeof installEmbeddedTrustedCli>[1] & {
-    eventStore: EventStore;
+    db: Kysely<Database>;
     projectDocker: DockerClient | undefined;
   },
 ) {
@@ -54,7 +56,7 @@ export async function installEmbeddedMaintenance(
       clearInterval(timer);
     });
   }
-  const runnerFrames = installEmbeddedRunnerFrameRetention(app, ctx.eventStore);
+  const runnerFrames = installEmbeddedRunnerFrameRetention(app, pruneWith(ctx.db));
   latest = () => ({ containerdLeases: status.containerdLeases, runnerFrames });
   app.addHook('onClose', () => {
     latest = () => undefined;
