@@ -351,9 +351,21 @@ export function createCachedImageVersionResolver(
   } = options;
   const cache = new Map<string, { result: Promise<string | undefined>; expiresAt: number }>();
   const lastResolved = new Map<string, string>();
+  const inFlight = new Map<string, Promise<string | undefined>>();
   return async (imageRef) => {
+    const pending = inFlight.get(imageRef);
+    if (pending) return pending;
     const cached = cache.get(imageRef);
     if (cached !== undefined && cached.expiresAt > Date.now()) return cached.result;
+    if (cached === undefined && cache.size >= 128) {
+      for (const [ref, entry] of cache) {
+        if (entry.expiresAt <= Date.now()) {
+          cache.delete(ref);
+          lastResolved.delete(ref);
+          break;
+        }
+      }
+    }
     const walk = resolve(imageRef, AbortSignal.timeout(timeoutMs));
     let timeout: NodeJS.Timeout | undefined;
     let timedOut = false;
@@ -374,7 +386,8 @@ export function createCachedImageVersionResolver(
         // Only a real version is worth falling back to. Remembering "this ref
         // has no version label" would make every later failure look like that
         // same answer, and an outage on the no-label path would go unreported.
-        if (version !== undefined) lastResolved.set(imageRef, version);
+        if (version !== undefined && cache.get(imageRef)?.result === result)
+          lastResolved.set(imageRef, version);
         return version;
       },
       (error: unknown) => {
@@ -387,7 +400,8 @@ export function createCachedImageVersionResolver(
     // the fan-out across a project list is exactly that shape. The explicit race
     // also bounds resolvers that ignore their AbortSignal.
     const entry = { result, expiresAt: Date.now() + timeoutMs };
-    cache.set(imageRef, entry);
+    if (cached !== undefined || cache.size < 128) cache.set(imageRef, entry);
+    inFlight.set(imageRef, result);
     try {
       await bounded;
       entry.expiresAt = Date.now() + ttlMs;
@@ -395,6 +409,8 @@ export function createCachedImageVersionResolver(
       // Short TTL even when a last-good answer covers the failure: the point is
       // to retry soon, just not on every poll.
       entry.expiresAt = timedOut ? Date.now() : Date.now() + failureTtlMs;
+    } finally {
+      inFlight.delete(imageRef);
     }
     return result;
   };

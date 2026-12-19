@@ -282,6 +282,7 @@ export abstract class ProjectCompatibility extends GoogleConnectionCompatibility
       sleepCompatibilityFingerprint: string | null;
       sleepingSince: Date | null;
       wakeStartedAt: Date | null;
+      preserveSandboxRepairIntent?: boolean;
     },
   ): Promise<ProjectRecord | undefined> {
     return this.projectLifecycle.updateProjectSleepState(id, state, metadata);

@@ -1342,7 +1342,7 @@ describe('ProvisionerImpl (#174)', () => {
     const id = await seedProject('active');
     await ctx.store.updateProjectSleepState(id, 'sleeping_starting', {
       sleepCompatibilityFingerprint: 'retained-fingerprint',
-      sleepingSince: null,
+      sleepingSince: new Date(1),
       wakeStartedAt: null,
     });
     const { client: docker, calls } = fakeDocker({
@@ -1370,7 +1370,7 @@ describe('ProvisionerImpl (#174)', () => {
 
     const result = await provisioner.recoverInterruptedSleep(id);
 
-    expect(result).toMatchObject({ state: 'sleeping' });
+    expect(result).toMatchObject({ state: 'sleeping', sleepingSince: new Date(1) });
     expect(slept).toEqual([id]);
     expect(egress.revoked).toEqual([id]);
     expect(calls.find((call) => call.method === 'stopContainer')).toBeDefined();

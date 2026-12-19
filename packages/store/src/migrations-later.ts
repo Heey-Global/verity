@@ -944,3 +944,16 @@ migrations['0275_knowledge_search'] = {
     await sql`drop table knowledge_search_files`.execute(db);
   },
 };
+
+migrations['0276_sandbox_repair_return_to_sleep'] = {
+  async up(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sandbox_repair_intents add column return_to_sleep boolean not null default false, add column sleeping_since timestamptz, add column sleep_fingerprint text`.execute(
+      db,
+    );
+  },
+  async down(db: Kysely<unknown>): Promise<void> {
+    await sql`alter table sandbox_repair_intents drop column return_to_sleep, drop column sleeping_since, drop column sleep_fingerprint`.execute(
+      db,
+    );
+  },
+};

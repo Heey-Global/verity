@@ -227,6 +227,7 @@ import { AGENT_GATEWAY_PEER_FINGERPRINT_LABEL } from './agent-gateway-projection
 import {
   parkForReplacement,
   reconcileRetainedSandboxes,
+  removeStoppedSandbox,
   replaceKeepingParked,
   type ReplacementRollbackHost,
 } from './sandbox-replacement-rollback.js';
@@ -303,6 +304,7 @@ import {
 } from './project-relay-migration.js';
 import { probeRelayHealth } from './project-relay-health.js';
 import { holdReplacedCheckout, settleReplacedCheckout } from './replaced-checkout.js';
+import { SandboxSleep } from './sandbox-sleep.js';
 import { automaticSandboxRepairAllowed, owesMissingContainerRepair } from './project-state.js';
 
 export interface ProjectRelayControl {
@@ -1474,10 +1476,13 @@ export interface Provisioner {
         },
       ) => void;
       onMigrated?: (projectId: string, info: { envDrift: boolean; imageUpdate: boolean }) => void;
-      /** Projects whose running sandbox differs from the current target image.
+      /** Projects whose sandbox differs from the current target image.
        * They join the same busy-safe reconcile queue as relay migrations, but are
        * never allowed to spend the orphan force-repair window. */
       updateAvailable?: ReadonlySet<string>;
+      /** Projects whose sandbox image was confirmed current. */
+      updateCurrent?: ReadonlySet<string>;
+      confirmImageUpdate?: (project: ProjectRecord) => Promise<boolean>;
       /** A sandbox whose ONLY fault is env drift has exhausted
        *  `ENV_DRIFT_RECREATE_LIMIT` recreates without coming back whole, and the
        *  reconciler has stopped recreating it. Fired once per project per budget:
@@ -2236,6 +2241,8 @@ export class ProvisionerImpl implements Provisioner {
     return path;
   }
 
+  private readonly sandboxSleep: SandboxSleep;
+
   constructor(private readonly opts: ProvisionerOptions) {
     if (
       opts.projectEgress !== undefined &&
@@ -2263,6 +2270,13 @@ export class ProvisionerImpl implements Provisioner {
     } catch (cause) {
       throw new ProvisioningError('project relay gateway URL is invalid', cause);
     }
+    this.sandboxSleep = new SandboxSleep(opts, {
+      fingerprint: sandboxSleepCompatibilityFingerprint,
+      relayBinding: async (project, generation) =>
+        this.relayBinding(project, generation, await this.generationEgress(project.id, generation)),
+      failure: (message, cause) => new ProvisioningError(message, cause),
+      describe: failureMessage,
+    });
     this.git = opts.git ?? defaultGitRunner;
     this.containerCommand = opts.containerCommand ?? defaultContainerCommandRunner;
     this.isDir =
@@ -2301,13 +2315,23 @@ export class ProvisionerImpl implements Provisioner {
       docker: this.opts.docker,
       projectRelay: this.opts.projectRelay,
       store: this.opts.store,
+      restoreSleeping: async (project) => {
+        const intent = this.sandboxRepairIntentDetails.get(project.id);
+        await this.opts.store.updateProjectSleepState(project.id, 'sleeping', {
+          sleepCompatibilityFingerprint:
+            project.sleepCompatibilityFingerprint ?? intent?.sleepFingerprint ?? 'unverified',
+          sleepingSince: project.sleepingSince ?? intent?.sleepingSince ?? new Date(),
+          wakeStartedAt: null,
+          preserveSandboxRepairIntent: true,
+        });
+      },
       failure: (message, cause) => new ProvisioningError(message, cause),
       describe: failureMessage,
       egressIdle: async (projectId) =>
         (await this.egressFor()) === undefined &&
         (await this.opts.projectEgress?.current(projectId)) === undefined,
       fingerprint: sandboxSleepCompatibilityFingerprint,
-      quiesce: (project) => this.quiesceProjectForSleep(project),
+      quiesce: (project) => this.sandboxSleep.quiesce(project),
       resume: (project, inspect, generation, commit) =>
         resumeRetainedSandbox(this.retainedResumeHost(), {
           project,
@@ -2844,8 +2868,12 @@ export class ProvisionerImpl implements Provisioner {
       }
       if (this.projectBusyProbe) {
         const answer = await this.projectBusyProbe(projectId, exceptSessionIds);
-        if (activityIsBusy(answer))
-          throw new ProvisioningError(recreateRefusalMessage(projectId, activityReasons(answer)));
+        const reasons = activityReasons(answer).filter(
+          (reason) =>
+            !this.sleepingSandboxUpdates.get(projectId)?.sourceStopped ||
+            (reason !== 'dev_server' && reason !== 'preview'),
+        );
+        if (reasons.length) throw new ProvisioningError(recreateRefusalMessage(projectId, reasons));
       }
       const context = new Map(this.projectMutationContext.getStore());
       context.set(projectId, ownerToken);
@@ -2863,59 +2891,9 @@ export class ProvisionerImpl implements Provisioner {
   ): Promise<ProjectRecord> {
     const startedAt = Date.now();
     try {
-      const result = await this.withProjectExclusiveMutation(projectId, async () => {
-        const project = await this.opts.store.getProject(projectId);
-        if (project === undefined) throw new ProvisioningError('project gone mid-sleep');
-        if (options?.shouldRestore && !options.shouldRestore()) return project;
-        if (project.state !== 'active') {
-          throw new ProvisioningError(`project ${projectId} is not active`);
-        }
-        if (this.opts.projectRelay.sleep === undefined) {
-          throw new ProvisioningError('project relay does not support sleep');
-        }
-        const inspect = await this.opts.docker.inspectContainer(project.containerName);
-        const generation = containerGenerationOf(inspect);
-        if (
-          !inspect.running ||
-          inspect.labels?.[PROJECT_ID_LABEL] !== project.id ||
-          generation === undefined
-        ) {
-          throw new ProvisioningError(
-            `project ${projectId} has no owned running Sandbox generation`,
-          );
-        }
-        // An explicit wake intent may arrive while Docker inspection is pending.
-        if (options?.shouldRestore && !options.shouldRestore()) return project;
-        const fingerprint = sandboxSleepCompatibilityFingerprint(inspect);
-        await this.opts.store.updateProjectSleepState(project.id, 'sleeping_starting', {
-          sleepCompatibilityFingerprint: fingerprint,
-          sleepingSince: null,
-          wakeStartedAt: null,
-        });
-        try {
-          // Revoke/quiesce before stopping: no retained credential remains useful
-          // during the interval in which Docker is still draining the Sandbox.
-          await this.quiesceProjectForSleep(project);
-          await this.confirmSandboxStopped(project.containerName);
-          return (await this.opts.store.updateProjectSleepState(project.id, 'sleeping', {
-            sleepCompatibilityFingerprint: fingerprint,
-            // A scan-owned wake must not renew the idle-container grace.
-            sleepingSince:
-              options?.shouldRestore &&
-              options.restoreSleepingSince &&
-              Number.isFinite(options.restoreSleepingSince.getTime()) &&
-              options.restoreSleepingSince.getTime() > 0 &&
-              options.restoreSleepingSince.getTime() <= Date.now()
-                ? options.restoreSleepingSince
-                : new Date(),
-            wakeStartedAt: null,
-          })) as ProjectRecord;
-        } catch (cause) {
-          const message = `project sleep failed: ${failureMessage(cause)}`;
-          await this.opts.store.updateProjectState(project.id, 'failed', message);
-          throw new ProvisioningError(message, cause);
-        }
-      });
+      const result = await this.withProjectExclusiveMutation(projectId, () =>
+        this.sandboxSleep.sleep(projectId, options),
+      );
       this.observeSandboxLifecycle(projectId, 'sleep', 'succeeded', startedAt);
       return result;
     } catch (error) {
@@ -2925,115 +2903,7 @@ export class ProvisionerImpl implements Provisioner {
   }
 
   async recoverInterruptedSleep(projectId: string): Promise<ProjectRecord> {
-    return this.withProjectExclusiveMutation(projectId, async () => {
-      const project = await this.opts.store.getProject(projectId);
-      if (project === undefined) throw new ProvisioningError('project gone during sleep recovery');
-      if (project.state !== 'sleeping_starting' || project.sleepCompatibilityFingerprint == null) {
-        return project;
-      }
-      try {
-        await this.quiesceProjectAfterRestart(project);
-        await this.confirmSandboxStopped(project.containerName);
-        return (await this.opts.store.updateProjectSleepState(project.id, 'sleeping', {
-          sleepCompatibilityFingerprint: project.sleepCompatibilityFingerprint,
-          sleepingSince: new Date(),
-          wakeStartedAt: null,
-        })) as ProjectRecord;
-      } catch (cause) {
-        const message = `project sleep recovery failed: ${failureMessage(cause)}`;
-        await this.opts.store.updateProjectState(project.id, 'failed', message);
-        throw new ProvisioningError(message, cause);
-      }
-    });
-  }
-
-  private async quiesceProjectForSleep(
-    project: ProjectRecord,
-    stopTarget: string | false = project.containerName,
-  ): Promise<void> {
-    const authorityResults = await Promise.allSettled([
-      this.opts.projectRelay.sleep?.(originalSandbox(project.id)) ??
-        Promise.reject(new Error('project relay does not support sleep')),
-      ...(this.opts.claudeEgressIdentity === undefined
-        ? []
-        : [this.opts.claudeEgressIdentity.revokeProject(project.id)]),
-    ]);
-    const failures: unknown[] = [];
-    for (const result of authorityResults) {
-      if (result.status === 'rejected') failures.push(result.reason as unknown);
-    }
-    // Start Sandbox shutdown only after authority cleanup has settled. Even when
-    // revocation failed, still attempt the stop and report every failure together.
-    if (stopTarget !== false) {
-      try {
-        await this.opts.docker.stopContainer(stopTarget);
-      } catch (error) {
-        if (!(error instanceof DockerError && error.kind === 'container_not_found')) {
-          failures.push(error);
-        }
-      }
-    }
-    if (failures.length > 0) {
-      throw new AggregateError(failures, `project sleep cleanup failed: ${project.id}`);
-    }
-  }
-
-  private async retainedSandboxForRecovery(
-    project: ProjectRecord,
-  ): Promise<{ id: string; generation: string } | undefined> {
-    let inspect: ContainerInspect;
-    try {
-      inspect = await this.opts.docker.inspectContainer(project.containerName);
-    } catch (error) {
-      if (error instanceof DockerError && error.kind === 'container_not_found') return undefined;
-      throw error;
-    }
-    const generation = containerGenerationOf(inspect);
-    if (inspect.labels?.[PROJECT_ID_LABEL] !== project.id || generation === undefined) {
-      throw new Error(`project ${project.id} has no owned retained Sandbox generation`);
-    }
-    return { id: inspect.id, generation };
-  }
-
-  private async quiesceProjectAfterRestart(project: ProjectRecord): Promise<void> {
-    const failures: unknown[] = [];
-    let stopTarget: string | false = false;
-    try {
-      const retained = await this.retainedSandboxForRecovery(project);
-      if (retained !== undefined) {
-        stopTarget = retained.id;
-        if (this.opts.projectRelay.resume === undefined) {
-          throw new Error('project relay does not support recovery adoption');
-        }
-        await this.opts.projectRelay.resume(
-          await this.relayBinding(
-            project,
-            retained.generation,
-            await this.generationEgress(project.id, retained.generation),
-          ),
-        );
-      }
-    } catch (error) {
-      failures.push(error);
-    }
-    try {
-      await this.quiesceProjectForSleep(project, stopTarget);
-    } catch (error) {
-      failures.push(error);
-    }
-    if (failures.length > 0) {
-      throw new AggregateError(failures, `project sleep recovery cleanup failed: ${project.id}`);
-    }
-  }
-
-  private async confirmSandboxStopped(containerName: string): Promise<void> {
-    try {
-      const stopped = await this.opts.docker.inspectContainer(containerName);
-      if (stopped.running) throw new Error('Docker still reports the Sandbox as running');
-    } catch (error) {
-      if (error instanceof DockerError && error.kind === 'container_not_found') return;
-      throw error;
-    }
+    return this.withProjectExclusiveMutation(projectId, () => this.sandboxSleep.recover(projectId));
   }
 
   async recoverInterruptedWake(projectId: string): Promise<ProjectRecord> {
@@ -3051,7 +2921,7 @@ export class ProvisionerImpl implements Provisioner {
       if (project.state !== 'waking' || project.sleepCompatibilityFingerprint == null)
         return project;
       try {
-        await this.quiesceProjectAfterRestart(project);
+        await this.sandboxSleep.quiesceAfterRestart(project);
         return (await this.opts.store.updateProjectSleepState(project.id, 'sleeping', {
           sleepCompatibilityFingerprint: project.sleepCompatibilityFingerprint,
           sleepingSince: project.sleepingSince ?? new Date(),
@@ -3119,12 +2989,30 @@ export class ProvisionerImpl implements Provisioner {
       throw new ProvisioningError('Runner cache maintenance is still in progress');
   }
 
+  private readonly sleepingSandboxUpdates = new Map<
+    string,
+    { sourceStopped: boolean; shouldSleep: () => boolean }
+  >();
+
+  private sleepingUpdateBarrier(projectId: string, sessions?: ReadonlySet<string>) {
+    if (!this.sleepingSandboxUpdates.has(projectId)) return undefined;
+    const owner = this.turnSandboxRepairs.get(projectId);
+    if (owner && sessions) {
+      for (const id of sessions) owner.requestingSessionIds.add(id);
+    }
+    return owner?.promise;
+  }
+
   async ensureProjectSandboxAwake(
     projectId: string,
     requestingSessionIds?: ReadonlySet<string>,
   ): Promise<ProjectRecord> {
     this.markProjectSandboxActivity(projectId);
+    const barrier = this.sleepingUpdateBarrier(projectId, requestingSessionIds);
+    if (barrier) await barrier;
     const project = await this.opts.store.getProject(projectId);
+    if (this.sleepingUpdateBarrier(projectId, requestingSessionIds))
+      return this.ensureProjectSandboxAwake(projectId, requestingSessionIds);
     if (project === undefined) throw new ProvisioningError(`project ${projectId} not found`);
     if (project.state === 'active') return project;
     if (project.state !== 'sleeping' && !this.projectWakeAttempts.has(projectId)) {
@@ -3138,6 +3026,8 @@ export class ProvisionerImpl implements Provisioner {
     requestingSessionIds?: ReadonlySet<string>,
   ): Promise<ProjectRecord> {
     this.markProjectSandboxActivity(projectId);
+    const barrier = this.sleepingUpdateBarrier(projectId, requestingSessionIds);
+    if (barrier) return this.ensureProjectSandboxAwake(projectId, requestingSessionIds);
     const existing = this.projectWakeAttempts.get(projectId);
     if (existing !== undefined) return existing;
     const attempt = this.wakeProjectOnce(projectId, requestingSessionIds);
@@ -3154,7 +3044,13 @@ export class ProvisionerImpl implements Provisioner {
   async wakeProjectForScan(
     projectId: string,
   ): Promise<{ project: ProjectRecord; owned: boolean; activityAt: number | undefined }> {
+    const barrier = this.sleepingUpdateBarrier(projectId);
+    if (barrier) {
+      await barrier;
+      return this.wakeProjectForScan(projectId);
+    }
     const current = await this.opts.store.getProject(projectId);
+    if (this.sleepingUpdateBarrier(projectId)) return this.wakeProjectForScan(projectId);
     if (!current) throw new ProvisioningError('project gone before scan wake');
     if (current.state === 'active')
       return {
@@ -3260,8 +3156,8 @@ export class ProvisionerImpl implements Provisioner {
               const latest = await this.opts.store.getProject(project.id);
               if (latest?.state === 'waking') {
                 try {
-                  await this.quiesceProjectAfterRestart(latest);
-                  await this.confirmSandboxStopped(latest.containerName);
+                  await this.sandboxSleep.quiesceAfterRestart(latest);
+                  await this.sandboxSleep.confirmStopped(latest.containerName);
                   await this.opts.store.updateProjectSleepState(project.id, 'sleeping', {
                     sleepCompatibilityFingerprint: sleepFingerprint,
                     sleepingSince: project.sleepingSince ?? new Date(),
@@ -3626,10 +3522,6 @@ export class ProvisionerImpl implements Provisioner {
     return done;
   }
 
-  /** Restore repair bookkeeping after restart. Recreate is decided afresh by
-   *  the reconcile pass from Docker state, project state and activity, exactly
-   *  as it is for a failure this process observed itself. A retry time further
-   *  out than the longest backoff (a clock that moved) is brought back in. */
   private restoreSandboxRepairIntents(): Promise<void> {
     this.sandboxRepairIntentsRestored ??= (async () => {
       const intents = (this.opts.store as Partial<EventStore>).sandboxRepairIntents;
@@ -3640,15 +3532,23 @@ export class ProvisionerImpl implements Provisioner {
         const project = await this.opts.store.getProject(intent.projectId);
         if (
           this.pendingSandboxRepairRetries.has(intent.projectId) &&
-          project?.state !== 'container_starting'
+          project?.state !== 'container_starting' &&
+          project?.state !== 'sleeping'
         )
           continue;
-        if (!project || !['active', 'failed', 'container_starting'].includes(project.state)) {
+        if (
+          !project ||
+          (!['active', 'failed', 'container_starting', 'sleeping'].includes(project.state) &&
+            !(project.state === 'sleeping_starting' && intent.returnToSleep))
+        ) {
           await intents.clear(intent.projectId);
           continue;
         }
         const target = project.imageOverrideRef;
-        if (intent.version !== 1 || (target && intent.targetImageRef !== target)) {
+        if (
+          intent.version !== 1 ||
+          (target && intent.targetImageRef !== target && !intent.returnToSleep)
+        ) {
           await intents.clear(intent.projectId);
           continue;
         }
@@ -3668,7 +3568,20 @@ export class ProvisionerImpl implements Provisioner {
           await intents.clear(intent.projectId);
           continue;
         }
-        if (project.state === 'container_starting') {
+        // A replacement activated before the restart is now owned by the normal idle policy.
+        if (
+          intent.returnToSleep &&
+          project.state === 'active' &&
+          inspect?.running &&
+          inspect.labels?.['verity.sandbox-repair-attempt'] === intent.attemptId
+        ) {
+          await intents.clear(intent.projectId);
+          continue;
+        }
+        if (
+          project.state === 'container_starting' ||
+          (project.state === 'sleeping' && intent.returnToSleep && inspect === null)
+        ) {
           if (this.inFlightProvisions.has(project.id)) continue;
           await this.opts.store.updateProjectState(
             project.id,
@@ -3936,6 +3849,8 @@ export class ProvisionerImpl implements Provisioner {
       ) => void;
       onMigrated?: (projectId: string, info: { envDrift: boolean; imageUpdate: boolean }) => void;
       updateAvailable?: ReadonlySet<string>;
+      updateCurrent?: ReadonlySet<string>;
+      confirmImageUpdate?: (project: ProjectRecord) => Promise<boolean>;
       /** A sandbox whose ONLY fault is env drift has exhausted
        *  `ENV_DRIFT_RECREATE_LIMIT` recreates without coming back whole, and the
        *  reconciler has stopped recreating it. Fired once per project per budget:
@@ -3980,21 +3895,28 @@ export class ProvisionerImpl implements Provisioner {
     }
     const currentProjects = await Promise.all(
       projects.map(async (project) =>
-        this.restoredInterruptedRepairs.has(project.id) && project.state === 'container_starting'
+        this.restoredInterruptedRepairs.has(project.id)
           ? ((await this.opts.store.getProject(project.id)) ?? project)
           : project,
       ),
     );
+    for (const project of currentProjects)
+      if (project.state === 'sleeping' && callbacks.updateCurrent?.has(project.id)) {
+        this.imageUpdateRecreates.delete(project.id);
+        this.imageUpdateReported.delete(project.id);
+      }
     const pending = currentProjects.filter(
       (project) =>
         project.kind !== 'control_plane' &&
-        automaticSandboxRepairAllowed(project) &&
-        (project.state === 'active' ||
-          (project.state === 'failed' && this.pendingSandboxRepairRetries.has(project.id)) ||
-          owesMissingContainerRepair(project, (this.opts.now ?? Date.now)())),
+        ((project.state === 'sleeping' && callbacks.updateAvailable?.has(project.id) === true) ||
+          (automaticSandboxRepairAllowed(project) &&
+            (project.state === 'active' ||
+              (project.state === 'failed' && this.pendingSandboxRepairRetries.has(project.id)) ||
+              owesMissingContainerRepair(project, (this.opts.now ?? Date.now)())))),
     );
     for (const project of pending)
       if (
+        project.state !== 'sleeping' &&
         (callbacks.updateAvailable?.has(project.id) ?? true) &&
         this.sandboxUpdateTracker.states.get(project.id)?.reasons.length
       )
@@ -4028,17 +3950,35 @@ export class ProvisionerImpl implements Provisioner {
               continue;
             }
           }
-          const { classification, envDriftOnly } = await this.classifyProjectSandbox(project);
-          const { busy, confirmed, reasons, observations } = await this.probeProjectBusy(
-            project.id,
-          );
+          const sleeping = project.state === 'sleeping';
+          const returnToSleep = sleeping || previousIntent?.returnToSleep === true;
+          const sleepingSource = returnToSleep
+            ? await this.opts.docker
+                .inspectContainer(project.containerName)
+                .catch((error: unknown) => {
+                  if (error instanceof DockerError && error.kind === 'container_not_found')
+                    return null;
+                  throw error;
+                })
+            : undefined;
+          if (
+            sleeping &&
+            (!sleepingSource ||
+              sleepingSource.running ||
+              sleepingSource.labels?.[PROJECT_ID_LABEL] !== project.id ||
+              containerGenerationOf(sleepingSource) === undefined)
+          )
+            continue;
+          const sourceStopped = returnToSleep && sleepingSource?.running !== true;
+          const { classification, envDriftOnly } = sleeping
+            ? { classification: 'migrated' as const, envDriftOnly: false }
+            : await this.classifyProjectSandbox(project);
+          const { busy, confirmed, reasons, observations } = sourceStopped
+            ? { busy: false, confirmed: true, reasons: [], observations: [] }
+            : await this.probeProjectBusy(project.id);
           const updateOffered =
             classification === 'migrated' && callbacks.updateAvailable?.has(project.id) === true;
-          if (
-            classification === 'migrated' &&
-            callbacks.updateAvailable !== undefined &&
-            !updateOffered
-          ) {
+          if (classification === 'migrated' && callbacks.updateCurrent?.has(project.id)) {
             this.imageUpdateRecreates.delete(project.id);
             this.imageUpdateReported.delete(project.id);
           }
@@ -4050,6 +3990,10 @@ export class ProvisionerImpl implements Provisioner {
             callbacks.onImageUpdateUnresolved?.(project.id, { attempts: imageUpdateAttempts });
           }
           const imageUpdate = updateOffered && !imageUpdateSpent;
+          if (sleeping && !imageUpdate) {
+            this.settledSandboxes.add(project.id);
+            continue;
+          }
           const owedRuntimeRepair = previousIntent !== undefined;
           const nightlyOverride =
             imageUpdate &&
@@ -4103,12 +4047,7 @@ export class ProvisionerImpl implements Provisioner {
           if (action !== 'migrate') {
             if (classification === 'foreign' || classification === 'absent')
               imageDeferredThisPass.delete(project.id);
-            // failure streak is over regardless of what ended it (this reconciler, a
-            // manual recreate, a deprovision) — and, crucially, this reconciler will
-            // NOT come back for this project on its own: it acts on relay generation
-            // and network topology, never on image staleness. So if the update
-            // checker separately reports this sandbox as behind, nothing is going to
-            // close that gap. See {@link settledSandboxes}.
+            // No replacement is needed for the observed generation.
             this.sandboxRepairFailures.delete(project.id);
             this.forgetSandboxRepairIntent(project.id);
             // A foreign container is deliberately outside Verity's repair authority.
@@ -4140,18 +4079,8 @@ export class ProvisionerImpl implements Provisioner {
             }
             continue;
           }
-          // Waiting out the backoff of a failed recreate. Only the rebuild waits:
-          // the classification and turn checks above still ran, so a sandbox
-          // that recovered or is deferring around a turn has already updated its
-          // verdict. Checked before the drift throttle so a waiting project does
-          // not spend a slot it will not use.
           if ((this.sandboxRepairRetryAt.get(project.id)?.at ?? 0) > (this.opts.now ?? Date.now)())
             continue;
-          // Blast radius, as opposed to repetition. The slot is claimed BEFORE the
-          // recreate and never given back, including when it throws: a throttle that
-          // refunds on failure lets a fleet-wide fault through at full width, which
-          // is exactly the case it exists for. Skipped projects are not deferred or
-          // remembered — the next tick simply finds them still drifted.
           if (envDriftOnly) {
             if (driftRecreatesThisPass >= ENV_DRIFT_RECREATES_PER_TICK) {
               driftThrottledThisPass.push(project.id);
@@ -4159,16 +4088,17 @@ export class ProvisionerImpl implements Provisioner {
             }
             driftRecreatesThisPass++;
           }
-          // Persist before the first destructive step. If the process dies in
-          // recreate, the next reconciler still knows this was its own work.
           const intentTime = new Date((this.opts.now ?? Date.now)());
           const priorFailure = this.sandboxRepairLastFailure.get(project.id);
-          const sourceInspect = await this.opts.docker
-            .inspectContainer(project.containerName)
-            .catch((error: unknown) => {
-              if (error instanceof DockerError && error.kind === 'container_not_found') return null;
-              throw error;
-            });
+          const sourceInspect =
+            sleepingSource ??
+            (await this.opts.docker
+              .inspectContainer(project.containerName)
+              .catch((error: unknown) => {
+                if (error instanceof DockerError && error.kind === 'container_not_found')
+                  return null;
+                throw error;
+              }));
           if (
             previousIntent &&
             ((sourceInspect && sourceInspect.labels?.[PROJECT_ID_LABEL] !== project.id) ||
@@ -4177,12 +4107,16 @@ export class ProvisionerImpl implements Provisioner {
                   previousIntent.sourceGeneration &&
                 sourceInspect.labels?.['verity.sandbox-repair-attempt'] !==
                   previousIntent.attemptId) ||
-              (project.imageOverrideRef ?? (await this.defaultImageRef())) !==
-                previousIntent.targetImageRef)
+              ((project.imageOverrideRef ?? (await this.defaultImageRef())) !==
+                previousIntent.targetImageRef &&
+                !(project.state === 'failed' && returnToSleep)))
           ) {
             this.forgetSandboxRepairIntent(project.id);
             continue;
           }
+          const sleepingSince = project.sleepingSince ?? previousIntent?.sleepingSince;
+          const sleepFingerprint =
+            project.sleepCompatibilityFingerprint ?? previousIntent?.sleepFingerprint;
           repairIntent = {
             projectId: project.id,
             version: 1,
@@ -4193,34 +4127,40 @@ export class ProvisionerImpl implements Provisioner {
             failures: this.sandboxRepairFailures.get(project.id) ?? 0,
             retryAt: intentTime,
             storageRefused: false,
+            ...(returnToSleep ? { returnToSleep: true } : {}),
+            ...(sleepingSince ? { sleepingSince } : {}),
+            ...(sleepFingerprint ? { sleepFingerprint } : {}),
             lastFailureAt: new Date(priorFailure?.at ?? intentTime.getTime()),
             lastFailureMessage: priorFailure?.message ?? '',
           };
           const startedIntent = repairIntent;
-          await this.writeSandboxRepairIntent((intents) => intents.record(startedIntent));
-          this.sandboxRepairIntentDetails.set(project.id, repairIntent);
-          this.pendingSandboxRepairRetries.add(project.id);
-          attemptedRecreate = true;
-          await this.automaticRepairAttemptContext.run(repairIntent, () =>
-            this.recreateContainer(project.id, {
-              confirmWarnings: true,
-              initiator: { kind: 'system', trigger: 'sandbox_reconcile' },
-              ...(nightlyOverride ? { interruptServices: true } : {}),
-            }),
-          );
-          // Counted only once the recreate actually happened. A recreate that THREW
-          // — daemon down, image pull failed — proves nothing about the drift, and
-          // charging it would let three unrelated outages disqualify a project from
-          // a repair that would have worked, permanently: only classifying
-          // `migrated` clears the count, and a still-drifted sandbox never does.
+          if (
+            sleeping &&
+            callbacks.confirmImageUpdate &&
+            !(await callbacks.confirmImageUpdate(project))
+          )
+            continue;
+          const recreate = async () => {
+            await this.writeSandboxRepairIntent((intents) =>
+              intents.record(startedIntent, sleeping ? project.stateChangedAt : undefined),
+            );
+            this.sandboxRepairIntentDetails.set(project.id, startedIntent);
+            this.pendingSandboxRepairRetries.add(project.id);
+            attemptedRecreate = true;
+            return this.automaticRepairAttemptContext.run(startedIntent, () =>
+              this.recreateContainer(project.id, {
+                confirmWarnings: true,
+                initiator: { kind: 'system', trigger: 'sandbox_reconcile' },
+                ...(nightlyOverride ? { interruptServices: true } : {}),
+              }),
+            );
+          };
+          if (startedIntent.returnToSleep) {
+            if (!(await this.updateSleepingSandbox(project, recreate, sourceStopped))) continue;
+          } else await recreate();
           if (envDriftOnly) this.noteEnvDriftRecreate(project.id);
           if (imageUpdate) this.imageUpdateRecreates.set(project.id, imageUpdateAttempts + 1);
-          // The repair itself is past. Anything that throws below is a CALLER's
-          // callback, and charging that to the streak would report a sandbox as
-          // stuck twice over after two rebuilds that both worked.
-          attemptedRecreate = false;
-          // Repaired: the recreate issued a fresh generation and a fresh relay,
-          // so retract the report now rather than leaving it up for a tick.
+          attemptedRecreate = false; // Errors in notification callbacks are not repair failures.
           this.disconnectedSandboxes.delete(project.id);
           this.noteSandboxRebuilt(project.id);
           imageDeferredThisPass.delete(project.id);
@@ -4282,11 +4222,11 @@ export class ProvisionerImpl implements Provisioner {
             // Revisit the durable intent next tick, as a new Server would, once
             // the provision promise has released its in-flight ownership.
             this.sandboxRepairIntentsRestored = undefined;
-          } else {
-            // Consecutive means consecutive completed recreate attempts. A tick
-            // that cannot even classify or probe the sandbox breaks the streak;
-            // carrying it across an unknown tick could turn two isolated failures
-            // into a false "stuck" verdict.
+          } else if (
+            project.state !== 'sleeping' &&
+            !this.sandboxRepairIntentDetails.get(project.id)?.returnToSleep
+          ) {
+            // Break the consecutive streak if the pass could not classify the Sandbox.
             this.sandboxRepairFailures.delete(project.id);
           }
           failures.push(error);
@@ -4322,24 +4262,16 @@ export class ProvisionerImpl implements Provisioner {
     for (const projectId of this.imageUpdateDeferralReasons.keys()) {
       if (!imageDeferredThisPass.has(projectId)) this.imageUpdateDeferralReasons.delete(projectId);
     }
-    // Drop reports for projects this pass no longer reconciles at all — deleted,
-    // deprovisioned, or no longer `active`. Unlike `orphanDeferrals` the entries
-    // are NOT rewritten from scratch each pass: they persist across ticks until a
-    // pass has a reason to change them, so a verdict survives a tick that merely
-    // could not reach a decision.
     const reconciled = new Set(pending.map((project) => project.id));
-    // An owed repair outlives a pass it sat out while being provisioned, or while
-    // the project is hidden from this list. Only a state chosen since — slept,
-    // waking, deprovisioned — ends it, durably. A deleted project's record goes
-    // with its row.
     const listed = new Map(projects.map((project) => [project.id, project]));
     const owed = new Set<string>();
     for (const projectId of [...this.pendingSandboxRepairRetries]) {
       const state = listed.get(projectId)?.state;
       if (
         state === 'absent' ||
-        state === 'sleeping' ||
-        state === 'sleeping_starting' ||
+        (state === 'sleeping' && callbacks.updateCurrent?.has(projectId)) ||
+        (state === 'sleeping_starting' &&
+          !this.sandboxRepairIntentDetails.get(projectId)?.returnToSleep) ||
         state === 'waking'
       ) {
         this.forgetSandboxRepairIntent(projectId);
@@ -4353,7 +4285,11 @@ export class ProvisionerImpl implements Provisioner {
       if (!kept(projectId)) this.sandboxRepairFailures.delete(projectId);
     }
     for (const projectId of [...this.settledSandboxes]) {
-      if (!reconciled.has(projectId)) this.settledSandboxes.delete(projectId);
+      const sleepingBudgetSpent =
+        listed.get(projectId)?.state === 'sleeping' &&
+        (this.imageUpdateRecreates.get(projectId) ?? 0) >= IMAGE_UPDATE_RECREATE_LIMIT;
+      if (!reconciled.has(projectId) && !sleepingBudgetSpent)
+        this.settledSandboxes.delete(projectId);
     }
     // Unlike the drift budget below, dropping a retry backoff only lets a project
     // that left and re-entered reconciliation retry at once; it cannot start a loop.
@@ -4363,23 +4299,6 @@ export class ProvisionerImpl implements Provisioner {
     for (const projectId of [...this.sandboxRepairLastFailure.keys()]) {
       if (!kept(projectId)) this.sandboxRepairLastFailure.delete(projectId);
     }
-    // `envDriftRecreates` is deliberately NOT pruned here. The two maps look alike
-    // and their safety runs opposite ways: dropping a `disconnectedSandboxes` entry
-    // retracts a claim that something is broken, which is the conservative direction,
-    // while dropping a budget entry restores unbounded recreates. Any rule of the form
-    // "not in this pass" refunds the budget for a project that merely sat a tick out —
-    // a provision in flight, a momentarily short project list — and the loop the budget
-    // exists to stop resumes three recreates at a time, forever. It is cleared by the
-    // one event that actually means something — the sandbox coming back whole, in
-    // `classifyProjectSandbox` — and otherwise left to sit: one integer per project
-    // that ever drifted, against a fleet-wide rebuild loop.
-    //
-    // Project DELETION would be a safe moment to prune, unlike "absent from this
-    // pass" — but deprovisioning lives on `DeprovisionerImpl`, which holds none of
-    // this instance's state, and coupling the two to reclaim an integer per deleted
-    // project is not worth it. Ids are uuids, so a stale entry is never read again.
-    // Synchronous lifecycle notices queue their durable changes. Finish them
-    // before reporting the pass, and surface persistence failures to its caller.
     await this.sandboxRepairIntentWrites;
     if (this.sandboxRepairIntentWriteError !== undefined) {
       failures.push(this.sandboxRepairIntentWriteError);
@@ -4610,6 +4529,41 @@ export class ProvisionerImpl implements Provisioner {
     });
   }
 
+  private async updateSleepingSandbox(
+    snapshot: ProjectRecord,
+    recreate: () => Promise<ProjectRecord>,
+    sourceStopped: boolean,
+  ): Promise<boolean> {
+    const id = snapshot.id;
+    if (
+      this.projectWakeAttempts.has(id) ||
+      this.turnSandboxRepairs.has(id) ||
+      this.inFlightProvisions.has(id)
+    )
+      return false;
+    const activityAt = this.projectSandboxLastActivityAt(id);
+    this.sleepingSandboxUpdates.set(id, {
+      sourceStopped,
+      shouldSleep: () =>
+        this.projectSandboxLastActivityAt(id) === activityAt &&
+        !this.turnSandboxRepairs.get(id)?.requestingSessionIds.size,
+    });
+    try {
+      return await this.withProjectExclusiveMutation(id, async () => {
+        const current = await this.opts.store.getProject(id);
+        if (
+          current?.state !== snapshot.state ||
+          current.stateChangedAt.getTime() !== snapshot.stateChangedAt.getTime()
+        )
+          return false;
+        await recreate();
+        return true;
+      });
+    } finally {
+      this.sleepingSandboxUpdates.delete(id);
+    }
+  }
+
   async recreateContainer(
     projectId: string,
     opts: RecreateContainerOptions = {},
@@ -4623,8 +4577,6 @@ export class ProvisionerImpl implements Provisioner {
         await repair.promise.catch(() => undefined);
         continue;
       }
-      // A lifecycle owner may call recreate itself; unrelated callers wait above.
-      // Recreate promises a fresh replacement and cannot join another provision.
       if (this.inFlightProvisions.has(projectId))
         throw new ProvisioningError(`project ${projectId} is already provisioning`);
       return this.observeSandboxRecreate(
@@ -4687,7 +4639,12 @@ export class ProvisionerImpl implements Provisioner {
       this.forgetSandboxRepairIntent(projectId);
       await this.sandboxRepairIntentWrites;
     }
-    if (automatic && !automaticSandboxRepairAllowed(project)) {
+    const sourceStopped = this.sleepingSandboxUpdates.get(projectId)?.sourceStopped === true;
+    const sleepingUpdate =
+      automaticIntent !== undefined &&
+      project.state === 'sleeping' &&
+      this.sleepingSandboxUpdates.has(projectId);
+    if (automatic && !sleepingUpdate && !automaticSandboxRepairAllowed(project)) {
       this.forgetSandboxRepairIntent(projectId);
       await this.sandboxRepairIntentWrites;
       throw new ProvisioningError('Automatic repair no longer authorized by project state');
@@ -4776,7 +4733,8 @@ export class ProvisionerImpl implements Provisioner {
       recoveryStarted = false;
     const beforeRetire = async () => {
       await replacementImage.assertSourceUnchanged?.();
-      checkRecovery = await this.opts.sandboxUpdateRecovery?.capture(project.id);
+      if (!sourceStopped)
+        checkRecovery = await this.opts.sandboxUpdateRecovery?.capture(project.id);
       this.resolveRelayClaudeGateway(project);
       const egress = await this.egressFor();
       await this.ensureSandboxRuntime(
@@ -4787,7 +4745,10 @@ export class ProvisionerImpl implements Provisioner {
         const latestProject = await this.opts.store.getProject(project.id);
         if (
           !latestProject ||
-          !automaticSandboxRepairAllowed(latestProject) ||
+          (sleepingUpdate
+            ? latestProject.state !== 'sleeping' ||
+              latestProject.stateChangedAt.getTime() !== project.stateChangedAt.getTime()
+            : !automaticSandboxRepairAllowed(latestProject)) ||
           (latestProject.imageOverrideRef ?? (await this.defaultImageRef())) !==
             automaticIntent.targetImageRef
         ) {
@@ -4811,6 +4772,8 @@ export class ProvisionerImpl implements Provisioner {
           });
         if (
           (current && current.labels?.[PROJECT_ID_LABEL] !== project.id) ||
+          (sleepingUpdate && !current) ||
+          (sourceStopped && current?.running) ||
           (containerGenerationOf(current) ?? null) !== automaticIntent.sourceGeneration ||
           (project.imageOverrideRef ?? (await this.defaultImageRef())) !==
             automaticIntent.targetImageRef
@@ -4819,7 +4782,9 @@ export class ProvisionerImpl implements Provisioner {
         }
       }
       const authorize = async () => {
-        const activity = await this.probeProjectBusy(project.id);
+        const activity = sourceStopped
+          ? { busy: false, reasons: [] }
+          : await this.probeProjectBusy(project.id);
         const override =
           opts.interruptServices === true &&
           canInterruptSandboxServices(activity.reasons) &&
@@ -4858,17 +4823,37 @@ export class ProvisionerImpl implements Provisioner {
       preflightComplete = true;
     };
     const replace = async (): Promise<ProjectRecord> => {
-      if (!preflightComplete || (this.opts.sandboxUpdateRecovery && !checkRecovery))
+      if (
+        !preflightComplete ||
+        (!sourceStopped && this.opts.sandboxUpdateRecovery && !checkRecovery)
+      )
         throw new ProvisioningError('Replacement requires service capture and preflight');
-      const parked = await parkForReplacement(this.replacementRollbackHost(), project);
-      if (parked === undefined) await this.retireEgressGeneration(project.id);
+      const parked = await parkForReplacement(
+        this.replacementRollbackHost(),
+        project,
+        sourceStopped,
+        sourceStopped ? automaticIntent?.sourceGeneration : undefined,
+      );
+      if (parked === undefined) {
+        if (sourceStopped)
+          await removeStoppedSandbox(
+            this.opts.docker,
+            project,
+            automaticIntent?.sourceGeneration ?? null,
+          );
+        if (sleepingUpdate) {
+          await this.opts.store.updateProjectState(project.id, 'container_starting');
+          containerPhaseStarted = true;
+        }
+        await this.retireEgressGeneration(project.id);
+      }
       replacementStarted = true;
       this.retiringSandboxes.add(project.id);
       this.sandboxReplacementGenerations.set(
         project.id,
         (this.sandboxReplacementGenerations.get(project.id) ?? 0) + 1,
       );
-      if (parked === undefined)
+      if (parked === undefined && !sourceStopped)
         await stopAndRemoveExistingContainer(this.opts.docker, project.containerName);
       containerPhaseStarted = true;
       const run = () => this.runContainerPhase(project, true, containerPhaseOpts, replacementImage);
@@ -4877,7 +4862,7 @@ export class ProvisionerImpl implements Provisioner {
         : replaceKeepingParked(this.replacementRollbackHost(true), project, parked, run);
     };
     try {
-      await this.opts.sandboxUpdateRecovery?.prepare?.();
+      if (!sourceStopped) await this.opts.sandboxUpdateRecovery?.prepare?.();
       const updated = await (this.opts.withContainerReplace
         ? this.opts.withContainerReplace(project, replace, beforeRetire)
         : beforeRetire().then(replace));
@@ -4889,6 +4874,20 @@ export class ProvisionerImpl implements Provisioner {
           this.opts.now ?? Date.now,
           this.opts.onSandboxUpdateRecovery,
         );
+      const sleepAfterUpdate = this.sleepingSandboxUpdates.get(projectId);
+      if (automaticIntent?.returnToSleep && sleepAfterUpdate) {
+        try {
+          return await this.sandboxSleep.sleep(projectId, {
+            shouldRestore: sleepAfterUpdate.shouldSleep,
+            preserveSandboxRepairIntent: true,
+            restoreSleepingSince: automaticIntent.sleepingSince ?? null,
+          });
+        } catch (error) {
+          const current = await this.opts.store.getProject(projectId).catch(() => undefined);
+          if (current?.state === 'active') this.noteSandboxRebuilt(projectId);
+          throw error;
+        }
+      }
       return updated;
     } catch (cause) {
       if (recoveryStarted)

@@ -8,8 +8,11 @@ import { defaultProjectRelay } from './provisioner.test-helper.js';
 import { RetainedResumeError } from './sandbox-retained-resume.js';
 import {
   parkSandboxForReplacement,
+  parkForReplacement,
+  removeStoppedSandbox,
   reconcileRetainedSandboxes,
   restoreParkedSandbox,
+  replaceKeepingParked,
   retainedSandboxName,
   retainedSandboxesOf,
   type ReplacementRollbackHost,
@@ -56,6 +59,56 @@ describe('parkSandboxForReplacement', () => {
     expect(parked).toMatchObject({ containerId: 'previous', generation: 'g1' });
     expect(h.quiesce).toHaveBeenCalledOnce();
     expect(h.renameContainer).toHaveBeenCalledWith('previous', 'dev-p--retained-g1');
+  });
+
+  it('refuses to park or remove a sleeping source that has started', async () => {
+    const h = host();
+    const sleeping = { ...project, state: 'sleeping' } as const;
+    const removeStopped = vi.fn(async () => {});
+    h.docker.removeStoppedContainer = removeStopped;
+    await expect(parkForReplacement(h.value, sleeping, true)).rejects.toThrow(
+      'started before parking',
+    );
+    await expect(removeStoppedSandbox(h.docker, sleeping, 'g1')).rejects.toThrow(
+      'changed before replacement',
+    );
+    expect(h.quiesce).not.toHaveBeenCalled();
+    expect(h.renameContainer).not.toHaveBeenCalled();
+    expect(removeStopped).not.toHaveBeenCalled();
+  });
+
+  it('refuses to park a different stopped generation than the one preflight authorized', async () => {
+    const h = host({}, { ...running, running: false });
+    h.value.restoreSleeping = async () => {};
+    await expect(
+      parkForReplacement(h.value, { ...project, state: 'sleeping' }, true, 'g0'),
+    ).rejects.toThrow('generation changed');
+    expect(h.renameContainer).not.toHaveBeenCalled();
+  });
+
+  it('removes anonymous volumes without force when retiring a stopped source', async () => {
+    const h = host({}, { ...running, running: false });
+    const removeStopped = vi.fn(async () => {});
+    h.docker.removeStoppedContainer = removeStopped;
+    await removeStoppedSandbox(h.docker, project, 'g1');
+    expect(removeStopped).toHaveBeenCalledExactlyOnceWith('previous', {
+      removeAnonymousVolumes: true,
+    });
+    expect(h.removeContainer).not.toHaveBeenCalled();
+  });
+
+  it('renames a sleeping source back if it starts while being parked', async () => {
+    const h = host({}, { ...running, running: false });
+    h.inspectContainer.mockResolvedValueOnce({ ...running, running: false });
+    h.inspectContainer.mockResolvedValueOnce(running);
+    const sleeping = { ...project, state: 'sleeping' } as const;
+    h.value.restoreSleeping = async () => {};
+    await expect(parkForReplacement(h.value, sleeping, true)).rejects.toThrow(
+      'started while being parked',
+    );
+    expect(h.renameContainer).toHaveBeenLastCalledWith('previous', 'dev-p');
+    expect(h.quiesce).not.toHaveBeenCalled();
+    expect(h.removeContainer).not.toHaveBeenCalled();
   });
 
   it('discards the slept relay when Docker cannot rename the Sandbox', async () => {
@@ -229,6 +282,75 @@ describe('reconcileRetainedSandboxes', () => {
     expect(h.resume).not.toHaveBeenCalled();
     expect(h.renameContainer).not.toHaveBeenCalled();
     expect(h.removeContainer).not.toHaveBeenCalled();
+  });
+
+  it('restores a parked sleeping Sandbox without starting it when protection was enabled during restart', async () => {
+    const h = inventoryHost(new Error('unused'));
+    const fingerprint = h.value.fingerprint(stopped);
+    const interrupted = { ...project, state: 'container_starting' } as const;
+    h.docker.listContainers = vi.fn(async () => [
+      {
+        id: 'previous',
+        imageId: 'sha256:old',
+        names: [retainedSandboxName('dev-p', 'g1', true)],
+        labels: { [PROJECT_ID_LABEL]: 'p', [CONTAINER_GENERATION_LABEL]: 'g1' },
+        state: 'exited',
+      },
+    ]);
+    const restoreSleeping = vi.fn(async () => {});
+    h.value.restoreSleeping = restoreSleeping;
+    h.value.egressIdle = async () => false;
+
+    await reconcileRetainedSandboxes(h.value, [interrupted], hooks);
+
+    expect(h.renameContainer).toHaveBeenCalledExactlyOnceWith('previous', 'dev-p');
+    expect(restoreSleeping).toHaveBeenCalledExactlyOnceWith(interrupted, fingerprint);
+    expect(h.resume).not.toHaveBeenCalled();
+    expect(h.removeContainer).not.toHaveBeenCalled();
+  });
+
+  it('preserves a sleeping source if restoring it fails transiently', async () => {
+    const h = inventoryHost(new Error('unused'));
+    const removeStopped = vi.fn(async () => {});
+    h.docker.removeStoppedContainer = removeStopped;
+    h.inspectContainer.mockRejectedValue(new Error('Docker unavailable'));
+    const sleeping = { ...project, state: 'sleeping' } as const;
+
+    await expect(
+      replaceKeepingParked(
+        h.value,
+        sleeping,
+        {
+          containerId: 'previous',
+          generation: 'g1',
+          name: retainedSandboxName('dev-p', 'g1', true),
+          fingerprint: h.value.fingerprint(stopped),
+          sleeping: true,
+        },
+        async () => {
+          throw new Error('replacement failed');
+        },
+      ),
+    ).rejects.toThrow('Docker unavailable');
+
+    expect(removeStopped).not.toHaveBeenCalled();
+    expect(h.removeContainer).not.toHaveBeenCalled();
+  });
+
+  it('removes a parked source once its replacement is confirmed sleeping', async () => {
+    const h = inventoryHost(new Error('unused'));
+    const replacement = { ...stopped, id: 'replacement' };
+    h.inspectContainer.mockResolvedValue(replacement);
+    const sleeping = {
+      ...project,
+      state: 'sleeping',
+      sleepCompatibilityFingerprint: h.value.fingerprint(replacement),
+    } as const;
+
+    await reconcileRetainedSandboxes(h.value, [sleeping], hooks);
+
+    expect(h.removeContainer).toHaveBeenCalledExactlyOnceWith('previous');
+    expect(h.resume).not.toHaveBeenCalled();
   });
 
   it('keeps the parked Sandbox when its restore fails for a reason that may pass', async () => {

@@ -1,7 +1,7 @@
 import { storageRefusedTurnRepair } from './sandbox-storage-retry.js';
 import { withPreviewProjectMutation } from './preview-project-mutation.js';
 import { PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
-import type { ProvisionerOptions } from './provisioner.js';
+import { sandboxSleepCompatibilityFingerprint, type ProvisionerOptions } from './provisioner.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -9,9 +9,19 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import type { ProjectRecord } from '@verity/store';
 import { BuildStorage } from './build-storage.js';
-import { createProvisioner, fakeDocker, fakeGit } from './provisioner.test-helper.js';
+import { DockerError, type ContainerInspect } from './docker.js';
+import {
+  createProvisioner,
+  defaultProjectRelay,
+  fakeDocker,
+  fakeGit,
+} from './provisioner.test-helper.js';
 import type { ProjectActivityReason } from './project-idle-sleep.js';
-import { CONTAINER_GENERATION_LABEL, PROJECT_ID_LABEL } from './project-relay-migration.js';
+import {
+  CONTAINER_GENERATION_LABEL,
+  IMAGE_UPDATE_RECREATE_LIMIT,
+  PROJECT_ID_LABEL,
+} from './project-relay-migration.js';
 
 let ctx: TestDb;
 beforeAll(async () => {
@@ -88,6 +98,482 @@ async function fixture(hour = 3, minute = 0, extra: Partial<ProvisionerOptions> 
     },
   };
 }
+
+async function sleepingFixture(extra: Partial<ProvisionerOptions> = {}) {
+  const relay = defaultProjectRelay();
+  const sleep = vi.fn(async () => {});
+  relay.sleep = sleep;
+  const f = await fixture(12, 0, { projectRelay: relay, ...extra });
+  f.client.removeStoppedContainer = vi.fn(async () => {});
+  const retained = {
+    id: 'old',
+    image: 'old-image',
+    running: false,
+    labels: { [PROJECT_ID_LABEL]: 'p', [CONTAINER_GENERATION_LABEL]: 'generation-1' },
+  };
+  let inspect = retained;
+  const inspectContainer = vi
+    .spyOn(f.client, 'inspectContainer')
+    .mockImplementation(async () => inspect);
+  const stopContainer = vi.spyOn(f.client, 'stopContainer');
+  const stop = stopContainer.getMockImplementation()!;
+  stopContainer.mockImplementation(async (id) => {
+    await stop(id);
+    inspect = { ...inspect, running: false };
+  });
+  const sleepingSince = new Date(2020, 10, 15, 20, 0);
+  const project = (await ctx.store.updateProjectSleepState('p', 'sleeping', {
+    sleepCompatibilityFingerprint: sandboxSleepCompatibilityFingerprint(retained),
+    sleepingSince,
+    wakeStartedAt: null,
+  }))!;
+  const build = vi.mocked(f.internals.runContainerPhase);
+  build.mockImplementation(async () => {
+    inspect = {
+      id: 'new',
+      image: 'target',
+      running: true,
+      labels: { [PROJECT_ID_LABEL]: 'p', [CONTAINER_GENERATION_LABEL]: 'generation-2' },
+    };
+    return (await ctx.store.updateProjectState('p', 'active'))!;
+  });
+  f.provisioner.attachProjectBusyProbe(async () => []);
+  return {
+    ...f,
+    build,
+    project,
+    relay,
+    sleep,
+    inspectContainer,
+    removeContainer: vi.spyOn(f.client, 'removeContainer'),
+    startContainer: vi.spyOn(f.client, 'startContainer'),
+    inspect: () => inspect,
+    reconcile: async (updateAvailable?: ReadonlySet<string>) =>
+      f.provisioner.reconcileRelays(
+        [(await ctx.store.getProject('p'))!],
+        updateAvailable === undefined ? {} : { updateAvailable },
+      ),
+  };
+}
+
+describe('sleeping sandbox image updates', () => {
+  it('updates only on confirmed image drift and returns the replacement generation to sleep', async () => {
+    const f = await sleepingFixture();
+    await ctx.store.sandboxUpdateState.set('p', {
+      since: 1,
+      reportedAt: 1,
+      reasons: ['preview'],
+    });
+
+    await f.reconcile();
+    await f.reconcile(new Set());
+    expect(f.build).not.toHaveBeenCalled();
+    expect(f.inspect()).toMatchObject({ id: 'old', running: false });
+
+    f.provisioner.attachProjectBusyProbe(async () => ['dev_server', 'preview']);
+    await f.reconcile(new Set(['p']));
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(f.sleep).toHaveBeenCalledOnce();
+    expect(f.inspect()).toMatchObject({ id: 'new', image: 'target', running: false });
+    expect(await ctx.store.getProject('p')).toMatchObject({
+      state: 'sleeping',
+      sleepCompatibilityFingerprint: sandboxSleepCompatibilityFingerprint(f.inspect()),
+    });
+    expect((await ctx.store.sandboxUpdateState.list()).get('p')?.reasons ?? []).toEqual([]);
+  });
+
+  it('does not replace a sleeping generation when the fresh drift check no longer confirms it', async () => {
+    const f = await sleepingFixture();
+    await f.provisioner.reconcileRelays([f.project], {
+      updateAvailable: new Set(['p']),
+      confirmImageUpdate: async () => false,
+    });
+    expect(f.build).not.toHaveBeenCalled();
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([]);
+  });
+
+  it('reports an unresolved update when a sleeping sandbox exhausts its replacement budget', async () => {
+    const f = await sleepingFixture();
+    for (let attempt = 0; attempt <= IMAGE_UPDATE_RECREATE_LIMIT; attempt++)
+      await f.reconcile(new Set(['p']));
+    expect(f.build).toHaveBeenCalledTimes(IMAGE_UPDATE_RECREATE_LIMIT);
+    expect(f.provisioner.unrepairedSandboxes().has('p')).toBe(true);
+    await f.reconcile(new Set());
+    expect(f.provisioner.unrepairedSandboxes().has('p')).toBe(true);
+  });
+
+  it('keeps an activated replacement if the subsequent sleep inspection fails', async () => {
+    const f = await sleepingFixture();
+    const build = f.build.getMockImplementation()!;
+    f.build.mockImplementationOnce(async () => {
+      const updated = await build();
+      f.inspectContainer.mockRejectedValueOnce(new Error('sleep inspection failed'));
+      return updated;
+    });
+
+    await expect(f.reconcile(new Set(['p']))).rejects.toThrow();
+    expect(await ctx.store.getProject('p')).toMatchObject({ state: 'active' });
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([]);
+    await f.reconcile(new Set());
+    expect(f.build).toHaveBeenCalledOnce();
+  });
+
+  it('retains the retry when the replacement fails during sleep cleanup', async () => {
+    const f = await sleepingFixture();
+    f.sleep.mockRejectedValueOnce(new Error('relay revocation failed'));
+    await expect(f.reconcile(new Set(['p']))).rejects.toThrow();
+    expect(await ctx.store.getProject('p')).toMatchObject({
+      state: 'failed',
+      provisionError: expect.stringContaining('project sleep failed'),
+    });
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([
+      expect.objectContaining({ status: 'waiting', returnToSleep: true }),
+    ]);
+  });
+
+  it('lets a wake requested during replacement use the new running generation', async () => {
+    const f = await sleepingFixture();
+    let entered!: () => void;
+    let finishReplacement!: () => void;
+    const enteredPromise = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const finishReplacementPromise = new Promise<void>((resolve) => {
+      finishReplacement = resolve;
+    });
+    const build = f.build.getMockImplementation()!;
+    f.build.mockImplementationOnce(async () => {
+      await ctx.store.updateProjectState('p', 'container_starting');
+      entered();
+      await finishReplacementPromise;
+      return build();
+    });
+
+    const updating = f.reconcile(new Set(['p']));
+    await Promise.race([
+      enteredPromise,
+      updating.then(() => {
+        throw new Error('Reconciler returned without attempting replacement');
+      }),
+    ]);
+    const waking = f.provisioner.ensureProjectSandboxAwake('p');
+    const woke = expect(waking).resolves.toMatchObject({ state: 'active' });
+    try {
+      expect(await ctx.store.getProject('p')).toMatchObject({ state: 'container_starting' });
+    } finally {
+      finishReplacement();
+    }
+    await Promise.all([updating, woke]);
+    expect(f.sleep).not.toHaveBeenCalled();
+    expect(f.inspect()).toMatchObject({ id: 'new', image: 'target', running: true });
+  });
+
+  it('lets a concurrent scan own its wake after the updated sandbox returns to sleep', async () => {
+    const f = await sleepingFixture();
+    let entered!: () => void;
+    let finish!: () => void;
+    const enteredReplacement = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const finishReplacement = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const build = f.build.getMockImplementation()!;
+    f.build.mockImplementationOnce(async () => {
+      entered();
+      await finishReplacement;
+      return build();
+    });
+    const wake = vi.spyOn(f.provisioner, 'wakeProject').mockImplementationOnce(async () => {
+      expect(f.inspect()).toMatchObject({ id: 'new', running: false });
+      return (await ctx.store.updateProjectState('p', 'active'))!;
+    });
+    const updating = f.reconcile(new Set(['p']));
+    await Promise.race([
+      enteredReplacement,
+      updating.then(() => {
+        throw new Error('Reconciler returned without attempting replacement');
+      }),
+    ]);
+    const scan = f.provisioner.wakeProjectForScan('p');
+    expect(wake).not.toHaveBeenCalled();
+    finish();
+    const [, scanned] = await Promise.all([updating, scan]);
+    expect(f.sleep).toHaveBeenCalledOnce();
+    expect(scanned).toMatchObject({ owned: true, project: { state: 'active' } });
+  });
+
+  it('restores a parked source without waking it when the replacement fails to start', async () => {
+    const f = await sleepingFixture();
+    const retained = f.inspect();
+    let live: ContainerInspect | undefined = retained;
+    const reactivate = vi.fn();
+    const renameContainer = vi.fn(async (_id: string, name: string) => {
+      live = name === 'dev-p' ? retained : undefined;
+    });
+    f.relay.reactivate = reactivate;
+    f.client.renameContainer = renameContainer;
+    f.inspectContainer.mockImplementation(async (id) => {
+      if (id === retained.id) return retained;
+      if (live) return live;
+      throw new DockerError({ kind: 'container_not_found', id });
+    });
+    f.build.mockImplementationOnce(async () => {
+      expect(live).toBeUndefined();
+      await ctx.store.updateProjectState('p', 'container_starting');
+      live = {
+        id: 'failed-replacement',
+        image: 'target',
+        running: false,
+        labels: { [PROJECT_ID_LABEL]: 'p', [CONTAINER_GENERATION_LABEL]: 'generation-2' },
+      };
+      throw new Error('replacement failed to start');
+    });
+
+    await expect(f.reconcile(new Set(['p']))).rejects.toMatchObject({
+      errors: [
+        expect.objectContaining({
+          message: expect.stringContaining('replacement failed to start'),
+        }),
+      ],
+    });
+    expect(renameContainer).toHaveBeenNthCalledWith(
+      1,
+      retained.id,
+      'dev-p--retained-sleeping-generation-1',
+    );
+    expect(f.removeContainer).toHaveBeenCalledExactlyOnceWith('failed-replacement');
+    expect(renameContainer).toHaveBeenNthCalledWith(2, retained.id, 'dev-p');
+    expect(f.startContainer).not.toHaveBeenCalled();
+    expect(reactivate).not.toHaveBeenCalled();
+    expect(live).toEqual(retained);
+    expect(await ctx.store.getProject('p')).toMatchObject({
+      state: 'sleeping',
+      sleepCompatibilityFingerprint: f.project.sleepCompatibilityFingerprint,
+      sleepingSince: f.project.sleepingSince,
+    });
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([
+      expect.objectContaining({
+        projectId: 'p',
+        status: 'waiting',
+        sourceGeneration: 'generation-1',
+        failures: 1,
+        sleepFingerprint: f.project.sleepCompatibilityFingerprint,
+        lastFailureMessage: expect.stringContaining('replacement failed to start'),
+      }),
+    ]);
+  });
+
+  it('preserves sleep metadata if Docker refuses to remove the stopped source', async () => {
+    const f = await sleepingFixture();
+    f.client.removeStoppedContainer = vi.fn(async () => {
+      throw new Error('removal refused');
+    });
+    await expect(f.reconcile(new Set(['p']))).rejects.toThrow();
+    expect(f.build).not.toHaveBeenCalled();
+    expect(await ctx.store.getProject('p')).toMatchObject({
+      state: 'sleeping',
+      sleepingSince: f.project.sleepingSince,
+      sleepCompatibilityFingerprint: f.project.sleepCompatibilityFingerprint,
+    });
+  });
+
+  it('returns a remove-first replacement to sleep after retrying a failed start', async () => {
+    let target = 'target';
+    const f = await sleepingFixture({ defaultImageRef: async () => target });
+    f.provisioner.attachProjectBusyProbe(async () => ['dev_server', 'preview']);
+    f.build.mockRejectedValueOnce(new Error('replacement failed'));
+    await expect(f.reconcile(new Set(['p']))).rejects.toThrow();
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([
+      expect.objectContaining({ status: 'waiting', returnToSleep: true }),
+    ]);
+
+    const inspect = f.inspectContainer.getMockImplementation()!;
+    const build = f.build.getMockImplementation()!;
+    f.inspectContainer.mockImplementation(async (id) => {
+      throw new DockerError({ kind: 'container_not_found', id });
+    });
+    f.build.mockImplementationOnce(async () => {
+      expect(await ctx.store.sandboxRepairIntents.list()).toEqual([
+        expect.objectContaining({ targetImageRef: 'next-target', returnToSleep: true }),
+      ]);
+      f.inspectContainer.mockImplementation(inspect);
+      return build();
+    });
+    target = 'next-target';
+    f.setTime(13);
+    await f.reconcile(new Set());
+    expect(f.inspect()).toMatchObject({ id: 'new', running: false });
+    expect(await ctx.store.getProject('p')).toMatchObject({
+      state: 'sleeping',
+      sleepingSince: f.project.sleepingSince,
+    });
+  });
+
+  it('recovers an interrupted replacement if the configured image changed before restart', async () => {
+    const f = await sleepingFixture();
+    await ctx.store.sandboxRepairIntents.record(
+      {
+        ...storageRefusedTurnRepair({
+          projectId: 'p',
+          sourceGeneration: 'generation-1',
+          targetImageRef: 'target',
+          failures: 1,
+          now: 0,
+          error: 'interrupted',
+        }),
+        returnToSleep: true,
+        ...(f.project.sleepingSince ? { sleepingSince: f.project.sleepingSince } : {}),
+      },
+      f.project.stateChangedAt,
+    );
+    await ctx.store.updateProjectState('p', 'container_starting');
+    await ctx.db
+      .updateTable('projects')
+      .set({ image_override_ref: 'next-target' })
+      .where('id', '=', 'p')
+      .execute();
+    const inspect = f.inspectContainer.getMockImplementation()!;
+    const build = f.build.getMockImplementation()!;
+    f.inspectContainer.mockImplementation(async (id) => {
+      throw new DockerError({ kind: 'container_not_found', id });
+    });
+    f.build.mockImplementationOnce(async () => {
+      f.inspectContainer.mockImplementation(inspect);
+      return build();
+    });
+
+    await f.reconcile(new Set());
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(await ctx.store.getProject('p')).toMatchObject({
+      state: 'sleeping',
+      sleepingSince: f.project.sleepingSince,
+    });
+  });
+
+  it('preserves the update journal while interrupted sleep is being recovered', async () => {
+    const f = await sleepingFixture();
+    await ctx.store.sandboxRepairIntents.record(
+      {
+        version: 1,
+        projectId: 'p',
+        attemptId: 'interrupted-sleep',
+        status: 'running',
+        sourceGeneration: 'generation-1',
+        targetImageRef: 'target',
+        failures: 0,
+        retryAt: new Date(0),
+        storageRefused: false,
+        lastFailureAt: new Date(0),
+        lastFailureMessage: '',
+        returnToSleep: true,
+      },
+      f.project.stateChangedAt,
+    );
+    await ctx.store.updateProjectSleepState('p', 'sleeping_starting', {
+      sleepCompatibilityFingerprint: f.project.sleepCompatibilityFingerprint ?? null,
+      sleepingSince: f.project.sleepingSince ?? null,
+      wakeStartedAt: null,
+      preserveSandboxRepairIntent: true,
+    });
+
+    await f.reconcile(new Set());
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([
+      expect.objectContaining({ attemptId: 'interrupted-sleep', returnToSleep: true }),
+    ]);
+  });
+
+  it('leaves an activated replacement to the normal idle policy after restart', async () => {
+    const f = await sleepingFixture();
+    await ctx.store.updateProjectState('p', 'active');
+    await ctx.store.sandboxRepairIntents.record({
+      version: 1,
+      projectId: 'p',
+      attemptId: 'activated-before-restart',
+      status: 'running',
+      sourceGeneration: 'generation-1',
+      targetImageRef: 'target',
+      failures: 0,
+      retryAt: new Date(0),
+      storageRefused: false,
+      lastFailureAt: new Date(0),
+      lastFailureMessage: '',
+      returnToSleep: true,
+    });
+    f.inspectContainer.mockResolvedValue({
+      ...f.inspect(),
+      running: true,
+      labels: {
+        [PROJECT_ID_LABEL]: 'p',
+        [CONTAINER_GENERATION_LABEL]: 'generation-2',
+        'verity.sandbox-repair-attempt': 'activated-before-restart',
+      },
+    });
+
+    await f.reconcile(new Set());
+    expect(f.build).not.toHaveBeenCalled();
+    expect(f.sleep).not.toHaveBeenCalled();
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([]);
+  });
+
+  it('does not spend a repair attempt when a live turn holds the lifecycle barrier', async () => {
+    const f = await sleepingFixture();
+    f.provisioner.attachProjectBusyProbe(async () => ['turn']);
+    await expect(f.reconcile(new Set(['p']))).rejects.toThrow();
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([]);
+    expect(f.provisioner.sandboxRepairLastFailures().has('p')).toBe(false);
+
+    f.provisioner.attachProjectBusyProbe(async () => []);
+    await f.reconcile(new Set(['p']));
+    expect(f.build).toHaveBeenCalledOnce();
+  });
+
+  it('preserves the retained container when preparation fails and retries the confirmed update', async () => {
+    const f = await sleepingFixture();
+    vi.mocked(f.internals.resolveOrBuildImage).mockRejectedValueOnce(
+      new Error('image unavailable'),
+    );
+
+    await expect(f.reconcile(new Set(['p']))).rejects.toMatchObject({
+      errors: [expect.objectContaining({ message: expect.stringContaining('image unavailable') })],
+    });
+    expect(f.build).not.toHaveBeenCalled();
+    expect(f.removeContainer).not.toHaveBeenCalled();
+    expect(f.inspect()).toMatchObject({ id: 'old', running: false });
+    expect(await ctx.store.getProject('p')).toMatchObject({
+      state: 'sleeping',
+      sleepCompatibilityFingerprint: f.project.sleepCompatibilityFingerprint,
+    });
+    expect(f.provisioner.sandboxRepairLastFailures().get('p')?.message).toContain(
+      'image unavailable',
+    );
+
+    await f.reconcile(new Set());
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([
+      expect.objectContaining({ status: 'waiting', failures: 1 }),
+    ]);
+    expect(f.provisioner.sandboxRepairLastFailures().get('p')?.message).toContain(
+      'image unavailable',
+    );
+
+    f.inspectContainer.mockRejectedValueOnce(new Error('inspection unavailable'));
+    await expect(f.reconcile(new Set(['p']))).rejects.toThrow();
+    f.setTime(13);
+    vi.mocked(f.internals.resolveOrBuildImage).mockRejectedValueOnce(
+      new Error('still unavailable'),
+    );
+    await expect(f.reconcile(new Set(['p']))).rejects.toThrow();
+    expect(await ctx.store.sandboxRepairIntents.list()).toEqual([
+      expect.objectContaining({ status: 'waiting', failures: 2 }),
+    ]);
+
+    f.setTime(14);
+    await f.reconcile(new Set(['p']));
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(f.inspect()).toMatchObject({ id: 'new', running: false });
+    expect(f.provisioner.sandboxRepairLastFailures().has('p')).toBe(false);
+  });
+});
 
 describe('sandbox image update arbitration', () => {
   it.each([

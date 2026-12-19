@@ -939,6 +939,7 @@ export class ProjectLifecycleStore {
       sleepCompatibilityFingerprint: string | null;
       sleepingSince: Date | null;
       wakeStartedAt: Date | null;
+      preserveSandboxRepairIntent?: boolean;
     },
   ): Promise<ProjectRecord | undefined> {
     await this.db.transaction().execute(async (trx) => {
@@ -956,7 +957,7 @@ export class ProjectLifecycleStore {
         })
         .where('id', '=', id)
         .execute();
-      if (['absent', 'sleeping_starting', 'sleeping', 'waking'].includes(state)) {
+      if (!metadata.preserveSandboxRepairIntent && state !== 'active') {
         await trx.deleteFrom('sandbox_repair_intents').where('project_id', '=', id).execute();
       }
     });

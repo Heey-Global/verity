@@ -8,6 +8,7 @@ import {
   statusForInspect,
 } from './sandbox-updates.js';
 import { SIGNING_BROKER_TOKEN_HASH_LABEL } from './git-signer.js';
+import { CONTAINER_GENERATION_LABEL, PROJECT_ID_LABEL } from './project-relay-migration.js';
 
 const DEFAULT_IMAGE =
   'ghcr.io/heey-global/verity/verity-sandbox@sha256:7445ec4d7aa770cb66d238621be6b4f2fc617cdc29db2142c8825f831f84fcfc';
@@ -562,6 +563,240 @@ describe('createSandboxUpdateChecker', () => {
       state: 'unknown',
       reason: 'container is not running',
     });
+  });
+
+  it('compares a sleeping project with its owned stopped sandbox generation', async () => {
+    const sleeping = project({ state: 'sleeping' });
+    const labels = {
+      'org.opencontainers.image.title': 'heey-global/verity-sandbox',
+      [PROJECT_ID_LABEL]: sleeping.id,
+      [CONTAINER_GENERATION_LABEL]: 'generation-1',
+    };
+    const oldImage = 'ghcr.io/heey-global/verity/verity-sandbox:latest';
+    const inspectContainer = vi.fn(async () =>
+      inspect({ image: oldImage, running: false, labels }),
+    );
+    const checker = createSandboxUpdateChecker({
+      docker: docker(inspectContainer),
+      defaultProjectImage: DEFAULT_IMAGE,
+      toolkitFeatureRef: TOOLKIT,
+    });
+
+    await expect(checker.status(sleeping)).resolves.toMatchObject({
+      state: 'available',
+      current: oldImage,
+      target: DEFAULT_IMAGE,
+    });
+    inspectContainer.mockResolvedValueOnce(
+      inspect({ image: DEFAULT_IMAGE, running: false, labels }),
+    );
+    const current = await checker.statusAll([sleeping]);
+    expect(current.get(sleeping.id)).toMatchObject({ state: 'current' });
+
+    for (const container of [
+      inspect({ image: oldImage, running: true, labels }),
+      inspect({
+        image: oldImage,
+        running: false,
+        labels: { ...labels, [PROJECT_ID_LABEL]: 'other' },
+      }),
+      inspect({ image: oldImage, running: false, labels: { [PROJECT_ID_LABEL]: sleeping.id } }),
+    ]) {
+      inspectContainer.mockResolvedValueOnce(container);
+      await expect(checker.status(sleeping)).resolves.toMatchObject({
+        state: 'unknown',
+        reason: 'sleeping sandbox could not be verified',
+      });
+    }
+  });
+
+  it('compares a sleeping sandbox against its pinned image', async () => {
+    const pinned = 'ghcr.io/heey-global/verity/verity-sandbox:4.100.0';
+    const sleeping = project({ state: 'sleeping', imageOverrideRef: pinned });
+    const flags = {
+      running: false,
+      labels: {
+        'org.opencontainers.image.title': 'heey-global/verity-sandbox',
+        'devcontainer.metadata': JSON.stringify([{ id: TOOLKIT + '-old' }]),
+        [PROJECT_ID_LABEL]: sleeping.id,
+        [CONTAINER_GENERATION_LABEL]: 'generation-1',
+      },
+    };
+    const inspectContainer = vi.fn(async () => inspect({ ...flags, image: pinned }));
+    const checker = createSandboxUpdateChecker({
+      docker: docker(inspectContainer),
+      defaultProjectImage: DEFAULT_IMAGE,
+      toolkitFeatureRef: TOOLKIT,
+    });
+    await expect(checker.status(sleeping)).resolves.toMatchObject({
+      state: 'current',
+      target: pinned,
+    });
+    inspectContainer.mockResolvedValueOnce(inspect({ ...flags, image: pinned, running: true }));
+    await expect(checker.status({ ...sleeping, state: 'active' })).resolves.toMatchObject({
+      state: 'current',
+      target: pinned,
+    });
+    inspectContainer.mockResolvedValueOnce(
+      inspect({
+        ...flags,
+        image: DEFAULT_IMAGE,
+        labels: { ...flags.labels, 'devcontainer.metadata': '' },
+      }),
+    );
+    const statuses = await checker.statusAll([sleeping]);
+    expect(statuses.get(sleeping.id)).toMatchObject({ state: 'available', target: pinned });
+  });
+
+  it('checks derived sleeping images against their pinned base metadata', async () => {
+    const pinned = 'ghcr.io/heey-global/verity/verity-sandbox:4.100.0';
+    const sleeping = project({ state: 'sleeping', imageOverrideRef: pinned });
+    const inherited = {
+      'org.opencontainers.image.title': 'heey-global/verity-sandbox',
+      'devcontainer.metadata': JSON.stringify([{ id: TOOLKIT }]),
+      [PROJECT_ID_LABEL]: sleeping.id,
+      [CONTAINER_GENERATION_LABEL]: 'generation-1',
+    };
+    const inspectContainer = vi.fn(async () =>
+      inspect({
+        image: 'vsc-project',
+        running: false,
+        labels: { ...inherited, 'org.opencontainers.image.version': '4.99.0' },
+      }),
+    );
+    const inspectImageLabels = vi.fn(async (ref: string) => ({
+      'org.opencontainers.image.version': ref === pinned ? '4.100.0' : '5.0.0',
+    }));
+    const checker = createSandboxUpdateChecker({
+      docker: docker(inspectContainer, { inspectImageLabels }),
+      defaultProjectImage: async () => undefined,
+      toolkitFeatureRef: TOOLKIT,
+    });
+    await expect(checker.status(sleeping)).resolves.toMatchObject({
+      state: 'available',
+      target: pinned,
+      targetVersion: '4.100.0',
+    });
+    inspectContainer.mockResolvedValueOnce(
+      inspect({
+        image: 'vsc-project',
+        running: false,
+        labels: { ...inherited, 'org.opencontainers.image.version': '4.100.0' },
+      }),
+    );
+    expect((await checker.statusAll([sleeping])).get(sleeping.id)).toMatchObject({
+      state: 'current',
+    });
+    expect(inspectImageLabels).toHaveBeenCalledExactlyOnceWith(pinned);
+  });
+
+  it('does not use a cached registry version as fresh evidence of pinned base drift', async () => {
+    const sleeping = project({
+      state: 'sleeping',
+      imageOverrideRef: 'ghcr.io/example/pinned:version',
+    });
+    const freshVersion = vi.fn<() => Promise<string | undefined>>(async () => undefined);
+    const resolveVersion = vi.fn(async () => '4.101.0');
+    const checker = createSandboxUpdateChecker({
+      docker: docker(async () =>
+        inspect({
+          image: 'vsc-project',
+          running: false,
+          labels: {
+            'org.opencontainers.image.title': 'heey-global/verity-sandbox',
+            'org.opencontainers.image.version': '4.100.0',
+            'devcontainer.metadata': JSON.stringify([{ id: TOOLKIT }]),
+            [PROJECT_ID_LABEL]: sleeping.id,
+            [CONTAINER_GENERATION_LABEL]: 'generation-1',
+          },
+        }),
+      ),
+      defaultProjectImage: DEFAULT_IMAGE,
+      toolkitFeatureRef: TOOLKIT,
+      defaultProjectImageVersion: resolveVersion,
+      freshProjectImageVersion: freshVersion,
+    });
+    await expect(checker.status(sleeping)).resolves.toMatchObject({ state: 'available' });
+    await expect(checker.status(sleeping, { fresh: true })).resolves.toMatchObject({
+      state: 'unknown',
+      reason: 'sandbox base image metadata is unavailable',
+    });
+    freshVersion.mockResolvedValueOnce('4.101.0');
+    await expect(checker.status(sleeping, { fresh: true })).resolves.toMatchObject({
+      state: 'available',
+      targetVersion: '4.101.0',
+    });
+    expect(resolveVersion).toHaveBeenCalledOnce();
+  });
+
+  it('does not interpret a shorthand image namespace as a registry hostname', async () => {
+    const pinned = 'team/sandbox:latest';
+    const projectVersion = vi.fn(async () => '4.100.0');
+    const checker = createSandboxUpdateChecker({
+      docker: docker(async () => inspect({ image: pinned })),
+      defaultProjectImage: DEFAULT_IMAGE,
+      defaultProjectImageVersion: projectVersion,
+    });
+    await expect(checker.status(project({ imageOverrideRef: pinned }))).resolves.toMatchObject({
+      state: 'current',
+      target: pinned,
+    });
+    expect(projectVersion).not.toHaveBeenCalled();
+  });
+
+  it('keeps fresh cached image targets when a batch exceeds its capacity', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const imageMetadata = vi.fn(async () => {
+      peak = Math.max(peak, ++inFlight);
+      await Promise.resolve();
+      inFlight--;
+      return { 'org.opencontainers.image.version': '1.0.0' };
+    });
+    const projects = Array.from({ length: 129 }, (_, index) =>
+      project({ id: String(index), imageOverrideRef: `ghcr.io/test/image:${String(index)}` }),
+    );
+    const checker = createSandboxUpdateChecker({
+      docker: docker(async () => inspect(), { inspectImageLabels: imageMetadata }),
+      defaultProjectImage: DEFAULT_IMAGE,
+    });
+    await checker.statusAll(projects);
+    await checker.statusAll(projects);
+    expect(imageMetadata).toHaveBeenCalledTimes(130);
+    expect(peak).toBeLessThanOrEqual(8);
+  });
+
+  it('bounds background refreshes for expired pinned image targets', async () => {
+    let count = 0;
+    let active = 0;
+    let peak = 0;
+    const time = vi.spyOn(Date, 'now').mockReturnValue(0);
+    const projects = Array.from({ length: 16 }, (_, index) =>
+      project({ id: String(index), imageOverrideRef: `ghcr.io/test/image:${String(index)}` }),
+    );
+    const checker = createSandboxUpdateChecker({
+      docker: docker(async () => inspect(), {
+        inspectImageLabels: async () => {
+          peak = Math.max(peak, ++active);
+          await Promise.resolve();
+          active--;
+          count++;
+          return {};
+        },
+      }),
+      defaultProjectImage: DEFAULT_IMAGE,
+      targetTtlMs: 1,
+    });
+    try {
+      await checker.statusAll(projects);
+      time.mockReturnValue(2);
+      peak = 0;
+      await checker.statusAll(projects);
+      await vi.waitFor(() => expect(count).toBe(32));
+      expect(peak).toBeLessThanOrEqual(8);
+    } finally {
+      time.mockRestore();
+    }
   });
 
   it('returns unknown when inspect fails unexpectedly', async () => {
