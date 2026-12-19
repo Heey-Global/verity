@@ -678,6 +678,20 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     });
   });
 
+  it('refuses a policy config that extends another file', () => {
+    const root = repo();
+    const base = rev(root);
+    execFileSync('git', ['-C', root, 'branch', 'trunk']);
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
+    commitFile(root, '.gitleaks.toml', '[extend]\npath = "rules.toml"\n', 'extend');
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
+    commitFile(root, 'more.txt', 'more\n', 'more');
+
+    const result = run(scan, ['range', base], root, policy);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('[extend] path');
+  });
+
   it('rejects a malformed approval id and an unknown range', () => {
     const root = repo();
     expect(run(scan, ['confirm-allowlist', 'yes'], root, env).status).toBe(2);
