@@ -1,4 +1,4 @@
-import { recordAssessment, type RecoveryResults } from './recovery-witness.js';
+import type { RecoveryResults } from './recovery-witness.js';
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
 import {
   regenerableOutput,
@@ -17,7 +17,7 @@ import {
 } from './session-storage-checkpoint.js';
 import {
   usage,
-  inspectRecovery,
+  recoveryInspector,
   verifyProof,
   readProof,
   witness,
@@ -41,7 +41,7 @@ import {
   reclaimPreservedDependencies,
 } from './preserved-dependencies.js';
 import { shareDependencyFiles } from './dependency-sharing.js';
-import { recordUnproven, removeUnproven, type UnprovenRemovals } from './unproven-dependencies.js';
+import { verifyMissingReference, type UnprovenRemovals } from './unproven-dependencies.js';
 import { createHash } from 'node:crypto';
 import { lstat, open, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
@@ -1162,19 +1162,7 @@ export class SessionStorage {
       signal,
       this.passStartedAt,
       this.deps.dryRun,
-      async (copy) => {
-        const assessment = await inspectRecovery(
-          this.deps.proofs,
-          root,
-          path,
-          copy,
-          AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-        );
-        recordAssessment(
-          (report.recoveryAssessment ??= { rows: [], truncated: false }),
-          assessment,
-        );
-      },
+      recoveryInspector(this.deps.proofs, root, path, signal, report),
       this.deps.removalLogs,
     );
   }
@@ -1235,80 +1223,26 @@ export class SessionStorage {
     }
     let bytes: number;
     if (missing && reference === central) {
-      // The named inventory is gone. A proof may still vouch for the tree;
-      // without one, nothing ever will, so a long idle and unchanged tree goes
-      // after the retention, logged against the project's own installation.
-      const unproven = async (reason: string, cause?: unknown) => {
-        const removed =
-          idleSince === undefined
-            ? undefined
-            : await removeUnproven(
-                root,
-                this.deps.removalLogs,
-                {
-                  kind: 'idle-installation',
-                  tree: modules,
-                  identity: typeof identity === 'string' ? identity : null,
-                  reason,
-                  since: idleSince,
-                  reference: (await exists(rootModules)) ? rootModules : undefined,
-                },
-                this.passStartedAt,
-                signal,
-                this.deps.dryRun ?? false,
-                async () => {
-                  await confirm();
-                  const latest = await lstat(modules);
-                  if (latest.ino !== stat.ino || latest.dev !== stat.dev)
-                    throw new Error('Dependency root changed');
-                },
-              );
-        if (!removed) throw new Error(reason, cause === undefined ? undefined : { cause });
-        recordUnproven(report, removed);
-        report.dependenciesRemoved.push(modules);
-      };
-      const observation: InventoryObservation = {
-        path: modules,
-        identity,
-        reason: 'unverified',
-        usage: usage(),
-      };
-      (report.inventoryProofs ??= []).push(observation);
-      const config = this.deps.proofs;
-      if (!config) return unproven('Dependency reference missing, comparison unavailable');
-      try {
-        bytes = await verifyProof(
-          config,
-          root,
-          modules,
-          identity,
-          signal,
-          observation.usage,
-          async () => {
-            if (config.mode !== 'enforce') return;
-            await confirm();
-            if (
-              (await matchesGeneration(central, receipt?.generation)) ||
-              (await git(['-C', path, 'ls-files', '-z', '--', 'node_modules'])).trim()
-            )
-              throw new Error('Dependency comparison inputs changed');
-          },
-        );
-      } catch (error) {
-        observation.reason =
-          error instanceof Error && error.message === 'Dependency contents changed'
-            ? 'different'
-            : 'unverified';
-        // A proof that shows different contents keeps the edit for good.
-        if (observation.reason === 'different')
-          throw new Error('Dependency reference missing, no matching trusted proof', {
-            cause: error,
-          });
-        return unproven('Dependency reference missing, no matching trusted proof', error);
-      }
-      observation.reason = 'verified';
-      if (config.mode !== 'enforce')
-        throw new Error('Dependency proof verified in observation mode');
+      // The named inventory is gone: a proof may vouch for the tree, else it
+      // goes after the retention (unproven-dependencies.ts).
+      const verified = await verifyMissingReference(report, this.deps.proofs, {
+        root,
+        logs: this.deps.removalLogs,
+        modules,
+        identity: identity as string,
+        idleSince,
+        reference: (await exists(rootModules)) ? rootModules : undefined,
+        now: this.passStartedAt,
+        signal,
+        dryRun: this.deps.dryRun ?? false,
+        rootStat: stat,
+        confirm,
+        inputsChanged: async () =>
+          (await matchesGeneration(central, receipt?.generation)) ||
+          (await git(['-C', path, 'ls-files', '-z', '--', 'node_modules'])).trim() !== '',
+      });
+      if (verified === undefined) return;
+      bytes = verified;
     } else {
       if (!(await exists(reference)))
         throw new Error('Private dependency reference is unavailable');

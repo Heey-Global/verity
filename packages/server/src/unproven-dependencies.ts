@@ -2,6 +2,12 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, open, readdir, realpath, rm } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
+import {
+  usage,
+  verifyProof,
+  type InventoryObservation,
+  type ProofConfig,
+} from './dependency-proof.js';
 
 /**
  * Dependency trees whose original installation can no longer be proven.
@@ -240,4 +246,118 @@ export function recordUnproven(
   summary.count++;
   summary.bytes += removed.bytes;
   if (removed.log !== null) summary.logs = [...summary.logs, removed.log].slice(-50);
+}
+
+export interface UnprovenInstallation {
+  root: string;
+  logs: string | undefined;
+  modules: string;
+  identity: string;
+  idleSince: number | undefined;
+  reference: string | undefined;
+  now: number;
+  signal: AbortSignal;
+  dryRun: boolean;
+  /** The installation root as first seen; a replaced root is never removed. */
+  rootStat: { ino: number; dev: number };
+  /** The caller's exclusion check, right before removal. */
+  confirm: () => Promise<void>;
+}
+
+/**
+ * An idle installation whose named inventory is gone and that no proof vouches
+ * for: removed after the retention, logged against the project's own
+ * installation, or kept by throwing `reason`.
+ */
+export async function retireUnprovenInstallation(
+  report: { unprovenRemovals?: UnprovenRemovals; dependenciesRemoved: string[] },
+  reason: string,
+  cause: unknown,
+  tree: UnprovenInstallation,
+): Promise<void> {
+  const removed =
+    tree.idleSince === undefined
+      ? undefined
+      : await removeUnproven(
+          tree.root,
+          tree.logs,
+          {
+            kind: 'idle-installation',
+            tree: tree.modules,
+            identity: tree.identity,
+            reason,
+            since: tree.idleSince,
+            reference: tree.reference,
+          },
+          tree.now,
+          tree.signal,
+          tree.dryRun,
+          async () => {
+            await tree.confirm();
+            const latest = await lstat(tree.modules);
+            if (latest.ino !== tree.rootStat.ino || latest.dev !== tree.rootStat.dev)
+              throw new Error('Dependency root changed');
+          },
+        );
+  if (!removed) throw new Error(reason, cause === undefined ? undefined : { cause });
+  recordUnproven(report, removed);
+  report.dependenciesRemoved.push(tree.modules);
+}
+
+/**
+ * An idle installation whose receipt names a central inventory that is gone.
+ * A trusted proof may still show it unchanged; then its bytes are returned.
+ * One that shows different contents keeps the edit for good. Without either,
+ * the installation follows {@link retireUnprovenInstallation}, and undefined
+ * means it was removed.
+ */
+export async function verifyMissingReference(
+  report: {
+    inventoryProofs?: InventoryObservation[];
+    unprovenRemovals?: UnprovenRemovals;
+    dependenciesRemoved: string[];
+  },
+  config: ProofConfig | undefined,
+  tree: UnprovenInstallation & { inputsChanged: () => Promise<boolean> },
+): Promise<number | undefined> {
+  const observation: InventoryObservation = {
+    path: tree.modules,
+    identity: tree.identity,
+    reason: 'unverified',
+    usage: usage(),
+  };
+  (report.inventoryProofs ??= []).push(observation);
+  const unavailable = 'Dependency reference missing, comparison unavailable';
+  const unproven = 'Dependency reference missing, no matching trusted proof';
+  if (!config) {
+    await retireUnprovenInstallation(report, unavailable, undefined, tree);
+    return undefined;
+  }
+  let bytes: number;
+  try {
+    bytes = await verifyProof(
+      config,
+      tree.root,
+      tree.modules,
+      tree.identity,
+      tree.signal,
+      observation.usage,
+      async () => {
+        if (config.mode !== 'enforce') return;
+        await tree.confirm();
+        if (await tree.inputsChanged()) throw new Error('Dependency comparison inputs changed');
+      },
+    );
+  } catch (error) {
+    observation.reason =
+      error instanceof Error && error.message === 'Dependency contents changed'
+        ? 'different'
+        : 'unverified';
+    if (observation.reason === 'different') throw new Error(unproven, { cause: error });
+    await retireUnprovenInstallation(report, unproven, error, tree);
+    return undefined;
+  }
+  observation.reason = 'verified';
+  if (config.mode !== 'enforce') throw new Error('Dependency proof verified in observation mode');
+  return bytes;
 }

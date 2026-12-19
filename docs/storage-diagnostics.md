@@ -193,3 +193,22 @@ sum across copies without deduplicating inodes. All rows retain
 require explicit authorization, fresh authenticated evidence, exclusion of
 active users and writers, checks for mounts and leases, and another complete
 comparison immediately before any mutation.
+
+## Automatic reclamation
+
+Verity bounds every storage category it creates without manual steps on the
+host. Each rule below runs on its own schedule, records its last result in the
+runtime snapshot, and deletes nothing outside its stated conditions.
+
+| Category | Rule | Where to read the result |
+| --- | --- | --- |
+| Shared dependency files | Activation hardlinks every unchanged file of the sealed central inventory, executables included. Only npm command targets (`.bin` link targets and `bin` / `directories.bin` of a package manifest) and top-level receipts stay private copies, because npm resets their mode. The session sweep links existing byte-identical copies the same way. | `storageReclamation.worktrees.sharedDependencyBytes` |
+| Dependency trees without a provable original | An idle installation or a preserved recovery copy whose named central inventory is gone, and that no trusted proof vouches for, is removed once it has not changed for 14 days and was first seen at least 14 days earlier. A copy that differs from an existing original is kept. Before removal, a create-only log in `<data volume>/dependency-removals/` records size, file count and every path that exists only locally, only in the nearest inventory, or with a different type or size. | `storageReclamation.worktrees.unprovenRemovals` |
+| containerd leases | Every six hours the Server runs `ctr` from its own digest-pinned image in a helper container without network that mounts only the containerd socket. Leases without any label that are older than seven days are deleted; containerd then collects the content nothing else references. | `storageReclamation.maintenance.containerdLeases` |
+| Runner frame ledger | Hourly, rows of turns with a terminal frame, no running marker and no recovery fence are deleted once their newest frame is older than seven days. The walk follows the primary key in bounded batches. Transcripts, events and attachments are session history and are only deleted with their session. | `storageReclamation.maintenance.runnerFrames` |
+
+Postgres reuses the space of deleted rows for new rows but does not return it
+to the file system. The database stops growing instead of shrinking.
+
+A removal log is the only record of what an unprovable tree held. Keep the log
+directory with the data volume backup when you need to trace a local edit.

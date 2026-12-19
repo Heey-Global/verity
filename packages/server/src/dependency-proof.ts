@@ -1,4 +1,10 @@
-import { archiveWitness, declaredBins, linkKey, readArchive } from './recovery-witness.js';
+import {
+  archiveWitness,
+  declaredBins,
+  linkKey,
+  readArchive,
+  recordAssessment,
+} from './recovery-witness.js';
 import { createHash } from 'node:crypto';
 import { constants, watch, type FSWatcher, type BigIntStats } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
@@ -628,4 +634,25 @@ export async function inspectRecovery(
     } else if (row.source === 'none') row.source = 'unavailable';
   }
   return row;
+}
+
+/** Records each retained preserved copy's assessment into the pass report.
+ *  Diagnostic only: nothing it finds enters a removal decision. */
+export function recoveryInspector(
+  config: ProofConfig | undefined,
+  root: string,
+  workspace: string,
+  signal: AbortSignal,
+  report: { recoveryAssessment?: import('./recovery-witness.js').RecoveryResults },
+) {
+  return async (copy: string) => {
+    const assessment = await inspectRecovery(
+      config,
+      root,
+      workspace,
+      copy,
+      AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+    );
+    recordAssessment((report.recoveryAssessment ??= { rows: [], truncated: false }), assessment);
+  };
 }
