@@ -236,6 +236,14 @@ it('lets the pinned starting mode take precedence over a configured permission p
   const body = source.slice(start, source.indexOf('\n  }\n', start));
   const pinned = body.indexOf('process.env["INITIAL_AGENT_MODE"]');
   expect(pinned).toBeGreaterThan(-1);
+  // The override is the pinned mode itself, not something derived from saved state.
+  expect(body).toMatch(
+    /const predefinedAgentMode = process\.env\["INITIAL_AGENT_MODE"\];\s*const override = predefinedAgentMode && _AgentMode\.find\(predefinedAgentMode, availableModes\);/u,
+  );
+  // Session state takes restored permissions only from this selection.
+  expect(source).toMatch(
+    /\.\.\.AgentMode\.initialSelection\(availableAgentModes, metadata\.activePermissionProfileId, metadata\.restoredPermissions\)/u,
+  );
   const override = body.indexOf('if (override) return { agentMode: override };');
   expect(override, 'the pinned mode no longer returns first').toBeGreaterThan(pinned);
   for (const later of ['activePermissionProfileId &&', 'restored.', 'restoredPermissions']) {
