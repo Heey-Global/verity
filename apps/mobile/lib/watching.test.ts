@@ -257,3 +257,14 @@ it('starts watching in the app when the server does not answer', async () => {
   expect(getWatching()).not.toBeNull();
   expect(gestureDiagnosticsEnabled()).toBe(true);
 });
+
+it('hands over the recording even when the server stops answering mid-window', async () => {
+  const admin = client();
+  connectWatching({ url: () => 'https://one.example', client: () => admin });
+  await startWatching(admin, { administrator: true });
+  // Awaiting this stop would leave the report screen loading forever.
+  admin.monitoring.stopDetailMode.mockReturnValue(new Promise(() => undefined));
+  const recording = await finishWatching();
+  expect(recording).not.toBeNull();
+  expect(admin.monitoring.stopDetailMode).toHaveBeenCalled();
+});

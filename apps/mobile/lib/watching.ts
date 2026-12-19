@@ -162,7 +162,8 @@ async function close(current: WatchingState, cancel: boolean): Promise<WatchedRe
   // A newer window has its own on the same server, so it is left running.
   const client =
     current.server && Date.now() < current.until && !replaced() ? windowClient(current) : null;
-  if (client !== null) await client.monitoring.stopDetailMode().catch(() => undefined);
+  // Not awaited: a server that stopped answering must not hold back the report.
+  if (client !== null) void client.monitoring.stopDetailMode().catch(() => undefined);
   return cancel ? null : recording;
 }
 
