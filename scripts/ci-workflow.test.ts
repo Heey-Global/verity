@@ -2427,11 +2427,11 @@ describe('GitHub-hosted runner boundary', () => {
     expect(snapshot?.needs).toBeUndefined();
     expect(snapshot?.['runs-on']).toBe('ubuntu-26.04');
     const install = (snapshot?.steps ?? []).find((step) => step.name === 'Install pinned Gitleaks');
-    expect(install?.run).toContain('version=8.30.1');
-    expect(install?.run).toContain(
-      '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb',
-    );
-    expect(install?.run).toContain('sha256sum --check --strict');
+    expect(install?.uses).toBe('./.github/actions/gitleaks');
+    const action = readFileSync('.github/actions/gitleaks/action.yml', 'utf8');
+    expect(action).toContain('version=8.30.1');
+    expect(action).toContain('551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb');
+    expect(action).toContain('sha256sum --check --strict');
     const sourceScan = (snapshot?.steps ?? []).find(
       (step) => step.name === 'Scan public source tree',
     );
