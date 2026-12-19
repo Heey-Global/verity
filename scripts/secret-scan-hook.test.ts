@@ -646,8 +646,9 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     });
   });
 
-  it('rejects a malformed approval id', () => {
+  it('rejects a malformed approval id and an unknown range', () => {
     const root = repo();
     expect(run(scan, ['confirm-allowlist', 'yes'], root, env).status).toBe(2);
+    expect(run(scan, ['range', 'no-such-base'], root, policy).status).toBe(2);
   });
 });

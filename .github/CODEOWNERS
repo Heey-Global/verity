@@ -28,6 +28,7 @@
 # and the scan then lets the matching secret through.
 /.gitleaksignore              @h-teske
 /.gitleaks.toml               @h-teske
+/gitleaks.toml                @h-teske
 
 # The secret catalogue and its audit rules — what a brokered request is
 # allowed to resolve at all.
