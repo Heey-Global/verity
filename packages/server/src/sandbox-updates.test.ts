@@ -757,7 +757,9 @@ describe('createSandboxUpdateChecker', () => {
       project({ id: String(index), imageOverrideRef: `ghcr.io/test/image:${String(index)}` }),
     );
     const checker = createSandboxUpdateChecker({
-      docker: docker(async () => inspect(), { inspectImageLabels: imageMetadata }),
+      docker: docker(async () => inspect({ image: DEFAULT_IMAGE }), {
+        inspectImageLabels: imageMetadata,
+      }),
       defaultProjectImage: DEFAULT_IMAGE,
     });
     await checker.statusAll(projects);
@@ -775,7 +777,7 @@ describe('createSandboxUpdateChecker', () => {
       project({ id: String(index), imageOverrideRef: `ghcr.io/test/image:${String(index)}` }),
     );
     const checker = createSandboxUpdateChecker({
-      docker: docker(async () => inspect(), {
+      docker: docker(async () => inspect({ image: DEFAULT_IMAGE }), {
         inspectImageLabels: async () => {
           peak = Math.max(peak, ++active);
           await Promise.resolve();
