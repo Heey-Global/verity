@@ -26,7 +26,8 @@ export async function installEmbeddedMaintenance(
     containerdLeases: undefined,
   };
   const docker = ctx.projectDocker;
-  if (docker) {
+  // An operator can turn the host-level lease sweep off without a release.
+  if (docker && process.env.VERITY_CONTAINERD_LEASE_SWEEP !== 'off') {
     let running = false;
     const sweep = async () => {
       if (running) return;
