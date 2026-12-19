@@ -391,7 +391,8 @@ async function createQueryContainer(
   try {
     await docker.startContainer(name);
   } catch (error) {
-    await docker.removeContainer(name);
+    // Keep the start failure; the stopped-container GC removes what this leaves.
+    await docker.removeContainer(name).catch(() => undefined);
     throw error;
   }
 }
