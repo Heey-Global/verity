@@ -205,7 +205,6 @@ export function PinnedPlan({
           </>
         }
       >
-        {tools}
         {details ? (
           renderMarkdown(markdown)
         ) : (
@@ -312,6 +311,7 @@ export function PinnedPlan({
               : `${String(chatOnly)} decisions have no options: answer them in the chat.`}
           </Text>
         ) : null}
+        {tools}
       </ApprovalCard>
     </View>
   );
