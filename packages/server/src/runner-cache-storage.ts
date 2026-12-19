@@ -227,7 +227,7 @@ export class RunnerCacheStorage {
         this.scope = { done, open: [...remaining] };
       coverage.endedAt = new Date(now()).toISOString();
       coverage.cursor = this.nextProject ? evidenceId(this.nextProject) : null;
-      for (const [project, retry] of this.retries) {
+      for (const [project, retry] of [...this.retries].sort((a, b) => a[1].after - b[1].after)) {
         if (coverage.retryAfter.length >= 100) break;
         coverage.retryAfter.push({
           project: evidenceId(project),

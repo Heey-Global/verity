@@ -257,6 +257,9 @@ it('leaves unexplained allocation unknown when journal measurement failed', () =
     await volume.runOnce();
     await history.stop();
     expect(volume.diagnostics().checkpointIssue).toBe('write');
+    const restored = await setup(root).history.snapshot();
+    expect(restored?.droppedObservations).toBe(true);
+    expect(restored?.progress?.at(-1)?.stop).toBe('checkpoint');
     expect((await history.snapshot())?.capacity.unexplained).toBeNull();
   }));
 it('allows daily schedule jitter without comparing missed days', () => {
@@ -324,6 +327,7 @@ it.each(['volume', 'sessions'] as const)('breaks forecast continuity on %s failu
     expect(result?.droppedObservations).toBe(true);
     expect(result?.hours[0]?.cycles).toBe(0);
     expect(result?.hours[0]?.removedTrees).toBeUndefined();
+    expect(result?.progress?.at(-1)?.stop).toBe(event === 'volume' ? 'unavailable' : 'checkpoint');
   }),
 );
 

@@ -85,6 +85,7 @@ export function observation(
   delay: number | null = null,
   cursor: string | null = null,
   volumeStarted?: number,
+  unavailable = false,
 ) {
   const c = session?.coverage,
     r = runner?.coverage;
@@ -105,17 +106,19 @@ export function observation(
     : runner
       ? runner.usageComplete && pending === 0 && !r?.interrupted
       : !partial && !!scan && !scan.unreadable && !scan.approximate;
-  const stop: Pass['stop'] = failed
-    ? 'checkpoint'
-    : finished
-      ? 'complete'
-      : c?.interrupted || r?.interrupted
-        ? 'interrupted'
-        : deferred
-          ? 'deferred'
-          : partial || (session && !session.completed)
-            ? 'budget'
-            : 'incomplete';
+  const stop: Pass['stop'] = unavailable
+    ? 'unavailable'
+    : failed
+      ? 'checkpoint'
+      : finished
+        ? 'complete'
+        : c?.interrupted || r?.interrupted
+          ? 'interrupted'
+          : deferred
+            ? 'deferred'
+            : partial || (session && !session.completed)
+              ? 'budget'
+              : 'incomplete';
   const row: Pass = {
     collector: source,
     cycle,
@@ -160,7 +163,8 @@ export function appendPass(log: Log, p: Pass, current: Scope | undefined, gap: n
   )
     return false;
   const old = log.scopes[kind];
-  p.scopeKnown = !!current || (kind === 'volume' && p.stop !== 'checkpoint');
+  p.scopeKnown =
+    !!current || (kind === 'volume' && p.stop !== 'checkpoint' && p.stop !== 'unavailable');
   if (current) {
     if (
       kind === 'runner' &&

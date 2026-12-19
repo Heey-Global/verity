@@ -190,17 +190,17 @@ export class StorageHistory {
     const session = event === 'sessions' ? sessions?.lastReport : undefined;
     const cache = event === 'runner' ? runner?.lastReport : undefined;
     const gc = event === 'docker' ? docker() : undefined;
+    const v = event === 'volume' ? volume?.diagnostics() : undefined;
     const gap =
+      !!v?.checkpointIssue ||
       (event === 'volume' && volume?.lastPassFailed) ||
       !!session?.blockers?.some((b) => b.reason === 'Cannot save storage cycle');
-    const v = event === 'volume' ? volume?.diagnostics() : undefined;
     const now = Date.now();
     const sample = localSample(root, build, null);
     const detail = event === 'volume' ? volume?.historySample(now) : undefined;
     const scan = detail?.scan?.volumeId === sample.id && !gap ? detail.scan : undefined;
     const failed =
       !!gap ||
-      !!v?.checkpointIssue ||
       !!session?.blockers?.some(
         (b) => b.reason === 'Partial cycle: checkpoint capacity exceeded',
       ) ||
@@ -219,6 +219,7 @@ export class StorageHistory {
           : (detail?.delay ?? null),
       detail?.cursor,
       volume?.passStarted,
+      event === 'volume' && volume?.lastPassFailed === true,
     );
     return {
       ...sample,
