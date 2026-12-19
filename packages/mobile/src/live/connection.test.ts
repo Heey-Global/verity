@@ -1,6 +1,7 @@
 import type { LiveClientFrame, LiveServerFrame } from '@verity/events';
 import { describe, expect, it, vi } from 'vitest';
 import { VerityApiError } from '../api.js';
+import { SERVER_MAINTENANCE_MESSAGE, connectionFailureKind } from '../connection.js';
 import {
   LiveConnection,
   liveConnectionFailure,
@@ -488,5 +489,39 @@ describe('LiveConnection', () => {
   ])('classifies a ticket failure safely: %s', (error, expected) => {
     expect(liveConnectionFailure(error)).toBe(expected);
     expect(liveConnectionFailure(error)).not.toContain('secret');
+  });
+
+  // The session screen hides its stream banner only for failures the header's
+  // connection bar already shows; rewording one into an opaque ticket error put
+  // a second, red copy of every server update on the session screen.
+  it.each([
+    [new VerityApiError(503, SERVER_MAINTENANCE_MESSAGE), 'maintenance'],
+    [new TypeError('Network request failed'), 'unreachable'],
+    [Object.assign(new Error('timed out'), { name: 'TimeoutError' }), 'unreachable'],
+    [
+      Object.assign(new Error('Direct Core request failed: secret'), {
+        name: 'VerityConnectionError',
+      }),
+      'unreachable',
+    ],
+    [
+      Object.assign(new Error('Uplink attachment and direct Core request failed: secret'), {
+        name: 'VerityConnectionError',
+      }),
+      'unreachable',
+    ],
+  ] as const)('keeps a connection failure recognizable for the bar: %s', (error, kind) => {
+    const message = liveConnectionFailure(error);
+    expect(connectionFailureKind(message)).toBe(kind);
+    expect(connectionFailureKind(`Stream: ${message}`)).toBe(kind);
+  });
+
+  it.each([
+    new VerityApiError(503, 'secret server body'),
+    new VerityApiError(500, 'secret'),
+    new VerityApiError(401, 'secret'),
+    new Error('secret'),
+  ])('leaves a failure the bar does not own on the session screen: %s', (error) => {
+    expect(connectionFailureKind(liveConnectionFailure(error))).toBeUndefined();
   });
 });
