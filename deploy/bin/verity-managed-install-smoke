@@ -206,7 +206,12 @@ if [[ "$cleanup_ready" != 1 ]]; then
       const r = JSON.parse(require(\"node:fs\").readFileSync(process.argv[1], \"utf8\"));
       console.log(\"Cleanup record:\", JSON.stringify({ failures: r.failures, resourcesRemoved: r.resourcesRemoved ?? false, reason: r.reason ?? null }));
     " "$2"
-  ' sh "$cleanup_runner" "$cleanup_pending" >&2 || true
+    echo "Queued records: $(ls "$3" | tr "\n" " ")"
+  ' sh "$cleanup_runner" "$cleanup_pending" "$cleanup_queue" >&2 || true
+  # Only the cleanup worker's own lines: project ids, counters and reasons.
+  isolated_docker logs verity-managed-server 2>&1 |
+    grep -E 'Project resource cleanup|Deleted project|project cleanup|Project cleanup' |
+    tail -n 20 | cut -c1-600 | sed 's/^/Server: /' >&2 || true
   exit 1
 fi
 cleanup_filters=(
