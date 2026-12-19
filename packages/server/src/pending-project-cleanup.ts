@@ -366,7 +366,10 @@ export function createPendingProjectCleanup(options: {
 
   let closing = false;
   async function scanRecords(): Promise<void> {
-    await queueHiddenProjects();
+    // Queued deletes go on even when catching up on older ones fails.
+    await queueHiddenProjects().catch((error: unknown) => {
+      warn({ err: error }, 'Deleted projects could not be queued for cleanup');
+    });
     let attempted = 0;
     for (const name of await readdir(records)) {
       if (closing) break;
