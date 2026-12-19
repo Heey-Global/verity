@@ -749,7 +749,7 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     ['a path outside the repository', '[extend]\npath = "../rules.toml"\n', {}],
     ['an escaped path', 'extend.path = "rul\\u0065s.toml"\n', {}],
     ['a multi-line string', '[extend]\npath = """rules.toml"""\n', {}],
-    ['a file the branch lacks', '[extend]\npath = "missing.toml"\n', {}],
+    ['a file the default branch lacks', '[extend]\npath = "missing.toml"\n', {}],
     [
       'a chained extend',
       '[extend]\npath = "rules.toml"\n',
