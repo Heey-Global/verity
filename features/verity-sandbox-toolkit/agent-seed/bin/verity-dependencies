@@ -1444,7 +1444,7 @@ async function main(action, repository, root) {
           workspaceCopies.push({ copy, destination });
           shareTree(tree, copy, copied, drifted, share, progress);
           rewire(root, copy, path + '/');
-          recorded.set(destination, dependencyFingerprint(copy));
+          recorded.set(destination, dependencyFingerprint(copy, undefined, undefined, progress));
         }
         shareTree(join(cache, 'node_modules'), candidate, copied, drifted, share, progress);
         if (copied.files > 0)
@@ -1452,7 +1452,7 @@ async function main(action, repository, root) {
             `Copied ${copied.files} private dependency files (${copied.bytes} allocated bytes); full-copy admission bound ${footprint.bytes} bytes.`,
           );
         rewire(root, candidate);
-        recorded.set(modules, dependencyFingerprint(candidate));
+        recorded.set(modules, dependencyFingerprint(candidate, undefined, undefined, progress));
         checkInputs();
         // Workspace-local packages take precedence over hoisted dependencies.
         // Preserve those trees too, even when the root receipt is already valid.
@@ -1909,6 +1909,7 @@ function shareTree(source, destination, copied, drifted, share, progress) {
       for (const entry of readdirSync(from)) pending.push([join(from, entry), join(to, entry)]);
     } else if (!stat.isFile()) throw new Error('Unsupported entry in the central inventory.');
     else regular.push([from, to, stat]);
+    progress.file();
   }
   for (const [from, to, stat] of regular) {
     const name = relative(source, from);

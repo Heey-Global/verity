@@ -225,13 +225,15 @@ export function unchangedSince(directory, record, includeTop) {
 
 // Include directory and link identities so a cache-only root change can be
 // ignored without overlooking a removed package directory or command link.
-export function dependencyFingerprint(directory, version = 3, record) {
+export function dependencyFingerprint(directory, version = 3, record, progress) {
+  const report = progress?.file;
   const top = lstatSync(directory, { bigint: true });
   const files = version === 3 ? [JSON.stringify(['', String(top.ino), String(top.mode)])] : [];
   const pending = readdirSync(directory).map((entry) => join(directory, entry));
   while (pending.length) {
     const current = pending.pop();
     const stat = lstatSync(current, { bigint: true });
+    report?.();
     const name = relative(directory, current);
     if (stat.dev !== top.dev) throw new Error('Dependency entry is on another filesystem');
     if (version === 3 && stat.isDirectory() && DEPENDENCY_CACHE_DIRECTORIES.includes(name))
@@ -1433,7 +1435,12 @@ export async function waitForDependencyProgress(
   let lastAdvance = 0;
   let nextReport = REPORT_MS;
   const summary = () =>
-    previous ? previous.phase + ', ' + previous.files + ' files' : 'progress unavailable';
+    previous
+      ? previous.phase +
+        ', ' +
+        previous.files +
+        (previous.phase === 'activating' ? ' file operations' : ' files')
+      : 'progress unavailable';
   log('Waiting for ' + operation + ' (90 seconds without progress, 30 minutes maximum)…');
   while (elapsed < LIMIT_MS) {
     const slice = Math.min(SAMPLE_MS, LIMIT_MS - elapsed, IDLE_MS - (elapsed - lastAdvance));
