@@ -693,6 +693,10 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     'extend = { path = "rules.toml" }\n',
     'extend = { useDefault = true, path = "rules.toml" }\n',
     '[ extend ]\npath = "rules.toml"\n',
+    'extend.\'path\' = "rules.toml"\n',
+    'extend = { \'path\' = "rules.toml" }\n',
+    'extend."p\\u0061th" = "rules.toml"\n',
+    '[\'extend\']\npath = "rules.toml"\n',
   ])('refuses a policy config that extends another file: %j', (config) => {
     const root = repo();
     const base = rev(root);
@@ -707,24 +711,55 @@ describe.skipIf(!gitleaks)('verity-secret-scan against the real gitleaks binary'
     expect(result.stderr).toContain('[extend] path');
   });
 
-  it.each(['[extend]\nuseDefault = true\n', 'extend = { useDefault = true }\n'])(
-    'accepts a policy config that only extends the default rules: %j',
-    (config) => {
-      const root = repo();
-      const base = rev(root);
-      execFileSync('git', ['-C', root, 'branch', 'trunk']);
-      execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
-      commitFile(root, '.gitleaks.toml', config, 'extend');
-      execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
-      commitFile(root, 'more.txt', 'more\n', 'more');
-
-      expect(run(scan, ['range', base], root, policy).status).toBe(0);
-    },
-  );
-
-  it('accepts a SHA-256 approval id', () => {
+  it.each([
+    '[extend]\nuseDefault = true\ndisabledRules = ["generic-api-key"]\n',
+    'extend = { useDefault = true, disabledRules = ["a", "b"] }\n',
+  ])('accepts a policy config that only extends the default rules: %j', (config) => {
     const root = repo();
-    expect(run(scan, ['confirm-allowlist', 'a'.repeat(64)], root, env).status).toBe(0);
+    const base = rev(root);
+    execFileSync('git', ['-C', root, 'branch', 'trunk']);
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'trunk']);
+    commitFile(root, '.gitleaks.toml', config, 'extend');
+    execFileSync('git', ['-C', root, 'checkout', '-q', 'test/secret-scan']);
+    commitFile(root, 'more.txt', 'more\n', 'more');
+
+    expect(run(scan, ['range', base], root, policy).status).toBe(0);
+  });
+
+  it('approves an allowlist change in a SHA-256 repository', () => {
+    const root = mkdtempSync(join(tmpdir(), 'verity-secret-scan-sha256-'));
+    tempRoots.push(root);
+    execFileSync('git', ['init', '-q', '--object-format=sha256', root]);
+    for (const [key, value] of [
+      ['user.email', 'test@example.invalid'],
+      ['user.name', 'Test'],
+      ['commit.gpgsign', 'false'],
+      ['core.hooksPath', join(root, 'no-hooks')],
+    ]) {
+      execFileSync('git', ['-C', root, 'config', key!, value!]);
+    }
+    commitFile(root, 'README.md', '# fixture\n', 'base');
+    const base = rev(root);
+    execFileSync('git', ['-C', root, 'branch', 'trunk']);
+    commitFile(root, '.gitleaksignore', '# reviewed exception\n', 'allow');
+
+    const held = run(scan, ['range', base], root, policy);
+    expect(held.status).toBe(4);
+    const id = /confirm-allowlist ([0-9a-f]{64})\b/.exec(held.stderr as string)?.[1];
+    expect(id).toBeTruthy();
+    expect(run(scan, ['confirm-allowlist', id!], root, policy).status).toBe(0);
+    expect(run(scan, ['range', base], root, policy).status).toBe(0);
+  });
+
+  it('detects a leak outside the current directory with diff.relative set', () => {
+    const root = repo();
+    const base = rev(root);
+    execFileSync('git', ['-C', root, 'branch', 'trunk']);
+    commitFile(root, 'config.env', `GITHUB_TOKEN=${token()}\n`, 'leak');
+    mkdirSync(join(root, 'sub'));
+    execFileSync('git', ['-C', root, 'config', 'diff.relative', 'true']);
+
+    expect(run(scan, ['range', base], join(root, 'sub'), policy).status).toBe(1);
   });
 
   it('gates an allowlist change from a subdirectory even with diff.relative set', () => {

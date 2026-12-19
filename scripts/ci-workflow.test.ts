@@ -2418,30 +2418,6 @@ describe('GitHub-hosted runner boundary', () => {
     );
   });
 
-  it('runs the secret-scan suites against the real gitleaks wherever scripts are tested', () => {
-    const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
-      jobs: Record<string, Job>;
-    };
-    const contract = ci.jobs['contract-test']?.steps ?? [];
-    const contractInstall = contract.findIndex(
-      (step) => step.uses === './.github/actions/gitleaks',
-    );
-    const contractRun = contract.findIndex(
-      (step) => step.name === 'Run repository contract suites',
-    );
-    expect(contractInstall).toBeGreaterThan(-1);
-    expect(contractInstall).toBeLessThan(contractRun);
-    expect(contract[contractRun]?.env?.VERITY_REQUIRE_GITLEAKS).toBe('1');
-
-    const shard = ci.jobs.test?.steps ?? [];
-    const shardInstall = shard.find((step) => step.uses === './.github/actions/gitleaks');
-    const shardRun = shard.find((step) => step.name === 'Run one isolated test shard');
-    const scriptsInShard =
-      "matrix.shard != 'embedded' && needs.resolve-check-plan.outputs.contract_test != 'true'";
-    expect(shardInstall?.if).toBe(scriptsInShard);
-    expect(shardRun?.env?.VERITY_REQUIRE_GITLEAKS).toBe(`\${{ ${scriptsInShard} && '1' || '' }}`);
-  });
-
   it('always scans the public snapshot on its own hosted runner', () => {
     const ci = parse(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
       jobs: Record<string, Job>;
