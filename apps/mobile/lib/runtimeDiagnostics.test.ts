@@ -3,7 +3,10 @@ import { setGestureDiagnosticsEnabled } from './gestureDiagnostics';
 import {
   exportRuntimeDiagnostics,
   setRuntimeDiagnosticsScreen,
+  STALL_LAG_MS,
+  SUSPENDED_LAG_MS,
   startRuntimeDiagnostics,
+  subscribeRuntimeStall,
 } from './runtimeDiagnostics';
 
 jest.mock('@verity/mobile', () => ({
@@ -120,4 +123,30 @@ it('detaches exported other-family counters from retained samples', () => {
   report.samples[0]!.apiOtherRequestGroups.links.started = -1;
   expect(exportRuntimeDiagnostics().baseline!.apiOtherRequestGroups.google.started).toBe(2);
   expect(exportRuntimeDiagnostics().samples[0]!.apiOtherRequestGroups.links.started).toBe(0);
+});
+
+// "Verity is watching" takes its CPU profile on this signal; a lag below the
+// threshold is ordinary timer jitter and must not start one.
+it('reports a hang only when a recorded sample is late by the stall threshold', () => {
+  const stalls: number[] = [];
+  const detach = subscribeRuntimeStall((lag) => stalls.push(lag));
+  setGestureDiagnosticsEnabled(true);
+  const monotonic = performance.now.bind(performance);
+  const late = (ms: number) => {
+    const spy = jest.spyOn(performance, 'now').mockImplementation(() => monotonic() + ms);
+    jest.advanceTimersByTime(5_000);
+    spy.mockRestore();
+  };
+  late(STALL_LAG_MS - 1);
+  expect(stalls).toEqual([]);
+  // One on-time tick, so the next deadline is not shifted by the previous lag.
+  jest.advanceTimersByTime(5_000);
+  late(STALL_LAG_MS + 200);
+  expect(stalls).toEqual([STALL_LAG_MS + 200]);
+  // A timer frozen with the app fires on resume; that is no hang, and must
+  // not use up the window's one CPU profile.
+  jest.advanceTimersByTime(5_000);
+  late(SUSPENDED_LAG_MS + 5_000);
+  expect(stalls).toEqual([STALL_LAG_MS + 200]);
+  detach();
 });

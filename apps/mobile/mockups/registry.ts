@@ -16,6 +16,7 @@ import { sessionGroupsSpec } from './session-groups';
 import { factorySpec } from './factory-spec';
 import { deviceSignedApprovalsSpec } from './device-signed-approvals';
 import { secretProtectionSpec } from './secret-protection';
+import { diagnosticsReworkSpec } from './diagnostics-rework';
 import { dockerToolSpec } from './docker-tool';
 import { dopplerConnectionsSpec } from './doppler-connections';
 import { homeAnswersSpec } from './home-answers';
@@ -75,6 +76,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   teamJoinRecoverySpec,
   sandboxUpdatesSpec,
   serverMonitoringSpec,
+  diagnosticsReworkSpec,
   aiAccountsSpec,
   openCodeUnifiedSpec,
   codeWorkspaceSpec,

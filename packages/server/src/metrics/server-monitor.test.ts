@@ -1,6 +1,6 @@
 import compressPlugin from '@fastify/compress';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { conditionalJsonRoute } from '../conditional-json.js';
 import { pairedRoutePolicy } from '../paired-route-policy.js';
 import { hashIdentifier } from './diagnostic-report.js';
@@ -19,7 +19,14 @@ afterEach(async () => {
   app = undefined;
 });
 
-async function serve(options: { store?: MonitoringSettingsStore; now?: () => Date } = {}) {
+/**
+ * A server with the monitoring hooks. Without a store, counting is switched on
+ * through the legacy switch unless `measuring: false`, so the counting tests
+ * need no window; the window tests opt out.
+ */
+async function serve(
+  options: { store?: MonitoringSettingsStore; now?: () => Date; measuring?: boolean } = {},
+) {
   const instance = Fastify();
   const monitor = createServerMonitor({
     store: options.store,
@@ -39,6 +46,8 @@ async function serve(options: { store?: MonitoringSettingsStore; now?: () => Dat
   instance.get('/sessions', conditionalJsonRoute, async () => ({ sessions: BODY }));
   await instance.ready();
   app = instance;
+  if (options.store === undefined && options.measuring !== false)
+    await monitor.control.setMeasurementEnabled(true);
   return { app: instance, monitor };
 }
 
@@ -179,7 +188,7 @@ describe('server monitoring', () => {
 
   it('runs detail mode for the chosen time only, then ends it on its own', async () => {
     let clock = Date.parse('2026-11-25T14:00:00Z');
-    const { app, monitor } = await serve({ now: () => new Date(clock) });
+    const { app, monitor } = await serve({ now: () => new Date(clock), measuring: false });
     const started = await app.inject({
       method: 'PATCH',
       url: '/diagnostics/monitoring',
@@ -189,7 +198,7 @@ describe('server monitoring', () => {
       detailMode: { active: true, startedBy: 'app', remainingSeconds: 900 },
     });
     await app.inject({ url: '/sessions/s-1/events' });
-    // The PATCH that started it already counts; so does the read after it.
+    // Measurement was off when the PATCH that started it arrived; the read after it counts.
     expect(report(monitor).detail?.slowRequests.map((entry) => entry.route)).toContain(
       '/sessions/:id/events',
     );
@@ -202,20 +211,91 @@ describe('server monitoring', () => {
     await app.inject({ url: '/sessions/s-2/events' });
     // After it ended nothing new is recorded.
     expect(report(monitor).detail?.slowRequests).toHaveLength(kept!);
+    expect(report(monitor).availability.requests).toBe(1);
+  });
+
+  // A report must answer without a window: what runs, since when, and what the
+  // process uses now, and say plainly that its counters are empty by design.
+  it('reports version, uptime and resources without a window, and that nothing was recorded', async () => {
+    let clock = Date.parse('2026-11-25T14:00:00Z');
+    const { app, monitor } = await serve({ now: () => new Date(clock), measuring: false });
+    await app.inject({ url: '/sessions/s-1/events' });
+    clock += 90_000;
+    const idle = report(monitor);
+    expect(idle.server).toMatchObject({ version: '9.9.9', uptimeSeconds: 90 });
+    expect(idle.monitoring).toMatchObject({
+      measurementEnabled: false,
+      counters: 'none',
+      measuringSince: null,
+      measuredUntil: null,
+      coveredSeconds: 0,
+      detailMode: { active: false },
+    });
+    expect(idle.availability.requests).toBe(0);
+    expect(idle.resources.rssBytes).toBeGreaterThan(0);
+    expect(idle.resources.heapLimitBytes).toBeGreaterThan(0);
+    // Never sampled: unknown, not zero.
+    expect(idle.resources.eventLoopDelayMs).toBeNull();
+  });
+
+  // Nobody reads the monitoring settings when a window ends; the observers must
+  // still stop, and the window's counters stay for the report taken afterwards.
+  it('stops measuring when the window ends without any request, keeping what it counted', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-11-25T14:00:00Z'), toFake: ['setTimeout', 'Date'] });
+    const monitor = createServerMonitor({ store: undefined, version: '9.9.9' });
+    try {
+      await monitor.control.startDetailMode(60, 'app');
+      expect(report(monitor).monitoring).toMatchObject({
+        counters: 'recording',
+        measuringSince: '2026-11-25T14:00:00.000Z',
+        measuredUntil: null,
+      });
+      vi.advanceTimersByTime(60 * 60_000);
+      expect(report(monitor).monitoring).toMatchObject({
+        counters: 'kept',
+        measuredUntil: '2026-11-25T15:00:00.000Z',
+        coveredSeconds: 3600,
+      });
+      expect(report(monitor).resources.eventLoopDelayMs).toBeNull();
+    } finally {
+      monitor.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('resumes a window that was still running when the server restarted', async () => {
+    const stored = {
+      measurementEnabled: false,
+      detailUntil: new Date(Date.now() + 30 * 60_000),
+      detailStartedBy: 'app',
+    } as const;
+    const store: MonitoringSettingsStore = {
+      get: async () => stored,
+      setMeasurementEnabled: async () => stored,
+      setDetailMode: async () => stored,
+    };
+    const { app, monitor } = await serve({ store });
+    await app.inject({ url: '/sessions/s-1/events' });
+    expect(monitor.control.measuring).toBe(true);
+    expect(report(monitor).monitoring).toMatchObject({
+      counters: 'recording',
+      detailMode: { active: true, startedBy: 'app' },
+    });
+    expect(report(monitor).availability.requests).toBe(1);
   });
 
   // Old slow requests in a new period would point the reader at a problem that
   // happened before it; a failed start must not throw the old evidence away.
   it('starts each detail period empty, whoever starts it, once the start is stored', async () => {
     let failWrites = false;
-    let stored = { measurementEnabled: true, detailUntil: null, detailStartedBy: null } as never;
+    let stored = { measurementEnabled: false, detailUntil: null, detailStartedBy: null } as never;
     const store: MonitoringSettingsStore = {
       get: async () => stored,
       setMeasurementEnabled: async () => stored,
       setDetailMode: async (until, startedBy) => {
         if (failWrites) throw new Error('database unavailable');
         return (stored = {
-          measurementEnabled: true,
+          measurementEnabled: false,
           detailUntil: until,
           detailStartedBy: startedBy,
         } as never);

@@ -1,3 +1,4 @@
+import { openVerityWith, subscribeVerityPrefill, takeVerityPrefill } from '../lib/verityPrefill';
 import { queryNativeHosts } from '../__tests__/support/nativeHosts';
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('../lib/verityConversation', () => ({
@@ -574,4 +575,47 @@ it('shows what was attached to a message, as a session chat does', async () => {
   expect(screen.getByText('Compare these')).toBeTruthy();
   expect(screen.getByLabelText('View attached image 1 full screen')).toBeTruthy();
   expect(screen.getByLabelText('File Lease.pdf')).toBeTruthy();
+});
+
+// "Discuss with Verity" on the support report: the panel opens with the report
+// in the composer, and nothing is sent until the person taps send.
+it('opens with a prefilled message and attachment that only leave on send', async () => {
+  const attachment = {
+    kind: 'file' as const,
+    mediaType: 'application/json',
+    fileName: 'verity-support-report.json',
+    data: 'e30=',
+  };
+  // The bubble is what opens the panel; without it nothing could show the prefill.
+  const detach = subscribeVerityPrefill(() => undefined);
+  expect(openVerityWith({ text: 'Please look at this report.', attachments: [attachment] })).toBe(
+    true,
+  );
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  detach();
+  expect(screen.getByLabelText('Message to Verity').props.value).toBe(
+    'Please look at this report.',
+  );
+  expect(sendToVerity).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByLabelText('Send to Verity'));
+  expect(sendToVerity).toHaveBeenCalledWith(
+    expect.objectContaining({ text: 'Please look at this report.', attachments: [attachment] }),
+  );
+  // Taken once: the next opening starts empty.
+  expect(takeVerityPrefill()).toBeNull();
+});
+
+it('takes a prefill that arrives while the panel is already open', async () => {
+  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
+  await act(async () => {
+    openVerityWith({ text: 'Late report.', attachments: [] });
+  });
+  expect(screen.getByLabelText('Message to Verity').props.value).toBe('Late report.');
+  expect(takeVerityPrefill()).toBeNull();
+});
+
+it('drops a prefill when nothing can show the panel', () => {
+  // Kept, it would surface later in an unrelated conversation.
+  expect(openVerityWith({ text: 'Nobody listens.', attachments: [] })).toBe(false);
+  expect(takeVerityPrefill()).toBeNull();
 });

@@ -30,6 +30,11 @@ import { MarkdownText } from './chat/MarkdownText';
 import { KnowledgeSourceRows, openKnowledgeSource } from './knowledge/KnowledgeSourceRows';
 import { Composer, MAX_ATTACHMENTS_PER_TURN } from './composer/Composer';
 import { MessageAttachments } from './MessageAttachments';
+import {
+  subscribeVerityPrefill,
+  takeVerityPrefill,
+  type VerityPrefill,
+} from '../lib/verityPrefill';
 import { Button, Card, CardHead, Sheet, SheetHeaderButton, StatusDot, StatusTag, Text } from './ui';
 import { HandoffCard, VerityApprovalCard } from './verity/HandoffCard';
 import { VerityMark } from './VerityMark';
@@ -83,6 +88,24 @@ export function VerityPanel({
   const [sending, setSending] = useState(false);
   // The plus and its add menu, as in a session chat.
   const picker = useComposerAttachments();
+  // Words and files another screen prepared (the support report), taken once:
+  // on open, or straight away when it arrives while the panel is open. It adds
+  // to what the person already wrote instead of replacing it. Taken in the
+  // effect, not in render, so a second render pass cannot consume it.
+  useEffect(() => {
+    const apply = (next: VerityPrefill | null) => {
+      if (next === null) return;
+      setText((current) => (current.trim() ? `${current}\n\n${next.text}` : next.text));
+      // Within the composer's own limit; the report comes first.
+      picker.setAttachments((current) =>
+        [...next.attachments, ...current].slice(0, MAX_ATTACHMENTS_PER_TURN),
+      );
+    };
+    apply(takeVerityPrefill());
+    return subscribeVerityPrefill(() => apply(takeVerityPrefill()));
+    // Only on open: later renders must not put the prefill back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // State lags a fast double tap; this guards the second one.
   const sendingRef = useRef(false);
   const dictated = useRef(false);

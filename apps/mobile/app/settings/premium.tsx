@@ -48,6 +48,8 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
   const [mode, setMode] = useState<'default' | 'entry' | 'activated'>('default');
   const [key, setKey] = useState('');
   const [checking, setChecking] = useState(false);
+  const [rightsChecking, setRightsChecking] = useState(false);
+  const [rightsFailed, setRightsFailed] = useState(false);
   const [status, setStatus] = useState<UplinkDiagnostics | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [rejection, setRejection] = useState<{ tag: string; sentence: string } | null>(null);
@@ -82,6 +84,23 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
       void refresh();
     }, [refresh]),
   );
+  // Asks Uplink again which features the key includes; it used to live in Diagnostics.
+  const checkRights = () => {
+    if (rightsChecking) return;
+    setRightsChecking(true);
+    setRightsFailed(false);
+    void client
+      .checkUplinkEntitlements()
+      .then((next) => {
+        if (mounted.current) setStatus(next);
+      })
+      .catch(() => {
+        if (mounted.current) setRightsFailed(true);
+      })
+      .finally(() => {
+        if (mounted.current) setRightsChecking(false);
+      });
+  };
   const retry = () => {
     void retryFailedVeritySettings(client).then((retried) => {
       if (!retried) void reload();
@@ -132,7 +151,7 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
         }
         await new Promise<void>((resolve) => setTimeout(resolve, 1000));
       }
-      setMessage('Uplink has not confirmed the key yet. Check Diagnostics or try again.');
+      setMessage('Uplink has not confirmed the key yet. Try again in a moment.');
     } catch {
       if (mounted.current)
         setMessage('Could not confirm activation. Check your connection and try again.');
@@ -379,28 +398,32 @@ export function PremiumSettings({ client }: { client: VerityClient }) {
             {premiumFeatures.map((feature) => featureCard(feature, false))}
           </View>
           <View style={styles.stack}>
-            <Eyebrow>Diagnostics</Eyebrow>
+            <Eyebrow>Connection</Eyebrow>
             <PremiumCard
-              accessibilityLabel="Connection diagnostics"
-              onPress={() => router.push('/settings/diagnostics')}
+              accessibilityLabel="Check the Uplink connection and subscription rights"
+              onPress={checkRights}
             >
               <IconTile name="activity" />
               <CardText
-                title="Connection"
+                title="Uplink"
                 subtitle={
-                  active
-                    ? `${connection === 'connected' ? 'Uplink connected' : 'Uplink on demand'} · ${featureSummary(status)}`
-                    : connection === 'idle'
-                      ? 'Uplink idle · rights not checked yet'
-                      : connection === 'disabled'
-                        ? 'Uplink disabled on this server'
-                        : connection === 'rejected'
-                          ? 'Subscription key rejected'
-                          : 'Waiting for Uplink'
+                  rightsChecking
+                    ? 'Checking with Uplink…'
+                    : rightsFailed
+                      ? 'Could not reach Uplink. Tap to try again.'
+                      : active
+                        ? `${connection === 'connected' ? 'Uplink connected' : 'Uplink on demand'} · ${featureSummary(status)}`
+                        : connection === 'idle'
+                          ? 'Uplink idle · rights not checked yet'
+                          : connection === 'disabled'
+                            ? 'Uplink disabled on this server'
+                            : connection === 'rejected'
+                              ? 'Subscription key rejected'
+                              : 'Waiting for Uplink'
                 }
               />
               <StatusDot tone={active ? 'ok' : connection === 'rejected' ? 'error' : 'off'} />
-              <Icon name="chevron-right" size={16} color={theme.colors.textMuted} />
+              <Icon name="refresh-cw" size={16} color={theme.colors.textMuted} />
             </PremiumCard>
           </View>
           <View style={styles.inline}>

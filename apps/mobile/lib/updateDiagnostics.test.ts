@@ -8,8 +8,8 @@ import {
   markSwitchTransportRequest,
 } from '@verity/mobile';
 import * as Updates from 'expo-updates';
-import { AppState, Share } from 'react-native';
-import { shareUpdateDiagnostics } from './updateDiagnostics';
+import { AppState } from 'react-native';
+import { exportAppDiagnostics } from './updateDiagnostics';
 import { recordGesture, setGestureDiagnosticsEnabled } from './gestureDiagnostics';
 
 jest.mock('expo-updates', () => ({
@@ -24,11 +24,16 @@ jest.mock('expo-updates', () => ({
 }));
 
 const readLogs = jest.mocked(Updates.readLogEntriesAsync);
-const share = jest
-  .spyOn(Share, 'share')
-  .mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
+// The text the last export produced, as the support report receives it.
+let exported = '';
+async function runExport(): Promise<void> {
+  exported = await exportAppDiagnostics();
+}
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  exported = '';
+});
 afterEach(() => setGestureDiagnosticsEnabled(false));
 
 it('exports retained launch failures with the running update identity', async () => {
@@ -40,9 +45,9 @@ it('exports retained launch failures with the running update identity', async ()
       level: 'error',
     } as Awaited<ReturnType<typeof Updates.readLogEntriesAsync>>[number],
   ]);
-  await shareUpdateDiagnostics();
+  await runExport();
   expect(readLogs).toHaveBeenCalledWith(7 * 24 * 60 * 60 * 1000);
-  const report = JSON.parse((share.mock.calls[0]![0] as { message: string }).message);
+  const report = JSON.parse(exported);
   expect(report).toMatchObject({
     runtimeVersion: '1.57.0',
     channel: 'staging',
@@ -55,18 +60,18 @@ it('includes recorded overview gestures', async () => {
   readLogs.mockResolvedValue([]);
   setGestureDiagnosticsEnabled(true);
   recordGesture({ source: 'swipe', event: 'open-start-drag', projectKind: 'local' });
-  await shareUpdateDiagnostics();
-  const report = JSON.parse((share.mock.calls[0]![0] as { message: string }).message);
+  await runExport();
+  const report = JSON.parse(exported);
   expect(report.gestureDiagnostics).toMatchObject({
     enabled: true,
     events: [{ source: 'swipe', event: 'open-start-drag', projectKind: 'local' }],
   });
 });
 
-it('does not share a misleading empty report when log retrieval fails', async () => {
+it('does not produce a misleading empty report when log retrieval fails', async () => {
   readLogs.mockRejectedValue(new Error('unavailable'));
-  await expect(shareUpdateDiagnostics()).rejects.toThrow('unavailable');
-  expect(share).not.toHaveBeenCalled();
+  await expect(runExport()).rejects.toThrow('unavailable');
+  expect(exported).toBe('');
 });
 
 function log(message: string, timestamp: number, level = 'info', stacktrace?: string[]) {
@@ -76,7 +81,7 @@ function log(message: string, timestamp: number, level = 'info', stacktrace?: st
 }
 
 function sharedReport() {
-  const message = (share.mock.calls[0]![0] as { message: string }).message;
+  const message = exported;
   expect(Buffer.byteLength(message, 'utf8')).toBeLessThanOrEqual(256 * 1024);
   return JSON.parse(message);
 }
@@ -95,7 +100,7 @@ it('compacts repeated manifest dumps while retaining the latest failure', async 
     log('Older failure', 100, 'error'),
     log('Warning', 202, 'warn'),
   ]);
-  await shareUpdateDiagnostics();
+  await runExport();
   const report = sharedReport();
   expect(report.logs.slice(0, 3).map((entry: { message: string }) => entry.message)).toEqual([
     'Unhandled JS Exception: Unistyles is not configured',
@@ -123,7 +128,7 @@ it('bounds UTF-8 and JSON escaping for many long failures and stacktraces', asyn
       ),
     ),
   );
-  await shareUpdateDiagnostics();
+  await runExport();
   const report = sharedReport();
   expect(report.logs[0].message).toContain('Failure 99:');
   expect(report.logs[0].message).toContain('[truncated]');
@@ -142,7 +147,7 @@ it('preserves bounded check and download errors while removing manifests', async
       1,
     ),
   ]);
-  await shareUpdateDiagnostics();
+  await runExport();
   const report = sharedReport();
   expect(report.logs[0].contextErrors).toEqual({
     checkError: 'Optional(Error Domain=Network Code=-1009, connection offline)',
@@ -161,7 +166,7 @@ it('compacts Android map contexts without losing errors after a large manifest',
       1,
     ),
   ]);
-  await shareUpdateDiagnostics();
+  await runExport();
   const report = sharedReport();
   expect(report.logs[0].message).toBe('Updates state change: checkError');
   expect(report.logs[0].contextErrors).toEqual({
@@ -176,7 +181,7 @@ it('exports bounded content-free switch phases with the loaded update identity',
   beginRowTouch('private-session', 1234);
   rowPress('private-session');
   markSessionSwitch(sessionSwitchTiming('private-session'), 'transcript-ready-react-commit');
-  await shareUpdateDiagnostics();
+  await runExport();
   const report = sharedReport();
   expect(report.updateId).toBe('embedded-id');
   expect(report.sessionSwitchTimings.at(-1).phases.map((p: { phase: string }) => p.phase)).toEqual([
@@ -225,7 +230,7 @@ it('bounds transport metadata while retaining the latest gesture', async () => {
         markSwitchTransportRequest(id, 'native-return', 1791549632165);
     }
   }
-  await shareUpdateDiagnostics();
+  await runExport();
   const report = sharedReport();
   expect(report.captureSummary.omittedSwitches).toBeGreaterThan(0);
   expect(report.sessionSwitchTimings.at(-1).transportRequests).toHaveLength(16);
@@ -274,8 +279,8 @@ it('shares bounded runtime history and preserves the first sample for comparison
     setRuntimeDiagnosticsScreen('/settings/private-name');
     setGestureDiagnosticsEnabled(true);
     jest.advanceTimersByTime(5_000 * 150);
-    await shareUpdateDiagnostics();
-    const message = (share.mock.calls[0]![0] as { message: string }).message;
+    await runExport();
+    const message = exported;
     const report = JSON.parse(message);
     expect(report.schema).toBe(8);
     expect(report.runtimeDiagnostics.baseline).toMatchObject({
@@ -307,8 +312,8 @@ it('exports scheduling peaks and both touch delivery clocks under budget pressur
     row: 1,
     detail: { uiReceivedWallMs: 1000, jsReceivedWallMs: 1874 },
   });
-  await shareUpdateDiagnostics();
-  const report = JSON.parse((share.mock.calls[0]![0] as { message: string }).message);
+  await runExport();
+  const report = JSON.parse(exported);
   expect(report.gestureDiagnostics.schedulingSummaries).toContainEqual(
     expect.objectContaining({ event: 'session-timer', count: 1, maxWaitMs: 874 }),
   );
@@ -346,7 +351,7 @@ it('preserves eight switches and touches when runtime history crowds the report'
           markSwitchTransportRequest(id, 'native-return', 1793305897559);
       }
     }
-    await shareUpdateDiagnostics();
+    await runExport();
     const report = sharedReport();
     expect(
       report.sessionSwitchTimings.map((trace: { switchId: string }) => trace.switchId),

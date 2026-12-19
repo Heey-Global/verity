@@ -5,7 +5,6 @@ import { exportPinnedTransportTimings } from './pinnedTransport';
 import { BUILD_COMMIT } from './buildInfo.generated';
 import * as Application from 'expo-application';
 import * as Updates from 'expo-updates';
-import { Share } from 'react-native';
 import { runningReleaseVersion } from './buildInfo';
 
 const MAX_REPORT_BYTES = 256 * 1024;
@@ -75,7 +74,12 @@ function compactLog(log: UpdateLog) {
 
 // Keep the week-long recovery window, but bound the shared report, including JSON
 // escaping and UTF-8. The native API still reads the retained logs into memory.
-export async function shareUpdateDiagnostics(): Promise<void> {
+/**
+ * The app's own diagnostics as bounded JSON (at most 256 KiB): update logs of
+ * the last seven days, runtime and interaction samples while Verity is
+ * watching, session switch and transport timings. Part of the support report.
+ */
+export async function exportAppDiagnostics(): Promise<string> {
   const retained = Updates.isEnabled
     ? await Updates.readLogEntriesAsync(7 * 24 * 60 * 60 * 1000)
     : [];
@@ -181,8 +185,5 @@ export async function shareUpdateDiagnostics(): Promise<void> {
     report.logSummary.omitted = retained.length - logs.length;
     report.logSummary.truncated += compacted.truncated ? 1 : 0;
   }
-  await Share.share({
-    title: 'Verity update diagnostics',
-    message: JSON.stringify(report, null, 2),
-  });
+  return JSON.stringify(report, null, 2);
 }

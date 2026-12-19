@@ -22,25 +22,33 @@ cost noticeable latency or memory on small hosts.
 
 **In-memory counters, no metrics stack.** The server counts in its own memory
 (`packages/server/src/metrics/`). There is no `/metrics` scrape endpoint, no
-time-series database and no dashboard to operate. Counters cover the time
-since measurement was last switched on or the server restarted; a restart
-starts them again from zero.
+time-series database and no dashboard to operate. Counters cover the last
+recording window; a restart starts them again from zero.
 
-**Three tiers.**
+**Nothing measures in the background.** Outside a recording window only the
+normal logs run: no hooks count, the event-loop sampler and the outbound-call
+observer are stopped.
 
-1. _Off_ — no hooks count anything and the event-loop sampler stops.
-2. _Measurement_ (the default) — every HTTP request is counted by route
-   template, client and status class, with duration and response bytes as
-   written to the socket, after compression. Live WebSocket connections are
-   counted per client with frames, bytes and duration. Process memory, CPU and
-   event-loop delay are sampled when a report is built.
-3. _Detail mode_ — on top of measurement, the slowest requests are kept with
-   their request ID. It runs for 15 minutes, 1 hour or 4 hours and switches
-   itself off; a forgotten switch cannot keep the extra cost. Later areas
-   (database query patterns, external calls per cause) add their per-request
-   breakdown here.
+**Recording windows.** An administrator starts a window (`detailMode` in the
+API) in the app ("Verity is watching") for 15 minutes, 1 hour or 4 hours; the
+app offers 1 hour. While it is open every HTTP request is counted by route template, client and status
+class, with duration and response bytes as written to the socket, after
+compression; live WebSocket connections are counted per client with frames,
+bytes and duration; outbound calls are counted per target and cause; the
+event-loop delay is sampled; and the slowest requests are kept with their
+request ID. Starting a window switches all of this on at once. A timer set
+for the window's end switches it off again without any request arriving, so a
+forgotten window cannot keep the extra cost; a window still open when the
+server restarts resumes until its end. What a window counted stays in reports
+until the next window starts.
 
-**Configured in the app only.** Measurement and detail mode are stored in
+An earlier version measured by default and used windows only for the slow
+request detail. Migration `0277_server_monitoring_off_by_default` turns the
+stored always-on switch (`measurementEnabled`) off on existing installations
+and makes off its default. The switch stays in the API for older apps; when
+one sets it, counting runs as before until it is switched off.
+
+**Configured in the app only.** The window and the legacy switch are stored in
 `server_monitoring_settings` and changed through the administrator routes
 `GET`/`PATCH /diagnostics/monitoring`. There are no environment variables for
 them. The settings are read into memory once, so no request reads the database
@@ -63,19 +71,27 @@ are replaced by short hashes. This is the preview and explicit-transmission
 step that `supportConsent: required` in
 [docs/diagnostic-logs.md](../diagnostic-logs.md) asks for. Areas the server
 does not measure yet are listed in `notYetMeasured` instead of being left out.
+The report works without a window: it carries the version, uptime and the
+process memory and CPU taken when it is built, and `monitoring.counters` says
+whether its counters are being `recording`, `kept` from an ended window, or
+`none` because nothing was recorded; event-loop delay is null when it was not
+sampled.
 
 **Verity Control reads the same report.** `verity_diagnostics` includes it with
 unhashed session IDs, so Control can hand a finding to the right project
 session. Control explains anomalies and prepares fixes through project-session
 handoffs; the next report verifies the result.
 
-**Overhead budget.** Below 20 MB of memory and 1 % of request latency, with
-detail mode included. `scripts/monitoring-overhead.mjs` measures both. At the
+**Overhead budget.** Inside a window, below 20 MB of memory and 1 % of request
+latency. `scripts/monitoring-overhead.mjs` measures both. At the
 caps the counters take about 1 MB of heap; recording one request takes about
 0.5 µs, against request latencies in the hundreds of microseconds.
 
 ## Consequences
 
+- A problem that happened before anyone opened a window leaves no counters;
+  it has to happen again while one is open. The logs remain the evidence for
+  the past.
 - Counters do not survive a restart. A trend over days needs reports taken over
   days; that is acceptable for diagnosis and avoids a storage component.
 - Traffic attribution is per route template and client kind. Exact URLs and

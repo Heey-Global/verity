@@ -64,8 +64,9 @@ toggles already on, confetti (~1.5 s, Reanimated + SVG, no new dependency), succ
 **4 · Manage** — *Subscription*: the Premium card with tag `Active`, below it a *Subscription
 key* row (*Stored encrypted on your server*, *Replace ›*). The stored key is never read back. *Features*: one card per feature with a
 toggle; Teams muted with `Soon`. A feature the subscription does not include keeps its
-toggle but is muted with the subtitle *Not included in your subscription*. *Diagnostics*:
-a *Connection* card with a status dot and a one-line summary, leading to Settings › Diagnostics. Bottom link *Remove subscription key* (danger,
+toggle but is muted with the subtitle *Not included in your subscription*. *Connection*:
+an *Uplink* card with a status dot and a one-line summary; tapping it checks the
+subscription rights with Uplink again (`POST /api/uplink/check`). Bottom link *Remove subscription key* (danger,
 confirmed; returns to state 1).
 
 - Online sharing off → confirm *Active public links will be revoked* before saving.
@@ -74,12 +75,12 @@ confirmed; returns to state 1).
 
 ## 5. Diagnostics
 
-Phone 5. Three cards: **Connection** (Uplink, Online sharing, Remote access with status dots
-and a one-line reason only when off or not included), **Tests** (Test remote access, Record
-connection test, Copy last recording — today's `PublicPreviewDiagnostics` controls, renamed),
-**More** (Live transcription test, Matrix import errors with a count tag that expands the
-details, Export app update logs with app and server versions). Fetch on focus and after a
-test, never poll.
+Superseded by [ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md). Settings ›
+Diagnostics now shows whether Verity is reachable and one way to report a problem. Uplink
+status and the subscription-rights check moved to the *Connection* card on this page; the
+live transcription test stays under Meeting transcription and Matrix import errors are shown
+with the Matrix connection. The connection tests, recordings and app update log export are
+no longer in the app.
 
 ## 6. Server contract
 
@@ -108,7 +109,7 @@ revocation is bounded to 5 seconds. Failed revocations remain durably queued for
 next explicitly requested connection. Local connectors are stopped independently of
 whether Uplink acknowledges revocation. No background connection is opened solely to
 retry queued revocations. A later tariff change is discovered by starting a share,
-re-enabling Remote access, replacing the key, or choosing **Check subscription rights**.
+re-enabling Remote access, replacing the key, or tapping the *Uplink* card on this page.
 
 Diagnostics report `control: 'idle'` for intentional disconnection and
 `entitlement: 'unchecked' | 'checked'` for the last rights check. Cached grants are

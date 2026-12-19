@@ -27,33 +27,58 @@ export interface MonitoringState {
   };
 }
 
+/** Why measurement switched: the legacy switch, or a recording window starting or ending. */
+export type MeasurementChangeCause = 'switch' | 'window';
+
+/** setTimeout's largest delay; a later window end is re-armed when it fires. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /** Holds the monitoring settings in memory, so a request reads two fields
- *  instead of the database. Writes go to the store first, then to memory. */
+ *  instead of the database. Writes go to the store first, then to memory.
+ *
+ *  Nothing is measured by default. A recording window (detail mode) turns
+ *  measurement on by itself and a timer turns it off at the window's end, so
+ *  the observers stop without any request arriving. `measurementEnabled` stays
+ *  for older apps that still send the switch. */
 export class MonitoringControl {
   private settings: ServerMonitoringSettings = { ...DEFAULT_SERVER_MONITORING_SETTINGS };
+  /** The value last passed to `onMeasurementChange`; the defaults do not measure. */
+  private announced = false;
+  private windowEnd: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly store: MonitoringSettingsStore | undefined,
     private readonly now: () => number = Date.now,
-    private readonly onMeasurementChange: (enabled: boolean) => void = () => undefined,
+    private readonly onMeasurementChange: (
+      measuring: boolean,
+      cause: MeasurementChangeCause,
+    ) => void = () => undefined,
     /** A new detail period starts; runs only once the setting is stored. */
     private readonly onDetailStart: () => void = () => undefined,
   ) {}
 
-  /** Loads the stored settings; without a store the defaults apply. */
+  /** Loads the stored settings; without a store the defaults apply. A window
+   *  still running from before a restart resumes measuring until its end. */
   async load(): Promise<void> {
     if (this.store === undefined) return;
-    this.apply(await this.store.get());
+    this.apply(await this.store.get(), 'window');
   }
 
+  /** Counting runs while the legacy switch is on or a recording window is open. */
   get measuring(): boolean {
-    return this.settings.measurementEnabled;
+    return this.settings.measurementEnabled || this.detailActive;
   }
 
-  /** Detail mode counts only while measurement is on and its deadline lies ahead. */
+  /** A recording window is open while its deadline lies ahead. */
   get detailActive(): boolean {
     const until = this.settings.detailUntil;
-    return this.measuring && until !== null && until.getTime() > this.now();
+    return until !== null && until.getTime() > this.now();
+  }
+
+  /** Cancels the window-end timer; the server is shutting down. */
+  close(): void {
+    if (this.windowEnd !== null) clearTimeout(this.windowEnd);
+    this.windowEnd = null;
   }
 
   state(): MonitoringState {
@@ -98,7 +123,7 @@ export class MonitoringControl {
     const next = this.store
       ? await this.store.setMeasurementEnabled(enabled)
       : { ...this.settings, measurementEnabled: enabled };
-    this.apply(next);
+    this.apply(next, 'switch');
     return this.state();
   }
 
@@ -111,7 +136,7 @@ export class MonitoringControl {
       ? await this.store.setDetailMode(until, startedBy)
       : { ...this.settings, detailUntil: until, detailStartedBy: startedBy };
     this.onDetailStart();
-    this.apply(next);
+    this.apply(next, 'window');
     return this.state();
   }
 
@@ -119,13 +144,30 @@ export class MonitoringControl {
     const next = this.store
       ? await this.store.setDetailMode(null, null)
       : { ...this.settings, detailUntil: null, detailStartedBy: null };
-    this.apply(next);
+    this.apply(next, 'window');
     return this.state();
   }
 
-  private apply(next: ServerMonitoringSettings): void {
-    const changed = next.measurementEnabled !== this.settings.measurementEnabled;
+  private apply(next: ServerMonitoringSettings, cause: MeasurementChangeCause): void {
     this.settings = next;
-    if (changed) this.onMeasurementChange(next.measurementEnabled);
+    this.sync(cause);
+  }
+
+  /** Announces a change of `measuring` and arms the timer for the window's end. */
+  private sync(cause: MeasurementChangeCause): void {
+    const measuring = this.measuring;
+    if (measuring !== this.announced) {
+      this.announced = measuring;
+      this.onMeasurementChange(measuring, cause);
+    }
+    this.close();
+    const until = this.settings.detailUntil;
+    if (until === null || !this.detailActive) return;
+    const delay = Math.min(MAX_TIMER_MS, Math.max(1, until.getTime() - this.now()));
+    this.windowEnd = setTimeout(() => {
+      this.windowEnd = null;
+      this.sync('window');
+    }, delay);
+    this.windowEnd.unref();
   }
 }

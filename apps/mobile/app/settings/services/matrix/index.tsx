@@ -1,4 +1,9 @@
-import { VerityApiError, type IntegrationAccount, type VerityClient } from '@verity/mobile';
+import {
+  VerityApiError,
+  type IntegrationAccount,
+  type IntegrationSource,
+  type VerityClient,
+} from '@verity/mobile';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
@@ -15,6 +20,7 @@ import { StatusPill } from '../../../../components/StatusPill';
 import { createVerityClient } from '../../../../lib/client';
 import { Button } from '../../../../components/ui';
 import { AdministratorOnly } from '../../../../components/settings/AdministratorOnly';
+import { MatrixImportErrors } from '../../../../components/settings/MatrixImportErrors';
 
 function MatrixScreenContent() {
   const client = useMemo(() => createVerityClient(), []);
@@ -44,6 +50,7 @@ type SavedAccount = { endpoint: string; username: string; passwordConfigured: bo
  */
 function MatrixView({ client }: { client: VerityClient }) {
   const [connection, setConnection] = useState<IntegrationAccount | null>(null);
+  const [importProblems, setImportProblems] = useState<IntegrationSource[]>([]);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [saved, setSaved] = useState<SavedAccount | null>(null);
   const [endpoint, setEndpoint] = useState('');
@@ -58,9 +65,23 @@ function MatrixView({ client }: { client: VerityClient }) {
   const loadStatus = useCallback(async () => {
     try {
       const integrations = await client.listIntegrations();
-      setConnection(integrations.accounts.find((account) => account.provider === 'matrix') ?? null);
+      const matrix = integrations.accounts.find((account) => account.provider === 'matrix') ?? null;
+      setConnection(matrix);
+      // Import errors belong to the room they happened in, so they are shown with
+      // the Matrix connection rather than in Diagnostics.
+      setImportProblems(
+        matrix === null
+          ? []
+          : integrations.sources.filter(
+              (source) =>
+                source.accountId === matrix.id &&
+                (source.importDiagnostics.length > 0 || source.importDiagnosticsTruncated),
+            ),
+      );
       setStatusError(null);
     } catch {
+      // Old problems next to a failed load would read as current.
+      setImportProblems([]);
       setStatusError('Could not load the Matrix connection status. Retry to refresh it.');
     }
   }, [client]);
@@ -154,6 +175,19 @@ function MatrixView({ client }: { client: VerityClient }) {
               </Text>
             ) : null}
           </SettingsPanel>
+        </SettingsGroup>
+      ) : null}
+      {importProblems.length > 0 ? (
+        <SettingsGroup
+          title="Import problems"
+          description="Messages from these rooms could not be imported yet. Verity keeps retrying."
+        >
+          {importProblems.map((source) => (
+            <SettingsPanel key={`${source.accountId}:${source.sourceId}`}>
+              <Text style={styles.pathLabel}>{source.displayName}</Text>
+              <MatrixImportErrors source={source} />
+            </SettingsPanel>
+          ))}
         </SettingsGroup>
       ) : null}
       {statusError ? (

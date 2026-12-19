@@ -247,7 +247,7 @@ selection. General XDG caches, backend state, authentication and transcripts sta
 inside their existing session/isolation boundaries. The runner does not otherwise
 configure a private pnpm store or Yarn cache; their defaults remain unchanged.
 
-Scheduled collection and **Reclaim now** negotiate cache-maintenance version 2
+Scheduled collection and manual reclamation negotiate cache-maintenance version 2
 and turn-ownership version 1 with the supervisor, and admission-fence version 1
 with the broker. Older active runtimes remain explicit unsupported blockers.
 New turn claims atomically persist the Verity session identity; this is distinct
@@ -714,17 +714,18 @@ are unchanged.
 
 ## Manual reclamation
 
-Administrators can use **Settings → Diagnostics → Host storage → Reclaim now**.
-The confirmation describes effects across all projects. The authenticated,
-origin-protected API is `POST /settings/storage/reclamation` with no body;
+The app no longer offers a manual **Reclaim now** action
+([ADR 0039](../adr/0039-diagnostics-for-people-with-a-problem.md)); the startup,
+daily and disk-pressure passes above cover normal operation. The administrator
+route remains for tools. The authenticated, origin-protected API is
+`POST /settings/storage/reclamation` with no body;
 `GET /settings/storage/reclamation` reports status. Both require active
 administrator membership. The POST returns 202 without waiting for a long pass;
 concurrent requests reuse the scheduler's single-flight collector, also used by
 scheduled and capacity-admission passes. Native host work is asynchronous and is
 reported as pending until a host receipt arrives. A completed Docker/dependency
-pass does not imply completed native retirement. Refresh remains available if
-leaving the screen stops polling. There is no additional unaudited Control tool;
-the existing Control diagnostics can read results.
+pass does not imply completed native retirement. There is no additional
+unaudited Control tool; the existing Control diagnostics can read results.
 
 Results separate removal counts, retained-container reasons, dependency blockers,
 actual observed filesystem free-space change and native receipts. Release-image

@@ -180,3 +180,14 @@ it('ignores Return on an empty key field so a stored key is never overwritten', 
   await fireEvent(screen.getByLabelText(/^Uplink subscription key(,|$)/), 'submitEditing');
   expect(update).not.toHaveBeenCalled();
 });
+
+// The rights check moved here from Diagnostics; it is where a subscriber looks.
+it('asks Uplink again for the subscription rights from the Uplink card', async () => {
+  const { client } = clientWithKey(true);
+  client.checkUplinkEntitlements = jest.fn().mockResolvedValue(diagnostics());
+  await render(<PremiumScreen />);
+  await fireEvent.press(
+    await screen.findByLabelText('Check the Uplink connection and subscription rights'),
+  );
+  await waitFor(() => expect(client.checkUplinkEntitlements).toHaveBeenCalledTimes(1));
+});

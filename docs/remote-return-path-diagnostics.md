@@ -68,12 +68,13 @@ do not subtract unrelated counters across layers. If the evidence still cannot
 distinguish Core-to-Gateway and Gateway-to-Uplink legs, record that boundary as
 unknown instead of attributing the failure to the Gateway.
 
-## Activation from a paired app
+## Runtime activation
 
-An administrator on a paired device can open Settings → Diagnostics → Connection
-diagnosis. Start requires an agreed absolute UTC expiry within ten minutes of
-Core's current clock. The app displays Core's UTC time through a suggested expiry;
-use the same deadline when preparing the separate Uplink recording. Starting Core
+The app no longer offers a control for this recording
+([ADR 0039](adr/0039-diagnostics-for-people-with-a-problem.md)); the authenticated
+routes below remain for administrator tools. Start requires an
+agreed absolute UTC expiry within ten minutes of Core's current clock. Use the
+same deadline when preparing the separate Uplink recording. Starting Core
 alone does not activate Uplink or establish that a coordinated recording is ready.
 
 The authenticated `GET`, `POST` and `DELETE /api/remote-control/diagnostics` routes
@@ -95,8 +96,7 @@ Starting or stopping a runtime recording does not reconnect, close or reroute th
 transport. Already existing connector generations join the capture; earlier
 activity is not reconstructed. Repeated captures on one connector preserve its
 lifetime stream and output limits. Stop flushes available metadata before ending
-consent; a deadline never permits output after expiry. The app shows the most
-recently confirmed status and permits a Stop request even when status reads fail.
+consent; a deadline never permits output after expiry.
 
 For Uplink, use its separately reviewed activation and cleanup procedure. Its
 startup configuration may require a deployment restart and interrupt active
