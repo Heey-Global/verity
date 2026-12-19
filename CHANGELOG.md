@@ -6,6 +6,22 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.133.1](https://github.com/Heey-Global/verity/compare/v4.133.0...v4.133.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **agent-seed:** take secret-scan allowlists from the default branch ([#3580](https://github.com/Heey-Global/verity/issues/3580)) ([787449a](https://github.com/Heey-Global/verity/commit/787449ae2232775ec9b33a92843db440995d797f))
+* **deps:** wait while central dependency preparation makes progress ([#3575](https://github.com/Heey-Global/verity/issues/3575)) ([50b3033](https://github.com/Heey-Global/verity/commit/50b3033978928601ad4bdead0d8ebfe54d139791))
+* **projects:** delete projects for good, with their knowledge and data ([#3569](https://github.com/Heey-Global/verity/issues/3569)) ([72f7cfa](https://github.com/Heey-Global/verity/commit/72f7cfaf249d778c8ab98a3ed1a8eb42784e379b))
+* **sandbox:** update sleeping project containers ([#3578](https://github.com/Heey-Global/verity/issues/3578)) ([4e62d26](https://github.com/Heey-Global/verity/commit/4e62d26b0aed58e31311a3a495c1347608f392ac))
+* **server:** log a relay reconcile failure during the startup handoff once ([#3574](https://github.com/Heey-Global/verity/issues/3574)) ([3d99a3f](https://github.com/Heey-Global/verity/commit/3d99a3fbb58f3778f75ec23c0b9ca1b5b81667da))
+
+
+### Performance Improvements
+
+* **server:** reuse one query container per sleeping project for git reads ([#3576](https://github.com/Heey-Global/verity/issues/3576)) ([5c81b09](https://github.com/Heey-Global/verity/commit/5c81b09e5cb3be97efc01bf0ab50ad04aee47aea))
+
 ## [4.133.0](https://github.com/Heey-Global/verity/compare/v4.132.1...v4.133.0) (2026-12-19)
 
 
