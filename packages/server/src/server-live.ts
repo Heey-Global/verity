@@ -1,4 +1,3 @@
-import { isActiveAssistantSession } from './assistant-session-visibility.js';
 import websocketPlugin, { type WebSocket } from '@fastify/websocket';
 import { LIVE_TICKET_PROTOCOL_PREFIX, type LiveResource } from '@verity/events';
 import type { FastifyInstance } from 'fastify';
@@ -174,7 +173,6 @@ export function createServerLiveHub(
     bus: deps.bus,
     store: {
       getSession: async (sessionId) => {
-        if (await isActiveAssistantSession(deps.eventStore, sessionId)) return undefined;
         const session = await deps.eventStore.getSession(sessionId);
         return session === undefined
           ? undefined
