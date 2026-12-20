@@ -10,34 +10,36 @@ export function guardAssistantSession<Props extends { sessionId: string; client:
   Chat: ComponentType<Props>,
 ) {
   function CheckedChat(props: Props) {
-    const assistantId = useAssistantSessionId();
-    const [access, setAccess] = useState<Access>('checking');
+    const [access, setAccess] = useState<{ client: VerityClient; value: Access }>();
     const [attempt, setAttempt] = useState(0);
     const { client, sessionId } = props;
 
     useEffect(() => {
-      if (assistantId !== null) return;
       let active = true;
       void client.assistantSettings().then(
         (settings) => {
           if (active)
-            setAccess(settings.enabled && settings.sessionId === sessionId ? 'assistant' : 'open');
+            setAccess({
+              client,
+              value: settings.enabled && settings.sessionId === sessionId ? 'assistant' : 'open',
+            });
         },
         (error: unknown) => {
           // A non-administrator has no access to the assistant session.
           if (active)
-            setAccess(
-              error instanceof VerityApiError && error.status === 403 ? 'open' : 'unavailable',
-            );
+            setAccess({
+              client,
+              value:
+                error instanceof VerityApiError && error.status === 403 ? 'open' : 'unavailable',
+            });
         },
       );
       return () => {
         active = false;
       };
-    }, [assistantId, attempt, client, sessionId]);
+    }, [attempt, client, sessionId]);
 
-    const current =
-      assistantId === null ? access : assistantId === sessionId ? 'assistant' : 'open';
+    const current = access?.client === client ? access.value : 'checking';
     if (current === 'assistant') {
       return <Text variant="bodySmall">Open the floating V to talk to Verity.</Text>;
     }
@@ -46,7 +48,7 @@ export function guardAssistantSession<Props extends { sessionId: string; client:
         <Button
           label="Retry opening session"
           onPress={() => {
-            setAccess('checking');
+            setAccess(undefined);
             setAttempt((next) => next + 1);
           }}
         />
@@ -57,6 +59,11 @@ export function guardAssistantSession<Props extends { sessionId: string; client:
   }
 
   return memo(function GuardedSessionChat(props: Props) {
-    return <CheckedChat key={props.sessionId} {...props} />;
+    const assistantId = useAssistantSessionId();
+    if (assistantId === null) return <CheckedChat key={props.sessionId} {...props} />;
+    if (assistantId === props.sessionId) {
+      return <Text variant="bodySmall">Open the floating V to talk to Verity.</Text>;
+    }
+    return <Chat {...props} />;
   });
 }

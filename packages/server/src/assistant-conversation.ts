@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
@@ -55,6 +56,7 @@ export function projectAssistantConversation(
   const requested = new Map<string, { input: unknown; tool: string; turn: number; ts: number }>();
   /** Where each handoff card's tool call sits in the log. */
   const handoffInputs = new Map<AssistantConversationItem, { input: unknown; turn: number }>();
+  const briefingReceipts = new Map<AssistantConversationItem, string>();
   let turn = 0;
   let failed = false;
   /** The user's latest message, timed until the turn it started ends. */
@@ -134,6 +136,8 @@ export function projectAssistantConversation(
           if (target !== undefined) {
             item.sessionId = target.sessionId;
             if (target.queued) item.queued = true;
+            if (target.briefingReceipt !== undefined)
+              briefingReceipts.set(item, target.briefingReceipt);
           }
           if (event.isError && declinedOnCard(event.output)) item.declined = true;
         }
@@ -197,7 +201,7 @@ export function projectAssistantConversation(
     tool: approval.tool,
     ...(carried.has(approval.toolUseId) ? { input: requested.get(approval.toolUseId)?.input } : {}),
   }));
-  linkHandoffApprovals(items, approvals, requested, handoffInputs);
+  linkHandoffApprovals(items, approvals, requested, handoffInputs, briefingReceipts);
   const visible = new Set(items.slice(-maxItems));
   const active = new Set(approvals.map(({ id }) => id));
   const working = facts.busy || facts.status === 'running';
@@ -258,6 +262,7 @@ function linkHandoffApprovals(
   approvals: readonly AssistantApproval[],
   requested: ReadonlyMap<string, { input: unknown; tool: string; turn: number; ts: number }>,
   handoffInputs: ReadonlyMap<AssistantConversationItem, { input: unknown; turn: number }>,
+  briefingReceipts: ReadonlyMap<AssistantConversationItem, string>,
 ): void {
   const active = new Set(
     approvals
@@ -273,6 +278,22 @@ function linkHandoffApprovals(
     const exact = calls.find(
       ([card, call]) => !associated.has(card) && isDeepStrictEqual(call.input, input),
     );
+    // A successful delivery supplies a receipt over the exact briefing. Use it
+    // to recover identity when a backend omitted the tool call's input.
+    const receipt = handoffBriefingReceipt(input);
+    const matches =
+      receipt === undefined
+        ? []
+        : calls.filter(([card]) => !associated.has(card) && briefingReceipts.get(card) === receipt);
+    const uniqueRequest =
+      receipt !== undefined &&
+      [...requested.values()].filter(
+        (candidate) =>
+          candidate.turn === request.turn &&
+          isTool(candidate.tool, 'verity_session_handoff') &&
+          handoffBriefingReceipt(comparableHandoffInput(candidate.input)) === receipt,
+      ).length === 1;
+    const delivered = uniqueRequest && matches.length === 1 ? matches[0] : undefined;
     // Some adapters emit a tool call with no input. Pair it only when the turn
     // contains exactly one handoff call and one gateway handoff request.
     const only =
@@ -284,6 +305,7 @@ function linkHandoffApprovals(
         ? calls[0]
         : undefined;
     const card = (exact ??
+      delivered ??
       (only?.[0].kind === 'assignment' && only[0].title === '' ? only : undefined))?.[0];
     if (card?.kind === 'assignment') {
       associated.add(card);
@@ -328,6 +350,17 @@ function comparableHandoffInput(input: unknown): unknown {
   return request.success ? request.data : input;
 }
 
+function handoffBriefingReceipt(input: unknown): string | undefined {
+  if (
+    typeof input !== 'object' ||
+    input === null ||
+    !('briefing' in input) ||
+    typeof input.briefing !== 'string'
+  )
+    return undefined;
+  return createHash('sha256').update(input.briefing.trim(), 'utf8').digest('hex');
+}
+
 /** The serialized size of an approval's input, or undefined when there is none to carry. */
 function inputBytes(input: unknown): number | undefined {
   if (input === undefined) return undefined;
@@ -352,7 +385,9 @@ function declinedOnCard(output: unknown): boolean {
 
 /** The target session a handoff's result names. The output is the tool's JSON answer,
  *  possibly wrapped as MCP text content, so the id is read from its serialized form. */
-function handoffTarget(output: unknown): { sessionId: string; queued: boolean } | undefined {
+function handoffTarget(
+  output: unknown,
+): { sessionId: string; queued: boolean; briefingReceipt?: string } | undefined {
   const text =
     typeof output === 'string'
       ? output
@@ -372,9 +407,17 @@ function handoffTarget(output: unknown): { sessionId: string; queued: boolean } 
     }
   }
   if (typeof parsed !== 'object' || parsed === null) return undefined;
-  const { sessionId, queued } = parsed as { sessionId?: unknown; queued?: unknown };
+  const { sessionId, queued, briefingSha256 } = parsed as {
+    sessionId?: unknown;
+    queued?: unknown;
+    briefingSha256?: unknown;
+  };
   return typeof sessionId === 'string' && sessionId.length > 0
-    ? { sessionId, queued: queued === true }
+    ? {
+        sessionId,
+        queued: queued === true,
+        ...(typeof briefingSha256 === 'string' ? { briefingReceipt: briefingSha256 } : {}),
+      }
     : undefined;
 }
 
