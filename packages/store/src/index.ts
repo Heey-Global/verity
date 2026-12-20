@@ -552,6 +552,18 @@ export {
 
 export type { PublicPreviewShareTransitionPatch } from './preview-shares.js';
 export {
+  CODE_REVIEW_CLEARED,
+  CodeReviewRunningError,
+  CodeReviewStore,
+  type CodeReview,
+  type CodeReviewFinding,
+  type CodeReviewSecretFinding,
+  type CodeReviewSeverity,
+  type CodeReviewStart,
+  type CodeReviewState,
+  type CodeReviewTriage,
+} from './code-reviews.js';
+export {
   SessionIssueLinkStore,
   type SessionIssueKey,
   type SessionIssueLinkState,
