@@ -77,6 +77,8 @@ export interface RunnerFrameIngestResult {
  * keeps the fence inside the table whose primary key already orders a turn's frames.
  */
 export const ABANDONED_TURN_FENCE_HASH = 'verity:abandoned-turn-fence';
+/** How long a settled turn's frames are kept; see runner-frame-retention.ts. */
+export const RUNNER_FRAME_RETENTION_MS = 10 * 24 * 60 * 60_000;
 
 /** The `runner_instance_id` a fence carries when the turn never streamed a frame, so
  * there is no real instance to name. Excluded from the turn→instance binding check. */
@@ -485,11 +487,20 @@ export class EventWriteStore {
         // Same-sequence replays returned above remain valid duplicates.
         const terminal = await tx
           .selectFrom('runner_frames')
-          .select('frame_seq')
+          .select(['frame_seq', 'created_at'])
           .where('turn_id', '=', frame.turnId)
           .where('terminal', '=', true)
           .executeTakeFirst();
         if (terminal !== undefined) {
+          // Retention keeps only the terminal claim of a long-settled turn
+          // (runner-frame-retention.ts). Contiguity put every lower frame below
+          // it, so a missing lower frame of a turn old enough to be pruned is a
+          // replay of a pruned one. In a younger turn it stays corruption.
+          if (
+            frame.frameSeq < Number(terminal.frame_seq) &&
+            Date.now() - new Date(terminal.created_at).getTime() >= RUNNER_FRAME_RETENTION_MS
+          )
+            return { outcome: 'duplicate' };
           throw new Error(
             `runner frame corruption: turn ${frame.turnId} already terminated at seq ` +
               `${terminal.frame_seq}, refusing seq ${frame.frameSeq}`,

@@ -1907,12 +1907,15 @@ function sameContent(left, right) {
 function shareTree(source, destination, copied, drifted, share, progress) {
   progress.begin('activating');
   const regular = [];
+  const commands = new Set();
   const pending = [[source, destination]];
   while (pending.length > 0) {
     const [from, to] = pending.pop();
     const stat = lstatSync(from);
     if (stat.isSymbolicLink()) {
-      symlinkSync(readlinkSync(from), to);
+      const target = readlinkSync(from);
+      symlinkSync(target, to);
+      if (basename(dirname(from)) === '.bin') commands.add(resolve(dirname(from), target));
     } else if (stat.isDirectory()) {
       mkdirSync(to);
       chmodSync(to, (stat.mode & 0o7777) | 0o700);
@@ -1921,13 +1924,33 @@ function shareTree(source, destination, copied, drifted, share, progress) {
     else regular.push([from, to, stat]);
     progress.file();
   }
+  const commandDirectories = [];
+  for (const [from] of regular) declaredCommands(source, from, commands, commandDirectories);
+  // npm re-modes the file a command finally resolves to; follow link chains.
+  for (const start of [...commands]) {
+    let path = start;
+    for (let hop = 0; hop < 8; hop++) {
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) break;
+      path = resolve(dirname(path), readlinkSync(path));
+      commands.add(path);
+    }
+  }
+  const command = (path) =>
+    commands.has(path) || commandDirectories.some((directory) => path.startsWith(directory + '/'));
   for (const [from, to, stat] of regular) {
     const name = relative(source, from);
     // A writable file of a sealed inventory may carry an edit made through a link.
     if (drifted && stat.mode & 0o222 && dirname(from) !== source) drifted();
     // npm rewrites its top-level receipts and generated dot-directories (`.prisma`)
-    // in place and resets command targets' modes; those stay private copies.
-    if (share && dirname(from) !== source && !name.startsWith('.') && !(stat.mode & 0o111)) {
+    // in place and resets the mode of every command target it links; those stay
+    // private copies. Other executables, such as the native agent binaries under
+    // a package's `vendor/`, are never touched and are shared like any file.
+    if (
+      share &&
+      dirname(from) !== source &&
+      !name.startsWith('.') &&
+      (!(stat.mode & 0o111) || !command(from))
+    ) {
       try {
         linkSync(from, to);
         progress.file();
@@ -1942,6 +1965,40 @@ function shareTree(source, destination, copied, drifted, share, progress) {
     copied.bytes += lstatSync(to).blocks * 512;
     chmodSync(to, (stat.mode & 0o7777) | 0o200);
   }
+}
+/**
+ * Adds the command targets a package manifest declares. npm links and re-modes
+ * these even when another package already owns the `.bin` name, so the `.bin`
+ * symlinks alone can miss one. An unreadable manifest declares nothing extra:
+ * its commands are still covered by the `.bin` links npm created for them.
+ */
+function declaredCommands(source, path, commands, directories) {
+  if (basename(path) !== 'package.json') return;
+  const pkg = dirname(path);
+  const parent = dirname(pkg);
+  // A package root sits directly in a `node_modules` tree or in a scope inside
+  // it, including the tree being activated whatever its own name.
+  const tree = (path) => path === source || basename(path) === 'node_modules';
+  const scoped = basename(parent).startsWith('@') && tree(dirname(parent));
+  if (pkg === source || (!tree(parent) && !scoped)) return;
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return;
+  }
+  const inside = (value) => {
+    if (typeof value !== 'string' || value === '') return undefined;
+    const target = resolve(pkg, value);
+    return target.startsWith(pkg + '/') ? target : undefined;
+  };
+  const bin = manifest?.bin;
+  for (const value of typeof bin === 'string' ? [bin] : Object.values(bin ?? {})) {
+    const target = inside(value);
+    if (target) commands.add(target);
+  }
+  const directory = inside(manifest?.directories?.bin);
+  if (directory) directories.push(directory);
 }
 /** Retires an inventory whose shared files became writable; the next install prepares it afresh. */
 function withdraw(cache) {

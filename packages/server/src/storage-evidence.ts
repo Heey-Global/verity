@@ -16,6 +16,8 @@ const runnerEntry = z.object({
   observedAt: timestamp,
 });
 export const runnerEvidenceCoverage = z.object({
+  total: count.optional(),
+  deferred: count.optional(),
   endedAt: timestamp,
   visited: count,
   pending: count.nullable(),
@@ -120,6 +122,12 @@ const blocker = z.object({
   sampledBytes: count.nullable(),
   linkedBytes: count.nullable(),
   exclusiveBytes: count.nullable(),
+  measuredObjects: count.nullable().optional(),
+  unknownReason: z
+    .enum(['runner-no-object-sizes', 'no-sample', 'partial-coverage', 'overlap', 'truncated'])
+    .nullable()
+    .optional(),
+  exclusiveUnknown: z.literal('no-exclusive-block-proof').optional(),
   eligibleAt: timestamp.nullable(),
   retryAfter: timestamp.nullable(),
 });
@@ -298,6 +306,9 @@ export function storageEvidence(
           sampledBytes: null,
           linkedBytes: null,
           exclusiveBytes: null,
+          measuredObjects: null,
+          unknownReason: source === 'runner' ? 'runner-no-object-sizes' : 'no-sample',
+          exclusiveUnknown: 'no-exclusive-block-proof',
           retryAfter: null,
           eligibleAt: null,
         },
@@ -372,10 +383,13 @@ export function storageEvidence(
           : g.reports - (occurrences.get(g.reason) ?? 0),
       );
       if (byReason.get(reason)?.size !== 1 || w.blockerUsage?.truncated) {
+        b.unknownReason = w.blockerUsage?.truncated ? 'truncated' : 'overlap';
         if (w.blockerUsage?.truncated || counts.get(g.reason)?.size !== g.count) b.objects = null;
         continue;
       }
       b.objects = g.count;
+      b.measuredObjects = g.measured;
+      b.unknownReason = g.measured === g.count ? null : 'partial-coverage';
       if (g.measured === g.count) {
         b.sampledBytes = g.sampledBytes;
         b.linkedBytes = g.linkedBytes;

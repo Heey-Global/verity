@@ -89,6 +89,12 @@ it('exposes a bounded runner sample without turning partial scans into full cycl
   expect(hook).toHaveBeenCalledOnce();
   const data = storageEvidence({ runnerCaches: s.lastReport ?? null }, observedAt);
   expect(data.cycles[0]).toMatchObject({ visited: 21, complete: false });
+  expect(data.blockers[0]).toMatchObject({
+    reason: 'ownership',
+    sampledBytes: null,
+    unknownReason: 'runner-no-object-sizes',
+    exclusiveBytes: null,
+  });
   expect(data.largest.runner).toHaveLength(20);
   expect(data.omitted.runner).toBe(1);
   expect(JSON.stringify(data)).not.toContain('private');

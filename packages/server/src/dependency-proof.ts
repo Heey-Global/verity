@@ -1,8 +1,15 @@
+import {
+  archiveWitness,
+  declaredBins,
+  linkKey,
+  readArchive,
+  recordAssessment,
+} from './recovery-witness.js';
 import { createHash } from 'node:crypto';
 import { constants, watch, type FSWatcher, type BigIntStats } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { lstat, open, opendir, readFile, readlink, realpath } from 'node:fs/promises';
-import { join, dirname, relative, resolve, isAbsolute } from 'node:path';
+import { basename, join, dirname, relative, resolve, isAbsolute } from 'node:path';
 import { readBoundedJson } from './dependency-recovery.js';
 import { atomicJson, dependencyTreeMount } from './preserved-dependencies.js';
 
@@ -72,13 +79,13 @@ async function receipt(tree: string) {
     });
   });
 }
-async function installation(tree: string, identity: string) {
+async function installation(tree: string, identity: string, originalPath = tree) {
   const stat = await lstat(tree, { bigint: true });
   requireProof(stat.isDirectory() && stat.birthtimeNs > 0n);
   const data = await receipt(tree);
   requireProof(data.identity === identity);
   return key(
-    tree,
+    originalPath,
     identity,
     data.generation,
     String(stat.dev),
@@ -95,9 +102,22 @@ async function fingerprint(
   meter: ProofUsage,
   central: boolean,
   observe?: (name: string, stat: BigIntStats) => void,
+  shadow?: {
+    logical: string;
+    workspaces?: Map<string, string>;
+    existing?: Set<string>;
+    bins?: Map<string, string | null>;
+    recorded?: Set<string>;
+  },
 ) {
   requireProof(!dependencyTreeMount(tree, await readFile('/proc/self/mountinfo', 'utf8')));
   const hash = createHash('sha256');
+  const comparison = shadow?.bins || shadow?.recorded ? createHash('sha256') : undefined;
+  const added: string[] = [];
+  function frame(value: string, extra = false) {
+    hash.update(value);
+    if (!extra) comparison?.update(value);
+  }
   const modes = createHash('sha256');
   const seen = new Set<string>();
   const buffer = Buffer.alloc(64 * 1024);
@@ -107,6 +127,8 @@ async function fingerprint(
     requireProof(depth <= 96 && ++meter.entries <= 400000);
     const stat = await lstat(path, { bigint: true });
     observe?.(name, stat);
+    if (shadow?.existing && name.startsWith('.bin/') && shadow.existing.size < 100000)
+      shadow.existing.add(name);
     const inode = stat.dev + ':' + stat.ino;
     if (!seen.has(inode)) {
       seen.add(inode);
@@ -117,7 +139,7 @@ async function fingerprint(
     const mode = Number(stat.mode & 0o7777n);
     modes.update(JSON.stringify([name, mode]));
     if (stat.isDirectory()) {
-      hash.update(JSON.stringify(['d', name, central ? mode | 0o700 : mode]));
+      frame(JSON.stringify(['d', name, central ? mode | 0o700 : mode]));
       await pinned(path, true, async (parent) => {
         if (!name) requireProof((await realpath(parent)) === tree);
         const names: Buffer[] = [];
@@ -136,20 +158,28 @@ async function fingerprint(
       const raw = await readlink(path, { encoding: 'buffer' });
       const target = raw.toString();
       requireProof(!isAbsolute(target) && Buffer.from(target).equals(raw));
-      const destination = resolve(tree, dirname(name), target);
-      const local = relative(tree, destination);
+      const logical = shadow?.logical ?? tree;
+      const destination = resolve(logical, dirname(name), target);
+      const local = relative(logical, destination);
       if (local === '..' || local.startsWith('../')) {
-        const workspace = relative(dirname(tree), destination);
+        const workspace = relative(dirname(logical), destination);
         const executable = /(?:^|\/)\.bin\/[^/]+$/u.test(name);
         const source = /^(apps|packages)\/[^/]+/u.exec(workspace)?.[0];
         requireProof(
           source && (executable ? workspace.startsWith(source + '/') : workspace === source),
         );
-        const workspaceRoot = join(dirname(tree), source);
-        requireProof((await realpath(workspaceRoot)) === workspaceRoot);
-        requireProof(target === relative(dirname(join(tree, name)), destination));
-        hash.update(JSON.stringify(['workspace', name, workspace]));
-      } else hash.update(JSON.stringify(['link', name, target]));
+        const workspaceRoot = join(dirname(logical), source);
+        if (logical === tree) requireProof((await realpath(workspaceRoot)) === workspaceRoot);
+        requireProof(target === relative(dirname(join(logical, name)), destination));
+        if (!executable && shadow?.workspaces && shadow.workspaces.size < 128)
+          shadow.workspaces.set(name, workspace);
+        const extra =
+          executable &&
+          shadow &&
+          (shadow.bins?.get(name) === target || shadow.recorded?.has(linkKey(name, target)));
+        if (extra) added.push(linkKey(name, target));
+        frame(JSON.stringify(['workspace', name, workspace]), !!extra);
+      } else frame(JSON.stringify(['link', name, target]));
     } else {
       requireProof(stat.isFile() && (!central || (mode & 0o222) === 0));
       const digest = createHash('sha256');
@@ -164,7 +194,7 @@ async function fingerprint(
       });
       // Copy fallback grants owner write access. Match the activation
       // permission transformation without accepting other permission changes.
-      hash.update(JSON.stringify(['f', name, mode | 0o200, digest.digest('hex')]));
+      frame(JSON.stringify(['f', name, mode | 0o200, digest.digest('hex')]));
     }
     const latest = await lstat(path, { bigint: true });
     requireProof(
@@ -174,9 +204,26 @@ async function fingerprint(
   await visit(tree, '', 0);
   signal.throwIfAborted();
   meter.complete = true;
-  return { digest: hash.digest('hex'), modes: modes.digest('hex'), bytes };
+  return {
+    comparison: comparison?.digest('hex'),
+    added,
+    digest: hash.digest('hex'),
+    modes: modes.digest('hex'),
+    bytes,
+  };
 }
 
+/** Whether a proof file exists for this tree; any other failure throws. */
+export async function proofExists(config: ProofConfig, root: string, tree: string) {
+  requireProof((await realpath(config.directory)) === config.directory);
+  try {
+    await lstat(location(config, root, tree));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
 function location(config: ProofConfig, root: string, tree: string) {
   requireProof(
     isAbsolute(config.directory) &&
@@ -206,7 +253,14 @@ export async function readProof(config: ProofConfig, root: string, tree: string,
 const writing = new Set<string>();
 const pending = new Map<
   string,
-  { id: string; after: bigint; original: string; digest: string; expires: number }
+  {
+    id: string;
+    after: bigint;
+    original: string;
+    digest: string;
+    bins: Map<string, string | null>;
+    expires: number;
+  }
 >();
 export async function witness(
   config: ProofConfig,
@@ -267,12 +321,25 @@ export async function witness(
       requireProof(pending.size < 256);
       // The broker derives the digest from the published tree. No caller
       // supplies hashes, filesystem paths or authority to adopt legacy copies.
-      const { digest } = await fingerprint(shared, signal, usage(), true);
+      const workspaces = new Map<string, string>(),
+        existing = new Set<string>();
+      const { digest } = await fingerprint(shared, signal, usage(), true, undefined, {
+        logical: shared,
+        workspaces,
+        existing,
+      });
+      const bins =
+        workspaces.size < 128 && existing.size < 100000
+          ? await declaredBins(shared, workspaces, existing, signal).catch(
+              () => new Map<string, string | null>(),
+            )
+          : new Map<string, string | null>();
       requireProof(original === (await installation(shared, identity)) && (await authorized()));
       signal.throwIfAborted();
       pending.set(tree, {
         id: request.id,
         original,
+        bins,
         digest,
         after: BigInt(Date.now() + 1) * 1000000n,
         expires: Date.now() + 600000,
@@ -292,7 +359,24 @@ export async function witness(
     const binding = await installation(tree, identity);
     requireProof((await lstat(tree, { bigint: true })).birthtimeNs > ticket.after);
     requireProof((await receipt(tree)).generation === (await receipt(shared)).generation);
-    const activated = await fingerprint(tree, signal, usage(), false);
+    const activated = await fingerprint(tree, signal, usage(), false, undefined, {
+      logical: tree,
+      bins: ticket.bins,
+    });
+    requireProof(binding === (await installation(tree, identity)) && (await authorized()));
+    // The relaxed comparison is diagnostic only. A workspace addition must still
+    // fail the strict check below and can never authorize retirement.
+    if (activated.comparison === ticket.digest) {
+      signal.throwIfAborted();
+      await archiveWitness(config.directory, key(root, tree), {
+        version: 1,
+        binding,
+        original: ticket.digest,
+        digest: activated.digest,
+        modes: activated.modes,
+        links: activated.added,
+      }).catch(() => undefined);
+    }
     requireProof(
       activated.digest === ticket.digest && binding === (await installation(tree, identity)),
     );
@@ -357,7 +441,7 @@ export async function verifyProof(
 
 // Metadata only, even when there is no trustworthy receipt. Sample a bounded
 // prefix and report its coverage separately from validated inventory bytes.
-async function sampleUnresolved(tree: string, signal: AbortSignal, meter: ProofUsage) {
+export async function sampleUnresolved(tree: string, signal: AbortSignal, meter: ProofUsage) {
   const seen = new Set<string>();
   async function visit(path: string, depth: number): Promise<boolean> {
     signal.throwIfAborted();
@@ -424,5 +508,170 @@ export function proofSummary(input: InventoryObservation[]) {
       .slice(0, 100)
       .map((group) => ({ ...group, unknown: group.count - group.measured })),
     truncated: groups.size > 100,
+  };
+}
+
+// A rename preserves the root inode and birth time. Rebuild the original
+// binding with the server-selected workspace, never a path from the receipt.
+// This report cannot be supplied to readProof or inventory-check.
+export async function inspectRecovery(
+  config: ProofConfig | undefined,
+  root: string,
+  workspace: string,
+  copy: string,
+  signal: AbortSignal,
+  confirm?: () => Promise<void>,
+) {
+  const row: import('./recovery-witness.js').RecoveryResults['rows'][number] = {
+    copy: basename(copy),
+    identity: null,
+    observedAt: new Date().toISOString(),
+    source: 'none',
+    status: 'unavailable',
+    next: 'check-server-access',
+    links: null,
+    allocatedBytes: null,
+    externalLinkBytes: null,
+    reclaimableBytes: null,
+    protected: true,
+  };
+  try {
+    signal.throwIfAborted();
+    requireProof(
+      dirname(workspace) === join(root, '.verity-sessions') && (await realpath(copy)) === copy,
+    );
+    const tree = join(workspace, 'node_modules');
+    const info = await pinned(copy, true, async (parent) => {
+      requireProof((await realpath(parent)) === copy);
+      return (await readBoundedJson(join(parent, '.verity-install.json'), 4096)) as
+        { identity?: unknown; generation?: unknown } | undefined;
+    });
+    if (typeof info?.identity === 'string' && identityPattern.test(info.identity))
+      row.identity = info.identity;
+    if (!row.identity || !info?.generation) {
+      row.status = 'legacy';
+      row.next = 'obtain-original';
+      return row;
+    }
+    requireProof(config);
+    const binding = await installation(copy, row.identity, tree);
+    location(config, root, tree);
+    const proof = await readArchive(config.directory, key(root, tree), binding).catch(
+      (e: NodeJS.ErrnoException) => {
+        if (e.code === 'ENOENT') return undefined;
+        throw e;
+      },
+    );
+    if (!proof) {
+      row.status = 'missing';
+      row.next = 'obtain-original';
+      return row;
+    }
+    row.source = 'server-archive';
+    const meter = usage(),
+      links = new Map<string, { count: bigint; bytes: number; name: string; ctime: bigint }>();
+    const watchers: FSWatcher[] = [];
+    let changed = false;
+    const invalidate = () => {
+      changed = true;
+    };
+    try {
+      const result = await fingerprint(
+        copy,
+        signal,
+        meter,
+        false,
+        (name, stat) => {
+          requireProof(!changed);
+          if (stat.isDirectory()) {
+            // Diagnostics only: stay far below the per-user inotify limit the
+            // Server's change detection relies on; a larger copy is unavailable.
+            requireProof(watchers.length < 2000);
+            watchers.push(
+              watch(join(copy, name), { persistent: false }, invalidate).on('error', invalidate),
+            );
+          } else if (stat.nlink > 1n) {
+            const id = stat.dev + ':' + stat.ino;
+            const item = links.get(id) ?? {
+              count: stat.nlink,
+              bytes: Number(stat.blocks) * 512,
+              name,
+              ctime: stat.ctimeNs,
+            };
+            requireProof(item.ctime === stat.ctimeNs && item.count > 0n);
+            item.count--;
+            links.set(id, item);
+          }
+        },
+        { logical: tree, recorded: new Set(proof.links) },
+      );
+      await confirm?.();
+      // A write via another hardlink need not notify the watched directory.
+      for (const [id, item] of links) {
+        signal.throwIfAborted();
+        const latest = await lstat(join(copy, item.name), { bigint: true });
+        requireProof(
+          !changed && latest.ctimeNs === item.ctime && latest.dev + ':' + latest.ino === id,
+        );
+      }
+      requireProof(binding === (await installation(copy, row.identity, tree)));
+      requireProof(!dependencyTreeMount(copy, await readFile('/proc/self/mountinfo', 'utf8')));
+      await setImmediate();
+      signal.throwIfAborted();
+      requireProof(!changed);
+      row.allocatedBytes = meter.allocated + meter.linked;
+      row.externalLinkBytes = [...links.values()].reduce(
+        (sum, x) => sum + (x.count > 0n ? x.bytes : 0),
+        0,
+      );
+      if (
+        result.digest !== proof.digest ||
+        result.modes !== proof.modes ||
+        result.comparison !== proof.original ||
+        JSON.stringify(result.added) !== JSON.stringify(proof.links)
+      ) {
+        row.status = 'mismatch';
+        row.next = 'inspect-changes';
+        return row;
+      }
+      row.status = 'verified';
+      row.links = result.added.length;
+      row.next = 'check-host-holds';
+    } finally {
+      for (const watcher of watchers) watcher.close();
+    }
+  } catch {
+    if (signal.aborted) {
+      row.status = 'interrupted';
+      row.next = 'retry';
+    } else if (row.source === 'none') row.source = 'unavailable';
+  }
+  return row;
+}
+
+/** Records each retained preserved copy's assessment into the pass report.
+ *  Diagnostic only: nothing it finds enters a removal decision. */
+export function recoveryInspector(
+  config: ProofConfig | undefined,
+  root: string,
+  workspace: string,
+  signal: AbortSignal,
+  report: { recoveryAssessment?: import('./recovery-witness.js').RecoveryResults },
+) {
+  return async (copy: string) => {
+    // A full fingerprint per retained copy on every pass would starve the
+    // sweep's budget; one settled assessment a day is enough for diagnostics.
+    const prior = report.recoveryAssessment?.rows.find((row) => row.copy === basename(copy));
+    // An interrupted assessment is retried hourly, not on every pass.
+    const age = prior ? Date.now() - Date.parse(prior.observedAt) : Infinity;
+    if (age < (prior?.status === 'interrupted' ? 60 : 24 * 60) * 60_000) return;
+    const assessment = await inspectRecovery(
+      config,
+      root,
+      workspace,
+      copy,
+      AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+    );
+    recordAssessment((report.recoveryAssessment ??= { rows: [], truncated: false }), assessment);
   };
 }

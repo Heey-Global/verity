@@ -556,3 +556,8 @@ export {
   type SessionIssueKey,
   type SessionIssueLinkState,
 } from './session-issue-links.js';
+export {
+  pruneSettledRunnerFrames,
+  RUNNER_FRAME_RETENTION_MS,
+  type RunnerFramePrune,
+} from './runner-frame-retention.js';

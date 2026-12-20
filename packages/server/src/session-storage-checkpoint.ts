@@ -1,3 +1,4 @@
+import { recoveryResults, type RecoveryResults } from './recovery-witness.js';
 import { gzip, gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import type { InventoryObservation } from './dependency-proof.js';
@@ -15,6 +16,7 @@ function modeKey(mode: Mode) {
 const snapshot = z.object({
   mode: z.string(),
   version: z.literal(1),
+  recoveryAssessment: recoveryResults.optional(),
   proofsTruncated: z.boolean().optional(),
   proofs: z
     .array(
@@ -78,6 +80,7 @@ export async function saveSweep(
   proofs: InventoryObservation[] = [],
   proofsTruncated = false,
   mode: Mode = {},
+  recoveryAssessment?: RecoveryResults,
 ) {
   const cursors = cycle
     ? [...sessions].slice(-256).filter((pair) => Buffer.byteLength(JSON.stringify(pair)) <= 512)
@@ -86,6 +89,7 @@ export async function saveSweep(
     project: cycle && project && project.length < 512 ? project : undefined,
     cursors,
     proofs,
+    recoveryAssessment,
     proofsTruncated,
     version: 1,
     mode: modeKey(mode),

@@ -303,6 +303,7 @@ import {
   SANDBOX_REPAIR_RETRY_MIN_MS,
 } from './project-relay-migration.js';
 import { probeRelayHealth } from './project-relay-health.js';
+import { recordedImageCurrent } from './devcontainer-build-records.js';
 import { holdReplacedCheckout, settleReplacedCheckout } from './replaced-checkout.js';
 import { SandboxSleep } from './sandbox-sleep.js';
 import { automaticSandboxRepairAllowed, owesMissingContainerRepair } from './project-state.js';
@@ -7103,9 +7104,7 @@ export class ProvisionerImpl implements Provisioner {
         derivedTag: devcontainerImageTag(project.owner, project.repo, hash),
       };
     };
-    // Protected builds always consult the host supervisor. A daemon tag alone
-    // proves neither project ownership nor that the image was built under policy.
-    // Their host-owned layer cache still avoids repeated work within a project.
+    // A protected build reuses only the image ID the Server recorded (devcontainer-build-records.ts).
     // Reusing an existing image builds nothing, so it must not need build storage.
     // The derived tag depends only on `.devcontainer`, so name it from a copy of that
     // directory alone, without a lease that a busy or blocked build storage would
@@ -7113,20 +7112,21 @@ export class ProvisionerImpl implements Provisioner {
     // another project's build holds or blocks the storage. Anything this shortcut
     // cannot decide (an unconfined config, a configuration the snapshot refuses)
     // falls through to the full path below, which reports it.
-    if (!protectedBuild && !forceRebuild && this.opts.docker.imageExists !== undefined) {
+    if (!forceRebuild && this.opts.docker.imageExists !== undefined) {
       let probe: DevcontainerBuildSnapshot | undefined;
       try {
         probe = await createDevcontainerBuildSnapshot(dirs.clonePath, undefined, {
           configurationOnly: true,
         });
         const named = derivedImage(probe);
-        if (devcontainerBuildInputsConfined(named.devcontainerDir)) {
-          // Held before the lookup, as below, so collection cannot remove it in between.
-          await this.opts.imageReferences?.reserve(project.id, named.derivedTag);
-        }
+        const confined = devcontainerBuildInputsConfined(named.devcontainerDir);
+        // Held before the lookup, as below, so collection cannot remove it in between.
+        if (confined) await this.opts.imageReferences?.reserve(project.id, named.derivedTag);
         if (
-          devcontainerBuildInputsConfined(named.devcontainerDir) &&
-          (await this.opts.docker.imageExists(named.derivedTag))
+          confined &&
+          (protectedBuild
+            ? await recordedImageCurrent(this.opts.docker, this.opts.db, project.id, named)
+            : await this.opts.docker.imageExists(named.derivedTag))
         ) {
           return {
             imageRef: named.derivedTag,

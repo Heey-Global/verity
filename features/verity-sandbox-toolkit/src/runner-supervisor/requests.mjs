@@ -43,6 +43,7 @@ import {
   sessionHomeRequest,
   withFinalCacheAdmission,
 } from './turns.mjs';
+import { scheduleTurnRetention, turnRetentionReports } from './turn-retention.mjs';
 
 export async function reclaimPackageCachesPage(runtimeDir, request) {
   const fingerprint = JSON.stringify([request.sessionIds, request.maxBytes]);
@@ -265,6 +266,11 @@ export async function handleSupervisorRequest(
         // broker starts such a run only behind a connector that tunnels to the Safe.
         // The Server offers placeholders only to a Sandbox that reports this.
         secretPlaceholderVersion: 1,
+        // Counters of the last settled-turn retention pass (turn-retention.mjs),
+        // absent until one has run.
+        ...(turnRetentionReports.has(runtimeDir)
+          ? { turnRetention: turnRetentionReports.get(runtimeDir) }
+          : {}),
       };
     case 'prepare-session-home':
       return await sessionHomeRequest('prepare-session-home', request.sessionId, request);
@@ -671,7 +677,12 @@ export async function runSupervisor(options = {}) {
     await singleton.release();
     throw error;
   }
+  const stopTurnRetention =
+    options.turnRetention === false
+      ? () => undefined
+      : scheduleTurnRetention(runtimeDir, options.turnRetention ?? {});
   const close = async () => {
+    stopTurnRetention();
     await turnAdopter.close();
     await turnStarter.close();
     for (const socket of connections) socket.destroy();

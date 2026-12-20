@@ -1,3 +1,5 @@
+import { recoveryResults } from './recovery-witness.js';
+import { unprovenRemovals } from './unproven-dependencies.js';
 import { historySchema } from './storage-history.js';
 import { runnerEvidenceCoverage, evidenceSchema } from './storage-evidence.js';
 import { attributionSchema } from './data-volume-attribution.js';
@@ -151,7 +153,32 @@ const buildStorageReservationSchema = z
     reason: z.string().max(200),
   })
   .strict();
+const count = z.number().int().nonnegative();
+const maintenanceSchema = z.object({
+  containerdLeases: z
+    .object({
+      observedAt: z.string(),
+      state: z.enum(['complete', 'unavailable', 'failed']),
+      leases: count,
+      unlabeled: count,
+      oldestUnlabeledAt: z.string().nullable(),
+      deleted: count,
+      snapshots: count.nullable(),
+      error: z.string().max(300).nullable(),
+      dryRun: z.boolean(),
+    })
+    .nullable(),
+  runnerFrames: z.object({
+    lastRunAt: z.string().nullable(),
+    lastDeletedRows: count,
+    lastPrunedTurns: count,
+    totalDeletedRows: count,
+    walkedToEnd: z.boolean(),
+    lastError: z.string().max(200).nullable(),
+  }),
+});
 const storageReclamationSchema = z.object({
+  maintenance: maintenanceSchema.nullable().optional(),
   history: historySchema.optional(),
   evidence: evidenceSchema.optional(),
   accounting: z.string().max(300),
@@ -192,7 +219,13 @@ const storageReclamationSchema = z.object({
             imageId: z.string(),
             containers: z.array(z.string()).max(100),
             reason: z
-              .enum(['stopped-container', 'generation', 'project-reference', 'recent-untagged'])
+              .enum([
+                'stopped-container',
+                'generation',
+                'project-reference',
+                'recent-untagged',
+                'unproven-untagged',
+              ])
               .optional(),
             refs: z.array(z.string()).max(10).optional(),
             size: number.optional(),
@@ -287,6 +320,8 @@ const storageReclamationSchema = z.object({
             .max(100),
         })
         .optional(),
+      recoveryAssessment: recoveryResults.optional(),
+      unprovenRemovals: unprovenRemovals.optional(),
       recoveryHolds: z
         .object({
           count: number,

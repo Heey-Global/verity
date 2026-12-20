@@ -97,6 +97,16 @@ const complete = () => {
         fs.chmodSync(path.join(file,'cli.js'),0o755);
         fs.mkdirSync('node_modules/.bin',{recursive:true});
         fs.symlinkSync('../private/cli.js','node_modules/.bin/private');
+        // A command the manifest declares without a .bin link (as when another
+        // package owns the name), and a native executable npm never links: only
+        // the former is a command target.
+        const manifest = JSON.parse(fs.readFileSync(path.join(file, 'package.json'), 'utf8'));
+        fs.writeFileSync(path.join(file, 'package.json'), JSON.stringify({...manifest,bin:{private:'cli.js',shadowed:'shadowed.js'}}));
+        fs.writeFileSync(path.join(file,'shadowed.js'),'// shadowed cli');
+        fs.chmodSync(path.join(file,'shadowed.js'),0o755);
+        fs.mkdirSync(path.join(file,'vendor'),{recursive:true});
+        fs.writeFileSync(path.join(file,'vendor','native'),'native binary');
+        fs.chmodSync(path.join(file,'vendor','native'),0o755);
       }
     }
   }

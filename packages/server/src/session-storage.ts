@@ -1,5 +1,7 @@
+import type { RecoveryResults } from './recovery-witness.js';
 import { deferOrphans, scanOrphans } from './session-storage-orphans.js';
 import {
+  regenerableOutput,
   dryRunSnapshot,
   linksOnly,
   summarizePass,
@@ -14,8 +16,7 @@ import {
   saveSweep,
 } from './session-storage-checkpoint.js';
 import {
-  usage,
-  verifyProof,
+  recoveryInspector,
   readProof,
   witness,
   latestProofs,
@@ -38,6 +39,7 @@ import {
   reclaimPreservedDependencies,
 } from './preserved-dependencies.js';
 import { shareDependencyFiles } from './dependency-sharing.js';
+import { verifyMissingReference, type UnprovenRemovals } from './unproven-dependencies.js';
 import { createHash } from 'node:crypto';
 import { lstat, open, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
@@ -109,7 +111,10 @@ export interface SessionStorageReport {
   cycle?: SessionStorageCycle;
   inventoryProofs?: InventoryObservation[];
   recoveryHolds?: RecoveryHolds;
+  recoveryAssessment?: RecoveryResults;
   dependencyCopies?: DependencyCopyObservation[];
+  /** Trees removed after the retention because no original could prove them redundant. */
+  unprovenRemovals?: UnprovenRemovals;
   observedAt: string;
   /** Set once a pass has visited every project; absent while running or after a cut-short pass. */
   completed?: boolean;
@@ -229,28 +234,7 @@ export function storageHold(input: {
   return local > 0 || publicShare ? 'Public preview is active' : undefined;
 }
 
-/** Ignored paths a build or install recreates from tracked sources. Anything
- *  else ignored (an `.env`, local notes, data) still keeps a worktree. */
-const REGENERABLE_DIRECTORIES = new Set([
-  'node_modules',
-  'dist',
-  'build',
-  'coverage',
-  '.turbo',
-  '.next',
-  '.nuxt',
-  '.vite',
-  '.cache',
-  '.expo',
-]);
-export function regenerableOutput(path: string): boolean {
-  if (path.endsWith('.tsbuildinfo')) return true;
-  return path
-    .split('/')
-    .slice(0, -1)
-    .some((part) => REGENERABLE_DIRECTORIES.has(part));
-}
-
+export { regenerableOutput } from './session-storage-usage.js';
 export class SessionStorage {
   onPass?: () => void;
   private endCoverage: (() => void) | undefined;
@@ -281,6 +265,8 @@ export class SessionStorage {
       checkpoint?: string;
       sessionBudget?: number;
       proofs?: ProofConfig;
+      /** Where removals of dependency trees without a provable original are logged. */
+      removalLogs?: string;
       listProjects: () => Promise<ProjectRecord[]>;
       listSessions: () => Promise<SessionRecord[]>;
       activity: (id: string) => Promise<number | null>;
@@ -629,6 +615,7 @@ export class SessionStorage {
               this.priorProofs,
               this.proofsTruncated,
               this.deps,
+              report.recoveryAssessment,
             );
             if (result === 'partial') {
               this.cycle = undefined;
@@ -679,6 +666,9 @@ export class SessionStorage {
     report.cycle = { ...cycle };
     this.cycle = report.completed ? undefined : cycle;
   }
+  get resumeDelay() {
+    return this.continuation ? (this.deps.continueAfterMs ?? CONTINUE_AFTER) : null;
+  }
   private scheduleContinuation(): void {
     const delay = this.deps.continueAfterMs ?? CONTINUE_AFTER;
     if (delay <= 0 || this.continuation !== undefined) return;
@@ -705,6 +695,8 @@ export class SessionStorage {
       usageComplete: false,
       dryRun: this.deps.dryRun ?? false,
     };
+    if (this.cycle && this.lastReport?.recoveryAssessment)
+      report.recoveryAssessment = structuredClone(this.lastReport.recoveryAssessment);
     this.activeReport = report;
     const checkpoint = this.deps.checkpoint;
     if (checkpoint && !this.restored) {
@@ -713,6 +705,8 @@ export class SessionStorage {
         const saved = await restoreSweep(checkpoint, this.deps);
         if (saved) {
           this.cycle = saved.cycle;
+          if (saved.cycle && saved.recoveryAssessment)
+            report.recoveryAssessment = saved.recoveryAssessment;
           this.proofsTruncated = saved.proofsTruncated ?? false;
           this.priorProofs = saved.proofs ?? [];
           this.projectCursor = saved.project;
@@ -846,6 +840,7 @@ export class SessionStorage {
                       now - latest >= WEEK,
                       now - latest >= IDLE_DEPENDENCIES,
                       mutate === this.deps.mutate,
+                      latest,
                     ),
                   );
                   if (report.worktreesRetired.length > retired)
@@ -988,6 +983,7 @@ export class SessionStorage {
     signal: AbortSignal,
     idleDependencies: boolean,
     confirm: () => Promise<void>,
+    idleSince?: number,
   ): Promise<void> {
     // Separate steps: a preserved copy that fails must not keep the private
     // installation of an idle session in place, nor the other way round.
@@ -996,7 +992,7 @@ export class SessionStorage {
       // An idle session gives its installation up; an active one shares it.
       async () => {
         if (idleDependencies)
-          await this.removeIdleDependencies(root, path, git, report, signal, confirm);
+          await this.removeIdleDependencies(root, path, git, report, signal, confirm, idleSince);
         else
           report.sharedDependencyBytes += (
             await shareDependencyFiles(root, path, signal, this.deps.dryRun)
@@ -1023,6 +1019,7 @@ export class SessionStorage {
     retireWorktree = true,
     idleDependencies = false,
     exclusive = false,
+    idleSince?: number,
   ): Promise<void> {
     const root = await this.safeRoot(project, path);
     const firstRemoval = report.dependenciesRemoved.length;
@@ -1065,6 +1062,7 @@ export class SessionStorage {
           )
             throw new Error('Dependency activity or owner changed');
         },
+        idleSince,
       );
       if (!(await exists(path))) return;
       const holds = report.blockers.slice(firstBlocker).map((hold) => ({
@@ -1162,11 +1160,13 @@ export class SessionStorage {
       signal,
       this.passStartedAt,
       this.deps.dryRun,
+      recoveryInspector(this.deps.proofs, root, path, signal, report),
+      this.deps.removalLogs,
     );
   }
-  /** Idle age permits comparison, never deletion of unknown package edits.
-   *  Only a byte-identical reference permits removing a private installation;
-   *  tracked files and symlinked roots remain protected. */
+  /** Idle age permits comparison. A byte-identical reference or proof removes a
+   *  private installation; one whose original and proof are both gone goes only
+   *  after the logged retention. Tracked files and symlinked roots stay. */
   private async removeIdleDependencies(
     root: string,
     path: string,
@@ -1174,6 +1174,7 @@ export class SessionStorage {
     report: SessionStorageReport,
     signal: AbortSignal,
     confirm: () => Promise<void>,
+    idleSince?: number,
   ): Promise<void> {
     if (!(await exists(path))) return;
     const modules = join(path, 'node_modules');
@@ -1220,45 +1221,26 @@ export class SessionStorage {
     }
     let bytes: number;
     if (missing && reference === central) {
-      const observation: InventoryObservation = {
-        path: modules,
+      // The named inventory is gone: a proof may vouch for the tree, else it
+      // goes after the retention (unproven-dependencies.ts).
+      const verified = await verifyMissingReference(report, this.deps.proofs, {
+        root,
+        logs: this.deps.removalLogs,
+        modules,
         identity,
-        reason: 'unverified',
-        usage: usage(),
-      };
-      (report.inventoryProofs ??= []).push(observation);
-      const config = this.deps.proofs;
-      if (!config) throw new Error('Dependency reference missing, comparison unavailable');
-      try {
-        bytes = await verifyProof(
-          config,
-          root,
-          modules,
-          identity,
-          signal,
-          observation.usage,
-          async () => {
-            if (config.mode !== 'enforce') return;
-            await confirm();
-            if (
-              (await matchesGeneration(central, receipt?.generation)) ||
-              (await git(['-C', path, 'ls-files', '-z', '--', 'node_modules'])).trim()
-            )
-              throw new Error('Dependency comparison inputs changed');
-          },
-        );
-      } catch (error) {
-        observation.reason =
-          error instanceof Error && error.message === 'Dependency contents changed'
-            ? 'different'
-            : 'unverified';
-        throw new Error('Dependency reference missing, no matching trusted proof', {
-          cause: error,
-        });
-      }
-      observation.reason = 'verified';
-      if (config.mode !== 'enforce')
-        throw new Error('Dependency proof verified in observation mode');
+        idleSince,
+        reference: (await exists(rootModules)) ? rootModules : undefined,
+        now: this.passStartedAt,
+        signal,
+        dryRun: this.deps.dryRun ?? false,
+        rootStat: stat,
+        confirm,
+        inputsChanged: async () =>
+          (await matchesGeneration(central, receipt?.generation)) ||
+          (await git(['-C', path, 'ls-files', '-z', '--', 'node_modules'])).trim() !== '',
+      });
+      if (verified === undefined) return;
+      bytes = verified;
     } else {
       if (!(await exists(reference)))
         throw new Error('Private dependency reference is unavailable');

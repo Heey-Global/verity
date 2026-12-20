@@ -1,5 +1,6 @@
 import type { Kysely } from 'kysely';
 import type { Database } from '@verity/store';
+import { recordedDevcontainerBuildImageIds } from './devcontainer-build-records.js';
 import { devcontainerImageTag } from './provisioner.js';
 
 /** One active Server owns each project Engine. Persisted project selections survive
@@ -10,6 +11,9 @@ import { devcontainerImageTag } from './provisioner.js';
 export interface DerivedImageSnapshot {
   refs: ReadonlySet<string>;
   repositories: ReadonlySet<string>;
+  /** Image IDs the Server recorded as its own devcontainer builds. Proves an
+   *  untagged image (its tag moved to a rebuild) is Verity's to collect. */
+  builtImageIds?: ReadonlySet<string> | undefined;
 }
 export class DerivedImageReferences {
   private readonly held = new Map<string, Set<string>>();
@@ -48,7 +52,11 @@ export class DerivedImageReferences {
       const projects = await this.readProjects();
       const refs = new Set(projects.refs);
       for (const held of this.held.values()) for (const ref of held) refs.add(ref);
-      return run({ refs, repositories: projects.repositories });
+      return run({
+        refs,
+        repositories: projects.repositories,
+        ...(projects.builtImageIds === undefined ? {} : { builtImageIds: projects.builtImageIds }),
+      });
     });
   }
 }
@@ -63,7 +71,11 @@ export function createProjectImageReferences(db: Kysely<Database>): DerivedImage
       .select(['image_ref', 'image_override_ref', 'owner', 'repo', 'state'])
       .where('hidden_at', 'is', null)
       .execute();
+    // Unreadable build records only withhold proof, so untagged builds stay put;
+    // they must not stop collection of everything else.
+    const builtImageIds = await recordedDevcontainerBuildImageIds(db).catch(() => undefined);
     return {
+      builtImageIds,
       refs: new Set(
         projects.flatMap((project) =>
           [

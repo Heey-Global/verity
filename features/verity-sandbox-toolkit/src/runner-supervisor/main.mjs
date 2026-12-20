@@ -36,6 +36,12 @@ export {
 } from './turn-state.mjs';
 export { createTurnAdopter, createTurnStarter, listTurns } from './turns.mjs';
 export { handleSupervisorRequest, probeSupervisor, runSupervisor } from './requests.mjs';
+export {
+  TURN_RETENTION_MS,
+  retainSettledTurns,
+  scheduleTurnRetention,
+  turnRetentionReports,
+} from './turn-retention.mjs';
 
 const invokedPath = process.argv[1] === undefined ? undefined : resolve(process.argv[1]);
 if (invokedPath === fileURLToPath(import.meta.url)) {

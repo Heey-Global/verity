@@ -127,6 +127,12 @@ interface RunnerRuntime {
 export class RunnerCacheStorage {
   onPass?: () => void;
   private flight: Promise<void> | undefined;
+  scope: { done: string[]; open: string[] } | undefined;
+  checkpointFailed = false;
+  private resumeAt = 0;
+  get resumeDelay() {
+    return this.continuationTimer ? Math.max(1, this.resumeAt - Date.now()) : null;
+  }
   private report: RunnerObservation | undefined;
   private readonly maxBytes: number;
   private restored = false;
@@ -175,6 +181,7 @@ export class RunnerCacheStorage {
     this.flight = this.collect().finally(() => {
       this.flight = undefined;
       if (!this.stopped && this.pendingProjects.size > 0 && this.continuationTimer === undefined) {
+        this.resumeAt = Date.now() + 1000;
         this.continuationTimer = setTimeout(() => {
           this.continuationTimer = undefined;
           void this.runOnce().catch(() => undefined);
@@ -203,6 +210,7 @@ export class RunnerCacheStorage {
     const coverage: NonNullable<RunnerObservation['coverage']> = {
       endedAt: report.observedAt,
       visited: 0,
+      deferred: 0,
       pending: null,
       retried: 0,
       interrupted: false,
@@ -211,10 +219,15 @@ export class RunnerCacheStorage {
       omitted: 0,
       retryAfter: [],
     };
+    this.scope = undefined;
+    const remaining = new Set<string>(),
+      done: string[] = [];
     const publish = () => {
+      if (coverage.total !== undefined && coverage.total === remaining.size + done.length)
+        this.scope = { done, open: [...remaining] };
       coverage.endedAt = new Date(now()).toISOString();
       coverage.cursor = this.nextProject ? evidenceId(this.nextProject) : null;
-      for (const [project, retry] of this.retries) {
+      for (const [project, retry] of [...this.retries].sort((a, b) => a[1].after - b[1].after)) {
         if (coverage.retryAfter.length >= 100) break;
         coverage.retryAfter.push({
           project: evidenceId(project),
@@ -229,6 +242,7 @@ export class RunnerCacheStorage {
       report.legacyBytes = null;
       if (report.blockers.length < 100) report.blockers.push(reason);
     };
+    this.checkpointFailed = false;
     const checkpoint = this.deps.checkpoint;
     if (checkpoint && !this.restored) {
       try {
@@ -236,6 +250,7 @@ export class RunnerCacheStorage {
         this.nextProject = saved?.next;
         for (const id of saved?.pending ?? []) this.pendingProjects.add(id);
       } catch {
+        this.checkpointFailed = true;
         incomplete('Runner cache checkpoint unavailable; caches retained.');
         try {
           await saveRunnerQueue(checkpoint, undefined, new Set());
@@ -250,7 +265,7 @@ export class RunnerCacheStorage {
     }
     try {
       const runtimes = await this.deps.listRuntimes();
-      coverage.pending = runtimes.length;
+      coverage.total = coverage.pending = runtimes.length;
       if (runtimes.length > MAX_RUNTIMES) {
         incomplete(
           'Runner cache inventory exceeds the per-pass runtime limit; remaining caches retained.',
@@ -269,6 +284,8 @@ export class RunnerCacheStorage {
               !duplicates.has(projectId) && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(projectId),
           )
           .sort((a, b) => a.projectId.localeCompare(b.projectId));
+        if (ordered.length <= MAX_RUNTIMES)
+          for (const r of ordered) remaining.add(evidenceId(r.projectId));
         if (ordered.length !== runtimes.length)
           incomplete('Runner cache inventory has ambiguous project ownership; caches retained.');
         const start =
@@ -326,6 +343,7 @@ export class RunnerCacheStorage {
           }
           const retry = this.retries.get(runtime.projectId);
           if (retry && retry.after > now()) {
+            coverage.deferred = (coverage.deferred ?? 0) + 1;
             incomplete(
               `Project ${runtime.projectId}: runner cache maintenance retry deferred until ${new Date(retry.after).toISOString()}; caches retained where unverified.`,
             );
@@ -366,7 +384,11 @@ export class RunnerCacheStorage {
               this.pendingProjects.delete(runtime.projectId);
               this.livePending.delete(runtime.projectId);
             }
-            if (!response.maintenancePending) coverage.pending--;
+            if (!response.maintenancePending) {
+              coverage.pending--;
+              const key = evidenceId(runtime.projectId);
+              if (remaining.delete(key)) done.push(key);
+            }
             rememberRunnerSample(coverage, {
               project: evidenceId(runtime.projectId),
               sharedBytes: project.sharedBytes,
@@ -455,9 +477,12 @@ export class RunnerCacheStorage {
     if (checkpoint && this.restored) {
       try {
         await saveRunnerQueue(checkpoint, this.nextProject, this.pendingProjects);
-        if (this.pendingProjects.size > MAX_RUNTIMES)
+        if (this.pendingProjects.size > MAX_RUNTIMES) {
+          this.checkpointFailed = true;
           incomplete('Runner cache checkpoint pending list truncated; rotation preserved.');
+        }
       } catch {
+        this.checkpointFailed = true;
         incomplete('Cannot save runner cache checkpoint.');
       }
     }

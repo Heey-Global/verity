@@ -45,6 +45,10 @@ import type { DerivedImageReferences, DerivedImageSnapshot } from './derived-ima
  *     previous generation for rollback, then retires older unused releases. An
  *     untagged image is collectable only when its OCI source label still proves
  *     that it came from this repository.
+ *  6. **Untagged devcontainer builds.** A rebuild under an unchanged derived tag
+ *     moves the tag and leaves the previous build untagged, so (1) no longer sees
+ *     it. Such an image is collectable only when the Server's build record names
+ *     its image ID.
  *
  * Design notes:
  *  - The policy decisions are PURE functions ({@link planImageSweep},
@@ -54,7 +58,8 @@ import type { DerivedImageReferences, DerivedImageSnapshot } from './derived-ima
  *    daemon. {@link runDockerGc} is the thin impure shell around them.
  *  - Deletion is deliberately narrow. Images must carry a
  *    {@link DEVCONTAINER_IMAGE_PREFIX} tag, belong to an official Verity release
- *    repository, or carry Verity's OCI source label; anonymous volumes must be
+ *    repository, carry Verity's OCI source label, or have an image ID the
+ *    Server recorded as its own devcontainer build; anonymous volumes must be
  *    dangling AND carry the daemon's anonymous label AND have a daemon-generated
  *    64-hex name;
  *    builder volumes must be dangling AND match the `buildx_buildkit_builder-*
@@ -330,12 +335,15 @@ export interface ImageSweepPlan {
   ref: string;
   imageId: string;
   size: number;
+  /** An untagged image the Server recorded as its own devcontainer build. */
+  devcontainerBuild?: true;
 }
 
 /**
  * Decide which devcontainer image tags to retire.
  *
- * Only tags under {@link DEVCONTAINER_IMAGE_PREFIX} are considered. Within each
+ * Only tags under {@link DEVCONTAINER_IMAGE_PREFIX} are considered, plus untagged
+ * images proven to be Verity releases or Verity devcontainer builds. Within each
  * visible repository the newest `keepPerRepo` generations survive; deleted
  * repositories retain only references. Project selections and reservations are
  * protected independently of retention, as is any image a
@@ -350,7 +358,13 @@ export function planImageSweep(input: ImageSweepInput): ImageSweepPlan[] {
 }
 
 /** Why the sweep kept a managed image that no container references. */
-type RetainedImageReason = 'generation' | 'project-reference' | 'recent-untagged';
+type RetainedImageReason =
+  | 'generation'
+  | 'project-reference'
+  | 'recent-untagged'
+  /** Untagged, and nothing proves Verity built it: neither Verity's OCI source
+   *  label nor a Server build record. Never collected. */
+  | 'unproven-untagged';
 
 export interface RetainedImage {
   imageId: string;
@@ -477,26 +491,42 @@ export function planImageRetention(input: ImageSweepInput): {
     }
   }
 
-  const cutoffSeconds =
-    ((input.now ?? Date.now()) - (input.untaggedReleaseImageMinAgeMs ?? 24 * 60 * 60_000)) / 1000;
+  const nowMs = input.now ?? Date.now();
+  const releaseCutoffSeconds =
+    (nowMs - (input.untaggedReleaseImageMinAgeMs ?? 24 * 60 * 60_000)) / 1000;
+  // A rebuild of an unchanged devcontainer moves its tag to the new image and
+  // leaves the previous build untagged, out of reach of the per-repository
+  // grouping above. Observed: three such 8 GB builds of one project in six hours.
+  // Only the Server's own build record proves such an image is Verity's: a tag is
+  // gone by definition, and a label is something anyone with daemon access can
+  // set. The hour matches the unselected-generation window.
+  const devcontainerCutoffSeconds = (nowMs - UNSELECTED_GENERATION_MIN_AGE_MS) / 1000;
   for (const image of input.images) {
     if (image.repoTags.length > 0 || image.repoDigests.length > 0) continue;
-    if (
-      image.labels['org.opencontainers.image.source']?.toLowerCase() !==
-      VERITY_IMAGE_SOURCE.toLowerCase()
-    ) {
+    const release =
+      image.labels['org.opencontainers.image.source']?.toLowerCase() ===
+      VERITY_IMAGE_SOURCE.toLowerCase();
+    const devcontainerBuild =
+      !release && input.projectImages?.builtImageIds?.has(image.id) === true;
+    if (!release && !devcontainerBuild) {
+      retain(image, 'unproven-untagged', []);
       continue;
     }
     if (protectedImage(image)) {
       retain(image, 'project-reference', []);
       continue;
     }
-    if (image.created > cutoffSeconds) {
+    if (image.created > (release ? releaseCutoffSeconds : devcontainerCutoffSeconds)) {
       retain(image, 'recent-untagged', []);
       continue;
     }
     if (plan.some((entry) => entry.imageId === image.id)) continue;
-    plan.push({ ref: image.id, imageId: image.id, size: image.size });
+    plan.push({
+      ref: image.id,
+      imageId: image.id,
+      size: image.size,
+      ...(devcontainerBuild ? { devcontainerBuild: true as const } : {}),
+    });
   }
   // An image retired under one ref (e.g. its release repository) is not retained.
   const planned = new Set(plan.map((entry) => entry.imageId));
@@ -764,6 +794,7 @@ export async function runDockerGc(
           (i) =>
             stopped.some((c) => c.imageId === i.id) &&
             (i.labels['org.opencontainers.image.source'] === VERITY_IMAGE_SOURCE ||
+              projectImages?.builtImageIds?.has(i.id) === true ||
               [...i.repoTags, ...i.repoDigests].some(
                 (ref) =>
                   ref.startsWith(DEVCONTAINER_IMAGE_PREFIX) ||
@@ -849,7 +880,7 @@ export async function runDockerGc(
             }
             if (completeUsage) report.exclusiveImageLayerBytes = exclusiveBytes;
             else delete report.exclusiveImageLayerBytes;
-            if (entry.ref.startsWith(DEVCONTAINER_IMAGE_PREFIX)) {
+            if (entry.ref.startsWith(DEVCONTAINER_IMAGE_PREFIX) || entry.devcontainerBuild) {
               // The image is gone either way; a failed report is not a failed removal.
               try {
                 await deps.onProjectImageRemoved?.({ ref: entry.ref, imageId: entry.imageId });

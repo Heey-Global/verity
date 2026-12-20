@@ -68,6 +68,7 @@ export function createEmbeddedSessionStorage(ctx: {
           ...(dataVolumeRoot
             ? {
                 checkpoint: join(dataVolumeRoot, 'session-storage-cycle.json'),
+                removalLogs: join(dataVolumeRoot, 'dependency-removals'),
                 proofs: {
                   directory: join(dataVolumeRoot, 'dependency-proofs'),
                   mode:

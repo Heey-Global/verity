@@ -1315,8 +1315,8 @@ async function cancelExplainsSettlement(runtimeDir, turnId) {
 // features/verity-sandbox-toolkit/src/runner-supervisor/turns.mjs
 import { spawn as spawn3 } from "node:child_process";
 import { createConnection as createConnection3 } from "node:net";
-import { lstat as lstat3, mkdir as mkdir2, readdir } from "node:fs/promises";
-import { join as join4 } from "node:path";
+import { lstat as lstat4, mkdir as mkdir2, readdir as readdir2 } from "node:fs/promises";
+import { join as join5 } from "node:path";
 
 // features/verity-sandbox-toolkit/src/spawn-broker/capacity-leases.mjs
 var UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -1328,15 +1328,244 @@ function validateCapacityLeaseRequest(request) {
 // features/verity-sandbox-toolkit/src/runner-supervisor/requests.mjs
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { createConnection as createConnection2, createServer } from "node:net";
-import { chmod as chmod2, opendir, rm as rm3 } from "node:fs/promises";
-import { join as join3 } from "node:path";
+import { chmod as chmod2, opendir as opendir2, rm as rm4 } from "node:fs/promises";
+import { join as join4 } from "node:path";
 import { setImmediate } from "node:timers";
+
+// features/verity-sandbox-toolkit/src/runner-supervisor/turn-retention.mjs
+import { lstat as lstat3, opendir, readdir, rename as rename2, rm as rm3 } from "node:fs/promises";
+import { join as join3 } from "node:path";
+var TURN_RETENTION_MS = 7 * 24 * 60 * 6e4;
+var TURN_RETENTION_MAX_REMOVALS = 64;
+var TURN_RETENTION_MAX_INSPECTED = 512;
+var TURN_RETENTION_INTERVAL_MS = 60 * 6e4;
+var TURN_RETENTION_INITIAL_DELAY_MS = 10 * 6e4;
+var MEASURE_MAX_ENTRIES = 1e5;
+var TURN_MAX_TOP_LEVEL_ENTRIES = 1024;
+var RETIRED_PREFIX = ".retired-";
+var COUNT_CAP = 1e6;
+var turnRetentionReports = /* @__PURE__ */ new Map();
+var cursors = /* @__PURE__ */ new Map();
+var inFlight = /* @__PURE__ */ new Map();
+function emptyReport() {
+  return {
+    completedAt: 0,
+    inspected: 0,
+    removed: 0,
+    bytesFreed: 0,
+    // True once the walk reached the end of the turn list in this pass.
+    wrapped: false,
+    skipped: {
+      unsettled: 0,
+      recent: 0,
+      missingState: 0,
+      invalidState: 0,
+      lockHeld: 0,
+      busy: 0,
+      failed: 0
+    }
+  };
+}
+function bump(report, key) {
+  report.skipped[key] = Math.min(COUNT_CAP, report.skipped[key] + 1);
+}
+async function measureTree(path, budget) {
+  let stats;
+  try {
+    stats = await lstat3(path);
+  } catch {
+    return 0;
+  }
+  if (--budget.entries < 0) return 0;
+  let bytes = typeof stats.blocks === "number" ? stats.blocks * 512 : stats.size;
+  if (!stats.isDirectory() || stats.isSymbolicLink()) return bytes;
+  let names;
+  try {
+    names = await readdir(path);
+  } catch {
+    return bytes;
+  }
+  for (const name of names) {
+    if (budget.entries <= 0) break;
+    bytes += await measureTree(join3(path, name), budget);
+  }
+  return bytes;
+}
+async function removeTree(path) {
+  const bytes = await measureTree(path, { entries: MEASURE_MAX_ENTRIES });
+  await rm3(path, { recursive: true, force: true });
+  return bytes;
+}
+async function newestChange(turnDir) {
+  let newest = (await lstat3(turnDir)).mtimeMs;
+  const directory = await opendir(turnDir);
+  let entries = 0;
+  try {
+    for await (const entry of directory) {
+      if (++entries > TURN_MAX_TOP_LEVEL_ENTRIES) return void 0;
+      const stats = await lstat3(join3(turnDir, entry.name)).catch(() => void 0);
+      if (stats !== void 0) newest = Math.max(newest, stats.mtimeMs);
+    }
+  } finally {
+    await directory.close().catch(() => void 0);
+  }
+  return newest;
+}
+function admissionBusy(runtimeDir) {
+  return activeCacheClaims.has(runtimeDir) || cacheFinalAdmissions.has(runtimeDir) || cacheScans.has(runtimeDir);
+}
+async function retireTurn(runtimeDir, turnId, now, retentionMs) {
+  let state;
+  try {
+    state = await readTurnState(runtimeDir, turnId);
+  } catch {
+    return "invalidState";
+  }
+  if (state === void 0) return "missingState";
+  if (state.status !== "settled") return "unsettled";
+  const turnDir = join3(runtimeDir, "turns", turnId);
+  if (now - state.updatedAt < retentionMs) return "recent";
+  let newest;
+  try {
+    newest = await newestChange(turnDir);
+  } catch {
+    return "failed";
+  }
+  if (newest === void 0) return "failed";
+  if (now - newest < retentionMs) return "recent";
+  if (admissionBusy(runtimeDir)) return "busy";
+  const lockPath = join3(turnDir, "worker.lock");
+  let lock;
+  try {
+    const exists = await lstat3(lockPath).then(
+      () => true,
+      (error) => {
+        if (error?.code === "ENOENT") return false;
+        throw error;
+      }
+    );
+    if (exists) lock = await acquireFileLock(lockPath);
+  } catch (error) {
+    return isLockBusy(error) ? "lockHeld" : "failed";
+  }
+  let release = () => void 0;
+  try {
+    if (admissionBusy(runtimeDir)) return "busy";
+    const barrier = new Promise((resolveBarrier) => {
+      release = resolveBarrier;
+    });
+    cacheFinalAdmissions.set(runtimeDir, barrier);
+    try {
+      let current;
+      try {
+        current = await readTurnState(runtimeDir, turnId);
+      } catch {
+        return "invalidState";
+      }
+      if (current?.status !== "settled") return "unsettled";
+      if (current.startCommandId !== state.startCommandId || current.updatedAt !== state.updatedAt)
+        return "recent";
+      const retired = join3(runtimeDir, "turns", `${RETIRED_PREFIX}${turnId}`);
+      await rm3(retired, { recursive: true, force: true });
+      await rename2(turnDir, retired);
+      return { retired };
+    } finally {
+      if (cacheFinalAdmissions.get(runtimeDir) === barrier) cacheFinalAdmissions.delete(runtimeDir);
+      release();
+    }
+  } catch {
+    return "failed";
+  } finally {
+    await lock?.close().catch(() => void 0);
+  }
+}
+async function retentionPass(runtimeDir, options) {
+  const now = options.now ?? Date.now();
+  const retentionMs = options.retentionMs ?? TURN_RETENTION_MS;
+  const maxRemovals = options.maxRemovals ?? TURN_RETENTION_MAX_REMOVALS;
+  const maxInspected = options.maxInspected ?? TURN_RETENTION_MAX_INSPECTED;
+  const report = emptyReport();
+  const turnsDir = join3(runtimeDir, "turns");
+  let names;
+  try {
+    names = await readdir(turnsDir);
+  } catch (error) {
+    if (error?.code !== "ENOENT") report.skipped.failed = 1;
+    names = [];
+  }
+  for (const name of names) {
+    if (report.removed >= maxRemovals) break;
+    if (!name.startsWith(RETIRED_PREFIX) || !SAFE_ID.test(name.slice(RETIRED_PREFIX.length)))
+      continue;
+    try {
+      report.bytesFreed += await removeTree(join3(turnsDir, name));
+      report.removed++;
+    } catch {
+      bump(report, "failed");
+    }
+  }
+  const turnIds = names.filter((name) => SAFE_ID.test(name)).sort();
+  const cursor = cursors.get(runtimeDir) ?? "";
+  let start = turnIds.findIndex((turnId) => turnId > cursor);
+  if (start < 0) start = 0;
+  let index = start;
+  for (; index < turnIds.length; index++) {
+    if (report.inspected >= maxInspected || report.removed >= maxRemovals) break;
+    const turnId = turnIds[index];
+    report.inspected++;
+    const outcome = await retireTurn(runtimeDir, turnId, now, retentionMs);
+    if (typeof outcome === "string") {
+      bump(report, outcome);
+      continue;
+    }
+    try {
+      report.bytesFreed += await removeTree(outcome.retired);
+    } catch {
+    }
+    report.removed++;
+  }
+  report.wrapped = index >= turnIds.length;
+  if (report.wrapped) cursors.delete(runtimeDir);
+  else cursors.set(runtimeDir, turnIds[index - 1] ?? cursor);
+  report.completedAt = Date.now();
+  turnRetentionReports.set(runtimeDir, report);
+  return report;
+}
+function retainSettledTurns(runtimeDir, options = {}) {
+  const running = inFlight.get(runtimeDir);
+  if (running !== void 0) return running;
+  const pass = retentionPass(runtimeDir, options).finally(() => inFlight.delete(runtimeDir));
+  inFlight.set(runtimeDir, pass);
+  return pass;
+}
+function scheduleTurnRetention(runtimeDir, options = {}) {
+  const intervalMs = options.intervalMs ?? TURN_RETENTION_INTERVAL_MS;
+  let stopped = false;
+  let timer;
+  const arm = (delay) => {
+    if (stopped) return;
+    timer = setTimeout(() => {
+      void retainSettledTurns(runtimeDir).then((report) => {
+        if (report.removed > 0 || report.skipped.failed > 0)
+          logTelemetry({ event: "turn-retention", ...report });
+      }).catch(() => void 0).finally(() => arm(intervalMs));
+    }, delay);
+    timer.unref?.();
+  };
+  arm(options.initialDelayMs ?? TURN_RETENTION_INITIAL_DELAY_MS);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+
+// features/verity-sandbox-toolkit/src/runner-supervisor/requests.mjs
 async function reclaimPackageCachesPage(runtimeDir, request) {
   const fingerprint = JSON.stringify([request.sessionIds, request.maxBytes]);
   let scan = cacheScans.get(runtimeDir);
   if (request.scanId === void 0) {
     if (scan) await closeCacheScan(runtimeDir, scan);
-    const directory = await opendir(join3(runtimeDir, "turns")).catch((error) => {
+    const directory = await opendir2(join4(runtimeDir, "turns")).catch((error) => {
       if (error.code === "ENOENT") return void 0;
       throw cacheMaintenanceFailure("turn-inventory-unavailable");
     });
@@ -1496,7 +1725,10 @@ async function handleSupervisorRequest(runtimeDir, runnerInstanceId, request, tu
         // Placeholder runs (ADR 0036): this supervisor forwards `egressProxy`, and its
         // broker starts such a run only behind a connector that tunnels to the Safe.
         // The Server offers placeholders only to a Sandbox that reports this.
-        secretPlaceholderVersion: 1
+        secretPlaceholderVersion: 1,
+        // Counters of the last settled-turn retention pass (turn-retention.mjs),
+        // absent until one has run.
+        ...turnRetentionReports.has(runtimeDir) ? { turnRetention: turnRetentionReports.get(runtimeDir) } : {}
       };
     case "prepare-session-home":
       return await sessionHomeRequest("prepare-session-home", request.sessionId, request);
@@ -1642,16 +1874,16 @@ async function runSupervisor(options = {}) {
     await singleton.release();
     throw error;
   }
-  const socketPath = join3(runtimeDir, "supervisor.sock");
+  const socketPath = join4(runtimeDir, "supervisor.sock");
   try {
-    await rm3(socketPath, { force: true });
+    await rm4(socketPath, { force: true });
   } catch (error) {
     await turnAdopter.close();
     await turnStarter.close();
     await singleton.release();
     throw error;
   }
-  const readyPath = join3(runtimeDir, "supervisor.json");
+  const readyPath = join4(runtimeDir, "supervisor.json");
   const connections = /* @__PURE__ */ new Set();
   const server = createServer((socket) => {
     connections.add(socket);
@@ -1817,23 +2049,25 @@ async function runSupervisor(options = {}) {
     server.close();
     await turnAdopter.close();
     await turnStarter.close();
-    await rm3(socketPath, { force: true });
+    await rm4(socketPath, { force: true });
     await singleton.release();
     throw error;
   }
+  const stopTurnRetention = options.turnRetention === false ? () => void 0 : scheduleTurnRetention(runtimeDir, options.turnRetention ?? {});
   const close = async () => {
+    stopTurnRetention();
     await turnAdopter.close();
     await turnStarter.close();
     for (const socket of connections) socket.destroy();
     await new Promise((resolve3) => server.close(resolve3));
-    await rm3(socketPath, { force: true });
-    await rm3(readyPath, { force: true });
+    await rm4(socketPath, { force: true });
+    await rm4(readyPath, { force: true });
     await singleton.release();
   };
   return { runtimeDir, socketPath, instanceId: singleton.instanceId, close };
 }
 async function probeSupervisor(runtimeDir = DEFAULT_RUNTIME_DIR, timeoutMs = 1e3) {
-  const socketPath = join3(runtimeDir, "supervisor.sock");
+  const socketPath = join4(runtimeDir, "supervisor.sock");
   return await new Promise((resolve3) => {
     const socket = createConnection2(socketPath);
     let response = "";
@@ -1887,7 +2121,7 @@ function createTurnStarter(runtimeDir, runnerInstanceId, options = {}) {
     if (options.adoptedTurns?.has(turnId) !== true) return false;
     let lock;
     try {
-      lock = await acquireFileLock(join4(runtimeDir, "turns", turnId, "worker.lock"));
+      lock = await acquireFileLock(join5(runtimeDir, "turns", turnId, "worker.lock"));
       options.adoptedTurns.delete(turnId);
       await settleMissingWorkerTurn(runtimeDir, turnId);
       return false;
@@ -1918,7 +2152,7 @@ function createTurnStarter(runtimeDir, runnerInstanceId, options = {}) {
     }
     const claim = await claimTurn(runtimeDir, request, runnerInstanceId);
     if (claim.outcome !== "created") return claim;
-    const turnDir = join4(runtimeDir, "turns", request.turnId);
+    const turnDir = join5(runtimeDir, "turns", request.turnId);
     const cancelledInMemory = cancelledBeforeStart.delete(request.turnId);
     const tombstone = cancelledInMemory ? "cancelled" : await readCancelTombstone(runtimeDir, request.turnId);
     if (tombstone !== "absent") {
@@ -1949,8 +2183,8 @@ function createTurnStarter(runtimeDir, runnerInstanceId, options = {}) {
       });
       return { outcome: "terminal", state: state2 };
     }
-    const requestPath = join4(turnDir, "request.json");
-    const workerLockPath = join4(turnDir, "worker.lock");
+    const requestPath = join5(turnDir, "request.json");
+    const workerLockPath = join5(turnDir, "worker.lock");
     let child;
     let workerLock;
     let attestationTail = Promise.resolve();
@@ -1979,8 +2213,8 @@ function createTurnStarter(runtimeDir, runnerInstanceId, options = {}) {
           PATH: process.env.PATH,
           ...options.workerEnv ?? {},
           VERITY_RUNNER_TURN_DIR: turnDir,
-          VERITY_RUNNER_EVENT_FILE: join4(turnDir, "events.jsonl"),
-          VERITY_RUNNER_CONTROL_SOCKET: join4(turnDir, "control.sock")
+          VERITY_RUNNER_EVENT_FILE: join5(turnDir, "events.jsonl"),
+          VERITY_RUNNER_CONTROL_SOCKET: join5(turnDir, "control.sock")
         }
       });
       if (child.stdout === null || child.stdout === void 0) {
@@ -2186,14 +2420,14 @@ function createTurnStarter(runtimeDir, runnerInstanceId, options = {}) {
   const cancel = async (turnId) => {
     if (typeof turnId !== "string" || !SAFE_ID.test(turnId)) throw new Error("invalid turnId");
     cancelledBeforeStart.add(turnId);
-    await mkdir2(join4(runtimeDir, "cancellations"), { recursive: true, mode: 504 });
+    await mkdir2(join5(runtimeDir, "cancellations"), { recursive: true, mode: 504 });
     await writeJsonAtomic(cancelPath(runtimeDir, turnId), {
       protocolVersion: 1,
       turnId,
       cancelledAt: Date.now()
     });
-    const inFlight = startsByTurn.get(turnId);
-    if (inFlight?.admitted === true) await inFlight.promise.catch(() => void 0);
+    const inFlight2 = startsByTurn.get(turnId);
+    if (inFlight2?.admitted === true) await inFlight2.promise.catch(() => void 0);
     const currentState = await readTurnState(runtimeDir, turnId);
     if (currentState === void 0) {
       return { outcome: "cancelled" };
@@ -2246,7 +2480,7 @@ function createTurnAdopter(runtimeDir, options = {}) {
   let closed = false;
   let polling = false;
   const probe = async (turnId, initial, claim) => {
-    const lockPath = join4(runtimeDir, "turns", turnId, "worker.lock");
+    const lockPath = join5(runtimeDir, "turns", turnId, "worker.lock");
     const isOtherClaim = async () => {
       if (claim === void 0) return false;
       const state = await readTurnState(runtimeDir, turnId);
@@ -2284,7 +2518,7 @@ function createTurnAdopter(runtimeDir, options = {}) {
   const unresolved = /* @__PURE__ */ new Map();
   const unresolvedRetryMs = options.unresolvedRetryMs ?? 5e3;
   let nextUnresolvedAt = 0;
-  const exists = (turnId) => lstat3(join4(runtimeDir, "turns", turnId)).then(
+  const exists = (turnId) => lstat4(join5(runtimeDir, "turns", turnId)).then(
     () => true,
     (error) => error?.code !== "ENOENT"
   );
@@ -2356,8 +2590,8 @@ function sameClaim(state, claim) {
 }
 var TURN_SCAN_CONCURRENCY = 16;
 async function listTurns(runtimeDir) {
-  const turnsDir = join4(runtimeDir, "turns");
-  const entries = await readdir(turnsDir, { withFileTypes: true }).catch((error) => {
+  const turnsDir = join5(runtimeDir, "turns");
+  const entries = await readdir2(turnsDir, { withFileTypes: true }).catch((error) => {
     if (error?.code === "ENOENT") return [];
     throw error;
   });
@@ -2533,6 +2767,7 @@ export {
   SCRIPT_ISOLATION_UNAVAILABLE_ERROR,
   SUPERVISED_WORKER_BACKENDS,
   SUPERVISOR_PROTOCOL_VERSION,
+  TURN_RETENTION_MS,
   acquireSingleton,
   claimTurn,
   createTurnAdopter,
@@ -2546,10 +2781,13 @@ export {
   probeSupervisor,
   readTurnState,
   redactTrustedCliText,
+  retainSettledTurns,
   runSupervisor,
   runTrustedCliViaBroker,
+  scheduleTurnRetention,
   supervisorRequestTimeoutMs,
   supervisorWorkerEnv,
+  turnRetentionReports,
   validateImageReferences,
   validateRuntimeDirectory,
   validateRuntimeStats,

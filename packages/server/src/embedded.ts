@@ -57,7 +57,7 @@ import {
 import { createEmbeddedGitHub, createEmbeddedGitHubOnboardingBindings } from './embedded-github.js';
 import { createEmbeddedDoppler } from './embedded-doppler.js';
 import { createEmbeddedMcpGateway } from './embedded-mcp-gateway.js';
-import { createEmbeddedTrustedCli, installEmbeddedTrustedCli } from './embedded-trusted-cli.js';
+import { createEmbeddedTrustedCli, installEmbeddedMaintenance } from './embedded-maintenance.js';
 import { createEmbeddedBrokeredHttp } from './embedded-brokered-http.js';
 import { startEmbeddedSystemInventory } from './embedded-system-inventory.js';
 import { createEmbeddedIntegrationTools } from './embedded-integration-tools.js';
@@ -1400,7 +1400,7 @@ export async function buildEmbeddedServer(
       previewRecoveryReady = ready;
     },
   });
-  await installEmbeddedTrustedCli(app, { trustedCliOutput });
+  await installEmbeddedMaintenance(app, { trustedCliOutput, db, projectDocker });
   installEmbeddedPersonalSandboxSleep(app, eventStore, managedDevServerManager, provisioner);
   installEmbeddedBuildStorage(app, { config, buildStorage, provisioner, dependencyCapacity });
   installEmbeddedDockerExecDiagnostics(app);
