@@ -40,28 +40,6 @@ export function SessionBar({
   return inset ? bar : <View style={styles.wrap}>{bar}</View>;
 }
 
-export function SessionBarStack({
-  children,
-  collapsed,
-  grouped,
-}: {
-  children: ReactNode;
-  collapsed: boolean;
-  grouped: boolean;
-}) {
-  return (
-    <View style={grouped ? styles.wrap : undefined}>
-      <View style={grouped ? styles.stack : undefined}>{children}</View>
-      {collapsed ? (
-        <>
-          <View style={[styles.edge, styles.firstEdge]} />
-          <View style={[styles.edge, styles.lastEdge]} />
-        </>
-      ) : null}
-    </View>
-  );
-}
-
 export function SessionBarTarget({
   children,
   onPress,
@@ -155,23 +133,6 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.radius.md,
     overflow: 'hidden',
   },
-  stack: {
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.radius.md,
-    overflow: 'hidden',
-  },
-  edge: {
-    height: 5,
-    borderWidth: 1,
-    borderTopWidth: 0,
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceAlt,
-    borderBottomLeftRadius: theme.radius.md,
-    borderBottomRightRadius: theme.radius.md,
-  },
-  firstEdge: { marginHorizontal: theme.spacing.sm, opacity: 0.8 },
-  lastEdge: { marginHorizontal: theme.spacing.lg, opacity: 0.55 },
   first: { borderWidth: 0, borderRadius: 0 },
   inset: { borderWidth: 0, borderTopWidth: 1, borderRadius: 0 },
   progress: {
