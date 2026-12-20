@@ -328,7 +328,7 @@ export function VerityPanel({
                 onOpenSession={openSession}
               />
             ) : (
-              <VerityApprovalCard key={approval.id} approval={approval} />
+              <VerityApprovalCard key={approval.id} approval={approval} sessionId={sessionId} />
             ),
           )}
         {verity.notice ? (

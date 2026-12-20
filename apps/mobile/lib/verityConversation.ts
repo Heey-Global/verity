@@ -4,6 +4,7 @@ import {
   VerityApiError,
   type AssistantConversation,
   type AttachmentUpload,
+  type PermissionDecision,
 } from '@verity/mobile';
 import { randomUUID } from 'expo-crypto';
 import { useEffect, useSyncExternalStore } from 'react';
@@ -296,7 +297,7 @@ export async function readVerityApprovalInput(id: string): Promise<unknown> {
  */
 export async function decideVerityApproval(
   approval: { id: string; tool: string },
-  allow: boolean,
+  allow: boolean | PermissionDecision,
 ): Promise<void> {
   const client = createVerityClient();
   const sessionId = state.conversation?.sessionId;
@@ -304,15 +305,17 @@ export async function decideVerityApproval(
   await client.decidePermission(
     sessionId,
     approval.id,
-    allow
-      ? { behavior: 'allow' }
-      : {
-          behavior: 'deny',
-          ...(approval.tool === 'verity_session_handoff' ||
-          approval.tool.endsWith('__verity_session_handoff')
-            ? { message: ASSISTANT_HANDOFF_DECLINED }
-            : {}),
-        },
+    typeof allow !== 'boolean'
+      ? allow
+      : allow
+        ? { behavior: 'allow' }
+        : {
+            behavior: 'deny',
+            ...(approval.tool === 'verity_session_handoff' ||
+            approval.tool.endsWith('__verity_session_handoff')
+              ? { message: ASSISTANT_HANDOFF_DECLINED }
+              : {}),
+          },
   );
   await refreshVerity();
 }

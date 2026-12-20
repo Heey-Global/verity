@@ -4,6 +4,7 @@ import {
   type AssistantApproval,
   type AssistantConversationItem,
   type SessionHandoffSummary,
+  type PermissionDecision,
 } from '@verity/mobile';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
@@ -12,6 +13,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { decideVerityApproval, readVerityApprovalInput } from '../../lib/verityConversation';
 import { approvalLeading } from '../approval/approvalLeading';
 import { Icon } from '../Icon';
+import { PermissionApprovalCard } from '../session/PermissionApprovalCard';
 import { ApprovalCard, Button, Card, StatusDot, StatusTag, Text, type ApprovalAction } from '../ui';
 import { VerityMark } from '../VerityMark';
 
@@ -36,7 +38,11 @@ export function HandoffCard({
   const summary = approval === undefined ? null : sessionHandoffSummary(request.input);
   const [expanded, setExpanded] = useState(false);
   const decision = useApprovalDecision(approval);
-  const project = item.project ?? summary?.destination.project ?? null;
+  const destination = summary?.destination.project ?? null;
+  const project =
+    summary === null || (destination !== null && destination === item.projectRef)
+      ? item.project
+      : destination;
   return (
     <View testID="handoff-card">
       <Card stacked muted={item.declined === true}>
@@ -139,12 +145,38 @@ function ApprovalLoad({ status }: { status: ReturnType<typeof useApprovalInput> 
  * Any other approval Verity waits for (a mail to send, an event to change), decided here
  * when its summary carries the whole request, as on Home.
  */
-export function VerityApprovalCard({ approval }: { approval: AssistantApproval }) {
+export function VerityApprovalCard({
+  approval,
+  sessionId,
+}: {
+  approval: AssistantApproval;
+  sessionId: string | null;
+}) {
+  const decision = useApprovalDecision(approval);
   const request = useApprovalInput(approval);
   const overview =
     request.input === undefined ? null : permissionOverview(approval.tool, request.input);
   // Offered only with something to read: never an Allow next to an empty card.
   const decidable = overview?.decidable === true && (overview.lines?.length ?? 0) > 0;
+  if (!decidable && request.input !== undefined && sessionId !== null) {
+    return (
+      <View testID="verity-approval">
+        <PermissionApprovalCard
+          sessionId={sessionId}
+          pending={{
+            toolUseId: approval.id,
+            tool: approval.tool,
+            input: request.input,
+            riskClass: 'ask',
+            createdAt: 0,
+          }}
+          deciding={decision.deciding !== null}
+          dead={false}
+          onDecide={(_id, answer) => decision.decide(answer)}
+        />
+      </View>
+    );
+  }
   return (
     <PanelRequest
       testID="verity-approval"
@@ -153,6 +185,7 @@ export function VerityApprovalCard({ approval }: { approval: AssistantApproval }
       allowLabel="Allow"
       denyLabel="Deny"
       decidable={decidable}
+      canAnswer={sessionId !== null}
     >
       {request.input === undefined ? <ApprovalLoad status={request} /> : null}
       {overview !== null && <Text variant="row">{overview.title}</Text>}
@@ -185,6 +218,7 @@ function PanelRequest({
   allowLabel,
   denyLabel,
   decidable,
+  canAnswer,
 }: {
   testID: string;
   title: string;
@@ -193,29 +227,32 @@ function PanelRequest({
   allowLabel: string;
   denyLabel: string;
   decidable: boolean;
+  canAnswer: boolean;
 }) {
   const { deciding, decide } = useApprovalDecision(approval);
-  const actions: ApprovalAction[] = [
-    {
-      label: denyLabel,
-      icon: 'x',
-      loading: deciding === 'deny',
-      disabled: deciding !== null,
-      onPress: () => decide(false),
-    },
-    ...(decidable
-      ? [
-          {
-            label: allowLabel,
-            icon: 'check' as const,
-            variant: 'primary' as const,
-            loading: deciding === 'allow',
-            disabled: deciding !== null,
-            onPress: () => decide(true),
-          },
-        ]
-      : []),
-  ];
+  const actions: ApprovalAction[] = canAnswer
+    ? [
+        {
+          label: denyLabel,
+          icon: 'x',
+          loading: deciding === 'deny',
+          disabled: deciding !== null,
+          onPress: () => decide(false),
+        },
+        ...(decidable
+          ? [
+              {
+                label: allowLabel,
+                icon: 'check' as const,
+                variant: 'primary' as const,
+                loading: deciding === 'allow',
+                disabled: deciding !== null,
+                onPress: () => decide(true),
+              },
+            ]
+          : []),
+      ]
+    : [];
   return (
     <ApprovalCard
       testID={testID}
@@ -234,10 +271,14 @@ function useApprovalDecision(approval: AssistantApproval | undefined) {
   // State re-renders too late to stop a fast double tap; a second decision would fail as
   // already decided and report an approval that went through as "Not decided".
   const running = useRef(false);
-  const decide = (allow: boolean) => {
+  const decide = (allow: boolean | PermissionDecision) => {
     if (running.current || approval === undefined) return;
     running.current = true;
-    setDeciding(allow ? 'allow' : 'deny');
+    setDeciding(
+      allow === false || (typeof allow !== 'boolean' && allow.behavior === 'deny')
+        ? 'deny'
+        : 'allow',
+    );
     decideVerityApproval(approval, allow)
       .catch((error: unknown) => {
         Alert.alert('Not decided', error instanceof Error ? error.message : 'Try again');
@@ -254,7 +295,11 @@ function useApprovalDecision(approval: AssistantApproval | undefined) {
 function Route({ project, session }: { project: string | null; session: string | null }) {
   const { theme } = useUnistyles();
   return (
-    <View style={styles.route} testID="handoff-route">
+    <View
+      style={styles.route}
+      testID="handoff-route"
+      accessibilityLabel={`From Verity to ${project ?? session ?? 'Project'}${project !== null && session !== null ? `, ${session}` : ''}`}
+    >
       <View style={styles.node}>
         <VerityMark size={28} glow={false} />
         <Text variant="bodySmall">Verity</Text>

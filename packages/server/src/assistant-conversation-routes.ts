@@ -109,7 +109,10 @@ export function registerAssistantConversationRoutes(
             `${project.owner}/${project.repo}` === item.project || project.repo === item.project,
         );
         const project = byId ?? (byReference.length === 1 ? byReference[0] : undefined);
-        if (project?.name) item.project = project.name;
+        if (project?.name && item.project !== null) {
+          item.projectRef = item.project;
+          item.project = project.name;
+        }
       }
     }
     const targets = handoffTargets(projected.items);

@@ -107,6 +107,8 @@ export const assistantConversationItemSchema = z.discriminatedUnion('kind', [
     at,
     title: z.string(),
     project: z.string().nullable(),
+    /** The tool’s original project reference when project is a display name. */
+    projectRef: z.string().optional(),
     state: z.enum(['pending', 'sent', 'failed']),
     /** The session the work went to, once the handoff answered. */
     sessionId: z.string().optional(),
