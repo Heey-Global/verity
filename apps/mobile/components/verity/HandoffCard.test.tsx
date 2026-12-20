@@ -243,6 +243,7 @@ it('accepts a display name only for the project reference in the approval', asyn
   const labels = screen
     .getAllByTestId('handoff-route')
     .map((route) => route.props.accessibilityLabel);
+  expect(screen.getAllByText('heey-global/verity')).toHaveLength(2);
   expect(labels).toEqual([
     'From Verity to Verity, New session',
     'From Verity to heey-global/verity, New session',

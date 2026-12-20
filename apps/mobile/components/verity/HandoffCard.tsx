@@ -47,6 +47,11 @@ export function HandoffCard({
     <View testID="handoff-card">
       <Card stacked muted={item.declined === true}>
         <Route project={project} session={summary?.destination.session ?? null} />
+        {destination !== null && destination !== project ? (
+          <Text variant="footnote" tone="muted" selectable>
+            {destination}
+          </Text>
+        ) : null}
         {summary?.targetKind === 'session' ? (
           <Text variant="footnote" tone="muted">
             {summary.target}
@@ -380,7 +385,7 @@ function HandoffProgress({
         <View style={styles.flex}>
           <StatusDot
             intent="transient"
-            label={item.queued ? 'Briefing queued' : 'The session is working'}
+            label={item.queued ? 'Awaiting session update' : 'The session is working'}
           />
         </View>
         {open}

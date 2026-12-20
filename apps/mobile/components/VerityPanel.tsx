@@ -287,7 +287,7 @@ export function VerityPanel({
             the session behind the expand button keeps the rest. */}
         {(conversation?.items ?? []).map((item, index, items) => (
           <View key={item.id} style={styles.body}>
-            <DayHeading at={item.at} previous={items[index - 1]?.at} />
+            {item.at > 0 ? <DayHeading at={item.at} previous={items[index - 1]?.at} /> : null}
             <ItemView
               item={item}
               approvals={approvals}
