@@ -983,14 +983,33 @@ export {
   type QAMetricTileView,
 } from './ui/qaMetrics.js';
 export {
-  mockupBarView,
   mockupProgress,
   mockupRoundView,
-  type MockupBarView,
   type MockupRoundView,
   type MockupScreenView,
   type MockupVerdict,
 } from './ui/mockups.js';
+export {
+  PROGRESS_PHASES,
+  PULL_REQUEST_PHASES,
+  fixPrompt,
+  openTaskList,
+  progressPullRequestLabel,
+  pullRequestPhases,
+  pullRequestProgressStatus,
+  sessionProgress,
+  type ProgressGlyph,
+  type ProgressGroup,
+  type ProgressGroupId,
+  type ProgressNeed,
+  type ProgressPhase,
+  type ProgressPhaseId,
+  type ProgressPhaseState,
+  type ProgressPullRequest,
+  type ProgressTone,
+  type SessionProgressInput,
+  type SessionProgressView,
+} from './ui/sessionProgress.js';
 
 export { projectEgressPolicySchema, type ProjectEgressPolicy } from './projectEgress.js';
 export type {

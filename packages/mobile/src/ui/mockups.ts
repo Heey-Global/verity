@@ -89,32 +89,3 @@ export function mockupProgress(review: Pick<MockupReview, 'screens'>): string {
   if (open > 0) parts.push(`${String(open)} to review`);
   return parts.join(' · ');
 }
-
-export interface MockupBarView {
-  title: string;
-  subtitle: string;
-  /** Opens the full-screen review; absent while an earlier version revises. */
-  action: 'review' | undefined;
-}
-
-/**
- * The slim bar above the composer while the review is open. Marks never end the
- * review: it stays until the user tells the agent in the chat to build, and the
- * agent ends it. Absent before mockups were presented and after the review ended.
- */
-export function mockupBarView(review: MockupReview | undefined): MockupBarView | undefined {
-  if (review === undefined || review.screens.length === 0) return undefined;
-  if (review.state === 'revising')
-    return {
-      title: 'Agent is revising the mockups',
-      subtitle: 'Your comments were sent',
-      action: undefined,
-    };
-  if (review.state !== 'pending') return undefined;
-  const open = review.screens.some((screen) => screen.verdict === 'open');
-  return {
-    title: open ? 'Mockups waiting for you' : 'Mockups reviewed',
-    subtitle: mockupProgress(review),
-    action: 'review',
-  };
-}
