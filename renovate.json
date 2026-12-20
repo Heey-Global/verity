@@ -32,6 +32,15 @@
   },
   "packageRules": [
     {
+      "description": "Let Renovate merge stable npm development patches and minors after checks pass in the nightly window. Keep pre-1.0 updates manual.",
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["devDependencies"],
+      "matchCurrentVersion": "/^[1-9][0-9]*[.]/",
+      "matchUpdateTypes": ["patch", "minor"],
+      "automerge": true,
+      "platformAutomerge": false
+    },
+    {
       "description": "Group all @types/* type-definition devDependencies into one PR. They are type-only, so a bad bump fails typecheck (never runtime); batching them avoids a separate full CI matrix per @types package.",
       "matchPackageNames": ["/^@types//"],
       "groupName": "type definitions"

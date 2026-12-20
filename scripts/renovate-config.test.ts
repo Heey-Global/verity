@@ -13,6 +13,8 @@ interface RenovateConfig {
   npmrcMerge?: boolean;
   enabledManagers?: string[];
   schedule?: string[];
+  automergeSchedule?: string[];
+  automerge?: boolean;
   prHourlyLimit?: number;
   prConcurrentLimit?: number;
   customManagers: Array<{
@@ -25,6 +27,7 @@ interface RenovateConfig {
   }>;
   packageRules: Array<{
     description?: string;
+    automerge?: boolean;
     enabled?: boolean;
     groupName?: string;
     groupSlug?: string;
@@ -86,6 +89,24 @@ function restrictsPrCreation(schedule: string[] | string | undefined): boolean {
     return fields.length === 5 && fields.every((field) => field === '*');
   });
 }
+
+it('limits nightly Renovate automerge to stable npm dev patches and minors', () => {
+  const config = JSON.parse(readFileSync('renovate.json', 'utf8')) as RenovateConfig;
+
+  expect(config.automerge).toBeFalsy();
+  expect(config.automergeSchedule).toEqual(['* 1-5 * * *']);
+  expect(config.packageRules.filter((rule) => rule.automerge)).toEqual([
+    {
+      description: expect.any(String),
+      matchManagers: ['npm'],
+      matchDepTypes: ['devDependencies'],
+      matchCurrentVersion: '/^[1-9][0-9]*[.]/',
+      matchUpdateTypes: ['patch', 'minor'],
+      automerge: true,
+      platformAutomerge: false,
+    },
+  ]);
+});
 
 describe('Renovate queue throughput', () => {
   it.each([
