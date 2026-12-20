@@ -886,6 +886,29 @@ describe('assistant handoff approvals in the conversation', () => {
     ]);
   });
 
+  it('shows only the authoritative approvals when several calls have empty input', () => {
+    const tool = 'verity_session_handoff';
+    const projection = projectAssistantConversation(
+      sequenced([
+        { t: 'tool_call', id: 'a', name: tool, input: {} },
+        { t: 'tool_call', id: 'b', name: tool, input: {} },
+        { t: 'permission', id: 'p-a', tool, input: handoff('First'), riskClass: 'ask' },
+        { t: 'permission', id: 'p-b', tool, input: handoff('Second'), riskClass: 'ask' },
+      ]),
+      {
+        ...idle,
+        approvals: [
+          { toolUseId: 'p-a', tool },
+          { toolUseId: 'p-b', tool },
+        ],
+      },
+    );
+    expect(projection.items).toMatchObject([
+      { kind: 'assignment', title: 'First', approvalId: 'p-a' },
+      { kind: 'assignment', title: 'Second', approvalId: 'p-b' },
+    ]);
+  });
+
   it('keeps two waiting handoffs with one title on their own cards', () => {
     const first = handoff('Same', 'first');
     const second = handoff('Same', 'second');

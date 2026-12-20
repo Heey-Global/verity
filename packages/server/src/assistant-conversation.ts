@@ -295,6 +295,20 @@ function linkHandoffApprovals(
       items.push({ ...item, approvalId: id });
     }
   }
+  // Multiple empty tool calls cannot safely be paired with gateway requests.
+  // Show the authoritative pending requests, without the anonymous placeholders.
+  const activeTurns = new Set(
+    [...active].flatMap((id) => {
+      const request = requested.get(id);
+      return request === undefined ? [] : [request.turn];
+    }),
+  );
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (item?.kind !== 'assignment' || item.state !== 'pending' || item.title !== '') continue;
+    const call = handoffInputs.get(item);
+    if (call !== undefined && activeTurns.has(call.turn)) items.splice(index, 1);
+  }
   for (const id of active) {
     if (!requested.has(id))
       items.push({

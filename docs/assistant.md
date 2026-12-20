@@ -193,7 +193,9 @@ meeting, its transcript and its notes belong to the assistant session.
 
 ## Approvals in the panel
 
-The floating V opens the assistant conversation. The panel decides requests through
+The floating V opens the active assistant conversation. If an administrator switches
+the assistant off, the retained session history stays accessible in the session list.
+The panel decides requests through
 the session's existing permission route. The conversation carries up to 96 KiB
 of approval inputs in total. The panel fetches larger requests individually by
 approval ID, while they are pending, and offers a retry if the request cannot load.
