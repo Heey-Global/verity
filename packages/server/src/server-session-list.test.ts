@@ -19,6 +19,18 @@ import {
 } from './server-fixture.test-helper.js';
 import { buildServer } from './server.js';
 
+it('keeps an enabled assistant session out of direct session and history routes', async () => {
+  await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
+  await ctx.store.assistant.configure(true, 'u1');
+  await ctx.store.assistant.session('s1');
+  expect((await app.inject('/sessions')).json()).toEqual([]);
+  for (const url of ['/sessions/s1', '/sessions/s1/events', '/sessions/s1/history/v1']) {
+    expect((await app.inject(url)).statusCode).toBe(404);
+  }
+  await ctx.store.assistant.configure(false, 'u1');
+  expect((await app.inject('/sessions/s1')).statusCode).toBe(200);
+});
+
 /** The rows without `summaryRev`. A row carries it once a `session.summary`
  * began for its session id on this server, which outlives each test: events an
  * earlier test appended for the same id schedule one after a short delay, so

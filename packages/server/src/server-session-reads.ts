@@ -1,3 +1,4 @@
+import { isActiveAssistantSession } from './assistant-session-visibility.js';
 import { controlOpenCodeSelectionRefusal, parseOpenCodeModel } from './opencode-access.js';
 import { registerAttachmentRoute } from './attachment-route.js';
 import { diskSpaceAt } from './disk-space.js';
@@ -325,6 +326,7 @@ export function installSessionReads(
       );
     },
     getSession: async (id, viewer): Promise<SessionDetail | undefined> => {
+      if (await isActiveAssistantSession(deps.eventStore, id)) return undefined;
       const session = await deps.eventStore.getSession(id);
       if (!session) return undefined;
       await conductor.refreshDetachedPermissions?.(id);
@@ -545,7 +547,10 @@ export function installSessionHistory(
       // a long session with only its tail and fetch older turns on scroll-up, instead
       // of replaying the whole event log. Live updates still arrive over the WS stream.
       boundedHistory: async (reply, id, beforeSeq, snapshotSeq, eventOffset) => {
-        if (!(await deps.eventStore.getSession(id))) {
+        if (
+          (await isActiveAssistantSession(deps.eventStore, id)) ||
+          !(await deps.eventStore.getSession(id))
+        ) {
           reply.code(404);
           return { error: `session ${id} not found` };
         }
@@ -558,8 +563,10 @@ export function installSessionHistory(
         }
       },
       history: async (reply, id, limit, beforeSeq) => {
-        const session = await deps.eventStore.getSession(id);
-        if (!session) {
+        if (
+          (await isActiveAssistantSession(deps.eventStore, id)) ||
+          !(await deps.eventStore.getSession(id))
+        ) {
           reply.code(404);
           return { error: `session ${id} not found` };
         }

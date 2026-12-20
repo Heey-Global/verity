@@ -17,6 +17,7 @@ import {
   projectAssistantConversation,
   type AssistantSessionFacts,
 } from './assistant-conversation.js';
+import { resolveProjectReference } from './project-reference.js';
 import {
   describeRejectedTurnAttachments,
   rejectedTurnAttachmentsMessage,
@@ -101,15 +102,19 @@ export function registerAssistantConversationRoutes(
     if (handoffs.some((item) => item.project !== null)) {
       const [grants, projects] = await Promise.all([deps.projects(userId), store.listProjects()]);
       const allowed = new Set(grants.map((project) => project.projectId));
-      const readable = projects.filter((project) => allowed.has(project.id));
       for (const item of handoffs) {
-        const byId = readable.find((project) => project.id === item.project);
-        const byReference = readable.filter(
-          (project) =>
-            `${project.owner}/${project.repo}` === item.project || project.repo === item.project,
-        );
-        const project = byId ?? (byReference.length === 1 ? byReference[0] : undefined);
-        if (project?.name && item.project !== null) {
+        if (item.project === null) continue;
+        let project;
+        try {
+          project = resolveProjectReference(
+            projects,
+            item.project,
+            (message) => new Error(message),
+          );
+        } catch {
+          continue;
+        }
+        if (allowed.has(project.id) && project.name) {
           item.projectRef = item.project;
           item.project = project.name;
         }
