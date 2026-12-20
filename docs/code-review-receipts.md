@@ -90,13 +90,20 @@ reached from, the agent's sandbox (`packages/server/src/code-review/`).
    match leave the container. A match ends the review before any model call.
 3. **Review** (`verity-review-worker review`). The reviewer sees the exported
    tree and the project's own Wiki, both read-only, and no clone, secret or
-   Docker socket. It sits in a Docker network of its own that only the
-   project's relay joins, so the egress gateway is all it can reach. It starts
-   the egress connector as the Runner identity and the session backend's CLI
-   as the agent identity, which cannot read the connector's key, and reports
+   Docker socket, and has no network at all. Its only way out is the egress
+   gateway: the directories of the gateway's Claude and Codex sockets for the
+   person's sandbox generation — the sockets the project relay forwards to —
+   are mounted read-only, and a forwarder on loopback stands in for the relay,
+   whose name resolves to loopback in this container. No container joins a
+   network for a review (ADR 0008 keeps the Docker client without such a
+   verb). The forwarder alone holds the socket group; it runs as the Runner
+   identity, which then starts the egress connector, and the session backend's
+   CLI runs as the agent identity, which can neither read the connector's key
+   nor open the sockets. It can reach the forwarder's loopback port, but that
+   only carries TLS the gateway authenticates with the connector's key. The reviewer reports
    its findings as JSON. The reviewer ignores the reviewed tree's own Claude
    settings, hooks and MCP servers, and treats everything it reads, the
    agent's triage included, as data rather than instructions.
 
-Volume, network and containers are removed when the review ends, whatever its
+Volumes and containers are removed when the review ends, whatever its
 outcome. Hosts with network protection keep the sandbox's own review for now.

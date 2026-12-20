@@ -10,7 +10,6 @@ export const dockerNetworkSchema = z.object({
   Driver: z.literal('bridge'),
   Labels: z.record(z.string(), z.string()).nullable(),
   Options: z.record(z.string(), z.string()).nullable(),
-  Internal: z.boolean().optional(),
   // Missing attachment data must never mean an empty network.
   Containers: z.record(z.string().regex(/^[a-f0-9]{64}$/u), z.unknown()),
 });

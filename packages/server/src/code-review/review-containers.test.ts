@@ -17,7 +17,17 @@ const input: ReviewContainersInput = {
   baseSha: 'b'.repeat(40),
   headSha: 'a'.repeat(40),
   policySha: 'c'.repeat(40),
-  relayContainer: 'verity-relay-p1',
+  gateway: {
+    relayHost: 'verity-relay-p1',
+    gid: 65532,
+    sockets: [
+      {
+        kind: 'claude',
+        source: { kind: 'volume', volume: 'verity-data', subpath: 'relay/claude/p1-g1' },
+      },
+      { kind: 'codex', source: { kind: 'bind', hostDir: '/srv/relay/codex/p1-g1' } },
+    ],
+  },
   egress: {
     binds: ['/secrets/egress_ca.crt:/run/verity/egress-ca.crt:ro'],
     env: ['VERITY_CLAUDE_CONNECTOR_PORT=7443', 'VERITY_RUNNER_RUNTIME_UID=1101'],
@@ -61,22 +71,6 @@ function fakeDocker(outputs: { exporter: unknown; reviewer?: unknown; failReview
       return { mountpoint: undefined };
     },
     removeVolume: async (name) => void calls.push(`remove-volume ${name}`),
-    ensureNetwork: async (name, opts) =>
-      void calls.push(`network ${name}${opts?.internal ? ' internal' : ''}`),
-    inspectNetwork: async (name) =>
-      calls.some((call) => call.startsWith(`network ${name}`))
-        ? ({
-            Id: 'f'.repeat(64),
-            Name: name,
-            Containers: {},
-            Labels: { 'verity.code-review': input.reviewId },
-          } as never)
-        : undefined,
-    removeNetwork: async (id) => void calls.push(`remove-network ${id}`),
-    connectNetwork: async (network, container) =>
-      void calls.push(`connect ${network} ${container}`),
-    disconnectNetwork: async (network, container) =>
-      void calls.push(`disconnect ${network} ${container}`),
   };
   return { docker, created, calls };
 }
@@ -98,7 +92,7 @@ describe('review container specs', () => {
     expect(spec.securityOpt).toContain('no-new-privileges=true');
   });
 
-  it('gives the reviewer no clone, no Docker and a network of its own', () => {
+  it('gives the reviewer no clone, no Docker and no network, only the gateway sockets', () => {
     const spec = reviewerSpec(input);
     const mounts = [...(spec.binds ?? []), ...(spec.volumeMounts ?? []).map((m) => m.target)];
     // The clone holds every session's worktree: the reviewer sees only the export.
@@ -108,12 +102,26 @@ describe('review container specs', () => {
     expect(mounts.some((mount) => mount.includes('docker.sock'))).toBe(false);
     expect(spec.volumeMounts).toEqual([
       { volume: expect.stringMatching(/^verity-review-/), target: '/review', readOnly: true },
+      {
+        volume: 'verity-data',
+        subpath: 'relay/claude/p1-g1',
+        target: '/run/verity-egress/claude',
+        readOnly: true,
+      },
     ]);
+    expect(spec.binds).toContain('/srv/relay/codex/p1-g1:/run/verity-egress/codex:ro');
     // The export's private object copy stays out of the reviewer's reach.
     expect(JSON.stringify(spec.volumeMounts)).not.toContain('scratch');
     expect(spec.binds).toContain('/data/knowledge/p1/insights:/knowledge:ro');
-    expect(spec.network).toMatch(/^verity-review-/);
-    expect(spec.network).not.toBe('none');
+    // No network at all: the relay's name resolves to the forwarder on loopback.
+    expect(spec.network).toBe('none');
+    expect(spec.extraHosts).toEqual(['verity-relay-p1:127.0.0.1']);
+    expect(spec.env).toEqual(
+      expect.arrayContaining([
+        'VERITY_REVIEW_GATEWAY_GID=65532',
+        'VERITY_REVIEW_GATEWAY_SOCKETS=claude,codex',
+      ]),
+    );
     expect(spec.capAdd).not.toContain('DAC_OVERRIDE');
     expect(spec.securityOpt).toContain('no-new-privileges=true');
   });
@@ -135,22 +143,23 @@ describe('parseWorkerResult', () => {
 });
 
 describe('runReviewContainers', () => {
-  it('reviews in its own network that only the relay joins, then removes everything', async () => {
+  it('reviews, then removes both containers and both volumes', async () => {
     const reviewer = { ok: true, findings: [], model: 'opus' };
     const { docker, calls } = fakeDocker({ exporter: clean, reviewer });
     await expect(runReviewContainers(docker, input)).resolves.toEqual({
       exported: clean,
       reviewed: reviewer,
     });
-    const created = calls.find((call) => call.startsWith('network '))!;
-    // No route out: the relay is the only way to anything.
-    expect(created.endsWith(' internal')).toBe(true);
-    const network = created.slice('network '.length, -' internal'.length);
-    expect(calls).toContain(`connect ${network} verity-relay-p1`);
-    expect(calls.filter((call) => call.startsWith('connect '))).toHaveLength(1);
-    expect(calls).toContain(`disconnect ${network} verity-relay-p1`);
-    expect(calls).toContain(`remove-network ${'f'.repeat(64)}`);
-    expect(calls.some((call) => call.startsWith('remove-volume '))).toBe(true);
+    expect(calls.filter((call) => call.startsWith('create '))).toHaveLength(2);
+    expect(calls.filter((call) => call.startsWith('remove-volume ')).length).toBeGreaterThanOrEqual(
+      2,
+    );
+  });
+
+  it('rejects a relay name that would not be a host name', () => {
+    expect(() =>
+      reviewerSpec({ ...input, gateway: { ...input.gateway, relayHost: 'relay:1.2.3.4' } }),
+    ).toThrow('relay host');
   });
 
   it('starts no reviewer when the secret scan matched', async () => {
@@ -163,14 +172,13 @@ describe('runReviewContainers', () => {
     const { docker, created, calls } = fakeDocker({ exporter: found });
     await expect(runReviewContainers(docker, input)).resolves.toEqual({ exported: found });
     expect(created).toHaveLength(1);
-    expect(calls.some((call) => call.startsWith('connect '))).toBe(false);
+    expect(calls.some((call) => call.includes('verity-review-0f8e'))).toBe(true);
   });
 
   it('cleans up when the reviewer fails', async () => {
     const { docker, calls } = fakeDocker({ exporter: clean, failReviewer: true });
     await expect(runReviewContainers(docker, input)).rejects.toThrow('start failed');
-    expect(calls.some((call) => call.startsWith('disconnect '))).toBe(true);
-    expect(calls.some((call) => call.startsWith('remove-network '))).toBe(true);
+    expect(calls.filter((call) => call.startsWith('remove verity-review-'))).not.toHaveLength(0);
     expect(calls.some((call) => call.startsWith('remove-volume '))).toBe(true);
   });
 

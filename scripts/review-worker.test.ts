@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
@@ -367,5 +368,42 @@ describe('verity-review-worker export', () => {
       },
     );
     expect(decode(outside.stdout)).toEqual({ ok: false, error: 'worktree outside the clone' });
+  });
+});
+
+describe('verity-review-worker forwarder', () => {
+  it('pipes a loopback port to a gateway socket, both ways, unchanged', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'verity-review-forward-'));
+    tempRoots.push(root);
+    const socketPath = join(root, 'claude.sock');
+    // Stands in for the gateway socket: echoes what it receives, reversed.
+    const gateway = createServer((connection) =>
+      connection.on('data', (data) => connection.write(Buffer.from(data).reverse())),
+    );
+    await new Promise<void>((resolve) => gateway.listen(socketPath, resolve));
+    const code = /^FORWARD='\n([\s\S]*?)\n'$/mu.exec(readFileSync(worker, 'utf8'))?.[1];
+    expect(code).toBeDefined();
+    const port = 20_000 + Math.floor(Math.random() * 20_000);
+    const forwarder = spawn('python3', ['-I', '-c', code!, `${String(port)}:${socketPath}`]);
+    try {
+      const reply = await new Promise<string>((resolve, reject) => {
+        const attempt = (left: number) => {
+          const client = connect(port, '127.0.0.1');
+          client.once('connect', () => client.write('verity'));
+          client.once('data', (data) => {
+            resolve(data.toString());
+            client.end();
+          });
+          client.once('error', (error) =>
+            left > 0 ? setTimeout(() => attempt(left - 1), 100) : reject(error),
+          );
+        };
+        attempt(50);
+      });
+      expect(reply).toBe('ytirev');
+    } finally {
+      forwarder.kill();
+      gateway.close();
+    }
   });
 });

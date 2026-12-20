@@ -18,11 +18,14 @@
 #       environment, which repository config cannot override.
 #
 #   verity-review-worker review
-#       In a container with /out mounted read-only at /review, the project's
-#       Wiki read-only at /knowledge, and only the egress gateway reachable:
-#       starts the egress connector as the Runner identity, then the reviewer
-#       CLI of the session's backend as the agent identity, which cannot read
-#       the connector's key.
+#       In a container without network, with /out mounted read-only at /review,
+#       the project's Wiki read-only at /knowledge, and the egress gateway's
+#       sockets under /run/verity-egress: starts a forwarder from the relay's
+#       ports on loopback to those sockets (the relay's name resolves to
+#       loopback here), the egress connector as the Runner identity, then the
+#       reviewer CLI of the session's backend as the agent identity, which can
+#       neither read the connector's key nor open the sockets; the forwarder's
+#       port only carries TLS the gateway authenticates with that key.
 #
 # Each step ends by printing its result as JSON in numbered base64 parts,
 # `VERITY_REVIEW_RESULT <n>/<total> <part>`; the Server reads nothing else from
@@ -391,6 +394,83 @@ run_reviewer() {
   esac
 }
 
+# Stands in for the project relay: a plain byte pipe from a loopback port to a
+# gateway socket, as the relay does it. TLS runs end to end through it.
+FORWARD='
+import socket, sys, threading
+
+def pipe(source, target):
+    try:
+        while True:
+            data = source.recv(65536)
+            if not data:
+                break
+            target.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for end in (source, target):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+def serve(port, path):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", port))
+    listener.listen(64)
+    while True:
+        client, _ = listener.accept()
+        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            upstream.connect(path)
+        except OSError:
+            client.close()
+            continue
+        threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
+        threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
+
+for spec in sys.argv[1:]:
+    port, path = spec.split(":", 1)
+    threading.Thread(target=serve, args=(int(port), path), daemon=True).start()
+threading.Event().wait()
+'
+
+# The port of an egress URL such as https://relay:8443.
+url_port() {
+  python3 -I -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.argv[1]).port or 443)' "$1"
+}
+
+start_forwarder() {
+  local runner="$1" gid="${VERITY_REVIEW_GATEWAY_GID:-}" routes=() kind url port
+  [[ "$gid" =~ ^[1-9][0-9]*$ ]] || fail 'no socket group for the egress gateway'
+  IFS=',' read -r -a kinds <<<"${VERITY_REVIEW_GATEWAY_SOCKETS:-}"
+  for kind in "${kinds[@]}"; do
+    case "$kind" in
+      claude) url="${VERITY_CLAUDE_EGRESS_URL:-}" ;;
+      codex) url="${VERITY_CODEX_EGRESS_URL:-}" ;;
+      *) fail 'unknown egress gateway socket' ;;
+    esac
+    [ -n "$url" ] || fail "no egress address for $kind"
+    port="$(url_port "$url")" || fail "invalid egress address for $kind"
+    [ -S "/run/verity-egress/$kind/$kind.sock" ] || fail "the $kind gateway socket is missing"
+    routes+=("$port:/run/verity-egress/$kind/$kind.sock")
+  done
+  [ "${#routes[@]}" -gt 0 ] || fail 'no egress gateway socket'
+  # The socket group only here: neither the connector nor the reviewer has it.
+  setpriv --reuid="$runner" --regid="$runner" --groups="$gid" --inh-caps=-all \
+    python3 -I -c "$FORWARD" "${routes[@]}" </dev/null >/dev/null 2>&1 &
+  local route attempt
+  for route in "${routes[@]}"; do
+    for attempt in $(seq 1 50); do
+      (exec 3<>"/dev/tcp/127.0.0.1/${route%%:*}") 2>/dev/null && break
+      [ "$attempt" -lt 50 ] || fail 'the egress forwarder did not start'
+      sleep 0.1
+    done
+  done
+}
+
 # The reviewer's answer, read leniently: a model is loose with shapes, so keep
 # what can be read and clamp the rest instead of failing the round.
 READ_FINDINGS='
@@ -432,6 +512,7 @@ review_step() {
   [[ "$runner" =~ ^[1-9][0-9]*$ ]] || fail 'no Runner identity for the egress connector'
   # The key stays the connector's only while the two identities differ.
   [ "$runner" != "$AGENT_UID" ] || fail 'the reviewer would share the connector identity'
+  start_forwarder "$runner"
   setpriv --reuid="$runner" --regid="$runner" --clear-groups --inh-caps=-all \
     "$CONNECTOR_START" --standalone >/dev/null 2>&1 ||
     fail 'the egress connector did not start'
