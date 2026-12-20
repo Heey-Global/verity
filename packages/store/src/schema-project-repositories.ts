@@ -1,4 +1,5 @@
 import type { ColumnType, Generated } from 'kysely';
+import type { CodeReviewsTable } from './schema-code-reviews.js';
 
 export interface ProjectRepositoriesTable {
   id: string;
@@ -71,4 +72,5 @@ export interface ProjectRepositoryDatabase {
   session_pr_open_observations: SessionPrOpenObservationsTable;
   session_pr_visibility: SessionPrVisibilityTable;
   session_issue_links: SessionIssueLinksTable;
+  code_reviews: CodeReviewsTable;
 }
