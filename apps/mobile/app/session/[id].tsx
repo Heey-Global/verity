@@ -161,7 +161,6 @@ import { TranscriptScrollView } from '../../components/TranscriptScrollView';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   createContext,
-  memo,
   useCallback,
   useContext,
   useEffect,
@@ -169,7 +168,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useAssistantSessionId } from '../../lib/verityConversation';
+import { guardAssistantSession } from '../../components/verity/guardAssistantSession';
 import {
   type TextInputInstance,
   type ViewInstance,
@@ -433,9 +432,6 @@ export default function SessionScreen() {
   const baseUrl = getVerityBaseUrl();
   const { width } = useWindowDimensions();
   const { wide: windowWide } = sessionLayout(width);
-  const assistantId = useAssistantSessionId();
-  if (id && assistantId === id)
-    return <CenteredMessage title="Verity" subtitle="Open the floating V to talk to Verity." />;
   if (!id)
     return <CenteredMessage title="Session not found" subtitle="No session id was provided." />;
   if (!client || !baseUrl)
@@ -536,7 +532,7 @@ function useTranscriptRows(messages: readonly Message[], sessionId: string): Row
   }, [messages, sessionId]);
 }
 
-export const SessionChat = memo(function SessionChat({
+export const SessionChat = guardAssistantSession(function SessionChat({
   client,
   sessionId,
   baseUrl,

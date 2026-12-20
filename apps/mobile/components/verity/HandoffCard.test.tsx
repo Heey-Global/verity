@@ -25,7 +25,11 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import type { AssistantConversation, AssistantConversationItem } from '@verity/mobile';
 import { router } from 'expo-router';
 
-import { decideVerityApproval, useVerity } from '../../lib/verityConversation';
+import {
+  decideVerityApproval,
+  readVerityApprovalInput,
+  useVerity,
+} from '../../lib/verityConversation';
 import { VerityPanel } from '../VerityPanel';
 
 type Assignment = Extract<AssistantConversationItem, { kind: 'assignment' }>;
@@ -124,6 +128,32 @@ it('keeps an unreadable handoff in the panel without offering approval', async (
   expect(screen.queryByText('Hand over')).toBeNull();
   expect(await screen.findByText('Retry')).toBeTruthy();
   expect(router.push).not.toHaveBeenCalled();
+});
+
+it('fetches the request when retrying an unreadable inline briefing', async () => {
+  jest.mocked(readVerityApprovalInput).mockResolvedValueOnce(input);
+  const screen = await show({
+    items: [card({ approvalId: 'gw-1' })],
+    approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input: { title: input.title } }],
+  });
+  expect(screen.queryByText('Hand over')).toBeNull();
+  await fireEvent.press(screen.getByText('Retry'));
+  expect(await screen.findByText('Hand over')).toBeTruthy();
+  expect(readVerityApprovalInput).toHaveBeenCalledWith('gw-1');
+});
+
+it('shows last activity for a named target session', async () => {
+  const target = {
+    sessionId: 's-1',
+    sessionName: 'Release',
+    sessionProject: 'acme/site',
+    sessionLastActivityAt: Date.parse('2026-12-19T13:00:00.000Z'),
+  };
+  const screen = await show({
+    items: [card({ approvalId: 'gw-1' })],
+    approvals: [{ id: 'gw-1', tool: 'verity_session_handoff', input: { ...input, target } }],
+  });
+  expect(screen.getByText(/last active 2026-12-19T13:00:00/)).toBeTruthy();
 });
 
 it('keeps the card after the decision: handed over, then the result, or not handed over', async () => {

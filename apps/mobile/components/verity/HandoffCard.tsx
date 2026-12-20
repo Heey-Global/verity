@@ -47,6 +47,11 @@ export function HandoffCard({
     <View testID="handoff-card">
       <Card stacked muted={item.declined === true}>
         <Route project={project} session={summary?.destination.session ?? null} />
+        {summary?.targetKind === 'session' ? (
+          <Text variant="footnote" tone="muted">
+            {summary.target}
+          </Text>
+        ) : null}
         <Text variant="row">{summary?.title ?? item.title}</Text>
         {approval === undefined ? (
           <HandoffProgress item={item} onOpenSession={onOpenSession} />
@@ -102,9 +107,10 @@ function useApprovalInput(approval: AssistantApproval | undefined) {
   const id = approval?.id;
   const inline = approval?.input;
   const [loaded, setLoaded] = useState<{ id: string; input?: unknown }>();
-  const [attempt, setAttempt] = useState(0);
+  const [retry, setRetry] = useState<{ id: string; count: number }>();
+  const fetchInput = inline === undefined || retry?.id === id;
   useEffect(() => {
-    if (id === undefined || inline !== undefined) return;
+    if (id === undefined || !fetchInput) return;
     let active = true;
     void readVerityApprovalInput(id).then(
       (input) => {
@@ -117,13 +123,13 @@ function useApprovalInput(approval: AssistantApproval | undefined) {
     return () => {
       active = false;
     };
-  }, [id, inline, attempt]);
+  }, [id, fetchInput, retry]);
   return {
-    input: inline ?? (loaded?.id === id ? loaded?.input : undefined),
-    loading: inline === undefined && (loaded === undefined || loaded.id !== id),
+    input: fetchInput ? (loaded?.id === id ? loaded?.input : undefined) : inline,
+    loading: fetchInput && (loaded === undefined || loaded.id !== id),
     retry: () => {
       setLoaded(undefined);
-      setAttempt((count) => count + 1);
+      if (id !== undefined) setRetry((previous) => ({ id, count: (previous?.count ?? 0) + 1 }));
     },
   };
 }
