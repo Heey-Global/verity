@@ -176,10 +176,15 @@ function installLocked(id, override, bundleRoot, env) {
   // restore saved thread permissions only when INITIAL_AGENT_MODE matches no mode,
   // and the saved model only under the same provider. Standard `session/rewind`
   // needs the client capability. Additional-directory skills keep their scope.
-  // Its bundled @openai/codex range lags the CLI pin; the spawn broker's
-  // CODEX_PATH makes sessions run the pinned CLI, not the bundled copy.
-  if (id === 'codex-acp' && version !== '2.16.0')
-    throw new Error('Codex ACP security hardening requires audited adapter version 2.16.0');
+  // The spawn broker's CODEX_PATH makes sessions run the pinned CLI, not the
+  // adapter's bundled @openai/codex copy.
+  // Audited 2.16.0 -> 2.16.1: both hardened sites and INITIAL_AGENT_MODE
+  // precedence are unchanged; the full-access and read-only modes are too.
+  // Workspace-write modes now take sandbox_workspace_write from Codex config, and
+  // additional directories become runtime workspace roots instead of persistent
+  // writable roots. Verity pins agent-full-access, so neither change is reached.
+  if (id === 'codex-acp' && version !== '2.16.1')
+    throw new Error('Codex ACP security hardening requires audited adapter version 2.16.1');
   if (!/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?(?:\+[\da-zA-Z.-]+)?$/.test(version)) {
     throw new Error('CLI version must be exact');
   }
