@@ -1,6 +1,7 @@
 import {
   permissionOverview,
   sessionHandoffSummary,
+  spellOutBidiControls,
   type AssistantApproval,
   type AssistantConversationItem,
   type SessionHandoffSummary,
@@ -62,7 +63,7 @@ export function HandoffCard({
           <HandoffProgress item={item} onOpenSession={onOpenSession} />
         ) : summary === null ? (
           <>
-            <ApprovalLoad status={request} />
+            <ApprovalLoad status={request} malformed={request.input !== undefined} />
             <Button
               label="Decline"
               size="compact"
@@ -132,6 +133,7 @@ function useApprovalInput(approval: AssistantApproval | undefined) {
   return {
     input: fetchInput ? (loaded?.id === id ? loaded?.input : undefined) : inline,
     loading: fetchInput && (loaded === undefined || loaded.id !== id),
+    fetched: loaded !== undefined && loaded.id === id,
     retry: () => {
       setLoaded(undefined);
       if (id !== undefined) setRetry((previous) => ({ id, count: (previous?.count ?? 0) + 1 }));
@@ -139,7 +141,13 @@ function useApprovalInput(approval: AssistantApproval | undefined) {
   };
 }
 
-function ApprovalLoad({ status }: { status: ReturnType<typeof useApprovalInput> }) {
+function ApprovalLoad({
+  status,
+  malformed = false,
+}: {
+  status: ReturnType<typeof useApprovalInput>;
+  malformed?: boolean;
+}) {
   return status.loading ? (
     <StatusDot intent="transient" label="Loading request" />
   ) : (
@@ -147,7 +155,9 @@ function ApprovalLoad({ status }: { status: ReturnType<typeof useApprovalInput> 
       <Text variant="footnote" style={styles.flex}>
         Could not display the full request.
       </Text>
-      <Button label="Retry" variant="text" size="compact" onPress={status.retry} />
+      {malformed && status.fetched ? null : (
+        <Button label="Retry" variant="text" size="compact" onPress={status.retry} />
+      )}
     </View>
   );
 }
@@ -305,11 +315,12 @@ function useApprovalDecision(approval: AssistantApproval | undefined) {
 /** From Verity to the project: the part of a handoff that cannot be undone, drawn first. */
 function Route({ project, session }: { project: string | null; session: string | null }) {
   const { theme } = useUnistyles();
+  const name = project === null ? null : spellOutBidiControls(project.replace(/\s+/gu, ' ').trim());
   return (
     <View
       style={styles.route}
       testID="handoff-route"
-      accessibilityLabel={`From Verity to ${project ?? session ?? 'Project'}${project !== null && session !== null ? `, ${session}` : ''}`}
+      accessibilityLabel={`From Verity to ${name ?? session ?? 'Project'}${name !== null && session !== null ? `, ${session}` : ''}`}
     >
       <View style={styles.node}>
         <VerityMark size={28} glow={false} />
@@ -320,8 +331,8 @@ function Route({ project, session }: { project: string | null; session: string |
         <Icon name="arrow-right" size={16} color={theme.colors.action} />
       </View>
       <View style={styles.shrink}>
-        <Text variant="row">{project ?? session ?? 'Project'}</Text>
-        {project !== null && session !== null ? <Text variant="footnote">{session}</Text> : null}
+        <Text variant="row">{name ?? session ?? 'Project'}</Text>
+        {name !== null && session !== null ? <Text variant="footnote">{session}</Text> : null}
       </View>
     </View>
   );

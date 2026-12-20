@@ -6,12 +6,14 @@ import {
   type AssistantQuestion,
 } from '@verity/mobile';
 import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useVoiceInput } from '../hooks/useVoiceInput';
+import { createVerityClient } from '../lib/client';
+import { AssistantSchedulingOverview } from './AssistantSchedulingBar';
 import { taskAccountScope } from '../lib/tasksStore';
 import {
   answerVerity,
@@ -171,6 +173,7 @@ export function VerityPanel({
 
   const conversation = verity.conversation;
   const sessionId = conversation?.sessionId ?? null;
+  const client = useMemo(() => (sessionId === null ? null : createVerityClient()), [sessionId]);
   const openMeeting = (item: MeetingItem) => {
     if (!sessionId) return;
     if (voice.state === 'recording') voice.toggle();
@@ -237,6 +240,9 @@ export function VerityPanel({
         // chooses her engine herself) and without the session's meetings and
         // connectors. Listening shows here, once.
         <>
+          {client !== null && sessionId !== null ? (
+            <AssistantSchedulingOverview client={client} sessionId={sessionId} />
+          ) : null}
           <Composer
             flush
             value={text}

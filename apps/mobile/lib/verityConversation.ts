@@ -285,7 +285,35 @@ export async function readVerityApprovalInput(id: string): Promise<unknown> {
   const client = createVerityClient();
   const scope = taskAccountScope();
   if (client === null || scope === null) throw new Error('Verity is not reachable right now.');
-  const input = await client.assistantApprovalInput(id);
+  const sessionId = state.conversation?.sessionId;
+  const input = await client.assistantApprovalInput(id).catch(async (error: unknown) => {
+    // Older servers carry the same pending permission in the authorized session history.
+    if (
+      !(error instanceof VerityApiError) ||
+      error.status !== 404 ||
+      error.code !== undefined ||
+      !sessionId
+    )
+      throw error;
+    let beforeSeq: number | undefined;
+    while (
+      scope === taskAccountScope() &&
+      state.conversation?.sessionId === sessionId &&
+      state.conversation.approvals.some((approval) => approval.id === id)
+    ) {
+      const page = await client.getHistory(sessionId, {
+        limit: 100,
+        ...(beforeSeq === undefined ? {} : { beforeSeq }),
+      });
+      const request = page.events.find(
+        ({ event }) => event.t === 'permission' && event.id === id,
+      )?.event;
+      if (request?.t === 'permission' && request.input !== undefined) return request.input;
+      beforeSeq = page.events[0]?.seq;
+      if (!page.hasMore || beforeSeq === undefined) break;
+    }
+    throw error;
+  });
   if (scope !== taskAccountScope()) throw new Error('The active account changed.');
   return input;
 }

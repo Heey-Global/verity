@@ -20,7 +20,6 @@ import { McpAppCard } from '../../components/McpAppCard';
 import { QAApprovalCard } from '../../components/QAApprovalCard';
 import { QAAssignmentToolCard } from '../../components/QAAssignmentToolCard';
 import { WikiProposalToolCard } from '../../components/knowledge/WikiProposalToolCard';
-import { AssistantSchedulingOverview } from '../../components/AssistantSchedulingBar';
 import { SchedulingRequestsCard } from '../../components/SchedulingRequestsCard';
 import {
   managedServerApproval,
@@ -4433,7 +4432,6 @@ export const SessionChat = guardAssistantSession(function SessionChat({
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
       {client ? <SchedulingRequestsCard client={client} sessionId={sessionId} /> : null}
-      {client ? <AssistantSchedulingOverview client={client} sessionId={sessionId} /> : null}
       <PullRequestBarGroup
         key={sessionId}
         confirmHint={() => featureHint.confirm('review-and-pull-requests')}

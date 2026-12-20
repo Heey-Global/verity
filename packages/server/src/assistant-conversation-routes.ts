@@ -228,7 +228,9 @@ export function registerAssistantConversationRoutes(
         if (events.length < 100) break;
       }
     }
-    return reply.code(404).send({ error: 'This approval is no longer available.' });
+    return reply
+      .code(404)
+      .send({ error: 'This approval is no longer available.', code: 'approval_unavailable' });
   });
 
   /** Resolves `next` with true once an event arrived and settled, false on timeout or disconnect. */
