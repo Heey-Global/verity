@@ -47,6 +47,7 @@ function project(kind: ProjectRecord['kind']): ProjectRecord {
 function operations(overrides: Partial<ForgeRepositoryOperations> = {}): ForgeRepositoryOperations {
   return {
     defaultBranch: vi.fn().mockResolvedValue('main'),
+    branchHead: vi.fn().mockResolvedValue('a'.repeat(40)),
     createPullRequest: vi.fn().mockResolvedValue(pull),
     findPullRequest: vi.fn().mockResolvedValue(null),
     markPullRequestReady: vi.fn().mockResolvedValue(pull),

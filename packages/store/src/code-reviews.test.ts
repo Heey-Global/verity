@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
-import { CodeReviewRunningError, type CodeReviewStart } from './code-reviews.js';
+import {
+  CodeReviewAwaitingDecisionError,
+  CodeReviewRunningError,
+  type CodeReviewStart,
+} from './code-reviews.js';
 import { EventStore } from './store.js';
 import { createTestDb, truncateAll, type TestDb } from './testing.js';
 
@@ -221,4 +225,53 @@ it('ends reviews a stopped Server left running', async () => {
   });
   // The session can review again, and the review that could not run used up no round.
   await expect(ctx.store.codeReviews.start(start())).resolves.toMatchObject({ round: 1 });
+});
+
+it('starts no further round while a person has to decide', async () => {
+  for (const state of ['disputed', 'round_limit'] as const) {
+    const review = await ctx.store.codeReviews.start(start({ branch: `feat/${state}` }));
+    await ctx.store.codeReviews.finish(review.id, { state, findings: [high] });
+    await expect(
+      ctx.store.codeReviews.start(start({ branch: `feat/${state}`, headSha: 'f'.repeat(40) })),
+    ).rejects.toBeInstanceOf(CodeReviewAwaitingDecisionError);
+  }
+});
+
+it('reports a branch that waits for a person until a person decided', async () => {
+  const reviews = ctx.store.codeReviews;
+  const branch = {
+    projectId: start().projectId,
+    repositoryId: start().repositoryId,
+    branch: 'feat/wait',
+  };
+  const review = await reviews.start(start({ branch: 'feat/wait' }));
+  await reviews.finish(review.id, { state: 'disputed', findings: [high] });
+  // Neither another session on the branch starts a further round.
+  await expect(
+    reviews.start(start({ branch: 'feat/wait', sessionId: 't' })),
+  ).rejects.toBeInstanceOf(CodeReviewAwaitingDecisionError);
+  expect(
+    await reviews.awaitingDecision(branch.projectId, branch.repositoryId, branch.branch),
+  ).toMatchObject({
+    id: review.id,
+  });
+  await reviews.override(review.id, { userId: 'u', reason: 'Agent is right' });
+  expect(
+    await reviews.awaitingDecision(branch.projectId, branch.repositoryId, branch.branch),
+  ).toBeUndefined();
+  expect((await reviews.start(start({ branch: 'feat/wait', headSha: 'e'.repeat(40) }))).round).toBe(
+    1,
+  );
+});
+
+it('keeps the diff size a review reports, and leaves it when none is given', async () => {
+  const reviews = ctx.store.codeReviews;
+  const sized = await reviews.start(start({ branch: 'feat/size' }));
+  await reviews.finish(sized.id, { state: 'passed', diffBytes: 4096 });
+  expect((await reviews.get(sized.id))?.diffBytes).toBe(4096);
+  const unsized = await reviews.start(
+    start({ branch: 'feat/unsized', sessionId: 't', diffBytes: 7 }),
+  );
+  await reviews.finish(unsized.id, { state: 'failed', error: 'x' });
+  expect((await reviews.get(unsized.id))?.diffBytes).toBe(7);
 });

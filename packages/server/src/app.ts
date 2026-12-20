@@ -158,6 +158,7 @@ export interface ControlPlaneDeps {
   listenerDiscovery?: ServerDeps['listenerDiscovery'];
   localPreviewManager?: ServerDeps['localPreviewManager'];
   managedDevServerManager?: ServerDeps['managedDevServerManager'];
+  codeReview?: ServerDeps['codeReview'];
   projectEgressResolve?: ServerDeps['projectEgressResolve'];
   projectEgressAvailable?: ServerDeps['projectEgressAvailable'];
   projectEgressStatus?: ServerDeps['projectEgressStatus'];
@@ -502,6 +503,7 @@ export function buildControlPlane(deps: ControlPlaneDeps): FastifyInstance {
     ...(deps.managedDevServerManager !== undefined
       ? { managedDevServerManager: deps.managedDevServerManager }
       : {}),
+    ...(deps.codeReview !== undefined ? { codeReview: deps.codeReview } : {}),
     ...(deps.projectEgressResolve !== undefined
       ? { projectEgressResolve: deps.projectEgressResolve }
       : {}),

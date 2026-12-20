@@ -10,7 +10,7 @@ export type ReviewDocker = Pick<
   Required<Pick<DockerClient, 'waitContainer' | 'containerLogs' | 'ensureVolume' | 'removeVolume'>>;
 
 /** A directory on the host, or below a named volume. */
-type ReviewMountSource =
+export type ReviewMountSource =
   { kind: 'bind'; hostDir: string } | { kind: 'volume'; volume: string; subpath: string };
 
 /** Isolation and limits copied from the project's sandbox container. */
@@ -52,9 +52,9 @@ export interface ReviewContainersInput {
     sockets: Array<{ kind: 'claude' | 'codex'; source: ReviewMountSource }>;
   };
   /** The egress material and connector settings of the person's sandbox. */
-  egress: { binds: string[]; env: string[] };
-  /** `host:/knowledge:ro` for the project's own Wiki, when it has one. */
-  knowledgeBind?: string | undefined;
+  egress: { env: string[]; mounts: Array<{ source: ReviewMountSource; target: string }> };
+  /** The project knowledge the person's sandbox sees, read-only at the same places. */
+  knowledge?: Array<{ source: ReviewMountSource; target: string }> | undefined;
   /** Backend, model, prior round and the backend's gateway settings. */
   reviewerEnv: string[];
   /** Ceiling for the whole review, export and reviewer together. */
@@ -205,10 +205,15 @@ export function reviewerSpec(input: ReviewContainersInput): ContainerSpec {
   const { gateway } = input;
   if (!RELAY_HOST.test(gateway.relayHost)) throw new Error('Invalid relay host name');
   if (!Number.isInteger(gateway.gid) || gateway.gid < 1) throw new Error('Invalid socket group');
-  const sockets = gateway.sockets.map(({ kind, source }) => ({
-    target: `/run/verity-egress/${kind}`,
-    source,
-  }));
+  // Everything the reviewer reads from outside its own export, all read-only.
+  const mounts = [
+    ...input.egress.mounts,
+    ...(input.knowledge ?? []),
+    ...gateway.sockets.map(({ kind, source }) => ({
+      source,
+      target: `/run/verity-egress/${kind}`,
+    })),
+  ];
   return {
     ...isolation(input.base),
     image: input.base.image,
@@ -225,19 +230,15 @@ export function reviewerSpec(input: ReviewContainersInput): ContainerSpec {
     capAdd: ['SETUID', 'SETGID', 'CHOWN'],
     volumeMounts: [
       { volume: names.volume, target: '/review', readOnly: true },
-      ...sockets.flatMap(({ target, source }) =>
+      ...mounts.flatMap(({ target, source }) =>
         source.kind === 'volume'
           ? [{ volume: source.volume, subpath: source.subpath, target, readOnly: true }]
           : [],
       ),
     ],
-    binds: [
-      ...input.egress.binds,
-      ...(input.knowledgeBind ? [input.knowledgeBind] : []),
-      ...sockets.flatMap(({ target, source }) =>
-        source.kind === 'bind' ? [`${source.hostDir}:${target}:ro`] : [],
-      ),
-    ],
+    binds: mounts.flatMap(({ target, source }) =>
+      source.kind === 'bind' ? [`${source.hostDir}:${target}:ro`] : [],
+    ),
     env: [
       ...input.egress.env,
       ...input.reviewerEnv,
@@ -286,6 +287,10 @@ export async function runReviewContainers(
   const deadline = Date.now() + input.timeoutMs;
   const remaining = () => Math.max(deadline - Date.now(), 1);
   try {
+    // Creating a volume that exists adopts it with its contents: start from none.
+    // Removing an absent volume is a no-op (the client treats 404 as removed).
+    await docker.removeVolume(names.volume);
+    await docker.removeVolume(names.scratch);
     await docker.ensureVolume(names.volume, { labels: labels(input) });
     await docker.ensureVolume(names.scratch, { labels: labels(input) });
     const exported = await runToResult(docker, exportSpec(input), exportResult, remaining());
@@ -295,9 +300,18 @@ export async function runReviewContainers(
     const reviewed = await runToResult(docker, reviewerSpec(input), reviewResult, remaining());
     return { exported, reviewed };
   } finally {
-    await docker.removeContainer(names.exporter).catch(() => undefined);
-    await docker.removeContainer(names.reviewer).catch(() => undefined);
-    await docker.removeVolume(names.volume).catch(() => undefined);
-    await docker.removeVolume(names.scratch).catch(() => undefined);
+    await removeReviewResources(docker, input.reviewId);
   }
+}
+
+/** Removes a review's containers and volumes, whichever of them exist. */
+export async function removeReviewResources(
+  docker: Pick<ReviewDocker, 'removeContainer' | 'removeVolume'>,
+  reviewId: string,
+): Promise<void> {
+  const names = reviewResourceNames(reviewId);
+  await docker.removeContainer(names.exporter).catch(() => undefined);
+  await docker.removeContainer(names.reviewer).catch(() => undefined);
+  await docker.removeVolume(names.volume).catch(() => undefined);
+  await docker.removeVolume(names.scratch).catch(() => undefined);
 }
