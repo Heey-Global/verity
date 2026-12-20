@@ -10,11 +10,16 @@ export function guardAssistantSession<Props extends { sessionId: string; client:
   Chat: ComponentType<Props>,
 ) {
   function CheckedChat(props: Props) {
+    const assistantId = useAssistantSessionId();
     const [access, setAccess] = useState<{ client: VerityClient; value: Access }>();
     const [attempt, setAttempt] = useState(0);
     const { client, sessionId } = props;
 
     useEffect(() => {
+      if (assistantId !== null) {
+        setAccess(undefined);
+        return;
+      }
       let active = true;
       void client.assistantSettings().then(
         (settings) => {
@@ -37,9 +42,16 @@ export function guardAssistantSession<Props extends { sessionId: string; client:
       return () => {
         active = false;
       };
-    }, [attempt, client, sessionId]);
+    }, [assistantId, attempt, client, sessionId]);
 
-    const current = access?.client === client ? access.value : 'checking';
+    const current =
+      assistantId !== null
+        ? assistantId === sessionId
+          ? 'assistant'
+          : 'open'
+        : access?.client === client
+          ? access.value
+          : 'checking';
     if (current === 'assistant') {
       return <Text variant="bodySmall">Open the floating V to talk to Verity.</Text>;
     }
@@ -59,11 +71,6 @@ export function guardAssistantSession<Props extends { sessionId: string; client:
   }
 
   return memo(function GuardedSessionChat(props: Props) {
-    const assistantId = useAssistantSessionId();
-    if (assistantId === null) return <CheckedChat key={props.sessionId} {...props} />;
-    if (assistantId === props.sessionId) {
-      return <Text variant="bodySmall">Open the floating V to talk to Verity.</Text>;
-    }
-    return <Chat {...props} />;
+    return <CheckedChat key={props.sessionId} {...props} />;
   });
 }
