@@ -25684,9 +25684,13 @@ var assistantConversationItemSchema = import_zod14.z.discriminatedUnion("kind", 
     at,
     title: import_zod14.z.string(),
     project: import_zod14.z.string().nullable(),
+    /** The tool’s original project reference when project is a display name. */
+    projectRef: import_zod14.z.string().optional(),
     state: import_zod14.z.enum(["pending", "sent", "failed"]),
     /** The session the work went to, once the handoff answered. */
     sessionId: import_zod14.z.string().optional(),
+    /** The briefing was queued behind work already running in the destination. */
+    queued: import_zod14.z.literal(true).optional(),
     /** The {@link AssistantApproval.id} this handoff waits on while it is `pending`;
      *  the card is decided in place. Absent from older servers and once decided. */
     approvalId: import_zod14.z.string().optional(),
@@ -25732,7 +25736,7 @@ var assistantApprovalSchema = import_zod14.z.object({
   tool: import_zod14.z.string(),
   /** The request as the tool received it, absent once the conversation's approvals
    *  together pass {@link ASSISTANT_APPROVAL_INPUT_MAX_BYTES} or from an older server; the
-   *  device then sends the user to the session instead of deciding blind. */
+   *  panel fetches the complete request separately when needed. */
   input: import_zod14.z.unknown().optional()
 });
 var assistantConversationSchema = import_zod14.z.object({

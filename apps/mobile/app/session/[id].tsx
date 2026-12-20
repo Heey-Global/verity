@@ -20,7 +20,6 @@ import { McpAppCard } from '../../components/McpAppCard';
 import { QAApprovalCard } from '../../components/QAApprovalCard';
 import { QAAssignmentToolCard } from '../../components/QAAssignmentToolCard';
 import { WikiProposalToolCard } from '../../components/knowledge/WikiProposalToolCard';
-import { AssistantSchedulingOverview } from '../../components/AssistantSchedulingBar';
 import { SchedulingRequestsCard } from '../../components/SchedulingRequestsCard';
 import {
   managedServerApproval,
@@ -161,7 +160,6 @@ import { TranscriptScrollView } from '../../components/TranscriptScrollView';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   createContext,
-  memo,
   useCallback,
   useContext,
   useEffect,
@@ -169,6 +167,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { guardAssistantSession } from '../../components/verity/guardAssistantSession';
 import {
   type TextInputInstance,
   type ViewInstance,
@@ -432,23 +431,16 @@ export default function SessionScreen() {
   const baseUrl = getVerityBaseUrl();
   const { width } = useWindowDimensions();
   const { wide: windowWide } = sessionLayout(width);
-
-  if (!id) {
+  if (!id)
     return <CenteredMessage title="Session not found" subtitle="No session id was provided." />;
-  }
-  if (!client || !baseUrl) {
+  if (!client || !baseUrl)
     return (
       <CenteredMessage
         title="Not connected"
         subtitle="Configure your Verity server address in setup to open this session."
       />
     );
-  }
-  // Wide screens use the single unified split layout on the sessions home route
-  // (index.tsx): redirect there with this session preselected in the right pane,
-  // rather than the old per-route flat sidebar this screen used to render. Keeps
-  // exactly one split implementation, so a new-session `replace('/session/[id]')`
-  // (new.tsx) lands in the project-grouped overview like everywhere else.
+  // The overview owns the split layout and opens the preselected session.
   if (windowWide) {
     return (
       <SplitScreenRedirect
@@ -539,7 +531,7 @@ function useTranscriptRows(messages: readonly Message[], sessionId: string): Row
   }, [messages, sessionId]);
 }
 
-export const SessionChat = memo(function SessionChat({
+export const SessionChat = guardAssistantSession(function SessionChat({
   client,
   sessionId,
   baseUrl,
@@ -4440,7 +4432,6 @@ export const SessionChat = memo(function SessionChat({
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
       {client ? <SchedulingRequestsCard client={client} sessionId={sessionId} /> : null}
-      {client ? <AssistantSchedulingOverview client={client} sessionId={sessionId} /> : null}
       <PullRequestBarGroup
         key={sessionId}
         confirmHint={() => featureHint.confirm('review-and-pull-requests')}

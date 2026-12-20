@@ -1,5 +1,6 @@
 import { compactApprovalsSpec } from './compact-approvals';
 import { assistantHandoffResultsSpec } from './assistant-handoff-results';
+import { assistantHandoffApprovalSpec } from './assistant-handoff-approval';
 import { permissionOverviewSpec } from './permission-overview';
 import { nativeMcpAppsSpec } from './native-mcp-apps';
 import { teamJoinRecoverySpec } from './team-join-recovery';
@@ -72,6 +73,7 @@ export const MOCKUP_SPECS: readonly MockupSpec[] = [
   homeServerWidgetSpec,
   permissionOverviewSpec,
   assistantHandoffResultsSpec,
+  assistantHandoffApprovalSpec,
   nativeMcpAppsSpec,
   teamJoinRecoverySpec,
   sandboxUpdatesSpec,

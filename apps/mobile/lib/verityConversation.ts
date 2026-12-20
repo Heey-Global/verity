@@ -4,6 +4,7 @@ import {
   VerityApiError,
   type AssistantConversation,
   type AttachmentUpload,
+  type PermissionDecision,
 } from '@verity/mobile';
 import { randomUUID } from 'expo-crypto';
 import { useEffect, useSyncExternalStore } from 'react';
@@ -280,6 +281,43 @@ export async function refreshVerity(): Promise<void> {
   }
 }
 
+export async function readVerityApprovalInput(id: string): Promise<unknown> {
+  const client = createVerityClient();
+  const scope = taskAccountScope();
+  if (client === null || scope === null) throw new Error('Verity is not reachable right now.');
+  const sessionId = state.conversation?.sessionId;
+  const input = await client.assistantApprovalInput(id).catch(async (error: unknown) => {
+    // Older servers carry the same pending permission in the authorized session history.
+    if (
+      !(error instanceof VerityApiError) ||
+      error.status !== 404 ||
+      error.code !== undefined ||
+      !sessionId
+    )
+      throw error;
+    let beforeSeq: number | undefined;
+    while (
+      scope === taskAccountScope() &&
+      state.conversation?.sessionId === sessionId &&
+      state.conversation.approvals.some((approval) => approval.id === id)
+    ) {
+      const page = await client.getHistory(sessionId, {
+        limit: 100,
+        ...(beforeSeq === undefined ? {} : { beforeSeq }),
+      });
+      const request = page.events.find(
+        ({ event }) => event.t === 'permission' && event.id === id,
+      )?.event;
+      if (request?.t === 'permission' && request.input !== undefined) return request.input;
+      beforeSeq = page.events[0]?.seq;
+      if (!page.hasMore || beforeSeq === undefined) break;
+    }
+    throw error;
+  });
+  if (scope !== taskAccountScope()) throw new Error('The active account changed.');
+  return input;
+}
+
 /**
  * Decides one of Verity's approvals from the panel, through the same route the session's
  * own card uses. Declining a handoff sends {@link ASSISTANT_HANDOFF_DECLINED}, which the
@@ -287,7 +325,7 @@ export async function refreshVerity(): Promise<void> {
  */
 export async function decideVerityApproval(
   approval: { id: string; tool: string },
-  allow: boolean,
+  allow: boolean | PermissionDecision,
 ): Promise<void> {
   const client = createVerityClient();
   const sessionId = state.conversation?.sessionId;
@@ -295,15 +333,17 @@ export async function decideVerityApproval(
   await client.decidePermission(
     sessionId,
     approval.id,
-    allow
-      ? { behavior: 'allow' }
-      : {
-          behavior: 'deny',
-          ...(approval.tool === 'verity_session_handoff' ||
-          approval.tool.endsWith('__verity_session_handoff')
-            ? { message: ASSISTANT_HANDOFF_DECLINED }
-            : {}),
-        },
+    typeof allow !== 'boolean'
+      ? allow
+      : allow
+        ? { behavior: 'allow' }
+        : {
+            behavior: 'deny',
+            ...(approval.tool === 'verity_session_handoff' ||
+            approval.tool.endsWith('__verity_session_handoff')
+              ? { message: ASSISTANT_HANDOFF_DECLINED }
+              : {}),
+          },
   );
   await refreshVerity();
 }
@@ -544,6 +584,11 @@ export function subscribeVerity(listener: (current: VerityState) => void): () =>
   return () => {
     listeners.delete(notify);
   };
+}
+
+/** Reads the identity kept current by the floating V without starting a second follower. */
+export function useAssistantSessionId(): string | null {
+  return useSyncExternalStore(subscribeVerity, () => state.conversation?.sessionId ?? null);
 }
 
 /** Resets the in-memory view, for tests and account switches. */

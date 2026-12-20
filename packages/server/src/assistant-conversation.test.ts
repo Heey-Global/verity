@@ -392,6 +392,54 @@ const message = {
 } as const;
 
 describe('assistant conversation routes', () => {
+  it('reads a full briefing only while the matching approval is pending', async () => {
+    await enable();
+    const { app, emit, setFacts } = server();
+    const input = {
+      title: 'Update the site',
+      target: { newSession: { project: 'site' } },
+      briefing: 'Full briefing '.repeat(1_000),
+    };
+    vi.spyOn(ctx.store, 'getEventsBeforeSeq').mockResolvedValue({
+      events: sequenced([
+        { t: 'permission', id: 'perm', tool: 'verity_session_handoff', input, riskClass: 'ask' },
+      ]),
+      hasMore: false,
+    });
+    try {
+      setFacts({ ...idle, approvals: [{ toolUseId: 'perm', tool: 'verity_session_handoff' }] });
+      emit({
+        t: 'permission',
+        id: 'perm',
+        tool: 'verity_session_handoff',
+        input,
+        riskClass: 'ask',
+      });
+      const conversation = await app.inject({ url: '/assistant/conversation' });
+      expect(conversation.json<AssistantConversation>().items).toEqual([
+        expect.objectContaining({
+          kind: 'assignment',
+          approvalId: 'perm',
+          title: 'Update the site',
+          project: 'site',
+        }),
+      ]);
+      const url = '/assistant/conversation/approvals/perm';
+      const response = await app.inject({ url });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ input });
+      expect(
+        (await app.inject({ url: '/assistant/conversation/approvals/other' })).statusCode,
+      ).toBe(404);
+      setFacts(idle);
+      expect((await app.inject({ url })).statusCode).toBe(404);
+      vi.spyOn(ctx.store, 'isActiveAdministrator').mockResolvedValue(false);
+      expect((await app.inject({ url })).statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('keeps the conversation with administrators, like the assistant itself', async () => {
     await enable();
     const { app, dispatch } = server({ admin: false });
@@ -707,6 +755,7 @@ describe('assistant handoff cards', () => {
       expect.objectContaining({
         title: 'Second',
         sessionId: 't1',
+        queued: true,
         result: { delivered: true, summary: 'Excluded.', at: 5_000 },
       }),
     ]);
@@ -819,9 +868,45 @@ describe('assistant handoff approvals in the conversation', () => {
         riskClass: 'ask',
       },
     ]);
-    expect(projectAssistantConversation(other, pendingOn('gw-2')).items.at(-1)).not.toHaveProperty(
-      'approvalId',
+    expect(projectAssistantConversation(other, pendingOn('gw-2')).items.at(-1)).toMatchObject({
+      kind: 'assignment',
+      title: 'Another title',
+      approvalId: 'gw-2',
+    });
+  });
+
+  it('uses the same assignment when the permission event arrives before its tool call', () => {
+    const [prompt, call, permission] = waiting(handoff('Late call'));
+    const projection = projectAssistantConversation(
+      sequenced([prompt!, permission!, call!]),
+      pendingOn('gw-1'),
     );
+    expect(projection.items.filter((item) => item.kind === 'assignment')).toEqual([
+      expect.objectContaining({ title: 'Late call', approvalId: 'gw-1' }),
+    ]);
+  });
+
+  it('shows only the authoritative approvals when several calls have empty input', () => {
+    const tool = 'verity_session_handoff';
+    const projection = projectAssistantConversation(
+      sequenced([
+        { t: 'tool_call', id: 'a', name: tool, input: {} },
+        { t: 'tool_call', id: 'b', name: tool, input: {} },
+        { t: 'permission', id: 'p-a', tool, input: handoff('First'), riskClass: 'ask' },
+        { t: 'permission', id: 'p-b', tool, input: handoff('Second'), riskClass: 'ask' },
+      ]),
+      {
+        ...idle,
+        approvals: [
+          { toolUseId: 'p-a', tool },
+          { toolUseId: 'p-b', tool },
+        ],
+      },
+    );
+    expect(projection.items).toMatchObject([
+      { kind: 'assignment', title: 'First', approvalId: 'p-a' },
+      { kind: 'assignment', title: 'Second', approvalId: 'p-b' },
+    ]);
   });
 
   it('keeps two waiting handoffs with one title on their own cards', () => {
@@ -873,11 +958,11 @@ describe('assistant handoff approvals in the conversation', () => {
     ).toEqual([undefined, 'gw-1']);
   });
 
-  it('drops a request too large to carry, so the device opens the session instead', () => {
+  it('drops a request too large to carry, for an on-demand read', () => {
     const input = handoff('Long', 'x'.repeat(100 * 1_024));
     const projection = projectAssistantConversation(sequenced(waiting(input)), pendingOn('gw-1'));
     expect(projection.approvals).toEqual([{ id: 'gw-1', tool: 'verity_session_handoff' }]);
-    // Still its card's approval: one card that sends the user to the session, not two.
+    // Still its card's approval: one card that can fetch it by the approval id.
     expect(projection.items.at(-1)).toMatchObject({ approvalId: 'gw-1' });
   });
 

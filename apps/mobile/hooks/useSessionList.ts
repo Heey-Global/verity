@@ -1,3 +1,4 @@
+import { useAssistantSessionId } from '../lib/verityConversation';
 import { contextOverviewClient } from '../lib/sharedTaskContext';
 import { beginClientActivity } from '../lib/sessionSwitchTiming';
 import { createCoverageRechecks } from '../lib/coverageRechecks';
@@ -280,5 +281,13 @@ export function useSessionList(client: VerityClient): UseSessionList {
     (projectId: string | null, ids: string[]) => model.reorder(projectId, ids),
     [model],
   );
-  return { ...state, refresh, rename, setFavorite, remove, reorder };
+  const assistantId = useAssistantSessionId();
+  const sessions = useMemo(
+    () =>
+      assistantId
+        ? state.sessions.filter((session) => session.sessionId !== assistantId)
+        : state.sessions,
+    [assistantId, state.sessions],
+  );
+  return { ...state, sessions, refresh, rename, setFavorite, remove, reorder };
 }

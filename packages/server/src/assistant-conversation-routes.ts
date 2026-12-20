@@ -17,6 +17,7 @@ import {
   projectAssistantConversation,
   type AssistantSessionFacts,
 } from './assistant-conversation.js';
+import { resolveProjectReference } from './project-reference.js';
 import {
   describeRejectedTurnAttachments,
   rejectedTurnAttachmentsMessage,
@@ -92,11 +93,33 @@ export function registerAssistantConversationRoutes(
   };
 
   /** The projection, with each handoff card carrying the result recorded for it. */
-  const conversation = async (sessionId: string) => {
+  const conversation = async (sessionId: string, userId: string) => {
     const projected = projectAssistantConversation(
       await deps.recentEvents(sessionId),
       await deps.facts(sessionId),
     );
+    const handoffs = projected.items.filter((item) => item.kind === 'assignment');
+    if (handoffs.some((item) => item.project !== null)) {
+      const [grants, projects] = await Promise.all([deps.projects(userId), store.listProjects()]);
+      const allowed = new Set(grants.map((project) => project.projectId));
+      for (const item of handoffs) {
+        if (item.project === null) continue;
+        let project;
+        try {
+          project = resolveProjectReference(
+            projects,
+            item.project,
+            (message) => new Error(message),
+          );
+        } catch {
+          continue;
+        }
+        if (allowed.has(project.id) && project.name) {
+          item.projectRef = item.project;
+          item.project = project.name;
+        }
+      }
+    }
     const targets = handoffTargets(projected.items);
     attachHandoffResults(
       projected.items,
@@ -166,13 +189,13 @@ export function registerAssistantConversationRoutes(
     // Subscribed before the read, so a change between reading and waiting still wakes it.
     const changed = wait > 0 && query.after !== undefined ? watch(reply, found.sessionId) : null;
     try {
-      let current = await conversation(found.sessionId);
+      let current = await conversation(found.sessionId, request.localUserId!);
       let waitMs = 0;
       if (changed !== null && current.revision === query.after) {
         const waitingSince = performance.now();
         const didChange = await changed.next(wait);
         waitMs = performance.now() - waitingSince;
-        if (didChange) current = await conversation(found.sessionId);
+        if (didChange) current = await conversation(found.sessionId, request.localUserId!);
       }
       reply.header('Server-Timing', `assistant-wait;dur=${waitMs.toFixed(2)}`);
       return {
@@ -183,6 +206,31 @@ export function registerAssistantConversationRoutes(
     } finally {
       changed?.close();
     }
+  });
+
+  app.get('/assistant/conversation/approvals/:id', async (request, reply): Promise<unknown> => {
+    const target = await gate(request, reply);
+    if (target === undefined) return;
+    const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
+    const pending = async () =>
+      (await deps.facts(target.sessionId)).approvals.some((approval) => approval.toolUseId === id);
+    if (await pending()) {
+      let before: number | undefined;
+      for (;;) {
+        const { events } = await store.getEventsBeforeSeq(target.sessionId, 100, before);
+        const event = events.find(
+          ({ event }) => event.t === 'permission' && event.id === id,
+        )?.event;
+        if (event?.t === 'permission' && event.input !== undefined && (await pending())) {
+          return reply.header('Cache-Control', 'no-store').send({ input: event.input });
+        }
+        before = events[0]?.seq;
+        if (events.length < 100) break;
+      }
+    }
+    return reply
+      .code(404)
+      .send({ error: 'This approval is no longer available.', code: 'approval_unavailable' });
   });
 
   /** Resolves `next` with true once an event arrived and settled, false on timeout or disconnect. */
@@ -281,7 +329,7 @@ export function registerAssistantConversationRoutes(
         'answer',
         body.questionId,
       );
-    const { question } = await conversation(target.sessionId);
+    const { question } = await conversation(target.sessionId, target.userId);
     if (question === null || question.id !== body.questionId)
       return reply.code(409).send({
         error: 'This question was already answered or replaced.',

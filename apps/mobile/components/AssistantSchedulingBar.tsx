@@ -50,11 +50,13 @@ export function AssistantSchedulingBar({
   items,
   sessionId,
   now = Date.now(),
+  onNavigate,
 }: {
   items: readonly AssistantSchedulingItem[];
   /** The session showing the bar; its own requests only close the sheet. */
   sessionId?: string;
   now?: number;
+  onNavigate?: (() => void) | undefined;
 }) {
   const { theme } = useUnistyles();
   const [open, setOpen] = useState(false);
@@ -84,6 +86,7 @@ export function AssistantSchedulingBar({
             variant="text"
             onPress={() => {
               setOpen(false);
+              onNavigate?.();
               router.push('/settings/scheduling-requests');
             }}
           />
@@ -98,9 +101,13 @@ export function AssistantSchedulingBar({
               navigates
               onPress={() => {
                 setOpen(false);
-                if (sessionAvailable === false) router.push('/settings/scheduling-requests');
-                else if (request.sessionId !== sessionId)
+                if (sessionAvailable === false) {
+                  onNavigate?.();
+                  router.push('/settings/scheduling-requests');
+                } else if (request.sessionId !== sessionId) {
+                  onNavigate?.();
                   router.push(`/session/${request.sessionId}`);
+                }
               }}
             />
           ))}
@@ -117,9 +124,11 @@ export function AssistantSchedulingBar({
 export function AssistantSchedulingOverview({
   client,
   sessionId,
+  onNavigate,
 }: {
   client: VerityClient;
   sessionId: string;
+  onNavigate?: (() => void) | undefined;
 }) {
   const resource = useScanResource(
     useCallback(async () => {
@@ -135,6 +144,6 @@ export function AssistantSchedulingOverview({
     }, [client, sessionId]),
   );
   return resource.data ? (
-    <AssistantSchedulingBar items={resource.data} sessionId={sessionId} />
+    <AssistantSchedulingBar items={resource.data} sessionId={sessionId} onNavigate={onNavigate} />
   ) : null;
 }

@@ -6,12 +6,14 @@ import {
   type AssistantQuestion,
 } from '@verity/mobile';
 import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useComposerAttachments } from '../hooks/useComposerAttachments';
 import { useVoiceInput } from '../hooks/useVoiceInput';
+import { createVerityClient } from '../lib/client';
+import { AssistantSchedulingOverview } from './AssistantSchedulingBar';
 import { taskAccountScope } from '../lib/tasksStore';
 import {
   answerVerity,
@@ -35,7 +37,7 @@ import {
   takeVerityPrefill,
   type VerityPrefill,
 } from '../lib/verityPrefill';
-import { Button, Card, CardHead, Sheet, SheetHeaderButton, StatusDot, StatusTag, Text } from './ui';
+import { Button, Card, CardHead, Sheet, StatusDot, StatusTag, Text } from './ui';
 import { HandoffCard, VerityApprovalCard } from './verity/HandoffCard';
 import { VerityMark } from './VerityMark';
 
@@ -171,6 +173,7 @@ export function VerityPanel({
 
   const conversation = verity.conversation;
   const sessionId = conversation?.sessionId ?? null;
+  const client = useMemo(() => (sessionId === null ? null : createVerityClient()), [sessionId]);
   const openMeeting = (item: MeetingItem) => {
     if (!sessionId) return;
     if (voice.state === 'recording') voice.toggle();
@@ -187,8 +190,6 @@ export function VerityPanel({
     onClose();
     openKnowledgeSource(source);
   };
-  // Without a session there is nowhere to review; the card then offers no way there.
-  const review = sessionId ? () => openSession(sessionId) : null;
   // A handoff's approval is decided on its own card; the rest wait at the end.
   const approvals = conversation?.approvals ?? [];
   const onCards = new Set(
@@ -230,18 +231,6 @@ export function VerityPanel({
       anchorEnd
       title="Verity"
       titleLeading={<VerityMark size={32} glow={false} />}
-      headerAction={
-        sessionId ? (
-          <SheetHeaderButton
-            icon="maximize-2"
-            accessibilityLabel="Open full conversation"
-            onPress={() => {
-              onClose();
-              router.push(`/session/${sessionId}`);
-            }}
-          />
-        ) : undefined
-      }
       onClose={() => {
         if (voice.state === 'recording') voice.toggle();
         onClose();
@@ -251,6 +240,13 @@ export function VerityPanel({
         // chooses her engine herself) and without the session's meetings and
         // connectors. Listening shows here, once.
         <>
+          {client !== null && sessionId !== null ? (
+            <AssistantSchedulingOverview
+              client={client}
+              sessionId={sessionId}
+              onNavigate={onClose}
+            />
+          ) : null}
           <Composer
             flush
             value={text}
@@ -301,14 +297,13 @@ export function VerityPanel({
             the session behind the expand button keeps the rest. */}
         {(conversation?.items ?? []).map((item, index, items) => (
           <View key={item.id} style={styles.body}>
-            <DayHeading at={item.at} previous={items[index - 1]?.at} />
+            {item.at > 0 ? <DayHeading at={item.at} previous={items[index - 1]?.at} /> : null}
             <ItemView
               item={item}
               approvals={approvals}
               onOpenMeeting={sessionId ? openMeeting : null}
               onOpenSession={openSession}
               onOpenSource={openSource}
-              onReview={review}
             />
           </View>
         ))}
@@ -326,9 +321,26 @@ export function VerityPanel({
         ) : null}
         {approvals
           .filter((approval) => !onCards.has(approval.id))
-          .map((approval) => (
-            <VerityApprovalCard key={approval.id} approval={approval} onReview={review} />
-          ))}
+          .map((approval) =>
+            approval.tool === 'verity_session_handoff' ||
+            approval.tool.endsWith('__verity_session_handoff') ? (
+              <HandoffCard
+                key={approval.id}
+                approval={approval}
+                item={{
+                  kind: 'assignment',
+                  id: approval.id,
+                  project: null,
+                  title: '',
+                  at: 0,
+                  state: 'pending',
+                }}
+                onOpenSession={openSession}
+              />
+            ) : (
+              <VerityApprovalCard key={approval.id} approval={approval} sessionId={sessionId} />
+            ),
+          )}
         {verity.notice ? (
           <Card>
             <Text variant="bodySmall">{verity.notice}</Text>
@@ -442,14 +454,12 @@ function ItemView({
   onOpenMeeting,
   onOpenSession,
   onOpenSource,
-  onReview,
 }: {
   item: AssistantConversationItem;
   approvals: readonly AssistantApproval[];
   onOpenMeeting: ((item: MeetingItem) => void) | null;
   onOpenSession: (sessionId: string) => void;
   onOpenSource: (source: AnswerKnowledgeSource) => void;
-  onReview: (() => void) | null;
 }) {
   switch (item.kind) {
     case 'message':
@@ -516,7 +526,6 @@ function ItemView({
               : approvals.find((approval) => approval.id === item.approvalId)
           }
           onOpenSession={onOpenSession}
-          onReview={onReview}
         />
       );
     case 'meeting':
