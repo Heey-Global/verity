@@ -329,7 +329,7 @@ export function registerAssistantConversationRoutes(
         'answer',
         body.questionId,
       );
-    const { question } = await conversation(target.sessionId);
+    const { question } = await conversation(target.sessionId, target.userId);
     if (question === null || question.id !== body.questionId)
       return reply.code(409).send({
         error: 'This question was already answered or replaced.',

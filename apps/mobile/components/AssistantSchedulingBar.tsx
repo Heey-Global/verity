@@ -56,7 +56,7 @@ export function AssistantSchedulingBar({
   /** The session showing the bar; its own requests only close the sheet. */
   sessionId?: string;
   now?: number;
-  onNavigate?: () => void;
+  onNavigate?: (() => void) | undefined;
 }) {
   const { theme } = useUnistyles();
   const [open, setOpen] = useState(false);
@@ -128,7 +128,7 @@ export function AssistantSchedulingOverview({
 }: {
   client: VerityClient;
   sessionId: string;
-  onNavigate: () => void;
+  onNavigate?: (() => void) | undefined;
 }) {
   const resource = useScanResource(
     useCallback(async () => {
