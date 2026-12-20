@@ -65,7 +65,7 @@ start_sandbox() {
 server_args=(--network "$network" --user 1000:1000 --group-add 1101 -w /repo
   -e "VERITY_LIVE_SMOKE_POSTGRES_URL=$postgres_url"
   -v "$repo_source:/repo:ro" -v "$runtime_volume:/runtime" -v "$work_volume:/work"
-  node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e node packages/server/dist/runner-claude-recreate-server.js)
+  node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 node packages/server/dist/runner-claude-recreate-server.js)
 
 start_sandbox
 docker run --name "$server_seed" "${server_args[@]}" seed
@@ -81,7 +81,7 @@ start_sandbox
 server_args=(--network "$network" --user 1000:1000 --group-add 1101 -w /repo
   -e "VERITY_LIVE_SMOKE_POSTGRES_URL=$postgres_url"
   -v "$repo_source:/repo:ro" -v "$runtime_volume:/runtime" -v "$work_volume:/work"
-  node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e node packages/server/dist/runner-claude-recreate-server.js)
+  node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 node packages/server/dist/runner-claude-recreate-server.js)
 docker run --name "$server_resume" "${server_args[@]}" resume
 
 test "$(docker run --rm -v "$work_volume:/work:ro" busybox:1.37 \
