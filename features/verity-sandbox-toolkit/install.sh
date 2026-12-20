@@ -696,6 +696,8 @@ install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-dev-server" /opt/agent-seed/
 # with the container capability; inert without VERITY_PROJECT_REPO_URL.
 install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-repo" /opt/agent-seed/bin/verity-repo
 install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-code-review" /opt/agent-seed/bin/verity-code-review
+# The two steps of a review the Server runs in containers of its own.
+install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-review-worker" /usr/local/bin/verity-review-worker
 # Records the operator's "skip lint/format while dependencies are missing" answer
 # for the pre-push hook; the hook resolves it as a sibling, the symlink below
 # lets the agent run the command the hook prints.
