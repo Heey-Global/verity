@@ -116,8 +116,9 @@ This adds Code by fetching the repository. Documents and archived local history
 stay on the Verity server and are never imported into the remote repository.
 Existing document sessions keep their working copies.
 
-Project headers, issue references and the pull request bar show the code host's
-own mark and open the repository, issue or pull request on that host.
+Project headers, issue references and the pull request list of the session
+progress bar show the code host's own mark and open the repository, issue or
+pull request on that host.
 
 ## Forge connection API
 

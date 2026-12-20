@@ -18,7 +18,7 @@ management permission. Control and local projects without a forge have no QA.
 
 ## Shared observations
 
-PR bars and supervision share repository-scoped status reads, separated by forge
+The session progress bar and supervision share repository-scoped status reads, separated by forge
 connection and credential identity. Concurrent readers coalesce; active checks
 refresh more often than completed PRs. API failures clear actionable cached
 signals, and requests back off. The server limits simultaneous shared status

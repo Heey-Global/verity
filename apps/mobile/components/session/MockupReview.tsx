@@ -1,11 +1,11 @@
 // Mockup review (design module): the agent presents rendered screens and the user
 // marks each one approved or discarded, then explains in the chat. Marks start
 // nothing; the user tells the agent in the chat when to build. The round arrives
-// as the agent's chat message (MockupPager), a slim bar above the composer keeps
-// the review reachable while the chat goes on (MockupReviewBar), and the
-// full-screen review marks one screen at a time (MockupReviewSheet).
+// as the agent's chat message (MockupPager), the session progress line above the
+// composer keeps the review reachable while the chat goes on (SessionProgress),
+// and the full-screen review marks one screen at a time (MockupReviewSheet).
 import type { ImageSource } from 'expo-image';
-import type { MockupBarView, MockupReviewScreen, MockupScreenView } from '@verity/mobile';
+import type { MockupReviewScreen, MockupScreenView } from '@verity/mobile';
 import { useEffect, useState } from 'react';
 import {
   type ScrollViewInstance,
@@ -25,7 +25,6 @@ import { Icon, type IconName } from '../Icon';
 import { ImageLightbox } from '../ImageLightbox';
 import { Button, IconButton, StatusTag, Text } from '../ui';
 import { Image } from '../ui/Image';
-import { SessionBar, SessionBarContent, SessionBarTarget } from '../ui/SessionBar';
 import {
   HtmlMockupFrame,
   HtmlMockupViewer,
@@ -370,36 +369,6 @@ export function MockupThumbs({
         );
       })}
     </ScrollView>
-  );
-}
-
-/** The slim bar above the composer while the review is open. */
-export function MockupReviewBar({ view, onReview }: { view: MockupBarView; onReview: () => void }) {
-  const { theme } = useUnistyles();
-  return (
-    <SessionBar
-      trailing={
-        view.action === 'review' ? (
-          <Button label="Review" size="compact" onPress={onReview} />
-        ) : undefined
-      }
-    >
-      {view.action === undefined ? (
-        <SessionBarContent
-          color={theme.colors.textFaint}
-          title={view.title}
-          subtitle={view.subtitle}
-        />
-      ) : (
-        <SessionBarTarget accessibilityLabel="Review mockups" onPress={onReview}>
-          <SessionBarContent
-            color={theme.colors.action}
-            title={view.title}
-            subtitle={view.subtitle}
-          />
-        </SessionBarTarget>
-      )}
-    </SessionBar>
   );
 }
 

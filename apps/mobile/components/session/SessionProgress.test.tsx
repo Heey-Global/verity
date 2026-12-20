@@ -1,0 +1,227 @@
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import { sessionProgress, type SessionProgressInput } from '@verity/mobile';
+import type { BranchPullRequest } from '../../hooks/useBranches';
+import { SessionProgress, type SessionProgressActions } from './SessionProgress';
+
+const checks = { completed: 3, total: 3, successful: 3, failed: 0, pending: 0 };
+
+function pull(
+  name: string,
+  number: number,
+  over: Partial<BranchPullRequest> = {},
+): BranchPullRequest {
+  return {
+    number,
+    title: `Update ${name}`,
+    url: `https://github.com/team/${name}/pull/${String(number)}`,
+    phase: 'open',
+    pipeline: 'success',
+    checks,
+    mergeable: true,
+    repository: { id: name, name, repo: name, owner: 'team', isDefault: name === 'app' },
+    ...over,
+  };
+}
+
+function view(over: Partial<SessionProgressInput<BranchPullRequest>>) {
+  const result = sessionProgress<BranchPullRequest>({
+    pullRequests: [],
+    planning: undefined,
+    planWaiting: false,
+    mockups: undefined,
+    todo: null,
+    working: false,
+    branchPullRequest: undefined,
+    ...over,
+  });
+  if (result === null) throw new Error('expected a progress view');
+  return result;
+}
+
+function actions(over: Partial<SessionProgressActions> = {}): SessionProgressActions {
+  return {
+    confirmHint: async () => true,
+    onMerge: jest.fn().mockResolvedValue({ ok: true }),
+    onRefresh: jest.fn(),
+    onDismiss: jest.fn(),
+    onReviewMockups: jest.fn(),
+    onFix: jest.fn().mockResolvedValue(true),
+    codeHost: undefined,
+    ...over,
+  };
+}
+
+it('merges from the line above the lane, never from the lane itself', async () => {
+  const ready = pull('app', 42, { headSha: 'abc123' });
+  const handlers = actions();
+  await render(<SessionProgress view={view({ pullRequests: [ready] })} {...handlers} />);
+
+  expect(screen.getByText('Ready to merge')).toBeTruthy();
+  // Exactly one merge control: the lane carries no buttons.
+  const merges = screen.getAllByRole('button', { name: /^Merge pull request/ });
+  expect(merges).toHaveLength(1);
+  await fireEvent.press(screen.getByRole('button', { name: 'Merge pull request 42 in app' }));
+  await screen.findByRole('button', { name: 'Merge pull request 42 in app', busy: false });
+  expect(handlers.onMerge).toHaveBeenCalledWith(42, 'app', 'abc123');
+});
+
+// Merging adds code to the project: without Code the server refuses it, even
+// when the code host would let this person merge.
+it('offers no merge to a member without Code in the project', async () => {
+  await render(
+    <SessionProgress
+      view={view({ pullRequests: [pull('app', 42, { viewerCanMerge: true })] })}
+      {...actions({ onMerge: undefined })}
+    />,
+  );
+  expect(screen.queryByRole('button', { name: /^Merge pull request/, disabled: false })).toBeNull();
+  expect(screen.getByText('No merge access')).toBeTruthy();
+});
+
+it('waits instead of offering a merge while permissions load', async () => {
+  await render(
+    <SessionProgress
+      view={view({ pullRequests: [pull('app', 42)] })}
+      {...actions({ onMerge: null })}
+    />,
+  );
+  expect(screen.getByText('Checking…')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Merge pull request/, disabled: false })).toBeNull();
+});
+
+it('keeps a refused merge visible until the pull request changes', async () => {
+  const onMerge = jest.fn().mockResolvedValue({ ok: false, message: 'Required review missing' });
+  await render(
+    <SessionProgress view={view({ pullRequests: [pull('app', 42)] })} {...actions({ onMerge })} />,
+  );
+  await fireEvent.press(screen.getByRole('button', { name: 'Merge pull request 42 in app' }));
+  expect(await screen.findByText('Required review missing')).toBeTruthy();
+});
+
+it('lists everything waiting for the person, most urgent first, with its own action', async () => {
+  const released = pull('app', 41, {
+    phase: 'merged',
+    pipeline: 'failure',
+    checks: { ...checks, failed: 1, successful: 2 },
+  });
+  const conflict = pull('api', 7, { pipeline: 'unknown', mergeable: false, mergeState: 'dirty' });
+  const handlers = actions();
+  await render(
+    <SessionProgress
+      view={view({
+        pullRequests: [conflict, released],
+        mockups: {
+          state: 'pending',
+          revision: 1,
+          screens: [
+            {
+              name: 'A',
+              attachment: 'a',
+              mediaType: 'image/png',
+              width: 1,
+              height: 1,
+              verdict: 'open',
+            },
+          ],
+        },
+      })}
+      {...handlers}
+    />,
+  );
+
+  // The failed release leads the line; the rest waits behind "+2".
+  expect(screen.getByText('#41 · Release failed')).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: /2 more for you/ }));
+  const sheet = screen.getByText('For you');
+  expect(sheet).toBeTruthy();
+  await fireEvent.press(screen.getAllByRole('button', { name: 'Review' }).at(-1)!);
+  expect(handlers.onReviewMockups).toHaveBeenCalled();
+
+  await fireEvent.press(screen.getByRole('button', { name: /2 more for you/ }));
+  await fireEvent.press(
+    screen.getAllByRole('button', { name: 'Ask the agent to fix api #7' }).at(-1)!,
+  );
+  expect(handlers.onFix).toHaveBeenCalledWith(expect.stringContaining('api #7'));
+});
+
+it('groups pull requests by who has to act and hides finished ones on request', async () => {
+  const done = pull('docs', 5, {
+    phase: 'merged',
+    pipeline: 'unknown',
+    checks: { ...checks, total: 0, completed: 0, successful: 0 },
+  });
+  const running = pull('app', 43, { pipeline: 'running', mergeable: null });
+  const handlers = actions();
+  await render(<SessionProgress view={view({ pullRequests: [done, running] })} {...handlers} />);
+
+  await fireEvent.press(screen.getByRole('button', { name: /Show pull requests/ }));
+  expect(screen.getByText('Running')).toBeTruthy();
+  expect(screen.getByText('Done')).toBeTruthy();
+  const links = screen.getAllByRole('link').map((link) => link.props.accessibilityLabel);
+  expect(links).toEqual(['Open #43 on GitHub: CI running', 'Open docs #5 on GitHub: Merged']);
+  // Only finished pull requests can be hidden.
+  expect(screen.queryByRole('button', { name: 'Hide pull request #43' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Hide pull request docs #5' }));
+  expect(handlers.onDismiss).toHaveBeenCalledWith(done);
+});
+
+it('shows a refused merge in the line and in the list alike', async () => {
+  const onMerge = jest.fn().mockResolvedValue({ ok: false, message: 'Required review missing' });
+  const conflict = pull('api', 7, { pipeline: 'unknown', mergeable: false, mergeState: 'dirty' });
+  await render(
+    <SessionProgress
+      view={view({ pullRequests: [pull('app', 42), conflict] })}
+      {...actions({ onMerge })}
+    />,
+  );
+  // The merge leads the line and is listed again in the sheet.
+  await fireEvent.press(screen.getByRole('button', { name: /1 more for you/ }));
+  const merges = screen.getAllByRole('button', { name: 'Merge pull request 42 in app' });
+  expect(merges).toHaveLength(2);
+  await fireEvent.press(merges.at(-1)!);
+  // One state per pull request: the list's refusal shows in the line as well,
+  // and the line no longer offers a second attempt at the same state.
+  expect(await screen.findAllByText('Required review missing')).toHaveLength(2);
+  expect(onMerge).toHaveBeenCalledTimes(1);
+});
+
+it('offers no Fix to someone who may only read the session', async () => {
+  const conflict = pull('api', 7, { pipeline: 'unknown', mergeable: false, mergeState: 'dirty' });
+  await render(
+    <SessionProgress
+      view={view({ pullRequests: [conflict] })}
+      {...actions({ onFix: undefined })}
+    />,
+  );
+  expect(screen.queryByRole('button', { name: /Ask the agent to fix/ })).toBeNull();
+});
+
+it('lets a failed release be hidden like any finished pull request', async () => {
+  const released = pull('app', 41, {
+    phase: 'merged',
+    pipeline: 'failure',
+    checks: { ...checks, failed: 1, successful: 2 },
+  });
+  const handlers = actions();
+  await render(<SessionProgress view={view({ pullRequests: [released] })} {...handlers} />);
+  await fireEvent.press(screen.getByRole('button', { name: /Show pull requests/ }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Hide pull request #41' }));
+  await screen.findByText('Pull requests');
+  expect(handlers.onDismiss).toHaveBeenCalledWith(released);
+});
+
+it('asks the agent once per pull request state', async () => {
+  const conflict = pull('api', 7, {
+    pipeline: 'unknown',
+    mergeable: false,
+    mergeState: 'dirty',
+    headSha: 'abc',
+  });
+  const handlers = actions();
+  await render(<SessionProgress view={view({ pullRequests: [conflict] })} {...handlers} />);
+  await fireEvent.press(screen.getByRole('button', { name: 'Ask the agent to fix api #7' }));
+  await screen.findByRole('button', { name: 'The agent was asked to fix api #7', disabled: true });
+  await fireEvent.press(screen.getByRole('button', { name: 'The agent was asked to fix api #7' }));
+  expect(handlers.onFix).toHaveBeenCalledTimes(1);
+  expect(handlers.onFix).toHaveBeenCalledWith(expect.stringContaining('conflicts with'));
+});

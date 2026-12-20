@@ -1,0 +1,439 @@
+import { describe, expect, it } from 'vitest';
+import type { MockupReview } from '../api.js';
+import type { PlanView } from './plan.js';
+import type { Row } from './transcriptRows.js';
+import {
+  fixPrompt,
+  openTaskList,
+  pullRequestPhases,
+  pullRequestProgressStatus,
+  sessionProgress,
+  type ProgressPhaseId,
+  type ProgressPullRequest,
+  type SessionProgressInput,
+} from './sessionProgress.js';
+
+const checks = (completed: number, total: number, failed = 0) => ({
+  completed,
+  total,
+  successful: completed - failed,
+  failed,
+  pending: total - completed,
+});
+
+const pr = (over: Partial<ProgressPullRequest> = {}): ProgressPullRequest => ({
+  number: 3583,
+  title: 'Export reviews',
+  url: 'https://github.com/o/r/pull/3583',
+  phase: 'open',
+  pipeline: 'success',
+  mergeable: true,
+  viewerCanMerge: true,
+  checks: checks(41, 41),
+  repository: { name: 'verity', isDefault: true },
+  ...over,
+});
+
+const input = (
+  over: Partial<SessionProgressInput<ProgressPullRequest>> = {},
+): SessionProgressInput<ProgressPullRequest> => ({
+  pullRequests: [],
+  planning: undefined,
+  planWaiting: false,
+  mockups: undefined,
+  todo: null,
+  working: false,
+  branchPullRequest: undefined,
+  ...over,
+});
+
+const todo = {
+  entries: [
+    { content: 'Add the table', status: 'completed' as const },
+    { content: 'Adding filters', status: 'in_progress' as const },
+    { content: 'Write tests', status: 'pending' as const },
+  ],
+  completed: 1,
+  current: 'Adding filters',
+};
+
+const mockups = (state: MockupReview['state'], verdicts: string[]): MockupReview => ({
+  state,
+  revision: 3,
+  screens: verdicts.map((verdict, index) => ({
+    name: `Screen ${String(index)}`,
+    attachment: 'a',
+    mediaType: 'image/png',
+    width: 1,
+    height: 1,
+    verdict: verdict as MockupReview['screens'][number]['verdict'],
+  })),
+});
+
+function lane(view: ReturnType<typeof sessionProgress>): Record<ProgressPhaseId, string> {
+  return Object.fromEntries(view!.phases.map((phase) => [phase.id, phase.state])) as Record<
+    ProgressPhaseId,
+    string
+  >;
+}
+
+describe('sessionProgress', () => {
+  it('shows nothing for a conversation without plan, task list or pull request', () => {
+    expect(sessionProgress(input())).toBeNull();
+    // Answering a question is work, but not a change worth a progress bar.
+    expect(sessionProgress(input({ working: true }))).toBeNull();
+  });
+
+  it('follows the task list while there is no pull request yet', () => {
+    const view = sessionProgress(input({ working: true, todo }))!;
+    expect(view.title).toBe('Adding filters');
+    expect(view.meta).toBe('Task 2 of 3');
+    expect(lane(view)).toMatchObject({ plan: 'skipped', code: 'active', review: 'pending' });
+    expect(view.needs).toEqual([]);
+  });
+
+  it('waits on the plan phase while mockups are presented', () => {
+    const view = sessionProgress(
+      input({ planning: 'active', mockups: mockups('pending', ['open', 'approved']) }),
+    )!;
+    expect(view.title).toBe('Mockups ready');
+    expect(lane(view).plan).toBe('waiting');
+    expect(view.needs).toEqual([
+      { kind: 'mockups', title: 'Mockups · 2 screens', subtitle: '1 approved · 1 to review' },
+    ]);
+  });
+
+  it('keeps the mockups line once every screen is marked', () => {
+    const view = sessionProgress(input({ mockups: mockups('pending', ['approved']) }))!;
+    expect(view.needs).toEqual([
+      { kind: 'mockups', title: 'Mockups · 1 screen', subtitle: '1 approved' },
+    ]);
+  });
+
+  it('keeps revising mockups in the lane but asks nothing of the person', () => {
+    const view = sessionProgress(input({ mockups: mockups('revising', ['discarded']) }))!;
+    expect(view.title).toBe('Revising mockups');
+    expect(view.needs).toEqual([]);
+  });
+
+  it('puts the merge button only in the line above, never in the lane', () => {
+    const ready = pr();
+    const view = sessionProgress(input({ pullRequests: [ready], planning: 'implemented' }))!;
+    expect(view.title).toBe('Ready to merge');
+    expect(lane(view)).toEqual({
+      plan: 'done',
+      code: 'done',
+      review: 'done',
+      ci: 'done',
+      merge: 'ready',
+      release: 'pending',
+    });
+    expect(view.needs).toEqual([{ kind: 'merge', pullRequest: ready }]);
+  });
+
+  it('marks CI red and offers the agent the fix while it is idle', () => {
+    const failing = pr({ pipeline: 'failure', mergeable: false, checks: checks(41, 41, 2) });
+    const view = sessionProgress(input({ pullRequests: [failing] }))!;
+    expect(view.title).toBe('CI failed');
+    expect(view.meta).toBe('#3583 · 2 failed');
+    expect(lane(view).ci).toBe('failed');
+    expect(view.needs).toEqual([{ kind: 'fix', pullRequest: failing, reason: 'ci_failed' }]);
+  });
+
+  it('keeps the last round faint while the agent works on the same pull request again', () => {
+    const failing = pr({ pipeline: 'failure', mergeable: false, checks: checks(41, 41, 2) });
+    const view = sessionProgress(
+      input({ pullRequests: [failing], working: true, todo, branchPullRequest: 3583 }),
+    )!;
+    expect(lane(view)).toMatchObject({
+      code: 'active',
+      review: 'pending',
+      ci: 'earlier-failed',
+      merge: 'pending',
+    });
+    expect(view.meta).toBe('Task 2 of 3 · #3583');
+    // The agent is on it: no "Fix" for the person.
+    expect(view.needs).toEqual([]);
+  });
+
+  it('shows CI running while checks run, even while the agent works', () => {
+    const running = pr({ pipeline: 'running', mergeable: null, checks: checks(26, 41) });
+    const view = sessionProgress(
+      input({ pullRequests: [running], working: true, todo, branchPullRequest: 3583 }),
+    )!;
+    expect(view.title).toBe('CI running');
+    expect(view.meta).toBe('#3583 · 26/41');
+    expect(lane(view).ci).toBe('active');
+  });
+
+  it('reads a conflict as a red merge phase naming the base branch', () => {
+    const conflict = pr({
+      pipeline: 'unknown',
+      mergeable: false,
+      mergeState: 'dirty',
+      baseRef: 'main',
+      checks: checks(0, 0),
+    });
+    const view = sessionProgress(input({ pullRequests: [conflict] }))!;
+    expect(view.title).toBe('Merge conflict');
+    expect(view.meta).toBe('#3583 · main');
+    expect(lane(view).merge).toBe('failed');
+    expect(view.needs).toEqual([{ kind: 'fix', pullRequest: conflict, reason: 'conflict' }]);
+  });
+
+  it('follows a merge through its release', () => {
+    const merged = pr({ phase: 'merged', pipeline: 'running', checks: checks(2, 3) });
+    const running = sessionProgress(input({ pullRequests: [merged] }))!;
+    expect(running.title).toBe('Release running');
+    expect(lane(running)).toMatchObject({ ci: 'done', merge: 'done', release: 'active' });
+
+    const none = sessionProgress(
+      input({ pullRequests: [pr({ phase: 'merged', pipeline: 'unknown', checks: checks(0, 0) })] }),
+    )!;
+    expect(none.title).toBe('Merged');
+    expect(lane(none).release).toBe('skipped');
+  });
+
+  it('puts a failed release first, ahead of every other need', () => {
+    const released = pr({
+      number: 3581,
+      phase: 'merged',
+      pipeline: 'failure',
+      checks: checks(3, 3, 1),
+    });
+    const ready = pr({ number: 3583 });
+    const view = sessionProgress(
+      input({
+        pullRequests: [ready, released],
+        mockups: mockups('pending', ['open']),
+        working: true,
+        todo,
+      }),
+    )!;
+    expect(view.needs.map((need) => need.kind)).toEqual(['release', 'mockups', 'merge']);
+  });
+
+  it("does not mistake an earlier open pull request for the agent's new work", () => {
+    // The session's branch has no pull request yet: the agent works on something
+    // new, and the conflict on the earlier pull request is the person's to hand over.
+    const conflict = pr({
+      number: 3584,
+      pipeline: 'unknown',
+      mergeable: false,
+      mergeState: 'dirty',
+    });
+    const view = sessionProgress(input({ pullRequests: [conflict], working: true, todo }))!;
+    expect(view.pullRequest).toBeUndefined();
+    expect(view.title).toBe('Adding filters');
+    expect(view.needs).toEqual([{ kind: 'fix', pullRequest: conflict, reason: 'conflict' }]);
+  });
+
+  it('leaves the finished pull request out of the lane once the agent starts something new', () => {
+    const merged = pr({ phase: 'merged', pipeline: 'success' });
+    const view = sessionProgress(input({ pullRequests: [merged], working: true, todo }))!;
+    expect(view.pullRequest).toBeUndefined();
+    expect(view.title).toBe('Adding filters');
+  });
+
+  it('follows the newest open pull request of the project repository', () => {
+    const older = pr({ number: 3582, pipeline: 'running', mergeable: null });
+    const newer = pr({ number: 3585, pipeline: 'running', mergeable: null });
+    const other = pr({ number: 99, repository: { name: 'api', isDefault: false } });
+    const view = sessionProgress(input({ pullRequests: [other, older, newer] }))!;
+    expect(view.pullRequest).toBe(newer);
+  });
+
+  it('groups pull requests by who has to act', () => {
+    const view = sessionProgress(
+      input({
+        pullRequests: [
+          pr({ number: 1, phase: 'merged', pipeline: 'failure', checks: checks(1, 1, 1) }),
+          pr({ number: 2, mergeState: 'dirty', mergeable: false, pipeline: 'unknown' }),
+          pr({ number: 3 }),
+          pr({ number: 4, phase: 'merged', pipeline: 'running', checks: checks(1, 3) }),
+          pr({ number: 5, phase: 'merged', pipeline: 'success' }),
+        ],
+      }),
+    )!;
+    expect(view.groups.map((group) => [group.id, group.pullRequests.map((p) => p.number)])).toEqual(
+      [
+        ['for-you', [3, 1]],
+        ['needs-fixing', [2]],
+        ['running', [4]],
+        ['done', [5]],
+      ],
+    );
+  });
+});
+
+describe('sessionProgress keeps what the person must do', () => {
+  it('does not start a round on the branch pull request for a question', () => {
+    const ready = pr();
+    const view = sessionProgress(
+      input({ pullRequests: [ready], working: true, branchPullRequest: 3583 }),
+    )!;
+    expect(view.title).toBe('Ready to merge');
+    expect(lane(view)).toMatchObject({ code: 'done', ci: 'done', merge: 'ready' });
+  });
+
+  it('shows nothing once a plan is done and nothing else is left', () => {
+    expect(sessionProgress(input({ planning: 'implemented' }))).toBeNull();
+    expect(sessionProgress(input({ mockups: mockups('approved', ['approved']) }))).toBeNull();
+  });
+
+  it('keeps the bar and its merge while the agent answers a question', () => {
+    // No task list, no plan: the agent is not on new work, so the lane keeps the
+    // pull request and the merge stays reachable instead of the bar vanishing.
+    const ready = pr();
+    const idle = sessionProgress(input({ pullRequests: [ready] }))!;
+    const busy = sessionProgress(input({ pullRequests: [ready], working: true }))!;
+    expect(busy.needs).toEqual([{ kind: 'merge', pullRequest: ready }]);
+    // Starting or ending a turn does not move the lane.
+    expect(busy.pullRequest).toBe(idle.pullRequest);
+    expect(busy.title).toBe(idle.title);
+  });
+
+  it('shows a held merge instead of an endless check', () => {
+    const maintainer = pr({ viewerCanMerge: false });
+    const protectedPr = pr({ number: 3584, mergeable: false, mergeState: 'blocked' });
+    const unreadable = pr({ number: 3585, pipeline: 'unknown', mergeable: null });
+    for (const [held, text] of [
+      [maintainer, 'Maintainer must merge'],
+      [protectedPr, 'Merge blocked'],
+      [unreadable, 'Status unavailable'],
+    ] as const) {
+      const view = sessionProgress(input({ pullRequests: [held] }))!;
+      expect(view.title).toBe(text);
+      expect(pullRequestProgressStatus(held).text).toBe(text);
+      // The line carries its control: No merge access, Blocked or Refresh.
+      expect(view.needs).toEqual([{ kind: 'merge', pullRequest: held }]);
+      expect(view.groups[0]?.id).toBe('for-you');
+    }
+  });
+
+  it('keeps the pull request phases while mockups wait for review', () => {
+    // The line above says "Ready to merge" for the same pull request; the lane
+    // must not read pending beneath it.
+    const ready = pr();
+    const view = sessionProgress(
+      input({
+        pullRequests: [ready],
+        branchPullRequest: 3583,
+        mockups: mockups('pending', ['open']),
+      }),
+    )!;
+    expect(view.title).toBe('Mockups ready');
+    expect(lane(view)).toMatchObject({ plan: 'waiting', ci: 'done', merge: 'ready' });
+    expect(view.needs.map((need) => need.kind)).toEqual(['mockups', 'merge']);
+  });
+
+  it('starts a new round only on the pull request of the session branch', () => {
+    const earlier = pr({
+      number: 3584,
+      pipeline: 'failure',
+      mergeable: false,
+      checks: checks(1, 1, 1),
+    });
+    const view = sessionProgress(input({ pullRequests: [earlier], working: true }))!;
+    expect(view.title).toBe('CI failed');
+    expect(view.needs).toEqual([{ kind: 'fix', pullRequest: earlier, reason: 'ci_failed' }]);
+  });
+});
+
+describe('openTaskList', () => {
+  const plan = (plan: PlanView): Row => ({
+    kind: 'plan',
+    message: {} as never,
+    plan,
+    latest: true,
+  });
+  const user: Row = { kind: 'message', message: { kind: 'user-text' } as never };
+
+  it("reads the open task list of the agent's latest turn", () => {
+    expect(openTaskList([user, plan(todo)])).toBe(todo);
+  });
+
+  it("drops a list left unfinished before the person's last message", () => {
+    // An abandoned list would otherwise hold the lane on old work for good.
+    expect(openTaskList([plan(todo), user])).toBeNull();
+  });
+
+  it('drops a finished list', () => {
+    const done = { ...todo, completed: 3, current: null };
+    expect(openTaskList([user, plan(done)])).toBeNull();
+  });
+});
+
+describe('a round on the branch pull request', () => {
+  it('withholds merge and Fix only while the agent runs', () => {
+    const failing = pr({ pipeline: 'failure', mergeable: false, checks: checks(41, 41, 2) });
+    const base = { pullRequests: [failing], todo, branchPullRequest: 3583 };
+    const running = sessionProgress(input({ ...base, working: true }))!;
+    expect(lane(running)).toMatchObject({ code: 'active', ci: 'earlier-failed' });
+    expect(running.needs).toEqual([]);
+    // A task list left unfinished after the turn keeps nothing from the person.
+    const idle = sessionProgress(input({ ...base, working: false }))!;
+    expect(idle.title).toBe('CI failed');
+    expect(idle.needs).toEqual([{ kind: 'fix', pullRequest: failing, reason: 'ci_failed' }]);
+  });
+
+  it('offers the merge again once the turn ended', () => {
+    const ready = pr();
+    const base = { pullRequests: [ready], todo, branchPullRequest: 3583 };
+    expect(sessionProgress(input({ ...base, working: true }))!.needs).toEqual([]);
+    expect(sessionProgress(input({ ...base, working: false }))!.needs).toEqual([
+      { kind: 'merge', pullRequest: ready },
+    ]);
+  });
+});
+
+describe('one story per pull request', () => {
+  it('offers no merge while the agent works on the branch pull request again', () => {
+    const ready = pr();
+    const view = sessionProgress(
+      input({ pullRequests: [ready], todo, branchPullRequest: 3583, working: true }),
+    )!;
+    expect(lane(view).merge).toBe('pending');
+    expect(view.needs).toEqual([]);
+  });
+
+  it('lets go of a merged branch pull request once new work starts', () => {
+    const merged = pr({ phase: 'merged', pipeline: 'success' });
+    const view = sessionProgress(
+      input({ pullRequests: [merged], todo, branchPullRequest: 3583, working: true }),
+    )!;
+    expect(view.pullRequest).toBeUndefined();
+    expect(view.title).toBe('Adding filters');
+  });
+
+  it('names a conflict first, in the lane and in the line alike', () => {
+    const both = pr({
+      pipeline: 'failure',
+      mergeable: false,
+      mergeState: 'dirty',
+      checks: checks(41, 41, 2),
+    });
+    const view = sessionProgress(input({ pullRequests: [both] }))!;
+    expect(view.title).toBe('Merge conflict');
+    expect(pullRequestProgressStatus(both).text).toBe('Merge conflict');
+    expect(view.needs).toEqual([{ kind: 'fix', pullRequest: both, reason: 'conflict' }]);
+  });
+});
+
+describe('pullRequestPhases and status', () => {
+  it('describes one pull request as CI · Merge · Release', () => {
+    expect(pullRequestPhases(pr()).map((phase) => phase.label)).toEqual(['CI', 'Merge', 'Release']);
+    expect(pullRequestProgressStatus(pr())).toEqual({ text: 'Ready to merge', tone: 'success' });
+    expect(
+      pullRequestProgressStatus(
+        pr({ phase: 'merged', pipeline: 'failure', checks: checks(1, 1, 1) }),
+      ),
+    ).toEqual({ text: 'Release failed', tone: 'attention' });
+  });
+
+  it('names the pull request and what to do in the fix prompt', () => {
+    expect(fixPrompt(pr({ baseRef: 'main' }), 'conflict')).toContain('#3583');
+    expect(fixPrompt(pr({ baseRef: 'main' }), 'conflict')).toContain('conflicts with main');
+    expect(fixPrompt(pr(), 'ci_failed')).toContain('CI failed');
+  });
+});

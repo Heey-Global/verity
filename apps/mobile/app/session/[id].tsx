@@ -7,12 +7,7 @@ import { SessionPeopleProvider, useMessageSender } from '../../components/Sessio
 import { NetworkApprovalPrompt } from '../../components/NetworkApprovalPrompt';
 import * as Requests from '../../components/session/SessionRequests';
 import { PermissionPrompt } from '../../components/session/PermissionPrompt';
-import {
-  mockupBarView,
-  mockupRoundView,
-  qaAssignmentView,
-  wikiProposalToolView,
-} from '@verity/mobile';
+import { mockupRoundView, qaAssignmentView, wikiProposalToolView } from '@verity/mobile';
 import { connectionFailureKind, projectTitle } from '@verity/mobile';
 import { Card, CardHead } from '../../components/ui/Card';
 import { StatusTag } from '../../components/ui/Status';
@@ -56,7 +51,9 @@ import { useDeferredSessionWork } from '../../hooks/useDeferredSessionWork';
 import { meetingSavedCard, latestMeetingCards } from '../../lib/meetingSavedCard';
 import { SavedMeetingCard } from '../../components/meeting/SavedMeetingCard';
 import { SessionSettingsDialog } from '../../components/SessionSettingsDialog';
-import { PullRequestBarGroup } from '../../components/session/PullRequestBarGroup';
+import { SessionProgress } from '../../components/session/SessionProgress';
+import { useSessionProgress } from '../../hooks/useSessionProgress';
+import { useVisiblePullRequests } from '../../hooks/useVisiblePullRequests';
 import { QueuedMessages } from '../../components/session/QueuedMessages';
 import { useFeatureHint } from '../../components/FeatureHint';
 import { appendHelpQuestion } from '../../lib/featureHints';
@@ -239,15 +236,10 @@ import { SessionFileImageViewer } from '../../components/chat/SessionFileImageVi
 import { useChatFileLinks } from '../../hooks/useChatFileLinks';
 import { useSessionPreviewReads } from '../../hooks/useSessionPreviewReads';
 import { type BranchPullRequest, type UseBranches, useBranches } from '../../hooks/useBranches';
-import { shouldShowPullRequest } from '../../lib/pullRequestVisibility';
 import { useModels } from '../../hooks/useModels';
 import { useAttachmentMenuAnchor } from '../../hooks/useAttachmentMenuAnchor';
 import { useComposerAttachments } from '../../hooks/useComposerAttachments';
-import {
-  MockupPager,
-  MockupReviewBar,
-  MockupReviewSheet,
-} from '../../components/session/MockupReview';
+import { MockupPager, MockupReviewSheet } from '../../components/session/MockupReview';
 import { useAttachmentImageSource } from '../../hooks/useAttachmentImageSource';
 import { useIpadComposerAutofocus } from '../../hooks/useIpadComposerAutofocus';
 import { useSessionKeyboardAvoidance } from '../../hooks/useSessionKeyboardAvoidance';
@@ -300,7 +292,6 @@ import {
   TRANSCRIPT_COORDINATE_SYSTEM,
 } from '../../lib/scrollPosition';
 import {
-  createPersistedStringSet,
   loadScrollAnchor,
   saveScrollAnchor,
   scrollAnchorDebug,
@@ -408,7 +399,6 @@ function shouldAlertMeetingUploadApiError(error: VerityApiError): boolean {
 // inversion: an anchor written by the chronological layout still names a real row, but
 // its `offsetY` measures something else, so it is repositioned by row identity alone
 // (`migratedAnchorOffset`).
-const dismissedPullRequests = createPersistedStringSet('verity.dismissedPullRequests.v1');
 
 // Half-height of the 3-item message-nav stack, incl. the backdrop's vertical padding:
 // 3 btns·(icon 22 + 6·2) + 2 gaps·8 + container 6·2 = 130; half = 65. Used to
@@ -999,39 +989,10 @@ export const SessionChat = guardAssistantSession(function SessionChat({
     branches,
     editable: !readOnly,
   });
-  // Open PRs cannot be dismissed, so they can render immediately. Wait for the
-  // dismissed-state cache only for terminal PRs to avoid flashing a hidden bar.
-  const [pullRequestBarReady, setPullRequestBarReady] = useState(() =>
-    dismissedPullRequests.loaded(),
+  const { visible: visiblePullRequests, dismiss: dismissPullRequest } = useVisiblePullRequests(
+    sessionId,
+    branches.pullRequests,
   );
-  const [, bumpPullRequestBarVersion] = useState(0);
-  useEffect(() => {
-    let active = true;
-    void dismissedPullRequests.load().finally(() => {
-      if (!active) return;
-      setPullRequestBarReady(true);
-      bumpPullRequestBarVersion((version) => version + 1);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-  const pullRequestKey = (pr: BranchPullRequest) =>
-    [sessionId, ...(pr.repository ? [pr.repository.id] : []), pr.number, pr.phase].join(':');
-  const visiblePullRequests = branches.pullRequests.filter((pr) =>
-    shouldShowPullRequest(
-      pr,
-      pullRequestBarReady,
-      dismissedPullRequests.store.has(pullRequestKey(pr)) ||
-        (pr.repository?.isDefault === true &&
-          dismissedPullRequests.store.has([sessionId, pr.number, pr.phase].join(':'))),
-    ),
-  );
-  const dismissPullRequest = (pr: BranchPullRequest) => {
-    dismissedPullRequests.store.add(pullRequestKey(pr));
-    dismissedPullRequests.persist();
-    bumpPullRequestBarVersion((version) => version + 1);
-  };
   // When the live branch diverges from the load-once branch list (an external/agent
   // checkout the switcher didn't initiate), refresh the list so its rows AND the PR
   // chip track the new branch too. Converges in one step (refresh makes them match),
@@ -3299,7 +3260,12 @@ export const SessionChat = guardAssistantSession(function SessionChat({
     (screen?: string) => setMockupSheet(screen === undefined ? {} : { screen }),
     [],
   );
-  const mockupBar = useMemo(() => mockupBarView(mockupReview), [mockupReview]);
+  const progress = useSessionProgress(
+    loadedTranscriptData,
+    visiblePullRequests,
+    branches.pullRequest?.number,
+    { planning, planningPlan, answeredPlan, mockupReview, working },
+  );
   // Home's Review opens the session with its review in front, once, as soon as
   // the session reports the round; a later visit to the same route stays in the chat.
   useEffect(() => {
@@ -4407,9 +4373,6 @@ export const SessionChat = guardAssistantSession(function SessionChat({
           onAnswerDecision={answerPlan}
         />
       ) : null}
-      {mockupBar !== undefined ? (
-        <MockupReviewBar view={mockupBar} onReview={() => openMockups()} />
-      ) : null}
       <MockupReviewSheet
         key={mockupReview?.revision}
         sessionId={sessionId}
@@ -4432,16 +4395,20 @@ export const SessionChat = guardAssistantSession(function SessionChat({
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
       {client ? <SchedulingRequestsCard client={client} sessionId={sessionId} /> : null}
-      <PullRequestBarGroup
-        key={sessionId}
-        confirmHint={() => featureHint.confirm('review-and-pull-requests')}
-        pullRequests={visiblePullRequests}
-        onMerge={access.code ? onMergePullRequest : access.known ? undefined : null}
-        onRefresh={branchesRefresh}
-        onDismiss={dismissPullRequest}
-        codeHost={branches.codeHost}
-        repositoryName={branches.repo}
-      />
+      {progress ? (
+        <SessionProgress
+          key={sessionId}
+          view={progress}
+          confirmHint={() => featureHint.confirm('review-and-pull-requests')}
+          onMerge={access.code ? onMergePullRequest : access.known ? undefined : null}
+          onRefresh={branchesRefresh}
+          onDismiss={dismissPullRequest}
+          onReviewMockups={() => openMockups()}
+          onFix={readOnly ? undefined : (prompt) => sendTurn(prompt)}
+          codeHost={branches.codeHost}
+          repositoryName={branches.repo}
+        />
+      ) : null}
       <InputBar
         hasPlan={planning === 'active' && planningPlan != null}
         planning={planning === 'active'}

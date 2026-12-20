@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mockupReviewSchema, type MockupReview } from '../api.js';
 import type { ToolCall } from '../happy/message.js';
-import { mockupBarView, mockupProgress, mockupRoundView } from './mockups.js';
+import { mockupProgress, mockupRoundView } from './mockups.js';
 
 const hash = (char: string) => char.repeat(64);
 const presented = {
@@ -95,43 +95,6 @@ describe('mockupRoundView', () => {
     // The images load from the server by attachment id; only a confirmed result
     // with content hashes may name what the chat fetches.
     expect(mockupRoundView(call, undefined)).toBeUndefined();
-  });
-});
-
-describe('mockupBarView', () => {
-  it('asks for a review while a screen is open', () => {
-    expect(
-      mockupBarView(
-        review(1, [
-          ['A', 'open'],
-          ['B', 'approved'],
-          ['C', 'discarded'],
-        ]),
-      ),
-    ).toEqual({
-      title: 'Mockups waiting for you',
-      subtitle: '1 approved · 1 discarded · 1 to review',
-      action: 'review',
-    });
-  });
-
-  it('stays once every screen is marked, even when all are approved', () => {
-    // Marks never start the build: the bar must remain reachable until the user
-    // tells the agent in the chat, or a changed mind has nowhere to go.
-    expect(
-      mockupBarView(
-        review(1, [
-          ['A', 'approved'],
-          ['B', 'approved'],
-        ]),
-      ),
-    ).toEqual({ title: 'Mockups reviewed', subtitle: '2 approved', action: 'review' });
-  });
-
-  it('disappears once the review ended and waits quietly while revising', () => {
-    expect(mockupBarView(review(1, [['A', 'approved']], 'approved'))).toBeUndefined();
-    expect(mockupBarView(review(1, [['A', 'discarded']], 'revising'))?.action).toBeUndefined();
-    expect(mockupBarView(undefined)).toBeUndefined();
   });
 });
 
