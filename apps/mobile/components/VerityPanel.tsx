@@ -241,7 +241,11 @@ export function VerityPanel({
         // connectors. Listening shows here, once.
         <>
           {client !== null && sessionId !== null ? (
-            <AssistantSchedulingOverview client={client} sessionId={sessionId} />
+            <AssistantSchedulingOverview
+              client={client}
+              sessionId={sessionId}
+              onNavigate={onClose}
+            />
           ) : null}
           <Composer
             flush
