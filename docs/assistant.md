@@ -193,31 +193,23 @@ meeting, its transcript and its notes belong to the assistant session.
 
 ## Approvals in the panel
 
-The conversation carries each waiting approval with its request (up to
-96 KiB for all of them together, `ASSISTANT_APPROVAL_INPUT_MAX_BYTES`), read from the approval's own
-event in the assistant session, so the panel decides it in place through the
-session's permission route; nothing jumps to the session.
+The floating V opens the assistant conversation. The panel decides requests through
+the session's existing permission route. The conversation carries up to 96 KiB
+of approval inputs in total. The panel fetches larger requests individually by
+approval ID, while they are pending, and offers a retry if the request cannot load.
 
-- **A handoff** is one card from request to result. Waiting, it is labelled
-  "Handoff to another project" and shows the route from Verity to the project
-  and session it goes to (a new session, a named one, or the project's one open
-  session), the task, the briefing folded with its size and the note that
-  Verity wrote it, and `Hand over to <project>` or `Don't hand over`. Opening the
-  briefing shows it in full, with invisible bidi controls spelled out; handing
-  over without opening it is the user's call. The gateway names the approval
-  with its own id, so the projection gives it to the newest still-pending
-  handoff with the same title.
-- Decided, the same card keeps its head, route and task, more compactly, and
-  shows `Handed over` while the session works, then `Done` or `Open` with the
-  result (see [Handoff results](#handoff-results)). `Don't hand over` denies
-  with a fixed message (`ASSISTANT_HANDOFF_DECLINED`) that the assistant reads
-  as the user's decision; the card then shows `Not handed over`, while any other
-  error, including a denial in the session's own card, shows `Failed`.
-- **Other approvals** (a mail to send, an event to change) are decided on their
-  own card when their summary carries the whole request, as on Home.
-- A request too large to carry, one that does not parse, or one from an older
-  server is not offered for approval in the panel: `Review in session` opens
-  the assistant session, where the full card is.
+A handoff stays on one card from the request to its result. The card shows the
+route from Verity to the destination and the task. While a decision is pending,
+`Show briefing` expands the full briefing, with invisible bidi controls spelled
+out. `Hand over` approves the request once. `Decline` sends the denial message
+that identifies the user's choice. The gateway approval ID identifies the card
+even when the permission event arrives before its tool call.
+
+After the decision, the card shows the session status and a link once the
+destination session is available. The card displays `Done` or `Open` alongside
+the published outcome (see [Handoff results](#handoff-results)). Other approvals
+are also shown in the panel. The panel offers approval only when it can show
+the full request.
 
 ## Conversation on phone and Watch
 

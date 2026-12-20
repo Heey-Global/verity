@@ -92,11 +92,26 @@ export function registerAssistantConversationRoutes(
   };
 
   /** The projection, with each handoff card carrying the result recorded for it. */
-  const conversation = async (sessionId: string) => {
+  const conversation = async (sessionId: string, userId: string) => {
     const projected = projectAssistantConversation(
       await deps.recentEvents(sessionId),
       await deps.facts(sessionId),
     );
+    const handoffs = projected.items.filter((item) => item.kind === 'assignment');
+    if (handoffs.some((item) => item.project !== null)) {
+      const [grants, projects] = await Promise.all([deps.projects(userId), store.listProjects()]);
+      const allowed = new Set(grants.map((project) => project.projectId));
+      const readable = projects.filter((project) => allowed.has(project.id));
+      for (const item of handoffs) {
+        const byId = readable.find((project) => project.id === item.project);
+        const byReference = readable.filter(
+          (project) =>
+            `${project.owner}/${project.repo}` === item.project || project.repo === item.project,
+        );
+        const project = byId ?? (byReference.length === 1 ? byReference[0] : undefined);
+        if (project?.name) item.project = project.name;
+      }
+    }
     const targets = handoffTargets(projected.items);
     attachHandoffResults(
       projected.items,
@@ -166,13 +181,13 @@ export function registerAssistantConversationRoutes(
     // Subscribed before the read, so a change between reading and waiting still wakes it.
     const changed = wait > 0 && query.after !== undefined ? watch(reply, found.sessionId) : null;
     try {
-      let current = await conversation(found.sessionId);
+      let current = await conversation(found.sessionId, request.localUserId!);
       let waitMs = 0;
       if (changed !== null && current.revision === query.after) {
         const waitingSince = performance.now();
         const didChange = await changed.next(wait);
         waitMs = performance.now() - waitingSince;
-        if (didChange) current = await conversation(found.sessionId);
+        if (didChange) current = await conversation(found.sessionId, request.localUserId!);
       }
       reply.header('Server-Timing', `assistant-wait;dur=${waitMs.toFixed(2)}`);
       return {
@@ -183,6 +198,29 @@ export function registerAssistantConversationRoutes(
     } finally {
       changed?.close();
     }
+  });
+
+  app.get('/assistant/conversation/approvals/:id', async (request, reply): Promise<unknown> => {
+    const target = await gate(request, reply);
+    if (target === undefined) return;
+    const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
+    const pending = async () =>
+      (await deps.facts(target.sessionId)).approvals.some((approval) => approval.toolUseId === id);
+    if (await pending()) {
+      let before: number | undefined;
+      for (;;) {
+        const { events } = await store.getEventsBeforeSeq(target.sessionId, 100, before);
+        const event = events.find(
+          ({ event }) => event.t === 'permission' && event.id === id,
+        )?.event;
+        if (event?.t === 'permission' && event.input !== undefined && (await pending())) {
+          return reply.header('Cache-Control', 'no-store').send({ input: event.input });
+        }
+        before = events[0]?.seq;
+        if (events.length < 100) break;
+      }
+    }
+    return reply.code(404).send({ error: 'This approval is no longer available.' });
   });
 
   /** Resolves `next` with true once an event arrived and settled, false on timeout or disconnect. */

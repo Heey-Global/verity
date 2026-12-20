@@ -110,6 +110,8 @@ export const assistantConversationItemSchema = z.discriminatedUnion('kind', [
     state: z.enum(['pending', 'sent', 'failed']),
     /** The session the work went to, once the handoff answered. */
     sessionId: z.string().optional(),
+    /** The briefing was queued behind work already running in the destination. */
+    queued: z.literal(true).optional(),
     /** The {@link AssistantApproval.id} this handoff waits on while it is `pending`;
      *  the card is decided in place. Absent from older servers and once decided. */
     approvalId: z.string().optional(),
@@ -167,7 +169,7 @@ export const assistantApprovalSchema = z.object({
   tool: z.string(),
   /** The request as the tool received it, absent once the conversation's approvals
    *  together pass {@link ASSISTANT_APPROVAL_INPUT_MAX_BYTES} or from an older server; the
-   *  device then sends the user to the session instead of deciding blind. */
+   *  panel fetches the complete request separately when needed. */
   input: z.unknown().optional(),
 });
 export type AssistantApproval = z.infer<typeof assistantApprovalSchema>;
@@ -258,5 +260,11 @@ export function assistantMessagePrompt(
 /** The user's own words of a prompt built by {@link assistantMessagePrompt}. */
 export function assistantMessageText(prompt: string): string {
   const index = prompt.lastIndexOf(`\n\n${ASSISTANT_CONTEXT_TAG} `);
-  return index === -1 ? prompt : prompt.slice(0, index);
+  if (index === -1) return prompt;
+  const suffix = prompt.slice(index + 2 + ASSISTANT_CONTEXT_TAG.length + 1);
+  return /^sent from the (?:phone|Apple Watch), (?:dictated|typed)(?:, while project "[^"\n]*" was open)?\.(?: Projects you may use: [^\n]+\.)?$/.test(
+    suffix,
+  )
+    ? prompt.slice(0, index)
+    : prompt;
 }

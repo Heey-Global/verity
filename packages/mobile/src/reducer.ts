@@ -1,3 +1,4 @@
+import { assistantMessageText } from '@verity/events';
 import type { SessionDevServer } from './api.js';
 import type {
   AgentEvent,
@@ -416,7 +417,7 @@ export class SessionReducer {
           id: `user-${String(seq)}`,
           localId: null,
           createdAt: ts,
-          text: event.peer?.message ?? event.text,
+          text: event.peer?.message ?? assistantMessageText(event.text),
           ...(event.peer
             ? {
                 peer: {

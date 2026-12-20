@@ -280,6 +280,15 @@ export async function refreshVerity(): Promise<void> {
   }
 }
 
+export async function readVerityApprovalInput(id: string): Promise<unknown> {
+  const client = createVerityClient();
+  const scope = taskAccountScope();
+  if (client === null || scope === null) throw new Error('Verity is not reachable right now.');
+  const input = await client.assistantApprovalInput(id);
+  if (scope !== taskAccountScope()) throw new Error('The active account changed.');
+  return input;
+}
+
 /**
  * Decides one of Verity's approvals from the panel, through the same route the session's
  * own card uses. Declining a handoff sends {@link ASSISTANT_HANDOFF_DECLINED}, which the
@@ -544,6 +553,11 @@ export function subscribeVerity(listener: (current: VerityState) => void): () =>
   return () => {
     listeners.delete(notify);
   };
+}
+
+/** Reads the identity kept current by the floating V without starting a second follower. */
+export function useAssistantSessionId(): string | null {
+  return useSyncExternalStore(subscribeVerity, () => state.conversation?.sessionId ?? null);
 }
 
 /** Resets the in-memory view, for tests and account switches. */

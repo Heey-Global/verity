@@ -1,3 +1,4 @@
+import { assistantConversationClient } from './assistant-conversation-api.js';
 import {
   managedServerProviderSnapshotSchema,
   type WikiCatalog,
@@ -104,16 +105,7 @@ import { createSessionCollaborationClient } from './sessionCollaboration.js';
 import { serverMonitoringClient } from './server-monitoring-api.js';
 export type { PendingPermissionRequest } from './secretApprovals.js';
 import { createProjectEgressClient } from './projectEgress.js';
-import {
-  assistantConversationSchema,
-  assistantDeliverySchema,
-  storageReclamationActionSchema,
-  type AssistantAnswerRequest,
-  type AssistantConversation,
-  type AssistantDelivery,
-  type AssistantMessageRequest,
-  type StorageReclamationAction,
-} from '@verity/events';
+import { storageReclamationActionSchema, type StorageReclamationAction } from '@verity/events';
 import { buildDiagnosticResponseSchema, systemLogResponseSchema } from './logs.js';
 import {
   auditHealthSchema,
@@ -6165,44 +6157,11 @@ export class VerityClient {
       .parse(await res.json());
   }
 
-  /** The conversation with Verity as phone and Watch show it (docs/assistant.md). A
-   * member who is not an administrator gets a 403 {@link VerityApiError}. */
-  async assistantConversation(
-    options: { after?: number; waitMs?: number; signal?: AbortSignal } = {},
-  ): Promise<AssistantConversation> {
-    // With both, the server holds the read until the conversation moves past `after`.
-    const query =
-      options.after !== undefined && options.waitMs !== undefined
-        ? `?after=${String(options.after)}&waitMs=${String(options.waitMs)}`
-        : '';
-    const res = await this.request(`/assistant/conversation${query}`, {
-      method: 'GET',
-      ...(options.signal ? { signal: options.signal } : {}),
-    });
-    return assistantConversationSchema.parse(await res.json());
-  }
-
-  /** Sends what the user said or typed. Replaying a `requestId` never sends twice:
-   * the reply then says `delivered: false`. */
-  async sendAssistantMessage(body: AssistantMessageRequest): Promise<AssistantDelivery> {
-    const res = await this.request('/assistant/conversation/messages', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    return assistantDeliverySchema.parse(await res.json());
-  }
-
-  /** Answers the open question. A question already answered elsewhere or replaced
-   * is a 409 with code `answered` or `stale_question`. */
-  async answerAssistantQuestion(body: AssistantAnswerRequest): Promise<AssistantDelivery> {
-    const res = await this.request('/assistant/conversation/answers', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    return assistantDeliverySchema.parse(await res.json());
-  }
+  private readonly assistant = assistantConversationClient(this.send);
+  readonly assistantConversation = this.assistant.assistantConversation;
+  readonly assistantApprovalInput = this.assistant.assistantApprovalInput;
+  readonly sendAssistantMessage = this.assistant.sendAssistantMessage;
+  readonly answerAssistantQuestion = this.assistant.answerAssistantQuestion;
 
   async projectAssistant(id: string, mode?: 'off' | 'tasks' | 'delegate') {
     const res = await this.request(

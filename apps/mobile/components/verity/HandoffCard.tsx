@@ -5,16 +5,14 @@ import {
   type AssistantConversationItem,
   type SessionHandoffSummary,
 } from '@verity/mobile';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, ScrollView, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
-import { decideVerityApproval } from '../../lib/verityConversation';
+import { decideVerityApproval, readVerityApprovalInput } from '../../lib/verityConversation';
 import { approvalLeading } from '../approval/approvalLeading';
 import { Icon } from '../Icon';
 import { ApprovalCard, Button, Card, StatusDot, StatusTag, Text, type ApprovalAction } from '../ui';
-import { Disclosure } from '../ui/Disclosure';
-import { tint } from '../ui/tint';
 import { VerityMark } from '../VerityMark';
 
 type Assignment = Extract<AssistantConversationItem, { kind: 'assignment' }>;
@@ -29,81 +27,122 @@ export function HandoffCard({
   item,
   approval,
   onOpenSession,
-  onReview,
 }: {
   item: Assignment;
-  /** The approval this handoff waits on, when the conversation names one. */
   approval: AssistantApproval | undefined;
-  /** Opens the session the work went to. */
   onOpenSession: (sessionId: string) => void;
-  /** Opens Verity's own session, where a request too large for this card is read. */
-  onReview: (() => void) | null;
 }) {
-  if (approval !== undefined)
-    return <WaitingHandoff item={item} approval={approval} onReview={onReview} />;
-  const declined = item.state === 'failed' && item.declined === true;
+  const request = useApprovalInput(approval);
+  const summary = approval === undefined ? null : sessionHandoffSummary(request.input);
+  const [expanded, setExpanded] = useState(false);
+  const decision = useApprovalDecision(approval);
+  const project = item.project ?? summary?.destination.project ?? null;
   return (
     <View testID="handoff-card">
-      <Card stacked muted={declined}>
-        <KindLine label="Handoff to another project" trailing={<HandoffTag item={item} />} />
-        <Route project={item.project} compact />
-        <Task title={item.title} />
-        <HandoffProgress item={item} onOpenSession={onOpenSession} />
+      <Card stacked muted={item.declined === true}>
+        <Route project={project} session={summary?.destination.session ?? null} />
+        <Text variant="row">{summary?.title ?? item.title}</Text>
+        {approval === undefined ? (
+          <HandoffProgress item={item} onOpenSession={onOpenSession} />
+        ) : summary === null ? (
+          <>
+            <ApprovalLoad status={request} />
+            <Button
+              label="Decline"
+              size="compact"
+              variant="secondary"
+              disabled={decision.deciding !== null}
+              loading={decision.deciding === 'deny'}
+              onPress={() => decision.decide(false)}
+            />
+          </>
+        ) : (
+          <>
+            <View style={styles.actions}>
+              <View style={styles.flex}>
+                <Button
+                  label={expanded ? 'Hide briefing' : 'Show briefing'}
+                  icon={expanded ? 'chevron-up' : 'chevron-down'}
+                  variant="text"
+                  size="small"
+                  onPress={() => setExpanded(!expanded)}
+                />
+              </View>
+              <Button
+                label="Decline"
+                size="compact"
+                variant="secondary"
+                disabled={decision.deciding !== null}
+                loading={decision.deciding === 'deny'}
+                onPress={() => decision.decide(false)}
+              />
+              <Button
+                label="Hand over"
+                size="compact"
+                disabled={decision.deciding !== null}
+                loading={decision.deciding === 'allow'}
+                onPress={() => decision.decide(true)}
+              />
+            </View>
+            {expanded ? <Briefing summary={summary} /> : null}
+          </>
+        )}
       </Card>
     </View>
   );
 }
 
-function WaitingHandoff({
-  item,
-  approval,
-  onReview,
-}: {
-  item: Assignment;
-  approval: AssistantApproval;
-  onReview: (() => void) | null;
-}) {
-  // The request as the tool received it; null when it was too large to carry or did not
-  // parse, and then the session's own card is the place to read it.
-  const summary = approval.input === undefined ? null : sessionHandoffSummary(approval.input);
-  // Once the request parsed, only it names the destination: the card it was linked to by
-  // title could belong to another handoff, and a bare session target has no project.
-  const project = summary !== null ? summary.destination.project : item.project;
-  return (
-    <PanelRequest
-      testID="handoff-card"
-      title="Handoff"
-      approval={approval}
-      allowLabel={project === null ? 'Hand over' : `Hand over to ${shortProject(project)}`}
-      denyLabel="Don't hand over"
-      decidable={summary !== null}
-      onReview={onReview}
-    >
-      <Route project={project} session={summary?.destination.session ?? null} />
-      <Task title={summary?.title ?? item.title} />
-      {summary !== null ? (
-        <>
-          <Briefing summary={summary} />
-          <Text variant="footnote">{handOverSentence(summary)}</Text>
-        </>
-      ) : null}
-    </PanelRequest>
+function useApprovalInput(approval: AssistantApproval | undefined) {
+  const id = approval?.id;
+  const inline = approval?.input;
+  const [loaded, setLoaded] = useState<{ id: string; input?: unknown }>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (id === undefined || inline !== undefined) return;
+    let active = true;
+    void readVerityApprovalInput(id).then(
+      (input) => {
+        if (active) setLoaded({ id, input });
+      },
+      () => {
+        if (active) setLoaded({ id });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [id, inline, attempt]);
+  return {
+    input: inline ?? (loaded?.id === id ? loaded?.input : undefined),
+    loading: inline === undefined && (loaded === undefined || loaded.id !== id),
+    retry: () => {
+      setLoaded(undefined);
+      setAttempt((count) => count + 1);
+    },
+  };
+}
+
+function ApprovalLoad({ status }: { status: ReturnType<typeof useApprovalInput> }) {
+  return status.loading ? (
+    <StatusDot intent="transient" label="Loading request" />
+  ) : (
+    <View style={styles.actions}>
+      <Text variant="footnote" style={styles.flex}>
+        Could not display the full request.
+      </Text>
+      <Button label="Retry" variant="text" size="compact" onPress={status.retry} />
+    </View>
   );
 }
 
 /**
  * Any other approval Verity waits for (a mail to send, an event to change), decided here
- * when its summary carries the whole request, as on Home; otherwise in the session.
+ * when its summary carries the whole request, as on Home.
  */
-export function VerityApprovalCard({
-  approval,
-  onReview,
-}: {
-  approval: AssistantApproval;
-  onReview: (() => void) | null;
-}) {
+export function VerityApprovalCard({ approval }: { approval: AssistantApproval }) {
+  const request = useApprovalInput(approval);
   const overview =
-    approval.input === undefined ? null : permissionOverview(approval.tool, approval.input);
+    request.input === undefined ? null : permissionOverview(approval.tool, request.input);
   // Offered only with something to read: never an Allow next to an empty card.
   const decidable = overview?.decidable === true && (overview.lines?.length ?? 0) > 0;
   return (
@@ -114,8 +153,8 @@ export function VerityApprovalCard({
       allowLabel="Allow"
       denyLabel="Deny"
       decidable={decidable}
-      onReview={onReview}
     >
+      {request.input === undefined ? <ApprovalLoad status={request} /> : null}
       {overview !== null && <Text variant="row">{overview.title}</Text>}
       {decidable
         ? overview?.lines?.map((line, index) => (
@@ -146,7 +185,6 @@ function PanelRequest({
   allowLabel,
   denyLabel,
   decidable,
-  onReview,
 }: {
   testID: string;
   title: string;
@@ -155,14 +193,49 @@ function PanelRequest({
   allowLabel: string;
   denyLabel: string;
   decidable: boolean;
-  onReview: (() => void) | null;
 }) {
+  const { deciding, decide } = useApprovalDecision(approval);
+  const actions: ApprovalAction[] = [
+    {
+      label: denyLabel,
+      icon: 'x',
+      loading: deciding === 'deny',
+      disabled: deciding !== null,
+      onPress: () => decide(false),
+    },
+    ...(decidable
+      ? [
+          {
+            label: allowLabel,
+            icon: 'check' as const,
+            variant: 'primary' as const,
+            loading: deciding === 'allow',
+            disabled: deciding !== null,
+            onPress: () => decide(true),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <ApprovalCard
+      testID={testID}
+      title={title}
+      leading={approvalLeading(approval.tool)}
+      status={{ intent: 'needsSetup', label: 'Review' }}
+      actions={actions}
+    >
+      {children}
+    </ApprovalCard>
+  );
+}
+
+function useApprovalDecision(approval: AssistantApproval | undefined) {
   const [deciding, setDeciding] = useState<'allow' | 'deny' | null>(null);
   // State re-renders too late to stop a fast double tap; a second decision would fail as
   // already decided and report an approval that went through as "Not decided".
   const running = useRef(false);
   const decide = (allow: boolean) => {
-    if (running.current) return;
+    if (running.current || approval === undefined) return;
     running.current = true;
     setDeciding(allow ? 'allow' : 'deny');
     decideVerityApproval(approval, allow)
@@ -174,165 +247,41 @@ function PanelRequest({
         setDeciding(null);
       });
   };
-  // A stale panel without a backing session can neither answer nor navigate.
-  const actions: ApprovalAction[] =
-    onReview === null
-      ? []
-      : !decidable
-        ? [
-            {
-              label: 'Review in session',
-              variant: 'primary',
-              onPress: onReview,
-              accessibilityHint: "Opens Verity's session with this request",
-            },
-          ]
-        : [
-            {
-              label: denyLabel,
-              icon: 'x',
-              loading: deciding === 'deny',
-              disabled: deciding !== null,
-              onPress: () => decide(false),
-            },
-            {
-              label: allowLabel,
-              icon: 'check',
-              variant: 'primary',
-              loading: deciding === 'allow',
-              disabled: deciding !== null,
-              onPress: () => decide(true),
-            },
-          ];
-  return (
-    <ApprovalCard
-      testID={testID}
-      title={title}
-      leading={approvalLeading(approval.tool)}
-      status={{ intent: 'needsSetup', label: 'Review' }}
-      actions={actions}
-    >
-      {children}
-      {!decidable && onReview !== null && (
-        <Text variant="footnote">Open Verity&apos;s session to review the full request.</Text>
-      )}
-    </ApprovalCard>
-  );
-}
-
-function KindLine({ label, trailing }: { label: string; trailing: ReactNode }) {
-  const { theme } = useUnistyles();
-  return (
-    <View style={styles.kind}>
-      <Icon name="arrow-up-right" size={14} color={theme.colors.actionLabel} />
-      <Text variant="label" tone="action" style={styles.flex} numberOfLines={1}>
-        {label}
-      </Text>
-      {trailing}
-    </View>
-  );
+  return { deciding, decide };
 }
 
 /** From Verity to the project: the part of a handoff that cannot be undone, drawn first. */
-function Route({
-  project,
-  session = null,
-  compact = false,
-}: {
-  project: string | null;
-  session?: string | null;
-  compact?: boolean;
-}) {
+function Route({ project, session }: { project: string | null; session: string | null }) {
   const { theme } = useUnistyles();
-  const tile = compact ? 28 : 36;
   return (
-    <View
-      style={[styles.route, compact ? styles.routeCompact : null]}
-      accessibilityLabel={`From Verity to ${project ?? session ?? 'a project'}${
-        project !== null && session ? `, ${session}` : ''
-      }`}
-      testID="handoff-route"
-    >
+    <View style={styles.route} testID="handoff-route">
       <View style={styles.node}>
-        <VerityMark size={tile} glow={false} />
-        <View>
-          <Text variant="label" tone="faint">
-            From
-          </Text>
-          <Text variant="bodySmall" style={styles.nodeName}>
-            Verity
-          </Text>
-        </View>
+        <VerityMark size={28} glow={false} />
+        <Text variant="bodySmall">Verity</Text>
       </View>
       <View style={styles.arrow}>
         <View style={styles.arrowLine} />
         <Icon name="arrow-right" size={16} color={theme.colors.action} />
       </View>
-      <View style={[styles.node, styles.shrink]}>
-        <View style={[styles.target, { width: tile, height: tile }]}>
-          <Text variant="row" tone="action">
-            {(project === null ? 'S' : shortProject(project).slice(0, 1)).toUpperCase()}
-          </Text>
-        </View>
-        <View style={styles.shrink}>
-          <Text variant="label" tone="faint">
-            To
-          </Text>
-          <Text variant="bodySmall" style={styles.nodeName} numberOfLines={1}>
-            {project ?? session ?? 'Project'}
-          </Text>
-          {session !== null && project !== null && !compact ? (
-            <Text variant="footnote" tone="muted" numberOfLines={1}>
-              {session}
-            </Text>
-          ) : null}
-        </View>
+      <View style={styles.shrink}>
+        <Text variant="row">{project ?? session ?? 'Project'}</Text>
+        {project !== null && session !== null ? <Text variant="footnote">{session}</Text> : null}
       </View>
     </View>
   );
 }
 
-function Task({ title }: { title: string }) {
-  return (
-    <View>
-      <Text variant="label" tone="faint">
-        Task
-      </Text>
-      <Text variant="row">{title}</Text>
-    </View>
-  );
-}
-
-/** Folded with its size: approving without reading it is the user's call (docs/assistant.md). */
 function Briefing({ summary }: { summary: SessionHandoffSummary }) {
   return (
     <View style={styles.briefing} testID="handoff-briefing">
-      <Disclosure title="Briefing" subtitle={`${briefingSize(summary)} · written by Verity`}>
-        <ScrollView style={styles.briefingScroll} nestedScrollEnabled>
-          <Text variant="code" selectable testID="handoff-briefing-text">
-            {summary.briefing}
-          </Text>
-        </ScrollView>
-      </Disclosure>
+      <Text variant="footnote">{briefingSize(summary)}</Text>
+      <ScrollView style={styles.briefingScroll} nestedScrollEnabled>
+        <Text variant="bodySmall" selectable testID="handoff-briefing-text">
+          {summary.briefing}
+        </Text>
+      </ScrollView>
     </View>
   );
-}
-
-function HandoffTag({ item }: { item: Assignment }) {
-  if (item.result)
-    return item.result.delivered ? (
-      <StatusTag intent="ready" label="Done" />
-    ) : (
-      <StatusTag intent="action" label="Open" />
-    );
-  if (item.state === 'sent') return <StatusTag intent="ready" label="Handed over" />;
-  if (item.state === 'failed')
-    return item.declined ? (
-      <StatusTag intent="optional" tag muted label="Not handed over" />
-    ) : (
-      <StatusTag intent="needsSetup" label="Failed" />
-    );
-  return <StatusDot intent="transient" label="Handing over" />;
 }
 
 function HandoffProgress({
@@ -364,18 +313,24 @@ function HandoffProgress({
           </Text>
         ) : null}
         <View style={styles.actions}>
-          <Text variant="footnote" tone="faint" style={styles.flex}>
-            {`Result from the session · ${resultTime(item.result.at, item.at)}`}
-          </Text>
+          <View style={styles.flex}>
+            <StatusTag
+              intent={item.result.delivered ? 'ready' : 'action'}
+              label={item.result.delivered ? 'Done' : 'Open'}
+            />
+          </View>
           {open}
         </View>
       </>
     );
-  if (item.state === 'sent')
+  if (item.state === 'sent' && target !== undefined)
     return (
       <View style={styles.actions}>
         <View style={styles.flex}>
-          <StatusDot intent="transient" label="The session is working" />
+          <StatusDot
+            intent="transient"
+            label={item.queued ? 'Briefing queued' : 'The session is working'}
+          />
         </View>
         {open}
       </View>
@@ -386,19 +341,7 @@ function HandoffProgress({
         {item.declined ? "You didn't hand it over · nothing was sent" : 'Could not hand it over'}
       </Text>
     );
-  return null;
-}
-
-/** What "Hand over" does, in the words of the target the request names. */
-function handOverSentence(summary: SessionHandoffSummary): string {
-  const where = summary.destination.project ?? 'that project';
-  const action =
-    summary.targetKind === 'new-session'
-      ? `starts a new session in ${where} and gives it the briefing as its first message`
-      : summary.targetKind === 'project'
-        ? `gives the briefing to the one open session of ${where}; with none or several, nothing is sent`
-        : `sends the briefing to ${summary.target} as its next message`;
-  return `Hand over ${action}. Verity wrote it, and the session sees that.`;
+  return <StatusDot intent="transient" label="Waiting for session" />;
 }
 
 /** "1,277 characters · 7 lines", measured on what the target session receives. */
@@ -410,55 +353,27 @@ function briefingSize(summary: SessionHandoffSummary): string {
   }`;
 }
 
-/** The repository part of `owner/repo`, for a button that must stay short. */
-function shortProject(project: string | null): string {
-  if (project === null) return 'project';
-  return project.split('/').pop() || project;
-}
-
-/** When a handoff's result arrived: the time, with the date once it is not the card's day,
- *  since the day heading above the card belongs to the handoff. */
-function resultTime(at: number, handedOffAt: number): string {
-  const when = new Date(at);
-  const time = when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-  return when.toDateString() === new Date(handedOffAt).toDateString()
-    ? time
-    : `${when.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time}`;
-}
-
 const styles = StyleSheet.create((theme) => ({
   flex: { flex: 1 },
   shrink: { flexShrink: 1, minWidth: 0 },
-  kind: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: theme.spacing.sm,
-  },
   route: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: theme.spacing.md,
-    padding: theme.spacing.md,
-    borderRadius: theme.radius.control,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
     backgroundColor: theme.colors.surfaceAlt,
+    borderRadius: theme.radius.lg,
+    paddingHorizontal: theme.spacing.md,
+    paddingVertical: theme.spacing.sm,
   },
-  routeCompact: { gap: theme.spacing.sm, paddingVertical: theme.spacing.sm },
   node: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
-  nodeName: { fontFamily: theme.fonts.semibold },
-  arrow: { flex: 1, minWidth: 28, flexDirection: 'row', alignItems: 'center' },
-  arrowLine: { flex: 1, height: 2, backgroundColor: tint(theme.colors.action, 'border') },
-  target: {
+  actions: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: theme.radius.tile,
-    borderWidth: 1,
-    borderColor: tint(theme.colors.action, 'border'),
-    backgroundColor: tint(theme.colors.action, 'fill'),
+    justifyContent: 'space-between',
+    gap: theme.spacing.sm,
   },
+  arrow: { flex: 1, flexDirection: 'row', alignItems: 'center' },
+  arrowLine: { flex: 1, height: 1, backgroundColor: theme.colors.border },
   briefing: {
     borderRadius: theme.radius.control,
     borderWidth: 1,

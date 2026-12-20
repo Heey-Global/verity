@@ -169,6 +169,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useAssistantSessionId } from '../../lib/verityConversation';
 import {
   type TextInputInstance,
   type ViewInstance,
@@ -432,23 +433,19 @@ export default function SessionScreen() {
   const baseUrl = getVerityBaseUrl();
   const { width } = useWindowDimensions();
   const { wide: windowWide } = sessionLayout(width);
-
-  if (!id) {
+  const assistantId = useAssistantSessionId();
+  if (id && assistantId === id)
+    return <CenteredMessage title="Verity" subtitle="Open the floating V to talk to Verity." />;
+  if (!id)
     return <CenteredMessage title="Session not found" subtitle="No session id was provided." />;
-  }
-  if (!client || !baseUrl) {
+  if (!client || !baseUrl)
     return (
       <CenteredMessage
         title="Not connected"
         subtitle="Configure your Verity server address in setup to open this session."
       />
     );
-  }
-  // Wide screens use the single unified split layout on the sessions home route
-  // (index.tsx): redirect there with this session preselected in the right pane,
-  // rather than the old per-route flat sidebar this screen used to render. Keeps
-  // exactly one split implementation, so a new-session `replace('/session/[id]')`
-  // (new.tsx) lands in the project-grouped overview like everywhere else.
+  // The overview owns the split layout and opens the preselected session.
   if (windowWide) {
     return (
       <SplitScreenRedirect

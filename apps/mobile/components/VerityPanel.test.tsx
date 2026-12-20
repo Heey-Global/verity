@@ -9,6 +9,7 @@ jest.mock('../lib/verityConversation', () => ({
   discardOutgoing: jest.fn(),
   dismissVerityNotice: jest.fn(),
   decideVerityApproval: jest.fn(async () => undefined),
+  readVerityApprovalInput: jest.fn(),
 }));
 const mockVoice = {
   state: 'idle',
@@ -40,7 +41,14 @@ import { router } from 'expo-router';
 
 import { pickFiles } from '../lib/attachments';
 
-import { answerVerity, sendToVerity, useVerity, type VerityState } from '../lib/verityConversation';
+import {
+  answerVerity,
+  decideVerityApproval,
+  readVerityApprovalInput,
+  sendToVerity,
+  useVerity,
+  type VerityState,
+} from '../lib/verityConversation';
 import { dayLabel, VerityPanel } from './VerityPanel';
 
 const ready: VerityState = {
@@ -114,22 +122,55 @@ it('answers her question with the question’s id, so a stale tap is caught', as
   expect(answerVerity).toHaveBeenCalledWith('q-4', ['Müller']);
 });
 
-it('sends an approval it cannot show in full to the conversation instead of deciding it', async () => {
-  const onClose = jest.fn();
+it.each([
+  ['Hand over', true],
+  ['Decline', false],
+])('loads a handoff after reopening and handles %s in the panel', async (action, allow) => {
+  const briefing = 'Read the full briefing before transferring the task.';
+  jest
+    .mocked(readVerityApprovalInput)
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValue({
+      target: { newSession: { project: 'p1' } },
+      title: 'Update the offer',
+      briefing,
+    });
   jest.mocked(useVerity).mockReturnValue({
     ...ready,
     conversation: {
       ...ready.conversation!,
       state: 'needs_you',
-      // No input: too large to carry, or from an older server.
-      approvals: [{ id: 'perm-1', tool: 'verity_gmail' }],
+      items: [
+        {
+          kind: 'assignment',
+          id: 'handoff-perm-1',
+          at: 1,
+          title: 'Update the offer',
+          project: 'Hansen',
+          state: 'pending',
+          approvalId: 'perm-1',
+        },
+      ],
+      approvals: [{ id: 'perm-1', tool: 'verity_session_handoff' }],
     },
   });
-  const screen = await render(<VerityPanel mode="text" projectId={null} onClose={onClose} />);
-  expect(screen.queryByText('Allow')).toBeNull();
-  await fireEvent.press(screen.getByText('Review in session'));
-  expect(onClose).toHaveBeenCalled();
-  expect(router.push).toHaveBeenCalledWith('/session/assistant');
+  const panel = <VerityPanel mode="text" projectId={null} onClose={jest.fn()} />;
+  const first = await render(panel);
+  expect(first.queryByText('Hand over')).toBeNull();
+  await fireEvent.press(await first.findByText('Retry'));
+  await fireEvent.press(await first.findByText('Show briefing'));
+  expect(first.getByTestId('handoff-briefing-text')).toHaveTextContent(briefing);
+  await first.unmount();
+  const screen = await render(panel);
+  expect(await screen.findAllByTestId('handoff-card')).toHaveLength(1);
+  expect(screen.queryByText(briefing)).toBeNull();
+  await fireEvent.press(await screen.findByText(action));
+  expect(decideVerityApproval).toHaveBeenCalledWith(
+    { id: 'perm-1', tool: 'verity_session_handoff' },
+    allow,
+  );
+  expect(readVerityApprovalInput).toHaveBeenCalledWith('perm-1');
+  expect(router.push).not.toHaveBeenCalled();
 });
 
 it('says why Verity cannot listen and keeps unsent words with retry and discard', async () => {
@@ -213,9 +254,7 @@ it('wears Verity’s identity, says listening once and marks her answers', async
   expect(screen.getByLabelText('Message to Verity').props.placeholder).toBe('Listening…');
   expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeTruthy();
   expect(screen.getByTestId('verity-reply')).toHaveTextContent('Saved it for the Hansen project.');
-  await fireEvent.press(screen.getByLabelText('Open full conversation'));
-  expect(onClose).toHaveBeenCalled();
-  expect(router.push).toHaveBeenCalledWith('/session/assistant');
+  expect(screen.queryByLabelText('Open full conversation')).toBeNull();
 });
 
 describe('meetings Verity prepares', () => {
@@ -466,7 +505,7 @@ it('shows a handoff’s published result on its card: Done, or Open with the blo
   });
   const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
   // Without a result the card keeps saying where the work went.
-  expect(screen.getByText('Handed over')).toBeTruthy();
+  expect(screen.getByText('The session is working')).toBeTruthy();
   expect(screen.getByText('Done')).toBeTruthy();
   expect(screen.getByText('Open')).toBeTruthy();
   expect(screen.getAllByTestId('handoff-result').map((node) => node.props.children)).toEqual([
@@ -476,7 +515,7 @@ it('shows a handoff’s published result on its card: Done, or Open with the blo
   expect(screen.getByText('Blocker: Needs your approval.')).toBeTruthy();
 });
 
-it('dates a result that arrived on another day than its handoff', async () => {
+it('opens the target session from the completed handoff', async () => {
   const handedOff = new Date(2026, 10, 20, 9).getTime();
   const answered = new Date(2026, 10, 21, 14, 32).getTime();
   jest.mocked(useVerity).mockReturnValue({
@@ -498,8 +537,8 @@ it('dates a result that arrived on another day than its handoff', async () => {
     },
   });
   const screen = await render(<VerityPanel mode="text" projectId={null} onClose={jest.fn()} />);
-  const day = new Date(answered).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  expect(screen.getByText(new RegExp(`Result from the session · ${day}, `))).toBeTruthy();
+  await fireEvent.press(screen.getByText('Open session'));
+  expect(router.push).toHaveBeenCalledWith('/session/t1');
 });
 
 it('uses the session composer without an engine chip, its plus adding photos and files', async () => {

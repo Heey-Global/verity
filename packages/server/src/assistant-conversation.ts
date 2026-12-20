@@ -1,9 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import {
   ASSISTANT_APPROVAL_INPUT_MAX_BYTES,
   ASSISTANT_HANDOFF_DECLINED,
   ASSISTANT_TOOL,
   assistantMessageText,
   parseChoicesBlock,
+  sessionHandoffRequestSchema,
   type AgentEvent,
   type AssistantApproval,
   type AssistantConversation,
@@ -49,9 +52,10 @@ export function projectAssistantConversation(
   let reply: { id: string; at: number; text: string } | undefined;
   let choices: { seq: number; event: Extract<AgentEvent, { t: 'choices' }> } | undefined;
   /** Each approval's request, from its `permission` event, by approval id. */
-  const requested = new Map<string, { input: unknown; seq: number }>();
+  const requested = new Map<string, { input: unknown; tool: string; turn: number; ts: number }>();
   /** Where each handoff card's tool call sits in the log. */
-  const cardSeq = new Map<AssistantConversationItem, number>();
+  const handoffInputs = new Map<AssistantConversationItem, { input: unknown; turn: number }>();
+  let turn = 0;
   let failed = false;
   /** The user's latest message, timed until the turn it started ends. */
   let timed: Extract<AssistantConversationItem, { kind: 'message' }> | undefined;
@@ -72,6 +76,7 @@ export function projectAssistantConversation(
       case 'prompt': {
         // A linked peer's message is not something the user said.
         if (event.peer !== undefined) break;
+        if (!event.steered) turn = seq;
         closeReply();
         failed = false;
         const text = assistantMessageText(event.text).trim();
@@ -114,7 +119,8 @@ export function projectAssistantConversation(
         if (item === undefined) break;
         closeReply();
         tools.set(event.id, items.length);
-        if (item.kind === 'assignment') cardSeq.set(item, seq);
+        if (item.kind === 'assignment')
+          handoffInputs.set(item, { input: comparableHandoffInput(event.input), turn });
         items.push(item);
         break;
       }
@@ -125,14 +131,17 @@ export function projectAssistantConversation(
         if (item?.kind === 'assignment') {
           item.state = event.isError ? 'failed' : 'sent';
           const target = event.isError ? undefined : handoffTarget(event.output);
-          if (target !== undefined) item.sessionId = target;
+          if (target !== undefined) {
+            item.sessionId = target.sessionId;
+            if (target.queued) item.queued = true;
+          }
           if (event.isError && declinedOnCard(event.output)) item.declined = true;
         }
         if (item?.kind === 'meeting') item.state = event.isError ? 'failed' : 'ready';
         break;
       }
       case 'permission':
-        requested.set(event.id, { input: event.input, seq });
+        requested.set(event.id, { input: event.input, tool: event.tool, turn, ts });
         break;
       case 'choices':
         choices = { seq, event };
@@ -169,7 +178,7 @@ export function projectAssistantConversation(
   // One budget for all of them: the conversation is read on every change, and several
   // waiting approvals must not multiply it. Handoffs are served first, since their briefing
   // is what the budget is sized for; one that no longer fits goes without its input, and
-  // the device sends the user to the session for it.
+  // the device fetches its input by approval ID.
   let budget = ASSISTANT_APPROVAL_INPUT_MAX_BYTES;
   const carried = new Set<string>();
   const byPriority = [...facts.approvals].sort(
@@ -188,7 +197,9 @@ export function projectAssistantConversation(
     tool: approval.tool,
     ...(carried.has(approval.toolUseId) ? { input: requested.get(approval.toolUseId)?.input } : {}),
   }));
-  linkHandoffApprovals(items, approvals, requested, cardSeq);
+  linkHandoffApprovals(items, approvals, requested, handoffInputs);
+  const visible = new Set(items.slice(-maxItems));
+  const active = new Set(approvals.map(({ id }) => id));
   const working = facts.busy || facts.status === 'running';
   return {
     revision: events.at(-1)?.seq ?? 0,
@@ -200,7 +211,13 @@ export function projectAssistantConversation(
           : failed || facts.status === 'crashed'
             ? 'failed'
             : 'idle',
-    items: items.slice(-maxItems),
+    items: items.filter(
+      (item) =>
+        visible.has(item) ||
+        (item.kind === 'assignment' &&
+          item.approvalId !== undefined &&
+          active.has(item.approvalId)),
+    ),
     question,
     approvals,
   };
@@ -234,50 +251,67 @@ export function attachHandoffResults(
   }
 }
 
-/**
- * Hands each waiting handoff approval to its card, so the card is decided in place.
- *
- * The gateway mints its own approval id, so the tool call's id cannot name it. The
- * card is the newest unlinked still-pending handoff with the approval's title whose
- * call came before the approval: a handoff waits on its approval before it can answer,
- * and taking the approvals newest first keeps two with one title on their own cards,
- * and a card a crashed turn left pending only claims an approval no newer card matches. The title
- * comes from the full request, so an approval too large to carry still finds its card.
- * Without a match the approval stays a card of its own rather than land on the wrong one.
- */
+/** Associates a gateway request with the corresponding tool call, regardless of
+ * which event was recorded first. The full request disambiguates equal titles. */
 function linkHandoffApprovals(
   items: AssistantConversationItem[],
   approvals: readonly AssistantApproval[],
-  requested: ReadonlyMap<string, { input: unknown; seq: number }>,
-  cardSeq: ReadonlyMap<AssistantConversationItem, number>,
+  requested: ReadonlyMap<string, { input: unknown; tool: string; turn: number; ts: number }>,
+  handoffInputs: ReadonlyMap<AssistantConversationItem, { input: unknown; turn: number }>,
 ): void {
-  const waiting = approvals
-    .filter((approval) => isTool(approval.tool, 'verity_session_handoff'))
-    .flatMap((approval) => {
-      const request = requested.get(approval.id);
-      return request === undefined ? [] : [{ approval, ...request }];
-    })
-    .sort((a, b) => b.seq - a.seq);
-  for (const { approval, input, seq } of waiting) {
-    const title =
-      typeof input === 'object' && input !== null
-        ? (input as { title?: unknown }).title
+  const active = new Set(
+    approvals
+      .filter((approval) => isTool(approval.tool, 'verity_session_handoff'))
+      .map(({ id }) => id),
+  );
+  const associated = new Set<AssistantConversationItem>();
+  for (const [id, request] of requested) {
+    const item = toolItem(request.tool, request.input, `handoff-${id}`, request.ts);
+    if (item?.kind !== 'assignment') continue;
+    const calls = [...handoffInputs].filter(([, call]) => call.turn === request.turn);
+    const input = comparableHandoffInput(request.input);
+    const exact = calls.find(
+      ([card, call]) => !associated.has(card) && isDeepStrictEqual(call.input, input),
+    );
+    // Some adapters emit a tool call with no input. Pair it only when the turn
+    // contains exactly one handoff call and one gateway handoff request.
+    const only =
+      calls.length === 1 &&
+      [...requested.values()].filter(
+        (candidate) =>
+          candidate.turn === request.turn && isTool(candidate.tool, 'verity_session_handoff'),
+      ).length === 1
+        ? calls[0]
         : undefined;
-    if (typeof title !== 'string') continue;
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      const item = items[i];
-      if (
-        item?.kind !== 'assignment' ||
-        item.state !== 'pending' ||
-        item.approvalId !== undefined ||
-        (cardSeq.get(item) ?? Infinity) > seq ||
-        item.title.trim() !== title.trim()
-      )
-        continue;
-      item.approvalId = approval.id;
-      break;
+    const card = (exact ??
+      (only?.[0].kind === 'assignment' && only[0].title === '' ? only : undefined))?.[0];
+    if (card?.kind === 'assignment') {
+      associated.add(card);
+      card.id = item.id;
+      card.project = item.project;
+      card.title = item.title;
+      if (active.has(id) && card.state === 'pending') card.approvalId = id;
+    } else if (active.has(id)) {
+      items.push({ ...item, approvalId: id });
     }
   }
+  for (const id of active) {
+    if (!requested.has(id))
+      items.push({
+        kind: 'assignment',
+        id: `handoff-${id}`,
+        at: 0,
+        project: null,
+        title: '',
+        state: 'pending',
+        approvalId: id,
+      });
+  }
+}
+
+function comparableHandoffInput(input: unknown): unknown {
+  const request = sessionHandoffRequestSchema.safeParse(input);
+  return request.success ? request.data : input;
 }
 
 /** The serialized size of an approval's input, or undefined when there is none to carry. */
@@ -304,7 +338,7 @@ function declinedOnCard(output: unknown): boolean {
 
 /** The target session a handoff's result names. The output is the tool's JSON answer,
  *  possibly wrapped as MCP text content, so the id is read from its serialized form. */
-function handoffTarget(output: unknown): string | undefined {
+function handoffTarget(output: unknown): { sessionId: string; queued: boolean } | undefined {
   const text =
     typeof output === 'string'
       ? output
@@ -323,11 +357,11 @@ function handoffTarget(output: unknown): string | undefined {
       return undefined;
     }
   }
-  const sessionId =
-    typeof parsed === 'object' && parsed !== null
-      ? (parsed as { sessionId?: unknown }).sessionId
-      : undefined;
-  return typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : undefined;
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const { sessionId, queued } = parsed as { sessionId?: unknown; queued?: unknown };
+  return typeof sessionId === 'string' && sessionId.length > 0
+    ? { sessionId, queued: queued === true }
+    : undefined;
 }
 
 function toolItem(
@@ -368,7 +402,7 @@ function toolItem(
   if (isTool(name, 'verity_session_handoff')) {
     const target = record.target as Record<string, unknown> | undefined;
     const fresh = target?.newSession as Record<string, unknown> | undefined;
-    const project = target?.project ?? fresh?.project;
+    const project = target?.project ?? fresh?.project ?? target?.sessionProject;
     return {
       kind: 'assignment',
       id,
