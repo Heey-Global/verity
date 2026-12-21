@@ -1379,7 +1379,7 @@ jobs:
           oci-registry: ghcr.io
           disable-repo-tagging: 'true'
 
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
       - name: Publish toolkit channel tags
         if: ${{ !inputs['backend-artifact-only'] }}
         shell: bash
@@ -2069,7 +2069,7 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # renovate: datasource=github-actions depName=oras-project/setup-oras
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
 
       - name: Prepare signed architecture release channel
         shell: bash
@@ -2167,7 +2167,7 @@ jobs:
           pattern: server-release-evidence-v${{ needs.release-please.outputs.backend-version }}-*
           path: evidence
       # renovate: datasource=github-actions depName=oras-project/setup-oras
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
       - name: Promote verified architecture channels
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -3070,7 +3070,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.15.1'
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
       - name: Open production approval for staged Server
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
