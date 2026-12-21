@@ -61,6 +61,9 @@ export class DerivedImageReferences {
   }
 }
 
+/** States in which a project has no sandbox whose image needs protecting. */
+const HISTORICAL_SELECTION = new Set(['sleeping', 'absent', 'failed']);
+
 /** Read durable rows on every pass. A sleeping project's last-used image is
  * historical: its retained container protects it until retirement, and wake
  * resolves the current default. The same holds for a project without any
@@ -68,7 +71,6 @@ export class DerivedImageReferences {
  * cleared, so such a project kept its old Sandbox or devcontainer image forever
  * although no container used it, and its next start resolves the image afresh.
  * Explicit overrides remain protected in all states. */
-const HISTORICAL_SELECTION = new Set(['sleeping', 'absent', 'failed']);
 export function createProjectImageReferences(db: Kysely<Database>): DerivedImageReferences {
   return new DerivedImageReferences(async () => {
     const projects = await db

@@ -210,7 +210,7 @@ it('does not pin a sleeping default selection after container retirement, but ke
 
 // A project without a sandbox, or whose start failed, used to pin its last image
 // forever: `image_ref` is never cleared, and no container used the image.
-it.each(['absent', 'failed'])(
+it.each(['absent', 'failed'] as const)(
   'does not pin the last selection of an %s project, but keeps overrides',
   async (state) => {
     const ctx = await createTestDb();
