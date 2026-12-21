@@ -4,76 +4,81 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   runAgentSpawnBroker,
+  sessionHomeHandedOver,
   sessionHomePath,
 } from '../../../features/verity-sandbox-toolkit/bin/verity-agent-spawn-broker.mjs';
 import { requestRunnerSupervisor } from './runner-supervisor-client.js';
 
-let runtimeDir: string;
+const BROKER_UID = 0;
+const AGENT_UID = 1000;
 
-beforeEach(async () => {
-  runtimeDir = await mkdtemp(join(tmpdir(), 'verity-home-delete-'));
-  await chmod(runtimeDir, 0o770);
-});
-
-afterEach(async () => {
-  // A failed case may leave a home the owner cannot traverse.
-  await chmod(sessionHomePath(runtimeDir, 'stuck'), 0o700).catch(() => undefined);
-  await rm(runtimeDir, { recursive: true, force: true });
-});
-
-async function withBroker(run: (socketPath: string) => Promise<void>): Promise<void> {
-  const broker = await runAgentSpawnBroker({
-    runtimeDir,
-    worktreeRoot: runtimeDir,
-    enforceRoot: false,
-    agentUid: process.getuid!(),
-    agentGid: process.getgid!(),
-    spawnChild: vi.fn(() => {
-      throw new Error('session home requests never launch an agent');
-    }),
-  });
-  try {
-    await run(broker.socketPath);
-  } finally {
-    await broker.close();
-  }
+function home(uid: number, kind: 'directory' | 'symlink' = 'directory') {
+  return {
+    uid,
+    isDirectory: () => kind === 'directory',
+    isSymbolicLink: () => kind === 'symlink',
+  };
 }
 
+describe('sessionHomeHandedOver', () => {
+  it('recognises the agent-owned home an interrupted fallback removal leaves behind', () => {
+    // A retry that cannot read the legacy manifest in this home must still
+    // remove it: refusing fails the Server's admission cleanup, and with it every
+    // Sandbox start of the project.
+    expect(sessionHomeHandedOver(home(AGENT_UID), BROKER_UID, AGENT_UID)).toBe(true);
+  });
+
+  it.each([
+    ['a broker-owned home, whose purge has not run yet', home(BROKER_UID), BROKER_UID, AGENT_UID],
+    ['a home owned by an unrelated identity', home(4242), BROKER_UID, AGENT_UID],
+    ['a symlink in place of the home', home(AGENT_UID, 'symlink'), BROKER_UID, AGENT_UID],
+    ['any home of a broker running as the agent', home(AGENT_UID), AGENT_UID, AGENT_UID],
+  ])('keeps the legacy purge mandatory for %s', (_name, metadata, brokerUid, agentUid) => {
+    expect(sessionHomeHandedOver(metadata, brokerUid, agentUid)).toBe(false);
+  });
+});
+
 describe('delete-session-home', () => {
-  it('finishes a deletion that an earlier attempt left handed over to the agent', async () => {
-    await withBroker(async (socketPath) => {
-      await requestRunnerSupervisor(socketPath, {
-        kind: 'prepare-session-home',
-        sessionId: 'stuck',
-      });
-      const home = sessionHomePath(runtimeDir, 'stuck');
-      // An interrupted fallback removal leaves the home out of the broker's 0755
-      // layout, and the broker can no longer traverse it. A retry that refuses on
-      // the legacy manifest it cannot read never gets to remove it, and the
-      // Server's admission cleanup then fails every Sandbox start.
-      await chmod(home, 0o600);
-      await requestRunnerSupervisor(socketPath, {
-        kind: 'delete-session-home',
-        sessionId: 'stuck',
-      });
-      await expect(lstat(home)).rejects.toMatchObject({ code: 'ENOENT' });
-    });
+  let runtimeDir: string;
+
+  beforeEach(async () => {
+    runtimeDir = await mkdtemp(join(tmpdir(), 'verity-home-delete-'));
+    await chmod(runtimeDir, 0o770);
+  });
+
+  afterEach(async () => {
+    await rm(runtimeDir, { recursive: true, force: true });
   });
 
   it('still refuses an unreadable legacy manifest in a home the broker owns', async () => {
-    await withBroker(async (socketPath) => {
-      await requestRunnerSupervisor(socketPath, {
-        kind: 'prepare-session-home',
-        sessionId: 'stuck',
-      });
-      const home = sessionHomePath(runtimeDir, 'stuck');
-      // Here the purge has not run yet: skipping the manifest would leave the
-      // session's legacy native state behind in the shared store.
-      await writeFile(join(home, '.legacy-opencode.json'), '{}', { mode: 0o000 });
-      await expect(
-        requestRunnerSupervisor(socketPath, { kind: 'delete-session-home', sessionId: 'stuck' }),
-      ).rejects.toThrow(/EACCES/);
-      expect((await lstat(home)).isDirectory()).toBe(true);
+    const broker = await runAgentSpawnBroker({
+      runtimeDir,
+      worktreeRoot: runtimeDir,
+      enforceRoot: false,
+      agentUid: process.getuid!(),
+      agentGid: process.getgid!(),
+      spawnChild: vi.fn(() => {
+        throw new Error('session home requests never launch an agent');
+      }),
     });
+    try {
+      await requestRunnerSupervisor(broker.socketPath, {
+        kind: 'prepare-session-home',
+        sessionId: 'unreadable',
+      });
+      const path = sessionHomePath(runtimeDir, 'unreadable');
+      // The purge has not run here: skipping the manifest would leave the
+      // session's legacy native state behind in the shared store.
+      await writeFile(join(path, '.legacy-opencode.json'), '{}', { mode: 0o000 });
+      await expect(
+        requestRunnerSupervisor(broker.socketPath, {
+          kind: 'delete-session-home',
+          sessionId: 'unreadable',
+        }),
+      ).rejects.toThrow(/EACCES/);
+      expect((await lstat(path)).isDirectory()).toBe(true);
+    } finally {
+      await broker.close();
+    }
   });
 });

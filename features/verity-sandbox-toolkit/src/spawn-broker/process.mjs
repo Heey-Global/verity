@@ -338,16 +338,18 @@ export function brokerSocketOwnership(options) {
 }
 
 /**
- * Whether a session home is no longer in the broker-owned 0755 layout that
- * prepareSessionHome maintains. Only removeKnowledgeIsolation's fallback
- * leaves it otherwise, by handing the home to the agent for removal.
+ * Whether lstat metadata shows a session home that removeKnowledgeIsolation's
+ * fallback handed to the agent for removal. prepareSessionHome keeps every
+ * home broker-owned, the agent cannot change ownership, and the fallback runs
+ * only after the legacy native state was purged. A broker running as the agent
+ * identity never loses access to its homes, so it never sees this state.
  */
-async function handedOverSessionHome(home) {
-  const metadata = await lstat(home);
+export function sessionHomeHandedOver(metadata, brokerUid, agentUid) {
   return (
     metadata.isDirectory() &&
     !metadata.isSymbolicLink() &&
-    (metadata.uid !== process.getuid() || (metadata.mode & 0o777) !== 0o755)
+    brokerUid !== agentUid &&
+    metadata.uid === agentUid
   );
 }
 
@@ -632,9 +634,14 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
                   // broker can no longer traverse the home: refusing here would fail
                   // every retry, and with it every Sandbox start, on a purge that is
                   // already done.
-                  if (error.code === 'EACCES' && (await handedOverSessionHome(home)))
-                    return undefined;
-                  throw error;
+                  if (error.code !== 'EACCES') throw error;
+                  const metadata = await lstat(home).catch(() => undefined);
+                  if (
+                    metadata === undefined ||
+                    !sessionHomeHandedOver(metadata, process.getuid(), identity.uid)
+                  )
+                    throw error;
+                  return undefined;
                 },
               );
               if (manifest)

@@ -291,6 +291,12 @@ export function runAgentSpawnBroker(options: AgentSpawnBrokerOptions): Promise<{
 export function probeAgentSpawnBroker(controlDir?: string, timeoutMs?: number): Promise<boolean>;
 
 export function sessionHomePath(runtimeDir: string, sessionId: string): string;
+/** Whether a session home was handed to the agent by an interrupted removal. */
+export function sessionHomeHandedOver(
+  metadata: { uid: number; isDirectory(): boolean; isSymbolicLink(): boolean },
+  brokerUid: number,
+  agentUid: number,
+): boolean;
 export function prepareSessionHome(
   sessionId: string,
   options: AgentSpawnBrokerOptions,
