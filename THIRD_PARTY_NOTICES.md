@@ -59,7 +59,7 @@ separately by `TRADEMARKS.md`.
 | CC0-1.0 | 2 |
 | ISC | 62 |
 | LGPL-3.0-or-later | 10 |
-| MIT | 1080 |
+| MIT | 1077 |
 | MIT AND OFL-1.1 | 1 |
 | MIT-0 | 1 |
 | MPL-2.0 | 12 |
@@ -621,7 +621,6 @@ separately by `TRADEMARKS.md`.
 | babel-plugin-polyfill-regenerator | MIT | [source](https://www.npmjs.com/package/babel-plugin-polyfill-regenerator) |
 | babel-plugin-react-compiler | MIT | [source](https://www.npmjs.com/package/babel-plugin-react-compiler) |
 | babel-plugin-react-native-web | MIT | [source](https://www.npmjs.com/package/babel-plugin-react-native-web) |
-| babel-plugin-syntax-hermes-parser | MIT | [source](https://www.npmjs.com/package/babel-plugin-syntax-hermes-parser) |
 | babel-plugin-transform-flow-enums | MIT | [source](https://www.npmjs.com/package/babel-plugin-transform-flow-enums) |
 | babel-preset-current-node-syntax | MIT | [source](https://www.npmjs.com/package/babel-preset-current-node-syntax) |
 | babel-preset-expo | MIT | [source](https://www.npmjs.com/package/babel-preset-expo) |
@@ -867,8 +866,6 @@ separately by `TRADEMARKS.md`.
 | hashery | MIT | [source](https://www.npmjs.com/package/hashery) |
 | hasown | MIT | [source](https://www.npmjs.com/package/hasown) |
 | hermes-compiler | MIT | [source](https://www.npmjs.com/package/hermes-compiler) |
-| hermes-estree | MIT | [source](https://www.npmjs.com/package/hermes-estree) |
-| hermes-parser | MIT | [source](https://www.npmjs.com/package/hermes-parser) |
 | hono | MIT | [source](https://www.npmjs.com/package/hono) |
 | hookified | MIT | [source](https://www.npmjs.com/package/hookified) |
 | hosted-git-info | ISC | [source](https://www.npmjs.com/package/hosted-git-info) |
