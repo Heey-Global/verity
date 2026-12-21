@@ -30,6 +30,7 @@ export const BROKER_RELAY_ROUTES: ReadonlySet<string> = new Set([
   'POST /internal/git/sign',
   'POST /internal/project/memory',
   'POST /internal/project/repo',
+  'POST /internal/project/review',
   'POST /internal/package-install',
   'POST /internal/dependency-storage',
   'GET /internal/package-artifacts/*',

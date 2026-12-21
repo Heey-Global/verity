@@ -115,6 +115,16 @@ export function createForgejoRepositoryOperations(
           throw new ForgeOperationError('repository has no default branch', 409);
         return repo.default_branch;
       }, 'repository'),
+    branchHead: (branch) =>
+      forgejo(async () => {
+        const row = await transport.json<{ commit?: { id?: unknown } }>(
+          `${repoPath}/branches/${encodeURIComponent(branch)}`,
+        );
+        const sha = row.commit?.id;
+        if (typeof sha !== 'string' || !/^[0-9a-f]{40}([0-9a-f]{24})?$/u.test(sha))
+          throw new ForgeOperationError('branch: Forgejo returned no commit', 502);
+        return sha;
+      }, 'branch'),
     createPullRequest: (input) =>
       forgejo(async () => {
         // Verity never opens drafts; on Forgejo the draft marker lives in the title.

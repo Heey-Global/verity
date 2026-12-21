@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# The Server's code review (docs/code-review-receipts.md), driven from the sandbox.
+#
+#   verity-server-review run
+#   verity-server-review mark [--accept ID]... [--decline ID REASON]...
+#
+# The Server pins the branch, runs the review in containers of its own and keeps
+# the receipt; this only starts it, waits for it and reports the triage.
+# Exits 3 when this server offers no review, so `verity-code-review` falls back
+# to the review in this sandbox.
+
+set -euo pipefail
+
+fail() {
+  echo "verity-code-review: $*" >&2
+  exit 1
+}
+
+COMMAND="${1:-}"
+shift || true
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || fail 'not in a git repository'
+MARKER="${VERITY_CODE_REVIEW_MARKER:-$REPO_ROOT/.agents/.last-code-review-sha}"
+RECORD="${VERITY_SERVER_REVIEW_RECORD:-$REPO_ROOT/.agents/.last-server-review}"
+POLL_SECONDS="${VERITY_SERVER_REVIEW_POLL_SECONDS:-10}"
+WAIT_SECONDS="${VERITY_SERVER_REVIEW_WAIT_SECONDS:-2700}"
+
+unavailable() {
+  echo "verity-code-review: ${*:-the server review is unavailable} — reviewing in this sandbox instead" >&2
+  # A review in this sandbox replaces the server's: its mark must not find an older one.
+  [ "$COMMAND" != run ] || rm -f "$RECORD"
+  exit 3
+}
+
+url="${VERITY_PROJECT_REVIEW_URL:-}"
+session_id="${VERITY_SESSION_ID:-}"
+[ -n "$url" ] && [ -n "$session_id" ] || unavailable 'the server review is not available here'
+cap_file="${VERITY_GH_BROKER_CAPABILITY_FILE:-/run/verity/gh-token-capability}"
+[ -r "$cap_file" ] || unavailable "the capability file '$cap_file' is unreadable"
+cap="$(tr -d '[:space:]' <"$cap_file")"
+[ -n "$cap" ] || unavailable "the capability file '$cap_file' is empty"
+
+# POSTs $1 and leaves the reply in $response and the HTTP status in $status.
+request() {
+  local out curl_status=0
+  out="$(curl -sS --max-time 30 -w '\n%{http_code}' -X POST "$url" \
+    -H @<(printf 'authorization: Bearer %s\n' "$cap") -H 'content-type: application/json' \
+    --data "$1" 2>/dev/null)" || curl_status=$?
+  if [ "$curl_status" != 0 ]; then
+    status=000
+    response=''
+    return 0
+  fi
+  status="${out##*$'\n'}"
+  response="${out%$'\n'*}"
+}
+
+error_of() { jq -r '.error // empty' <<<"$response" 2>/dev/null || true; }
+
+print_review() {
+  jq -r '
+    .review as $r
+    | "Server review \($r.id) of \($r.branch) at \($r.headSha[0:12]) — round \($r.round) of \($r.roundLimit): \($r.state)",
+      ( $r.secretFindings[]? | "  SECRET \(.rule) in \(.file):\(.line)" ),
+      ( $r.findings[]? | "  [\(.id)] \(.severity) \(.text)" ),
+      ( if $r.error then "  error: \($r.error)" else empty end )
+  ' <<<"$response"
+}
+
+next_step() {
+  case "$(jq -r '.review.state' <<<"$response")" in
+    passed)
+      echo 'No blocking findings. Mark it now: verity review mark [--accept ID] [--decline ID "reason"]. A later fix commit needs another run.' ;;
+    changes_requested)
+      echo 'Report your triage first: verity review mark [--accept ID] [--decline ID "reason"]. Then fix, commit and run the review again.' ;;
+    disputed)
+      echo 'The reviewer upheld a finding you declined. The person decides in the Verity app; do not push.' ;;
+    round_limit)
+      echo 'This was the last round. The person decides in the Verity app; do not push.' ;;
+    secrets_found)
+      echo 'The secret scan stopped the review (see above): remove a secret from the history, or the allowlist change or inline allow comment, and never push the branch as it is.' ;;
+    failed)
+      echo 'The review did not complete. Run it again.' ;;
+    overridden)
+      echo 'The person released this branch despite open findings.' ;;
+  esac
+}
+
+case "$COMMAND" in
+  run)
+    # The server reviews from here on: an older review in this sandbox must not
+    # let the local mark pass if this one fails.
+    rm -f "${VERITY_CODE_REVIEW_RUN_RECORD:-$REPO_ROOT/.agents/.last-code-review-run}"
+    # Nor may an older server review answer for a run that fails before its own.
+    rm -f "$RECORD"
+    request "$(jq -cn --arg s "$session_id" '{action:"start", sessionId:$s}')"
+    case "$status" in
+      202) ;;
+      409)
+        # The review already running for this session is the one to wait for.
+        jq -e '.review.state == "running"' <<<"$response" >/dev/null 2>&1 ||
+          fail "$(error_of) (HTTP $status)"
+        ;;
+      000 | 502 | 504)
+        fail 'the Verity server did not answer in time; run the review again — one that started is picked up' ;;
+      # Handed over only where the Server cannot review: a server (Fastify's
+      # "Route POST:…") or relay ("not found") without the route — `start` itself
+      # never answers 404 — or a 503 the Server marks `fallback`. A code host
+      # outage is a failure to retry, never a way around the receipt.
+      404)
+        jq -e '(.message // "" | startswith("Route POST:")) or .error == "not found"' \
+          <<<"$response" >/dev/null 2>&1 || fail "$(error_of) (HTTP $status)"
+        unavailable 'this server does not review branches yet'
+        ;;
+      503)
+        jq -e '.fallback == true' <<<"$response" >/dev/null 2>&1 || fail "$(error_of) (HTTP $status)"
+        unavailable "$(error_of)"
+        ;;
+      *) fail "$(error_of) (HTTP $status)" ;;
+    esac
+    id="$(jq -r '.review.id' <<<"$response")"
+    echo "verity-code-review: the server is reviewing round $(jq -r '.review.round' <<<"$response") of $(jq -r '.review.roundLimit' <<<"$response") ($id)…" >&2
+    waited=0
+    while jq -e '.review.state == "running"' <<<"$response" >/dev/null; do
+      [ "$waited" -lt "$WAIT_SECONDS" ] || fail "the review $id is still running; run 'verity review run' again to keep waiting"
+      sleep "$POLL_SECONDS"
+      waited=$((waited + POLL_SECONDS))
+      request "$(jq -cn --arg s "$session_id" --arg r "$id" '{action:"status", sessionId:$s, reviewId:$r}')"
+      # A dropped or timed-out poll is asked again; the review runs on regardless.
+      case "$status" in
+        200) ;;
+        000 | 502 | 504) response='{"review":{"state":"running"}}' ;;
+        *) fail "$(error_of) (HTTP $status)" ;;
+      esac
+    done
+    reviewed="$(jq -r '.review.headSha // empty' <<<"$response")"
+    [[ "$id" =~ ^[A-Za-z0-9-]+$ ]] && [[ "$reviewed" =~ ^[0-9a-f]{40,64}$ ]] ||
+      fail 'the server answered without a review'
+    mkdir -p "$(dirname "$RECORD")"
+    printf '%s %s\n' "$id" "$reviewed" >"$RECORD"
+    print_review
+    next_step
+    # Success only for a review the agent can act on; the rest stop the caller.
+    case "$(jq -r '.review.state' <<<"$response")" in
+      passed | changes_requested | overridden) ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  mark)
+    # No server review here: the last run fell back to this sandbox's own, whose
+    # mark takes over with its own arguments.
+    [ -f "$RECORD" ] || unavailable 'no server review in this checkout'
+    triage='[]'
+    base_given=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --accept)
+          [ -n "${2:-}" ] || fail '--accept needs a finding id'
+          triage="$(jq -c --arg id "$2" '. + [{findingId:$id, verdict:"accepted"}]' <<<"$triage")"
+          shift 2 ;;
+        --decline)
+          [ -n "${2:-}" ] && [ -n "${3:-}" ] || fail '--decline needs a finding id and a reason'
+          triage="$(jq -c --arg id "$2" --arg why "$3" '. + [{findingId:$id, verdict:"declined", reason:$why}]' <<<"$triage")"
+          shift 3 ;;
+        -*) fail "unknown option '$1' — use --accept ID or --decline ID \"reason\"" ;;
+        *)
+          # One base ref, as the local review takes it; the server pins its own.
+          # A second word is most likely an unquoted reason.
+          [ -z "$base_given" ] || fail "unexpected '$1' — quote a reason: --decline ID \"reason\""
+          base_given=1
+          shift ;;
+      esac
+    done
+
+    read -r id reviewed <"$RECORD"
+    head_sha=$(git rev-parse HEAD)
+    # The triage counts for the reviewed commit even after a fix was committed;
+    # only the pre-push marker needs the reviewed commit to be HEAD.
+    request "$(jq -cn --arg s "$session_id" --arg r "$id" --argjson t "$triage" \
+      '{action:"mark", sessionId:$s, reviewId:$r, triage:$t}')"
+    case "$status" in
+      200) ;;
+      000) fail 'the Verity server is unreachable' ;;
+      404)
+        # A server without the route any more: the record is from before.
+        jq -e '(.message // "" | startswith("Route POST:")) or .error == "not found"' \
+          <<<"$response" >/dev/null 2>&1 || fail "$(error_of) (HTTP $status)"
+        rm -f "$RECORD"
+        unavailable 'this server does not review branches any more'
+        ;;
+      *) fail "$(error_of) (HTTP $status)" ;;
+    esac
+    state="$(jq -r '.review.state' <<<"$response")"
+    case "$state" in
+      passed | overridden)
+        # The receipt's commit, as the server holds it, not the file this sandbox wrote.
+        reviewed="$(jq -r '.review.headSha // empty' <<<"$response")"
+        [ "$reviewed" = "$head_sha" ] ||
+          fail "triage recorded; the review saw ${reviewed:0:12}, HEAD is ${head_sha:0:12} now — run 'verity review run' again"
+        mkdir -p "$(dirname "$MARKER")"
+        printf '%s\n' "$head_sha" >"$MARKER"
+        echo "verity-code-review: marked $head_sha as reviewed (server review $id: $state)"
+        ;;
+      *)
+        # The server keeps triage only for a review the agent can still answer.
+        if [ "$state" = changes_requested ]; then
+          echo "verity-code-review: triage recorded for server review $id; HEAD is not marked"
+        else
+          echo "verity-code-review: server review $id is $state and takes no triage; HEAD is not marked"
+        fi
+        print_review
+        next_step
+        exit 1
+        ;;
+    esac
+    ;;
+  *)
+    fail 'usage: verity-server-review run | mark [--accept ID]... [--decline ID REASON]...'
+    ;;
+esac

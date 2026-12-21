@@ -29,10 +29,20 @@ const input: ReviewContainersInput = {
     ],
   },
   egress: {
-    binds: ['/secrets/egress_ca.crt:/run/verity/egress-ca.crt:ro'],
     env: ['VERITY_CLAUDE_CONNECTOR_PORT=7443', 'VERITY_RUNNER_RUNTIME_UID=1101'],
+    mounts: [
+      {
+        source: { kind: 'bind', hostDir: '/secrets/egress_ca.crt' },
+        target: '/run/verity/claude-egress/ca.crt',
+      },
+    ],
   },
-  knowledgeBind: '/data/knowledge/p1/insights:/knowledge:ro',
+  knowledge: [
+    {
+      source: { kind: 'volume', volume: 'verity-data', subpath: 'knowledge/p1/insights' },
+      target: '/knowledge/insights',
+    },
+  ],
   reviewerEnv: ['VERITY_SESSION_BACKEND=claude'],
   timeoutMs: 60_000,
 };
@@ -104,15 +114,21 @@ describe('review container specs', () => {
       { volume: expect.stringMatching(/^verity-review-/), target: '/review', readOnly: true },
       {
         volume: 'verity-data',
+        subpath: 'knowledge/p1/insights',
+        target: '/knowledge/insights',
+        readOnly: true,
+      },
+      {
+        volume: 'verity-data',
         subpath: 'relay/claude/p1-g1',
         target: '/run/verity-egress/claude',
         readOnly: true,
       },
     ]);
+    expect(spec.binds).toContain('/secrets/egress_ca.crt:/run/verity/claude-egress/ca.crt:ro');
     expect(spec.binds).toContain('/srv/relay/codex/p1-g1:/run/verity-egress/codex:ro');
     // The export's private object copy stays out of the reviewer's reach.
     expect(JSON.stringify(spec.volumeMounts)).not.toContain('scratch');
-    expect(spec.binds).toContain('/data/knowledge/p1/insights:/knowledge:ro');
     // No network at all: the relay's name resolves to the forwarder on loopback.
     expect(spec.network).toBe('none');
     expect(spec.extraHosts).toEqual(['verity-relay-p1:127.0.0.1']);

@@ -32,6 +32,7 @@ import { createServerWikiProposals } from './server-wiki-proposals.js';
 import { installTasks } from './server-tasks.js';
 import { installKnowledge } from './server-knowledge.js';
 import { installPreviews } from './server-previews.js';
+import { installCodeReview } from './code-review/review-install.js';
 import { installRepositoryTools } from './server-repository-tools.js';
 import {
   createServerPush,
@@ -372,6 +373,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     availableModels: () => availableModels(),
   });
   installRepositoryTools(app, ctx, branchesForSession);
+  installCodeReview(app, ctx);
   installUserContext(app, ctx);
   installPeople(ctx, { agentLogin, persistPersonal, administratorAccounts, managedAccounts });
   if (deps.safeSecrets !== undefined) {

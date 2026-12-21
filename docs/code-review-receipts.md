@@ -3,8 +3,8 @@
 The Server records every code review it runs before a push as a receipt in the
 table `code_reviews`: one row per review of a branch's state
 `base_sha..head_sha`, created when the review starts and completed when it ends.
-The review itself, the routes that start it and the app's display follow in
-later changes; this page describes the record.
+This page describes the record, how a review runs and how the sandbox starts
+one. The app's display follows in a later change.
 
 ## What a receipt holds
 
@@ -51,8 +51,7 @@ the record of who passed what. Deleting the project removes its receipts.
 
 ## How a review runs
 
-The building blocks below are in place; the route and the `verity review`
-CLI that start a review follow in the next change. The Server runs a review in
+The Server runs a review in
 two short-lived containers from the project's sandbox image, with the sandbox's runtime and limits. Neither runs in, or can be
 reached from, the agent's sandbox (`packages/server/src/code-review/`).
 
@@ -89,7 +88,7 @@ reached from, the agent's sandbox (`packages/server/src/code-review/`).
    brings it in. Only rule, file, line and commit of a
    match leave the container. A match ends the review before any model call.
 3. **Review** (`verity-review-worker review`). The reviewer sees the exported
-   tree and the project's own Wiki, both read-only, and no clone, secret or
+   tree and the project knowledge the person's sandbox sees, all read-only, and no clone, secret or
    Docker socket, and has no network at all. Its only way out is the egress
    gateway: the directories of the gateway's Claude and Codex sockets for the
    person's sandbox generation — the sockets the project relay forwards to —
@@ -106,4 +105,63 @@ reached from, the agent's sandbox (`packages/server/src/code-review/`).
    agent's triage included, as data rather than instructions.
 
 Volumes and containers are removed when the review ends, whatever its
-outcome. Hosts with network protection keep the sandbox's own review for now.
+outcome, and a review never adopts a volume left from before. After a restart
+the Server ends the reviews its previous process left `running` as `failed`
+and removes the containers and volumes of every review that is no longer
+running.
+
+4. **Outcome** (`review-rules.ts`). A secret-scan match is `secrets_found`; an
+   export or reviewer that could not finish is `failed`. Otherwise a review
+   without a `BLOCKER` or `HIGH` finding `passed`. A blocking finding the agent
+   declined in the previous round and the reviewer raises again under the same
+   ID is `disputed`; any other blocking finding asks for changes, except in round 3,
+   the last, where it is `round_limit`. The reviewer gets
+   the previous round's findings and the agent's triage as data, capped at
+   64 KiB.
+
+## Starting a review from the sandbox
+
+A person decides a `disputed` review or one at the round limit in the app;
+no further round starts on the branch before that decision, and the sandbox's
+own review never stands in for it. The decision ships with the app's display,
+and only then do sandboxes get `VERITY_PROJECT_REVIEW_URL`: until that change,
+the route and the CLI's server mode are in place but sandboxes keep their own
+review. Rounds and the decision count per branch name: a branch the agent renames
+starts over, which only the push lock — it checks the pushed range against its
+receipt — closes; a new branch that reuses the name of one waiting for a
+decision waits for it too.
+
+`verity review run` (the sandbox's `verity-code-review`) calls
+`POST /internal/project/review` with the container capability; the Server
+binds it to the project, person and sandbox generation the socket proves, and
+the session must be in that project. Sessions belong to the project, not to one
+person: every member's turns run in their own sandbox on the same session. The
+route answers once the receipt is open, before the review runs — a review
+takes minutes and the relay gives a request 15 seconds — and the CLI polls it.
+A start the relay gave up on is picked up by the next `run`, which finds it
+running:
+
+| Action   | Does                                                                     |
+| -------- | ------------------------------------------------------------------------ |
+| `start`  | pins the state and opens the receipt; `409` with the running review when one runs |
+| `status` | the session's own receipt                                                |
+| `mark`   | records the agent's triage for that receipt's finding IDs                |
+
+The CLI prints each finding with its ID and the round, and the next step.
+`verity review mark [--accept ID]... [--decline ID "reason"]...` sends the
+triage and writes the local pre-push marker only once the receipt for this
+`HEAD` is `passed` or `overridden`. The reviewer uses the session's backend:
+Claude sessions are reviewed by Claude, Codex and OpenCode sessions through
+the Codex gateway, on the account the session runs on.
+
+The CLI keeps the review in the sandbox where the Server offers none: a server
+or relay image without the route (`404`), and a Server that answers `503` with
+`fallback` — no data volume or Docker, no gateway of the requesting sandbox
+generation, no egress connector, no admissible image, no query container to
+read the branch with, or an OpenCode session without a Codex account of the
+person's own. A branch that waits for a person's decision is
+refused before any of these answers wherever the Server can read the branch,
+and otherwise when the session's own last review waits for one. Any other refusal is
+an error to fix and retry, never a way around the receipt: a code host that
+cannot report the default branch, a branch without a change, the default
+branch, or a session outside the project (`403`).

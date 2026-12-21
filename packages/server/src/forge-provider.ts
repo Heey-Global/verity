@@ -114,6 +114,8 @@ export class ForgeOperationError extends Error {
  */
 export interface ForgeRepositoryOperations {
   defaultBranch: () => Promise<string>;
+  /** The commit a branch points at, as the code host has it — never a clone's ref. */
+  branchHead: (branch: string) => Promise<string>;
   /** Opens a ready-for-review pull request; drafts are never created. */
   createPullRequest: (input: {
     head: string;

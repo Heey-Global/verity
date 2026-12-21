@@ -19,6 +19,11 @@ export type {
 
 /** States in which a review counts for its head: the branch may go on from here. */
 export const CODE_REVIEW_CLEARED: readonly CodeReviewState[] = ['passed', 'overridden'];
+/** States a person has to decide before the branch gets another round. */
+export const CODE_REVIEW_AWAITING_DECISION: readonly CodeReviewState[] = [
+  'disputed',
+  'round_limit',
+];
 
 /** A review the Server ran, or is running, for `baseSha..headSha` of a branch. */
 export interface CodeReview {
@@ -63,6 +68,37 @@ export class CodeReviewRunningError extends Error {
     super('A code review is already running for this session');
     this.name = 'CodeReviewRunningError';
   }
+}
+
+/** The branch's last review waits for a person: no further round may pass it by. */
+export class CodeReviewAwaitingDecisionError extends Error {
+  constructor(readonly awaiting: CodeReview) {
+    super('A person has to decide the last code review of this branch');
+    this.name = 'CodeReviewAwaitingDecisionError';
+  }
+}
+
+const awaitsDecision = (state: CodeReviewState) => CODE_REVIEW_AWAITING_DECISION.includes(state);
+
+/** The branch's last round: the one a start continues and a decision waits on. */
+function lastRound(
+  db: Kysely<Database>,
+  branch: { projectId: string; repositoryId: string; branch: string },
+) {
+  return (
+    db
+      .selectFrom('code_reviews')
+      .selectAll()
+      .where('project_id', '=', branch.projectId)
+      .where('repository_id', '=', branch.repositoryId)
+      .where('branch', '=', branch.branch)
+      // A review that could not run (provider outage, restart) is no round.
+      .where('state', '!=', 'failed')
+      .orderBy('started_at', 'desc')
+      .orderBy('round', 'desc')
+      .limit(1)
+      .executeTakeFirst()
+  );
 }
 
 function toReview(row: Selectable<CodeReviewsTable>): CodeReview {
@@ -130,18 +166,9 @@ export class CodeReviewStore {
         .where('state', '=', 'running')
         .executeTakeFirst();
       if (running) throw new CodeReviewRunningError(toReview(running));
-      const previous = await tx
-        .selectFrom('code_reviews')
-        .select(['id', 'round', 'state'])
-        .where('project_id', '=', start.projectId)
-        .where('repository_id', '=', start.repositoryId)
-        .where('branch', '=', start.branch)
-        // A review that could not run (provider outage, restart) is no round.
-        .where('state', '!=', 'failed')
-        .orderBy('started_at', 'desc')
-        .orderBy('round', 'desc')
-        .limit(1)
-        .executeTakeFirst();
+      const previous = await lastRound(tx, start);
+      if (previous && awaitsDecision(previous.state))
+        throw new CodeReviewAwaitingDecisionError(toReview(previous));
       const continues = previous !== undefined && !CODE_REVIEW_CLEARED.includes(previous.state);
       const row = await tx
         .insertInto('code_reviews')
@@ -177,12 +204,15 @@ export class CodeReviewStore {
       secretFindings?: CodeReviewSecretFinding[];
       model?: string | null;
       error?: string | null;
+      /** The reviewed diff's size, known once the export ran. */
+      diffBytes?: number;
     },
   ): Promise<CodeReview | undefined> {
     const row = await this.db
       .updateTable('code_reviews')
       .set({
         state: outcome.state,
+        ...(outcome.diffBytes === undefined ? {} : { diff_bytes: outcome.diffBytes }),
         findings: JSON.stringify(outcome.findings ?? []),
         secret_findings: JSON.stringify(outcome.secretFindings ?? []),
         model: outcome.model ?? null,
@@ -239,6 +269,16 @@ export class CodeReviewStore {
       .where('id', '=', id)
       .executeTakeFirst();
     return row ? toReview(row) : undefined;
+  }
+
+  /** The branch's last review when a person has to decide it before another round. */
+  async awaitingDecision(
+    projectId: string,
+    repositoryId: string,
+    branch: string,
+  ): Promise<CodeReview | undefined> {
+    const row = await lastRound(this.db, { projectId, repositoryId, branch });
+    return row && awaitsDecision(row.state) ? toReview(row) : undefined;
   }
 
   /** The session's newest review, for the session's progress. */

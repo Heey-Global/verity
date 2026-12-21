@@ -386,7 +386,8 @@ run_reviewer() {
       # starts in /review, not in the tree, so the tree's AGENTS.md and
       # project configuration are files to review, not instructions.
       (cd /review && "${as_agent[@]}" env -i PATH="$PATH" HOME="$home" "${git_safety[@]}" \
-        CODEX_HOME="$home/.codex" VERITY_CODEX_PLACEHOLDER=verity-codex-gateway-placeholder-v1 \
+        CODEX_HOME="$home/.codex" \
+        VERITY_CODEX_PLACEHOLDER="${VERITY_REVIEW_CODEX_PLACEHOLDER:-verity-codex-gateway-placeholder-v1}" \
         timeout 1800 codex exec --sandbox danger-full-access --skip-git-repo-check \
         --cd /review - <"$prompt" >"$out" 2>"$out.err")
       ;;
