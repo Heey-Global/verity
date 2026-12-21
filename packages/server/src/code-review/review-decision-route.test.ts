@@ -211,7 +211,7 @@ describe('code review decisions', () => {
     const { decideCall, mine, codeReviews, notice } = setup('failed');
     const pass = codeReviews.override.getMockImplementation()!;
     // The other person's pass lands between this one's read and its write.
-    codeReviews.override.mockImplementationOnce(async (id, by) => {
+    codeReviews.override.mockImplementationOnce(async (id) => {
       await pass(id, { userId: 'v' });
       return undefined;
     });
