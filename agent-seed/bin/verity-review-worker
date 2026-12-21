@@ -281,8 +281,10 @@ export_step() {
   if [ "$(id -u)" = 0 ]; then
     local owner
     # The owner of what is read, not of the mount point above it; stat does not
-    # follow a link, and the agent cannot hand a file to another identity.
-    owner="$(stat -c %u "$worktree/.git" 2>/dev/null)" || fail 'cannot read the clone'
+    # follow a link, and the agent cannot hand a file to another identity. A
+    # worktree behind a directory closed to root falls back to the clone's root.
+    owner="$(stat -c %u "$worktree/.git" 2>/dev/null || stat -c %u "$CLONE" 2>/dev/null)" ||
+      fail 'cannot read the clone'
     [[ "$owner" =~ ^[1-9][0-9]*$ ]] || fail 'the clone has no unprivileged owner'
     # A home of no one's: root's is closed to the owner, and git warns about it.
     as_owner=(env HOME=/ setpriv --reuid="$owner" --regid="$owner" --clear-groups --inh-caps=-all
