@@ -75,7 +75,7 @@
     "@types/react-dom": "19.3.0",
     "babel-preset-expo": "~58.0.28",
     "jest": "30.5.2",
-    "jest-expo": "~58.0.16",
+    "jest-expo": "58.0.16",
     "react-test-renderer": "19.3.0",
     "test-renderer": "1.3.3",
     "typescript": "6.0.3"
