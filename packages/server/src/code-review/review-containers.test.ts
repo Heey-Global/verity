@@ -73,8 +73,13 @@ function fakeDocker(outputs: { exporter: unknown; reviewer?: unknown; failReview
       if (outputs.failReviewer && !id.includes('export')) throw new Error('start failed');
     },
     waitContainer: async () => 0,
-    containerLogs: async (id) =>
-      result(id.includes('export') ? outputs.exporter : outputs.reviewer),
+    // The real client refuses more than 1000 lines and keeps 64 KiB unless asked
+    // for more: a review asking past either never read its own result.
+    containerLogs: async (id, tail, _window, maxBytes) => {
+      if (tail > 1000) throw new TypeError('container log tail must be between 1 and 1000');
+      if ((maxBytes ?? 0) < 4 * 1024 * 1024) throw new Error('a large result would be cut off');
+      return result(id.includes('export') ? outputs.exporter : outputs.reviewer);
+    },
     removeContainer: async (id) => void calls.push(`remove ${id}`),
     ensureVolume: async (name) => {
       calls.push(`volume ${name}`);
@@ -155,6 +160,28 @@ describe('parseWorkerResult', () => {
     expect(() => parseWorkerResult(partial, z.object({ text: z.string() }))).toThrow(
       'no complete result',
     );
+  });
+});
+
+describe('the Docker client reading a result', () => {
+  it('returns a log far past 64 KiB whole when the review asks for more bytes', async () => {
+    const { createDockerClient } = await import('../docker.js');
+    const { parseWorkerResult } = await import('./review-containers.js');
+    const { z } = await import('zod');
+    // 200 findings near the worker's clamps: about 1.6 MB of JSON.
+    const big = { findings: Array.from({ length: 200 }, () => 'y'.repeat(8000)) };
+    const body = result(big);
+    const docker = createDockerClient({
+      baseUrl: 'http://127.0.0.1:9234/v1.41',
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+        text: async () => body,
+      }),
+    });
+    const logs = await docker.containerLogs!('review', 1000, undefined, 8 * 1024 * 1024);
+    expect(parseWorkerResult(logs, z.object({ findings: z.array(z.string()) }))).toEqual(big);
   });
 });
 

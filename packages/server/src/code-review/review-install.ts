@@ -82,6 +82,7 @@ export function installCodeReview(app: FastifyInstance, ctx: ServerContext): voi
             repositoryFor: deps.projectRepository,
           }),
           timeoutMs: REVIEW_TIMEOUT_MS,
+          lock: runtime.reviewLock,
           changed,
           log: (message, error) => app.log.warn({ err: error }, message),
         })

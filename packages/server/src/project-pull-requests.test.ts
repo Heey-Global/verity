@@ -88,6 +88,8 @@ function setup(options: {
   sessionLinks?: ProjectPullRequestRouteDeps['sessionLinks'];
   now?: () => number;
   listTimeoutMs?: number;
+  reviewLock?: ProjectPullRequestRouteDeps['reviewLock'];
+  clearedHeads?: string[];
 }) {
   const instance = Fastify();
   app = instance;
@@ -107,10 +109,17 @@ function setup(options: {
         Promise.resolve(repositories.find((row) => row.id === id)),
       ),
       repairs: { sessionOrigins: vi.fn().mockResolvedValue(options.origins ?? []) },
+      codeReviews: {
+        clearedHeads: vi.fn(
+          async (_p: string, _r: string, heads: readonly string[]) =>
+            new Set(heads.filter((head) => options.clearedHeads?.includes(head))),
+        ),
+      },
     } as unknown as EventStore,
     backend,
     sessionLinks: options.sessionLinks ?? vi.fn().mockResolvedValue(options.links ?? []),
     ...(options.startFix ? { startFix: options.startFix } : {}),
+    ...(options.reviewLock ? { reviewLock: options.reviewLock } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.listTimeoutMs === undefined ? {} : { listTimeoutMs: options.listTimeoutMs }),
   });
@@ -394,6 +403,24 @@ describe('POST merge', () => {
       5,
       'abc50000',
     );
+  });
+
+  it('under the review lock, merges only a head the Server review cleared', async () => {
+    const reviewLock = { applies: () => true, exempt: vi.fn(), exempted: () => false };
+    const held = setup({ reviewLock, backend: { status: vi.fn().mockResolvedValue(status(5)) } });
+    const response = await merge(held.app);
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'merge_review_missing' });
+    expect(held.backend.merge).not.toHaveBeenCalled();
+    await held.app.close();
+
+    const cleared = setup({
+      reviewLock,
+      clearedHeads: ['abc50000'],
+      backend: { status: vi.fn().mockResolvedValue(status(5)) },
+    });
+    expect((await merge(cleared.app)).statusCode).toBe(200);
+    expect(cleared.backend.merge).toHaveBeenCalledWith(expect.anything(), 5, 'abc50000');
   });
 
   // The list hides a removed repository; an old screen must not act on it.

@@ -15,6 +15,7 @@ import {
   type ReviewDocker,
   type ReviewMountSource,
 } from './review-containers.js';
+import type { ReviewLock } from './review-lock.js';
 import { priorRound, reviewOutcome } from './review-rules.js';
 import { pinReviewState, ReviewStateError } from './review-state.js';
 
@@ -49,6 +50,10 @@ export interface ReviewProjectContext {
   reviewerEnv: string[];
   /** Why this Server cannot review here although it can read the branch. */
   unavailable?: string | undefined;
+  /** Why this Server cannot review here right now, though it may soon. */
+  transient?: string | undefined;
+  /** The Server's review lock applies to the project: no transient fallback. */
+  locked: boolean;
 }
 
 export interface ReviewServiceDeps {
@@ -66,14 +71,23 @@ export interface ReviewServiceDeps {
   /** The project context of a session the caller may review, or why not. */
   context(sessionId: string, caller: ReviewCaller): Promise<ReviewProjectContext | ReviewRefusal>;
   timeoutMs: number;
+  /** The review lock, told about heads this Server can never review. */
+  lock?: Pick<ReviewLock, 'exempt'> | undefined;
   /** The session's review changed: the app reads it again. */
   changed?: (sessionId: string) => void;
   /** Background work; tests await it. */
   schedule?: (work: () => Promise<void>) => void;
   log?: (message: string, error?: unknown) => void;
+  now?: () => number;
 }
 
 type ReviewStore = CodeReviewStore;
+
+/** How long a locked review waits for this Server before the sandbox reviews. */
+const WAIT_MS = 5 * 60_000;
+const WAIT_LIMIT = 1000;
+const waitKey = (caller: ReviewCaller) =>
+  `${caller.projectId}\0${caller.userId}\0${caller.containerGeneration}`;
 
 /** Egress settings a reviewer needs from the person's sandbox, and nothing else. */
 const EGRESS_ENV =
@@ -147,7 +161,34 @@ export const AWAITING_DECISION_ERROR =
 const AWAITING_DECISION: ReviewStart = { ok: false, status: 409, error: AWAITING_DECISION_ERROR };
 
 export class CodeReviewService {
+  /** Since when each sandbox generation could not be reviewed here; insertion order is age. */
+  private readonly unavailableSince = new Map<string, { since: number; seen: number }>();
+
   constructor(private readonly deps: ReviewServiceDeps) {}
+
+  /**
+   * Whether a review should wait for this Server: a relay that is down or an
+   * image check that failed recovers, but a cause that never does would hold
+   * the generation's pushes for good, so after one continuous outage of a few
+   * minutes the sandbox's own review stands in, exempted.
+   */
+  private keepWaiting(caller: ReviewCaller): boolean {
+    const key = waitKey(caller);
+    const now = (this.deps.now ?? Date.now)();
+    const outage = this.unavailableSince.get(key);
+    // An outage nobody saw for a whole wait has ended unseen: this one is new.
+    if (outage !== undefined && now - outage.seen <= WAIT_MS) {
+      outage.seen = now;
+      return now - outage.since < WAIT_MS;
+    }
+    this.unavailableSince.delete(key);
+    this.unavailableSince.set(key, { since: now, seen: now });
+    for (const oldest of this.unavailableSince.keys()) {
+      if (this.unavailableSince.size <= WAIT_LIMIT) break;
+      this.unavailableSince.delete(oldest);
+    }
+    return true;
+  }
 
   async start(sessionId: string, caller: ReviewCaller, retried = false): Promise<ReviewStart> {
     const context = await this.deps.context(sessionId, caller);
@@ -204,13 +245,37 @@ export class CodeReviewService {
       )
     )
       return AWAITING_DECISION;
-    if (context.unavailable !== undefined || context.gateway === undefined)
+    const transient =
+      context.unavailable !== undefined
+        ? undefined
+        : (context.transient ??
+          (context.gateway === undefined
+            ? 'The review gateway of this sandbox is not available yet'
+            : undefined));
+    // An outage is measured from its start: any answer without one ends it.
+    if (transient === undefined || !context.locked) this.unavailableSince.delete(waitKey(caller));
+    else if (this.keepWaiting(caller))
+      // Under the lock the sandbox's own review would not let the push pass.
+      return { ok: false, status: 503, error: `${transient}; retry shortly.` };
+    if (
+      context.unavailable !== undefined ||
+      transient !== undefined ||
+      context.gateway === undefined
+    ) {
+      // This Server can never review the head here, so its lock lets the
+      // sandbox's own review stand for exactly this head.
+      if (context.locked) this.deps.lock?.exempt(caller.projectId, pinned.headSha);
       return {
         ok: false,
         status: 503,
-        error: context.unavailable ?? 'This server holds no egress gateway for the sandbox.',
+        // Only a wait that ran out names the outage; without the lock nothing waited.
+        error:
+          context.unavailable ??
+          (context.locked ? transient : context.transient) ??
+          'This server holds no egress gateway for the sandbox.',
         fallback: true,
       };
+    }
     const gateway = context.gateway;
     let review: CodeReview;
     try {

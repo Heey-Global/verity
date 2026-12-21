@@ -342,6 +342,29 @@ export class CodeReviewStore {
   }
 
   /**
+   * The heads among `headSha` that a cleared receipt (passed or overridden)
+   * covers in the repository. A push or merge of any other head was not
+   * reviewed by the Server, whatever the sandbox claims.
+   */
+  async clearedHeads(
+    projectId: string,
+    repositoryId: string,
+    headSha: readonly string[],
+  ): Promise<Set<string>> {
+    if (headSha.length === 0) return new Set();
+    const rows = await this.db
+      .selectFrom('code_reviews')
+      .select('head_sha')
+      .distinct()
+      .where('project_id', '=', projectId)
+      .where('repository_id', '=', repositoryId)
+      .where('head_sha', 'in', [...headSha])
+      .where('state', 'in', [...CODE_REVIEW_CLEARED])
+      .execute();
+    return new Set(rows.map((row) => row.head_sha));
+  }
+
+  /**
    * Ends reviews a stopped Server left running before `startedBefore` (this
    * Server's start): their container is gone, so they would block the
    * session's next review for good.

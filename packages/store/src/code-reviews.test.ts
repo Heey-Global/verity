@@ -295,3 +295,32 @@ it('sends a waiting review back for another round, recorded with the person', as
   await reviews.finish(next.id, { state: 'passed' });
   expect(await reviews.reopen(next.id, { userId: 'u' })).toBeUndefined();
 });
+
+it('clears a head only by a passed or overridden receipt of the same repository', async () => {
+  const reviews = ctx.store.codeReviews;
+  const [passedHead, overriddenHead, disputedHead, runningHead] = ['1', '2', '3', '4'].map((c) =>
+    c.repeat(40),
+  ) as [string, string, string, string];
+  const passed = await reviews.start(start({ headSha: passedHead }));
+  await reviews.finish(passed.id, { state: 'passed' });
+  const disputed = await reviews.start(start({ headSha: overriddenHead }));
+  await reviews.finish(disputed.id, { state: 'disputed', findings: [high] });
+  await reviews.override(disputed.id, { userId: 'u', reason: 'false positive' });
+  const pending = await reviews.start(
+    start({ sessionId: 't', branch: 'b2', headSha: disputedHead }),
+  );
+  await reviews.finish(pending.id, { state: 'disputed', findings: [high] });
+  await reviews.start(start({ branch: 'b3', headSha: runningHead }));
+
+  const cleared = await reviews.clearedHeads('p', 'default:p', [
+    passedHead,
+    overriddenHead,
+    disputedHead,
+    runningHead,
+  ]);
+  // A dispute nobody decided and a review still running clear nothing.
+  expect([...cleared].sort()).toEqual([passedHead, overriddenHead]);
+  // A receipt of another repository of the project says nothing about this one.
+  expect(await reviews.clearedHeads('p', 'repo:other', [passedHead])).toEqual(new Set());
+  expect(await reviews.clearedHeads('p', 'default:p', [])).toEqual(new Set());
+});

@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { turnFitsSandbox } from './turn-credentials.js';
-import type { Duplex } from 'node:stream';
 import { TLSSocket, createSecureContext } from 'node:tls';
 import { randomUUID } from 'node:crypto';
+import { Readable, type Duplex } from 'node:stream';
+import { gateReceivePack } from './code-review/receive-pack.js';
 import type { PemCertificate } from './claude-egress-ca.js';
 import type { TurnCredentials } from './turn-credentials.js';
 import type { GhTokenCapabilityRegistry } from './github-token-broker.js';
@@ -19,6 +20,13 @@ import {
   verifyRelatedIssueResponse,
   type BrokeredHttpStreamTransport,
 } from './brokered-http-stream.js';
+
+/** What the forge proxy asks of the review lock about the repository a push goes to. */
+export interface ReviewLockGate {
+  applies(binding: RepositoryBinding): Promise<boolean>;
+  /** The heads among `heads` without a cleared review receipt. */
+  unreviewed(binding: RepositoryBinding, heads: readonly string[]): Promise<readonly string[]>;
+}
 
 export interface BrokeredForgeProxy {
   connect(
@@ -176,6 +184,9 @@ export function createBrokeredForgeProxy(options: {
    *  Without it, pushes and pull-request or release writes are refused. */
   mayWriteCode?: ((projectId: string, userId: string) => Promise<boolean>) | undefined;
   enabled(projectId: string): boolean;
+  /** The Server's review lock (docs/code-review-receipts.md): where it applies, a
+   *  push moves a branch or tag only to a head a cleared review receipt covers. */
+  reviewLock?: ReviewLockGate | undefined;
   actions?(projectId: string): ReadonlySet<ForgeAction>;
   transport?: BrokeredHttpStreamTransport;
   /** Test seam for the live-stream re-check timing. */
@@ -554,6 +565,36 @@ export function createBrokeredForgeProxy(options: {
               response.end(JSON.stringify({ token: FORGE_PLACEHOLDER_PREFIX + presented }));
               return;
             }
+            let forwarded: Buffer | Readable = body;
+            // The adapter's own reading decides that the request writes code. API
+            // writes, which the lock leaves alone, arrive buffered; a streamed Git
+            // body is a push however its path is spelled, so it is read too. The
+            // adapters stream no other code write (LFS paths are rejected).
+            if (
+              options.reviewLock !== undefined &&
+              auth.action === 'git-write' &&
+              inner.method === 'POST' &&
+              (!Buffer.isBuffer(body) ||
+                new URL(path, `https://${hostname}`).pathname.endsWith('/git-receive-pack')) &&
+              (await options.reviewLock.applies(binding))
+            ) {
+              const lock = options.reviewLock;
+              const lockedBinding = binding;
+              const gate = await gateReceivePack(
+                Buffer.isBuffer(body) ? Readable.from([body]) : body,
+                (heads) => lock.unreviewed(lockedBinding, heads),
+              );
+              if ('refuse' in gate) {
+                response.writeHead(gate.refuse.status, {
+                  'content-type': gate.refuse.contentType,
+                  'cache-control': 'no-cache',
+                });
+                response.end(gate.refuse.body);
+                return;
+              }
+              // A buffered body passes on as it came, as without the lock.
+              if (!Buffer.isBuffer(body)) forwarded = gate.forward;
+            }
             const headers: Record<string, string> = {
               ...(auth.authorization ? { authorization: auth.authorization } : {}),
               'user-agent': 'verity-forge-broker',
@@ -579,7 +620,7 @@ export function createBrokeredForgeProxy(options: {
               method: inner.method ?? '',
               path,
               headers,
-              body,
+              body: forwarded,
               signal: abort.signal,
             };
             phase = 'upstream';

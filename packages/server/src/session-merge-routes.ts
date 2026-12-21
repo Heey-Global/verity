@@ -22,6 +22,11 @@ import {
 import { SandboxUnavailableError } from './sandbox-git.js';
 import type { createSessionRepositoryPullRequests } from './session-repository-pull-requests.js';
 import { sessionParams } from './session-route-schemas.js';
+import {
+  REVIEW_LOCK_MERGE_REFUSAL,
+  unreviewedHeads,
+  type ReviewLock,
+} from './code-review/review-lock.js';
 
 type PrSummary = Pick<PullRequestStatus, 'phase' | 'pipeline' | 'mergeable'>;
 export interface SessionMergeRouteDeps {
@@ -51,6 +56,8 @@ export interface SessionMergeRouteDeps {
   beforePrCleanup?: (session: SessionRecord) => void;
   afterPrCleanup?: (session: SessionRecord, status: PullRequestStatus | null) => Promise<void>;
   invalidatePrSummaryAction: (session: SessionRecord) => void;
+  /** Where it applies, Verity merges only a head the Server's review cleared. */
+  reviewLock?: ReviewLock | undefined;
 }
 
 const mergePullRequestBody = z.object({
@@ -346,6 +353,31 @@ export function registerSessionMergeRoutes(
         reply.code(409);
         return { error: 'pull request revision is unavailable' };
       }
+      // The commit the merge is pinned to; a receipt names it in full.
+      const reviewedHead = target ? approvedRevision : (expectedHeadSha ?? mergedPrStatus?.headSha);
+      let lockedHead: string | undefined;
+      if (
+        deps.reviewLock !== undefined &&
+        session.projectId !== null &&
+        target?.status.repository.isDefault !== false
+      ) {
+        const project = await deps.eventStore.getProject(session.projectId);
+        if (project && deps.reviewLock.applies(project)) {
+          // Without a known head there is nothing a review could clear: refresh instead.
+          if (reviewedHead === undefined) {
+            reply.code(409);
+            return { error: 'pull request revision is unavailable' };
+          }
+          if (
+            (await unreviewedHeads(deps.reviewLock, deps.eventStore, project, [reviewedHead]))
+              .length > 0
+          ) {
+            reply.code(409);
+            return { error: REVIEW_LOCK_MERGE_REFUSAL, code: 'merge_review_missing' };
+          }
+          lockedHead = reviewedHead;
+        }
+      }
       // Capture the legacy checkout before the remote operation and any deferred turn.
       const legacyBranch =
         !target && mergedPrStatus?.headSha
@@ -355,9 +387,10 @@ export function registerSessionMergeRoutes(
           : undefined;
       const merging = target
         ? deps.projectPullRequests!.merge(target.project, number, approvedRevision!)
-        : expectedHeadSha === undefined
+        : (expectedHeadSha ?? lockedHead) === undefined
           ? deps.mergePr!(number, session.worktree)
-          : deps.mergePr!(number, session.worktree, expectedHeadSha);
+          : // Under the lock the merge is pinned to the head the review cleared.
+            deps.mergePr!(number, session.worktree, expectedHeadSha ?? lockedHead);
       const merged = await merging.catch((error: unknown) => {
         permissionDenied = error instanceof ForgeMergePermissionError;
         unknownError = !permissionDenied;

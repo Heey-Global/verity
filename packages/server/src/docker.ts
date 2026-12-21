@@ -95,11 +95,12 @@ export interface DockerClient {
   startContainer(id: string): Promise<void>;
   /** Wait until a container exits and return its process exit code. */
   waitContainer?(id: string, options?: { timeoutMs: number }): Promise<number>;
-  /** Read a bounded tail of stdout/stderr for diagnostics. */
+  /** Read a bounded tail of stdout/stderr: at most `maxBytes`, by default 64 KiB. */
   containerLogs?(
     id: string,
     tail: number,
     window?: { since: string; until: string },
+    maxBytes?: number,
   ): Promise<string>;
   /** Stop a running container (Engine `/containers/{id}/stop`) — gracefully SIGTERM
    *  with the timeout from the daemon default (10s). 404 → `ContainerNotFound`
@@ -1799,14 +1800,13 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
       }
       return json.StatusCode;
     },
-    containerLogs: async (id, tail, window) => {
+    containerLogs: async (id, tail, window, maxBytes = 64 * 1024 - 32) => {
       if (!Number.isSafeInteger(tail) || tail < 1 || tail > 1000) {
         throw new TypeError('container log tail must be between 1 and 1000');
       }
       const query = new URLSearchParams({ stdout: '1', stderr: '1', tail: String(tail) });
       if (window !== undefined) {
-        // The Engine logs endpoint rejects ISO timestamps; decimal Unix seconds
-        // preserve the requested millisecond boundaries.
+        // The Engine rejects ISO timestamps; decimal Unix seconds keep millisecond bounds.
         query.set('since', String(Date.parse(window.since) / 1000));
         query.set('until', String(Date.parse(window.until) / 1000));
         query.set('timestamps', '1');
@@ -1820,7 +1820,7 @@ export function createDockerClient(opts: DockerClientOptions): DockerClient {
         true,
       );
       if (!res.ok) throw await toDockerError(res, id);
-      return dockerLogTail(res, 64 * 1024 - 32);
+      return dockerLogTail(res, maxBytes);
     },
     stopContainer: async (id) => {
       const res = await callDocker(doFetch, `${base}/containers/${id}/stop`, 'POST', timeoutMs);

@@ -844,6 +844,7 @@ export function installSessionRoutes(
     eventStore: deps.eventStore,
     mergePr: deps.mergePr,
     projectPullRequests: deps.projectPullRequests,
+    reviewLock: deps.codeReview?.reviewLock,
     resolvePullRequests,
     invalidateBranchResource: (id) =>
       ctx.resources.invalidate(`/sessions/${encodeURIComponent(id)}/branches`),

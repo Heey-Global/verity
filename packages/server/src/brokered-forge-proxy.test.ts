@@ -147,6 +147,7 @@ async function harness(
     sandboxUser?: string;
     authorizationRecheck?: { intervalMs?: number; unconfirmedLimitMs?: number };
     mayWriteCode?: (projectId: string, userId: string) => Promise<boolean>;
+    reviewLock?: Parameters<typeof createBrokeredForgeProxy>[0]['reviewLock'];
   } = {},
 ) {
   const upstreamPort = await listen(
@@ -222,6 +223,7 @@ async function harness(
     ...(options.turnCredentials ? { turnCredentials: options.turnCredentials } : {}),
     ...(options.authorizationRecheck ? { authorizationRecheck: options.authorizationRecheck } : {}),
     ...(options.mayWriteCode ? { mayWriteCode: options.mayWriteCode } : {}),
+    ...(options.reviewLock ? { reviewLock: options.reviewLock } : {}),
     enabled: () => options.enabled ?? true,
     actions: () => options.actions ?? allActions,
   });
@@ -628,5 +630,79 @@ describe('Code permission of the person a request acts for', () => {
     const refusal = await call(h.port, '/repos/acme/app/pulls', undefined, undefined, '{}');
     expect(refusal.status).toBe(403);
     expect(JSON.parse(refusal.body)).toEqual({ error: 'forge broker request rejected' });
+  });
+});
+
+describe('Review lock on pushes', () => {
+  const zero = '0'.repeat(40);
+  const reviewed = 'a'.repeat(40);
+  const unreviewed = 'b'.repeat(40);
+  const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, '0')}${line}`;
+  const push = (sha: string) =>
+    Buffer.from(
+      `${pkt(`${zero} ${sha} refs/heads/feat/x\0report-status side-band-64k\n`)}0000PACK-bytes`,
+    );
+  const lock = (applies: boolean) => ({
+    applies: vi.fn(async () => applies),
+    unreviewed: vi.fn(async (_binding: unknown, heads: readonly string[]) =>
+      heads.filter((head) => head !== reviewed),
+    ),
+  });
+  const receivePack = (port: number, body: Buffer) =>
+    call(port, '/acme/app.git/git-receive-pack', undefined, 'github.com', body);
+
+  it('forwards a push of a reviewed head byte for byte', async () => {
+    const reviewLock = lock(true);
+    const h = await harness((_req, res) => res.end('ok'), { reviewLock });
+    expect((await receivePack(h.port, push(reviewed))).status).toBe(200);
+    expect(h.received.map((r) => r.body)).toEqual([push(reviewed)]);
+    expect(reviewLock.unreviewed).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'p1', owner: 'acme', repo: 'app' }),
+      [reviewed],
+    );
+  });
+
+  it('answers a push of an unreviewed head itself, so the code host never sees it', async () => {
+    const h = await harness((_req, res) => res.end('ok'), { reviewLock: lock(true) });
+    const refused = await receivePack(h.port, push(unreviewed));
+    expect(refused.status).toBe(200);
+    expect(refused.body).toContain('Run `verity review run`, then push again.');
+    expect(refused.body).toContain(
+      `ng refs/heads/feat/x no passed Verity review for ${unreviewed.slice(0, 12)}`,
+    );
+    expect(h.received).toEqual([]);
+  });
+
+  it('gates every push the adapter reads as one, whatever the path spelling', async () => {
+    const h = await harness((_req, res) => res.end('ok'), { reviewLock: lock(true) });
+    // Without the `.git` suffix the code host still routes it as a push.
+    const refused = await call(
+      h.port,
+      '/acme/app/git-receive-pack',
+      undefined,
+      'github.com',
+      push(unreviewed),
+    );
+    expect(refused.body).toContain(`no passed Verity review for ${unreviewed.slice(0, 12)}`);
+    expect(h.received).toEqual([]);
+  });
+
+  it('leaves writes through the code host API to the code host', async () => {
+    const reviewLock = lock(true);
+    const h = await harness((_req, res) => res.end('{}'), { reviewLock });
+    const ref = JSON.stringify({ ref: 'refs/heads/feat/y', sha: unreviewed });
+    expect(
+      (await call(h.port, '/repos/acme/app/git/refs', undefined, 'api.github.com', ref)).status,
+    ).toBe(200);
+    expect(reviewLock.unreviewed).not.toHaveBeenCalled();
+  });
+
+  it('leaves repositories the lock does not cover, and every read, alone', async () => {
+    const reviewLock = lock(false);
+    const h = await harness((_req, res) => res.end('ok'), { reviewLock });
+    expect((await receivePack(h.port, push(unreviewed))).status).toBe(200);
+    expect((await call(h.port, '/repos/acme/app/pulls')).status).toBe(200);
+    expect(h.received).toHaveLength(2);
+    expect(reviewLock.unreviewed).not.toHaveBeenCalled();
   });
 });

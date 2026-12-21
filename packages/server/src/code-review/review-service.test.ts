@@ -116,6 +116,7 @@ function context(over: Partial<ReviewProjectContext> = {}): ReviewProjectContext
     },
     backend: 'claude',
     reviewerEnv: ['VERITY_REVIEW_CLAUDE_TOKEN=placeholder'],
+    locked: false,
     ...over,
   };
 }
@@ -123,6 +124,8 @@ function context(over: Partial<ReviewProjectContext> = {}): ReviewProjectContext
 function service(
   outputs: { exporter: unknown; reviewer?: unknown },
   over: Partial<ReviewProjectContext> = {},
+  lock?: ReviewServiceDeps['lock'],
+  now?: () => number,
 ) {
   const receipts = store();
   const created: ContainerSpec[] = [];
@@ -163,6 +166,8 @@ function service(
     context: async (sessionId) =>
       sessionId === 'other' ? { refusal: 'not your session' } : context(over),
     timeoutMs: 60_000,
+    lock,
+    ...(now ? { now } : {}),
     schedule: (work) => {
       pending = work();
     },
@@ -210,6 +215,108 @@ describe('CodeReviewService', () => {
     expect(created.at(-1)?.env?.some((entry) => entry.startsWith('VERITY_REVIEW_PRIOR='))).toBe(
       true,
     );
+  });
+
+  it('under the review lock, waits for a relay that is down and exempts only a head it can never review', async () => {
+    const exempted: string[] = [];
+    const lock = { exempt: (_project: string, sha: string) => exempted.push(sha) };
+    // A relay that is down comes back: the sandbox's own review would only end
+    // in a refused push, so the agent is told to retry instead.
+    const waiting = await service(
+      { exporter: clean },
+      { gateway: undefined, locked: true },
+      lock,
+    ).svc.start('s', caller);
+    expect(waiting).toMatchObject({ ok: false, status: 503 });
+    expect(waiting).not.toHaveProperty('fallback');
+    expect(exempted).toEqual([]);
+    // A relay this sandbox generation never gets must not hold its pushes for
+    // good: after a while the sandbox's own review stands in, exempted.
+    let clock = 0;
+    const down = service(
+      { exporter: clean },
+      { gateway: undefined, locked: true },
+      lock,
+      () => clock,
+    ).svc;
+    expect(await down.start('s', caller)).not.toHaveProperty('fallback');
+    clock = 4 * 60_000;
+    expect(await down.start('s', caller)).not.toHaveProperty('fallback');
+    expect(exempted).toEqual([]);
+    clock = 5 * 60_000;
+    expect(await down.start('s', caller)).toMatchObject({ status: 503, fallback: true });
+    expect(exempted).toEqual([head]);
+    exempted.length = 0;
+    // A relay that came back ends the outage: the next one waits afresh.
+    clock = 0;
+    const relay: Partial<ReviewProjectContext> = { gateway: undefined, locked: true };
+    const flaky = service(
+      { exporter: clean, reviewer: { ok: true, model: 'opus', findings: [] } },
+      relay,
+      lock,
+      () => clock,
+    );
+    expect(await flaky.svc.start('s', caller)).not.toHaveProperty('fallback');
+    clock = 4 * 60_000;
+    delete relay.gateway;
+    expect(await flaky.svc.start('s', caller)).toMatchObject({ ok: true });
+    await flaky.settled();
+    relay.gateway = undefined;
+    clock = 6 * 60_000;
+    expect(await flaky.svc.start('s', caller)).not.toHaveProperty('fallback');
+    expect(exempted).toEqual([]);
+    // An image that cannot be checked waits the same way, never for good.
+    clock = 0;
+    const image = service(
+      { exporter: clean },
+      { transient: 'The sandbox image cannot be checked', locked: true },
+      lock,
+      () => clock,
+    ).svc;
+    expect(await image.start('s', caller)).toMatchObject({
+      status: 503,
+      error: 'The sandbox image cannot be checked; retry shortly.',
+    });
+    clock = 5 * 60_000;
+    expect(await image.start('s', caller)).toMatchObject({ fallback: true });
+    expect(exempted).toEqual([head]);
+    exempted.length = 0;
+    // An outage nobody saw for a whole wait ended unseen: the next one waits afresh.
+    clock = 0;
+    const gap = service(
+      { exporter: clean },
+      { gateway: undefined, locked: true },
+      lock,
+      () => clock,
+    ).svc;
+    expect(await gap.start('s', caller)).not.toHaveProperty('fallback');
+    clock = 60 * 60_000;
+    expect(await gap.start('s', caller)).not.toHaveProperty('fallback');
+    expect(exempted).toEqual([]);
+    // No reviewer account: this Server can never review here, so the sandbox's
+    // review stands for exactly the pinned head.
+    expect(
+      await service(
+        { exporter: clean },
+        { unavailable: 'no reviewer account', locked: true },
+        lock,
+      ).svc.start('s', caller),
+    ).toMatchObject({ ok: false, status: 503, fallback: true });
+    expect(exempted).toEqual([head]);
+    // Without the lock nothing is exempted: nothing is locked either.
+    await service({ exporter: clean }, { unavailable: 'no reviewer account' }, lock).svc.start(
+      's',
+      caller,
+    );
+    expect(exempted).toEqual([head]);
+    // Without the lock a missing gateway falls back at once and says so.
+    expect(
+      await service({ exporter: clean }, { gateway: undefined }, lock).svc.start('s', caller),
+    ).toMatchObject({
+      status: 503,
+      fallback: true,
+      error: 'This server holds no egress gateway for the sandbox.',
+    });
   });
 
   it('refuses without a running sandbox, a review twice at once, and another session', async () => {

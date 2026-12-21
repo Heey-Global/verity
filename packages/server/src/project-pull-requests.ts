@@ -9,6 +9,11 @@ import { z } from 'zod';
 import type { ForgeStatusReadOptions } from './forge-status-cache.js';
 import { isSafeRefName } from './branches.js';
 import {
+  REVIEW_LOCK_MERGE_REFUSAL,
+  unreviewedHeads,
+  type ReviewLock,
+} from './code-review/review-lock.js';
+import {
   ForgeMergePermissionError,
   type ForgeDiscoveryPage,
   type PullRequestStatus,
@@ -333,6 +338,8 @@ export interface ProjectPullRequestRouteDeps {
   backend?: ProjectPullRequestBackend | undefined;
   /** Sessions of the project and the pull requests they work on. */
   sessionLinks: (projectId: string) => Promise<SessionPullRequestLink[]>;
+  /** Where it applies, Verity merges only a head the Server's review cleared. */
+  reviewLock?: ReviewLock | undefined;
   /** Starts (or finds) the one session that fixes a pull request. */
   startFix?: (input: PullRequestFixInput) => Promise<{ sessionId: string; created: boolean }>;
   /** How long a computed list is served before the code host is asked again. */
@@ -519,6 +526,18 @@ export function registerProjectPullRequestRoutes(
     const refusal = mergeRefusal(status, number, parsed.data.expectedHeadSha);
     if (refusal)
       return reply.code(refusal.statusCode).send({ error: refusal.error, code: refusal.code });
+    // The merge is pinned to this head, so its receipt is the one that counts.
+    if (
+      target.repository.isDefault &&
+      (
+        await unreviewedHeads(deps.reviewLock, deps.store, target.project, [
+          parsed.data.expectedHeadSha,
+        ])
+      ).length > 0
+    )
+      return reply
+        .code(409)
+        .send({ error: REVIEW_LOCK_MERGE_REFUSAL, code: 'merge_review_missing' });
     let merged: boolean;
     try {
       merged = await deps.backend.merge(target.remote, number, parsed.data.expectedHeadSha);

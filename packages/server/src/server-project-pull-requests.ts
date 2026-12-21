@@ -26,6 +26,7 @@ export function installProjectPullRequests(
   registerProjectPullRequestRoutes(app, {
     store: deps.eventStore,
     backend: deps.projectPullRequests,
+    reviewLock: deps.codeReview?.reviewLock,
     sessionLinks: async (projectId) => {
       const sessions = (await deps.eventStore.listSessions()).filter(
         (session) => session.projectId === projectId,

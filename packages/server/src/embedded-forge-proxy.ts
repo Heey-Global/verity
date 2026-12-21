@@ -1,4 +1,5 @@
 import type { EventStore } from '@verity/store';
+import { unreviewedHeads, type ReviewLock } from './code-review/review-lock.js';
 import { createGhcrForgeAdapter } from './brokered-forge-ghcr.js';
 import { loadForgePackageMap } from './brokered-forge-package-map.js';
 import { createBrokeredForgeProxy } from './brokered-http-tool.js';
@@ -30,6 +31,7 @@ type EmbeddedForgeProxyContext = Pick<
   githubUserAuthorization: GitHubUserAuthorization;
   ghTokenCapabilities: GhTokenCapabilityRegistry;
   turnCredentials: TurnCredentials;
+  reviewLock?: ReviewLock | undefined;
 };
 
 export async function createEmbeddedForgeProxy({
@@ -42,6 +44,7 @@ export async function createEmbeddedForgeProxy({
   githubUserAuthorization,
   ghTokenCapabilities,
   turnCredentials,
+  reviewLock,
 }: EmbeddedForgeProxyContext) {
   const forgeIdentity = projectRelayEnabled ? await loadForgeProxyIdentity(secretRoot) : undefined;
   // Under the project fence, Git and gh reach forges only through this brokered route;
@@ -156,6 +159,27 @@ export async function createEmbeddedForgeProxy({
             },
           },
           enabled: forgeProxyEnabled,
+          reviewLock: reviewLock && {
+            // Only the project's own repository is reviewed; its other repositories are not locked.
+            applies: async (binding) => {
+              const project = await eventStore.getProject(binding.projectId);
+              return (
+                project !== undefined &&
+                // Code hosts resolve names regardless of case, so the lock does too.
+                project.owner?.toLowerCase() === binding.owner.toLowerCase() &&
+                project.repo?.toLowerCase() === binding.repo.toLowerCase() &&
+                (project.forgeConnectionId ?? 'legacy-github') ===
+                  (binding.forgeConnectionId ?? 'legacy-github') &&
+                reviewLock.applies(project)
+              );
+            },
+            unreviewed: async (binding, heads) => {
+              const project = await eventStore.getProject(binding.projectId);
+              // The project vanished mid-push: nothing of it may pass unreviewed.
+              if (!project) return heads;
+              return unreviewedHeads(reviewLock, eventStore, project, heads);
+            },
+          },
         });
   return { forgeIdentity, forgeProxyEnabled, forgeProxy };
 }

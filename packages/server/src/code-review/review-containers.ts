@@ -258,6 +258,14 @@ function labels(input: ReviewContainersInput): Record<string, string> {
   };
 }
 
+/**
+ * Room for the largest result the worker's clamps allow (200 findings of up to
+ * 8 KiB each, base64 in 8000-character lines) within the Docker client's limit
+ * of 1000 lines. The client keeps 64 KiB unless asked for more.
+ */
+const RESULT_LINES = 1000;
+const RESULT_BYTES = 8 * 1024 * 1024;
+
 async function runToResult<T>(
   docker: ReviewDocker,
   spec: ContainerSpec,
@@ -270,8 +278,10 @@ async function runToResult<T>(
   // exit means it died midway, and nothing in its output is its answer.
   const exit = await docker.waitContainer(spec.name, { timeoutMs });
   if (exit !== 0) throw new Error(`The review step exited with ${String(exit)}`);
-  // Room for the largest result the worker's clamps allow, in 8000-character parts.
-  return parseWorkerResult(await docker.containerLogs(spec.name, 10_000), schema);
+  return parseWorkerResult(
+    await docker.containerLogs(spec.name, RESULT_LINES, undefined, RESULT_BYTES),
+    schema,
+  );
 }
 
 /**
