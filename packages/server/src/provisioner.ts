@@ -6205,18 +6205,18 @@ export class ProvisionerImpl implements Provisioner {
       ghTokenCapabilityPath !== undefined
         ? [
             `VERITY_GH_BROKER_CAPABILITY_FILE=${GH_BROKER_CAPABILITY_FILE}`,
-            // Per-project agent memory broker (ADR 0008). Same internal listener and
-            // per-container capability as the gh-token broker; `verity-memory` redeems
-            // the capability to append to this project's memory (POST /internal/project/memory).
+            // Agent memory broker (ADR 0008): `verity-memory` redeems the gh-token broker's
+            // capability to append to this project's memory (POST /internal/project/memory).
             `VERITY_PROJECT_MEMORY_URL=${effectiveBrokerUrl.replace(/\/+$/, '')}/internal/project/memory`,
             ...(egress === undefined
               ? []
               : [
                   'VERITY_PACKAGE_ARTIFACT_URL=http://verity-package-broker:8080/internal/package-artifacts',
                 ]),
-            // `verity-repo`: pull requests and issues through the project's code host,
-            // executed server-side with the same capability (POST /internal/project/repo).
+            // Same capability: `verity-repo` acts on the code host, `verity-code-review` has the
+            // Server review the branch (POST /internal/project/repo and /internal/project/review).
             `VERITY_PROJECT_REPO_URL=${effectiveBrokerUrl.replace(/\/+$/, '')}/internal/project/repo`,
+            `VERITY_PROJECT_REVIEW_URL=${effectiveBrokerUrl.replace(/\/+$/, '')}/internal/project/review`,
             // Managed dev servers (concept 2.6): `verity-dev-server` add/start/stop/....
             `VERITY_DEV_SERVER_URL=${effectiveBrokerUrl.replace(/\/+$/, '')}/internal/dev-servers`,
           ]

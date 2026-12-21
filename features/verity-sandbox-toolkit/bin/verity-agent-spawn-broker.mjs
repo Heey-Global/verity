@@ -3718,6 +3718,7 @@ function childEnvironment(command, source = process.env, sessionEnv = void 0, tu
     ...copy("VERITY_GH_BROKER_CAPABILITY_FILE"),
     ...copy("VERITY_PROJECT_MEMORY_URL"),
     ...copy("VERITY_PROJECT_REPO_URL"),
+    ...copy("VERITY_PROJECT_REVIEW_URL"),
     // Only ever from this turn's request, never copied from the container: an
     // ambient value would let one turn present another turn's badge.
     ...typeof turnCapability === "string" && TURN_CAPABILITY_PATTERN.test(turnCapability) ? { VERITY_TURN_CAPABILITY: turnCapability } : {},

@@ -34,6 +34,7 @@ type Colors = ReturnType<typeof useUnistyles>['theme']['colors'];
 const GLYPHS: Record<ProgressGlyph, IconName> = {
   plan: 'file-text',
   code: 'code',
+  review: 'shield',
   ci: 'activity',
   merge: 'git-merge',
   release: 'package',

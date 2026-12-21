@@ -147,9 +147,12 @@ changes) and decides with
   secret match cannot be passed.
 
 Either way the agent gets a notice in the session telling it what to run next.
-Until the app shows the review, sandboxes do not get `VERITY_PROJECT_REVIEW_URL`:
-the route and the CLI's server mode are in place but sandboxes keep their own
-review.
+The app shows the review in the session's progress bar (docs/session-progress.md)
+and pins a card for a review that waits for a person with Code: *Fix it* or
+*Allow one more round* send it back, *Agent is right* or *Pass as is* pass it
+with Face ID. Sandboxes get `VERITY_PROJECT_REVIEW_URL`, which the spawn broker
+hands to the agent, so `verity review run` uses the Server's review wherever
+the Server offers one.
 
 `verity review run` (the sandbox's `verity-code-review`) calls
 `POST /internal/project/review` with the container capability; the Server

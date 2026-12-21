@@ -175,7 +175,10 @@ export function secretUseStatement(
 }
 
 /** What every statement of this device carries, valid as long as `kind` allows minus a minute. */
-function statementBase(kind: keyof typeof DEVICE_APPROVAL_MAX_SECONDS, context: StatementContext) {
+export function statementBase(
+  kind: keyof typeof DEVICE_APPROVAL_MAX_SECONDS,
+  context: StatementContext,
+) {
   const lifetime = (DEVICE_APPROVAL_MAX_SECONDS[kind] - 60) * 1000;
   return {
     v: 1 as const,

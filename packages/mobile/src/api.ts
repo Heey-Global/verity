@@ -158,6 +158,7 @@ import {
 } from './sessionSwitchTiming.js';
 import { taskSchema, type Task, type TaskCapture, type TaskPatch } from './tasks.js';
 import { networkSharesClient } from './network-shares-api.js';
+import { codeReviewClient } from './code-review-api.js';
 import { providerAccountsClient, rateLimitAccountSchema } from './provider-accounts-api.js';
 import { liveResourceInterval, type LiveResource, selectedOpenCodeModels } from '@verity/events';
 import {
@@ -756,15 +757,13 @@ export const projectSettingsSchema = z.object({
   dopplerConfig: z.string().nullable(),
   defaultBranch: z.string().nullable(),
   defaultModel: z.string().nullable(),
-  // Operator-curated agent memory (ADR 0008): plaintext notes injected into every
-  // session's runtime system prompt. Optional so a producer predating the field is
-  // tolerated; `null` when unset.
+  // Agent memory (ADR 0008), injected into every session's system prompt; optional
+  // for a producer predating the field, `null` when unset.
   memory: z.string().nullable().optional(),
   googleDriveFolderId: z.string().nullable().optional(),
   googleDriveFolderName: z.string().nullable().optional(),
   googleDriveAccessMode: z.enum(['read-only', 'read-write']).optional(),
-  // Agents sessions in this project may use; null (or absent on an older server)
-  // allows every connected agent.
+  // Agents sessions here may use; null (or absent on an older server) allows all.
   allowedAgents: z.array(z.enum(PROJECT_AGENTS)).nullable().optional(),
   // When accepted plans stop for mockups; absent on an older server.
   designLevel: z.enum(PROJECT_DESIGN_LEVELS).optional(),
@@ -2377,6 +2376,7 @@ export class VerityClient {
   readonly getHostResources = hostResourcesClient((path, init) => this.request(path, init));
   readonly monitoring = serverMonitoringClient((path, init) => this.request(path, init));
   readonly changeSubmissions = changeSubmissionsClient((path, init) => this.request(path, init));
+  readonly codeReviews = codeReviewClient((path, init) => this.request(path, init));
   readonly saveSessionToProject = this.changeSubmissions.saveToProject;
   readonly setSessionFavorite = sessionFavoriteClient((path, init) => this.request(path, init));
   readonly setSessionIssueLink = sessionIssueLinkClient((path, init) => this.request(path, init));

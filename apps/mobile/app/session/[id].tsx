@@ -13,6 +13,7 @@ import { Card, CardHead } from '../../components/ui/Card';
 import { StatusTag } from '../../components/ui/Status';
 import { McpAppCard } from '../../components/McpAppCard';
 import { QAApprovalCard } from '../../components/QAApprovalCard';
+import { useCodeReview } from '../../hooks/useCodeReview';
 import { QAAssignmentToolCard } from '../../components/QAAssignmentToolCard';
 import { WikiProposalToolCard } from '../../components/knowledge/WikiProposalToolCard';
 import { SchedulingRequestsCard } from '../../components/SchedulingRequestsCard';
@@ -3260,11 +3261,12 @@ export const SessionChat = guardAssistantSession(function SessionChat({
     (screen?: string) => setMockupSheet(screen === undefined ? {} : { screen }),
     [],
   );
+  const codeReview = useCodeReview(client, sessionId, projectId, optionalWorkReady, access.code);
   const progress = useSessionProgress(
     loadedTranscriptData,
     visiblePullRequests,
     branches.pullRequest?.number,
-    { planning, planningPlan, answeredPlan, mockupReview, working },
+    { planning, planningPlan, answeredPlan, mockupReview, working, review: codeReview.review },
   );
   // Home's Review opens the session with its review in front, once, as soon as
   // the session reports the round; a later visit to the same route stays in the chat.
@@ -4394,6 +4396,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         onClose={() => setMockupSheet(null)}
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}
+      {codeReview.card}
       {client ? <SchedulingRequestsCard client={client} sessionId={sessionId} /> : null}
       {progress ? (
         <SessionProgress
@@ -5137,8 +5140,7 @@ function ImageSourceViewer({
 // The agent's reasoning, collapsed to a subtle one-line chip by default. Only
 // reached for NON-EMPTY thinking: headless `claude -p` exposes no thinking body
 // (just a signature), so the reducer drops empty thinking blocks rather than
-// render a chip that expands to nothing (#81). Retained for runtimes/futures that
-// do surface the content.
+// render a chip that expands to nothing (#81). Kept for runtimes that do surface it.
 function ThinkingBlock({ text }: { text: string }) {
   const { theme } = useUnistyles();
   const [open, setOpen] = useState(false);
@@ -5300,8 +5302,7 @@ function ToolGroupCount({ count }: { count: number }) {
 
 // A run of consecutive tool calls. One tool → the plain line. Several → a single
 // collapsed line showing the LATEST tool (the "currently running" command as it
-// streams in) plus a quiet "+N more" count; tap to expand the whole run as individual
-// lines.
+// streams in) plus a quiet "+N more" count; tap to expand the whole run as individual lines.
 function ToolGroup({ tools }: { tools: ToolCallMessage[] }) {
   const { theme } = useUnistyles();
   const [expanded, setExpanded] = useState(false);
@@ -5404,8 +5405,7 @@ function DelegatedAgent({ row }: { row: Extract<Row, { kind: 'delegated-agent' }
 }
 
 // The TaskCreate/TaskUpdate churn collapsed into ONE todo widget (#98) instead of
-// N cards: a single line with the latest op + a count badge; tap to expand the
-// individual operations.
+// N cards: one line with the latest op + a count badge; tap to expand the operations.
 function TodoGroup({ tools }: { tools: ToolCallMessage[] }) {
   const { theme } = useUnistyles();
   const [expanded, setExpanded] = useState(false);

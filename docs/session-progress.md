@@ -13,7 +13,7 @@ The lane has six phases in a fixed order:
 | ------- | ------------ | ---------------------------------------------------------- |
 | Plan    | task         | the plan was implemented or its mockups approved           |
 | Code    | task         | a pull request exists and the agent is not working on it  |
-| Review  | task         | the pushed head passed the pre-push review gate            |
+| Review  | task         | the Server's review of the branch passed, or a person passed it; with an older server, the pushed head passed the pre-push review gate |
 | CI      | pull request | every check of the pull request passed                     |
 | Merge   | pull request | the pull request was merged                                |
 | Release | pull request | the GitHub Actions of the merge commit passed              |
@@ -65,9 +65,17 @@ rest ("+2"), which open as a list:
 
 ## Limits
 
-- The Review phase counts a pushed head as reviewed, because every push passes
-  the pre-push review gate. Review rounds and findings appear once the Server
-  runs the review itself.
+- The Review phase follows the Server's newest review of the session's branch
+  (docs/code-review-receipts.md) until its pull request is merged or closed:
+  *Reviewing* with the round, *Review found issues* while the agent is idle, the
+  agent's next round while it works on them, *Review dispute* waiting for the
+  person, *Review limit reached* in red and also waiting for a decision, and a
+  found secret or a failed review in red.
+  A review that has not cleared — running, waiting for the person, or failed —
+  keeps the bar even with nothing else to show. A review waiting for the person
+  is decided on the pinned review card above the composer, shown to people with
+  Code. Without a Server review, a pushed head counts as reviewed, because
+  every push passes the pre-push review gate.
 - Release shows the Actions of the merge commit as a whole. Individual workflow
   names and failed steps are not yet reported to the app.
 - Blocked pull requests are not yet handed to the agent automatically; *Fix*
