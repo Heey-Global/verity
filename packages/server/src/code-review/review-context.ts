@@ -40,6 +40,8 @@ export interface ReviewContextDeps {
   >;
   repositoryFor: (project: ProjectRecord) => Promise<ProjectRepository | undefined>;
   hostCloneRoot: string;
+  /** This Server's agent-seed on the host: the review steps run from it. */
+  agentSeedHostDir: string;
   /** The data volume the clones, relay sockets and knowledge live on. */
   dataVolume: { name: string; root: string };
   dockerBaseUrl?: string | undefined;
@@ -216,6 +218,7 @@ export function createReviewContext(deps: ReviewContextDeps) {
       },
       clone: { kind: 'volume', volume: deps.dataVolume.name, subpath: cloneSubpath },
       containerWorktree,
+      seedHostDir: deps.agentSeedHostDir,
       repositoryId: defaultRepositoryId(project.id),
       locked,
       defaultBranch: async () => (await repository()).defaultBranch(),

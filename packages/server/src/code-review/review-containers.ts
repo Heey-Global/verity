@@ -34,6 +34,13 @@ export interface ReviewContainersInput {
   clone: { kind: 'bind'; hostRoot: string } | { kind: 'volume'; volume: string; subpath: string };
   /** The worktree inside `/work`. */
   worktree: string;
+  /**
+   * This Server's agent-seed on the host, the one new sandboxes get. Both
+   * steps run the worker, the secret scan and the review prompt from it, never
+   * from the sandbox image: a sandbox started before an update keeps its old
+   * image, and a review must still run this Server's steps.
+   */
+  seedHostDir: string;
   baseSha: string;
   headSha: string;
   /** The default branch's commit as the code host reports it: the secret
@@ -141,6 +148,16 @@ function isolation(base: ReviewContainerBase): Omit<ContainerSpec, 'name' | 'ima
   };
 }
 
+/** Where both steps see this Server's agent-seed; the image's own copy stays unused. */
+const REVIEW_SEED_TARGET = '/opt/agent-seed';
+const WORKER = `${REVIEW_SEED_TARGET}/bin/verity-review-worker`;
+
+function seedBind(input: ReviewContainersInput): string {
+  if (!input.seedHostDir.startsWith('/') || input.seedHostDir.includes(':'))
+    throw new Error('Invalid agent-seed path');
+  return `${input.seedHostDir}:${REVIEW_SEED_TARGET}:ro`;
+}
+
 /** Names of everything one review creates, so cleanup and GC find them. */
 function reviewResourceNames(reviewId: string) {
   const id = reviewId.replace(/[^a-zA-Z0-9]/gu, '').slice(0, 32);
@@ -183,15 +200,16 @@ export function exportSpec(input: ReviewContainersInput): ContainerSpec {
             { volume: names.volume, target: '/out' },
             { volume: names.scratch, target: '/scratch' },
           ],
+          binds: [seedBind(input)],
         }
       : {
-          binds: [`${input.clone.hostRoot}:/work:ro`],
+          binds: [`${input.clone.hostRoot}:/work:ro`, seedBind(input)],
           volumeMounts: [
             { volume: names.volume, target: '/out' },
             { volume: names.scratch, target: '/scratch' },
           ],
         }),
-    entrypoint: ['verity-review-worker'],
+    entrypoint: [WORKER],
     command: ['export', input.worktree, input.baseSha, input.headSha, input.policySha],
   };
 }
@@ -239,16 +257,19 @@ export function reviewerSpec(input: ReviewContainersInput): ContainerSpec {
           : [],
       ),
     ],
-    binds: mounts.flatMap(({ target, source }) =>
-      source.kind === 'bind' ? [`${source.hostDir}:${target}:ro`] : [],
-    ),
+    binds: [
+      seedBind(input),
+      ...mounts.flatMap(({ target, source }) =>
+        source.kind === 'bind' ? [`${source.hostDir}:${target}:ro`] : [],
+      ),
+    ],
     env: [
       ...input.egress.env,
       ...input.reviewerEnv,
       `VERITY_REVIEW_GATEWAY_GID=${String(gateway.gid)}`,
       `VERITY_REVIEW_GATEWAY_SOCKETS=${gateway.sockets.map(({ kind }) => kind).join(',')}`,
     ],
-    entrypoint: ['verity-review-worker'],
+    entrypoint: [WORKER],
     command: ['review'],
   };
 }

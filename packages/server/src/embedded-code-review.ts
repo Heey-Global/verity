@@ -1,4 +1,5 @@
 import type { ReviewLock } from './code-review/review-lock.js';
+import { DEFAULT_AGENT_SEED_SOURCE } from './sandbox-standard-mounts.js';
 import type { DockerClient } from './docker.js';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import type { ProjectRelayLifecycle } from './project-relay-lifecycle.js';
@@ -18,6 +19,7 @@ export function createEmbeddedCodeReview(
     | 'dockerBaseUrl'
     | 'admitProjectImageOverride'
     | 'projectRelayGid'
+    | 'agentSeedHostPath'
   >,
   docker: DockerClient | undefined,
   relay: () => ProjectRelayLifecycle | undefined,
@@ -30,6 +32,8 @@ export function createEmbeddedCodeReview(
     codeReview: {
       docker,
       hostCloneRoot,
+      // The same seed the provisioner hands new sandboxes.
+      agentSeedHostDir: config.agentSeedHostPath ?? DEFAULT_AGENT_SEED_SOURCE,
       dataVolume: { name: dataVolume, root: dataVolumeRoot },
       dockerBaseUrl: config.dockerBaseUrl,
       admitImage: admit === undefined ? undefined : (ref) => admit(ref),

@@ -103,6 +103,7 @@ function context(over: Partial<ReviewProjectContext> = {}): ReviewProjectContext
     base: { image: 'sandbox@sha256:1' },
     clone: { kind: 'bind', hostRoot: '/data/workspaces/p' },
     containerWorktree: '/work/.verity-sessions/s',
+    seedHostDir: '/srv/verity/agent-seed',
     repositoryId: 'default:p',
     defaultBranch: async () => 'main',
     branchHead: async () => main,
