@@ -41,6 +41,11 @@ Earlier releases may omit entire sections. Missing evidence is unknown.
    A change in free space includes concurrent activity. Reported allocation,
    image estimates and net free-space changes must never be added together.
    Exclusive freed bytes require independent evidence.
+   An hour's `cycles` counts completed rounds only. `coveredRounds` counts
+   rounds that visited every session but deferred or interrupted some work.
+   Each round counts once, and a covered round is never a completed cycle.
+   Rising `coveredRounds` with zero `cycles` means the same work keeps
+   failing. Check the worktree blockers for the cause.
 
 ## Example
 

@@ -236,6 +236,39 @@ it('does not count a deferred orphan inventory as a finished cleanup', () =>
       },
     ]);
   }));
+it('counts each fully covered but deferred round once, separately from cycles', () =>
+  fixture(async (root) => {
+    const { sessions, history } = setup(root);
+    const report = sessions.lastReport as unknown as {
+      observedAt: string;
+      coverage?: { deferredProjects: number };
+      cycle: Record<string, unknown>;
+    };
+    report.coverage = { deferredProjects: 1 };
+    const round = async (startedAt: number) => {
+      report.cycle = { ...report.cycle, startedAt: new Date(startedAt).toISOString() };
+      report.observedAt = new Date(startedAt + 1000).toISOString();
+      await history.record('sessions');
+    };
+    const base = Date.now() - 10 * 60_000;
+    await round(base);
+    // A repeated observation of the same round must not count it again.
+    report.observedAt = new Date(base + 2000).toISOString();
+    await history.record('sessions');
+    await round(base + 60_000);
+    const hours = (await history.snapshot())?.hours ?? [];
+    expect(hours.reduce((sum, h) => sum + h.cycles, 0)).toBe(0);
+    expect(hours.reduce((sum, h) => sum + (h.coveredRounds ?? 0), 0)).toBe(2);
+  }));
+it('does not count a round cut short before full coverage as covered', () =>
+  fixture(async (root) => {
+    const { sessions, history } = setup(root);
+    const report = sessions.lastReport as unknown as { completed: boolean };
+    report.completed = false;
+    await history.record('sessions');
+    const hours = (await history.snapshot())?.hours ?? [];
+    expect(hours.reduce((sum, h) => sum + (h.coveredRounds ?? 0), 0)).toBe(0);
+  }));
 it('expires an overflow gap after retention', () =>
   fixture(async (root) => {
     const { history } = setup(root);

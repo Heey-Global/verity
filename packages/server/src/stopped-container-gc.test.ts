@@ -639,6 +639,22 @@ describe('scheduled cache-helper retention', () => {
       expect(f.docker.removeStoppedContainer).not.toHaveBeenCalled();
     },
   );
+  it.each([
+    ['Managed dev server is active', 'deferred: managed dev server is active'],
+    ['Preview is active', 'deferred: preview is active'],
+    ['/private/path busy', 'deferred: project lifecycle or storage barrier refused or unavailable'],
+  ])('names a safeguard refusal (%s) without removing helpers', async (refusal, reason) => {
+    const f = cacheGcFixture();
+    f.add('a', 8 * 86400000);
+    f.add('b');
+    f.withProjectMutation.mockRejectedValueOnce(new Error(refusal));
+    const result = await retireStoppedContainers(f.input);
+    expect(result.errors).toEqual([
+      `p: Cache helper retention ${reason}; unverified containers retained`,
+    ]);
+    expect(result.retained).toHaveLength(2);
+    expect(f.docker.removeStoppedContainer).not.toHaveBeenCalled();
+  });
   it('protects all evidence while another helper remains running', async () => {
     const f = cacheGcFixture();
     f.add('a', 8 * 86400000);
@@ -658,7 +674,7 @@ describe('scheduled cache-helper retention', () => {
     );
     const result = await retireStoppedContainers(f.input);
     expect(result.errors).toEqual([
-      'p: Cache helper retention failed; unverified containers retained',
+      'p: Cache helper retention failed during verification; unverified containers retained',
     ]);
     expect(result.removed).toEqual([]);
     expect(f.containers.size).toBe(2);

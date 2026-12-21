@@ -39,6 +39,16 @@ function superseded(c: DockerContainerSummary, images: DockerImageSummary[]): bo
 }
 
 /** All mutations run under the same barriers used by project starts and previews. */
+/** A bounded reason for a failed helper retention: a safeguard that refused
+ *  the project, or an error after verification began. */
+export function helperRetentionFailure(error: unknown, barrierEntered: boolean): string {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'Managed dev server is active') return 'deferred: managed dev server is active';
+  if (message === 'Preview is active') return 'deferred: preview is active';
+  if (!barrierEntered)
+    return 'deferred: project lifecycle or storage barrier refused or unavailable';
+  return 'failed during verification';
+}
 export async function retireStoppedContainers(input: {
   docker: DockerClient;
   listProjects: () => Promise<ProjectRecord[]>;
@@ -118,7 +128,7 @@ export async function retireStoppedContainers(input: {
               : 'Latest cache helper evidence retained (7 days)',
           });
       });
-    } catch {
+    } catch (error) {
       // Before the barrier was entered this pass removed nothing. An exception
       // inside verification may follow partial cleanup, so its old inventory
       // cannot truthfully identify every container that remains.
@@ -132,8 +142,10 @@ export async function retireStoppedContainers(input: {
           });
         }
       }
+      // Fixed text only: raw errors can carry paths or Docker detail. The
+      // safeguards themselves stay unchanged; only their refusal is named.
       result.errors.push(
-        `${projectId}: Cache helper retention failed; unverified containers retained`,
+        `${projectId}: Cache helper retention ${helperRetentionFailure(error, barrierEntered)}; unverified containers retained`,
       );
     }
   }
