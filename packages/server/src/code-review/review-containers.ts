@@ -149,7 +149,7 @@ function isolation(base: ReviewContainerBase): Omit<ContainerSpec, 'name' | 'ima
 }
 
 /** Where both steps see this Server's agent-seed; the image's own copy stays unused. */
-export const REVIEW_SEED_TARGET = '/opt/agent-seed';
+const REVIEW_SEED_TARGET = '/opt/agent-seed';
 const WORKER = `${REVIEW_SEED_TARGET}/bin/verity-review-worker`;
 
 function seedBind(input: ReviewContainersInput): string {
