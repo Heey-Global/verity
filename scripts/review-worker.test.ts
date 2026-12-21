@@ -135,18 +135,22 @@ describe('verity-review-worker export', () => {
     expect(value.diffBytes).toBeGreaterThan(0);
   });
 
-  it('names a clone it cannot read instead of failing inside the copy', () => {
-    const fixture = clone();
-    // What root without capabilities met in a clone the sandbox wrote with
-    // umask 077: a worktree whose HEAD it may not read.
-    chmodSync(join(fixture.worktree, '.git', 'HEAD'), 0o000);
-    try {
-      const { value } = exportStep(fixture, gitleaks(fixture.root, 0, []));
-      expect(value).toEqual({ ok: false, error: 'cannot read the clone' });
-    } finally {
-      chmodSync(join(fixture.worktree, '.git', 'HEAD'), 0o644);
-    }
-  });
+  // Root reads past file modes; the worker run as root takes the clone owner's identity instead.
+  it.skipIf(process.getuid?.() === 0)(
+    'names a clone it cannot read instead of failing inside the copy',
+    () => {
+      const fixture = clone();
+      // What root without capabilities met in a clone the sandbox wrote with
+      // umask 077: a worktree whose HEAD it may not read.
+      chmodSync(join(fixture.worktree, '.git', 'HEAD'), 0o000);
+      try {
+        const { value } = exportStep(fixture, gitleaks(fixture.root, 0, []));
+        expect(value).toEqual({ ok: false, error: 'cannot read the clone' });
+      } finally {
+        chmodSync(join(fixture.worktree, '.git', 'HEAD'), 0o644);
+      }
+    },
+  );
 
   it('reports where a secret matched, never the matched value', () => {
     const fixture = clone();
