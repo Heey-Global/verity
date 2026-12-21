@@ -161,10 +161,20 @@ it('finds a review only for the exact range it saw', async () => {
   ).toBeUndefined();
 });
 
-it('takes no triage for a review that failed, and no person passes plain changes', async () => {
+it('lets a person pass a review that failed, but takes no triage for it', async () => {
   const failed = await ctx.store.codeReviews.start(start());
   await ctx.store.codeReviews.finish(failed.id, { state: 'failed', error: 'provider down' });
   expect(await ctx.store.codeReviews.triage(failed.id, [])).toBeUndefined();
+  // A review this Server cannot complete would hold the head for good otherwise.
+  expect(
+    await ctx.store.codeReviews.override(failed.id, { userId: 'u', reason: 'Passed' }),
+  ).toMatchObject({ state: 'overridden', overriddenBy: 'u' });
+  expect(await ctx.store.codeReviews.clearedHeads('p', 'default:p', [failed.headSha])).toEqual(
+    new Set([failed.headSha]),
+  );
+});
+
+it('lets no person pass plain changes', async () => {
   const changes = await ctx.store.codeReviews.start(start({ headSha: 'f'.repeat(40) }));
   await ctx.store.codeReviews.finish(changes.id, { state: 'changes_requested', findings: [high] });
   // Requested changes are the agent's to fix or decline, not a person's to wave through.

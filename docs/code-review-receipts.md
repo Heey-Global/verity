@@ -32,7 +32,8 @@ one. The app's display follows in a later change.
 - `secrets_found` — the secret scan matched. No triage and no person can clear
   it: a pushed secret cannot be taken back.
 - `failed` — the review could not run; reviews a stopped Server left running
-  end in this state.
+  end in this state. The agent runs it again; a person may also pass it, so a
+  review the Server cannot complete never holds a commit for good.
 
 The agent's triage is recorded on the receipt but never changes its state:
 only the reviewer's next round and a person's decision do, so an agent cannot
@@ -148,13 +149,17 @@ changes) and decides with
   receipt and its reviewed commit, signed by one of the person's own registered
   devices. The Server checks the signature itself, against the Safe's device
   registry, since it is the Server that holds the receipt. A review with a
-  secret match cannot be passed.
+  secret match cannot be passed. A `failed` review can be passed the same way,
+  but not sent back: its next round is the agent's own next run. Passing it
+  lets exactly that commit through without a Server review or secret scan, so
+  only the sandbox's own scan and CI check it.
 
 Either way the agent gets a notice in the session telling it what to run next.
 The app shows the review in the session's progress bar (docs/session-progress.md)
 and pins a card for a review that waits for a person with Code: *Fix it* or
 *Allow one more round* send it back, *Agent is right* or *Pass as is* pass it
-with Face ID. Sandboxes get `VERITY_PROJECT_REVIEW_URL`, which the spawn broker
+with Face ID. A review that could not run gets an unpinned card with its error
+and *Pass without review*. Sandboxes get `VERITY_PROJECT_REVIEW_URL`, which the spawn broker
 hands to the agent, so `verity review run` uses the Server's review wherever
 the Server offers one.
 

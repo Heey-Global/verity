@@ -24,6 +24,15 @@ export const CODE_REVIEW_AWAITING_DECISION: readonly CodeReviewState[] = [
   'disputed',
   'round_limit',
 ];
+/**
+ * States a person may pass. A failed review waits for nobody — the agent runs
+ * it again — but a review this Server cannot complete would otherwise hold the
+ * head for good, so a person may let it go as it is.
+ */
+export const CODE_REVIEW_PASSABLE: readonly CodeReviewState[] = [
+  ...CODE_REVIEW_AWAITING_DECISION,
+  'failed',
+];
 
 /** A review the Server ran, or is running, for `baseSha..headSha` of a branch. */
 export interface CodeReview {
@@ -244,8 +253,9 @@ export class CodeReviewStore {
   }
 
   /**
-   * A person passes a disputed review or one at its round limit. Secret-scan
-   * findings can never be overridden: a pushed secret cannot be taken back.
+   * A person passes a disputed review, one at its round limit or one that
+   * failed. Secret-scan findings can never be overridden: a pushed secret
+   * cannot be taken back.
    */
   async override(
     id: string,
@@ -255,7 +265,7 @@ export class CodeReviewStore {
       .updateTable('code_reviews')
       .set({ state: 'overridden', overridden_by: by.userId, override_reason: by.reason })
       .where('id', '=', id)
-      .where('state', 'in', ['disputed', 'round_limit'])
+      .where('state', 'in', [...CODE_REVIEW_PASSABLE])
       .where(sql<boolean>`secret_findings = '[]'::jsonb`)
       .returningAll()
       .executeTakeFirst();

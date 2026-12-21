@@ -1,6 +1,11 @@
 import { deviceApprovalStatementSchema } from '@verity/secret-contracts';
 import { describe, expect, it } from 'vitest';
-import { awaitsDecision, codeReviewClient, codeReviewPassStatement } from './code-review-api.js';
+import {
+  awaitsDecision,
+  codeReviewClient,
+  codeReviewPassStatement,
+  mayPass,
+} from './code-review-api.js';
 
 const context = {
   safe: 'b'.repeat(64),
@@ -45,5 +50,11 @@ describe('code review client', () => {
     for (const state of ['disputed', 'round_limit'] as const)
       expect(awaitsDecision({ state } as never)).toBe(true);
     expect(awaitsDecision({ state: 'changes_requested' } as never)).toBe(false);
+    // A failed review waits for nobody, but a person may pass it.
+    expect(awaitsDecision({ state: 'failed' } as never)).toBe(false);
+    for (const state of ['disputed', 'round_limit', 'failed'] as const)
+      expect(mayPass({ state } as never)).toBe(true);
+    for (const state of ['changes_requested', 'secrets_found', 'running', 'passed'] as const)
+      expect(mayPass({ state } as never)).toBe(false);
   });
 });

@@ -39,6 +39,14 @@ the Server can never run for a session — no reviewer account, no egress
 connector — still falls back to the sandbox, and the lock exempts exactly that
 head, in memory, for a day.
 
+A review that fails is never an exemption by itself: the agent's own branch
+can make a review fail (an oversized diff, missing history), and an automatic
+exemption would let it choose its own review. Instead a person may pass a
+`failed` review with the same device-signed approval as a dispute, which clears
+exactly that commit. Without that, a fault in the review itself — as on Staging
+with 4.135.0, where the export could not read the clone — would block every
+push with no way out.
+
 ## Consequences
 
 - An agent cannot push or merge unreviewed code through Verity's Git and merge

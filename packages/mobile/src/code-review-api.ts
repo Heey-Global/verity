@@ -114,3 +114,11 @@ export function codeReviewPassStatement(
 /** Waits for a person: a dispute, or the round limit. */
 export const awaitsDecision = (review: CodeReviewReceipt | null | undefined) =>
   review?.state === 'disputed' || review?.state === 'round_limit';
+
+/**
+ * A person may pass it: one that waits for them, or one that failed. A failed
+ * review waits for nobody — the agent runs it again — but one the Server cannot
+ * complete would otherwise hold the commit for good.
+ */
+export const mayPass = (review: CodeReviewReceipt | null | undefined) =>
+  awaitsDecision(review) || review?.state === 'failed';

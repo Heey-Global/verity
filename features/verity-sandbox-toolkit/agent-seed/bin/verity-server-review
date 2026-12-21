@@ -79,9 +79,9 @@ next_step() {
     secrets_found)
       echo 'The secret scan stopped the review (see above): remove a secret from the history, or the allowlist change or inline allow comment, and never push the branch as it is.' ;;
     failed)
-      echo 'The review did not complete. Run it again.' ;;
+      echo 'The review did not complete. Run it again. If it keeps failing, tell the person: they can pass this commit in the Verity app. Do not push until then.' ;;
     overridden)
-      echo 'The person released this branch despite open findings.' ;;
+      echo 'A person released this commit in the Verity app.' ;;
   esac
 }
 

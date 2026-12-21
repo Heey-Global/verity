@@ -1,6 +1,11 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { deviceApprovalSigningText, type DeviceApprovalStatement } from '@verity/secret-contracts';
-import type { CodeReview, EventStore } from '@verity/store';
+import {
+  CODE_REVIEW_AWAITING_DECISION,
+  CODE_REVIEW_PASSABLE,
+  type CodeReview,
+  type EventStore,
+} from '@verity/store';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { registerCodeReviewSessionRoutes } from './review-decision-route.js';
@@ -72,7 +77,8 @@ function setup(
     ...extra,
   } as unknown as CodeReview;
   const decide = (next: CodeReview['state']) => async (_id: string, by: { userId: string }) => {
-    if (review.state !== 'disputed' && review.state !== 'round_limit') return undefined;
+    const from = next === 'overridden' ? CODE_REVIEW_PASSABLE : CODE_REVIEW_AWAITING_DECISION;
+    if (!from.includes(review.state)) return undefined;
     review = { ...review, state: next, overriddenBy: by.userId };
     return review;
   };
@@ -171,6 +177,23 @@ describe('code review decisions', () => {
   it('decides only a review that waits for a person', async () => {
     const { decideCall } = setup('changes_requested');
     expect((await decideCall({ decision: 'another-round' })).statusCode).toBe(409);
+  });
+
+  it('lets a person pass a review that could not complete, signed, but not send it back', async () => {
+    const { decideCall, mine, codeReviews, notice } = setup('failed', 'u', {
+      error: 'could not export the reviewed tree',
+    });
+    // Its next round is the agent's own next run, not a person's decision.
+    expect((await decideCall({ decision: 'another-round' })).statusCode).toBe(409);
+    expect(codeReviews.reopen).not.toHaveBeenCalled();
+    const passed = await decideCall({ decision: 'pass', approval: mine.approve() });
+    expect(passed.statusCode).toBe(200);
+    expect(passed.json().review).toMatchObject({ state: 'overridden', decidedBy: 'u' });
+    expect(codeReviews.override).toHaveBeenCalledWith(reviewId, {
+      userId: 'u',
+      reason: 'Passed in the Verity app without a completed review',
+    });
+    expect(notice).toHaveBeenCalledWith('s', expect.stringContaining('could not complete'));
   });
 
   it('never passes a secret match, nor without a signed-in person, nor another session’s review', async () => {
