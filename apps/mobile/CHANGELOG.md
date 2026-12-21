@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.103.0](https://github.com/Heey-Global/verity/compare/mobile-v1.102.0...mobile-v1.103.0) (2026-12-21)
+
+
+### Features
+
+* **devices:** recognise a re-paired installation and lapse unused pairings ([#3543](https://github.com/Heey-Global/verity/issues/3543)) ([c6b359c](https://github.com/Heey-Global/verity/commit/c6b359c4debae60bd7bb19aae2fa8e1da0f2942c))
+* **knowledge:** protect Wiki records, resolve conflicts in the app and keep maintenance running ([#3557](https://github.com/Heey-Global/verity/issues/3557)) ([642310a](https://github.com/Heey-Global/verity/commit/642310aed753b8e5f6bd177d6f3b4e4f787615f9))
+* **knowledge:** search project knowledge and cite sources in agents, the assistant and live meetings ([#3558](https://github.com/Heey-Global/verity/issues/3558)) ([d9816c1](https://github.com/Heey-Global/verity/commit/d9816c152386f960c89e5cf44033bff37eeeebcd))
+* **mobile:** one readable approval card for every request ([#3507](https://github.com/Heey-Global/verity/issues/3507)) ([06cf700](https://github.com/Heey-Global/verity/commit/06cf700b227c24dade512768719e13c3994f36e5))
+* **mobile:** show session progress in one bar above the composer ([#3598](https://github.com/Heey-Global/verity/issues/3598)) ([9ff31af](https://github.com/Heey-Global/verity/commit/9ff31afc3e011c6e02521bd6a5fe8a97c5ae9682))
+* **mobile:** show the server code review and decide it with Face ID ([#3616](https://github.com/Heey-Global/verity/issues/3616)) ([a170b2c](https://github.com/Heey-Global/verity/commit/a170b2c870b80161fea4eb5bbc68ed60eaa39999))
+* **network:** approve sandbox destinations and resume sessions ([#3497](https://github.com/Heey-Global/verity/issues/3497)) ([41d043e](https://github.com/Heey-Global/verity/commit/41d043ed488885e53e55301106bdf1920f7ed7f1))
+* **sessions:** inherit linked models and make plans easier to read and copy ([#3517](https://github.com/Heey-Global/verity/issues/3517)) ([30a1771](https://github.com/Heey-Global/verity/commit/30a1771fb7715025221c50e0b8c74428dd31f55b))
+
+
+### Bug Fixes
+
+* **assistant:** keep handoff approvals in the Verity panel ([#3597](https://github.com/Heey-Global/verity/issues/3597)) ([fffe3d3](https://github.com/Heey-Global/verity/commit/fffe3d35e680990d40182789d2f5aa22975bcede))
+* **auth:** keep valid device tokens and stop duplicate device entries ([#3542](https://github.com/Heey-Global/verity/issues/3542)) ([0d4a5f3](https://github.com/Heey-Global/verity/commit/0d4a5f37d727275658f46f62d478f3e2d7d99939))
+* **deps:** update dependency @modelcontextprotocol/ext-apps to v2.1.0 ([#3530](https://github.com/Heey-Global/verity/issues/3530)) ([f79785f](https://github.com/Heey-Global/verity/commit/f79785faf94dbc13b9311436a0d3f2bb7fb8725c))
+* **deps:** update dependency @modelcontextprotocol/ext-apps to v2.2.0 ([#3593](https://github.com/Heey-Global/verity/issues/3593)) ([f80bf52](https://github.com/Heey-Global/verity/commit/f80bf5244445845f86aa547496dca114e29f22d3))
+* **knowledge:** transcribe chat images on managed installs, keep binaries out of the Wiki and retire the database library routes ([#3560](https://github.com/Heey-Global/verity/issues/3560)) ([e5bb319](https://github.com/Heey-Global/verity/commit/e5bb3192d42c4e429526a479d4b91dea62d250eb))
+* **meetings:** report a refused knowledge binding and keep waiting for an unsynced meeting ([#3559](https://github.com/Heey-Global/verity/issues/3559)) ([79fcc9d](https://github.com/Heey-Global/verity/commit/79fcc9d12f2c3b2779bc791aee0e527cfa2afd45))
+* **mobile:** clarify credential access and unify approval cards ([#3518](https://github.com/Heey-Global/verity/issues/3518)) ([ff6b647](https://github.com/Heey-Global/verity/commit/ff6b647c0bee884272e374db465f2d8fc8593d04))
+* **mobile:** give session coordination details the full card width ([#3533](https://github.com/Heey-Global/verity/issues/3533)) ([053a6f1](https://github.com/Heey-Global/verity/commit/053a6f129b22df9363b7876b185c9e8ea66bbebe))
+* **mobile:** keep approval titles readable and actions visible ([#3524](https://github.com/Heey-Global/verity/issues/3524)) ([d482f3d](https://github.com/Heey-Global/verity/commit/d482f3d3030a1d32e3501bbb010f07733c744420))
+* **mobile:** keep the ExitPlanMode warning when its input is not summarised ([#3511](https://github.com/Heey-Global/verity/issues/3511)) ([2e32a12](https://github.com/Heey-Global/verity/commit/2e32a126f417bb7b3eda10c26eed7d36df9710dd))
+* **mobile:** leave server updates to the connection bar in sessions ([#3572](https://github.com/Heey-Global/verity/issues/3572)) ([bebfdb2](https://github.com/Heey-Global/verity/commit/bebfdb20298095d87f523dd61315bb0910a054f5))
+* **mobile:** move plan tools below the plan content ([#3573](https://github.com/Heey-Global/verity/issues/3573)) ([d1c31b6](https://github.com/Heey-Global/verity/commit/d1c31b6390f004a54530a98e0b30d59debcb524e))
+* **mobile:** say that "Allow for now" covers the whole project ([#3513](https://github.com/Heey-Global/verity/issues/3513)) ([e7912d9](https://github.com/Heey-Global/verity/commit/e7912d9720a5d441d23a632752da4cbc08d1d38c))
+* **mobile:** show retryable pull request merge errors ([#3615](https://github.com/Heey-Global/verity/issues/3615)) ([ee2ebc1](https://github.com/Heey-Global/verity/commit/ee2ebc1601f3b813f699c1671861c5a49b2cf753))
+* **planning:** unblock approved implementations and move answered plans into chat ([#3567](https://github.com/Heey-Global/verity/issues/3567)) ([a62b2e2](https://github.com/Heey-Global/verity/commit/a62b2e2ab3f6cce4a103c68b34153bad75d26493))
+* **projects:** delete projects for good, with their knowledge and data ([#3569](https://github.com/Heey-Global/verity/issues/3569)) ([72f7cfa](https://github.com/Heey-Global/verity/commit/72f7cfaf249d778c8ab98a3ed1a8eb42784e379b))
+* **server:** read the review clone as its owner and let a person pass a failed review ([#3624](https://github.com/Heey-Global/verity/issues/3624)) ([056d9a4](https://github.com/Heey-Global/verity/commit/056d9a4055b9deba3532d7469fac65fbe1c98972))
+* **storage:** admit builds and dependency installs for measured growth ([#3499](https://github.com/Heey-Global/verity/issues/3499)) ([2e90a9d](https://github.com/Heey-Global/verity/commit/2e90a9d8567566f87d2eb2bbe1d4f602797d9f9e))
+* **storage:** reclaim under low disk and name the cause of refused rebuilds ([#3512](https://github.com/Heey-Global/verity/issues/3512)) ([aca47a5](https://github.com/Heey-Global/verity/commit/aca47a58adebe1eac1ca20962be03dd21709f83e))
+
 ## [1.102.0](https://github.com/Heey-Global/verity/compare/mobile-v1.101.0...mobile-v1.102.0) (2026-12-14)
 
 
