@@ -499,6 +499,9 @@ url_port() {
 start_forwarder() {
   local runner="$1" gid="${VERITY_REVIEW_GATEWAY_GID:-}" routes=() kind url port
   [[ "$gid" =~ ^[1-9][0-9]*$ ]] || fail 'no socket group for the egress gateway'
+  # Socket directories are 0710. Root without DAC_OVERRIDE cannot traverse
+  # them. Probe with exactly the identity that connects to the gateway.
+  local as_forwarder=(setpriv --reuid="$runner" --regid="$runner" --groups="$gid" --inh-caps=-all)
   IFS=',' read -r -a kinds <<<"${VERITY_REVIEW_GATEWAY_SOCKETS:-}"
   for kind in "${kinds[@]}"; do
     case "$kind" in
@@ -508,13 +511,13 @@ start_forwarder() {
     esac
     [ -n "$url" ] || fail "no egress address for $kind"
     port="$(url_port "$url")" || fail "invalid egress address for $kind"
-    [ -S "/run/verity-egress/$kind/$kind.sock" ] || fail "the $kind gateway socket is missing"
+    "${as_forwarder[@]}" test -S "/run/verity-egress/$kind/$kind.sock" ||
+      fail "the $kind gateway socket is missing or inaccessible"
     routes+=("$port:/run/verity-egress/$kind/$kind.sock")
   done
   [ "${#routes[@]}" -gt 0 ] || fail 'no egress gateway socket'
   # The socket group only here: neither the connector nor the reviewer has it.
-  setpriv --reuid="$runner" --regid="$runner" --groups="$gid" --inh-caps=-all \
-    python3 -I -c "$FORWARD" "${routes[@]}" </dev/null >/dev/null 2>&1 &
+  "${as_forwarder[@]}" python3 -I -c "$FORWARD" "${routes[@]}" </dev/null >/dev/null 2>&1 &
   local route attempt
   for route in "${routes[@]}"; do
     for attempt in $(seq 1 50); do

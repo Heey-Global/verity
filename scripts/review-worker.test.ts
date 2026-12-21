@@ -392,6 +392,31 @@ describe('verity-review-worker export', () => {
 });
 
 describe('verity-review-worker forwarder', () => {
+  it.each(['claude', 'codex'])('probes the %s socket as the forwarder', (kind) => {
+    const start = /^start_forwarder\(\) \{[\s\S]*?^\}/mu.exec(readFileSync(worker, 'utf8'))?.[0];
+    expect(start).toBeDefined();
+    // Stop at the probe, before starting any background listener.
+    const probe = spawnSync(
+      'bash',
+      [
+        '-c',
+        `
+      fail() { exit 1; }
+      url_port() { echo 8443; }
+      setpriv() { echo "$*"; exit 42; }
+      ${start}
+      VERITY_REVIEW_GATEWAY_GID=65532 VERITY_REVIEW_GATEWAY_SOCKETS=${kind} \\
+        VERITY_CLAUDE_EGRESS_URL=https://relay:8443 VERITY_CODEX_EGRESS_URL=https://relay:8443 start_forwarder 1234
+    `,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(probe.status).toBe(42);
+    expect(probe.stdout.trim()).toBe(
+      `--reuid=1234 --regid=1234 --groups=65532 --inh-caps=-all test -S /run/verity-egress/${kind}/${kind}.sock`,
+    );
+  });
+
   it('pipes a loopback port to a gateway socket, both ways, unchanged', async () => {
     const root = mkdtempSync(join(tmpdir(), 'verity-review-forward-'));
     tempRoots.push(root);
