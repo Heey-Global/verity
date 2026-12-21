@@ -143,12 +143,15 @@ export function registerCodeReviewSessionRoutes(
       });
     }
     // Decided meanwhile by someone else, or a failed run a later one replaced.
-    if (!decided)
+    if (!decided) {
+      const now = failed ? await deps.store.codeReviews.get(reviewId) : undefined;
       return reply.code(409).send({
-        error: failed
-          ? 'A later review of this commit replaced this one.'
-          : 'This review was decided meanwhile.',
+        error:
+          now?.state === 'failed'
+            ? 'A later review of this commit replaced this one.'
+            : 'This review was decided meanwhile.',
       });
+    }
     deps.changed(sessionId);
     await deps
       .notice(

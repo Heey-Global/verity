@@ -207,6 +207,20 @@ describe('code review decisions', () => {
     expect(changed).not.toHaveBeenCalled();
   });
 
+  it('says a failed review was decided when another person passed it first', async () => {
+    const { decideCall, mine, codeReviews, notice } = setup('failed');
+    const pass = codeReviews.override.getMockImplementation()!;
+    // The other person's pass lands between this one's read and its write.
+    codeReviews.override.mockImplementationOnce(async (id, by) => {
+      await pass(id, { userId: 'v' });
+      return undefined;
+    });
+    const response = await decideCall({ decision: 'pass', approval: mine.approve() });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: 'This review was decided meanwhile.' });
+    expect(notice).not.toHaveBeenCalled();
+  });
+
   it('never passes a secret match, nor without a signed-in person, nor another session’s review', async () => {
     const secret = setup('disputed', 'u', {
       secretFindings: [{ rule: 'github-pat', file: '.env', line: 1, commit: head }],
