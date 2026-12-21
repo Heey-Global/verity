@@ -4,9 +4,12 @@
 // and packages/mobile is never picked up here (nor is this file picked up by the
 // root vitest run, which globs `packages/*/src/**/*.test.ts`).
 //
-// `jest-expo` is pinned to the Expo SDK major (SDK 58 → jest-expo 58.x). It wires
-// the babel-preset-expo transform, the RN/Expo module mocks, and the platform
-// haste map. We only extend its `transformIgnorePatterns` so the RN / Expo /
+// `jest-expo` is pinned exactly within the Expo SDK major (SDK 58 → jest-expo
+// 58.x). An exact pin, not `~`: a newer patch can require a newer
+// `@react-native/jest-preset` than the React Native release Expo selected, and
+// lock-file maintenance then fails to resolve the root lockfile. `jest-expo`
+// wires the babel-preset-expo transform, the RN/Expo module mocks, and the
+// platform haste map. We only extend its `transformIgnorePatterns` so the RN / Expo /
 // unistyles ESM packages under node_modules are transformed rather than left as
 // untranspiled ESM (which Node's jest CJS runtime can't `require`).
 const browserTests = [

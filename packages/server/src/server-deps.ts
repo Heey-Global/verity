@@ -73,6 +73,7 @@ import type { TeamAvailability } from './uplink-feature-state.js';
 import type { WorktreeProvisioner } from './worktree.js';
 import type { InspectionTrust } from './sandbox-updates.js';
 import type { SignInRecorder } from './provider-sign-in-recorder.js';
+import type { CodeReviewRuntime } from './code-review/review-install.js';
 import type { SecretDestinationApprovals } from './secret-destination-approvals.js';
 import type { SignedApprovalHold, SignedSecretApprovalDeps } from './signed-secret-approvals.js';
 
@@ -633,6 +634,8 @@ export interface ServerDeps {
   /** The code host behind a repository project, for the sandbox `verity-repo` tool. */
   projectRepository?:
     ((project: ProjectRecord) => Promise<ProjectRepository | undefined>) | undefined;
+  /** The Server's code review (docs/code-review-receipts.md); absent keeps its route closed. */
+  codeReview?: CodeReviewRuntime | undefined;
   /** Check live Drive ancestry before granting automatic document URL reads. */
   googleDriveDocumentIsWithinProject?: (input: {
     projectId: string;

@@ -177,7 +177,7 @@ const migrations: Record<string, Migration> = {
     async up(db: Kysely<unknown>): Promise<void> {
       // Back-fill: pull inline base64 image attachments off existing prompt events
       // into the content-addressed blob table so they load lazily like new ones.
-      await backfillInlineAttachments(db);
+      await backfillInlineAttachments(db as Kysely<Database>);
     },
     async down(): Promise<void> {
       // Irreversible data transform (the bytes remain in `attachments`; we don't
@@ -509,7 +509,7 @@ const migrations: Record<string, Migration> = {
       // content-addressed blob table (#115) so they load lazily like new ones — a
       // session with tool-returned images no longer transfers its whole image
       // backlog on open. Reuses the `attachments` table from 0004.
-      await backfillToolResultImages(db);
+      await backfillToolResultImages(db as Kysely<Database>);
     },
     async down(): Promise<void> {
       // Irreversible data transform (the bytes remain in `attachments`; we don't
@@ -524,7 +524,7 @@ const migrations: Record<string, Migration> = {
       // an outputRef — so a session with big tool outputs (large file Reads, long
       // command output, diffs) no longer transfers its whole text backlog on open.
       // Runs after 0018 so the stored full body already references images by id.
-      await backfillToolResultText(db);
+      await backfillToolResultText(db as Kysely<Database>);
     },
     async down(): Promise<void> {
       // Irreversible data transform (the full bodies remain in `attachments`; we

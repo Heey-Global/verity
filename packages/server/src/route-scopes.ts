@@ -252,6 +252,12 @@ export const NON_OPERATOR_ROUTES: ReadonlyMap<string, RouteScopeDeclaration> = n
   ),
   declare(
     'POST',
+    '/internal/project/review',
+    'container-capability',
+    'per-container capability, presented by the sandbox `verity-code-review` command',
+  ),
+  declare(
+    'POST',
     '/internal/dev-servers',
     'container-capability',
     'per-container capability, presented by the sandbox `verity-dev-server` command',

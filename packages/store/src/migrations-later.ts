@@ -20,6 +20,7 @@ import { qaCaseSessionsMigration } from './qa-case-sessions-migration.js';
 import { qaRepairNowMigration } from './qa-repair-now-migration.js';
 import { personalOverviewMigration } from './personal-overview-migration.js';
 import { sessionIssueLinksMigration } from './session-issue-links-migration.js';
+import { codeReviewsMigration } from './code-reviews-migration.js';
 import { providerConnectionsMigration } from './provider-connections-migration.js';
 import { invitationManagedAccountMigration } from './invitation-managed-account-migration.js';
 import { providerSignInStateMigration } from './provider-sign-in-state-migration.js';
@@ -984,3 +985,4 @@ migrations['0277_sandbox_repair_return_to_sleep'] = {
 };
 
 migrations['0278_server_monitoring_off_by_default'] = serverMonitoringOffByDefaultMigration;
+migrations['0279_code_reviews'] = codeReviewsMigration;

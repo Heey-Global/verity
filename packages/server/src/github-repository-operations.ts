@@ -134,6 +134,16 @@ export function createGitHubRepositoryOperations(options: {
         throw new ForgeOperationError('repository has no default branch', 409);
       return repo.default_branch;
     },
+    branchHead: async (branch) => {
+      const row = await request<{ commit?: { sha?: unknown } }>(
+        'branch',
+        `${repoPath}/branches/${forgeContentsPath(branch)}`,
+      );
+      const sha = row.commit?.sha;
+      if (typeof sha !== 'string' || !/^[0-9a-f]{40}([0-9a-f]{24})?$/u.test(sha))
+        throw new ForgeOperationError('branch: GitHub returned no commit', 502);
+      return sha;
+    },
     createPullRequest: async (input) => {
       if (input.title.trim() === '')
         throw new ForgeOperationError('a pull request needs a title', 422);

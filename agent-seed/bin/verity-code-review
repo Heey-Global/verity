@@ -16,6 +16,12 @@ After the findings are fixed or declined with a brief reason, use
 "verity-code-review mark" to record the current HEAD as reviewed for the
 pre-push hook. Re-run first when a fix changed HEAD: "mark" accepts only the
 HEAD that the last completed "run" in this checkout reviewed.
+
+Where the Verity server reviews, "run" has the server review the branch in
+containers of its own and prints each finding with its id and the round (at
+most 3). Report your triage with "mark":
+       verity-code-review mark [--accept ID]... [--decline ID "reason"]...
+HEAD is marked only once the server's review passed.
 EOF
 }
 
@@ -118,6 +124,21 @@ case "$COMMAND" in
   -h|--help|help)
     usage
     exit 0
+    ;;
+esac
+
+# The Server reviews where it can (docs/code-review-receipts.md) and keeps the
+# receipt; the review in this sandbox below remains for servers without it.
+case "$COMMAND" in
+  run | mark)
+    if [ -n "${VERITY_PROJECT_REVIEW_URL:-}" ]; then
+      SERVER_REVIEW="$(cd -- "${0%/*}" 2>/dev/null && pwd || true)/verity-server-review"
+      [ -f "$SERVER_REVIEW" ] || SERVER_REVIEW=/opt/agent-seed/bin/verity-server-review
+      # An image without the client reviews here, like a server without the route.
+      server_status=3
+      [ ! -f "$SERVER_REVIEW" ] || { server_status=0; bash "$SERVER_REVIEW" "$COMMAND" "${@:2}" || server_status=$?; }
+      [ "$server_status" = 3 ] || exit "$server_status"
+    fi
     ;;
 esac
 

@@ -234,6 +234,7 @@ describe('device approval statements (ADR 0038)', () => {
       'device-enroll': 300,
       'device-add': 300,
       'device-remove': 300,
+      'code-review': 300,
     });
   });
 

@@ -40,6 +40,7 @@ import {
 import { createEmbeddedDocker } from './embedded-docker.js';
 import { createEmbeddedForgeProxy } from './embedded-forge-proxy.js';
 import { createEmbeddedBranches } from './embedded-branches.js';
+import { createEmbeddedCodeReview } from './embedded-code-review.js';
 import {
   createEmbeddedWorktreeBindings,
   createEmbeddedWorktreeForge,
@@ -1118,13 +1119,9 @@ export async function buildEmbeddedServer(
     ...(localPreviewManager ? { localPreviewManager } : {}),
     ...(managedDevServerManager ? { managedDevServerManager } : {}),
     ...(projectEgress
-      ? {
-          projectEgressResolve: (
-            identity: import('./internal-listener.js').InternalConnectionIdentity,
-            name: string,
-          ) => projectEgress.resolveDirect(identity, name),
-        }
+      ? { projectEgressResolve: projectEgress.resolveDirect.bind(projectEgress) }
       : {}),
+    ...createEmbeddedCodeReview(config, projectDocker, () => projectRelayLifecycle),
     projectEgressAvailable: async (fresh) => (await projectEgressHealth(fresh)).available,
     projectEgressStatus: projectEgressHealth,
     ...createEmbeddedUplinkBindings({

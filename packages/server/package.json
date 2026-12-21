@@ -34,7 +34,7 @@
     "fflate": "0.8.4",
     "graphql": "17.1.0",
     "ipaddr.js": "2.5.0",
-    "kysely": "0.29.9",
+    "kysely": "0.29.10",
     "minimatch": "11.0.13",
     "pdfjs-dist": "6.5.438",
     "pg": "8.23.1",

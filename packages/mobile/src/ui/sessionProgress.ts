@@ -1,0 +1,524 @@
+import type { MockupReview } from '../api.js';
+import { mockupProgress } from './mockups.js';
+import type { PlanView } from './plan.js';
+import type { Row } from './transcriptRows.js';
+import {
+  isPullRequestConflicted,
+  pullRequestMergeButton,
+  type PullRequestStatusView,
+} from './pullRequest.js';
+
+/**
+ * The session progress bar above the composer: one lane for what the agent is
+ * doing (Plan · Code · Review | CI · Merge · Release) and, above it, one line for
+ * what only the person can do. The rule that keeps the two apart: the lane never
+ * carries a button, and every action — Merge included — sits in the "for you"
+ * line, so a button never moves between the two depending on what the agent
+ * started next.
+ *
+ * The left part of the lane belongs to the task, the right part to a pull
+ * request: one task can open several pull requests and earlier ones keep running
+ * after the agent moved on, so the lane shows one pull request (the agent's
+ * latest) and the sheet lists all of them, grouped by who has to act.
+ */
+
+export type ProgressPhaseId = 'plan' | 'code' | 'review' | 'ci' | 'merge' | 'release';
+
+/**
+ * - `skipped`: the phase does not apply here (no plan for a small fix, no
+ *   Actions after a merge), drawn faint instead of being removed so the lane
+ *   keeps its shape across sessions.
+ * - `earlier-done` / `earlier-failed`: the result of a previous round, kept
+ *   faint while the agent works on the pull request again.
+ */
+export type ProgressPhaseState =
+  | 'pending'
+  | 'active'
+  | 'waiting'
+  | 'done'
+  | 'failed'
+  | 'ready'
+  | 'skipped'
+  | 'earlier-done'
+  | 'earlier-failed';
+
+export interface ProgressPhase {
+  id: ProgressPhaseId;
+  label: string;
+  state: ProgressPhaseState;
+}
+
+export const PROGRESS_PHASES: readonly { id: ProgressPhaseId; label: string }[] = [
+  { id: 'plan', label: 'Plan' },
+  { id: 'code', label: 'Code' },
+  { id: 'review', label: 'Review' },
+  { id: 'ci', label: 'CI' },
+  { id: 'merge', label: 'Merge' },
+  { id: 'release', label: 'Release' },
+];
+
+/** The phases that belong to a pull request rather than to the task. */
+export const PULL_REQUEST_PHASES: readonly ProgressPhaseId[] = ['ci', 'merge', 'release'];
+
+export interface ProgressPullRequest extends PullRequestStatusView {
+  number: number;
+  title: string;
+  url: string;
+  updatedAt?: string | undefined;
+  completedAt?: string | undefined;
+  repository?: { id?: string; name: string; isDefault: boolean } | undefined;
+}
+
+export type ProgressTone = 'busy' | 'attention' | 'success' | 'muted';
+
+export type ProgressGlyph = 'plan' | 'code' | 'ci' | 'merge' | 'release' | 'closed';
+
+export type ProgressNeed<P extends ProgressPullRequest = ProgressPullRequest> =
+  /** Post-merge Actions failed: the change is already in the default branch. */
+  | { kind: 'release'; pullRequest: P }
+  | { kind: 'mockups'; title: string; subtitle: string }
+  | { kind: 'merge'; pullRequest: P }
+  /** An open pull request the agent is not working on is blocked; until the
+   *  Server queues such repairs itself, the person hands it to the agent. */
+  | { kind: 'fix'; pullRequest: P; reason: 'conflict' | 'ci_failed' };
+
+export type ProgressGroupId = 'for-you' | 'needs-fixing' | 'running' | 'done';
+
+export interface ProgressGroup<P extends ProgressPullRequest = ProgressPullRequest> {
+  id: ProgressGroupId;
+  title: string;
+  pullRequests: P[];
+}
+
+export interface SessionProgressView<P extends ProgressPullRequest = ProgressPullRequest> {
+  phases: ProgressPhase[];
+  glyph: ProgressGlyph;
+  tone: ProgressTone;
+  title: string;
+  meta: string;
+  /** The pull request the lane's right part describes, if any. */
+  pullRequest: P | undefined;
+  /** Most urgent first; the first one is the line above the bar. */
+  needs: ProgressNeed<P>[];
+  groups: ProgressGroup<P>[];
+}
+
+export interface SessionProgressInput<P extends ProgressPullRequest> {
+  pullRequests: readonly P[];
+  /** The session's planning state; `planWaiting` when a proposal awaits a decision. */
+  planning: 'active' | 'implemented' | 'discarded' | undefined;
+  planWaiting: boolean;
+  mockups: MockupReview | undefined;
+  /** The agent's latest task list (its last `TodoWrite`), for "Task 3 of 5". */
+  todo: PlanView | null;
+  /** The open pull request of the branch the session works on, by number. */
+  branchPullRequest: number | undefined;
+  working: boolean;
+}
+
+/** "verity #3583", or "#3583" for the project's own repository. */
+export function progressPullRequestLabel(pr: ProgressPullRequest): string {
+  return pr.repository && !pr.repository.isDefault
+    ? `${pr.repository.name} #${String(pr.number)}`
+    : `#${String(pr.number)}`;
+}
+
+const MERGE_INPUT = { merging: false, mergeRejected: false } as const;
+
+function ciRunning(pr: ProgressPullRequest): boolean {
+  return pr.pipeline === 'running' || pr.pipeline === 'pending';
+}
+
+function hasReleaseRuns(pr: ProgressPullRequest): boolean {
+  return pr.checks.total > 0 || ciRunning(pr) || pr.pipeline === 'failure';
+}
+
+// For a merged pull request the Server reports the workflow runs of its merge
+// commit, not the head's checks (`workflowRunCounts` in server github.ts), so
+// these describe what ran after the merge.
+function releaseFailed(pr: ProgressPullRequest): boolean {
+  return pr.phase === 'merged' && pr.pipeline === 'failure';
+}
+
+function blockedReason(pr: ProgressPullRequest): 'conflict' | 'ci_failed' | undefined {
+  if (pr.phase !== 'open') return undefined;
+  if (isPullRequestConflicted(pr)) return 'conflict';
+  if (pr.pipeline === 'failure') return 'ci_failed';
+  return undefined;
+}
+
+function mergeReady(pr: ProgressPullRequest): boolean {
+  return pr.phase === 'open' && pullRequestMergeButton(pr, MERGE_INPUT).kind === 'merge';
+}
+
+/**
+ * What only a person can resolve about merging an open pull request besides a
+ * plain merge: it needs a maintainer, the code host blocks it (protection rules,
+ * required reviews), or its status cannot be read and wants a refresh. Conflicts
+ * and failed CI are the agent's to fix, not the person's.
+ */
+type MergeHold = 'permission' | 'blocked' | 'refresh';
+
+function mergeHold(pr: ProgressPullRequest): MergeHold | undefined {
+  if (pr.phase !== 'open' || blockedReason(pr)) return undefined;
+  const verdict = pullRequestMergeButton(pr, MERGE_INPUT);
+  if (verdict.kind === 'refresh') return 'refresh';
+  if (verdict.kind !== 'blocked') return undefined;
+  return verdict.reason === 'permission' ? 'permission' : 'blocked';
+}
+
+/** Whether the "for you" line carries this pull request's merge control. */
+function mergeOffered(pr: ProgressPullRequest): boolean {
+  return mergeReady(pr) || mergeHold(pr) !== undefined;
+}
+
+const HOLD_STATUS: Record<MergeHold, { text: string; tone: ProgressTone }> = {
+  permission: { text: 'Maintainer must merge', tone: 'muted' },
+  blocked: { text: 'Merge blocked', tone: 'attention' },
+  refresh: { text: 'Status unavailable', tone: 'muted' },
+};
+
+function time(pr: ProgressPullRequest): number {
+  const value = Date.parse(pr.completedAt ?? pr.updatedAt ?? '');
+  return Number.isNaN(value) ? 0 : value;
+}
+
+/**
+ * The pull request the lane follows: the one of the branch the session works on.
+ * Without one, an open task list means the agent works on something new and the
+ * lane shows no pull request; otherwise it keeps the newest open one, else the
+ * most recently finished one, so a merge stays visible through its release. The
+ * choice does not depend on whether the agent is running right now, or the lane
+ * would jump each time a turn starts or ends.
+ */
+function currentPullRequest<P extends ProgressPullRequest>(
+  pullRequests: readonly P[],
+  newWork: boolean,
+  branchPullRequest: number | undefined,
+): P | undefined {
+  if (branchPullRequest !== undefined) {
+    const own = pullRequests.find(
+      (pr) => pr.number === branchPullRequest && pr.repository?.isDefault !== false,
+    );
+    // A merged or closed branch pull request does not hold the lane once the
+    // agent works through a new task list on that branch.
+    if (own && (own.phase === 'open' || !newWork)) return own;
+  }
+  if (newWork) return undefined;
+  // Without repository details a pull request belongs to the project's own one.
+  const foreign = (pr: P) => (pr.repository?.isDefault === false ? 1 : 0);
+  const byNewest = [...pullRequests].sort((a, b) => foreign(a) - foreign(b) || b.number - a.number);
+  const open = byNewest.find((pr) => pr.phase === 'open');
+  if (open) return open;
+  return [...pullRequests].sort((a, b) => foreign(a) - foreign(b) || time(b) - time(a))[0];
+}
+
+/** Whether the pull request belongs to the branch the session works on. */
+function onBranch(
+  pr: ProgressPullRequest,
+  input: { branchPullRequest: number | undefined },
+): boolean {
+  return pr.number === input.branchPullRequest && pr.repository?.isDefault !== false;
+}
+
+function mockupsWaiting(review: MockupReview | undefined): boolean {
+  return (
+    review !== undefined &&
+    review.screens.length > 0 &&
+    (review.state === 'pending' || review.state === 'revising')
+  );
+}
+
+function planPhase(input: SessionProgressInput<ProgressPullRequest>): ProgressPhaseState {
+  if (input.planWaiting || mockupsWaiting(input.mockups)) return 'waiting';
+  if (input.planning === 'active') return 'active';
+  if (input.planning === 'implemented' || input.mockups?.state === 'approved') return 'done';
+  return 'skipped';
+}
+
+function ciPhase(pr: ProgressPullRequest): ProgressPhaseState {
+  if (pr.phase === 'merged') return 'done';
+  if (pr.phase === 'closed') return 'skipped';
+  if (ciRunning(pr)) return 'active';
+  if (pr.pipeline === 'failure') return 'failed';
+  if (pr.pipeline === 'success') return 'done';
+  return 'pending';
+}
+
+function mergePhase(pr: ProgressPullRequest): ProgressPhaseState {
+  if (pr.phase === 'merged') return 'done';
+  if (pr.phase === 'closed') return 'skipped';
+  if (isPullRequestConflicted(pr)) return 'failed';
+  return mergeReady(pr) ? 'ready' : 'pending';
+}
+
+function releasePhase(pr: ProgressPullRequest): ProgressPhaseState {
+  if (pr.phase !== 'merged') return pr.phase === 'closed' ? 'skipped' : 'pending';
+  if (!hasReleaseRuns(pr)) return 'skipped';
+  if (ciRunning(pr)) return 'active';
+  return pr.pipeline === 'failure' ? 'failed' : 'done';
+}
+
+function earlier(state: ProgressPhaseState): ProgressPhaseState {
+  if (state === 'done') return 'earlier-done';
+  if (state === 'failed') return 'earlier-failed';
+  return 'pending';
+}
+
+function needsOf<P extends ProgressPullRequest>(input: SessionProgressInput<P>): ProgressNeed<P>[] {
+  const needs: ProgressNeed<P>[] = [];
+  for (const pr of input.pullRequests)
+    if (releaseFailed(pr)) needs.push({ kind: 'release', pullRequest: pr });
+  const review = input.mockups;
+  if (review && review.state === 'pending' && review.screens.length > 0) {
+    // Marks never start the build: the line stays until the person tells the
+    // agent in the chat, or a changed mind would have nowhere to go.
+    needs.push({
+      kind: 'mockups',
+      title: `Mockups · ${String(review.screens.length)} ${review.screens.length === 1 ? 'screen' : 'screens'}`,
+      subtitle: mockupProgress(review),
+    });
+  }
+  for (const pr of input.pullRequests)
+    // Not while the agent works on it again: that head is about to be replaced.
+    if (mergeOffered(pr) && !reworking(pr, input)) needs.push({ kind: 'merge', pullRequest: pr });
+  for (const pr of input.pullRequests) {
+    const reason = blockedReason(pr);
+    // The agent already works on the pull request of its branch.
+    if (reason && !reworking(pr, input)) needs.push({ kind: 'fix', pullRequest: pr, reason });
+  }
+  return needs;
+}
+
+function groupsOf<P extends ProgressPullRequest>(pullRequests: readonly P[]): ProgressGroup<P>[] {
+  const groups: ProgressGroup<P>[] = [
+    { id: 'for-you', title: 'For you', pullRequests: [] },
+    { id: 'needs-fixing', title: 'Needs fixing', pullRequests: [] },
+    { id: 'running', title: 'Running', pullRequests: [] },
+    { id: 'done', title: 'Done', pullRequests: [] },
+  ];
+  const into = (id: ProgressGroupId, pr: P) =>
+    groups.find((group) => group.id === id)!.pullRequests.push(pr);
+  for (const pr of [...pullRequests].sort((a, b) => b.number - a.number)) {
+    if (releaseFailed(pr) || mergeOffered(pr)) into('for-you', pr);
+    else if (blockedReason(pr)) into('needs-fixing', pr);
+    else if (pr.phase === 'open' || (pr.phase === 'merged' && ciRunning(pr))) into('running', pr);
+    else into('done', pr);
+  }
+  return groups.filter((group) => group.pullRequests.length > 0);
+}
+
+/**
+ * The task list the agent works through now: the newest one of its latest turn,
+ * while entries are still open. A list left unfinished before the person's last
+ * message is history — counting it would hold the lane on work long abandoned.
+ */
+export function openTaskList(rows: readonly Row[]): PlanView | null {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === 'message' && row.message.kind === 'user-text') return null;
+    if (row.kind === 'plan') return row.plan.completed < row.plan.entries.length ? row.plan : null;
+  }
+  return null;
+}
+
+/**
+ * Whether the agent is reworking the pull request of its branch right now: a
+ * running turn with an open task list. Only then is its merge withheld — a list
+ * left unfinished after the turn must not keep the person from merging.
+ */
+function reworking(pr: ProgressPullRequest, input: SessionProgressInput<ProgressPullRequest>) {
+  return onBranch(pr, input) && pr.phase === 'open' && input.todo !== null && input.working;
+}
+
+function taskMeta(todo: PlanView | null): string | undefined {
+  if (todo === null || todo.entries.length === 0) return undefined;
+  const next = Math.min(todo.completed + 1, todo.entries.length);
+  return `Task ${String(next)} of ${String(todo.entries.length)}`;
+}
+
+/**
+ * The bar's whole state, or null when the session has nothing to show: no pull
+ * request, no plan, no mockups and no open task list — a conversation, not a
+ * change. Pull requests alone keep the bar, so nothing waiting for the person
+ * disappears while the agent answers a question.
+ */
+export function sessionProgress<P extends ProgressPullRequest>(
+  input: SessionProgressInput<P>,
+): SessionProgressView<P> | null {
+  const current = currentPullRequest(
+    input.pullRequests,
+    input.todo !== null,
+    input.branchPullRequest,
+  );
+  const plan = planPhase(input);
+  // A finished plan alone is history, not progress.
+  if (current === undefined && (plan === 'skipped' || plan === 'done') && input.todo === null)
+    return null;
+  const needs = needsOf(input);
+  const groups = groupsOf(input.pullRequests);
+  const state: Record<ProgressPhaseId, ProgressPhaseState> = {
+    plan,
+    code: 'pending',
+    review: 'pending',
+    ci: 'pending',
+    merge: 'pending',
+    release: 'pending',
+  };
+  let glyph: ProgressGlyph = 'code';
+  let tone: ProgressTone;
+  let title: string;
+  let meta: string;
+  const task = taskMeta(input.todo);
+
+  if (current === undefined) {
+    state.code = 'active';
+    title = input.todo?.current ?? (input.working ? 'Working' : 'Waiting');
+    meta = task ?? '';
+    tone = input.working ? 'busy' : 'muted';
+  } else {
+    const label = progressPullRequestLabel(current);
+    state.code = 'done';
+    // Every push passed the pre-push review gate; the Server reports reviews
+    // itself once the review moves there, until then a pushed head counts.
+    state.review = 'done';
+    state.ci = ciPhase(current);
+    state.merge = mergePhase(current);
+    state.release = releasePhase(current);
+    const { checks } = current;
+    if (reworking(current, input) && !ciRunning(current)) {
+      // Another round on the same pull request — real work with an open task
+      // list, not a question answered: earlier results stay, faint.
+      state.code = 'active';
+      state.review = 'pending';
+      state.ci = earlier(state.ci);
+      state.merge = 'pending';
+      glyph = 'code';
+      tone = 'busy';
+      title = input.todo?.current ?? 'Working';
+      meta = task ? `${task} · ${label}` : label;
+    } else if (current.phase === 'closed') {
+      glyph = 'closed';
+      tone = 'muted';
+      title = 'Closed';
+      meta = label;
+    } else if (current.phase === 'merged') {
+      glyph = 'release';
+      if (state.release === 'active') {
+        tone = 'busy';
+        title = 'Release running';
+        meta = `${label} · ${String(checks.completed)}/${String(checks.total)}`;
+      } else if (state.release === 'failed') {
+        tone = 'attention';
+        title = 'Release failed';
+        meta = `${label} · ${String(checks.failed)} failed`;
+      } else {
+        glyph = 'merge';
+        tone = 'success';
+        title = state.release === 'done' ? 'Released' : 'Merged';
+        meta = label;
+      }
+    } else if (state.ci === 'active') {
+      glyph = 'ci';
+      tone = 'busy';
+      title = 'CI running';
+      meta =
+        checks.total > 0
+          ? `${label} · ${String(checks.completed)}/${String(checks.total)}`
+          : `${label} · waiting for checks`;
+    } else if (state.merge === 'failed') {
+      glyph = 'merge';
+      tone = 'attention';
+      title = 'Merge conflict';
+      meta = `${label} · ${current.baseRef ?? 'base branch'}`;
+    } else if (state.ci === 'failed') {
+      glyph = 'ci';
+      tone = 'attention';
+      title = 'CI failed';
+      meta = `${label} · ${String(checks.failed)} failed`;
+    } else if (state.merge === 'ready') {
+      glyph = 'merge';
+      tone = 'success';
+      title = 'Ready to merge';
+      meta = label;
+    } else {
+      const hold = mergeHold(current);
+      glyph = 'merge';
+      tone = hold ? HOLD_STATUS[hold].tone : 'muted';
+      title = hold ? HOLD_STATUS[hold].text : 'Checking';
+      meta = label;
+    }
+  }
+  // A plan or mockups waiting decide the status line; the lane keeps showing
+  // the branch's pull request, so it never contradicts the line above it.
+  if (plan === 'waiting' || plan === 'active') {
+    if (current === undefined) state.code = 'pending';
+    glyph = 'plan';
+    tone = plan === 'waiting' ? 'muted' : 'busy';
+    if (input.mockups && mockupsWaiting(input.mockups)) {
+      title = input.mockups.state === 'revising' ? 'Revising mockups' : 'Mockups ready';
+      meta =
+        input.mockups.state === 'revising'
+          ? 'Your comments were sent'
+          : `${String(input.mockups.screens.length)} ${input.mockups.screens.length === 1 ? 'screen' : 'screens'} · waiting for you`;
+    } else if (input.planWaiting) {
+      title = 'Plan ready';
+      meta = 'Waiting for you';
+    } else {
+      title = 'Planning';
+      meta = '';
+    }
+  }
+
+  return {
+    phases: PROGRESS_PHASES.map(({ id, label }) => ({ id, label, state: state[id] })),
+    glyph,
+    tone,
+    title,
+    meta,
+    pullRequest: current,
+    needs,
+    groups,
+  };
+}
+
+/** The lane of one pull request in the sheet: CI · Merge · Release. */
+export function pullRequestPhases(pr: ProgressPullRequest): ProgressPhase[] {
+  const state: Partial<Record<ProgressPhaseId, ProgressPhaseState>> = {
+    ci: ciPhase(pr),
+    merge: mergePhase(pr),
+    release: releasePhase(pr),
+  };
+  return PROGRESS_PHASES.filter(({ id }) => PULL_REQUEST_PHASES.includes(id)).map(
+    ({ id, label }) => ({ id, label, state: state[id]! }),
+  );
+}
+
+/** The short status beside a pull request in the sheet. */
+export function pullRequestProgressStatus(pr: ProgressPullRequest): {
+  text: string;
+  tone: ProgressTone;
+} {
+  if (releaseFailed(pr)) return { text: 'Release failed', tone: 'attention' };
+  if (pr.phase === 'merged')
+    return ciRunning(pr)
+      ? { text: 'Release running', tone: 'busy' }
+      : { text: hasReleaseRuns(pr) ? 'Released' : 'Merged', tone: 'success' };
+  if (pr.phase === 'closed') return { text: 'Closed', tone: 'muted' };
+  const reason = blockedReason(pr);
+  if (reason === 'conflict') return { text: 'Merge conflict', tone: 'attention' };
+  if (reason === 'ci_failed') return { text: 'CI failed', tone: 'attention' };
+  if (ciRunning(pr)) return { text: 'CI running', tone: 'busy' };
+  if (mergeReady(pr)) return { text: 'Ready to merge', tone: 'success' };
+  const hold = mergeHold(pr);
+  if (hold) return HOLD_STATUS[hold];
+  return { text: 'Checking', tone: 'muted' };
+}
+
+/** The message that hands a blocked pull request to the agent. */
+export function fixPrompt(pr: ProgressPullRequest, reason: 'conflict' | 'ci_failed'): string {
+  const label = progressPullRequestLabel(pr);
+  return reason === 'conflict'
+    ? `Pull request ${label} (${pr.url}) conflicts with ${pr.baseRef ?? 'its base branch'}. Resolve the conflict on its branch and push.`
+    : `CI failed on pull request ${label} (${pr.url}). Find the cause in the failed checks, fix it and push.`;
+}

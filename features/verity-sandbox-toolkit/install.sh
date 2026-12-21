@@ -36,7 +36,7 @@ printf '%s\n' "$TIMEZONE" > /etc/timezone
 
 # ─── Version pins (defaults mirror devcontainer-feature.json) ─────────────
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-CLAUDE_CODE_VERSION="${CLAUDECODEVERSION:-2.1.351}"
+CLAUDE_CODE_VERSION="${CLAUDECODEVERSION:-2.1.352}"
 # renovate: datasource=npm depName=@agentclientprotocol/claude-agent-acp
 CLAUDE_ACP_VERSION="${CLAUDEACPVERSION:-0.118.1}"
 # renovate: datasource=github-releases depName=cli/cli
@@ -48,11 +48,11 @@ GITLEAKS_VERSION="${GITLEAKSVERSION:-8.30.1}"
 # renovate: datasource=github-releases depName=google/osv-scanner
 OSV_SCANNER_VERSION="${OSVSCANNERVERSION:-2.6.0}"
 # renovate: datasource=npm depName=@openai/codex
-CODEX_VERSION="${CODEXVERSION:-0.178.0}"
+CODEX_VERSION="${CODEXVERSION:-0.179.0}"
 # renovate: datasource=npm depName=@agentclientprotocol/codex-acp
 CODEX_ACP_VERSION="${CODEXACPVERSION:-2.16.1}"
 # renovate: datasource=npm depName=@opencode/cli
-OPENCODE_VERSION="${OPENCODEVERSION:-2.5.1}"
+OPENCODE_VERSION="${OPENCODEVERSION:-2.6.3}"
 RUNNER_UID="${RUNNERUID:-1101}"
 RUNTIME_GID="${RUNTIMEGID:-1101}"
 INSTALL_RUNNER_SUPERVISOR="${INSTALLRUNNERSUPERVISOR:-false}"
@@ -696,6 +696,9 @@ install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-dev-server" /opt/agent-seed/
 # with the container capability; inert without VERITY_PROJECT_REPO_URL.
 install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-repo" /opt/agent-seed/bin/verity-repo
 install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-code-review" /opt/agent-seed/bin/verity-code-review
+install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-server-review" /opt/agent-seed/bin/verity-server-review
+# The two steps of a review the Server runs in containers of its own.
+install -m 0755 "$FEATURE_DIR/agent-seed/bin/verity-review-worker" /usr/local/bin/verity-review-worker
 # Records the operator's "skip lint/format while dependencies are missing" answer
 # for the pre-push hook; the hook resolves it as a sibling, the symlink below
 # lets the agent run the command the hook prints.

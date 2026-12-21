@@ -53,6 +53,7 @@ export const DEVICE_APPROVAL_MAX_SECONDS = {
   'device-enroll': 5 * 60,
   'device-add': 5 * 60,
   'device-remove': 5 * 60,
+  'code-review': 5 * 60,
 } as const;
 
 /** Unpadded base64url of exactly `bytes` bytes; the last character carries no stray bits.
@@ -322,6 +323,21 @@ const statementVariants = [
     .refine((s) => s.deviceKeyId !== s.device.keyId, 'a device cannot add itself'),
   z
     .object({ ...common, kind: z.literal('device-remove'), removedKeyId: deviceKeyIdSchema })
+    .strict(),
+  /**
+   * A person passes a Server code review that waits for their decision (a dispute or the
+   * round limit). The Server checks it itself, not the Safe: it names the exact receipt
+   * and the commit it reviewed, so it passes nothing else.
+   */
+  z
+    .object({
+      ...common,
+      kind: z.literal('code-review'),
+      projectId: secretContractIdSchema,
+      reviewId: z.string().uuid(),
+      headSha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u),
+      decision: z.literal('pass'),
+    })
     .strict(),
 ] as const;
 
