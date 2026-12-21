@@ -281,6 +281,18 @@ describe('CodeReviewService', () => {
     expect(await image.start('s', caller)).toMatchObject({ fallback: true });
     expect(exempted).toEqual([head]);
     exempted.length = 0;
+    // An outage nobody saw for a whole wait ended unseen: the next one waits afresh.
+    clock = 0;
+    const gap = service(
+      { exporter: clean },
+      { gateway: undefined, locked: true },
+      lock,
+      () => clock,
+    ).svc;
+    expect(await gap.start('s', caller)).not.toHaveProperty('fallback');
+    clock = 60 * 60_000;
+    expect(await gap.start('s', caller)).not.toHaveProperty('fallback');
+    expect(exempted).toEqual([]);
     // No reviewer account: this Server can never review here, so the sandbox's
     // review stands for exactly the pinned head.
     expect(

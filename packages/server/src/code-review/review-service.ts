@@ -162,7 +162,7 @@ const AWAITING_DECISION: ReviewStart = { ok: false, status: 409, error: AWAITING
 
 export class CodeReviewService {
   /** Since when each sandbox generation could not be reviewed here; insertion order is age. */
-  private readonly unavailableSince = new Map<string, number>();
+  private readonly unavailableSince = new Map<string, { since: number; seen: number }>();
 
   constructor(private readonly deps: ReviewServiceDeps) {}
 
@@ -175,16 +175,19 @@ export class CodeReviewService {
   private keepWaiting(caller: ReviewCaller): boolean {
     const key = waitKey(caller);
     const now = (this.deps.now ?? Date.now)();
-    const since = this.unavailableSince.get(key);
-    if (since === undefined) {
-      this.unavailableSince.set(key, now);
-      for (const oldest of this.unavailableSince.keys()) {
-        if (this.unavailableSince.size <= WAIT_LIMIT) break;
-        this.unavailableSince.delete(oldest);
-      }
-      return true;
+    const outage = this.unavailableSince.get(key);
+    // An outage nobody saw for a whole wait has ended unseen: this one is new.
+    if (outage !== undefined && now - outage.seen <= WAIT_MS) {
+      outage.seen = now;
+      return now - outage.since < WAIT_MS;
     }
-    return now - since < WAIT_MS;
+    this.unavailableSince.delete(key);
+    this.unavailableSince.set(key, { since: now, seen: now });
+    for (const oldest of this.unavailableSince.keys()) {
+      if (this.unavailableSince.size <= WAIT_LIMIT) break;
+      this.unavailableSince.delete(oldest);
+    }
+    return true;
   }
 
   async start(sessionId: string, caller: ReviewCaller, retried = false): Promise<ReviewStart> {
