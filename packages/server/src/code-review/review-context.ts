@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 import { isLocalProject, type EventStore, type ProjectRecord } from '@verity/store';
 import {
   CLAUDE_EGRESS_PLACEHOLDER,
@@ -16,6 +16,7 @@ import { withSleepingSessionGit } from '../sandbox-git.js';
 import { sandboxIdentity } from '../sandbox-identity.js';
 import { resolveTurnAccount, turnProviderOf } from '../turn-sandbox.js';
 import type { ReviewMountSource } from './review-containers.js';
+import { defaultRepositoryId, volumeSubpath, type ReviewLock } from './review-lock.js';
 import type { ReviewCaller, ReviewProjectContext, ReviewRefusal } from './review-service.js';
 
 export interface ReviewContextDeps {
@@ -46,14 +47,8 @@ export interface ReviewContextDeps {
   /** Whether this process holds the relay of the caller's sandbox generation. */
   relayActive: (caller: ReviewCaller) => boolean;
   relayGid: number;
-}
-
-/** A path below the data volume as a subpath of it, or nothing when it escapes. */
-function volumeSubpath(root: string, path: string): string | undefined {
-  const subpath = relative(root, path);
-  return subpath === '' || subpath === '..' || subpath.startsWith(`..${sep}`) || isAbsolute(subpath)
-    ? undefined
-    : subpath;
+  /** Where it applies, the sandbox's own review cannot stand in for this Server's. */
+  reviewLock?: ReviewLock | undefined;
 }
 
 /**
@@ -103,18 +98,34 @@ export function createReviewContext(deps: ReviewContextDeps) {
         ? await deps.admitImage(inspect.image).catch(() => undefined)
         : undefined
       : (inspect.imageId ?? inspect.image);
-    if (!image) return { refusal: 'The sandbox image is unavailable.', fallback: true };
+    // Under the review lock a push needs this Server's receipt, so the sandbox's
+    // own review would only end in a refused push: the review waits instead.
+    const locked = deps.reviewLock?.applies(project) === true;
+    if (!image)
+      return locked
+        ? { refusal: 'The sandbox image is unavailable; retry the review shortly.' }
+        : { refusal: 'The sandbox image is unavailable.', fallback: true };
 
     const provider = turnProviderOf(session.model ?? '');
-    // OpenCode has no gateway of its own for a reviewer; its sessions are reviewed through Codex.
-    const backend = provider === 'claude' ? 'claude' : 'codex';
-    const account = await resolveTurnAccount(
-      deps.store,
-      { userId: caller.userId, projectDefault: caller.projectDefault },
-      backend,
-      sessionId,
-      session.model ?? undefined,
-    );
+    const accountFor = (kind: 'claude' | 'codex') =>
+      resolveTurnAccount(
+        deps.store,
+        { userId: caller.userId, projectDefault: caller.projectDefault },
+        kind,
+        sessionId,
+        session.model ?? undefined,
+      );
+    // OpenCode has no gateway of its own for a reviewer; its sessions are
+    // reviewed through Codex, or through Claude when the person has no Codex.
+    let backend: 'claude' | 'codex' = provider === 'claude' ? 'claude' : 'codex';
+    let account = await accountFor(backend);
+    if (account.refusal !== undefined && provider === 'opencode') {
+      const claude = await accountFor('claude');
+      if (claude.refusal === undefined) {
+        backend = 'claude';
+        account = claude;
+      }
+    }
     if (account.refusal !== undefined && provider !== 'opencode')
       return { refusal: account.refusal };
     const connectorPort = Number(
@@ -156,10 +167,18 @@ export function createReviewContext(deps: ReviewContextDeps) {
           : { kind: 'volume', volume: deps.dataVolume.name, subpath };
       return source ? [{ kind, source }] : [];
     });
+    const relayActive = deps.relayActive(caller);
     const gateway =
-      deps.relayActive(caller) && sockets.some(({ kind }) => kind === backend)
+      relayActive && sockets.some(({ kind }) => kind === backend)
         ? { relayHost: projectRelayContainerName(caller), gid: deps.relayGid, sockets }
         : undefined;
+    // A running relay without the reviewer's gateway will not grow one; a relay
+    // that is down will come back.
+    const missing =
+      unavailable ??
+      (relayActive && gateway === undefined
+        ? 'This server has no gateway for the reviewer in this sandbox.'
+        : undefined);
 
     const repository = async () => {
       const found = await deps.repositoryFor(project);
@@ -197,14 +216,15 @@ export function createReviewContext(deps: ReviewContextDeps) {
       },
       clone: { kind: 'volume', volume: deps.dataVolume.name, subpath: cloneSubpath },
       containerWorktree,
-      repositoryId: `default:${project.id}`,
+      repositoryId: defaultRepositoryId(project.id),
+      locked,
       defaultBranch: async () => (await repository()).defaultBranch(),
       branchHead: async (branch) => (await repository()).branchHead(branch),
       sandboxContainer: sandbox.containerName,
       gateway,
       backend,
       reviewerEnv,
-      ...(unavailable === undefined ? {} : { unavailable }),
+      ...(missing === undefined ? {} : { unavailable: missing }),
     };
   };
 }

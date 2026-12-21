@@ -93,6 +93,65 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     await withMerge.close();
   });
 
+  it('under the review lock, merges only a head the Server review cleared, pinned to it', async () => {
+    await ctx.store.createProject({
+      id: 'p',
+      owner: 'team',
+      repo: 'site',
+      containerName: 'p',
+      state: 'active',
+    });
+    await ctx.store.createSession({
+      sessionId: 's1',
+      worktree: '/wt/s1',
+      model: 'm',
+      projectId: 'p',
+    });
+    const head = 'a'.repeat(40);
+    const mergePr = vi
+      .fn<(number: number, wt: string, sha?: string) => Promise<boolean>>()
+      .mockResolvedValue(true);
+    const withMerge = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      branches: branchSvc as unknown as NonNullable<Parameters<typeof buildServer>[0]['branches']>,
+      branchPrStatus: vi.fn().mockResolvedValue(prStatus({ headSha: head })),
+      mergePr,
+      codeReview: {
+        reviewLock: { applies: () => true, exempt: () => undefined, exempted: () => false },
+      } as unknown as ServerDeps['codeReview'],
+    });
+    const merge = () =>
+      withMerge.inject({
+        method: 'POST',
+        url: '/sessions/s1/pull-request/merge',
+        payload: { number: 119 },
+      });
+
+    // A head that reached the pull request past Verity has no receipt.
+    const held = await merge();
+    expect(held.statusCode).toBe(409);
+    expect(held.json()).toMatchObject({ code: 'merge_review_missing' });
+    expect(mergePr).not.toHaveBeenCalled();
+
+    const review = await ctx.store.codeReviews.start({
+      projectId: 'p',
+      repositoryId: 'default:p',
+      sessionId: 's1',
+      branch: 'feat/119-ready',
+      baseSha: 'b'.repeat(40),
+      headSha: head,
+      backend: 'claude',
+      diffBytes: 1,
+    });
+    await ctx.store.codeReviews.finish(review.id, { state: 'passed' });
+    expect((await merge()).statusCode).toBe(200);
+    // Pinned: a push between the check and the merge cannot slip in unreviewed.
+    expect(mergePr).toHaveBeenCalledWith(119, '/wt/s1', head);
+    await withMerge.close();
+  });
+
   it('updates the overview PR projection as part of a successful merge', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
     branchSvc.current.mockResolvedValue('feat/119-ready');

@@ -41,6 +41,7 @@ import { createEmbeddedDocker } from './embedded-docker.js';
 import { createEmbeddedForgeProxy } from './embedded-forge-proxy.js';
 import { createEmbeddedBranches } from './embedded-branches.js';
 import { createEmbeddedCodeReview } from './embedded-code-review.js';
+import { createServerReviewLock } from './code-review/review-lock.js';
 import {
   createEmbeddedWorktreeBindings,
   createEmbeddedWorktreeForge,
@@ -632,8 +633,10 @@ export async function buildEmbeddedServer(
   });
   let projectRelayLifecycle: ProjectRelayLifecycle | undefined = undefined;
   const projectRelayEnabled = (config.projectRelayImage ?? '').trim().length > 0;
+  const reviewLock = createServerReviewLock(config, projectDocker);
   const { forgeIdentity, forgeProxyEnabled, forgeProxy } = await createEmbeddedForgeProxy({
     projectRelayEnabled,
+    reviewLock,
     secretRoot,
     eventStore,
     baseMintOpts,
@@ -1121,7 +1124,7 @@ export async function buildEmbeddedServer(
     ...(projectEgress
       ? { projectEgressResolve: projectEgress.resolveDirect.bind(projectEgress) }
       : {}),
-    ...createEmbeddedCodeReview(config, projectDocker, () => projectRelayLifecycle),
+    ...createEmbeddedCodeReview(config, projectDocker, () => projectRelayLifecycle, reviewLock),
     projectEgressAvailable: async (fresh) => (await projectEgressHealth(fresh)).available,
     projectEgressStatus: projectEgressHealth,
     ...createEmbeddedUplinkBindings({

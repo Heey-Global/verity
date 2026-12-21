@@ -63,6 +63,8 @@ export const PULL_REQUEST_PHASES: readonly ProgressPhaseId[] = ['ci', 'merge', '
 
 export interface ProgressPullRequest extends PullRequestStatusView {
   number: number;
+  /** The commit the pull request's branch points at, when the code host reported it. */
+  headSha?: string | undefined;
   title: string;
   url: string;
   updatedAt?: string | undefined;
@@ -126,6 +128,8 @@ export interface ProgressReview {
   roundLimit: number;
   findings: readonly { severity: string }[];
   error: string | null;
+  /** The commit the review covered. */
+  headSha?: string | undefined;
 }
 
 /** "verity #3583", or "#3583" for the project's own repository. */
@@ -277,6 +281,29 @@ function earlier(state: ProgressPhaseState): ProgressPhaseState {
   return 'pending';
 }
 
+/**
+ * Whether the Server's review lock holds the pull request's merge: the
+ * branch's last review cleared another commit than the pull request's head,
+ * which reached it past the review. Not while the agent works: it is about to
+ * review or replace that head.
+ */
+function reviewHeld(
+  pr: ProgressPullRequest,
+  input: SessionProgressInput<ProgressPullRequest>,
+): string | undefined {
+  const review = input.review;
+  const head = pr.headSha;
+  return pr.phase === 'open' &&
+    !input.working &&
+    review != null &&
+    (review.state === 'passed' || review.state === 'overridden') &&
+    review.headSha !== undefined &&
+    head !== undefined &&
+    head !== review.headSha
+    ? head
+    : undefined;
+}
+
 function needsOf<P extends ProgressPullRequest>(input: SessionProgressInput<P>): ProgressNeed<P>[] {
   const needs: ProgressNeed<P>[] = [];
   for (const pr of input.pullRequests)
@@ -293,7 +320,8 @@ function needsOf<P extends ProgressPullRequest>(input: SessionProgressInput<P>):
   }
   for (const pr of input.pullRequests)
     // Not while the agent works on it again: that head is about to be replaced.
-    if (mergeOffered(pr) && !reworking(pr, input)) needs.push({ kind: 'merge', pullRequest: pr });
+    if (mergeOffered(pr) && !reworking(pr, input) && reviewHeld(pr, input) === undefined)
+      needs.push({ kind: 'merge', pullRequest: pr });
   for (const pr of input.pullRequests) {
     const reason = blockedReason(pr);
     // The agent already works on the pull request of its branch.
@@ -577,6 +605,15 @@ export function sessionProgress<P extends ProgressPullRequest>(
       state.code = status.reworking ? 'active' : 'done';
       ({ glyph, tone, title, meta } = status.line);
     }
+  }
+  const heldHead = current === undefined ? undefined : reviewHeld(current, input);
+  if (current !== undefined && heldHead !== undefined) {
+    state.review = 'failed';
+    state.merge = 'waiting';
+    glyph = 'review';
+    tone = 'attention';
+    title = 'Merge held';
+    meta = `${progressPullRequestLabel(current)} · ${heldHead.slice(0, 7)} not reviewed`;
   }
   // A plan or mockups waiting decide the status line; the lane keeps showing
   // the branch's pull request, so it never contradicts the line above it.

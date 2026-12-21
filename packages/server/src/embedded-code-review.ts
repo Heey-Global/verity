@@ -1,3 +1,4 @@
+import type { ReviewLock } from './code-review/review-lock.js';
 import type { DockerClient } from './docker.js';
 import type { EmbeddedServerConfig } from './embedded-types.js';
 import type { ProjectRelayLifecycle } from './project-relay-lifecycle.js';
@@ -20,6 +21,7 @@ export function createEmbeddedCodeReview(
   >,
   docker: DockerClient | undefined,
   relay: () => ProjectRelayLifecycle | undefined,
+  reviewLock?: ReviewLock,
 ): Pick<ServerDeps, 'codeReview'> {
   const { hostCloneRoot, dataVolume, dataVolumeRoot } = config;
   if (!docker || !hostCloneRoot || !dataVolume || !dataVolumeRoot) return {};
@@ -41,6 +43,7 @@ export function createEmbeddedCodeReview(
           caller.containerGeneration,
         ) === true,
       relayGid: config.projectRelayGid ?? 65532,
+      reviewLock,
     },
   };
 }

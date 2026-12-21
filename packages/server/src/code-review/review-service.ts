@@ -15,6 +15,7 @@ import {
   type ReviewDocker,
   type ReviewMountSource,
 } from './review-containers.js';
+import type { ReviewLock } from './review-lock.js';
 import { priorRound, reviewOutcome } from './review-rules.js';
 import { pinReviewState, ReviewStateError } from './review-state.js';
 
@@ -49,6 +50,8 @@ export interface ReviewProjectContext {
   reviewerEnv: string[];
   /** Why this Server cannot review here although it can read the branch. */
   unavailable?: string | undefined;
+  /** The Server's review lock applies to the project: no transient fallback. */
+  locked: boolean;
 }
 
 export interface ReviewServiceDeps {
@@ -66,6 +69,8 @@ export interface ReviewServiceDeps {
   /** The project context of a session the caller may review, or why not. */
   context(sessionId: string, caller: ReviewCaller): Promise<ReviewProjectContext | ReviewRefusal>;
   timeoutMs: number;
+  /** The review lock, told about heads this Server can never review. */
+  lock?: Pick<ReviewLock, 'exempt'> | undefined;
   /** The session's review changed: the app reads it again. */
   changed?: (sessionId: string) => void;
   /** Background work; tests await it. */
@@ -204,13 +209,24 @@ export class CodeReviewService {
       )
     )
       return AWAITING_DECISION;
-    if (context.unavailable !== undefined || context.gateway === undefined)
+    if (context.gateway === undefined && context.unavailable === undefined && context.locked)
+      // The relay comes back; under the lock the sandbox's own review would not let the push pass.
+      return {
+        ok: false,
+        status: 503,
+        error: 'The review gateway of this sandbox is not available yet; retry shortly.',
+      };
+    if (context.unavailable !== undefined || context.gateway === undefined) {
+      // This Server can never review the head here, so its lock lets the
+      // sandbox's own review stand for exactly this head.
+      if (context.locked) this.deps.lock?.exempt(caller.projectId, pinned.headSha);
       return {
         ok: false,
         status: 503,
         error: context.unavailable ?? 'This server holds no egress gateway for the sandbox.',
         fallback: true,
       };
+    }
     const gateway = context.gateway;
     let review: CodeReview;
     try {

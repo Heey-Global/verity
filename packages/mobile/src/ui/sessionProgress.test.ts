@@ -517,6 +517,48 @@ describe('the Server review in the bar', () => {
     expect(view.needs.map((need) => need.kind)).toContain('fix');
   });
 
+  it('holds the merge of a head that reached the pull request past the review', () => {
+    const reviewed = 'a'.repeat(40);
+    const pushed = '4f2a9c1'.padEnd(40, 'b');
+    const held = sessionProgress(
+      input({
+        review: review('passed', { headSha: reviewed }),
+        pullRequests: [pr({ headSha: pushed })],
+        branchPullRequest: 3583,
+      }),
+    )!;
+    expect(held).toMatchObject({
+      glyph: 'review',
+      tone: 'attention',
+      title: 'Merge held',
+      meta: '#3583 · 4f2a9c1 not reviewed',
+    });
+    expect(lane(held)).toMatchObject({ review: 'failed', merge: 'waiting' });
+    // The merge the Server would refuse is not offered.
+    expect(held.needs.map((need) => need.kind)).not.toContain('merge');
+
+    const same = sessionProgress(
+      input({
+        review: review('passed', { headSha: reviewed }),
+        pullRequests: [pr({ headSha: reviewed })],
+        branchPullRequest: 3583,
+      }),
+    )!;
+    expect(same.title).toBe('Ready to merge');
+    expect(same.needs.map((need) => need.kind)).toContain('merge');
+    // While the agent works it is about to review or replace that head.
+    expect(
+      sessionProgress(
+        input({
+          review: review('passed', { headSha: reviewed }),
+          pullRequests: [pr({ headSha: pushed })],
+          branchPullRequest: 3583,
+          working: true,
+        }),
+      )!.title,
+    ).not.toBe('Merge held');
+  });
+
   it('reads a secret the agent removes as its next round', () => {
     const view = sessionProgress(input({ review: review('secrets_found'), working: true }))!;
     expect(view).toMatchObject({ title: 'Removing the secret', tone: 'busy' });

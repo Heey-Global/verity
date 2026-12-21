@@ -20,7 +20,7 @@ export type BrokeredHttpStreamTransport = (input: {
   path: string;
   method: string;
   headers: Record<string, string>;
-  body: IncomingMessage | Buffer;
+  body: Readable | Buffer;
   signal: AbortSignal;
 }) => Promise<IncomingMessage>;
 

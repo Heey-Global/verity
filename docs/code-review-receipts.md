@@ -174,17 +174,61 @@ The CLI prints each finding with its ID and the round, and the next step.
 `verity review mark [--accept ID]... [--decline ID "reason"]...` sends the
 triage and writes the local pre-push marker only once the receipt for this
 `HEAD` is `passed` or `overridden`. The reviewer uses the session's backend:
-Claude sessions are reviewed by Claude, Codex and OpenCode sessions through
-the Codex gateway, on the account the session runs on.
+Claude sessions are reviewed by Claude, Codex sessions by Codex, on the account
+the session runs on. OpenCode has no gateway of its own: its sessions are
+reviewed through Codex, or through Claude when the person has no Codex account.
 
 The CLI keeps the review in the sandbox where the Server offers none: a server
 or relay image without the route (`404`), and a Server that answers `503` with
 `fallback` — a project without a code host, no data volume or Docker, no gateway of the requesting sandbox
 generation, no egress connector, no admissible image, no query container to
-read the branch with, or an OpenCode session without a Codex account of the
-person's own. A branch that waits for a person's decision is
+read the branch with, or an OpenCode session whose person has neither a Codex
+nor a Claude account. Where the review lock applies (below), only what can never
+change for the sandbox still falls back; a relay that is down or an image that
+cannot be checked right now is a `503` to retry. A branch that waits for a person's decision is
 refused before any of these answers wherever the Server can read the branch,
 and otherwise when the session's own last review waits for one. Any other refusal is
 an error to fix and retry, never a way around the receipt: a code host that
 cannot report the default branch, a branch without a change, the default
 branch, or a session outside the project (`403`).
+
+## The review lock
+
+Where the Server reviews a project's code itself, a receipt is what lets code
+leave the sandbox and reach the default branch: the sandbox's pre-push hook
+runs inside the sandbox the agent controls, so it is a guide, not a guard.
+The lock applies on a Server with project relays, a data volume and a Docker
+client able to run the review containers, to every project with a code host
+whose clone lives on that volume, and only to the project's own repository.
+There is no switch: a project the Server cannot review is not locked at all.
+
+- **Push.** The forge proxy reads the command list of every
+  `git-receive-pack` request — the ref updates before the pack, never the
+  pack — and lets it through only when each branch or tag it creates or moves
+  points at a commit a `passed` or `overridden` receipt names as its head.
+  Otherwise it answers the push itself: Git reports every ref of the push as
+  rejected, with `no passed Verity review for <commit>` and a `remote:` line
+  telling the agent to run `verity review run`; the pack never reaches the code
+  host. Deleting a ref passes. A request whose commands cannot be read is
+  refused, not forwarded.
+- **Merge.** Verity's own merges — from a session and from the project's pull
+  request list — merge the default repository's pull request only at a head
+  with a cleared receipt, and pinned to that head. Otherwise they answer `409`
+  with `code: merge_review_missing`, and the app shows the reason. The
+  progress bar shows *Merge held* and offers no merge when the pull request's
+  head is not the commit the branch's last cleared review covered.
+
+A review the Server can never run for the session — no reviewer account, no
+egress connector in the sandbox, no gateway for the reviewer in a running
+relay — falls back to the sandbox as before, and the lock lets exactly the
+head that review was asked for pass. The Server keeps these exemptions in
+memory for a day; after a restart the next `verity review run` records them
+again.
+
+Out of reach of the lock, by design: changes made through the code host's API
+(the forge proxy still allows contents and pull request writes), pushes that
+do not go through Verity at all — from a person's own machine or the code
+host's web editor — and merges made on the code host itself. The merge lock
+covers the first two for merges Verity performs; a check run the code host's
+branch protection can require is a separate, later step, because the GitHub
+App would need the `checks: write` permission.

@@ -116,6 +116,7 @@ function context(over: Partial<ReviewProjectContext> = {}): ReviewProjectContext
     },
     backend: 'claude',
     reviewerEnv: ['VERITY_REVIEW_CLAUDE_TOKEN=placeholder'],
+    locked: false,
     ...over,
   };
 }
@@ -123,6 +124,7 @@ function context(over: Partial<ReviewProjectContext> = {}): ReviewProjectContext
 function service(
   outputs: { exporter: unknown; reviewer?: unknown },
   over: Partial<ReviewProjectContext> = {},
+  lock?: ReviewServiceDeps['lock'],
 ) {
   const receipts = store();
   const created: ContainerSpec[] = [];
@@ -163,6 +165,7 @@ function service(
     context: async (sessionId) =>
       sessionId === 'other' ? { refusal: 'not your session' } : context(over),
     timeoutMs: 60_000,
+    lock,
     schedule: (work) => {
       pending = work();
     },
@@ -210,6 +213,37 @@ describe('CodeReviewService', () => {
     expect(created.at(-1)?.env?.some((entry) => entry.startsWith('VERITY_REVIEW_PRIOR='))).toBe(
       true,
     );
+  });
+
+  it('under the review lock, waits for a relay that is down and exempts only a head it can never review', async () => {
+    const exempted: string[] = [];
+    const lock = { exempt: (_project: string, sha: string) => exempted.push(sha) };
+    // A relay that is down comes back: the sandbox's own review would only end
+    // in a refused push, so the agent is told to retry instead.
+    const waiting = await service(
+      { exporter: clean },
+      { gateway: undefined, locked: true },
+      lock,
+    ).svc.start('s', caller);
+    expect(waiting).toMatchObject({ ok: false, status: 503 });
+    expect(waiting).not.toHaveProperty('fallback');
+    expect(exempted).toEqual([]);
+    // No reviewer account: this Server can never review here, so the sandbox's
+    // review stands for exactly the pinned head.
+    expect(
+      await service(
+        { exporter: clean },
+        { unavailable: 'no reviewer account', locked: true },
+        lock,
+      ).svc.start('s', caller),
+    ).toMatchObject({ ok: false, status: 503, fallback: true });
+    expect(exempted).toEqual([head]);
+    // Without the lock nothing is exempted: nothing is locked either.
+    await service({ exporter: clean }, { unavailable: 'no reviewer account' }, lock).svc.start(
+      's',
+      caller,
+    );
+    expect(exempted).toEqual([head]);
   });
 
   it('refuses without a running sandbox, a review twice at once, and another session', async () => {
