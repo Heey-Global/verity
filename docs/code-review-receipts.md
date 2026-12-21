@@ -216,9 +216,10 @@ There is no switch: a project the Server cannot review is not locked at all.
 - **Merge.** Verity's own merges — from a session and from the project's pull
   request list — merge the default repository's pull request only at a head
   with a cleared receipt, and pinned to that head. Otherwise they answer `409`
-  with `code: merge_review_missing`, and the app shows the reason. The
-  progress bar shows *Merge held* and offers no merge when the pull request's
-  head is not the commit the branch's last cleared review covered.
+  with `code: merge_review_missing`, and the app shows the reason at the merge.
+  The app does not predict the refusal: only the Server knows every receipt
+  and exemption that clears a head. A merge whose head is unknown answers
+  `409` `pull request revision is unavailable`, to be refreshed, not reviewed.
 
 A review the Server can never run for the session — no reviewer account, no
 egress connector in the sandbox, no gateway for the reviewer in a running

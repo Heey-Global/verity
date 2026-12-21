@@ -35,10 +35,6 @@ when the turn ends, both are offered again.
 
 The status line above the lane names the current step ("Adding filters ·
 Task 2 of 3", "CI running · #3583 · 26/41", "Merge conflict · #3584 · main").
-When the pull request's head is not the commit the branch's last cleared Server
-review covered, and the agent is not working, the line reads "Merge held ·
-#3585 · 4f2a9c1 not reviewed", Review turns red and no merge is offered: the
-Server's review lock would refuse it (docs/code-review-receipts.md).
 The task count comes from the agent's latest open task list. A session without a
 pull request, plan, mockups or open task list shows no bar.
 

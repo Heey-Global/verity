@@ -152,6 +152,44 @@ describe('POST /sessions/:id/pull-request/merge', () => {
     await withMerge.close();
   });
 
+  it('under the review lock, asks for a refresh when the pull request head is unknown', async () => {
+    await ctx.store.createProject({
+      id: 'p',
+      owner: 'team',
+      repo: 'site',
+      containerName: 'p',
+      state: 'active',
+    });
+    await ctx.store.createSession({
+      sessionId: 's1',
+      worktree: '/wt/s1',
+      model: 'm',
+      projectId: 'p',
+    });
+    const mergePr = vi.fn().mockResolvedValue(true);
+    const withMerge = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      branches: branchSvc as unknown as NonNullable<Parameters<typeof buildServer>[0]['branches']>,
+      branchPrStatus: vi.fn().mockResolvedValue(prStatus({ headSha: undefined })),
+      mergePr,
+      codeReview: {
+        reviewLock: { applies: () => true, exempt: () => undefined, exempted: () => false },
+      } as unknown as ServerDeps['codeReview'],
+    });
+    const unknown = await withMerge.inject({
+      method: 'POST',
+      url: '/sessions/s1/pull-request/merge',
+      payload: { number: 119 },
+    });
+    // No review could clear a head nobody knows: not `merge_review_missing`.
+    expect(unknown.statusCode).toBe(409);
+    expect(unknown.json()).toEqual({ error: 'pull request revision is unavailable' });
+    expect(mergePr).not.toHaveBeenCalled();
+    await withMerge.close();
+  });
+
   it('updates the overview PR projection as part of a successful merge', async () => {
     await ctx.store.createSession({ sessionId: 's1', worktree: '/wt/s1', model: 'm' });
     branchSvc.current.mockResolvedValue('feat/119-ready');

@@ -363,8 +363,12 @@ export function registerSessionMergeRoutes(
       ) {
         const project = await deps.eventStore.getProject(session.projectId);
         if (project && deps.reviewLock.applies(project)) {
+          // Without a known head there is nothing a review could clear: refresh instead.
+          if (reviewedHead === undefined) {
+            reply.code(409);
+            return { error: 'pull request revision is unavailable' };
+          }
           if (
-            reviewedHead === undefined ||
             (await unreviewedHeads(deps.reviewLock, deps.eventStore, project, [reviewedHead]))
               .length > 0
           ) {
