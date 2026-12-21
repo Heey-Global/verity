@@ -1,4 +1,9 @@
-FROM rust:1.100.1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS builder
+# Trixie, not Bookworm: matrix-sdk 0.21 links rusqlite 0.43 (libsqlite3-sys 0.40)
+# against the system SQLite and calls sqlite3_set_clientdata, which needs SQLite
+# 3.44 or later.
+# Bookworm ships 3.40. Builder and runtime must share the Debian release so the
+# binary finds the libsqlite3 it was linked against.
+FROM rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake pkg-config libsqlite3-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -26,7 +31,7 @@ RUN touch src/*.rs \
     && echo "$version" \
     && echo "$version" | grep -qx 'verity-matrix-connector [0-9][0-9A-Za-z.+-]*'
 
-FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libsqlite3-0 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /data verity \
