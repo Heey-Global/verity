@@ -50,6 +50,7 @@ import {
 import { createProjectViewerRights } from './project-viewer-rights.js';
 import {
   alreadyProvisioning,
+  sandboxChangeInProgressMessage,
   describeRecreateFailure,
   projectLabel,
   runningDevServerNames,
@@ -849,7 +850,10 @@ export function installProjects(
           (conductor.isBusy(session.sessionId) || hasMeetingJob(session.sessionId)),
       );
       if (busySession !== undefined) {
-        return { code: 409, error: `project session ${busySession.sessionId} is busy` };
+        return {
+          code: 409,
+          error: `A turn is still running in ${projectLabel(project)}. Finish or cancel it, then try again.`,
+        };
       }
       try {
         return {
@@ -918,6 +922,14 @@ export function installProjects(
           project: presentProject(slept, null, UNKNOWN_SANDBOX_UPDATE, null),
         };
       } catch (error) {
+        // A refusal is a conflict to explain, not the generic "internal error".
+        if (error instanceof ProvisioningError)
+          return {
+            code: 409,
+            error: alreadyProvisioning(error)
+              ? sandboxChangeInProgressMessage(project)
+              : error.message,
+          };
         request.log.error({ err: error, projectId: id }, 'verity: project sleep failed');
         throw error;
       }
@@ -943,7 +955,7 @@ export function installProjects(
             // the readiness gate is not needed for a sandbox that is already running.
             const acquired = deps.provisioner.tryBeginProjectSandboxActivity?.(id);
             if (acquired === false)
-              return { code: 409, error: `project ${id} has a sandbox mutation in progress` };
+              return { code: 409, error: sandboxChangeInProgressMessage(project) };
             if (acquired) deps.provisioner.endProjectSandboxActivity?.(id);
             return {
               code: 200,

@@ -1,4 +1,5 @@
 import type { ProjectActivityReason } from './project-idle-sleep.js';
+import type { SandboxUpdatePhase } from './sandbox-update-progress.js';
 import type { ProjectRecord } from '@verity/store';
 import { DockerError, type DockerClient, type ContainerInspect } from './docker.js';
 import { SIGNING_BROKER_TOKEN_HASH_LABEL } from './git-signer.js';
@@ -94,6 +95,15 @@ export interface SandboxUpdateStatus {
    * repair is still owed.
    */
   lastRepairFailure: { at: string; message: string } | null;
+  /**
+   * What Verity's own replacement of this sandbox is doing right now: waiting in
+   * the Server's build queue (`ahead` builds before it, the running one
+   * included), building the image, or starting the updated sandbox. Absent when
+   * nothing is in flight. Like {@link selfRepair} the checker never sets it; the
+   * route overlays the provisioner's answer. A client must ignore phases it does
+   * not know.
+   */
+  progress?: { phase: SandboxUpdatePhase; ahead: number | null; since: string };
 }
 
 /**

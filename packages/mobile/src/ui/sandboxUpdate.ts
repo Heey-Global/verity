@@ -174,6 +174,8 @@ export function sandboxUpdateSummary(update: SandboxUpdate | undefined): string 
         return `${subject} waiting for project activity to finish`;
     }
   }
+  const progress = sandboxUpdateProgress(update);
+  if (progress) return progress.title;
   return update.selfRepair === 'stalled'
     ? security
       ? 'Security update stuck — the sandbox is still on the old image'
@@ -307,4 +309,43 @@ export function sandboxUpdateIndicator(
   return security
     ? { label: 'Security update stuck', icon: 'shield', tone: 'danger' }
     : { label: 'Sandbox update stuck', icon: 'alert-triangle', tone: 'attention' };
+}
+
+/**
+ * What Verity's own replacement of the sandbox is doing right now, as a title
+ * and a sentence, or `null` when the Server did not say (an older Server, nothing
+ * in flight, or a phase this app does not know). Read only while an update is
+ * pending: it replaces the generic "Verity is rebuilding this sandbox", which
+ * could not tell a queued build from one that had stopped moving.
+ */
+export function sandboxUpdateProgress(
+  update: SandboxUpdate | undefined,
+): { title: string; detail: string } | null {
+  const progress = update?.progress;
+  if (!progress || update.state === 'current') return null;
+  const waiting = 'Turns for this project start automatically once the update is applied.';
+  switch (progress.phase) {
+    case 'queued': {
+      const ahead = progress.ahead;
+      const queue =
+        ahead === null || ahead < 1
+          ? 'Other sandbox images are being built on this Server first.'
+          : ahead === 1
+            ? 'One build is ahead of this one.'
+            : `${String(ahead)} builds are ahead of this one.`;
+      return { title: 'Update queued', detail: `${queue} ${waiting}` };
+    }
+    case 'building':
+      return {
+        title: 'Building the sandbox image',
+        detail: `Verity is building the updated image. ${waiting}`,
+      };
+    case 'applying':
+      return {
+        title: 'Applying the update',
+        detail: 'The image is ready. Verity is starting the updated sandbox.',
+      };
+    default:
+      return null;
+  }
 }

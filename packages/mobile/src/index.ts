@@ -110,6 +110,7 @@ export {
   type SandboxUpdateIndicator,
   sandboxUpdateLastFailure,
   sandboxUpdateNeedsAttention,
+  sandboxUpdateProgress,
   sandboxUpdateSummary,
   sandboxUpdateWaitingLabel,
 } from './ui/sandboxUpdate.js';

@@ -10,6 +10,7 @@ import {
   sandboxNotice,
   sandboxWarningKind,
   sandboxUpdateLastFailure,
+  sandboxUpdateProgress,
   sandboxUpdateSummary,
   usesDevcontainerImage,
   type ProjectRecord,
@@ -207,6 +208,12 @@ function SandboxSection({
   // stay in agreement with the summary next to it.
   const updateSummary = sandboxUpdateSummary(update);
   const updateFailure = sandboxUpdateLastFailure(update);
+  // Only where the summary itself is the progress: a blocked or stuck update
+  // names its own situation, and a sentence about the queue would contradict it.
+  const progressDetail =
+    updateSummary !== null && sandboxUpdateProgress(update)?.title === updateSummary
+      ? sandboxUpdateProgress(update)?.detail
+      : undefined;
   const driftNotice = toolkitDriftNotice(project);
 
   // Same descriptor the overview dot uses, so both surfaces name the container
@@ -382,11 +389,11 @@ function SandboxSection({
     }
     const cancelTurns = update?.blockedBy.includes('turn') === true;
     confirm({
-      title: cancelTurns ? 'Cancel turn and update?' : 'Update sandbox now?',
+      title: cancelTurns ? 'Stop turn and update now?' : 'Update sandbox now?',
       message: cancelTurns
         ? 'This cancels the running turns in this project. Their current responses may be incomplete. Dev servers and previews will also be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks recovery after the update.'
         : 'Dev servers and previews will be briefly interrupted. Dev servers restart automatically; share URLs and PINs stay the same. Verity checks that services recover after the update.',
-      confirmLabel: cancelTurns ? 'Cancel turn and update' : 'Update now',
+      confirmLabel: cancelTurns ? 'Stop turn and update' : 'Update now',
       destructive: cancelTurns,
       onConfirm: () =>
         void recreate(false, 'Could not update project', interruptionSupported, cancelTurns),
@@ -502,6 +509,7 @@ function SandboxSection({
     ) ?? undefined;
   const canUpdate =
     access.administrator && (update?.state === 'available' || update?.selfRepair === 'stalled');
+  const cancelsTurn = interruptionSupported && update?.blockedBy.includes('turn') === true;
 
   const actions: SandboxCardAction[] = [];
   if (primary.allowed)
@@ -538,13 +546,13 @@ function SandboxSection({
           updateSummary
             ? {
                 title: updateSummary,
-                detail: versions.join(' → ') || undefined,
+                detail:
+                  [progressDetail, versions.join(' → ')].filter(Boolean).join('\n\n') || undefined,
                 action: canUpdate
                   ? {
-                      label:
-                        interruptionSupported && update?.blockedBy.includes('turn')
-                          ? 'Cancel turn and update'
-                          : 'Update',
+                      label: cancelsTurn ? 'Stop turn and update now' : 'Update',
+                      // The long label gets its own row instead of squeezing the text.
+                      below: cancelsTurn,
                       loading: working === 'update',
                       disabled: working !== undefined,
                       onPress: runUpdate,

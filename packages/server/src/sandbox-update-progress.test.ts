@@ -1,0 +1,40 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { SandboxUpdateProgressTracker } from './sandbox-update-progress.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('SandboxUpdateProgressTracker', () => {
+  it('moves queued builds up as builds ahead of them are admitted', () => {
+    let now = 1_000;
+    const tracker = new SandboxUpdateProgressTracker(() => now);
+    tracker.set('a', 'queued', 1);
+    tracker.set('b', 'queued', 2);
+    now = 2_000;
+    tracker.set('a', 'building');
+    expect(tracker.get('b')).toEqual({ phase: 'queued', ahead: 1, since: 1_000 });
+    expect(tracker.get('a')).toEqual({ phase: 'building', ahead: null, since: 2_000 });
+    tracker.set('a', 'applying');
+    tracker.clear('a');
+    expect(tracker.snapshot().has('a')).toBe(false);
+  });
+
+  it('reports a mutation that does not settle and forgets it once it does', async () => {
+    vi.useFakeTimers();
+    const warn = vi.fn();
+    const tracker = new SandboxUpdateProgressTracker(Date.now, warn);
+    let settle!: () => void;
+    const operation = tracker.watch('p', 'change', new Promise<void>((r) => (settle = r)), 1_000);
+    tracker.set('p', 'queued', 3);
+    vi.advanceTimersByTime(1_000);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]![0]).toMatch(/project p .*queued, 3 build\(s\) ahead/);
+    settle();
+    await operation;
+    vi.advanceTimersByTime(5_000);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(tracker.get('p')).toBeUndefined();
+  });
+});

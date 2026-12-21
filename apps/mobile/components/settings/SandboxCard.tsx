@@ -35,7 +35,16 @@ export interface SandboxCardNotice {
 export interface SandboxCardUpdate {
   title: string;
   detail?: string | undefined;
-  action?: { label: string; onPress: () => void; loading: boolean; disabled: boolean } | undefined;
+  action?:
+    | {
+        label: string;
+        onPress: () => void;
+        loading: boolean;
+        disabled: boolean;
+        /** A long label gets its own full-width row instead of squeezing the text. */
+        below?: boolean;
+      }
+    | undefined;
 }
 
 const noticeKey = (notice: SandboxNotice) => `${notice.kind}\n${notice.detail}`;
@@ -165,8 +174,11 @@ export function SandboxCard({
   ];
   if (update)
     sections.push(
-      <View key="update" style={styles.update}>
-        <View style={styles.grow}>
+      <View
+        key="update"
+        style={update.action?.below === true ? styles.updateStacked : styles.update}
+      >
+        <View style={update.action?.below === true ? undefined : styles.grow}>
           <Text variant="row">{update.title}</Text>
           {update.detail ? (
             <Text variant="bodySmall" tone="muted">
@@ -183,6 +195,7 @@ export function SandboxCard({
             loading={update.action.loading}
             disabled={update.action.disabled}
             onPress={update.action.onPress}
+            fullWidth={update.action.below === true}
           />
         ) : null}
       </View>,
@@ -229,6 +242,7 @@ const styles = StyleSheet.create((theme) => ({
   stack: { gap: theme.spacing.md },
   grow: { flex: 1, minWidth: 0 },
   update: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md },
+  updateStacked: { gap: theme.spacing.md },
   actions: { flexDirection: 'row', gap: theme.spacing.md },
   center: { textAlign: 'center' },
 }));

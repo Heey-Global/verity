@@ -1,7 +1,15 @@
 import { createSealableSecretCipher, type ProjectRecord } from '@verity/store';
 import { describe, expect, it, vi } from 'vitest';
 import { ProvisioningError } from './provisioner.js';
-import { app, bus, conductor, ctx, isBusy } from './server-fixture.test-helper.js';
+import {
+  app,
+  availableSandboxUpdates,
+  bus,
+  conductor,
+  ctx,
+  isBusy,
+} from './server-fixture.test-helper.js';
+import type { SandboxUpdateStatus } from './sandbox-updates.js';
 import { buildServer } from './server.js';
 
 describe('POST /projects/:id/deprovision (#174)', () => {
@@ -437,6 +445,78 @@ describe('POST /projects/:id/repair', () => {
       expect(still?.state).toBe('failed');
     } finally {
       await a.close();
+    }
+  });
+});
+
+describe('sandbox lifecycle while Verity changes the sandbox itself', () => {
+  it('explains a refused pause instead of failing with an internal error', async () => {
+    await ctx.store.upsertProject({
+      id: 'p-pause-during-update',
+      name: 'Pause during update',
+      owner: 'heey-global',
+      repo: 'pause-during-update',
+      containerName: 'dev-heey-global-pause-during-update',
+      state: 'active',
+    });
+    const provisioner = {
+      provision: vi.fn(),
+      wakeProject: vi.fn(),
+      sleepProject: vi.fn(async (id: string): Promise<ProjectRecord> => {
+        throw new ProvisioningError(`project ${id} already has a mutation in progress`);
+      }),
+    };
+    const server = buildServer({ eventStore: ctx.store, bus, conductor, provisioner });
+    try {
+      const response = await server.inject({
+        method: 'POST',
+        url: '/projects/p-pause-during-update/sleep',
+      });
+      expect(response.statusCode).toBe(409);
+      const { error } = response.json<{ error: string }>();
+      expect(error).toContain('“Pause during update”');
+      // The barrier's own wording and the project's ID are internals.
+      expect(error).not.toMatch(/mutation|p-pause-during-update/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("reports the replacement's phase and queue position with the update", async () => {
+    for (const id of ['p-queued', 'p-idle'])
+      await ctx.store.upsertProject({
+        id,
+        owner: 'heey-global',
+        repo: id,
+        containerName: `dev-heey-global--${id}`,
+        state: 'active',
+      });
+    const since = Date.parse('2026-12-21T20:55:00.000Z');
+    const server = buildServer({
+      eventStore: ctx.store,
+      bus,
+      conductor,
+      sandboxUpdates: availableSandboxUpdates(),
+      provisioner: {
+        provision: vi.fn(),
+        sandboxUpdateProgress: () =>
+          new Map([['p-queued', { phase: 'queued' as const, ahead: 2, since }]]),
+      },
+    });
+    try {
+      const overview = (await server.inject({ method: 'GET', url: '/projects' })).json<
+        Array<{ id: string; sandboxUpdate: SandboxUpdateStatus }>
+      >();
+      const byId = new Map(overview.map((project) => [project.id, project.sandboxUpdate]));
+      expect(byId.get('p-queued')?.progress).toEqual({
+        phase: 'queued',
+        ahead: 2,
+        since: '2026-12-21T20:55:00.000Z',
+      });
+      expect(byId.get('p-queued')?.selfRepair).toBe('converging');
+      expect(byId.get('p-idle')?.progress).toBeUndefined();
+    } finally {
+      await server.close();
     }
   });
 });

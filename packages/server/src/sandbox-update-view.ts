@@ -67,8 +67,22 @@ export function createSandboxUpdateView(deps: Pick<ServerDeps, 'provisioner'>) {
       status.state === 'available' &&
       durable?.reasons.length &&
       durable.reasons.every((reason) => reason === 'dev_server' || reason === 'preview');
+    // Only for a gap that exists: a current sandbox has nothing to report.
+    const progress =
+      status.state === 'current'
+        ? undefined
+        : deps.provisioner?.sandboxUpdateProgress?.().get(project.id);
     status = {
       ...status,
+      ...(progress
+        ? {
+            progress: {
+              phase: progress.phase,
+              ahead: progress.ahead,
+              since: new Date(progress.since).toISOString(),
+            },
+          }
+        : {}),
       ...(scheduledTonight ? { scheduledTonight: true } : {}),
       ...(blocked && durable && Date.now() - durable.since >= 24 * 60 * 60_000
         ? { overdue: true }
