@@ -24,6 +24,15 @@ export const CODE_REVIEW_AWAITING_DECISION: readonly CodeReviewState[] = [
   'disputed',
   'round_limit',
 ];
+/**
+ * States a person may pass. A failed review waits for nobody — the agent runs
+ * it again — but a review this Server cannot complete would otherwise hold the
+ * head for good, so a person may let it go as it is.
+ */
+export const CODE_REVIEW_PASSABLE: readonly CodeReviewState[] = [
+  ...CODE_REVIEW_AWAITING_DECISION,
+  'failed',
+];
 
 /** A review the Server ran, or is running, for `baseSha..headSha` of a branch. */
 export interface CodeReview {
@@ -244,8 +253,11 @@ export class CodeReviewStore {
   }
 
   /**
-   * A person passes a disputed review or one at its round limit. Secret-scan
-   * findings can never be overridden: a pushed secret cannot be taken back.
+   * A person passes a disputed review, one at its round limit or one that
+   * failed. Secret-scan findings can never be overridden: a pushed secret
+   * cannot be taken back. A failed review does not hold off the next run, so
+   * it is passed only while no later review of the same commit exists: a stale
+   * card must not clear a commit a later review found a secret in.
    */
   async override(
     id: string,
@@ -255,8 +267,25 @@ export class CodeReviewStore {
       .updateTable('code_reviews')
       .set({ state: 'overridden', overridden_by: by.userId, override_reason: by.reason })
       .where('id', '=', id)
-      .where('state', 'in', ['disputed', 'round_limit'])
+      .where('state', 'in', [...CODE_REVIEW_PASSABLE])
       .where(sql<boolean>`secret_findings = '[]'::jsonb`)
+      .where((eb) =>
+        eb.or([
+          eb('state', '!=', 'failed'),
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('code_reviews as later')
+                .select('later.id')
+                .whereRef('later.project_id', '=', 'code_reviews.project_id')
+                .whereRef('later.repository_id', '=', 'code_reviews.repository_id')
+                .whereRef('later.head_sha', '=', 'code_reviews.head_sha')
+                .whereRef('later.id', '!=', 'code_reviews.id')
+                .whereRef('later.started_at', '>=', 'code_reviews.started_at'),
+            ),
+          ),
+        ]),
+      )
       .returningAll()
       .executeTakeFirst();
     return row ? toReview(row) : undefined;
@@ -360,6 +389,22 @@ export class CodeReviewStore {
       .where('repository_id', '=', repositoryId)
       .where('head_sha', 'in', [...headSha])
       .where('state', 'in', [...CODE_REVIEW_CLEARED])
+      // A later review of the same commit that found a secret outweighs any
+      // earlier clearance: a pushed secret cannot be taken back.
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('code_reviews as later')
+              .select('later.id')
+              .whereRef('later.project_id', '=', 'code_reviews.project_id')
+              .whereRef('later.repository_id', '=', 'code_reviews.repository_id')
+              .whereRef('later.head_sha', '=', 'code_reviews.head_sha')
+              .where('later.state', '=', 'secrets_found')
+              .whereRef('later.started_at', '>=', 'code_reviews.started_at'),
+          ),
+        ),
+      )
       .execute();
     return new Set(rows.map((row) => row.head_sha));
   }

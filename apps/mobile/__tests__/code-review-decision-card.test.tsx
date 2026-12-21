@@ -111,3 +111,38 @@ it('shows nothing for a review that waits for no one', async () => {
   expect(screen.queryByText('Review dispute')).toBeNull();
   expect(screen.queryByText('Review limit reached')).toBeNull();
 });
+
+it('offers to pass a review that could not run, without sending it back', async () => {
+  const failed = {
+    ...review('failed'),
+    findings: [],
+    triage: [],
+    error: 'could not export the reviewed tree',
+  };
+  const pass = jest.fn().mockResolvedValue({ ...failed, state: 'overridden' });
+  const anotherRound = jest.fn();
+  const client = { codeReviews: { anotherRound, pass } } as unknown as VerityClient;
+  await render(
+    <CodeReviewDecisionCard
+      client={client}
+      sessionId="s"
+      projectId="p"
+      review={failed}
+      onDecided={jest.fn()}
+    />,
+  );
+  await screen.findByText('Review could not run');
+  expect(
+    screen.getByText('Error, may quote the branch: “could not export the reviewed tree”'),
+  ).toBeTruthy();
+  // Running it again is the agent's own next step, not the person's.
+  expect(screen.queryByRole('button', { name: 'Allow one more round' })).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Pass without review · Face ID' }));
+  await waitFor(() => expect(pass).toHaveBeenCalled());
+  expect(pass.mock.calls[0][2].statement).toMatchObject({
+    reviewId: failed.id,
+    headSha: 'a'.repeat(40),
+    decision: 'pass',
+  });
+  expect(anotherRound).not.toHaveBeenCalled();
+});

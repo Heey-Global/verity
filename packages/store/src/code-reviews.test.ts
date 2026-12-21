@@ -161,10 +161,50 @@ it('finds a review only for the exact range it saw', async () => {
   ).toBeUndefined();
 });
 
-it('takes no triage for a review that failed, and no person passes plain changes', async () => {
+it('lets a person pass a review that failed, but takes no triage for it', async () => {
   const failed = await ctx.store.codeReviews.start(start());
   await ctx.store.codeReviews.finish(failed.id, { state: 'failed', error: 'provider down' });
   expect(await ctx.store.codeReviews.triage(failed.id, [])).toBeUndefined();
+  // A review this Server cannot complete would hold the head for good otherwise.
+  expect(
+    await ctx.store.codeReviews.override(failed.id, { userId: 'u', reason: 'Passed' }),
+  ).toMatchObject({ state: 'overridden', overriddenBy: 'u' });
+  expect(await ctx.store.codeReviews.clearedHeads('p', 'default:p', [failed.headSha])).toEqual(
+    new Set([failed.headSha]),
+  );
+});
+
+it('passes a failed review only while no later review of its commit exists', async () => {
+  const reviews = ctx.store.codeReviews;
+  const failed = await reviews.start(start());
+  await reviews.finish(failed.id, { state: 'failed', error: 'export failed' });
+  // The agent ran it again, and this time the secret scan matched.
+  const later = await reviews.start(start());
+  await reviews.finish(later.id, {
+    state: 'secrets_found',
+    secretFindings: [{ rule: 'github-pat', file: '.env', line: 1, commit: later.headSha }],
+  });
+  // A card still showing the failed run must not clear the commit.
+  expect(await reviews.override(failed.id, { userId: 'u', reason: 'Passed' })).toBeUndefined();
+  expect(await reviews.clearedHeads('p', 'default:p', [failed.headSha])).toEqual(new Set());
+});
+
+it('clears no commit a later review found a secret in', async () => {
+  const reviews = ctx.store.codeReviews;
+  const passed = await reviews.start(start());
+  await reviews.finish(passed.id, { state: 'passed' });
+  expect(await reviews.clearedHeads('p', 'default:p', [passed.headSha])).toEqual(
+    new Set([passed.headSha]),
+  );
+  const later = await reviews.start(start());
+  await reviews.finish(later.id, {
+    state: 'secrets_found',
+    secretFindings: [{ rule: 'github-pat', file: '.env', line: 1, commit: later.headSha }],
+  });
+  expect(await reviews.clearedHeads('p', 'default:p', [passed.headSha])).toEqual(new Set());
+});
+
+it('lets no person pass plain changes', async () => {
   const changes = await ctx.store.codeReviews.start(start({ headSha: 'f'.repeat(40) }));
   await ctx.store.codeReviews.finish(changes.id, { state: 'changes_requested', findings: [high] });
   // Requested changes are the agent's to fix or decline, not a person's to wave through.

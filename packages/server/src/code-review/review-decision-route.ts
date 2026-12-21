@@ -2,7 +2,12 @@ import {
   DEVICE_APPROVAL_CLOCK_SKEW_SECONDS,
   deviceSignedApprovalSchema,
 } from '@verity/secret-contracts';
-import { CODE_REVIEW_AWAITING_DECISION, type CodeReview, type EventStore } from '@verity/store';
+import {
+  CODE_REVIEW_AWAITING_DECISION,
+  CODE_REVIEW_PASSABLE,
+  type CodeReview,
+  type EventStore,
+} from '@verity/store';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { signedBy } from '../device-approval-signature.js';
@@ -53,7 +58,8 @@ export interface CodeReviewSessionRouteDeps {
 
 /**
  * The app's side of the Server's code review: the session's newest receipt, and a
- * person's decision on one that waits for them — a dispute or the round limit.
+ * person's decision on one that waits for them — a dispute or the round limit —
+ * or on one that failed, which a person may pass.
  * Read and Code access are checked centrally (paired-route-policy.ts).
  */
 export function registerCodeReviewSessionRoutes(
@@ -79,8 +85,16 @@ export function registerCodeReviewSessionRoutes(
     const review = await deps.store.codeReviews.get(reviewId);
     if (!session || !review || review.sessionId !== sessionId)
       return reply.code(404).send({ error: 'review not found' });
-    if (!CODE_REVIEW_AWAITING_DECISION.includes(review.state))
+    // A failed review waits for nobody, but a person may pass it: one this Server
+    // cannot complete would otherwise hold the head for good. Another round of it
+    // is simply the agent's next run.
+    const passable =
+      body.data.decision === 'pass'
+        ? CODE_REVIEW_PASSABLE.includes(review.state)
+        : CODE_REVIEW_AWAITING_DECISION.includes(review.state);
+    if (!passable)
       return reply.code(409).send({ error: 'This review does not wait for a decision.' });
+    const failed = review.state === 'failed';
     const userId = viewerId(request);
 
     let decided: CodeReview | undefined;
@@ -123,17 +137,26 @@ export function registerCodeReviewSessionRoutes(
         return reply.code(403).send({ error: 'Approve with one of your registered devices.' });
       decided = await deps.store.codeReviews.override(reviewId, {
         userId,
-        reason: 'Passed in the Verity app',
+        reason: failed
+          ? 'Passed in the Verity app without a completed review'
+          : 'Passed in the Verity app',
       });
     }
-    // Decided meanwhile by someone else: the receipt as it is now.
-    if (!decided) return reply.code(409).send({ error: 'This review was decided meanwhile.' });
+    // Decided meanwhile by someone else, or a failed run a later one replaced.
+    if (!decided)
+      return reply.code(409).send({
+        error: failed
+          ? 'A later review of this commit replaced this one.'
+          : 'This review was decided meanwhile.',
+      });
     deps.changed(sessionId);
     await deps
       .notice(
         sessionId,
         decided.state === 'overridden'
-          ? `A person passed the code review of ${decided.branch}. Run \`verity review mark\`, then push.`
+          ? failed
+            ? `A person passed ${decided.branch} at ${decided.headSha.slice(0, 12)} although its code review could not complete. Run \`verity review mark\`, then push; a later commit needs a review again.`
+            : `A person passed the code review of ${decided.branch}. Run \`verity review mark\`, then push.`
           : `A person sent the code review of ${decided.branch} back: fix the findings, commit, and run \`verity review run\` again.`,
       )
       .catch(() => undefined);

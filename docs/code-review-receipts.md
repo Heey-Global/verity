@@ -32,7 +32,8 @@ one. The app's display follows in a later change.
 - `secrets_found` — the secret scan matched. No triage and no person can clear
   it: a pushed secret cannot be taken back.
 - `failed` — the review could not run; reviews a stopped Server left running
-  end in this state.
+  end in this state. The agent runs it again; a person may also pass it, so a
+  review the Server cannot complete never holds a commit for good.
 
 The agent's triage is recorded on the receipt but never changes its state:
 only the reviewer's next round and a person's decision do, so an agent cannot
@@ -66,9 +67,13 @@ reached from, the agent's sandbox (`packages/server/src/code-review/`).
    with the allowlist of the default branch's commit. The tree is read object
    by object and the diff forced to text, with git's settings forced through
    its environment, so neither the clone's config nor its `.gitattributes` can
-   hide a file from the review. No git transport is allowed at all, so a
-   promisor remote the clone's config names cannot run a command of its own. The secret scan reads the patch forced to text
-   too, without the branch's converters. The export confirms the Server's merge
+   hide a file from the review. The sandbox writes the clone with umask 077,
+   so the container reads it as the clone's owner: it starts as root with only
+   the capabilities to hand its scratch to that identity, drop into it and take
+   the copy back, and none that bypasses file permissions. No git transport is
+   allowed at all, so a promisor remote the clone's config names cannot run a
+   command of its own. The secret scan reads the patch forced to text too,
+   without the branch's converters. The export confirms the Server's merge
    base with grafts and replace objects switched off, refuses an empty range,
    and stops at 1 GiB of files or a 64 MiB diff. Every object it reads — the
    exported tree, the base tree, the range's history and the allowlist files —
@@ -144,13 +149,19 @@ changes) and decides with
   receipt and its reviewed commit, signed by one of the person's own registered
   devices. The Server checks the signature itself, against the Safe's device
   registry, since it is the Server that holds the receipt. A review with a
-  secret match cannot be passed.
+  secret match cannot be passed. A `failed` review can be passed the same way,
+  but not sent back: its next round is the agent's own next run. Passing it
+  lets exactly that commit through without a Server review or secret scan, so
+  only the sandbox's own scan and CI check it. It is passed only while no later
+  review of the same commit exists, and a commit a later review found a secret
+  in counts as cleared by no earlier receipt.
 
 Either way the agent gets a notice in the session telling it what to run next.
 The app shows the review in the session's progress bar (docs/session-progress.md)
 and pins a card for a review that waits for a person with Code: *Fix it* or
 *Allow one more round* send it back, *Agent is right* or *Pass as is* pass it
-with Face ID. Sandboxes get `VERITY_PROJECT_REVIEW_URL`, which the spawn broker
+with Face ID. A review that could not run gets an unpinned card with its error
+and *Pass without review*. Sandboxes get `VERITY_PROJECT_REVIEW_URL`, which the spawn broker
 hands to the agent, so `verity review run` uses the Server's review wherever
 the Server offers one.
 

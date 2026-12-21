@@ -553,6 +553,7 @@ export {
 export type { PublicPreviewShareTransitionPatch } from './preview-shares.js';
 export {
   CODE_REVIEW_AWAITING_DECISION,
+  CODE_REVIEW_PASSABLE,
   CODE_REVIEW_CLEARED,
   CodeReviewRunningError,
   CodeReviewAwaitingDecisionError,
