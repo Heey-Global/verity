@@ -142,7 +142,11 @@ it('reads durable project selections after restart and drops only hidden project
       });
       await ctx.db
         .updateTable('projects')
-        .set({ image_ref: ref, image_override_ref: 'verity-devc-other-repo:chosen' })
+        .set({
+          state: 'active',
+          image_ref: ref,
+          image_override_ref: 'verity-devc-other-repo:chosen',
+        })
         .where('id', '=', id)
         .execute();
     }
@@ -198,6 +202,64 @@ it('does not pin a sleeping default selection after container retirement, but ke
     await createProjectImageReferences(ctx.db).withSnapshot(async (held) => {
       expect(held.refs.has(ref)).toBe(false);
       expect(held.refs.has('private.example/pinned:chosen')).toBe(true);
+    });
+  } finally {
+    await ctx.close();
+  }
+});
+
+// A project without a sandbox, or whose start failed, used to pin its last image
+// forever: `image_ref` is never cleared, and no container used the image.
+it.each(['absent', 'failed'])(
+  'does not pin the last selection of an %s project, but keeps overrides',
+  async (state) => {
+    const ctx = await createTestDb();
+    try {
+      for (const [id, chosen] of [
+        ['plain', null],
+        ['overridden', 'private.example/pinned:chosen'],
+      ] as const) {
+        await ctx.store.upsertProject({
+          id,
+          owner: 'org',
+          repo: id,
+          containerName: `verity-${id}`,
+          state: 'absent',
+        });
+        await ctx.db
+          .updateTable('projects')
+          .set({ state, image_ref: `${ref}-${id}`, image_override_ref: chosen })
+          .where('id', '=', id)
+          .execute();
+      }
+      await createProjectImageReferences(ctx.db).withSnapshot(async (held) => {
+        expect(held.refs.has(`${ref}-plain`)).toBe(false);
+        expect(held.refs.has(`${ref}-overridden`)).toBe(false);
+        expect(held.refs.has('private.example/pinned:chosen')).toBe(true);
+      });
+    } finally {
+      await ctx.close();
+    }
+  },
+);
+
+it('still pins the selection of a project whose sandbox exists', async () => {
+  const ctx = await createTestDb();
+  try {
+    await ctx.store.upsertProject({
+      id: 'running',
+      owner: 'org',
+      repo: 'running',
+      containerName: 'verity-running',
+      state: 'absent',
+    });
+    await ctx.db
+      .updateTable('projects')
+      .set({ state: 'active', image_ref: ref })
+      .where('id', '=', 'running')
+      .execute();
+    await createProjectImageReferences(ctx.db).withSnapshot(async (held) => {
+      expect(held.refs.has(ref)).toBe(true);
     });
   } finally {
     await ctx.close();
