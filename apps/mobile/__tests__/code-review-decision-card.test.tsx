@@ -132,7 +132,9 @@ it('offers to pass a review that could not run, without sending it back', async 
     />,
   );
   await screen.findByText('Review could not run');
-  expect(screen.getByText('could not export the reviewed tree')).toBeTruthy();
+  expect(
+    screen.getByText('Error, may quote the branch: “could not export the reviewed tree”'),
+  ).toBeTruthy();
   // Running it again is the agent's own next step, not the person's.
   expect(screen.queryByRole('button', { name: 'Allow one more round' })).toBeNull();
   await fireEvent.press(screen.getByRole('button', { name: 'Pass without review · Face ID' }));

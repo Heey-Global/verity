@@ -138,8 +138,9 @@ export function CodeReviewDecisionCard({
           </View>
         ))}
         {failed && waiting.error ? (
+          // Quoted, never vouched for: the error can echo text from the branch itself.
           <Text variant="bodySmall" tone="muted" numberOfLines={4}>
-            {waiting.error}
+            Error, may quote the branch: “{waiting.error}”
           </Text>
         ) : null}
         <ApprovalNote>

@@ -300,6 +300,9 @@ export_step() {
   case "$format" in sha1 | sha256) ;; *) fail 'unknown object format' ;; esac
   "$GIT" init -q --object-format="$format" "$private" || fail 'could not prepare the review copy'
   if [ "${#as_owner[@]}" -gt 0 ]; then
+    # The owner walks into both volumes (root's, so no capability is needed) and
+    # writes only the two directories handed to it.
+    chmod 0755 "$OUT" "$SCRATCH" || fail 'could not prepare the review copy'
     chown -R "$owner:$owner" "$private" "$OUT/src" || fail 'could not prepare the review copy'
   fi
   # 022, so root can walk what the owner writes when it takes it back.
