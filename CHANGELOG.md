@@ -6,6 +6,47 @@
 
 - **web:** Include the CSS-variable theme tint fix in the Server image so the bundled `/app/` client starts without a `tint()` error. Native hex color output is unchanged ([#1582](https://github.com/Heey-Global/verity/pull/1582)).
 
+## [4.134.0](https://github.com/Heey-Global/verity/compare/v4.133.0...v4.134.0) (2026-12-21)
+
+
+### Features
+
+* **mobile:** show session progress in one bar above the composer ([#3598](https://github.com/Heey-Global/verity/issues/3598)) ([9ff31af](https://github.com/Heey-Global/verity/commit/9ff31afc3e011c6e02521bd6a5fe8a97c5ae9682))
+* **mobile:** show the server code review and decide it with Face ID ([#3616](https://github.com/Heey-Global/verity/issues/3616)) ([a170b2c](https://github.com/Heey-Global/verity/commit/a170b2c870b80161fea4eb5bbc68ed60eaa39999))
+* **server:** let a person decide a code review that waits for them ([#3613](https://github.com/Heey-Global/verity/issues/3613)) ([ee9a854](https://github.com/Heey-Global/verity/commit/ee9a8543d47465570da8669fde7076ac58d87875))
+* **server:** review branches on the server with receipts and rounds ([#3601](https://github.com/Heey-Global/verity/issues/3601)) ([700aeee](https://github.com/Heey-Global/verity/commit/700aeee60929786cf76304f63f0ed45fd6c568b3))
+* **server:** run code reviews in isolated containers ([#3600](https://github.com/Heey-Global/verity/issues/3600)) ([2dfdf3a](https://github.com/Heey-Global/verity/commit/2dfdf3ad20178013ac66ed6a51cd4f04f6b07003))
+* **storage:** track cleanup progress, inventory growth and estimated build shortfalls ([#3583](https://github.com/Heey-Global/verity/issues/3583)) ([626655f](https://github.com/Heey-Global/verity/commit/626655f2a08a7889220b87c5866f048dcf813178))
+* **store:** record code review receipts ([#3599](https://github.com/Heey-Global/verity/issues/3599)) ([56d921c](https://github.com/Heey-Global/verity/commit/56d921cf9e315cd7bba8a5c966e003bf34a71cd6))
+
+
+### Bug Fixes
+
+* **agent-seed:** take secret-scan allowlists from the default branch ([#3580](https://github.com/Heey-Global/verity/issues/3580)) ([787449a](https://github.com/Heey-Global/verity/commit/787449ae2232775ec9b33a92843db440995d797f))
+* **assistant:** keep handoff approvals in the Verity panel ([#3597](https://github.com/Heey-Global/verity/issues/3597)) ([fffe3d3](https://github.com/Heey-Global/verity/commit/fffe3d35e680990d40182789d2f5aa22975bcede))
+* **ci:** run the secret-scan suites against the real gitleaks ([#3582](https://github.com/Heey-Global/verity/issues/3582)) ([f022012](https://github.com/Heey-Global/verity/commit/f022012b6e2548935a02ed387b86408c198b5e0b))
+* **deps:** update agent clis ([#3590](https://github.com/Heey-Global/verity/issues/3590)) ([480c88a](https://github.com/Heey-Global/verity/commit/480c88aa614e4ccbd58715287653ce8ac5efb465))
+* **deps:** update agent clis ([#3606](https://github.com/Heey-Global/verity/issues/3606)) ([fd78b65](https://github.com/Heey-Global/verity/commit/fd78b65d91608ec503cba81e3a49a5dfa752a671))
+* **deps:** update dependency @devcontainers/cli to v0.93.0 ([#3592](https://github.com/Heey-Global/verity/issues/3592)) ([938f0c0](https://github.com/Heey-Global/verity/commit/938f0c09f1d9039290489b3b4104ca5cd4c011eb))
+* **deps:** update dependency @modelcontextprotocol/ext-apps to v2.2.0 ([#3593](https://github.com/Heey-Global/verity/issues/3593)) ([f80bf52](https://github.com/Heey-Global/verity/commit/f80bf5244445845f86aa547496dca114e29f22d3))
+* **deps:** update dependency kysely to v0.29.10 ([#3607](https://github.com/Heey-Global/verity/issues/3607)) ([d78f138](https://github.com/Heey-Global/verity/commit/d78f13876d6aeee553bd849c21151e68923c2ffc))
+* **deps:** update dependency sanitize-html to v2.19.0 ([#3594](https://github.com/Heey-Global/verity/issues/3594)) ([016874d](https://github.com/Heey-Global/verity/commit/016874da49bf30c73076180f5a002284dc29c76b))
+* **deps:** update dependency ws to v8.23.3 ([#3591](https://github.com/Heey-Global/verity/issues/3591)) ([39ff750](https://github.com/Heey-Global/verity/commit/39ff750c11add79cb9126e6abd5022c823bf4d46))
+* **deps:** update gvisor runtime to v20261214 ([#3595](https://github.com/Heey-Global/verity/issues/3595)) ([04142df](https://github.com/Heey-Global/verity/commit/04142df1e515e49dec86ca100c9886996ae2b6ca))
+* **deps:** update matrix-rust-sdk to v0.21.0 ([#3610](https://github.com/Heey-Global/verity/issues/3610)) ([587b4a3](https://github.com/Heey-Global/verity/commit/587b4a38af47d67e986bd92ba293717fe1b4a203))
+* **deps:** wait while central dependency preparation makes progress ([#3575](https://github.com/Heey-Global/verity/issues/3575)) ([50b3033](https://github.com/Heey-Global/verity/commit/50b3033978928601ad4bdead0d8ebfe54d139791))
+* **docker:** stop absent and failed projects from pinning their last image ([#3617](https://github.com/Heey-Global/verity/issues/3617)) ([08edd1c](https://github.com/Heey-Global/verity/commit/08edd1c43d6879fdcbfb5cf82b964a969be81a25))
+* **projects:** delete projects for good, with their knowledge and data ([#3569](https://github.com/Heey-Global/verity/issues/3569)) ([72f7cfa](https://github.com/Heey-Global/verity/commit/72f7cfaf249d778c8ab98a3ed1a8eb42784e379b))
+* **renovate:** release every security update ([#3581](https://github.com/Heey-Global/verity/issues/3581)) ([8bbd4a3](https://github.com/Heey-Global/verity/commit/8bbd4a3c7e5ce413c2591545adc767269606ef00))
+* **sandbox:** finish a session home deletion that an earlier attempt handed to the agent ([#3614](https://github.com/Heey-Global/verity/issues/3614)) ([d8efae6](https://github.com/Heey-Global/verity/commit/d8efae69247394a38a1d86b9f46143c86bc114e0))
+* **sandbox:** update sleeping project containers ([#3578](https://github.com/Heey-Global/verity/issues/3578)) ([4e62d26](https://github.com/Heey-Global/verity/commit/4e62d26b0aed58e31311a3a495c1347608f392ac))
+* **server:** log a relay reconcile failure during the startup handoff once ([#3574](https://github.com/Heey-Global/verity/issues/3574)) ([3d99a3f](https://github.com/Heey-Global/verity/commit/3d99a3fbb58f3778f75ec23c0b9ca1b5b81667da))
+
+
+### Performance Improvements
+
+* **server:** reuse one query container per sleeping project for git reads ([#3576](https://github.com/Heey-Global/verity/issues/3576)) ([5c81b09](https://github.com/Heey-Global/verity/commit/5c81b09e5cb3be97efc01bf0ab50ad04aee47aea))
+
 ## [4.133.0](https://github.com/Heey-Global/verity/compare/v4.132.1...v4.133.0) (2026-12-19)
 
 
