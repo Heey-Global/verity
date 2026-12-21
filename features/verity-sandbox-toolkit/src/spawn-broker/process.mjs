@@ -337,6 +337,25 @@ export function brokerSocketOwnership(options) {
   };
 }
 
+/**
+ * Whether lstat metadata shows a session home that removeKnowledgeIsolation's
+ * fallback handed to the agent for removal. Nothing else produces that state:
+ * prepareSessionHome makes every home broker-owned before it writes a legacy
+ * manifest, the agent cannot change ownership, and the broker-owned 0755
+ * session-homes parent keeps the agent from putting its own directory in
+ * place. The fallback runs only after the legacy native state was purged. The
+ * production broker lacks DAC_OVERRIDE, so once it handed the home over it can
+ * no longer traverse it; a broker running as the agent never loses access.
+ */
+export function sessionHomeHandedOver(metadata, brokerUid, agentUid) {
+  return (
+    metadata.isDirectory() &&
+    !metadata.isSymbolicLink() &&
+    brokerUid !== agentUid &&
+    metadata.uid === agentUid
+  );
+}
+
 async function readConnectorUrl(path, expectedUid) {
   try {
     const stats = await lstat(path);
@@ -610,9 +629,22 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             const lease = await lockSessionHome(home, options);
             try {
               const manifest = await readFile(join(home, '.legacy-opencode.json'), 'utf8').catch(
-                (error) => {
+                async (error) => {
                   if (error.code === 'ENOENT') return undefined;
-                  throw error;
+                  // removeKnowledgeIsolation's fallback hands the home to the agent
+                  // (0700) when the broker cannot remove it, and runs only after the
+                  // purge below succeeded. When that removal was interrupted, the
+                  // broker can no longer traverse the home: refusing here would fail
+                  // every retry, and with it every Sandbox start, on a purge that is
+                  // already done.
+                  if (error.code !== 'EACCES') throw error;
+                  const metadata = await lstat(home).catch(() => undefined);
+                  if (
+                    metadata === undefined ||
+                    !sessionHomeHandedOver(metadata, process.getuid(), identity.uid)
+                  )
+                    throw error;
+                  return undefined;
                 },
               );
               if (manifest)

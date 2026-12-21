@@ -63,6 +63,7 @@ export {
   probeAgentSpawnBroker,
   resetProcessTreeWarnings,
   runAgentSpawnBroker,
+  sessionHomeHandedOver,
   stopAgentProcessGroup,
   validateRunnerRuntimeStats,
 } from './process.mjs';

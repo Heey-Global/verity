@@ -539,6 +539,9 @@ function brokerSocketOwnership(options) {
     mode: rootBroker ? 432 : 384
   };
 }
+function sessionHomeHandedOver(metadata2, brokerUid, agentUid) {
+  return metadata2.isDirectory() && !metadata2.isSymbolicLink() && brokerUid !== agentUid && metadata2.uid === agentUid;
+}
 async function readConnectorUrl(path, expectedUid) {
   try {
     const stats = await lstat2(path);
@@ -758,9 +761,13 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             const lease = await lockSessionHome(home, options);
             try {
               const manifest = await readFile2(join3(home, ".legacy-opencode.json"), "utf8").catch(
-                (error) => {
+                async (error) => {
                   if (error.code === "ENOENT") return void 0;
-                  throw error;
+                  if (error.code !== "EACCES") throw error;
+                  const metadata2 = await lstat2(home).catch(() => void 0);
+                  if (metadata2 === void 0 || !sessionHomeHandedOver(metadata2, process.getuid(), identity2.uid))
+                    throw error;
+                  return void 0;
                 }
               );
               if (manifest)
@@ -3902,6 +3909,7 @@ export {
   runAgentSpawnBroker,
   runnerEgressReadiness,
   runnerStackHealth,
+  sessionHomeHandedOver,
   sessionHomePath,
   stopAgentProcessGroup,
   trustedCliEgressProxyEnv,
