@@ -262,6 +262,28 @@ export class CodeReviewStore {
     return row ? toReview(row) : undefined;
   }
 
+  /**
+   * A person sends a review that waits for them back to the agent: the findings
+   * stand, and the branch gets another round — one past the limit, when it was
+   * the limit. Recorded with the person, like a pass.
+   */
+  async reopen(id: string, by: { userId: string }): Promise<CodeReview | undefined> {
+    const row = await this.db
+      .updateTable('code_reviews')
+      .set({
+        state: 'changes_requested',
+        overridden_by: by.userId,
+        override_reason: null,
+        // The person sided with the reviewer: earlier declines no longer stand.
+        triage: '[]',
+      })
+      .where('id', '=', id)
+      .where('state', 'in', [...CODE_REVIEW_AWAITING_DECISION])
+      .returningAll()
+      .executeTakeFirst();
+    return row ? toReview(row) : undefined;
+  }
+
   async get(id: string): Promise<CodeReview | undefined> {
     const row = await this.db
       .selectFrom('code_reviews')

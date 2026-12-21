@@ -73,7 +73,9 @@ function store() {
       },
       triage: async (id: string, triage: CodeReview['triage']) => {
         const row = rows.find((entry) => entry.id === id);
-        if (row && ['passed', 'changes_requested'].includes(row.state)) row.triage = triage;
+        // Like the store: only a review the agent can still answer takes triage.
+        if (!row || !['passed', 'changes_requested'].includes(row.state)) return undefined;
+        row.triage = triage;
         return row;
       },
       get: async (id: string) => rows.find((row) => row.id === id),
@@ -313,6 +315,12 @@ describe('CodeReviewService', () => {
       { findingId: 'F9', verdict: 'declined' },
     ]);
     expect(receipts.rows[0]?.triage).toEqual([{ findingId: 'F1', verdict: 'accepted' }]);
+    // A review a person passed takes no triage, yet mark still answers with it.
+    const passedRow = receipts.rows[0]!;
+    const before = passedRow.state;
+    passedRow.state = 'overridden';
+    expect(await svc.mark('s', id, [])).toMatchObject({ state: 'overridden' });
+    passedRow.state = before;
     // A later mark adds to the triage and never erases what was reported.
     await svc.mark('s', id, []);
     expect(receipts.rows[0]?.triage).toEqual([{ findingId: 'F1', verdict: 'accepted' }]);

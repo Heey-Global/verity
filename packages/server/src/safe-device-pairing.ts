@@ -1,8 +1,7 @@
-import { createHash, randomBytes, verify } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 import {
   DEVICE_PAIRING_MAX_SECONDS,
-  deviceApprovalSigningText,
   devicePairingApprovalSchema,
   devicePairingCommitmentPreimage,
   devicePairingIdSchema,
@@ -10,11 +9,11 @@ import {
   devicePairingRevealSchema,
   devicePairingStartSchema,
   type DevicePairing,
-  type DeviceSignedApproval,
 } from '@verity/secret-contracts';
 import type { EventStore } from '@verity/store';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 
+import { signedBy } from './device-approval-signature.js';
 import type { PushSender } from './push-sender.js';
 import type { SafeApprovalDeviceClient } from './safe-approval-device-routes.js';
 
@@ -55,31 +54,6 @@ const NOTIFY_INTERVAL_MS = 30_000;
 
 function sha256(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
-/** Whether `approval` is signed by the raw P-256 point `publicKey`, as the Safe checks it. */
-function signedBy(publicKey: string, approval: DeviceSignedApproval): boolean {
-  const raw = Buffer.from(publicKey, 'base64url');
-  if (raw.length !== 65 || raw[0] !== 4) return false;
-  try {
-    return verify(
-      'sha256',
-      Buffer.from(deviceApprovalSigningText(approval.statement)),
-      {
-        key: {
-          kty: 'EC',
-          crv: 'P-256',
-          x: raw.subarray(1, 33).toString('base64url'),
-          y: raw.subarray(33).toString('base64url'),
-        },
-        format: 'jwk',
-        dsaEncoding: 'ieee-p1363',
-      },
-      Buffer.from(approval.signature, 'base64url'),
-    );
-  } catch {
-    return false;
-  }
 }
 
 export function installSafeDevicePairing(app: FastifyInstance, deps: SafeDevicePairingDeps) {

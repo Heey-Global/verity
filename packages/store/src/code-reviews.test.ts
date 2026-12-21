@@ -275,3 +275,23 @@ it('keeps the diff size a review reports, and leaves it when none is given', asy
   await reviews.finish(unsized.id, { state: 'failed', error: 'x' });
   expect((await reviews.get(unsized.id))?.diffBytes).toBe(7);
 });
+
+it('sends a waiting review back for another round, recorded with the person', async () => {
+  const reviews = ctx.store.codeReviews;
+  const review = await reviews.start(start({ branch: 'feat/back' }));
+  await reviews.finish(review.id, {
+    state: 'round_limit',
+    findings: [high],
+  });
+  expect(await reviews.reopen(review.id, { userId: 'u' })).toMatchObject({
+    state: 'changes_requested',
+    overriddenBy: 'u',
+    triage: [],
+  });
+  // The branch continues with the next round, past the limit that stopped it.
+  const next = await reviews.start(start({ branch: 'feat/back', headSha: 'e'.repeat(40) }));
+  expect(next).toMatchObject({ round: 2, previousId: review.id });
+  // Only a review that waits for a person can be sent back.
+  await reviews.finish(next.id, { state: 'passed' });
+  expect(await reviews.reopen(next.id, { userId: 'u' })).toBeUndefined();
+});

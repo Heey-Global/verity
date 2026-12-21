@@ -91,6 +91,16 @@ const resourceRules: ReadonlyMap<string, ResourceRule> = new Map<string, Resourc
     routeScopeKey('GET', '/sessions/:id/branches'),
     { kind: 'session', parameter: 'id', permission: 'read' },
   ],
+  // The Server's code review of the session's branch, and a person's decision on one
+  // that waits for them: deciding takes Code, like the push it releases.
+  [
+    routeScopeKey('GET', '/sessions/:id/code-review'),
+    { kind: 'session', parameter: 'id', permission: 'read' },
+  ],
+  [
+    routeScopeKey('POST', '/sessions/:id/code-review/:reviewId/decision'),
+    { kind: 'session', parameter: 'id', permission: 'code' },
+  ],
   [
     routeScopeKey('GET', '/sessions/:id/events'),
     { kind: 'session', parameter: 'id', permission: 'read' },

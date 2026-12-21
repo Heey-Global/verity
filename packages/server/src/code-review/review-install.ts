@@ -3,6 +3,8 @@ import type { CodeReviewStore } from '@verity/store';
 import type { DockerClient } from '../docker.js';
 import type { ServerContext } from '../server-context.js';
 import { createReviewContext, type ReviewContextDeps } from './review-context.js';
+import { emitSessionEvent } from '../session-event-writer.js';
+import { registerCodeReviewSessionRoutes } from './review-decision-route.js';
 import { registerCodeReviewRoute } from './review-route.js';
 import { CodeReviewService } from './review-service.js';
 
@@ -53,6 +55,8 @@ export function installCodeReview(app: FastifyInstance, ctx: ServerContext): voi
   const { deps } = ctx;
   const runtime = deps.codeReview;
   const docker = runtime?.docker;
+  const changed = (sessionId: string) =>
+    ctx.resources.invalidate(`/sessions/${encodeURIComponent(sessionId)}/code-review`);
   const service =
     runtime &&
     docker?.waitContainer &&
@@ -78,6 +82,7 @@ export function installCodeReview(app: FastifyInstance, ctx: ServerContext): voi
             repositoryFor: deps.projectRepository,
           }),
           timeoutMs: REVIEW_TIMEOUT_MS,
+          changed,
           log: (message, error) => app.log.warn({ err: error }, message),
         })
       : undefined;
@@ -94,5 +99,17 @@ export function installCodeReview(app: FastifyInstance, ctx: ServerContext): voi
     service,
     capabilities: deps.ghTokenCapabilities,
     eventStore: deps.eventStore,
+  });
+  registerCodeReviewSessionRoutes(app, {
+    store: deps.eventStore,
+    devices: deps.safeSecrets?.approvalDevices,
+    changed,
+    notice: async (sessionId, text) => {
+      await emitSessionEvent(deps.eventStore, deps.bus, sessionId, {
+        t: 'notice',
+        text,
+        role: 'agent',
+      });
+    },
   });
 }

@@ -16,7 +16,7 @@ export function liveResourceInterval(path: string): number | undefined {
   if (/^\/projects\/[^/]+\/public-shares$/u.test(p)) return 120_000;
   if (/^\/projects(?:\/[^/]+(?:\/local-shares)?)?$/u.test(p)) return 15_000;
   if (
-    /^\/sessions\/[^/]+\/(?:google-status|branches|links|collaboration|linked-message-approvals|dev-servers|managed-dev-servers(?:\/[^/]+\/logs)?|local-shares|public-static-entries|public-static-directories)$/u.test(
+    /^\/sessions\/[^/]+\/(?:google-status|branches|code-review|links|collaboration|linked-message-approvals|dev-servers|managed-dev-servers(?:\/[^/]+\/logs)?|local-shares|public-static-entries|public-static-directories)$/u.test(
       p,
     )
   )

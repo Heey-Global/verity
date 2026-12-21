@@ -25,10 +25,42 @@ describe('reviewOutcome', () => {
     expect(reviewOutcome({ exported: clean, reviewed: high, round: ROUND_LIMIT }).state).toBe(
       'round_limit',
     );
+    // A person sent the last round back: this one may run past the limit once.
+    const sentBack = {
+      state: 'changes_requested' as const,
+      overriddenBy: 'u',
+      round: ROUND_LIMIT,
+      findings: [],
+      triage: [],
+    };
+    expect(
+      reviewOutcome({ exported: clean, reviewed: high, round: ROUND_LIMIT + 1, previous: sentBack })
+        .state,
+    ).toBe('changes_requested');
+    expect(
+      reviewOutcome({
+        exported: clean,
+        reviewed: high,
+        round: ROUND_LIMIT + 2,
+        previous: { ...sentBack, overriddenBy: null },
+      }).state,
+    ).toBe('round_limit');
+    // A dispute sent back below the limit grants no round beyond it.
+    expect(
+      reviewOutcome({
+        exported: clean,
+        reviewed: high,
+        round: ROUND_LIMIT,
+        previous: { ...sentBack, round: ROUND_LIMIT - 1 },
+      }).state,
+    ).toBe('round_limit');
   });
 
   it('turns a declined HIGH the reviewer raises again into a dispute', () => {
     const previous = {
+      state: 'changes_requested' as const,
+      overriddenBy: null,
+      round: 1,
       findings: [{ id: 'F1', severity: 'HIGH' as const, text: 'retry loop' }],
       triage: [{ findingId: 'F1', verdict: 'declined' as const, reason: 'bounded by 3' }],
     };
