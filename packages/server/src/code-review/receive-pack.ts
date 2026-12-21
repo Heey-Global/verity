@@ -174,7 +174,7 @@ export async function gateReceivePack(
         ref,
         // An annotated tag names its tag object, which no receipt covers.
         ref.startsWith('refs/tags/')
-          ? `no passed Verity review for ${newSha.slice(0, 12)}; annotated tags are refused, push a lightweight tag`
+          ? `no passed Verity review for ${newSha.slice(0, 12)}; tag a reviewed commit, with a lightweight tag`
           : `no passed Verity review for ${newSha.slice(0, 12)}`,
       ]),
   );

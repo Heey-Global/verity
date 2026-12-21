@@ -566,12 +566,14 @@ export function createBrokeredForgeProxy(options: {
               return;
             }
             let forwarded: Buffer | Readable = body;
-            // The adapter's own reading of the request decides what a push is, so
-            // no spelling of the path or body the code host accepts passes unchecked.
+            // The adapter's own reading decides that the request writes code; its
+            // parsed path, that it is a Git push rather than an API write the lock
+            // leaves alone. Adapters accept a push only at that exact path.
             if (
               options.reviewLock !== undefined &&
               auth.action === 'git-write' &&
               inner.method === 'POST' &&
+              new URL(path, `https://${hostname}`).pathname.endsWith('/git-receive-pack') &&
               (await options.reviewLock.applies(binding))
             ) {
               const lock = options.reviewLock;

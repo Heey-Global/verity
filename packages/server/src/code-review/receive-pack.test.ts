@@ -59,7 +59,7 @@ describe('gateReceivePack', () => {
       async () => [b],
     );
     if (!('refuse' in gate)) throw new Error('forwarded an unreviewed tag');
-    expect(gate.refuse.body.toString()).toContain('annotated tags are refused');
+    expect(gate.refuse.body.toString()).toContain('tag a reviewed commit, with a lightweight tag');
   });
 
   it('answers a push with an unreviewed head itself and forwards nothing', async () => {

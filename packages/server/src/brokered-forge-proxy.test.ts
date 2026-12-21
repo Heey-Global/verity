@@ -687,6 +687,16 @@ describe('Review lock on pushes', () => {
     expect(h.received).toEqual([]);
   });
 
+  it('leaves writes through the code host API to the code host', async () => {
+    const reviewLock = lock(true);
+    const h = await harness((_req, res) => res.end('{}'), { reviewLock });
+    const ref = JSON.stringify({ ref: 'refs/heads/feat/y', sha: unreviewed });
+    expect(
+      (await call(h.port, '/repos/acme/app/git/refs', undefined, 'api.github.com', ref)).status,
+    ).toBe(200);
+    expect(reviewLock.unreviewed).not.toHaveBeenCalled();
+  });
+
   it('leaves repositories the lock does not cover, and every read, alone', async () => {
     const reviewLock = lock(false);
     const h = await harness((_req, res) => res.end('ok'), { reviewLock });
