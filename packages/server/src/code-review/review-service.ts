@@ -265,9 +265,10 @@ export class CodeReviewService {
       return {
         ok: false,
         status: 503,
+        // Only a wait that ran out names the outage; without the lock nothing waited.
         error:
           context.unavailable ??
-          transient ??
+          (context.locked ? transient : context.transient) ??
           'This server holds no egress gateway for the sandbox.',
         fallback: true,
       };

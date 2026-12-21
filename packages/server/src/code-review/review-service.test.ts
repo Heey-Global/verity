@@ -297,6 +297,14 @@ describe('CodeReviewService', () => {
       caller,
     );
     expect(exempted).toEqual([head]);
+    // Without the lock a missing gateway falls back at once and says so.
+    expect(
+      await service({ exporter: clean }, { gateway: undefined }, lock).svc.start('s', caller),
+    ).toMatchObject({
+      status: 503,
+      fallback: true,
+      error: 'This server holds no egress gateway for the sandbox.',
+    });
   });
 
   it('refuses without a running sandbox, a review twice at once, and another session', async () => {
