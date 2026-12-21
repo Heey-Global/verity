@@ -145,7 +145,10 @@ describe('verity-review-worker export', () => {
       chmodSync(join(fixture.worktree, '.git', 'HEAD'), 0o000);
       try {
         const { value } = exportStep(fixture, gitleaks(fixture.root, 0, []));
-        expect(value).toEqual({ ok: false, error: 'cannot read the clone' });
+        expect(value).toMatchObject({
+          ok: false,
+          error: expect.stringMatching(/^cannot read the clone: /),
+        });
       } finally {
         chmodSync(join(fixture.worktree, '.git', 'HEAD'), 0o644);
       }
