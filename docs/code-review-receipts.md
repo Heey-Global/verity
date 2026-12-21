@@ -152,7 +152,9 @@ changes) and decides with
   secret match cannot be passed. A `failed` review can be passed the same way,
   but not sent back: its next round is the agent's own next run. Passing it
   lets exactly that commit through without a Server review or secret scan, so
-  only the sandbox's own scan and CI check it.
+  only the sandbox's own scan and CI check it. It is passed only while no later
+  review of the same commit exists, and a commit a later review found a secret
+  in counts as cleared by no earlier receipt.
 
 Either way the agent gets a notice in the session telling it what to run next.
 The app shows the review in the session's progress bar (docs/session-progress.md)

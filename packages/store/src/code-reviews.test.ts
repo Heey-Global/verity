@@ -174,6 +174,36 @@ it('lets a person pass a review that failed, but takes no triage for it', async 
   );
 });
 
+it('passes a failed review only while no later review of its commit exists', async () => {
+  const reviews = ctx.store.codeReviews;
+  const failed = await reviews.start(start());
+  await reviews.finish(failed.id, { state: 'failed', error: 'export failed' });
+  // The agent ran it again, and this time the secret scan matched.
+  const later = await reviews.start(start());
+  await reviews.finish(later.id, {
+    state: 'secrets_found',
+    secretFindings: [{ rule: 'github-pat', file: '.env', line: 1, commit: later.headSha }],
+  });
+  // A card still showing the failed run must not clear the commit.
+  expect(await reviews.override(failed.id, { userId: 'u', reason: 'Passed' })).toBeUndefined();
+  expect(await reviews.clearedHeads('p', 'default:p', [failed.headSha])).toEqual(new Set());
+});
+
+it('clears no commit a later review found a secret in', async () => {
+  const reviews = ctx.store.codeReviews;
+  const passed = await reviews.start(start());
+  await reviews.finish(passed.id, { state: 'passed' });
+  expect(await reviews.clearedHeads('p', 'default:p', [passed.headSha])).toEqual(
+    new Set([passed.headSha]),
+  );
+  const later = await reviews.start(start());
+  await reviews.finish(later.id, {
+    state: 'secrets_found',
+    secretFindings: [{ rule: 'github-pat', file: '.env', line: 1, commit: later.headSha }],
+  });
+  expect(await reviews.clearedHeads('p', 'default:p', [passed.headSha])).toEqual(new Set());
+});
+
 it('lets no person pass plain changes', async () => {
   const changes = await ctx.store.codeReviews.start(start({ headSha: 'f'.repeat(40) }));
   await ctx.store.codeReviews.finish(changes.id, { state: 'changes_requested', findings: [high] });
