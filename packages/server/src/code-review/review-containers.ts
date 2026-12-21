@@ -163,11 +163,14 @@ export function exportSpec(input: ReviewContainersInput): ContainerSpec {
     image: input.base.image,
     name: names.exporter,
     labels: labels(input),
-    // Root, to write the review volume Docker creates root-owned, but without
-    // a single capability: it reads only what the clone lets everyone read.
+    // Root, to write the review volume Docker creates root-owned. The sandbox
+    // writes the clone with umask 077, so the worker reads it as the clone's
+    // owner: enough capability to hand its scratch to that identity, drop into
+    // it and take the copy back, and none that bypasses file permissions.
     user: '0:0',
     network: 'none',
     capDrop: ['ALL'],
+    capAdd: ['SETUID', 'SETGID', 'CHOWN'],
     ...(input.clone.kind === 'volume'
       ? {
           volumeMounts: [

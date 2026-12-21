@@ -100,7 +100,8 @@ describe('review container specs', () => {
     expect(spec.binds).toEqual(['/data/workspaces/p1:/work:ro']);
     expect(spec.env).toBeUndefined();
     expect(spec.capDrop).toEqual(['ALL']);
-    expect(spec.capAdd).toBeUndefined();
+    // It reads the clone as the clone's owner; nothing bypasses file permissions.
+    expect(spec.capAdd).toEqual(['SETUID', 'SETGID', 'CHOWN']);
     expect(spec.user).toBe('0:0');
     expect(spec.command).toContain('c'.repeat(40));
     expect(spec.readOnlyRootfs).toBe(true);

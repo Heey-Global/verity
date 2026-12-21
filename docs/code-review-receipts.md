@@ -66,7 +66,10 @@ reached from, the agent's sandbox (`packages/server/src/code-review/`).
    with the allowlist of the default branch's commit. The tree is read object
    by object and the diff forced to text, with git's settings forced through
    its environment, so neither the clone's config nor its `.gitattributes` can
-   hide a file from the review. No git transport is allowed at all, so a
+   hide a file from the review. The sandbox writes the clone with umask 077,
+   so the container reads it as the clone's owner: it starts as root with only
+   the capabilities to hand its scratch to that identity, drop into it and take
+   the copy back, and none that bypasses file permissions. No git transport is allowed at all, so a
    promisor remote the clone's config names cannot run a command of its own. The secret scan reads the patch forced to text
    too, without the branch's converters. The export confirms the Server's merge
    base with grafts and replace objects switched off, refuses an empty range,

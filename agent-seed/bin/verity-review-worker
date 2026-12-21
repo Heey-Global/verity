@@ -263,11 +263,34 @@ export_step() {
   # On disk, on a volume of the export's own: the copy can hold many objects,
   # more than the container's memory-backed /tmp.
   private="$SCRATCH/repo"
-  format="$("$GIT" -C "$worktree" rev-parse --show-object-format 2>/dev/null || echo sha1)"
+  # The sandbox writes the clone with umask 077: objects, refs and a worktree's
+  # HEAD are readable by their owner only. Run as root, the reading steps take
+  # that owner's identity instead of a capability that bypasses file
+  # permissions; the copy is handed back to root before anything uses it.
+  local as_owner=()
+  if [ "$(id -u)" = 0 ]; then
+    local owner
+    owner="$(stat -c %u "$CLONE" 2>/dev/null)" || fail 'cannot read the clone'
+    [[ "$owner" =~ ^[1-9][0-9]*$ ]] || fail 'the clone has no unprivileged owner'
+    as_owner=(setpriv --reuid="$owner" --regid="$owner" --clear-groups --inh-caps=-all
+      --no-new-privs)
+  fi
+  format="$("${as_owner[@]}" "$GIT" -C "$worktree" rev-parse --show-object-format 2>/dev/null)" ||
+    fail 'cannot read the clone'
+  case "$format" in sha1 | sha256) ;; *) fail 'unknown object format' ;; esac
   "$GIT" init -q --object-format="$format" "$private" || fail 'could not prepare the review copy'
-  checked="$(python3 -I -c "$EXPORT_TREE" "$GIT" "$worktree" "$head" "$base" "$policy" "$OUT/src" \
-    "$private/.git" 2>&1)" ||
+  if [ "${#as_owner[@]}" -gt 0 ]; then
+    chown -R "$owner:$owner" "$private" "$OUT/src" || fail 'could not prepare the review copy'
+  fi
+  # 022, so root can walk what the owner writes when it takes it back.
+  checked="$(umask 022 && "${as_owner[@]}" python3 -I -c "$EXPORT_TREE" "$GIT" "$worktree" \
+    "$head" "$base" "$policy" "$OUT/src" "$private/.git" 2>&1)" ||
     fail "could not export the reviewed tree: $(printf '%s' "${checked:-unknown error}" | tail -c 1500)"
+  if [ "${#as_owner[@]}" -gt 0 ]; then
+    # Nothing of the owner's identity outlives the copy, and the copy is root's.
+    "${as_owner[@]}" kill -KILL -1 2>/dev/null || true
+    chown -R 0:0 "$private" "$OUT/src" || fail 'could not take back the review copy'
+  fi
   # From here on only the private copy: checked objects, no grafts or replace
   # refs, and a shallow file only for boundaries outside the range — nothing
   # the agent can change while the review runs.
