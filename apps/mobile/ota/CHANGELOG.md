@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.103.1](https://github.com/Heey-Global/verity/compare/mobile-v1.103.0...mobile-v1.103.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **server:** apply built sandbox images instead of re-queuing and deferring them ([#3631](https://github.com/Heey-Global/verity/issues/3631)) ([52fdf6c](https://github.com/Heey-Global/verity/commit/52fdf6c1d96f0e98bcffc77f99627567f4403c3c))
+
 ## [1.102.6](https://github.com/Heey-Global/verity/compare/mobile-v1.102.5...mobile-v1.102.6) (2026-12-21)
 
 
