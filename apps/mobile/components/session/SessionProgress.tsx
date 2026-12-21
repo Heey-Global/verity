@@ -497,7 +497,7 @@ function MergeButton({
   return (
     <View style={styles.mergeColumn}>
       {merge.error ? (
-        <Text variant="footnote" tone="attention" numberOfLines={1}>
+        <Text variant="footnote" tone="attention">
           {merge.error}
         </Text>
       ) : null}
@@ -669,7 +669,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: tint(theme.colors.text, 'neutral'),
   },
   pressed: { opacity: 0.8 },
-  mergeColumn: { alignItems: 'flex-end', gap: theme.spacing.xxs },
+  mergeColumn: { alignItems: 'flex-end', gap: theme.spacing.xxs, maxWidth: '50%' },
   group: { paddingTop: theme.spacing.sm, gap: theme.spacing.xxs },
   card: {
     flexDirection: 'row',

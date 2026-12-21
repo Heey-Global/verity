@@ -89,6 +89,23 @@ it('waits instead of offering a merge while permissions load', async () => {
   expect(screen.queryByRole('button', { name: /^Merge pull request/, disabled: false })).toBeNull();
 });
 
+it('shows the retryable merge error until the user refreshes', async () => {
+  const message =
+    'Pull request checks or mergeability are still being evaluated. Refresh status before merging.';
+  const handlers = actions({
+    onMerge: jest.fn().mockResolvedValue({ ok: false, retryable: true, message }),
+  });
+  await render(<SessionProgress view={view({ pullRequests: [pull('app', 42)] })} {...handlers} />);
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Merge pull request 42 in app' }));
+  expect(await screen.findByText(message)).toBeTruthy();
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'Refresh status of pull request 42 in app' }),
+  );
+  expect(handlers.onRefresh).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(message)).toBeNull();
+});
+
 it('keeps a refused merge visible until the pull request changes', async () => {
   const onMerge = jest.fn().mockResolvedValue({ ok: false, message: 'Required review missing' });
   await render(

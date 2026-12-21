@@ -195,7 +195,7 @@ export function useMergeAction({
     button,
     accessibilityLabel,
     enabled,
-    error: rejected && !retryable ? error : undefined,
+    error: rejected ? error : undefined,
     press: button.kind === 'refresh' ? refresh : merge,
   };
 }
