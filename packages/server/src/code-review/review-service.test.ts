@@ -247,6 +247,40 @@ describe('CodeReviewService', () => {
     expect(await down.start('s', caller)).toMatchObject({ status: 503, fallback: true });
     expect(exempted).toEqual([head]);
     exempted.length = 0;
+    // A relay that came back ends the outage: the next one waits afresh.
+    clock = 0;
+    const relay: Partial<ReviewProjectContext> = { gateway: undefined, locked: true };
+    const flaky = service(
+      { exporter: clean, reviewer: { ok: true, model: 'opus', findings: [] } },
+      relay,
+      lock,
+      () => clock,
+    );
+    expect(await flaky.svc.start('s', caller)).not.toHaveProperty('fallback');
+    clock = 4 * 60_000;
+    delete relay.gateway;
+    expect(await flaky.svc.start('s', caller)).toMatchObject({ ok: true });
+    await flaky.settled();
+    relay.gateway = undefined;
+    clock = 6 * 60_000;
+    expect(await flaky.svc.start('s', caller)).not.toHaveProperty('fallback');
+    expect(exempted).toEqual([]);
+    // An image that cannot be checked waits the same way, never for good.
+    clock = 0;
+    const image = service(
+      { exporter: clean },
+      { transient: 'The sandbox image cannot be checked', locked: true },
+      lock,
+      () => clock,
+    ).svc;
+    expect(await image.start('s', caller)).toMatchObject({
+      status: 503,
+      error: 'The sandbox image cannot be checked; retry shortly.',
+    });
+    clock = 5 * 60_000;
+    expect(await image.start('s', caller)).toMatchObject({ fallback: true });
+    expect(exempted).toEqual([head]);
+    exempted.length = 0;
     // No reviewer account: this Server can never review here, so the sandbox's
     // review stands for exactly the pinned head.
     expect(

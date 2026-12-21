@@ -568,7 +568,8 @@ export function createBrokeredForgeProxy(options: {
             let forwarded: Buffer | Readable = body;
             // The adapter's own reading decides that the request writes code. API
             // writes, which the lock leaves alone, arrive buffered; a streamed Git
-            // body is a push however its path is spelled, so it is read too.
+            // body is a push however its path is spelled, so it is read too. The
+            // adapters stream no other code write (LFS paths are rejected).
             if (
               options.reviewLock !== undefined &&
               auth.action === 'git-write' &&
@@ -591,7 +592,8 @@ export function createBrokeredForgeProxy(options: {
                 response.end(gate.refuse.body);
                 return;
               }
-              forwarded = gate.forward;
+              // A buffered body passes on as it came, as without the lock.
+              if (!Buffer.isBuffer(body)) forwarded = gate.forward;
             }
             const headers: Record<string, string> = {
               ...(auth.authorization ? { authorization: auth.authorization } : {}),

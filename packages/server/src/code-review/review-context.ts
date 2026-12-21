@@ -101,10 +101,10 @@ export function createReviewContext(deps: ReviewContextDeps) {
     // Under the review lock a push needs this Server's receipt, so the sandbox's
     // own review would only end in a refused push: the review waits instead.
     const locked = deps.reviewLock?.applies(project) === true;
-    if (!image)
-      return locked
-        ? { refusal: 'The sandbox image is unavailable; retry the review shortly.' }
-        : { refusal: 'The sandbox image is unavailable.', fallback: true };
+    // Under the lock the review waits a while for the image check, then lets the
+    // sandbox review the pinned head (CodeReviewService); without it the sandbox
+    // reviews at once.
+    if (!image && !locked) return { refusal: 'The sandbox image is unavailable.', fallback: true };
 
     const provider = turnProviderOf(session.model ?? '');
     const accountFor = (kind: 'claude' | 'codex') =>
@@ -203,7 +203,7 @@ export function createReviewContext(deps: ReviewContextDeps) {
         );
       },
       base: {
-        image,
+        image: image ?? '',
         ...(inspect.runtime ? { runtime: inspect.runtime } : {}),
         ...(inspect.securityOpt ? { securityOpt: inspect.securityOpt } : {}),
         ...(inspect.ulimits ? { ulimits: inspect.ulimits } : {}),
@@ -225,6 +225,7 @@ export function createReviewContext(deps: ReviewContextDeps) {
       backend,
       reviewerEnv,
       ...(missing === undefined ? {} : { unavailable: missing }),
+      ...(image ? {} : { transient: 'The sandbox image cannot be checked' }),
     };
   };
 }

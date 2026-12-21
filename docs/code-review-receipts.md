@@ -184,9 +184,10 @@ or relay image without the route (`404`), and a Server that answers `503` with
 generation, no egress connector, no admissible image, no query container to
 read the branch with, or an OpenCode session whose person has neither a Codex
 nor a Claude account. Where the review lock applies (below), only what can never
-change for the sandbox still falls back. A relay that is down is a `503` to
-retry for up to five minutes per sandbox generation, after which the sandbox's
-review stands in, exempted; an image that cannot be checked is a `409` to retry. A branch that waits for a person's decision is
+change for the sandbox still falls back. A relay that is down or an image that
+cannot be checked is a `503` to retry for up to five minutes of one continuous
+outage per sandbox generation, after which the sandbox's review stands in,
+exempted. A branch that waits for a person's decision is
 refused before any of these answers wherever the Server can read the branch,
 and otherwise when the session's own last review waits for one. Any other refusal is
 an error to fix and retry, never a way around the receipt: a code host that

@@ -72,7 +72,8 @@ function commandParser(): (bytes: Buffer) => ParsedCommands | undefined {
 }
 
 function pktLine(payload: Buffer | string): Buffer {
-  const data = typeof payload === 'string' ? Buffer.from(payload, 'utf8') : payload;
+  // Ref names were read as latin1, so they go back byte for byte; the messages are ASCII.
+  const data = typeof payload === 'string' ? Buffer.from(payload, 'latin1') : payload;
   return Buffer.concat([Buffer.from((data.length + 4).toString(16).padStart(4, '0')), data]);
 }
 const FLUSH = Buffer.from('0000');
