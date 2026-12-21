@@ -437,3 +437,89 @@ describe('pullRequestPhases and status', () => {
     expect(fixPrompt(pr(), 'ci_failed')).toContain('CI failed');
   });
 });
+
+describe('the Server review in the bar', () => {
+  const review = (
+    state: NonNullable<SessionProgressInput<ProgressPullRequest>['review']>['state'],
+    over: Partial<NonNullable<SessionProgressInput<ProgressPullRequest>['review']>> = {},
+  ) => ({
+    state,
+    round: 2,
+    roundLimit: 3,
+    findings: [{ severity: 'HIGH' }, { severity: 'LOW' }],
+    error: null,
+    ...over,
+  });
+
+  it('shows a running review on the shield, before any pull request', () => {
+    const view = sessionProgress(input({ review: review('running') }))!;
+    expect(view).toMatchObject({
+      glyph: 'review',
+      tone: 'busy',
+      title: 'Reviewing',
+      meta: 'round 2 of 3',
+    });
+    expect(lane(view)).toMatchObject({ code: 'done', review: 'active' });
+  });
+
+  it('keeps a dispute in the bar, waiting for the person, even with nothing else to show', () => {
+    const view = sessionProgress(input({ review: review('disputed') }))!;
+    expect(view).toMatchObject({
+      title: 'Review dispute',
+      meta: 'round 2 of 3 · waiting for a decision',
+      tone: 'muted',
+    });
+    expect(lane(view).review).toBe('waiting');
+  });
+
+  it('marks the round limit and the blocking points left', () => {
+    const view = sessionProgress(input({ review: review('round_limit', { round: 3 }) }))!;
+    expect(view).toMatchObject({
+      title: 'Review limit reached',
+      meta: '3 of 3 rounds · 1 blocking point open',
+    });
+    expect(
+      sessionProgress(input({ review: review('changes_requested', { findings: [] }) }))!.meta,
+    ).toBe('round 2 of 3');
+    expect(sessionProgress(input({ review: review('round_limit', { round: 3 }) }))).toMatchObject({
+      tone: 'attention',
+    });
+    expect(lane(view).review).toBe('failed');
+  });
+
+  it('reads findings the agent works on as its next round', () => {
+    const view = sessionProgress(
+      input({ review: review('changes_requested'), working: true, todo }),
+    )!;
+    expect(view).toMatchObject({ title: 'Adding filters', tone: 'busy', glyph: 'code' });
+    expect(lane(view)).toMatchObject({ code: 'active', review: 'earlier-failed' });
+  });
+
+  it('counts a passed review done and leaves the pull request its line', () => {
+    const view = sessionProgress(
+      input({
+        review: review('passed'),
+        pullRequests: [pr({ pipeline: 'pending', checks: checks(3, 41) })],
+      }),
+    )!;
+    expect(lane(view).review).toBe('done');
+    expect(view.title).toBe('CI running');
+    // A passed review alone, with nothing else going on, is no progress to show.
+    expect(sessionProgress(input({ review: review('passed') }))).toBeNull();
+  });
+
+  it('keeps what the pull request asks of the person while the review decides the line', () => {
+    const blocked = pr({ pipeline: 'failure', checks: checks(41, 41, 2) });
+    const view = sessionProgress(
+      input({ review: review('disputed'), pullRequests: [blocked], branchPullRequest: 3583 }),
+    )!;
+    expect(view.title).toBe('Review dispute');
+    expect(view.needs.map((need) => need.kind)).toContain('fix');
+  });
+
+  it('reads a secret the agent removes as its next round', () => {
+    const view = sessionProgress(input({ review: review('secrets_found'), working: true }))!;
+    expect(view).toMatchObject({ title: 'Removing the secret', tone: 'busy' });
+    expect(lane(view)).toMatchObject({ code: 'active', review: 'earlier-failed' });
+  });
+});

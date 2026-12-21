@@ -1,4 +1,5 @@
 import type { MockupReview } from '../api.js';
+import { isBlocking, type CodeReviewReceipt } from '../code-review-api.js';
 import { mockupProgress } from './mockups.js';
 import type { PlanView } from './plan.js';
 import type { Row } from './transcriptRows.js';
@@ -71,7 +72,7 @@ export interface ProgressPullRequest extends PullRequestStatusView {
 
 export type ProgressTone = 'busy' | 'attention' | 'success' | 'muted';
 
-export type ProgressGlyph = 'plan' | 'code' | 'ci' | 'merge' | 'release' | 'closed';
+export type ProgressGlyph = 'plan' | 'code' | 'review' | 'ci' | 'merge' | 'release' | 'closed';
 
 export type ProgressNeed<P extends ProgressPullRequest = ProgressPullRequest> =
   /** Post-merge Actions failed: the change is already in the default branch. */
@@ -114,6 +115,17 @@ export interface SessionProgressInput<P extends ProgressPullRequest> {
   /** The open pull request of the branch the session works on, by number. */
   branchPullRequest: number | undefined;
   working: boolean;
+  /** The Server's newest code review of the session's branch, when it reviews. */
+  review?: ProgressReview | null | undefined;
+}
+
+/** What the bar needs of a Server code review receipt (docs/code-review-receipts.md). */
+export interface ProgressReview {
+  state: CodeReviewReceipt['state'];
+  round: number;
+  roundLimit: number;
+  findings: readonly { severity: string }[];
+  error: string | null;
 }
 
 /** "verity #3583", or "#3583" for the project's own repository. */
@@ -337,6 +349,106 @@ function taskMeta(todo: PlanView | null): string | undefined {
   return `Task ${String(next)} of ${String(todo.entries.length)}`;
 }
 
+const blockingCount = (review: ProgressReview) =>
+  review.findings.filter((finding) => isBlocking(finding.severity)).length;
+
+/**
+ * The review phase and, unless the review cleared, the status line it decides.
+ * A review that asks for changes while the agent works on them is the agent's
+ * next round, not something for the person.
+ */
+function reviewStatus(
+  review: ProgressReview,
+  working: boolean,
+  todo: PlanView | null,
+): {
+  phase: ProgressPhaseState;
+  reworking?: boolean;
+  line?: { glyph: ProgressGlyph; tone: ProgressTone; title: string; meta: string };
+} {
+  const round = `round ${String(review.round)} of ${String(review.roundLimit)}`;
+  const blocking = blockingCount(review);
+  const open =
+    blocking === 0
+      ? ''
+      : ` · ${blocking === 1 ? '1 blocking point' : `${String(blocking)} blocking points`} open`;
+  // Findings, a secret or a failed review the agent works on are its next round.
+  const rework = (fixing: string) => ({
+    phase: 'earlier-failed' as const,
+    reworking: true,
+    line: {
+      glyph: 'code' as const,
+      tone: 'busy' as const,
+      title: todo?.current ?? fixing,
+      meta: round,
+    },
+  });
+  switch (review.state) {
+    case 'passed':
+    case 'overridden':
+      return { phase: 'done' };
+    case 'running':
+      return {
+        phase: 'active',
+        line: { glyph: 'review', tone: 'busy', title: 'Reviewing', meta: round },
+      };
+    case 'changes_requested':
+      return working
+        ? rework('Fixing review findings')
+        : {
+            phase: 'failed',
+            line: {
+              glyph: 'review',
+              tone: 'attention',
+              title: 'Review found issues',
+              meta: `${round}${open}`,
+            },
+          };
+    case 'disputed':
+      return {
+        phase: 'waiting',
+        line: {
+          glyph: 'review',
+          tone: 'muted',
+          title: 'Review dispute',
+          meta: `${round} · waiting for a decision`,
+        },
+      };
+    case 'round_limit':
+      return {
+        phase: 'failed',
+        line: {
+          glyph: 'review',
+          tone: 'attention',
+          title: 'Review limit reached',
+          meta: `${String(review.round)} of ${String(review.roundLimit)} rounds${open}`,
+        },
+      };
+    case 'secrets_found':
+      if (working) return rework('Removing the secret');
+      return {
+        phase: 'failed',
+        line: {
+          glyph: 'review',
+          tone: 'attention',
+          title: 'Secret found',
+          meta: 'Never pushed; the agent removes it',
+        },
+      };
+    case 'failed':
+      if (working) return rework('Working');
+      return {
+        phase: 'failed',
+        line: {
+          glyph: 'review',
+          tone: 'attention',
+          title: 'Review failed',
+          meta: review.error ?? round,
+        },
+      };
+  }
+}
+
 /**
  * The bar's whole state, or null when the session has nothing to show: no pull
  * request, no plan, no mockups and no open task list — a conversation, not a
@@ -352,8 +464,16 @@ export function sessionProgress<P extends ProgressPullRequest>(
     input.branchPullRequest,
   );
   const plan = planPhase(input);
-  // A finished plan alone is history, not progress.
-  if (current === undefined && (plan === 'skipped' || plan === 'done') && input.todo === null)
+  // A finished plan alone is history, not progress; a review that has not cleared
+  // is not — it may wait for the person.
+  const reviewOpen =
+    input.review != null && input.review.state !== 'passed' && input.review.state !== 'overridden';
+  if (
+    current === undefined &&
+    (plan === 'skipped' || plan === 'done') &&
+    input.todo === null &&
+    !reviewOpen
+  )
     return null;
   const needs = needsOf(input);
   const groups = groupsOf(input.pullRequests);
@@ -447,6 +567,15 @@ export function sessionProgress<P extends ProgressPullRequest>(
       tone = hold ? HOLD_STATUS[hold].tone : 'muted';
       title = hold ? HOLD_STATUS[hold].text : 'Checking';
       meta = label;
+    }
+  }
+  // The Server's review of the branch, until its pull request is merged or closed.
+  if (input.review && !(current && (current.phase === 'merged' || current.phase === 'closed'))) {
+    const status = reviewStatus(input.review, input.working, input.todo);
+    state.review = status.phase;
+    if (status.line) {
+      state.code = status.reworking ? 'active' : 'done';
+      ({ glyph, tone, title, meta } = status.line);
     }
   }
   // A plan or mockups waiting decide the status line; the lane keeps showing
