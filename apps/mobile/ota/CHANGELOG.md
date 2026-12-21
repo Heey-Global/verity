@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.102.6](https://github.com/Heey-Global/verity/compare/mobile-v1.102.5...mobile-v1.102.6) (2026-12-21)
+
+
+### Features
+
+* **mobile:** show session progress in one bar above the composer ([#3598](https://github.com/Heey-Global/verity/issues/3598)) ([9ff31af](https://github.com/Heey-Global/verity/commit/9ff31afc3e011c6e02521bd6a5fe8a97c5ae9682))
+* **mobile:** show the server code review and decide it with Face ID ([#3616](https://github.com/Heey-Global/verity/issues/3616)) ([a170b2c](https://github.com/Heey-Global/verity/commit/a170b2c870b80161fea4eb5bbc68ed60eaa39999))
+* **server:** let a person decide a code review that waits for them ([#3613](https://github.com/Heey-Global/verity/issues/3613)) ([ee9a854](https://github.com/Heey-Global/verity/commit/ee9a8543d47465570da8669fde7076ac58d87875))
+
+
+### Bug Fixes
+
+* **assistant:** keep handoff approvals in the Verity panel ([#3597](https://github.com/Heey-Global/verity/issues/3597)) ([fffe3d3](https://github.com/Heey-Global/verity/commit/fffe3d35e680990d40182789d2f5aa22975bcede))
+* **deps:** update agent clis ([#3566](https://github.com/Heey-Global/verity/issues/3566)) ([6650e2e](https://github.com/Heey-Global/verity/commit/6650e2eebfcd528427e16ebc4a6c8e004e015417))
+* **deps:** update agent clis ([#3590](https://github.com/Heey-Global/verity/issues/3590)) ([480c88a](https://github.com/Heey-Global/verity/commit/480c88aa614e4ccbd58715287653ce8ac5efb465))
+* **deps:** update agent clis ([#3606](https://github.com/Heey-Global/verity/issues/3606)) ([fd78b65](https://github.com/Heey-Global/verity/commit/fd78b65d91608ec503cba81e3a49a5dfa752a671))
+* **deps:** update dependency @devcontainers/cli to v0.93.0 ([#3592](https://github.com/Heey-Global/verity/issues/3592)) ([938f0c0](https://github.com/Heey-Global/verity/commit/938f0c09f1d9039290489b3b4104ca5cd4c011eb))
+* **deps:** update dependency @modelcontextprotocol/ext-apps to v2.2.0 ([#3593](https://github.com/Heey-Global/verity/issues/3593)) ([f80bf52](https://github.com/Heey-Global/verity/commit/f80bf5244445845f86aa547496dca114e29f22d3))
+* **deps:** update dependency kysely to v0.29.10 ([#3607](https://github.com/Heey-Global/verity/issues/3607)) ([d78f138](https://github.com/Heey-Global/verity/commit/d78f13876d6aeee553bd849c21151e68923c2ffc))
+* **deps:** update dependency sanitize-html to v2.19.0 ([#3594](https://github.com/Heey-Global/verity/issues/3594)) ([016874d](https://github.com/Heey-Global/verity/commit/016874da49bf30c73076180f5a002284dc29c76b))
+* **deps:** update dependency ws to v8.23.3 ([#3591](https://github.com/Heey-Global/verity/issues/3591)) ([39ff750](https://github.com/Heey-Global/verity/commit/39ff750c11add79cb9126e6abd5022c823bf4d46))
+* **mobile:** leave server updates to the connection bar in sessions ([#3572](https://github.com/Heey-Global/verity/issues/3572)) ([bebfdb2](https://github.com/Heey-Global/verity/commit/bebfdb20298095d87f523dd61315bb0910a054f5))
+* **mobile:** move plan tools below the plan content ([#3573](https://github.com/Heey-Global/verity/issues/3573)) ([d1c31b6](https://github.com/Heey-Global/verity/commit/d1c31b6390f004a54530a98e0b30d59debcb524e))
+* **mobile:** show retryable pull request merge errors ([#3615](https://github.com/Heey-Global/verity/issues/3615)) ([ee2ebc1](https://github.com/Heey-Global/verity/commit/ee2ebc1601f3b813f699c1671861c5a49b2cf753))
+* **projects:** delete projects for good, with their knowledge and data ([#3569](https://github.com/Heey-Global/verity/issues/3569)) ([72f7cfa](https://github.com/Heey-Global/verity/commit/72f7cfaf249d778c8ab98a3ed1a8eb42784e379b))
+
 ## [1.102.5](https://github.com/Heey-Global/verity/compare/mobile-v1.102.4...mobile-v1.102.5) (2026-12-19)
 
 
