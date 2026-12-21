@@ -196,6 +196,17 @@ describe('code review decisions', () => {
     expect(notice).toHaveBeenCalledWith('s', expect.stringContaining('could not complete'));
   });
 
+  it('tells nobody anything when a later review replaced the failed one', async () => {
+    const { decideCall, mine, codeReviews, notice, changed } = setup('failed');
+    // The store refuses: a later review of the same commit exists.
+    codeReviews.override.mockResolvedValueOnce(undefined);
+    const response = await decideCall({ decision: 'pass', approval: mine.approve() });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: 'A later review of this commit replaced this one.' });
+    expect(notice).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it('never passes a secret match, nor without a signed-in person, nor another session’s review', async () => {
     const secret = setup('disputed', 'u', {
       secretFindings: [{ rule: 'github-pat', file: '.env', line: 1, commit: head }],

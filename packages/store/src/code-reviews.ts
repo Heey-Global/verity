@@ -269,12 +269,13 @@ export class CodeReviewStore {
       .where('id', '=', id)
       .where('state', 'in', [...CODE_REVIEW_PASSABLE])
       .where(sql<boolean>`secret_findings = '[]'::jsonb`)
-      .where(({ eb, not, exists, selectFrom, or }) =>
-        or([
+      .where((eb) =>
+        eb.or([
           eb('state', '!=', 'failed'),
-          not(
-            exists(
-              selectFrom('code_reviews as later')
+          eb.not(
+            eb.exists(
+              eb
+                .selectFrom('code_reviews as later')
                 .select('later.id')
                 .whereRef('later.project_id', '=', 'code_reviews.project_id')
                 .whereRef('later.repository_id', '=', 'code_reviews.repository_id')
@@ -390,10 +391,11 @@ export class CodeReviewStore {
       .where('state', 'in', [...CODE_REVIEW_CLEARED])
       // A later review of the same commit that found a secret outweighs any
       // earlier clearance: a pushed secret cannot be taken back.
-      .where(({ not, exists, selectFrom }) =>
-        not(
-          exists(
-            selectFrom('code_reviews as later')
+      .where((eb) =>
+        eb.not(
+          eb.exists(
+            eb
+              .selectFrom('code_reviews as later')
               .select('later.id')
               .whereRef('later.project_id', '=', 'code_reviews.project_id')
               .whereRef('later.repository_id', '=', 'code_reviews.repository_id')

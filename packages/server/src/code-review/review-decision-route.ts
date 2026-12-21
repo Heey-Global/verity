@@ -142,8 +142,13 @@ export function registerCodeReviewSessionRoutes(
           : 'Passed in the Verity app',
       });
     }
-    // Decided meanwhile by someone else: the receipt as it is now.
-    if (!decided) return reply.code(409).send({ error: 'This review was decided meanwhile.' });
+    // Decided meanwhile by someone else, or a failed run a later one replaced.
+    if (!decided)
+      return reply.code(409).send({
+        error: failed
+          ? 'A later review of this commit replaced this one.'
+          : 'This review was decided meanwhile.',
+      });
     deps.changed(sessionId);
     await deps
       .notice(
