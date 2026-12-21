@@ -25,7 +25,13 @@ try {
       containerName: `${name}-${id}`,
       state: 'absent',
     });
-    await db.db.updateTable('projects').set({ image_ref: ref }).where('id', '=', id).execute();
+    // Only a project with a sandbox protects its selection; an absent or
+    // failed project resolves its image afresh on its next start.
+    await db.db
+      .updateTable('projects')
+      .set({ state: 'active', image_ref: ref })
+      .where('id', '=', id)
+      .execute();
   }
   // Recreate the registry to prove protection comes from durable selections.
   const references = createProjectImageReferences(db.db);
