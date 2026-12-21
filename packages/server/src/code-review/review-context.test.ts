@@ -61,6 +61,7 @@ function setup(
       operations: { defaultBranch: async () => 'main', branchHead: async () => 'c'.repeat(40) },
     }),
     hostCloneRoot: clones,
+    agentSeedHostDir: '/srv/verity/agent-seed',
     dataVolume: { name: 'verity-data', root },
     relayActive: () => over.relayActive ?? true,
     relayGid: 65532,
@@ -74,6 +75,7 @@ describe('createReviewContext', () => {
     if ('refusal' in context) throw new Error(context.refusal);
     expect(context).toMatchObject({
       containerWorktree: '/work/.verity-sessions/s',
+      seedHostDir: '/srv/verity/agent-seed',
       clone: { kind: 'volume', volume: 'verity-data', subpath: 'workspaces/team-site' },
       base: { image: 'sandbox@sha256:1', runtime: 'runsc', memoryBytes: 1024 },
       backend: 'claude',

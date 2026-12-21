@@ -14,6 +14,7 @@ const input: ReviewContainersInput = {
   base: { image: 'sandbox@sha256:abc', runtime: 'runsc', memoryBytes: 2 ** 31, securityOpt: [] },
   clone: { kind: 'bind', hostRoot: '/data/workspaces/p1' },
   worktree: '/work/.verity-sessions/s1',
+  seedHostDir: '/srv/verity/agent-seed/.current',
   baseSha: 'b'.repeat(40),
   headSha: 'a'.repeat(40),
   policySha: 'c'.repeat(40),
@@ -97,7 +98,10 @@ describe('review container specs', () => {
     const spec = exportSpec(input);
     expect(spec.network).toBe('none');
     expect(spec.volumeMounts?.map((mount) => mount.target)).toEqual(['/out', '/scratch']);
-    expect(spec.binds).toEqual(['/data/workspaces/p1:/work:ro']);
+    expect(spec.binds).toEqual([
+      '/data/workspaces/p1:/work:ro',
+      '/srv/verity/agent-seed/.current:/opt/agent-seed:ro',
+    ]);
     expect(spec.env).toBeUndefined();
     expect(spec.capDrop).toEqual(['ALL']);
     // It reads the clone as the clone's owner; nothing bypasses file permissions.
@@ -146,6 +150,31 @@ describe('review container specs', () => {
     );
     expect(spec.capAdd).not.toContain('DAC_OVERRIDE');
     expect(spec.securityOpt).toContain('no-new-privileges=true');
+  });
+});
+
+describe('the worker both steps run', () => {
+  // A sandbox started before an update keeps its image: the worker, secret scan
+  // and prompt come from this Server's seed, not from that image.
+  it.each([
+    ['export', exportSpec(input)],
+    [
+      'export from a volume clone',
+      exportSpec({
+        ...input,
+        clone: { kind: 'volume', volume: 'verity-data', subpath: 'workspaces/p1' },
+      }),
+    ],
+    ['review', reviewerSpec(input)],
+  ])("runs the %s step from the Server's agent-seed", (_step, spec) => {
+    expect(spec.entrypoint).toEqual(['/opt/agent-seed/bin/verity-review-worker']);
+    expect(spec.binds).toContain('/srv/verity/agent-seed/.current:/opt/agent-seed:ro');
+    expect(spec.image).toBe('sandbox@sha256:abc');
+  });
+
+  it('refuses a seed path Docker would read as more than a path', () => {
+    for (const seedHostDir of ['agent-seed', '/srv/seed:/work', ''])
+      expect(() => exportSpec({ ...input, seedHostDir })).toThrow('Invalid agent-seed path');
   });
 });
 

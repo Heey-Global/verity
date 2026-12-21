@@ -56,6 +56,13 @@ The Server runs a review in
 two short-lived containers from the project's sandbox image, with the sandbox's runtime and limits. Neither runs in, or can be
 reached from, the agent's sandbox (`packages/server/src/code-review/`).
 
+The image supplies only the tools (git, Python, `setpriv`, gitleaks and the
+reviewer CLIs). The steps themselves — `verity-review-worker`, the secret scan
+and the review prompt — come from the Server's own agent-seed, the one new
+sandboxes get, mounted read-only over `/opt/agent-seed`. A sandbox started
+before an update keeps its image until it restarts; its reviews still run the
+Server's current steps.
+
 1. **Pin the state.** The Server reads branch and `HEAD` of the worktree in a
    query container on the read-only clone, never through the git of the live
    sandbox, whose binaries the agent controls. The base is the merge base with

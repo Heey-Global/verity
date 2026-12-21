@@ -38,6 +38,7 @@ export interface ReviewProjectContext {
   clone: ReviewContainersInput['clone'];
   /** The worktree as the export container sees it, below `/work`. */
   containerWorktree: string;
+  seedHostDir: ReviewContainersInput['seedHostDir'];
   repositoryId: string;
   defaultBranch(): Promise<string>;
   branchHead(branch: string): Promise<string>;
@@ -340,6 +341,7 @@ export class CodeReviewService {
       base: context.base,
       clone: context.clone,
       worktree: context.containerWorktree,
+      seedHostDir: context.seedHostDir,
       baseSha: pinned.baseSha,
       headSha: pinned.headSha,
       policySha: defaultSha,

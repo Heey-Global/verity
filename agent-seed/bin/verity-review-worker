@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The two steps of a code review the Verity Server runs (docs/code-review-receipts.md).
-# Both run in short-lived containers the Server starts from the sandbox image;
-# neither runs in, or can be reached from, the agent's sandbox.
+# Both run in short-lived containers the Server starts from the sandbox image,
+# with the Server's own agent-seed mounted over /opt/agent-seed: this script,
+# the secret scan and the prompt always match the Server, however old the
+# sandbox's image is. Neither runs in, or can be reached from, the agent's sandbox.
 #
 #   verity-review-worker export <worktree> <base> <head> <policy>
 #       In a container with the project clone mounted read-only at /work and
