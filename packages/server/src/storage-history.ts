@@ -44,6 +44,9 @@ const measurement = z.object({
 const slot = z.object({
   at: n,
   cycles: n,
+  /** Rounds that visited every session but deferred or were interrupted on some:
+   *  full coverage without completion. Each round counts once, never as a cycle. */
+  coveredRounds: n.optional(),
   scan: measurement.optional(),
   cycleAt: n.optional(),
   firstCycleAt: n.optional(),
@@ -66,7 +69,13 @@ const journal = z.object({
   lastCycle: n.optional(),
   /** Cumulative totals of `lastCycle` already counted, and whether it completed. */
   lastCycleCounted: z
-    .object({ trees: n, dependencies: n, bytes: n, completed: z.boolean() })
+    .object({
+      trees: n,
+      dependencies: n,
+      bytes: n,
+      completed: z.boolean(),
+      covered: z.boolean().optional(),
+    })
     .optional(),
   volume: z.string().max(120),
   droppedAt: n.optional(),
@@ -250,6 +259,7 @@ export class StorageHistory {
                 session.blockers?.some(
                   (b) => b.reason === 'Partial cycle: checkpoint capacity exceeded',
                 ),
+              covered: session.completed,
               completed:
                 session.completed &&
                 !session.coverage?.deferredProjects &&
@@ -417,7 +427,8 @@ export class StorageHistory {
             row.cycles++;
             row.cycleAt = session.endedAt ? Date.parse(session.endedAt) : now;
             row.firstCycleAt ??= row.cycleAt;
-          }
+          } else if (session.covered && !session.completed && !prior.completed && !prior.covered)
+            row.coveredRounds = (row.coveredRounds ?? 0) + 1;
           row.removedTrees = (row.removedTrees ?? 0) + Math.max(0, totals.trees - prior.trees);
           row.removedDependencies =
             (row.removedDependencies ?? 0) + Math.max(0, totals.dependencies - prior.dependencies);
@@ -428,6 +439,7 @@ export class StorageHistory {
             dependencies: Math.max(totals.dependencies, prior.dependencies),
             bytes: Math.max(totals.bytes, prior.bytes),
             completed: prior.completed || session.completed === true,
+            covered: prior.covered === true || session.covered === true,
           };
         }
       }
