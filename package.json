@@ -70,7 +70,7 @@
     "@expo/plist": "0.10.2",
     "@modelcontextprotocol/ext-apps": "2.2.0",
     "@modelcontextprotocol/sdk": "1.32.3",
-    "@openai/codex": "0.178.0",
+    "@openai/codex": "0.179.0",
     "@react-native/metro-config": "0.89.1",
     "@types/node": "26.6.12",
     "@types/react-dom": "19.3.0",
