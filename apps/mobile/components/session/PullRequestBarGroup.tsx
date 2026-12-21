@@ -173,7 +173,7 @@ function PullRequestBar({
   ].join(':');
   const pending = pullRequest.pipeline === 'running' || pullRequest.pipeline === 'pending';
   const mergeRejected = !pending && mergeRejectedFor === pullRequestStateKey && error !== undefined;
-  const visibleError = mergeRejected && !mergeRetryable ? error : undefined;
+  const visibleError = mergeRejected ? error : undefined;
 
   const checksText = pullRequestStatusText(pullRequest);
   // One verdict drives the dot and the button, so they cannot disagree. A conflicting
@@ -291,11 +291,7 @@ function PullRequestBar({
             pullRequest.phase === 'open' ? checksText : `${pullRequest.phase} · ${checksText}`
           }
         >
-          {visibleError ? (
-            <Text style={styles.prError} numberOfLines={1}>
-              {visibleError}
-            </Text>
-          ) : null}
+          {visibleError ? <Text style={styles.prError}>{visibleError}</Text> : null}
         </SessionBarContent>
         {onDismiss ? (
           <CodeHostIcon provider={provider} size={16} color={theme.colors.textMuted} />

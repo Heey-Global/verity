@@ -56,6 +56,30 @@ it('expands into status-ordered repository rows and routes merge and dismiss ind
   expect(onDismiss).toHaveBeenCalledWith(closed);
 });
 
+it('shows the retryable merge error until the user refreshes', async () => {
+  const message =
+    'Pull request checks or mergeability are still being evaluated. Refresh status before merging.';
+  const onRefresh = jest.fn();
+  await render(
+    <PullRequestBarGroup
+      pullRequests={[pull('app', 'success')]}
+      confirmHint={async () => true}
+      onMerge={jest.fn().mockResolvedValue({ ok: false, retryable: true, message })}
+      onRefresh={onRefresh}
+      onDismiss={jest.fn()}
+      codeHost={undefined}
+    />,
+  );
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Merge pull request 42 in app' }));
+  expect(await screen.findByText(message)).toBeTruthy();
+  await fireEvent.press(
+    screen.getByRole('button', { name: 'Refresh status of pull request 42 in app' }),
+  );
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(message)).toBeNull();
+});
+
 // Merging adds code to the project: without Code the server refuses it, even
 // when the code host would let this person merge.
 it('offers no merge to a member without Code in the project', async () => {
