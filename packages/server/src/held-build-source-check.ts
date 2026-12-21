@@ -4,7 +4,7 @@ import { buildSourceCheck, type DevcontainerBuildEvidence } from './devcontainer
 /** How long a finished build may keep its storage lease for the source checks of
  *  the replacement that uses it. A replacement reaches its last check within a
  *  container start; anything longer is a stalled caller, not a slow one. */
-export const HELD_SOURCE_CHECK_LIMIT_MS = 10 * 60_000;
+const HELD_SOURCE_CHECK_LIMIT_MS = 10 * 60_000;
 
 export interface HeldBuildSourceCheck {
   /** Compare the build snapshot with the current workspace. */

@@ -11,7 +11,7 @@ export interface SandboxUpdateProgress {
 }
 
 /** How often a mutation that has not settled is reported again. */
-export const SANDBOX_MUTATION_REPORT_INTERVAL_MS = 10 * 60_000;
+const SANDBOX_MUTATION_REPORT_INTERVAL_MS = 10 * 60_000;
 
 /**
  * The phase of each project's in-flight sandbox mutation, for the update status
