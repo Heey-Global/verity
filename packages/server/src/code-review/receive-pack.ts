@@ -18,46 +18,57 @@ const isZero = (sha: string) => /^0+$/.test(sha);
 
 class MalformedCommands extends Error {}
 
-/** Parses the command pkt-lines at the start of `buffer`; undefined while the flush has not arrived. */
-function parseCommands(
-  buffer: Buffer,
-): { commands: ReceivePackCommand[]; capabilities: Set<string> } | undefined {
+interface ParsedCommands {
+  commands: ReceivePackCommand[];
+  capabilities: Set<string>;
+}
+
+/**
+ * Reads the command pkt-lines as they arrive: `feed` takes the next bytes and
+ * answers the commands once the flush has arrived, undefined before. It keeps
+ * only the bytes of an unfinished line, so a push sent in tiny pieces costs
+ * no more than one sent whole.
+ */
+function commandParser(): (bytes: Buffer) => ParsedCommands | undefined {
   const commands: ReceivePackCommand[] = [];
   let capabilities = new Set<string>();
-  let offset = 0;
-  while (offset + 4 <= buffer.length) {
-    const size = buffer.toString('latin1', offset, offset + 4);
-    if (!/^[0-9a-f]{4}$/.test(size)) throw new MalformedCommands();
-    const length = parseInt(size, 16);
-    // The flush ends the commands; the pack (or push options) follows.
-    if (length === 0) return { commands, capabilities };
-    if (length < 5) throw new MalformedCommands();
-    if (offset + length > buffer.length) return undefined;
-    let line = buffer.toString('latin1', offset + 4, offset + length);
-    offset += length;
-    if (line.endsWith('\n')) line = line.slice(0, -1);
-    const nul = line.indexOf('\0');
-    if (nul !== -1) {
-      if (commands.length === 0) capabilities = new Set(line.slice(nul + 1).split(' '));
-      line = line.slice(0, nul);
+  let pending: Buffer = Buffer.alloc(0);
+  return (bytes) => {
+    pending = pending.length === 0 ? bytes : Buffer.concat([pending, bytes]);
+    while (pending.length >= 4) {
+      const size = pending.toString('latin1', 0, 4);
+      if (!/^[0-9a-f]{4}$/.test(size)) throw new MalformedCommands();
+      const length = parseInt(size, 16);
+      // The flush ends the commands; the pack (or push options) follows.
+      if (length === 0) return { commands, capabilities };
+      if (length < 5) throw new MalformedCommands();
+      if (length > pending.length) return undefined;
+      let line = pending.toString('latin1', 4, length);
+      pending = pending.subarray(length);
+      if (line.endsWith('\n')) line = line.slice(0, -1);
+      const nul = line.indexOf('\0');
+      if (nul !== -1) {
+        if (commands.length === 0) capabilities = new Set(line.slice(nul + 1).split(' '));
+        line = line.slice(0, nul);
+      }
+      // A shallow client announces its boundary before the commands.
+      if (line.startsWith('shallow ')) continue;
+      const [oldSha, newSha, ref, ...rest] = line.split(' ');
+      // A signed push (`push-cert`) or anything else unknown is not read as a command.
+      if (
+        rest.length !== 0 ||
+        !oldSha ||
+        !newSha ||
+        !ref ||
+        !OBJECT_ID.test(oldSha) ||
+        !OBJECT_ID.test(newSha) ||
+        !ref.startsWith('refs/')
+      )
+        throw new MalformedCommands();
+      commands.push({ oldSha, newSha, ref });
     }
-    // A shallow client announces its boundary before the commands.
-    if (line.startsWith('shallow ')) continue;
-    const [oldSha, newSha, ref, ...rest] = line.split(' ');
-    // A signed push (`push-cert`) or anything else unknown is not read as a command.
-    if (
-      rest.length !== 0 ||
-      !oldSha ||
-      !newSha ||
-      !ref ||
-      !OBJECT_ID.test(oldSha) ||
-      !OBJECT_ID.test(newSha) ||
-      !ref.startsWith('refs/')
-    )
-      throw new MalformedCommands();
-    commands.push({ oldSha, newSha, ref });
-  }
-  return undefined;
+    return undefined;
+  };
 }
 
 function pktLine(payload: Buffer | string): Buffer {
@@ -119,27 +130,26 @@ export async function gateReceivePack(
   const iterator = body[Symbol.asyncIterator]();
   const chunks: Buffer[] = [];
   let read = 0;
-  let parsed: ReturnType<typeof parseCommands>;
+  let parsed: ParsedCommands | undefined;
   let ended = false;
+  const feed = commandParser();
   const drain = async () => {
     // The client is still sending its pack; take it so it reads the answer.
     if (!ended) while (!(await iterator.next()).done);
   };
   try {
-    for (;;) {
-      const buffered = Buffer.concat(chunks);
-      parsed = parseCommands(buffered);
-      if (parsed !== undefined) break;
+    while (parsed === undefined) {
       if (read > COMMAND_LIMIT) throw new MalformedCommands();
       const next = await iterator.next();
       if (next.done) {
         ended = true;
         // An empty body is Git's probe of the connection: nothing to decide.
-        if (buffered.length === 0) return { forward: Readable.from([]) };
+        if (read === 0) return { forward: Readable.from([]) };
         throw new MalformedCommands();
       }
       chunks.push(next.value);
       read += next.value.length;
+      parsed = feed(next.value);
     }
   } catch (error) {
     if (!(error instanceof MalformedCommands)) throw error;

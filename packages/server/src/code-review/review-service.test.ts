@@ -125,6 +125,7 @@ function service(
   outputs: { exporter: unknown; reviewer?: unknown },
   over: Partial<ReviewProjectContext> = {},
   lock?: ReviewServiceDeps['lock'],
+  now?: () => number,
 ) {
   const receipts = store();
   const created: ContainerSpec[] = [];
@@ -166,6 +167,7 @@ function service(
       sessionId === 'other' ? { refusal: 'not your session' } : context(over),
     timeoutMs: 60_000,
     lock,
+    ...(now ? { now } : {}),
     schedule: (work) => {
       pending = work();
     },
@@ -228,6 +230,23 @@ describe('CodeReviewService', () => {
     expect(waiting).toMatchObject({ ok: false, status: 503 });
     expect(waiting).not.toHaveProperty('fallback');
     expect(exempted).toEqual([]);
+    // A relay this sandbox generation never gets must not hold its pushes for
+    // good: after a while the sandbox's own review stands in, exempted.
+    let clock = 0;
+    const down = service(
+      { exporter: clean },
+      { gateway: undefined, locked: true },
+      lock,
+      () => clock,
+    ).svc;
+    expect(await down.start('s', caller)).not.toHaveProperty('fallback');
+    clock = 4 * 60_000;
+    expect(await down.start('s', caller)).not.toHaveProperty('fallback');
+    expect(exempted).toEqual([]);
+    clock = 5 * 60_000;
+    expect(await down.start('s', caller)).toMatchObject({ status: 503, fallback: true });
+    expect(exempted).toEqual([head]);
+    exempted.length = 0;
     // No reviewer account: this Server can never review here, so the sandbox's
     // review stands for exactly the pinned head.
     expect(

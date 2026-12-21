@@ -76,9 +76,16 @@ export interface ReviewServiceDeps {
   /** Background work; tests await it. */
   schedule?: (work: () => Promise<void>) => void;
   log?: (message: string, error?: unknown) => void;
+  now?: () => number;
 }
 
 type ReviewStore = CodeReviewStore;
+
+/** How long a locked review waits for the sandbox's relay before the sandbox reviews. */
+const RELAY_WAIT_MS = 5 * 60_000;
+const RELAY_WAIT_LIMIT = 1000;
+const relayKey = (caller: ReviewCaller) =>
+  `${caller.projectId}\0${caller.userId}\0${caller.containerGeneration}`;
 
 /** Egress settings a reviewer needs from the person's sandbox, and nothing else. */
 const EGRESS_ENV =
@@ -152,7 +159,30 @@ export const AWAITING_DECISION_ERROR =
 const AWAITING_DECISION: ReviewStart = { ok: false, status: 409, error: AWAITING_DECISION_ERROR };
 
 export class CodeReviewService {
+  /** Since when each sandbox generation's relay was found down; insertion order is age. */
+  private readonly relayDownSince = new Map<string, number>();
+
   constructor(private readonly deps: ReviewServiceDeps) {}
+
+  /**
+   * Whether a review should wait for the sandbox's relay: a relay that is down
+   * comes back, but one this generation never gets would hold its pushes for
+   * good, so after a while the sandbox's own review stands in, exempted.
+   */
+  private waitForRelay(caller: ReviewCaller): boolean {
+    const key = relayKey(caller);
+    const now = (this.deps.now ?? Date.now)();
+    const since = this.relayDownSince.get(key);
+    if (since === undefined) {
+      this.relayDownSince.set(key, now);
+      for (const oldest of this.relayDownSince.keys()) {
+        if (this.relayDownSince.size <= RELAY_WAIT_LIMIT) break;
+        this.relayDownSince.delete(oldest);
+      }
+      return true;
+    }
+    return now - since < RELAY_WAIT_MS;
+  }
 
   async start(sessionId: string, caller: ReviewCaller, retried = false): Promise<ReviewStart> {
     const context = await this.deps.context(sessionId, caller);
@@ -209,7 +239,12 @@ export class CodeReviewService {
       )
     )
       return AWAITING_DECISION;
-    if (context.gateway === undefined && context.unavailable === undefined && context.locked)
+    if (
+      context.gateway === undefined &&
+      context.unavailable === undefined &&
+      context.locked &&
+      this.waitForRelay(caller)
+    )
       // The relay comes back; under the lock the sandbox's own review would not let the push pass.
       return {
         ok: false,
@@ -228,6 +263,7 @@ export class CodeReviewService {
       };
     }
     const gateway = context.gateway;
+    this.relayDownSince.delete(relayKey(caller));
     let review: CodeReview;
     try {
       review = await this.deps.store.codeReviews.start({

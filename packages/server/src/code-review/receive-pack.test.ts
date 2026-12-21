@@ -53,6 +53,12 @@ describe('gateReceivePack', () => {
     expect(asked).toEqual([[a, b]]);
   });
 
+  it('reads commands sent one byte at a time', async () => {
+    const body = request([`${zero} ${a} refs/heads/feat/x`, `${zero} ${b} refs/heads/feat/y`]);
+    const gate = await gateReceivePack(chunked(body, 1), async () => []);
+    expect('forward' in gate && (await collect(gate.forward))).toEqual(body);
+  });
+
   it('tells an annotated tag apart in its refusal, since no receipt names a tag object', async () => {
     const gate = await gateReceivePack(
       chunked(request([`${zero} ${b} refs/tags/v1`], 'report-status')),
