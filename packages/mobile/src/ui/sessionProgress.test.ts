@@ -557,6 +557,18 @@ describe('the Server review in the bar', () => {
         }),
       )!.title,
     ).not.toBe('Merge held');
+    // Another repository's pull request is not the reviewed branch's: its merge stays offered.
+    const other = sessionProgress(
+      input({
+        review: review('passed', { headSha: reviewed }),
+        pullRequests: [
+          pr({ number: 12, headSha: pushed, repository: { name: 'docs', isDefault: false } }),
+        ],
+        branchPullRequest: 3583,
+      }),
+    )!;
+    expect(other.title).not.toBe('Merge held');
+    expect(other.needs.map((need) => need.kind)).toContain('merge');
   });
 
   it('reads a secret the agent removes as its next round', () => {

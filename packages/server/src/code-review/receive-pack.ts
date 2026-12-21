@@ -170,7 +170,13 @@ export async function gateReceivePack(
   const reasons = new Map(
     updates
       .filter(({ newSha }) => missing.has(newSha))
-      .map(({ ref, newSha }) => [ref, `no passed Verity review for ${newSha.slice(0, 12)}`]),
+      .map(({ ref, newSha }) => [
+        ref,
+        // An annotated tag names its tag object, which no receipt covers.
+        ref.startsWith('refs/tags/')
+          ? `no passed Verity review for ${newSha.slice(0, 12)}; annotated tags are refused, push a lightweight tag`
+          : `no passed Verity review for ${newSha.slice(0, 12)}`,
+      ]),
   );
   await drain();
   return {

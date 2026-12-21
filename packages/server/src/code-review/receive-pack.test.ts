@@ -53,6 +53,15 @@ describe('gateReceivePack', () => {
     expect(asked).toEqual([[a, b]]);
   });
 
+  it('tells an annotated tag apart in its refusal, since no receipt names a tag object', async () => {
+    const gate = await gateReceivePack(
+      chunked(request([`${zero} ${b} refs/tags/v1`], 'report-status')),
+      async () => [b],
+    );
+    if (!('refuse' in gate)) throw new Error('forwarded an unreviewed tag');
+    expect(gate.refuse.body.toString()).toContain('annotated tags are refused');
+  });
+
   it('answers a push with an unreviewed head itself and forwards nothing', async () => {
     const body = request(
       [`${zero} ${a} refs/heads/feat/x`, `${zero} ${b} refs/heads/feat/y`],

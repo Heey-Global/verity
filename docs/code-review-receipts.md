@@ -210,7 +210,9 @@ There is no switch: a project the Server cannot review is not locked at all.
   rejected, with `no passed Verity review for <commit>` and a `remote:` line
   telling the agent to run `verity review run`; the pack never reaches the code
   host. Deleting a ref passes. A request whose commands cannot be read is
-  refused, not forwarded.
+  refused, not forwarded. An annotated tag names its tag object, which no
+  receipt covers, so it is refused; a lightweight tag on a reviewed commit
+  passes.
 - **Merge.** Verity's own merges — from a session and from the project's pull
   request list — merge the default repository's pull request only at a head
   with a cleared receipt, and pinned to that head. Otherwise they answer `409`

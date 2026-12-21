@@ -673,6 +673,20 @@ describe('Review lock on pushes', () => {
     expect(h.received).toEqual([]);
   });
 
+  it('gates every push the adapter reads as one, whatever the path spelling', async () => {
+    const h = await harness((_req, res) => res.end('ok'), { reviewLock: lock(true) });
+    // Without the `.git` suffix the code host still routes it as a push.
+    const refused = await call(
+      h.port,
+      '/acme/app/git-receive-pack',
+      undefined,
+      'github.com',
+      push(unreviewed),
+    );
+    expect(refused.body).toContain(`no passed Verity review for ${unreviewed.slice(0, 12)}`);
+    expect(h.received).toEqual([]);
+  });
+
   it('leaves repositories the lock does not cover, and every read, alone', async () => {
     const reviewLock = lock(false);
     const h = await harness((_req, res) => res.end('ok'), { reviewLock });

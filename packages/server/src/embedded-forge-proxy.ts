@@ -165,8 +165,9 @@ export async function createEmbeddedForgeProxy({
               const project = await eventStore.getProject(binding.projectId);
               return (
                 project !== undefined &&
-                project.owner === binding.owner &&
-                project.repo === binding.repo &&
+                // Code hosts resolve names regardless of case, so the lock does too.
+                project.owner?.toLowerCase() === binding.owner.toLowerCase() &&
+                project.repo?.toLowerCase() === binding.repo.toLowerCase() &&
                 (project.forgeConnectionId ?? 'legacy-github') ===
                   (binding.forgeConnectionId ?? 'legacy-github') &&
                 reviewLock.applies(project)

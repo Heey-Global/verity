@@ -1,9 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { turnFitsSandbox } from './turn-credentials.js';
-import type { Duplex } from 'node:stream';
 import { TLSSocket, createSecureContext } from 'node:tls';
 import { randomUUID } from 'node:crypto';
-import type { Readable } from 'node:stream';
+import { Readable, type Duplex } from 'node:stream';
 import { gateReceivePack } from './code-review/receive-pack.js';
 import type { PemCertificate } from './claude-egress-ca.js';
 import type { TurnCredentials } from './turn-credentials.js';
@@ -567,17 +566,19 @@ export function createBrokeredForgeProxy(options: {
               return;
             }
             let forwarded: Buffer | Readable = body;
+            // The adapter's own reading of the request decides what a push is, so
+            // no spelling of the path or body the code host accepts passes unchecked.
             if (
               options.reviewLock !== undefined &&
-              !Buffer.isBuffer(body) &&
+              auth.action === 'git-write' &&
               inner.method === 'POST' &&
-              /^\/(?:[^/]+\/)*git-receive-pack$/.test(path) &&
               (await options.reviewLock.applies(binding))
             ) {
               const lock = options.reviewLock;
               const lockedBinding = binding;
-              const gate = await gateReceivePack(body, (heads) =>
-                lock.unreviewed(lockedBinding, heads),
+              const gate = await gateReceivePack(
+                Buffer.isBuffer(body) ? Readable.from([body]) : body,
+                (heads) => lock.unreviewed(lockedBinding, heads),
               );
               if ('refuse' in gate) {
                 response.writeHead(gate.refuse.status, {

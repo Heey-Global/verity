@@ -41,11 +41,16 @@ head, in memory, for a day.
 
 ## Consequences
 
-- An agent cannot publish or merge unreviewed code through Verity, whatever it
-  does inside its sandbox.
+- An agent cannot push or merge unreviewed code through Verity's Git and merge
+  paths, whatever it does inside its sandbox.
 - Writes through the code host's API stay allowed. Restricting them would
-  break pull request and release work that agents do through `gh`; the merge
-  lock still keeps such commits out of the default branch for Verity's merges.
+  break pull request and release work that agents do through `gh`. The merge
+  lock keeps commits made that way out of the default branch for Verity's
+  merges, but not an API write that commits to the default branch directly
+  (the Contents API takes a branch name): that gap stays until such writes are
+  restricted.
+- Annotated tags are refused: the push names the tag object, which no receipt
+  covers. Lightweight tags on a reviewed commit pass.
 - Pushes that never pass through Verity, and merges made on the code host
   itself, are outside the lock. A `verity/review` check run that branch
   protection can require would close that gap; it needs the GitHub App's

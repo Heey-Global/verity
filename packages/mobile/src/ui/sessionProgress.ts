@@ -293,7 +293,10 @@ function reviewHeld(
 ): string | undefined {
   const review = input.review;
   const head = pr.headSha;
+  // The review covers the session's branch in the project's own repository,
+  // the only one the Server locks.
   return pr.phase === 'open' &&
+    onBranch(pr, input) &&
     !input.working &&
     review != null &&
     (review.state === 'passed' || review.state === 'overridden') &&
