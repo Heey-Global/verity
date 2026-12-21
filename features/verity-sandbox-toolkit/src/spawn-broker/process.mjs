@@ -339,10 +339,13 @@ export function brokerSocketOwnership(options) {
 
 /**
  * Whether lstat metadata shows a session home that removeKnowledgeIsolation's
- * fallback handed to the agent for removal. prepareSessionHome keeps every
- * home broker-owned, the agent cannot change ownership, and the fallback runs
- * only after the legacy native state was purged. A broker running as the agent
- * identity never loses access to its homes, so it never sees this state.
+ * fallback handed to the agent for removal. Nothing else produces that state:
+ * prepareSessionHome makes every home broker-owned before it writes a legacy
+ * manifest, the agent cannot change ownership, and the broker-owned 0755
+ * session-homes parent keeps the agent from putting its own directory in
+ * place. The fallback runs only after the legacy native state was purged. The
+ * production broker lacks DAC_OVERRIDE, so once it handed the home over it can
+ * no longer traverse it; a broker running as the agent never loses access.
  */
 export function sessionHomeHandedOver(metadata, brokerUid, agentUid) {
   return (

@@ -50,35 +50,40 @@ describe('delete-session-home', () => {
     await rm(runtimeDir, { recursive: true, force: true });
   });
 
-  it('still refuses an unreadable legacy manifest in a home the broker owns', async () => {
-    const broker = await runAgentSpawnBroker({
-      runtimeDir,
-      worktreeRoot: runtimeDir,
-      enforceRoot: false,
-      agentUid: process.getuid!(),
-      agentGid: process.getgid!(),
-      spawnChild: vi.fn(() => {
-        throw new Error('session home requests never launch an agent');
-      }),
-    });
-    try {
-      await requestRunnerSupervisor(broker.socketPath, {
-        kind: 'prepare-session-home',
-        sessionId: 'unreadable',
-      });
-      const path = sessionHomePath(runtimeDir, 'unreadable');
-      // The purge has not run here: skipping the manifest would leave the
-      // session's legacy native state behind in the shared store.
-      await writeFile(join(path, '.legacy-opencode.json'), '{}', { mode: 0o000 });
-      await expect(
-        requestRunnerSupervisor(broker.socketPath, {
-          kind: 'delete-session-home',
-          sessionId: 'unreadable',
+  // Root reads a mode-000 file regardless, so the refusal cannot be provoked there.
+  it.skipIf(process.getuid?.() === 0)(
+    'still refuses an unreadable legacy manifest when the broker runs as the agent',
+    async () => {
+      const broker = await runAgentSpawnBroker({
+        runtimeDir,
+        worktreeRoot: runtimeDir,
+        enforceRoot: false,
+        agentUid: process.getuid!(),
+        agentGid: process.getgid!(),
+        spawnChild: vi.fn(() => {
+          throw new Error('session home requests never launch an agent');
         }),
-      ).rejects.toThrow(/EACCES/);
-      expect((await lstat(path)).isDirectory()).toBe(true);
-    } finally {
-      await broker.close();
-    }
-  });
+      });
+      try {
+        await requestRunnerSupervisor(broker.socketPath, {
+          kind: 'prepare-session-home',
+          sessionId: 'unreadable',
+        });
+        const path = sessionHomePath(runtimeDir, 'unreadable');
+        // This broker never hands a home over, so its purge has not run: skipping
+        // the manifest would leave the session's legacy native state behind in the
+        // shared store.
+        await writeFile(join(path, '.legacy-opencode.json'), '{}', { mode: 0o000 });
+        await expect(
+          requestRunnerSupervisor(broker.socketPath, {
+            kind: 'delete-session-home',
+            sessionId: 'unreadable',
+          }),
+        ).rejects.toThrow(/EACCES/);
+        expect((await lstat(path)).isDirectory()).toBe(true);
+      } finally {
+        await broker.close();
+      }
+    },
+  );
 });
