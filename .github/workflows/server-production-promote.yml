@@ -44,7 +44,7 @@ jobs:
           RECOVERY_CANDIDATE: ${{ inputs.recovery-candidate || '' }}
           RECOVERY_PIPELINE: ${{ inputs.recovery-pipeline || '' }}
         run: node scripts/promotion-recovery.mjs server
-      - uses: oras-project/setup-oras@ac735097e22fe643015b0d19645f7c9a69942128 # v2.0.4
+      - uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Promote reviewed Server candidate
         id: deliver
