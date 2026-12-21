@@ -1,5 +1,5 @@
 import type { Kysely } from 'kysely';
-import type { Database } from '@verity/store';
+import type { Database, ProjectState } from '@verity/store';
 import { recordedDevcontainerBuildImageIds } from './devcontainer-build-records.js';
 import { devcontainerImageTag } from './provisioner.js';
 
@@ -62,7 +62,11 @@ export class DerivedImageReferences {
 }
 
 /** States in which a project has no sandbox whose image needs protecting. */
-const HISTORICAL_SELECTION = new Set(['sleeping', 'absent', 'failed']);
+const HISTORICAL_SELECTION: ReadonlySet<string> = new Set<ProjectState>([
+  'sleeping',
+  'absent',
+  'failed',
+]);
 
 /** Read durable rows on every pass. A sleeping project's last-used image is
  * historical: its retained container protects it until retirement, and wake
