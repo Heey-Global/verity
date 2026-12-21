@@ -337,6 +337,20 @@ export function brokerSocketOwnership(options) {
   };
 }
 
+/**
+ * Whether a session home is no longer in the broker-owned 0755 layout that
+ * prepareSessionHome maintains. Only removeKnowledgeIsolation's fallback
+ * leaves it otherwise, by handing the home to the agent for removal.
+ */
+async function handedOverSessionHome(home) {
+  const metadata = await lstat(home);
+  return (
+    metadata.isDirectory() &&
+    !metadata.isSymbolicLink() &&
+    (metadata.uid !== process.getuid() || (metadata.mode & 0o777) !== 0o755)
+  );
+}
+
 async function readConnectorUrl(path, expectedUid) {
   try {
     const stats = await lstat(path);
@@ -610,8 +624,16 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             const lease = await lockSessionHome(home, options);
             try {
               const manifest = await readFile(join(home, '.legacy-opencode.json'), 'utf8').catch(
-                (error) => {
+                async (error) => {
                   if (error.code === 'ENOENT') return undefined;
+                  // removeKnowledgeIsolation's fallback hands the home to the agent
+                  // (0700) when the broker cannot remove it, and runs only after the
+                  // purge below succeeded. When that removal was interrupted, the
+                  // broker can no longer traverse the home: refusing here would fail
+                  // every retry, and with it every Sandbox start, on a purge that is
+                  // already done.
+                  if (error.code === 'EACCES' && (await handedOverSessionHome(home)))
+                    return undefined;
                   throw error;
                 },
               );

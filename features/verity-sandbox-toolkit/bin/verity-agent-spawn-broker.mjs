@@ -539,6 +539,10 @@ function brokerSocketOwnership(options) {
     mode: rootBroker ? 432 : 384
   };
 }
+async function handedOverSessionHome(home) {
+  const metadata2 = await lstat2(home);
+  return metadata2.isDirectory() && !metadata2.isSymbolicLink() && (metadata2.uid !== process.getuid() || (metadata2.mode & 511) !== 493);
+}
 async function readConnectorUrl(path, expectedUid) {
   try {
     const stats = await lstat2(path);
@@ -758,8 +762,10 @@ async function runAgentSpawnBrokerOnce(options, admissionLease, onLock) {
             const lease = await lockSessionHome(home, options);
             try {
               const manifest = await readFile2(join3(home, ".legacy-opencode.json"), "utf8").catch(
-                (error) => {
+                async (error) => {
                   if (error.code === "ENOENT") return void 0;
+                  if (error.code === "EACCES" && await handedOverSessionHome(home))
+                    return void 0;
                   throw error;
                 }
               );
