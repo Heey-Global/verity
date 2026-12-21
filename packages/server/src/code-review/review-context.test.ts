@@ -8,7 +8,13 @@ import { createReviewContext, type ReviewContextDeps } from './review-context.js
 const caller = { projectId: 'p', userId: 'u', projectDefault: true, containerGeneration: 'g' };
 
 function setup(
-  over: { model?: string; relayActive?: boolean; worktree?: string; running?: boolean } = {},
+  over: {
+    model?: string;
+    relayActive?: boolean;
+    worktree?: string;
+    running?: boolean;
+    kind?: string;
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'review-context-'));
   for (const kind of ['claude', 'codex']) {
@@ -25,7 +31,13 @@ function setup(
         worktree: over.worktree ?? join(clones, 'team-site/.verity-sessions/s'),
         model: over.model ?? 'opus',
       }),
-      getProject: async () => ({ id: 'p', owner: 'team', repo: 'site', containerName: 'verity-p' }),
+      getProject: async () => ({
+        id: 'p',
+        kind: over.kind ?? 'github',
+        owner: 'team',
+        repo: 'site',
+        containerName: 'verity-p',
+      }),
       userProviderConnections: {
         sessionConnection: async () => null,
         get: async () => undefined,
@@ -95,6 +107,13 @@ describe('createReviewContext', () => {
     });
     expect(await setup({ running: false })('s', caller)).toEqual({
       refusal: 'The sandbox is not running.',
+    });
+  });
+
+  it('keeps the review in the sandbox of a project without a code host', async () => {
+    expect(await setup({ kind: 'local' })('s', caller)).toEqual({
+      refusal: 'This project has no code host to review against.',
+      fallback: true,
     });
   });
 });

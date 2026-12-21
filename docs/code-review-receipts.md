@@ -179,7 +179,7 @@ the Codex gateway, on the account the session runs on.
 
 The CLI keeps the review in the sandbox where the Server offers none: a server
 or relay image without the route (`404`), and a Server that answers `503` with
-`fallback` — no data volume or Docker, no gateway of the requesting sandbox
+`fallback` — a project without a code host, no data volume or Docker, no gateway of the requesting sandbox
 generation, no egress connector, no admissible image, no query container to
 read the branch with, or an OpenCode session without a Codex account of the
 person's own. A branch that waits for a person's decision is

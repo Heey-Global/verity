@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
-import type { EventStore, ProjectRecord } from '@verity/store';
+import { isLocalProject, type EventStore, type ProjectRecord } from '@verity/store';
 import {
   CLAUDE_EGRESS_PLACEHOLDER,
   CODEX_EGRESS_PLACEHOLDER,
@@ -78,6 +78,10 @@ export function createReviewContext(deps: ReviewContextDeps) {
     if (!session.worktree) return { refusal: 'The session has no worktree to review.' };
     const project = await deps.store.getProject(caller.projectId);
     if (!project) return { refusal: 'The project is unavailable.' };
+    // Without a code host there is no default branch to review against: such a
+    // project keeps the review in its sandbox.
+    if (isLocalProject(project))
+      return { refusal: 'This project has no code host to review against.', fallback: true };
     const hostRoot = projectClonePath(deps.hostCloneRoot, project);
     const cloneSubpath = volumeSubpath(deps.dataVolume.root, hostRoot);
     if (cloneSubpath === undefined)
