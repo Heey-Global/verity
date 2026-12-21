@@ -96,3 +96,27 @@ export async function recordedImageCurrent(
     return false;
   }
 }
+
+/** What a successful build produced, for the audit trail. Missing facts stay null
+ *  rather than being guessed (ADR 0028). */
+export async function builtImageIdentity(
+  docker: Pick<DockerClient, 'inspectImageIdentity'>,
+  imageTag: string,
+  baseImageRef: string | null,
+): Promise<{ imageId: string | null; sizeBytes: number | null; baseImageDigest: string | null }> {
+  let image: Awaited<ReturnType<NonNullable<DockerClient['inspectImageIdentity']>>> | undefined;
+  try {
+    image = await docker.inspectImageIdentity?.(imageTag);
+  } catch {
+    image = undefined;
+  }
+  // A daemon's local tag can differ from the image resolved by BuildKit.
+  // Only an explicitly pinned digest establishes the base's identity here.
+  const baseDigest =
+    baseImageRef === null ? null : /@(sha256:[0-9a-f]{64})$/.exec(baseImageRef)?.[1];
+  return {
+    imageId: image?.id ?? null,
+    sizeBytes: image?.sizeBytes ?? null,
+    baseImageDigest: baseDigest ?? null,
+  };
+}

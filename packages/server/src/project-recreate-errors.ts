@@ -22,7 +22,15 @@ export function projectLabel(project: Pick<ProjectRecord, 'id' | 'name'>): strin
  * crashed rebuild must never block the rebuild that repairs it.
  */
 export function alreadyProvisioning(error: Error): boolean {
-  return /\bis already provisioning\b/u.test(error.message);
+  return /\b(is already provisioning|already has a mutation in progress)\b/u.test(error.message);
+}
+
+/** The refusal for a lifecycle action while Verity itself is changing the
+ *  sandbox: what is happening and what to do, never the barrier's internals. */
+export function sandboxChangeInProgressMessage(
+  project: Pick<ProjectRecord, 'id' | 'name'>,
+): string {
+  return `Verity is updating or repairing the sandbox of ${projectLabel(project)} right now. Try again when it finishes; Sandbox settings show its progress.`;
 }
 
 /** The names of the dev servers a recreate would stop, for the refusal text. */

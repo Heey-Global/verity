@@ -16,6 +16,41 @@ import type { ProjectEgressLifecycle } from './project-egress-lifecycle.js';
 import type { DevcontainerBuildSpawner, ProvisioningDirectory } from './provisioner.js';
 import { createProvisioner, fakeDocker } from './provisioner.test-helper.js';
 import type { ProjectRecord } from '@verity/store';
+import type { BuildStorage, BuildStorageLease } from './build-storage.js';
+
+/** This Server's one build slot, first come first served, like BuildStorage. */
+function fifoBuildStorage() {
+  const waiting: Array<() => void> = [];
+  let held = false;
+  const leases: Array<{ disposed: boolean }> = [];
+  const admitInTurn = vi.fn(
+    async (onQueued?: (ahead: number) => void): Promise<BuildStorageLease> => {
+      if (held) {
+        onQueued?.(waiting.length + 1);
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      }
+      held = true;
+      const directory = mkdtempSync(join(tmpdir(), 'verity-build-lease-'));
+      roots.push(directory);
+      const state = { disposed: false };
+      leases.push(state);
+      return {
+        directory,
+        retainArtifacts: false,
+        reserveBuild: () => undefined,
+        run: async () => ({ stdout: '', stderr: '' }),
+        dispose: () => {
+          if (state.disposed) return;
+          state.disposed = true;
+          const next = waiting.shift();
+          if (next) next();
+          else held = false;
+        },
+      };
+    },
+  );
+  return { storage: { admitInTurn } as unknown as BuildStorage, admitInTurn, leases };
+}
 
 let ctx: TestDb;
 const roots: string[] = [];
@@ -33,7 +68,12 @@ interface Internals {
     project: ProjectRecord,
     dirs: ProvisioningDirectory,
     forceRebuild?: boolean,
-  ): Promise<{ imageRef: string; usesDevcontainerImage: boolean }>;
+  ): Promise<{
+    imageRef: string;
+    usesDevcontainerImage: boolean;
+    assertSourceUnchanged?: () => Promise<void>;
+    releaseSourceCheck?: () => void;
+  }>;
 }
 
 function recorder(): AuditRecorder {
@@ -45,7 +85,12 @@ function recorder(): AuditRecorder {
 /** A project with a `.devcontainer/` on a daemon whose derived tag resolves to
  *  whatever `tagTarget` currently says; every build moves it to a new image. */
 async function fixture(
-  options: { protectedBuild?: boolean; repo?: string; devcontainer?: object } = {},
+  options: {
+    protectedBuild?: boolean;
+    repo?: string;
+    devcontainer?: object;
+    buildStorage?: BuildStorage;
+  } = {},
 ) {
   const { protectedBuild = true, repo = 'k8s' } = options;
   const root = mkdtempSync(join(tmpdir(), 'verity-devc-reuse-'));
@@ -93,6 +138,7 @@ async function fixture(
     dockerHostForBuild: 'unix:///var/run/docker.sock',
     devcontainerFeature: { ref: '/opt/toolkit', version: '1', identity: 'sha256:toolkit' },
     audit: recorder(),
+    ...(options.buildStorage ? { buildStorage: options.buildStorage } : {}),
   });
   const internals = provisioner as unknown as Internals;
   const resolve = async (forceRebuild = false) => {
@@ -200,5 +246,47 @@ describe('devcontainer build records', () => {
     // The collector's snapshot carries the same proof.
     const snapshot = await createProjectImageReferences(ctx.db).withSnapshot(async (s) => s);
     expect([...(snapshot.builtImageIds ?? [])]).toEqual(['sha256:build-1']);
+  });
+});
+
+describe('devcontainer builds that wait for the build slot', () => {
+  it('reuses the image a build ahead of it in the queue just produced', async () => {
+    const queue = fifoBuildStorage();
+    const f = await fixture({ buildStorage: queue.storage });
+    let finishFirst!: () => void;
+    f.build.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (finishFirst = resolve));
+      f.state.builds += 1;
+      f.state.tagTarget = `sha256:build-${String(f.state.builds)}`;
+      return { stdout: '', stderr: '' };
+    });
+    // The project's own replacement and a personal sandbox of the same project
+    // both find no image and queue for the one slot.
+    const first = f.resolve();
+    await vi.waitFor(() => expect(f.build).toHaveBeenCalledOnce());
+    const second = f.resolve();
+    await vi.waitFor(() => expect(queue.admitInTurn).toHaveBeenCalledTimes(2));
+    finishFirst();
+    // The first keeps the slot until its replacement has checked its sources.
+    const built = await first;
+    built.releaseSourceCheck!();
+    const reused = await second;
+    // Before, the second one built the same tag again after its wait.
+    expect(f.build).toHaveBeenCalledOnce();
+    expect(reused.imageRef).toBe(built.imageRef);
+  });
+
+  it("runs a fresh build's source checks on its own slot, then gives it back", async () => {
+    const queue = fifoBuildStorage();
+    const f = await fixture({ buildStorage: queue.storage });
+    const image = await f.resolve();
+    expect(queue.admitInTurn).toHaveBeenCalledOnce();
+    expect(queue.leases[0]!.disposed).toBe(false);
+    await image.assertSourceUnchanged!();
+    await image.assertSourceUnchanged!();
+    // Each check used to queue again behind every other project's build.
+    expect(queue.admitInTurn).toHaveBeenCalledOnce();
+    image.releaseSourceCheck!();
+    expect(queue.leases[0]!.disposed).toBe(true);
   });
 });

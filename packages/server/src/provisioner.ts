@@ -117,7 +117,6 @@ import { FORGE_PROXY_CA_FILE } from './brokered-forge-proxy.js';
 import { DEVCONTAINER_BUILDER_SOCKET_DIRECTORY } from './self-update/deployment-spec.js';
 import {
   captureDevcontainerBuildEvidence,
-  buildSourceCheck,
   checkoutBuildCommit,
 } from './devcontainer-build-evidence.js';
 import {
@@ -185,14 +184,20 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
-  readFileSync,
   renameSync,
   statSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { createDevcontainerBuildFailureLog } from './devcontainer-build-failure-log.js';
+import { holdBuildSourceCheck } from './held-build-source-check.js';
+import { SandboxTurnWaiters } from './sandbox-turn-waiters.js';
+import {
+  SandboxUpdateProgressTracker,
+  type SandboxUpdateProgress,
+} from './sandbox-update-progress.js';
 import { promisify } from 'node:util';
 import { type Kysely } from 'kysely';
 import { PROJECT_IMAGE_REBUILDING_WARNING } from '@verity/events';
@@ -303,7 +308,7 @@ import {
   SANDBOX_REPAIR_RETRY_MIN_MS,
 } from './project-relay-migration.js';
 import { probeRelayHealth } from './project-relay-health.js';
-import { recordedImageCurrent } from './devcontainer-build-records.js';
+import { builtImageIdentity, recordedImageCurrent } from './devcontainer-build-records.js';
 import { holdReplacedCheckout, settleReplacedCheckout } from './replaced-checkout.js';
 import { SandboxSleep } from './sandbox-sleep.js';
 import { automaticSandboxRepairAllowed, owesMissingContainerRepair } from './project-state.js';
@@ -847,8 +852,17 @@ export interface ProvisioningDirectory {
   containerName: string;
 }
 
+/** One container phase's relay and the build slot its own image resolution keeps. */
+type RelayAttempt = {
+  started: boolean;
+  generation?: string;
+  releaseImage?: (() => void) | undefined;
+};
+
 interface ProjectImage {
   assertSourceUnchanged?: () => Promise<void>;
+  /** Returns the build slot a fresh build keeps for its source checks. */
+  releaseSourceCheck?: () => void;
   imageRef: string;
   usesDevcontainerImage: boolean;
   usesConfiguredOverride: boolean;
@@ -1535,6 +1549,7 @@ export interface Provisioner {
     import('./sandbox-update-policy.js').SandboxUpdateState
   >;
   sandboxUpdateBlockers?(): ReadonlyMap<string, readonly ProjectActivityReason[]>;
+  sandboxUpdateProgress?(): ReadonlyMap<string, SandboxUpdateProgress>;
   /** Late-bind the per-project "in use?" probe so relay migration never
    * recreates a sandbox out from under a live session (server.ts owns it). */
   attachProjectBusyProbe?(probe: ProjectBusyProbe): void;
@@ -2243,8 +2258,10 @@ export class ProvisionerImpl implements Provisioner {
   }
 
   private readonly sandboxSleep: SandboxSleep;
+  private readonly buildFailures: ReturnType<typeof createDevcontainerBuildFailureLog>;
 
   constructor(private readonly opts: ProvisionerOptions) {
+    this.buildFailures = createDevcontainerBuildFailureLog(opts.buildFailureLogDirectory);
     if (
       opts.projectEgress !== undefined &&
       opts.projectEgressEnabled === undefined &&
@@ -2719,6 +2736,13 @@ export class ProvisionerImpl implements Provisioner {
   private readonly projectSandboxActivities = new Map<string, number>();
   private readonly projectSandboxLastActivities = new Map<string, number>();
   private readonly projectWakeAttempts = new Map<string, Promise<ProjectRecord>>();
+  private readonly turnWaiters = new SandboxTurnWaiters();
+  private readonly updateProgress = new SandboxUpdateProgressTracker();
+
+  /** The phase of every sandbox change in flight, for the update status. */
+  sandboxUpdateProgress(): ReadonlyMap<string, SandboxUpdateProgress> {
+    return this.updateProgress.snapshot();
+  }
 
   attachProjectBusyProbe(probe: ProjectBusyProbe): void {
     this.projectBusyProbe = probe;
@@ -2745,6 +2769,18 @@ export class ProvisionerImpl implements Provisioner {
     requestingSessionId: string,
     queuedSessionIds?: ReadonlySet<string>,
     options: { requireFreshAgentGatewayIdentity?: boolean } = {},
+  ): Promise<boolean> {
+    const parked = [requestingSessionId, ...(queuedSessionIds ?? [])];
+    return this.turnWaiters.during(projectId, parked, () =>
+      this.repairSandboxForTurnShared(projectId, requestingSessionId, queuedSessionIds, options),
+    );
+  }
+
+  private async repairSandboxForTurnShared(
+    projectId: string,
+    requestingSessionId: string,
+    queuedSessionIds: ReadonlySet<string> | undefined,
+    options: { requireFreshAgentGatewayIdentity?: boolean },
   ): Promise<boolean> {
     const existing = this.turnSandboxRepairs.get(projectId);
     if (existing !== undefined) {
@@ -2781,7 +2817,9 @@ export class ProvisionerImpl implements Provisioner {
     // live busy probe does not mistake that queued turn for unrelated work and
     // cancel the repair it is already waiting for.
     repair.requestingSessionIds.add(requestingSessionId);
-    await repair.promise.catch(() => undefined);
+    await this.turnWaiters.during(projectId, [requestingSessionId], () =>
+      repair.promise.catch(() => undefined),
+    );
   }
 
   turnSandboxRepairInFlight(projectId: string): boolean {
@@ -3010,7 +3048,7 @@ export class ProvisionerImpl implements Provisioner {
   ): Promise<ProjectRecord> {
     this.markProjectSandboxActivity(projectId);
     const barrier = this.sleepingUpdateBarrier(projectId, requestingSessionIds);
-    if (barrier) await barrier;
+    if (barrier) await this.turnWaiters.during(projectId, requestingSessionIds, () => barrier);
     const project = await this.opts.store.getProject(projectId);
     if (this.sleepingUpdateBarrier(projectId, requestingSessionIds))
       return this.ensureProjectSandboxAwake(projectId, requestingSessionIds);
@@ -3367,7 +3405,8 @@ export class ProvisionerImpl implements Provisioner {
         observations: [{ reason: 'unknown', source: 'busy_probe' }],
       };
     try {
-      const answer = await this.projectBusyProbe(projectId, exceptSessionIds);
+      const except = this.turnWaiters.exceptParked(projectId, exceptSessionIds);
+      const answer = await this.projectBusyProbe(projectId, except);
       return {
         busy: activityIsBusy(answer),
         confirmed: !activityReasons(answer).includes('unknown'),
@@ -4398,7 +4437,7 @@ export class ProvisionerImpl implements Provisioner {
     projectId: string,
     attempt: Promise<ProjectRecord>,
   ): Promise<ProjectRecord> {
-    const owned = attempt.finally(async () => {
+    const owned = this.updateProgress.watch(projectId, 'change', attempt).finally(async () => {
       try {
         await this.opts.imageReferences?.releaseProject(projectId);
       } finally {
@@ -4729,6 +4768,7 @@ export class ProvisionerImpl implements Provisioner {
       ]);
       throw new ProvisioningError(`replacement image preparation failed: ${detail}`, cause);
     }
+    this.updateProgress.set(project.id, 'applying');
     let checkRecovery: (() => Promise<{ state: 'ready' | 'failed'; detail: string }>) | undefined;
     let preflightComplete = false,
       recoveryStarted = false;
@@ -4797,8 +4837,8 @@ export class ProvisionerImpl implements Provisioner {
               if (error instanceof DockerError && error.kind === 'container_not_found') return null;
               throw error;
             });
-          // A proven missing container has no running work to interrupt.
-          if (current !== null)
+          // A proven missing or stopped container has no running work to interrupt.
+          if (current?.running === true)
             throw new ProvisioningError(`project ${project.id} is busy; automatic repair deferred`);
         }
         return { activity, override };
@@ -4913,6 +4953,7 @@ export class ProvisionerImpl implements Provisioner {
       }
       throw cause;
     } finally {
+      replacementImage.releaseSourceCheck?.();
       this.retiringSandboxes.delete(project.id);
     }
   }
@@ -5775,7 +5816,7 @@ export class ProvisionerImpl implements Provisioner {
     preparedImage: ProjectImage | undefined,
     sandbox: SandboxRun,
   ): Promise<ProjectRecord> {
-    const relayAttempt: { started: boolean; generation?: string } = { started: false };
+    const relayAttempt: RelayAttempt = { started: false };
     try {
       return await this.runContainerPhaseAttempt(
         project,
@@ -5790,6 +5831,8 @@ export class ProvisionerImpl implements Provisioner {
       if (cleanup.length)
         throw new AggregateError([error, ...cleanup], failureMessage(error), { cause: error });
       throw error;
+    } finally {
+      relayAttempt.releaseImage?.();
     }
   }
 
@@ -5814,7 +5857,7 @@ export class ProvisionerImpl implements Provisioner {
     project: ProjectRecord,
     forcePull = false,
     opts: RecreateContainerOptions = {},
-    relayAttempt: { started: boolean; generation?: string },
+    relayAttempt: RelayAttempt,
     preparedImage: ProjectImage | undefined,
     sandbox: SandboxRun,
   ): Promise<ProjectRecord> {
@@ -5834,6 +5877,7 @@ export class ProvisionerImpl implements Provisioner {
       image =
         preparedImage ??
         (await this.resolveOrBuildImage(project, dirs, opts.forceRebuild === true, opts.initiator));
+      if (preparedImage === undefined) relayAttempt.releaseImage = image.releaseSourceCheck;
     } catch (cause) {
       // The build runs with `{ ...process.env, DOCKER_HOST }`, so its stderr can
       // echo a token that lives in the server env. Redact before it lands in the
@@ -6915,6 +6959,7 @@ export class ProvisionerImpl implements Provisioner {
         if (devcontainerRuntime.postCreateCommand === undefined) {
           lifecycleFailureLabel = 'build input consistency';
           await image.assertSourceUnchanged?.();
+          image.releaseSourceCheck?.();
           return await sandbox.activate(image.imageRef, recordedToolkitIdentity, provisionWarning);
         }
         let installLockWaitSeconds = NODE_MODULES_INSTALL_LOCK_WAIT_SECONDS;
@@ -6939,6 +6984,7 @@ export class ProvisionerImpl implements Provisioner {
         }
         lifecycleFailureLabel = 'build input consistency';
         await image.assertSourceUnchanged?.();
+        image.releaseSourceCheck?.();
         lifecycleFailureLabel = 'postCreateCommand';
         await this.containerCommand({
           containerName: dirs.containerName,
@@ -7142,6 +7188,7 @@ export class ProvisionerImpl implements Provisioner {
     }
     const storageLease = await this.opts.buildStorage?.admitInTurn(
       (ahead, holder) => {
+        this.updateProgress.set(project.id, 'queued', ahead);
         console.log(
           `Devcontainer build for ${project.owner}/${project.repo} waits for ${ahead} other image build(s) on this Server to finish` +
             (holder
@@ -7152,6 +7199,7 @@ export class ProvisionerImpl implements Provisioner {
       { label: `${project.owner}/${project.repo}`, projectId: project.id },
     );
     let snapshot: Awaited<ReturnType<typeof createDevcontainerBuildSnapshot>> | undefined;
+    let heldLease = false;
     try {
       snapshot = await createDevcontainerBuildSnapshot(dirs.clonePath, storageLease?.directory);
       const {
@@ -7170,13 +7218,18 @@ export class ProvisionerImpl implements Provisioner {
       // build and let the daemon's own content-addressed layer cache decide what
       // to re-run — it checksums the copied context files, so an unchanged tree
       // is a cheap all-hit no-op and a changed one rebuilds and re-tags in place.
+      // Checked again after admission, protected builds included: a build that
+      // queued behind another one of the same inputs (a personal sandbox, a retry)
+      // finds its finished image here instead of building the same tag again.
       if (
-        !protectedBuild &&
         !forceRebuild &&
         devcontainerBuildInputsConfined(snapshotDevcontainerDir) &&
         this.opts.docker.imageExists !== undefined
       ) {
-        const exists = await this.opts.docker.imageExists(derivedTag);
+        const named = { derivedTag, hash };
+        const exists = protectedBuild
+          ? await recordedImageCurrent(this.opts.docker, this.opts.db, project.id, named)
+          : await this.opts.docker.imageExists(derivedTag);
         if (exists)
           return {
             imageRef: derivedTag,
@@ -7246,6 +7299,7 @@ export class ProvisionerImpl implements Provisioner {
         configFingerprint: hash,
         features: [DEVCONTAINER_NODE_FEATURE_REF, feature.ref],
       });
+      this.updateProgress.set(project.id, 'building');
       try {
         await build({
           ...(protectedBuild ? { projectId: project.id } : {}),
@@ -7277,7 +7331,7 @@ export class ProvisionerImpl implements Provisioner {
         // The build inherits the Server env, so the persisted tail also needs the
         // inherited credentials the outer failure handlers redact.
         if (tail !== undefined)
-          this.recordBuildFailure(
+          this.buildFailures.record(
             project.id,
             redactSensitive(tail, [
               ...secrets,
@@ -7289,101 +7343,40 @@ export class ProvisionerImpl implements Provisioner {
         // eslint-disable-next-line preserve-caught-error -- the raw cause can contain the registry credential
         throw new Error(redactSensitive(commandFailureMessage(cause), secrets));
       }
-      this.clearBuildFailure(project.id);
+      this.buildFailures.clear(project.id);
       if (audit !== undefined)
         await audit
-          .succeeded(await this.builtImageIdentity(derivedTag, auditBaseImageRef))
+          .succeeded(await builtImageIdentity(this.opts.docker, derivedTag, auditBaseImageRef))
           .catch(() => undefined);
+      const check = holdBuildSourceCheck({
+        evidence,
+        source: dirs.clonePath,
+        lease: storageLease,
+        storage: this.opts.buildStorage,
+        owner: { label: `${project.owner}/${project.repo}`, projectId: project.id },
+      });
+      heldLease = true;
       return {
         imageRef: derivedTag,
         usesDevcontainerImage: true,
         usesConfiguredOverride: !usesDefaultImage,
-        assertSourceUnchanged: buildSourceCheck(evidence, dirs.clonePath, this.opts.buildStorage, {
-          label: `${project.owner}/${project.repo}`,
-          projectId: project.id,
-        }),
+        assertSourceUnchanged: check.assertSourceUnchanged,
+        releaseSourceCheck: check.release,
       };
     } finally {
       try {
         if (!storageLease?.retainArtifacts) await snapshot?.dispose();
       } finally {
-        storageLease?.dispose();
+        if (!heldLease) storageLease?.dispose();
+        if (this.updateProgress.get(project.id)?.phase !== 'applying')
+          this.updateProgress.clear(project.id);
       }
-    }
-  }
-
-  private buildFailureFile(projectId: string): string | undefined {
-    const directory = this.opts.buildFailureLogDirectory;
-    if (directory === undefined || !/^[A-Za-z0-9_-]{1,128}$/.test(projectId)) return undefined;
-    return join(directory, `${projectId}.json`);
-  }
-
-  /** Keep the failing build's output tail for diagnostics. Best-effort: a write
-   *  failure must never replace the build error the caller reports. */
-  private recordBuildFailure(projectId: string, tail: string): void {
-    const file = this.buildFailureFile(projectId);
-    if (file === undefined) return;
-    try {
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      writeFileSync(file, JSON.stringify({ recordedAt: new Date().toISOString(), tail }), {
-        mode: 0o600,
-      });
-    } catch {
-      /* diagnostics only */
-    }
-  }
-
-  /** Best-effort like {@link recordBuildFailure}: a diagnostics cleanup error must
-   *  not turn a successful build into a provisioning failure. */
-  private clearBuildFailure(projectId: string): void {
-    const file = this.buildFailureFile(projectId);
-    if (file === undefined) return;
-    try {
-      rmSync(file, { force: true });
-    } catch {
-      /* diagnostics only */
     }
   }
 
   /** The output tail of this project's last failed devcontainer build, until a build succeeds. */
   lastBuildFailure(projectId: string): { recordedAt: string; tail: string } | undefined {
-    const file = this.buildFailureFile(projectId);
-    if (file === undefined) return undefined;
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown;
-      const record = parsed as { recordedAt?: unknown; tail?: unknown };
-      return typeof record.recordedAt === 'string' && typeof record.tail === 'string'
-        ? { recordedAt: record.recordedAt, tail: record.tail }
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** What a successful build produced, for the audit trail. Missing facts stay null
-   *  rather than being guessed (ADR 0028). */
-  private async builtImageIdentity(
-    imageTag: string,
-    baseImageRef: string | null,
-  ): Promise<{ imageId: string | null; sizeBytes: number | null; baseImageDigest: string | null }> {
-    const docker = this.opts.docker;
-    const safely = async (ref: string) => {
-      try {
-        return await docker.inspectImageIdentity?.(ref);
-      } catch {
-        return undefined;
-      }
-    };
-    const image = await safely(imageTag);
-    // A daemon's local tag can differ from the image resolved by BuildKit.
-    // Only an explicitly pinned digest establishes the base's identity here.
-    const baseDigest =
-      baseImageRef === null ? null : /@(sha256:[0-9a-f]{64})$/.exec(baseImageRef)?.[1];
-    return {
-      imageId: image?.id ?? null,
-      sizeBytes: image?.sizeBytes ?? null,
-      baseImageDigest: baseDigest ?? null,
-    };
+    return this.buildFailures.last(projectId);
   }
 
   private isManagedReleaseImage(reference: string): boolean {

@@ -11,8 +11,10 @@ import {
   sandboxUpdateIndicator,
   sandboxUpdateLastFailure,
   sandboxUpdateNeedsAttention,
+  sandboxUpdateProgress,
   sandboxUpdateSummary,
 } from './sandboxUpdate.js';
+import { sandboxUpdateSchema } from '../sandbox-update-schema.js';
 
 function update(overrides: Partial<SandboxUpdate> = {}): SandboxUpdate {
   return {
@@ -459,4 +461,46 @@ it('does not reuse a dismissed blocked-update key for a later recovery failure',
   expect(inboxItems({ sessions: [], projects: [next], now: 6 })[0]!.key).not.toBe(
     view.visible[0]!.key,
   );
+});
+
+describe('sandboxUpdateProgress', () => {
+  const since = '2026-12-21T20:55:00.000Z';
+
+  it("names the replacement's phase instead of the generic rebuilding line", () => {
+    const queued = update({ progress: { phase: 'queued', ahead: 2, since } });
+    expect(sandboxUpdateSummary(queued)).toBe('Update queued');
+    expect(sandboxUpdateProgress(queued)?.detail).toMatch(/^2 builds are ahead of this one\./);
+    expect(
+      sandboxUpdateProgress(update({ progress: { phase: 'queued', ahead: 1, since } }))?.detail,
+    ).toMatch(/^One build is ahead/);
+    expect(
+      sandboxUpdateSummary(update({ progress: { phase: 'building', ahead: null, since } })),
+    ).toBe('Building the sandbox image');
+    expect(
+      sandboxUpdateSummary(update({ progress: { phase: 'applying', ahead: null, since } })),
+    ).toBe('Applying the update');
+  });
+
+  it('keeps the blocked wording, which names what would move the update', () => {
+    const blocked = update({
+      turnBlocked: true,
+      blockedBy: ['turn'],
+      progress: { phase: 'queued', ahead: 1, since },
+    });
+    expect(sandboxUpdateSummary(blocked)).toMatch(/waiting for a turn to finish/);
+  });
+
+  it('ignores a phase it does not know and keeps the previous wording', () => {
+    const unknown = update({ progress: { phase: 'verifying', ahead: null, since } });
+    expect(sandboxUpdateProgress(unknown)).toBeNull();
+    expect(sandboxUpdateSummary(unknown)).toBe(
+      'Update pending — Verity is rebuilding this sandbox',
+    );
+  });
+
+  it('drops a malformed progress instead of failing the project', () => {
+    const parsed = sandboxUpdateSchema.parse({ ...update(), progress: { phase: 3 } });
+    expect(parsed.progress).toBeUndefined();
+    expect(sandboxUpdateSchema.parse(update()).progress).toBeUndefined();
+  });
 });

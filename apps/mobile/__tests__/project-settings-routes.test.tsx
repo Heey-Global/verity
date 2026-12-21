@@ -554,9 +554,9 @@ describe('project settings — sandbox', () => {
       await fireEvent.press(screen.getByLabelText(/^Update project sandbox(,|$)/));
       expect(recreateProjectContainer).not.toHaveBeenCalled();
       if (supported) {
-        expect(screen.getByText('Cancel turn and update?')).toBeOnTheScreen();
+        expect(screen.getByText('Stop turn and update now?')).toBeOnTheScreen();
         await fireEvent.press(
-          screen.getAllByRole('button', { name: 'Cancel turn and update' }).at(-1)!,
+          screen.getAllByRole('button', { name: 'Stop turn and update' }).at(-1)!,
         );
         await waitFor(() =>
           expect(recreateProjectContainer).toHaveBeenCalledWith('p/1', {

@@ -198,4 +198,65 @@ describe('sandbox card', () => {
     // No button without an action: a member who may not update sees the fact only.
     expect(screen.queryByLabelText(/^Update project sandbox(,|$)/)).toBeNull();
   });
+
+  it('names the queue position instead of the generic rebuilding line', async () => {
+    const base = makeDetail();
+    const detail: ProjectDetail = {
+      ...base,
+      viewer: { ...base.viewer, isAdministrator: true, canManage: true, canDelete: true },
+      project: {
+        ...base.project,
+        state: 'active',
+        sandboxUpdate: {
+          state: 'available',
+          kind: 'normal',
+          category: 'software',
+          reason: null,
+          current: 'old',
+          target: 'new',
+          currentVersion: 'v4.135.0',
+          currentRevision: null,
+          targetVersion: 'v4.135.1',
+          targetRevision: null,
+          selfRepair: 'converging',
+          turnBlocked: false,
+          blockedBy: [],
+          lastRepairFailure: null,
+          progress: { phase: 'queued', ahead: 2, since: '2026-12-21T20:55:00.000Z' },
+        },
+      },
+    };
+    mockCreateVerityClient.mockReturnValue(makeClient({ detail, getHealth: healthWithRebuild() }));
+    await render(<ProjectSandboxScreen />);
+
+    expect(await screen.findByText('Update queued')).toBeOnTheScreen();
+    expect(screen.getByText(/^2 builds are ahead of this one\./)).toBeOnTheScreen();
+    expect(screen.queryByText(/Verity is rebuilding this sandbox/)).toBeNull();
+    // Pause and Rebuild stay where they always are.
+    expect(screen.getByLabelText(/^Pause project(,|$)/)).toBeOnTheScreen();
+  });
+
+  it('gives a long update action its own row below the text', async () => {
+    await render(
+      <SandboxCard
+        status={running}
+        needsRepair={false}
+        notices={[]}
+        update={{
+          title: 'Update waiting for a turn to finish',
+          action: {
+            label: 'Stop turn and update now',
+            loading: false,
+            disabled: false,
+            onPress: () => undefined,
+            below: true,
+          },
+        }}
+        actions={[{ label: 'Pause', icon: 'pause', onPress: () => undefined }]}
+      />,
+    );
+    expect(screen.getByText('Stop turn and update now')).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Update project sandbox(,|$)/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/^Pause(,|$)/)).toBeOnTheScreen();
+  });
 });
