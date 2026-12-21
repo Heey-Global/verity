@@ -284,11 +284,15 @@ export_step() {
     # follow a link, and the agent cannot hand a file to another identity.
     owner="$(stat -c %u "$worktree/.git" 2>/dev/null)" || fail 'cannot read the clone'
     [[ "$owner" =~ ^[1-9][0-9]*$ ]] || fail 'the clone has no unprivileged owner'
-    as_owner=(setpriv --reuid="$owner" --regid="$owner" --clear-groups --inh-caps=-all
+    # A home of no one's: root's is closed to the owner, and git warns about it.
+    as_owner=(env HOME=/ setpriv --reuid="$owner" --regid="$owner" --clear-groups --inh-caps=-all
       --no-new-privs)
   fi
-  format="$("${as_owner[@]}" "$GIT" -C "$worktree" rev-parse --show-object-format 2>&1)" ||
-    fail "cannot read the clone: $(printf '%s' "$format" | tail -c 500)"
+  local errors
+  errors="$(mktemp)"
+  format="$("${as_owner[@]}" "$GIT" -C "$worktree" rev-parse --show-object-format 2>"$errors")" ||
+    fail "cannot read the clone: $(tail -c 500 "$errors")"
+  rm -f "$errors"
   case "$format" in sha1 | sha256) ;; *) fail 'unknown object format' ;; esac
   "$GIT" init -q --object-format="$format" "$private" || fail 'could not prepare the review copy'
   if [ "${#as_owner[@]}" -gt 0 ]; then
