@@ -66,6 +66,8 @@ export interface ReviewServiceDeps {
   /** The project context of a session the caller may review, or why not. */
   context(sessionId: string, caller: ReviewCaller): Promise<ReviewProjectContext | ReviewRefusal>;
   timeoutMs: number;
+  /** The session's review changed: the app reads it again. */
+  changed?: (sessionId: string) => void;
   /** Background work; tests await it. */
   schedule?: (work: () => Promise<void>) => void;
   log?: (message: string, error?: unknown) => void;
@@ -263,6 +265,7 @@ export class CodeReviewService {
         state: 'failed',
         error: 'The review could not be prepared.',
       });
+      this.deps.changed?.(sessionId);
       throw error;
     }
     const prior = priorRound(previous);
@@ -301,9 +304,12 @@ export class CodeReviewService {
             error: error instanceof Error ? error.message.slice(0, 500) : 'The review failed.',
           })
           .catch(() => undefined);
+      } finally {
+        this.deps.changed?.(sessionId);
       }
     };
     (this.deps.schedule ?? ((work) => void work()))(run);
+    this.deps.changed?.(sessionId);
     return { ok: true, review };
   }
 
@@ -325,6 +331,13 @@ export class CodeReviewService {
     // Added to what was reported before: a later mark never erases an earlier decline.
     const merged = new Map(review.triage.map((entry) => [entry.findingId, entry]));
     for (const entry of triage) if (known.has(entry.findingId)) merged.set(entry.findingId, entry);
-    return this.deps.store.codeReviews.triage(reviewId, [...merged.values()]);
+    const triaged = await this.deps.store.codeReviews.triage(reviewId, [...merged.values()]);
+    if (!triaged) {
+      // A review that takes no triage any more — a person passed it, or it waits for
+      // one — is still the agent's to read: its state says what comes next.
+      return this.status(sessionId, reviewId);
+    }
+    this.deps.changed?.(sessionId);
+    return triaged;
   }
 }

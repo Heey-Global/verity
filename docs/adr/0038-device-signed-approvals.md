@@ -271,6 +271,7 @@ The kinds and their own fields:
 | `device-enroll` | the device's own key, label and person     | 5 minutes        |
 | `device-add`    | the new device's key, label and person     | 5 minutes        |
 | `device-remove` | the removed key ID                         | 5 minutes        |
+| `code-review`   | project, receipt and its reviewed commit; checked by the Server, not the Safe (docs/code-review-receipts.md) | 5 minutes        |
 
 Every kind except the three device kinds also names a `projectId`. For a
 use, this is the project the agent works in, which for a secret shared into

@@ -121,15 +121,35 @@ running.
 
 ## Starting a review from the sandbox
 
-A person decides a `disputed` review or one at the round limit in the app;
-no further round starts on the branch before that decision, and the sandbox's
-own review never stands in for it. The decision ships with the app's display,
-and only then do sandboxes get `VERITY_PROJECT_REVIEW_URL`: until that change,
+A person decides a `disputed` review or one at the round limit; no further
+round starts on the branch before that decision, and the sandbox's own review
+never stands in for it. Rounds and the decision count per branch name: a branch
+the agent renames starts over, which only the push lock — it checks the pushed
+range against its receipt — closes; a new branch that reuses the name of one
+waiting for a decision waits for it too.
+
+## A person's decision
+
+The app reads the session's newest receipt from `GET /sessions/:id/code-review`
+(Read access; a live resource, so a device showing it reads it again when it
+changes) and decides with
+`POST /sessions/:id/code-review/:reviewId/decision` (Code access):
+
+- `another-round` sends the review back: it becomes `changes_requested` with
+  the person recorded, the agent's earlier declines no longer stand, and the
+  branch gets its next round — once past the limit, when the limit stopped it. `decidedBy` on a receipt
+  names the person for both; only `overridden` releases a branch.
+- `pass` releases the branch as it is (`overridden`, with the person). It needs
+  a device-signed `code-review` statement (ADR 0038) naming the project, the
+  receipt and its reviewed commit, signed by one of the person's own registered
+  devices. The Server checks the signature itself, against the Safe's device
+  registry, since it is the Server that holds the receipt. A review with a
+  secret match cannot be passed.
+
+Either way the agent gets a notice in the session telling it what to run next.
+Until the app shows the review, sandboxes do not get `VERITY_PROJECT_REVIEW_URL`:
 the route and the CLI's server mode are in place but sandboxes keep their own
-review. Rounds and the decision count per branch name: a branch the agent renames
-starts over, which only the push lock — it checks the pushed range against its
-receipt — closes; a new branch that reuses the name of one waiting for a
-decision waits for it too.
+review.
 
 `verity review run` (the sandbox's `verity-code-review`) calls
 `POST /internal/project/review` with the container capability; the Server

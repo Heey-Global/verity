@@ -400,6 +400,7 @@ it.each([
 it('requires Code, not only execute, to add changes to the project code', async () => {
   const integrating = [
     ['POST', '/sessions/:id/merge'],
+    ['POST', '/sessions/:id/code-review/:reviewId/decision'],
     ['POST', '/sessions/:id/pull-request/merge'],
     ['POST', '/sessions/:id/save-to-project'],
     ['POST', '/sessions/:id/branch'],

@@ -55,7 +55,8 @@ export function reviewOutcome(input: {
   exported: ReviewExportResult;
   reviewed?: ReviewWorkerResult | undefined;
   round: number;
-  previous?: Pick<CodeReview, 'findings' | 'triage'> | undefined;
+  previous?:
+    Pick<CodeReview, 'findings' | 'triage' | 'state' | 'overriddenBy' | 'round'> | undefined;
 }): ReviewOutcome {
   const failed = (error: string): ReviewOutcome => ({
     state: 'failed',
@@ -106,7 +107,12 @@ export function reviewOutcome(input: {
   );
   if (blocking.some((finding) => declined.has(finding.id) && previousBlocking.has(finding.id)))
     return outcome('disputed');
-  if (input.round >= ROUND_LIMIT) return outcome('round_limit');
+  // A person who sent back a review the limit stopped grants one round past it.
+  const granted =
+    input.previous?.state === 'changes_requested' &&
+    input.previous.overriddenBy !== null &&
+    input.previous.round >= ROUND_LIMIT;
+  if (input.round >= ROUND_LIMIT && !granted) return outcome('round_limit');
   return outcome('changes_requested');
 }
 
