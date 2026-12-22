@@ -40,5 +40,6 @@ export function handoffRouteNameKey(text: string): string {
   return handoffRouteName(text)
     .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
     .replace(/\s+/gu, ' ')
-    .trim();
+    .trim()
+    .normalize('NFC');
 }
