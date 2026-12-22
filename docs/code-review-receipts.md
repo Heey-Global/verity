@@ -248,6 +248,33 @@ head that review was asked for pass. The Server keeps these exemptions in
 memory for a day; after a restart the next `verity review run` records them
 again.
 
+### Dependency automation
+
+Renovate and Dependabot push to the code host directly, so their pull requests
+never get a receipt. A merge lets such a head pass without one when only
+dependency automation ever moved its branch
+(`packages/server/src/code-review/automation-merge.ts`):
+
+- **Who moved the branch, not who wrote the commits.** Any app that may write
+  contents can create a commit through the code host's API that names another
+  author, and the host signs it alike, so commit authors and signatures prove
+  nothing. The code host records the account that authenticated each ref
+  update; on GitHub that is the repository's activity log, read with the
+  project's own installation token (metadata access suffices).
+- **The whole branch, since its latest creation.** Every update from that
+  creation to the merged head must come from a listed account, each continuing
+  the one before. A push by an agent, a workflow or a person's "Update branch"
+  puts the head back under the lock; a pushed fix then needs its receipt as
+  usual. A record that is unreadable, has a gap, or does not reach the creation
+  within five pages keeps the lock.
+- **A fixed list, compared by account id:** `renovate[bot]` (29139614) and
+  `dependabot[bot]` (49699333) on github.com. Their keys sit with the hosted
+  services, out of reach of any repository. Accounts whose key a repository
+  secret holds — a release app, `github-actions[bot]` — stay off the list: a
+  workflow an agent pushes could act as them. Self-hosted Renovate under its
+  own account and Forgejo projects, which keep no such record, stay under the
+  lock.
+
 Out of reach of the lock, by design: changes made through the code host's API
 (the forge proxy still allows contents and pull request writes), pushes that
 do not go through Verity at all — from a person's own machine or the code

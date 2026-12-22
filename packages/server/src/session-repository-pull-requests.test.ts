@@ -263,6 +263,136 @@ it('resolves historical and module PRs, and merges an equal-number PR only in th
   }
 });
 
+// A session repairing a Renovate pull request merges it from here; its head
+// has no receipt, and what only dependency automation moved needs none.
+it('under the review lock, merges a head only dependency automation moved', async () => {
+  const sha = 'a'.repeat(40);
+  const session = { sessionId: 's', projectId: 'p', worktree: '/site' } as SessionRecord;
+  const project = { id: 'p', kind: 'github', owner: 'team', repo: 'site' } as ProjectRecord;
+  const site = {
+    id: 'default:p',
+    projectId: 'p',
+    kind: 'github',
+    name: 'site',
+    owner: 'team',
+    repo: 'site',
+    isDefault: true,
+    removedAt: null,
+  };
+  const store = {
+    sessionPullRequests: {
+      listOpenObservations: async () => [],
+      recordOpenObservations: async () => {},
+    },
+    codeReviews: { clearedHeads: async () => new Set<string>() },
+    getSession: async () => session,
+    getProject: async () => project,
+    listProjectRepositories: async () => [site],
+    listSessionRepositoryWorkspaces: async () => [
+      { repositoryId: 'default:p', worktree: '/site', branch: 'renovate/zod-4.x' },
+    ],
+    upsertSessionRepositoryWorkspace: vi.fn().mockResolvedValue(undefined),
+    recordRepositoryPullRequest: vi.fn().mockResolvedValue(undefined),
+    appendPendingNote: vi.fn().mockResolvedValue(undefined),
+  } as unknown as EventStore;
+  const branches = {
+    sessionBranches: async () => ['renovate/zod-4.x'],
+    current: async () => 'renovate/zod-4.x',
+    headRevision: async () => sha,
+    isDirty: async () => false,
+    resetToMergedBase: vi.fn().mockResolvedValue({ base: 'main' }),
+  } as unknown as GitBranchService;
+  let merged = false;
+  const merge = vi.fn().mockImplementation(() => {
+    merged = true;
+    return Promise.resolve(true);
+  });
+  const automationOnlyHead = vi.fn<ProjectPullRequestBackend['automationOnlyHead'] & {}>();
+  const backend: ProjectPullRequestBackend = {
+    list: vi.fn(),
+    merge,
+    automationOnlyHead,
+    hasOpenPullRequest: vi.fn().mockResolvedValue(false),
+    status: async (target, _branch, number = 7): Promise<PullRequestStatus> => ({
+      number,
+      url: `https://github.com/team/${target.repo}/pull/${number}`,
+      title: 'Update zod',
+      phase: merged ? 'merged' : 'open',
+      pipeline: 'success',
+      mergeable: true,
+      baseRef: 'main',
+      headSha: sha,
+      checks: { completed: 1, total: 1, successful: 1, failed: 0, pending: 0 },
+    }),
+  };
+  const branchesForSession = async () => branches;
+  const resolvePullRequests = createSessionRepositoryPullRequests(
+    { eventStore: store, projectPullRequests: backend },
+    branchesForSession,
+  );
+  const app = Fastify();
+  registerSessionMergeRoutes(app, {
+    eventStore: store,
+    mergePr: vi.fn(),
+    projectPullRequests: backend,
+    resolvePullRequests,
+    reviewLock: { applies: () => true, exempt: () => undefined, exempted: () => false },
+    invalidateBranchResource: vi.fn(),
+    beforePrCleanup: vi.fn(),
+    afterPrCleanup: vi.fn().mockResolvedValue(undefined),
+    provisioner: undefined,
+    branchPrStatus: undefined,
+    branchPrStatusForBranches: undefined,
+    sandboxGit: undefined,
+    conductor: {
+      dispatchTurn: vi.fn(),
+      runWhenIdle: async (_id, action) => action(),
+      emitMerged: vi.fn().mockResolvedValue(undefined),
+      tryRunExclusive: vi.fn(),
+      runExclusive: async (_id, action) => action(),
+    },
+    branchesForSession,
+    localMergeTarget: async () => undefined,
+    sessionPrStatus: async () => null,
+    compactPr: () => null,
+    applyPrSummaryAction: vi.fn(),
+    invalidatePrSummaryAction: vi.fn(),
+  });
+  const request = () => {
+    merged = false;
+    return app.inject({
+      method: 'POST',
+      url: '/sessions/s/pull-request/merge',
+      payload: { number: 7, repositoryId: 'default:p', expectedHeadSha: sha },
+    });
+  };
+  try {
+    automationOnlyHead.mockResolvedValueOnce(false);
+    const held = await request();
+    expect(held.statusCode).toBe(409);
+    expect(held.json()).toMatchObject({ code: 'merge_review_missing' });
+    expect(merge).not.toHaveBeenCalled();
+    automationOnlyHead.mockRejectedValueOnce(new Error('record unavailable'));
+    expect((await request()).json()).toMatchObject({ code: 'merge_review_missing' });
+    expect(merge).not.toHaveBeenCalled();
+
+    automationOnlyHead.mockResolvedValueOnce(true);
+    expect((await request()).json()).toEqual({ merged: true });
+    expect(automationOnlyHead).toHaveBeenLastCalledWith(
+      expect.objectContaining({ repo: 'site' }),
+      'renovate/zod-4.x',
+      sha,
+    );
+    expect(merge).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ repo: 'site' }),
+      7,
+      sha,
+    );
+  } finally {
+    await app.close();
+  }
+});
+
 // The sweep read every branch of every session, and most branches have no
 // pull request; one listing of the open ones now spares those reads. A
 // viewer still reads every branch, and an unknown listing must not hide one.
