@@ -845,7 +845,7 @@ NODE
         # gate closed on every brokered Sandbox. Hand it back — it is a constant,
         # not a credential, and it is worthless without the connector. Gated so an
         # ambient login elsewhere is left untouched.
-        CLAUDE_EGRESS_ENV=()
+        review_claude_oauth=
         if claude_egress_placeholder_applies; then
           # Mirrors CLAUDE_EGRESS_PLACEHOLDER in packages/vault/src/claude-egress-policy.ts.
           egress_placeholder=verity-claude-egress-placeholder-v1 # gitleaks:allow
@@ -880,7 +880,7 @@ NODE
             fi
             egress_placeholder="$egress_placeholder.$review_turn_badge"
           fi
-          CLAUDE_EGRESS_ENV=(CLAUDE_CODE_OAUTH_TOKEN="$egress_placeholder")
+          review_claude_oauth="$egress_placeholder"
         elif [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
           # Nothing to hand the reviewer and nothing it inherits: it is about to
           # fail as "Not logged in", which says nothing about why. Name the two
@@ -902,8 +902,8 @@ NODE
         fi
         (
           cd "$REVIEW_CWD"
-          env HOME="$REVIEW_CWD" CLAUDE_CONFIG_DIR="$REVIEW_CWD" \
-            ${CLAUDE_EGRESS_ENV+"${CLAUDE_EGRESS_ENV[@]}"} timeout "$CALL_TIMEOUT" claude -p \
+          [ -z "$review_claude_oauth" ] || export CLAUDE_CODE_OAUTH_TOKEN="$review_claude_oauth"
+          HOME="$REVIEW_CWD" CLAUDE_CONFIG_DIR="$REVIEW_CWD" timeout "$CALL_TIMEOUT" claude -p \
             --model opus \
             --output-format text \
             --no-session-persistence \
@@ -981,8 +981,8 @@ NODE
         claude)
           (
             cd "$REVIEW_CWD"
-            env HOME="$REVIEW_CWD" CLAUDE_CONFIG_DIR="$REVIEW_CWD" \
-              ${CLAUDE_EGRESS_ENV+"${CLAUDE_EGRESS_ENV[@]}"} timeout "$CALL_TIMEOUT" claude -p \
+            [ -z "$review_claude_oauth" ] || export CLAUDE_CODE_OAUTH_TOKEN="$review_claude_oauth"
+            HOME="$REVIEW_CWD" CLAUDE_CONFIG_DIR="$REVIEW_CWD" timeout "$CALL_TIMEOUT" claude -p \
               --model opus --output-format text --no-session-persistence \
               --permission-mode plan --setting-sources "" --strict-mcp-config --tools "" \
               <"$SYNTHESIS_IN" >"$SYNTHESIS_OUT" 2>"$SYNTHESIS_LOG"

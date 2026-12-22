@@ -514,27 +514,16 @@ describe('POST /sessions/:id/turns', () => {
       });
       await ctx.store.sharedOpenCode.setGrant(shared.id, viewer, true);
       if (projectId !== null) {
-        await ctx.store.upsertProject({
-          id: projectId,
-          kind: 'control_plane',
-          owner: 'verity',
-          repo: 'control',
-          containerName: 'verity-control',
-          state: 'active',
-        });
         await ctx.db
-          .updateTable('projects')
-          .set({ created_by_user_id: viewer })
-          .where('id', '=', projectId)
-          .execute();
-        await ctx.db
-          .insertInto('project_memberships')
+          .insertInto('projects')
           .values({
-            project_id: projectId,
-            user_id: viewer,
-            can_read: true,
-            can_execute: true,
-            can_manage: true,
+            id: projectId,
+            kind: 'control_plane',
+            owner: 'verity',
+            repo: 'control',
+            container_name: 'verity-control',
+            created_by_user_id: viewer,
+            state: 'active',
           })
           .execute();
       }
