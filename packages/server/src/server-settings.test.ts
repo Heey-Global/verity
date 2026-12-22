@@ -999,6 +999,27 @@ describe('project allowed agents', () => {
     }
   });
 
+  it('excludes Codex from Control when the runtime disables it', async () => {
+    await ctx.store.updateVeritySettings({
+      advancedModeEnabled: true,
+      codexAuthJson: '{"tokens":{"access_token":"codex-fixture"}}',
+    });
+    const server = buildServer({ eventStore: ctx.store, bus, conductor, codexEnabled: false });
+    try {
+      await server.inject('/projects');
+      const catalog = await server.inject('/models?control=true');
+      expect(catalog.json()).toMatchObject({ models: [] });
+      const created = await server.inject({
+        method: 'POST',
+        url: '/sessions',
+        payload: { projectId: 'verity-control', model: 'codex/default' },
+      });
+      expect(created.statusCode, created.body).toBe(400);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('creates Control sessions on an available personal account in both modes', async () => {
     const connection = await ctx.store.userProviderConnections.add(
       legacyAdministratorId,

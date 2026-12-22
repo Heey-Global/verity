@@ -65,7 +65,7 @@ export function createServerModels(ctx: ServerContext): ServerModels {
           controlOpenCodeSelectionRefusal(model, options.viewer) === undefined),
     );
     const claudeConfigured = accounts.claude;
-    const codexConfigured = accounts.codex;
+    const codexConfigured = accounts.codex && deps.codexEnabled !== false;
     const allowCodexFallback =
       options.instanceControl === true || options.allowLegacyCodexFallback === true;
     let dynamicModels: string[] = [];
@@ -178,7 +178,7 @@ export function createServerModels(ctx: ServerContext): ServerModels {
     if (parseOpenCodeModel(model) === undefined) {
       if (!instanceControl) return true;
       const accounts = await modelAccounts(deps.eventStore, viewer);
-      return isCodexModel(model) ? accounts.codex : accounts.claude;
+      return isCodexModel(model) ? accounts.codex && deps.codexEnabled !== false : accounts.claude;
     }
     return (
       openCodeAvailable(model, viewer) &&

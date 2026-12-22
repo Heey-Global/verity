@@ -713,6 +713,7 @@ export interface ServerDeps {
    * Claude-only — `/models` never 500s on it.
    */
   listModels?: () => Promise<string[]>;
+  codexEnabled?: boolean;
   /** Enable Fastify request/error logging. Off by default (tests, embedding). */
   logger?: boolean;
   /** Overrides {@link PROJECT_DELETE_SPAWN_WAIT_MS} — how long `DELETE
