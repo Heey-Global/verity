@@ -182,8 +182,10 @@ describe('a managed deployment refuses project networks', () => {
       // throws keeps it that way.
       fetch: () => Promise.reject(new Error('this test never issues a Docker request')),
     });
-    // Both creation verbs leave membership unchanged: ensureNetwork is the
-    // legacy path; createEgressNetwork creates a fresh deny-only generation bridge.
+    // The creation verbs leave membership unchanged: ensureNetwork is the
+    // legacy path; createReviewNetwork creates a fresh internal bridge that a
+    // code review's containers are created on; createEgressNetwork creates a
+    // fresh deny-only generation bridge.
     // Inspection and removal support ownership-checked cleanup without joining
     // containers or forcibly disconnecting endpoints.
     // Pinning the complete creation/inspection/removal set catches additions such as a
@@ -196,6 +198,7 @@ describe('a managed deployment refuses project networks', () => {
       'inspectNetwork',
       'listNetworks',
       'removeNetwork',
+      'createReviewNetwork',
       'createEgressNetwork',
     ]);
   });
