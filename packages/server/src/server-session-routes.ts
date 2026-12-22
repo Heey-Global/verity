@@ -243,6 +243,19 @@ export function installSessionRoutes(
         session = await deps.eventStore.getSession(id);
       }
       const viewer = request.localUserId ?? legacyAdministratorId;
+      const project =
+        session?.projectId != null
+          ? await deps.eventStore.getProject(session.projectId)
+          : undefined;
+      const controlRunner =
+        session?.projectId === null || (project !== undefined && isControlPlaneProject(project));
+      if (
+        controlRunner &&
+        (await deps.turnCredentials?.controlProviderAccountsAvailable?.()) === false
+      )
+        return reply
+          .code(503)
+          .send({ error: 'The Verity Control Runner is not ready to run this agent.' });
       // In a shared session a turn runs on its sender's own model, served by their
       // own accounts. Without one it is refused, never run on the session's model,
       // which another person's account may be what serves.
@@ -261,19 +274,9 @@ export function installSessionRoutes(
         if (turnModel === session.model && body.model === undefined) turnModel = undefined;
       }
       const requestedModel = turnModel ?? session?.model;
-      const project =
-        session?.projectId != null
-          ? await deps.eventStore.getProject(session.projectId)
-          : undefined;
-      const controlRunner =
-        session?.projectId === null || (project !== undefined && isControlPlaneProject(project));
       if (controlRunner) {
         const refusal = controlOpenCodeSelectionRefusal(requestedModel, viewer);
         if (refusal !== undefined) return reply.code(400).send({ error: refusal });
-        if ((await deps.turnCredentials?.controlProviderAccountsAvailable?.()) === false)
-          return reply
-            .code(503)
-            .send({ error: 'The Verity Control Runner is not ready to run this agent.' });
       }
       if (
         session !== undefined &&

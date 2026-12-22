@@ -522,6 +522,21 @@ describe('POST /sessions/:id/turns', () => {
           containerName: 'verity-control',
           state: 'active',
         });
+        await ctx.db
+          .updateTable('projects')
+          .set({ created_by_user_id: viewer })
+          .where('id', '=', projectId)
+          .execute();
+        await ctx.db
+          .insertInto('project_memberships')
+          .values({
+            project_id: projectId,
+            user_id: viewer,
+            can_read: true,
+            can_execute: true,
+            can_manage: true,
+          })
+          .execute();
       }
       await ctx.store.createSession({
         sessionId: 'control-account-turn',
