@@ -2,6 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { chmod, rm } from 'node:fs/promises';
 import { createConnection, createServer } from 'node:net';
+import { join } from 'node:path';
+import { requestRunnerSupervisor } from '@verity/session';
+import { CONTROL_PLANE_PROJECT_ID } from './control-plane-project.js';
 import {
   deriveOpenCodeTurnBadge,
   openCodeTurnGrantSocketPath,
@@ -56,7 +59,7 @@ export interface TurnCredentials {
 
 interface OpenCodeTurnAuthorizer {
   permitsOpenCode(grant: OpenCodeTurnGrant): boolean;
-  controlProviderUser(grant: ControlProviderTurnGrant): string | null | undefined;
+  controlProviderUser(grant: ControlProviderTurnGrant): Promise<string | null | undefined>;
 }
 
 /** The longest a supervised turn may run (24 h) plus slack for its settle path. */
@@ -86,6 +89,28 @@ export function createDeploymentTurnCredentials(config: {
       ? {}
       : { persistPath: config.turnCredentialStatePath }),
     namedOpenCodeEnabled,
+    async restoredControlTurnIsLive(turnId, sessionId) {
+      if (config.dataVolumeRoot === undefined) return false;
+      const socket = join(
+        config.dataVolumeRoot,
+        'runners',
+        CONTROL_PLANE_PROJECT_ID,
+        'supervisor.sock',
+      );
+      try {
+        const response = await requestRunnerSupervisor(socket, { kind: 'get-turn', turnId }, 500);
+        const state = response.state as
+          { status?: string; turnId?: string; sessionId?: string } | undefined;
+        return (
+          response.workerStatus === 'live' &&
+          state?.status === 'running' &&
+          state.turnId === turnId &&
+          state.sessionId === sessionId
+        );
+      } catch {
+        return false;
+      }
+    },
   });
   let close: (() => Promise<void>) | undefined;
   return {
@@ -129,7 +154,7 @@ export async function listenForOpenCodeTurnGrants(
     socket.setEncoding('utf8');
     socket.setTimeout(1_000, () => socket.destroy());
     socket.on('error', () => socket.destroy());
-    function receive(chunk: string) {
+    async function receive(chunk: string) {
       request += chunk;
       if (request.length > 4_096) {
         socket.destroy();
@@ -152,7 +177,7 @@ export async function listenForOpenCodeTurnGrants(
               grant.provider === 'codex' ||
               grant.provider === 'opencode'
             ) {
-              const userId = registry.controlProviderUser(grant as ControlProviderTurnGrant);
+              const userId = await registry.controlProviderUser(grant as ControlProviderTurnGrant);
               if (userId !== undefined) reply = JSON.stringify(userId);
             } else if (typeof grant.userId === 'string') {
               reply = registry.permitsOpenCode(grant as OpenCodeTurnGrant) ? '1' : '0';
@@ -198,6 +223,7 @@ export function createTurnCredentials(options?: {
    */
   persistPath?: string;
   namedOpenCodeEnabled?: boolean;
+  restoredControlTurnIsLive?: (turnId: string, sessionId: string) => Promise<boolean>;
 }): TurnCredentials & OpenCodeTurnAuthorizer {
   const now = options?.now ?? (() => Date.now());
   const ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
@@ -209,6 +235,7 @@ export function createTurnCredentials(options?: {
   interface Entry extends TurnCredentialBinding {
     readonly expiresAt: number;
     readonly openCodeDigest?: string;
+    readonly restored?: true;
   }
   const byDigest = new Map<string, Entry>();
   const openCodeDigests = new Map<string, string>();
@@ -235,15 +262,46 @@ export function createTurnCredentials(options?: {
             (entry.userId === null || typeof entry.userId === 'string') &&
             Number.isSafeInteger(entry.expiresAt) &&
             entry.expiresAt > now() &&
-            byDigest.size < capacity
-          )
+            byDigest.size < capacity &&
+            entry.providerOnly !== true
+          ) {
+            const provider = entry.controlProvider;
+            const providerDigest =
+              options?.namedOpenCodeEnabled === true &&
+              entry.projectId === CONTROL_PLANE_PROJECT_ID &&
+              (provider?.provider === 'claude' ||
+                provider?.provider === 'codex' ||
+                provider?.provider === 'opencode') &&
+              (provider.connectionId === 'instance' ||
+                (typeof entry.userId === 'string' &&
+                  typeof provider.connectionId === 'string' &&
+                  /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(provider.connectionId))) &&
+              typeof entry.openCodeDigest === 'string' &&
+              /^[a-f0-9]{64}$/u.test(entry.openCodeDigest)
+                ? entry.openCodeDigest
+                : undefined;
+            if (providerDigest !== undefined) openCodeDigests.set(providerDigest, digest);
             byDigest.set(digest, {
+              ...(providerDigest === undefined
+                ? {}
+                : {
+                    controlProvider: provider!,
+                    openCodeDigest: providerDigest,
+                    restored: true,
+                  }),
               projectId: entry.projectId,
               sessionId: entry.sessionId,
               turnId: entry.turnId,
               userId: entry.userId,
+              ...(entry.controlProvider === undefined
+                ? {}
+                : {
+                    controlProvider: entry.controlProvider,
+                    openCodeDigest: entry.openCodeDigest,
+                  }),
               expiresAt: entry.expiresAt,
             });
+          }
         }
     } catch {
       // No or unreadable state: start empty, as before persistence.
@@ -253,8 +311,8 @@ export function createTurnCredentials(options?: {
     if (path === undefined) return;
     try {
       const temp = `${path}.${process.pid}.tmp`;
-      // OpenCode authorizations are process-local. A restarted Server has no
-      // launch badge to release when it reattaches to an older turn.
+      // Persist only supervised session grants. Restored Control grants require
+      // a live worker because this process does not own their launch badges.
       const badges = [...byDigest]
         .filter(([, entry]) => !entry.providerOnly)
         .map(([digest, entry]) => [
@@ -326,7 +384,7 @@ export function createTurnCredentials(options?: {
         entry.openCodeConnectionId === connectionId
       );
     },
-    controlProviderUser({ digest, projectId, connectionId, provider }) {
+    async controlProviderUser({ digest, projectId, connectionId, provider }) {
       const turnDigest = openCodeDigests.get(digest);
       const entry = turnDigest === undefined ? undefined : byDigest.get(turnDigest);
       if (
@@ -335,6 +393,13 @@ export function createTurnCredentials(options?: {
         entry.projectId !== projectId ||
         entry.controlProvider?.connectionId !== connectionId ||
         entry.controlProvider.provider !== provider
+      )
+        return undefined;
+      if (
+        entry.restored &&
+        (!(await options?.restoredControlTurnIsLive?.(entry.turnId, entry.sessionId)) ||
+          byDigest.get(turnDigest!) !== entry ||
+          entry.expiresAt <= now())
       )
         return undefined;
       return connectionId === 'instance' ? null : (entry.userId ?? undefined);

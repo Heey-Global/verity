@@ -268,6 +268,9 @@ export function installSessionRoutes(
           : undefined;
       const controlRunner =
         session?.projectId === null || (project !== undefined && isControlPlaneProject(project));
+      const controlSession =
+        (project !== undefined && isControlPlaneProject(project)) ||
+        (session !== undefined && isVerityControlSession(session));
       if (controlRunner) {
         const refusal = controlOpenCodeSelectionRefusal(requestedModel, viewer);
         if (refusal !== undefined) return reply.code(400).send({ error: refusal });
@@ -278,8 +281,10 @@ export function installSessionRoutes(
       }
       if (
         session !== undefined &&
-        (session.projectId !== null || parseOpenCodeModel(requestedModel) !== undefined) &&
-        !(await isConfiguredProjectSessionModel(requestedModel, viewer))
+        (controlSession ||
+          session.projectId !== null ||
+          parseOpenCodeModel(requestedModel) !== undefined) &&
+        !(await isConfiguredProjectSessionModel(requestedModel, viewer, controlSession))
       ) {
         reply.code(400);
         return { error: PROJECT_MODEL_ERROR };
@@ -366,8 +371,7 @@ export function installSessionRoutes(
           request.localUserId,
           requestedModel,
           deps.authRegistry?.isEnabled() === true,
-          (project !== undefined && isControlPlaneProject(project)) ||
-            (session !== undefined && isVerityControlSession(session)),
+          controlSession,
         );
         const dispatchOpts = {
           ...(vulnerabilityDisplayPrompt ? { displayPrompt: vulnerabilityDisplayPrompt } : {}),

@@ -388,6 +388,9 @@ describe('POST /sessions/:id/turns', () => {
   );
 
   it('does not require an active sandbox for Verity Control turns', async () => {
+    await ctx.store.updateVeritySettings({
+      claudeCodeOauthCredentialsJson: '{"claudeAiOauth":{}}',
+    });
     dispatchTurn.mockResolvedValueOnce({ queued: false });
     await ctx.store.upsertProject({
       id: 'verity-control',
@@ -562,6 +565,14 @@ describe('POST /sessions/:id/turns', () => {
           payload: { prompt: 'go' },
         });
         expect(turn.statusCode, turn.body).toBe(202);
+        await ctx.store.userProviderConnections.delete(viewer, 'codex');
+        const disconnected = await server.inject({
+          method: 'POST',
+          url: `${sessionUrl}/turns`,
+          payload: { prompt: 'go', model: 'codex/gpt-5.5' },
+        });
+        expect(disconnected.statusCode, disconnected.body).toBe(400);
+        expect(dispatchTurn).toHaveBeenCalledTimes(1);
         await ctx.store.sharedOpenCode.setGrant(shared.id, viewer, false);
         const revoked = await server.inject({
           method: 'PATCH',
