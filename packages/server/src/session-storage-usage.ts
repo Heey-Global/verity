@@ -238,7 +238,10 @@ export function summarizePass(
   durationMs: number,
 ): SessionStoragePassSummary {
   const counts = new Map<string, number>();
-  for (const { reason } of report.blockers) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  for (const { reason } of report.blockers) {
+    const text = withoutRetentionDate(reason);
+    counts.set(text, (counts.get(text) ?? 0) + 1);
+  }
   return {
     durationMs,
     completed: report.completed === true,
