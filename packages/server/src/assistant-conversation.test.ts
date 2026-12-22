@@ -839,6 +839,11 @@ describe('assistant handoff cards', () => {
       });
       expect((await read()).items[0]).toMatchObject({ ...names, sessionNameAmbiguous: true });
 
+      await ctx.store.renameSession('release', 'Release <U+202E> plan');
+      await ctx.store.renameSession('other-release', 'Release \u202e plan');
+      expect((await read()).items[0]).toMatchObject({ sessionNameAmbiguous: true });
+      await ctx.store.renameSession('release', names.sessionName);
+
       emit({
         t: 'tool_result',
         id: 'call',

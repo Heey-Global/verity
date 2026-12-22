@@ -1,7 +1,7 @@
+import { handoffRouteName } from '@verity/events';
 import {
   permissionOverview,
   sessionHandoffSummary,
-  spellOutBidiControls,
   type AssistantApproval,
   type AssistantConversationItem,
   type SessionHandoffSummary,
@@ -324,8 +324,8 @@ function useApprovalDecision(approval: AssistantApproval | undefined) {
 /** From Verity to the project: the part of a handoff that cannot be undone, drawn first. */
 function Route({ project, session }: { project: string | null; session: string | null }) {
   const { theme } = useUnistyles();
-  const projectName = project === null ? null : routeName(project);
-  const sessionName = session === null ? null : routeName(session);
+  const projectName = project === null ? null : handoffRouteName(project);
+  const sessionName = session === null ? null : handoffRouteName(session);
   const name = projectName || 'Project';
   return (
     <View
@@ -347,10 +347,6 @@ function Route({ project, session }: { project: string | null; session: string |
       </View>
     </View>
   );
-}
-
-function routeName(value: string): string {
-  return spellOutBidiControls(value.replace(/\s+/gu, ' ').trim());
 }
 
 function Briefing({ summary }: { summary: SessionHandoffSummary }) {

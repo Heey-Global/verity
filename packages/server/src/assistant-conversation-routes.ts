@@ -4,6 +4,7 @@ import {
   assistantMessagePrompt,
   assistantMessageRequestSchema,
   formatChoiceAnswer,
+  handoffRouteName,
   type AssistantContextProject,
   type AssistantConversation,
 } from '@verity/events';
@@ -123,17 +124,18 @@ export function registerAssistantConversationRoutes(
             const project = projectsById.get(target.projectId);
             if (project === undefined || project.hiddenAt !== null || project.archived) return;
             item.project = project.name?.trim() || `${project.owner}/${project.repo}`;
-            const name = target.name?.replace(/\s+/gu, ' ').trim();
+            const name = target.name?.trim();
             if (name) {
               item.sessionName = name;
               if (item.approvalId !== undefined) {
+                const displayName = handoffRouteName(name);
                 allSessions ??= store.listSessions();
                 if (
                   (await allSessions).some(
                     (peer) =>
                       peer.sessionId !== targetId &&
                       peer.projectId === target.projectId &&
-                      peer.name?.replace(/\s+/gu, ' ').trim() === name,
+                      handoffRouteName(peer.name ?? '') === displayName,
                   )
                 ) {
                   item.sessionNameAmbiguous = true;
