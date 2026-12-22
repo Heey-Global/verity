@@ -377,10 +377,9 @@ const ERRORS: Record<Exclude<MockupActionResult, { ok: true }>['code'], [number,
   notPending: [409, 'These mockups are not waiting for review.'],
   unknownScreen: [409, 'This screen is not part of the current mockups.'],
   notStarted: [409, 'The implementation could not start. Please try again.'],
-  ended: [
-    409,
-    'This review already ended without building. Ask the agent in the chat to implement.',
-  ],
+  // Neutral: the agent may have ended it on an "implement" in the chat and be
+  // building already, so the text must not ask for the work a second time.
+  ended: [409, 'This review has already ended. Check the chat before asking for the build.'],
 };
 
 /** `POST /sessions/:id/mockups` — mark a screen, end the current review, or
