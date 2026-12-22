@@ -274,7 +274,7 @@ export function createSessionMockups(deps: MockupDeps) {
       const reopen = () =>
         store.updateSessionMockups(sessionId, (current) =>
           current.revision === revision && current.state === 'approved'
-            ? { ...current, state: 'pending' }
+            ? { ...current, state: 'pending', ...(ofPlan ? { plan: true as const } : {}) }
             : undefined,
         );
       // Only the plan's own round carries it: a later round in the session would

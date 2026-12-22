@@ -86,7 +86,8 @@ export interface SessionMockups {
   state: SessionMockupState | null;
   revision: number;
   screens: MockupScreenRecord[];
-  /** See {@link SessionMockupReview.plan}; derived, never written. */
+  /** See {@link SessionMockupReview.plan}. Derived on read; on write, only
+   *  reopening an ended round of the plan may set it, to open the plan's half again. */
   plan?: true;
 }
 

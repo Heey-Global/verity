@@ -569,6 +569,19 @@ describe('"Implement plan" in the review', () => {
     expect(dispatchTurn.mock.calls[1]![1]).not.toContain('Approved plan');
   });
 
+  it('keeps a later round apart from the plan even when its turn fails to start', async () => {
+    await acceptPlan();
+    await present();
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(200);
+    await present();
+    dispatchTurn.mockResolvedValueOnce({ queued: false, accepted: false });
+    expect((await post({ action: 'implement', revision: 2 })).statusCode).toBe(409);
+    // Reopening that round must not reopen the plan's ended mockup half.
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+    expect((await post({ action: 'implement', revision: 2 })).statusCode).toBe(200);
+    expect(dispatchTurn.mock.calls.at(-1)![1]).not.toContain('Approved plan');
+  });
+
   it('never ties a round to a plan without mockups or to a discarded plan', async () => {
     await acceptPlan('## Steps\n1. Build it');
     await present();

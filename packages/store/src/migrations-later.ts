@@ -992,6 +992,9 @@ migrations['0279_code_reviews'] = codeReviewsMigration;
 migrations['0280_session_mockup_plan_done'] = {
   async up(db: Kysely<unknown>): Promise<void> {
     await sql`alter table sessions add column mockup_plan_done integer`.execute(db);
+    // A review that already ended closed its plan's half; later rounds are not the plan's.
+    await sql`update sessions set mockup_plan_done = planning_revision
+      where planning = 'implemented' and mockup_review = 'approved'`.execute(db);
   },
   async down(db: Kysely<unknown>): Promise<void> {
     await sql`alter table sessions drop column mockup_plan_done`.execute(db);

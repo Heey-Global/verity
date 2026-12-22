@@ -123,7 +123,7 @@ export class SessionPlanningStore {
         return undefined;
       const state = storedMockupState(row.mockup_review);
       const open = planMockupsOpen(row);
-      // `plan` is derived: whatever `change` answers for it is not written.
+      // `plan` is not stored; answering it only reopens the plan's own round below.
       const next = change({
         state,
         revision: row.mockup_revision,
@@ -131,12 +131,13 @@ export class SessionPlanningStore {
         ...(open && state !== null && state !== 'approved' ? { plan: true as const } : {}),
       });
       if (next === undefined) return undefined;
-      // Ending a round of the plan ends the plan's mockup half; reopening that very
-      // round (its turn could not start) opens the half again.
+      // Ending a round of the plan ends the plan's mockup half. Only the caller knows
+      // whether a round it reopens (its turn could not start) was the plan's, so the
+      // half opens again only when it says so with `plan`.
       let done = row.mockup_plan_done;
       if (open && state !== 'approved' && next.state === 'approved') done = row.planning_revision;
       else if (
-        !open &&
+        next.plan === true &&
         done === row.planning_revision &&
         state === 'approved' &&
         next.state === 'pending' &&
