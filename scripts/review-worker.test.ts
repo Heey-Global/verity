@@ -487,3 +487,88 @@ describe('verity-review-worker reviewer failure', () => {
     expect(failure(124, 'late', 'late')).toBe('the reviewer timed out');
   });
 });
+
+// The reviewer's model requests that never reached the gateway leave no trace
+// there: the forwarder's connect error and the connector's rejection say where.
+describe('verity-review-worker egress detail', () => {
+  const source = () => readFileSync(worker, 'utf8');
+  const fn = (name: string) =>
+    new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, 'mu').exec(source())?.[0];
+  const detail = (forwarder: string, connector: string, status = 1) => {
+    const root = mkdtempSync(join(tmpdir(), 'verity-review-egress-'));
+    tempRoots.push(root);
+    const errors = join(root, 'forward.err');
+    const out = join(root, 'out');
+    writeFileSync(errors, forwarder);
+    writeFileSync(out, 'API Error: 502 Claude connector upstream unavailable');
+    writeFileSync(`${out}.err`, '');
+    return spawnSync(
+      'bash',
+      [
+        '-c',
+        `${fn('reviewer_failure')!}\n${fn('egress_detail')!}\nreviewer_failure "$1" "$2" "$(egress_detail "$3" "$4")"`,
+        'bash',
+        String(status),
+        out,
+        errors,
+        connector,
+      ],
+      { encoding: 'utf8' },
+    ).stdout;
+  };
+  const rejected = (reason: string) =>
+    JSON.stringify({ event: 'egress-connector', outcome: 'rejected', reason, leg: 'claude' });
+
+  it('names the last socket error and the last rejection before the reviewer output', () => {
+    const log = [
+      rejected('Error/ECONNREFUSED'),
+      'not json',
+      JSON.stringify({ event: 'egress-connector', outcome: 'completed', reason: 'ok' }),
+      rejected('Error/ECONNRESET'),
+    ].join('\n');
+    expect(detail('EACCES\nENOENT\n', log)).toBe(
+      'the reviewer did not finish (exit 1; egress: gateway socket ENOENT, connector Error/ECONNRESET): ' +
+        'API Error: 502 Claude connector upstream unavailable',
+    );
+    expect(detail('', '', 124)).toBe('the reviewer timed out');
+    expect(detail('', rejected('<other>'), 124)).toBe(
+      'the reviewer timed out (egress: connector <other>)',
+    );
+  });
+
+  it('adds nothing without an error, and only classification characters', () => {
+    expect(detail('', '')).toBe(
+      'the reviewer did not finish (exit 1): API Error: 502 Claude connector upstream unavailable',
+    );
+    expect(detail('E\u001b[31mX; rm\n', rejected('a b"c\u0007d'))).toBe(
+      'the reviewer did not finish (exit 1; egress: gateway socket E31mXrm, connector abcd): ' +
+        'API Error: 502 Claude connector upstream unavailable',
+    );
+  });
+
+  it('reports why the forwarder could not reach the gateway socket', () => {
+    const forward = /^FORWARD='\n([\s\S]*?)^'$/mu.exec(source())?.[1];
+    expect(forward).toBeDefined();
+    const root = mkdtempSync(join(tmpdir(), 'verity-review-forward-'));
+    tempRoots.push(root);
+    const script = join(root, 'forward.py');
+    writeFileSync(
+      script,
+      `${forward!.replace('threading.Event().wait()', '')}\nimport time\n` +
+        `port = int(sys.argv[1].split(":", 1)[0])\n` +
+        `for _ in range(50):\n    try:\n        c = socket.create_connection(("127.0.0.1", port))\n        break\n` +
+        `    except OSError:\n        time.sleep(0.05)\n` +
+        `c.recv(1)\n`,
+    );
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    const result = spawnSync(
+      'python3',
+      ['-I', script, `${String(port)}:${join(root, 'missing.sock')}`],
+      {
+        encoding: 'utf8',
+        timeout: 10_000,
+      },
+    );
+    expect(result.stderr.trim()).toBe('ENOENT');
+  });
+});
