@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { connect, createServer } from 'node:net';
+import { connect, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { deflateSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
@@ -540,13 +540,18 @@ describe('verity-review-worker egress detail', () => {
     expect(detail('', '')).toBe(
       'the reviewer did not finish (exit 1): API Error: 502 Claude connector upstream unavailable',
     );
-    expect(detail('E\u001b[31mX; rm\n', rejected('a b"c\u0007d'))).toBe(
-      'the reviewer did not finish (exit 1; egress: gateway socket E31mXrm, connector abcd): ' +
+    expect(
+      detail(
+        'ECONNREFUSED\nTraceback (most recent call last):\nE\u001b[31mX\n',
+        rejected('a b"c\u0007d'),
+      ),
+    ).toBe(
+      'the reviewer did not finish (exit 1; egress: gateway socket ECONNREFUSED, connector abcd): ' +
         'API Error: 502 Claude connector upstream unavailable',
     );
   });
 
-  it('reports why the forwarder could not reach the gateway socket', () => {
+  it('reports why the forwarder could not reach the gateway socket', async () => {
     const forward = /^FORWARD='\n([\s\S]*?)^'$/mu.exec(source())?.[1];
     expect(forward).toBeDefined();
     const root = mkdtempSync(join(tmpdir(), 'verity-review-forward-'));
@@ -560,7 +565,13 @@ describe('verity-review-worker egress detail', () => {
         `    except OSError:\n        time.sleep(0.05)\n` +
         `c.recv(1)\n`,
     );
-    const port = 20000 + Math.floor(Math.random() * 20000);
+    // A port the system just handed out, not a guess that may be taken.
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, '127.0.0.1', () => {
+        const { port: free } = probe.address() as AddressInfo;
+        probe.close(() => resolve(free));
+      });
+    });
     const result = spawnSync(
       'python3',
       ['-I', script, `${String(port)}:${join(root, 'missing.sock')}`],

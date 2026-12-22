@@ -533,6 +533,9 @@ start_forwarder() {
       sleep 0.1
     done
   done
+  # Only errors from the review onwards say why the reviewer failed. The
+  # forwarder appends, so truncating leaves its stream intact.
+  : >"$errors"
 }
 
 # The reviewer's answer, read leniently: a model is loose with shapes, so keep
@@ -591,7 +594,8 @@ reviewer_failure() {
 # and code), never upstream text; they come first, so a cut message keeps them.
 egress_detail() {
   local forwarder connector detail=''
-  forwarder="$(tail -n 1 "$1" 2>/dev/null | tr -cd 'A-Za-z0-9_' | head -c 40)"
+  # Only the errno lines: a Python traceback in the same stream is no classification.
+  forwarder="$(grep -E '^E[A-Z0-9]{1,30}$' "$1" 2>/dev/null | tail -n 1)"
   connector="$(printf '%s\n' "${2:-}" | jq -Rr 'fromjson? | select(type == "object" and .event == "egress-connector" and .outcome == "rejected") | .reason | strings' 2>/dev/null |
     tail -n 1 | tr -cd 'A-Za-z0-9_/.<>-' | head -c 60)"
   [ -z "$forwarder" ] || detail="gateway socket $forwarder"
