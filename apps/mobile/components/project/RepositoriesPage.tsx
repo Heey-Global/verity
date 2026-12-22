@@ -174,8 +174,7 @@ export function RepositoriesPage({
   );
 }
 
-/** Exported for mockups; the page is its only caller in the app. */
-export function RepositorySection({
+function RepositorySection({
   repository,
   fixing,
   canCode,
@@ -265,8 +264,7 @@ export function RepositorySection({
   );
 }
 
-/** Exported for mockups; the page is its only caller in the app. */
-export function PullRequestSheet({
+function PullRequestSheet({
   repository,
   pull,
   fixing,
