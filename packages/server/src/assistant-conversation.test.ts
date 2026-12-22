@@ -835,6 +835,20 @@ describe('assistant handoff cards', () => {
       expect(pending[1]).toMatchObject({ approvalId: 'other-approval', project: null });
       expect(pending[1]).not.toHaveProperty('sessionName');
 
+      const projectRows = await ctx.store.listProjects();
+      const listProjects = vi
+        .spyOn(ctx.store, 'listProjects')
+        .mockResolvedValue(
+          projectRows.map((project) =>
+            project.id === 'outside'
+              ? { ...project, repo: 'site', forgeConnectionId: 'second-forge' }
+              : project,
+          ),
+        );
+      await ctx.store.renameSession('private-release', names.sessionName);
+      expect((await read()).items[0]).toMatchObject({ ...names, sessionNameAmbiguous: true });
+      listProjects.mockRestore();
+
       await ctx.store.createSession({
         sessionId: 'other-release',
         worktree: '/other-release',

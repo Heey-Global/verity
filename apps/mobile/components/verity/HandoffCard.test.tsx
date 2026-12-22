@@ -258,7 +258,7 @@ it('blocks handoff when multiple sessions share the displayed title', async () =
       },
     ],
   });
-  expect(screen.getByText('Multiple sessions in this project share this title.')).toBeTruthy();
+  expect(screen.getByText('Multiple sessions match this destination.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
 });
 

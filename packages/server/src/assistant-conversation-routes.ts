@@ -126,29 +126,35 @@ export function registerAssistantConversationRoutes(
             const projectRef = `${project.owner}/${project.repo}`;
             item.project = project.name?.trim() || projectRef;
             const displayProject = handoffRouteName(item.project);
-            if (
-              projects.some(
-                (peer) =>
-                  peer.id !== project.id &&
-                  peer.hiddenAt === null &&
-                  !peer.archived &&
-                  handoffRouteName(peer.name?.trim() || `${peer.owner}/${peer.repo}`) ===
-                    displayProject,
-              )
-            ) {
-              item.projectRef = projectRef;
-            }
+            const sameDisplayProjects = projects.filter(
+              (peer) =>
+                peer.hiddenAt === null &&
+                !peer.archived &&
+                handoffRouteName(peer.name?.trim() || `${peer.owner}/${peer.repo}`) ===
+                  displayProject,
+            );
+            if (sameDisplayProjects.length > 1) item.projectRef = projectRef;
             const name = target.name?.trim();
             if (name) {
               item.sessionName = name;
               if (item.approvalId !== undefined) {
                 const displayName = handoffRouteName(name);
+                const sameRouteProjects = new Set(
+                  sameDisplayProjects
+                    .filter(
+                      (peer) =>
+                        handoffRouteName(`${peer.owner}/${peer.repo}`) ===
+                        handoffRouteName(projectRef),
+                    )
+                    .map((peer) => peer.id),
+                );
                 allSessions ??= store.listSessions();
                 if (
                   (await allSessions).some(
                     (peer) =>
                       peer.sessionId !== targetId &&
-                      peer.projectId === target.projectId &&
+                      peer.projectId !== null &&
+                      sameRouteProjects.has(peer.projectId) &&
                       handoffRouteName(peer.name ?? '') === displayName,
                   )
                 ) {

@@ -61,7 +61,7 @@ export function HandoffCard({
         ) : null}
         {approval !== undefined && item.sessionNameAmbiguous === true ? (
           <Text variant="footnote" tone="muted">
-            Multiple sessions in this project share this title.
+            Multiple sessions match this destination.
           </Text>
         ) : null}
         <Text variant="row">{summary?.title ?? item.title}</Text>
