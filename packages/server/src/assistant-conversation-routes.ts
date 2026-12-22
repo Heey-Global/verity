@@ -106,6 +106,7 @@ export function registerAssistantConversationRoutes(
       );
       const projectsById = new Map(projects.map((project) => [project.id, project]));
       const sessions = new Map<string, ReturnType<EventStore['getSession']>>();
+      let allSessions: ReturnType<EventStore['listSessions']> | undefined;
       await Promise.all(
         handoffs.map(async (item) => {
           const targetId = item.sessionId ?? item.requestedSessionId;
@@ -123,7 +124,22 @@ export function registerAssistantConversationRoutes(
             if (project === undefined || project.hiddenAt !== null || project.archived) return;
             item.project = project.name?.trim() || `${project.owner}/${project.repo}`;
             const name = target.name?.trim();
-            if (name) item.sessionName = name;
+            if (name) {
+              item.sessionName = name;
+              if (item.approvalId !== undefined) {
+                allSessions ??= store.listSessions();
+                if (
+                  (await allSessions).some(
+                    (peer) =>
+                      peer.sessionId !== targetId &&
+                      peer.projectId === target.projectId &&
+                      peer.name?.trim() === name,
+                  )
+                ) {
+                  item.sessionNameAmbiguous = true;
+                }
+              }
+            }
             return;
           }
           if (item.project === null) return;

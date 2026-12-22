@@ -111,6 +111,7 @@ export const assistantConversationItemSchema = z.discriminatedUnion('kind', [
     projectRef: z.string().optional(),
     /** Display title resolved from the destination session by the server. */
     sessionName: z.string().optional(),
+    sessionNameAmbiguous: z.boolean().optional(),
     state: z.enum(['pending', 'sent', 'failed']),
     /** The session the work went to, once the handoff answered. */
     sessionId: z.string().optional(),

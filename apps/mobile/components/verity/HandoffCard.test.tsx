@@ -235,6 +235,28 @@ it('blocks handoff when the destination session cannot be named', async () => {
   expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
 });
 
+it('blocks handoff when multiple sessions share the displayed title', async () => {
+  const screen = await show({
+    items: [
+      card({
+        approvalId: 'gw-1',
+        project: 'Heey OCR',
+        sessionName: 'Release',
+        sessionNameAmbiguous: true,
+      }),
+    ],
+    approvals: [
+      {
+        id: 'gw-1',
+        tool: 'verity_session_handoff',
+        input: { ...input, target: { sessionId: 's-1' } },
+      },
+    ],
+  });
+  expect(screen.getByText('Multiple sessions in this project share this title.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Hand over' })).toBeDisabled();
+});
+
 it('accepts a display name only for the project reference in the approval', async () => {
   const screen = await show({
     state: 'needs_you',

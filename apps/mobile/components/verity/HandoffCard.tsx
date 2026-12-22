@@ -58,6 +58,11 @@ export function HandoffCard({
             {destination.project}
           </Text>
         ) : null}
+        {approval !== undefined && item.sessionNameAmbiguous === true ? (
+          <Text variant="footnote" tone="muted">
+            Multiple sessions in this project share this title.
+          </Text>
+        ) : null}
         <Text variant="row">{summary?.title ?? item.title}</Text>
         {approval === undefined ? (
           <HandoffProgress item={item} onOpenSession={onOpenSession} />
@@ -96,7 +101,11 @@ export function HandoffCard({
               <Button
                 label="Hand over"
                 size="compact"
-                disabled={destinationUnavailable || decision.deciding !== null}
+                disabled={
+                  destinationUnavailable ||
+                  item.sessionNameAmbiguous === true ||
+                  decision.deciding !== null
+                }
                 loading={decision.deciding === 'allow'}
                 onPress={() => decision.decide(true)}
               />

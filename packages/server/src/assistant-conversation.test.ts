@@ -830,6 +830,15 @@ describe('assistant handoff cards', () => {
       expect(pending[1]).toMatchObject({ approvalId: 'other-approval', project: null });
       expect(pending[1]).not.toHaveProperty('sessionName');
 
+      await ctx.store.createSession({
+        sessionId: 'other-release',
+        worktree: '/other-release',
+        model: 'm',
+        projectId: 'site',
+        name: names.sessionName,
+      });
+      expect((await read()).items[0]).toMatchObject({ ...names, sessionNameAmbiguous: true });
+
       emit({
         t: 'tool_result',
         id: 'call',
