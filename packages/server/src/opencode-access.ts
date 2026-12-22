@@ -41,7 +41,7 @@ export function parseOpenCodeModel(
     : undefined;
 }
 
-export const CONTROL_OPEN_CODE_OWNER_ERROR =
+const CONTROL_OPEN_CODE_OWNER_ERROR =
   'Only the instance owner can use the instance OpenCode account in Verity Control.';
 
 export function controlOpenCodeSelectionRefusal(

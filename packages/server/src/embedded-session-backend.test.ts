@@ -115,7 +115,8 @@ function fixture() {
     order,
     session,
     preparation,
-    resolve: () => createEmbeddedSessionBackend(context)(session, selected, preparation),
+    resolve: (turnPreparation = preparation) =>
+      createEmbeddedSessionBackend(context)(session, selected, turnPreparation),
   };
 }
 
@@ -150,8 +151,7 @@ describe('embedded session backend', () => {
     await writeFile(join(dir, 'supervisor.sock'), '');
     f.context.config = { controlPlaneRunner: true, dataVolumeRoot: root };
     f.session.projectId = null;
-    f.preparation.initiatedBy = undefined;
-    expect(await f.resolve()).toBe(selected);
+    expect(await f.resolve({ ...f.preparation, initiatedBy: undefined })).toBe(selected);
     expect(f.order).toEqual(['identity', 'ack', 'gateway']);
     expect(f.store.getProject).not.toHaveBeenCalled();
   });
