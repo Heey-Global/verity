@@ -36,6 +36,7 @@ type SandboxUpdateState = 'current' | 'available' | 'unknown';
 type SandboxSelfRepairState = 'converging' | 'stalled';
 
 export interface SandboxUpdateStatus {
+  lifecycle?: import('./sandbox-lifecycle.js').UpdateLifecycle;
   state: SandboxUpdateState;
   kind: SandboxUpdateKind | null;
   category: SandboxUpdateCategory | null;

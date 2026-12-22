@@ -83,6 +83,14 @@ export function projectCardState(project: CardProject): ProjectCardState {
   if (lifecycle === 'absent' && project.setupStatus === 'pending')
     return { state: 'paused', note: { label: 'Preparing…', tone: 'muted', transient: true } };
   const base = LIFECYCLE[lifecycle];
+  const phase = project.sandboxUpdate?.lifecycle?.phase;
+  if (phase === 'switching' || phase === 'queued' || phase === 'building')
+    return {
+      state: 'rebuilding',
+      note: { label: projectBadge(project).label, tone: 'muted', transient: true },
+    };
+  if (phase === 'failed')
+    return { state: 'error', note: { label: 'Update failed', tone: 'attention' } };
   if (base.state === 'error') {
     const reason = shortProvisionReason(project.provisionError);
     return {

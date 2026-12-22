@@ -1,3 +1,4 @@
+import { SandboxUpdateMenu } from './SandboxUpdateMenu';
 import {
   inboxDismissedKeys,
   inboxItems,
@@ -289,6 +290,9 @@ export function ProjectCard({
               ) : null}
             </Text>
           </View>
+          {group.project?.sandboxUpdate?.lifecycle && !reordering && !floating ? (
+            <SandboxUpdateMenu client={client} project={group.project} title={group.title} />
+          ) : null}
           {sortable && (movingProjects || floating) ? (
             // Same size as the chevron it replaces, so the head keeps its layout.
             <View testID={`project-card-handle-${group.id}`}>

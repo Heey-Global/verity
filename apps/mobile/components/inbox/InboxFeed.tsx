@@ -167,6 +167,13 @@ export function useInboxFeed({
       if (action.kind === 'review_mockups')
         return onOpenSession(action.sessionId, { mockups: true });
       if (action.kind === 'open_project') {
+        if (action.sandbox) {
+          router.push({
+            pathname: '/project/[id]/settings/sandbox',
+            params: { id: action.projectId },
+          });
+          return;
+        }
         if (onOpenProject) onOpenProject(action.projectId);
         else router.push({ pathname: '/project/[id]', params: { id: action.projectId } });
         return;

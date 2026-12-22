@@ -1,3 +1,4 @@
+import { BuildQueue } from './build-queue.js';
 import { createUnmanagedBuildLease } from './unmanaged-build-storage.js';
 import {
   BuildStorageCapacityError,
@@ -289,7 +290,10 @@ export class BuildStorage {
     this.check(bytes, true, inodes, this.activeEstimate);
   }
   /** Builds waiting for this Server's one lease, first come first served. */
-  private readonly waiting: Array<() => void> = [];
+  private readonly waiting = new BuildQueue();
+  queuePosition(project: string) {
+    return this.waiting.position(project);
+  }
   /** A waiter was woken and has not yet taken its turn; newcomers queue behind it. */
   private handingOver = false;
   private currentDirectory: string | undefined;
@@ -479,6 +483,7 @@ export class BuildStorage {
   async admitInTurn(
     onQueued?: (ahead: number, holder?: { label: string; since: number }) => void,
     owner: { label: string; projectId?: string } = { label: 'unnamed build' },
+    signal?: AbortSignal,
   ): Promise<BuildStorageLease> {
     // Host builder maintenance (a builder update or snapshotter migration) holds
     // the admission lock for minutes, not hours. Failing at once turned a Repair
@@ -491,7 +496,8 @@ export class BuildStorage {
     let waitingSince: number | undefined;
     for (;;) {
       try {
-        const lease = await this.admitInTurnOnce(onQueued, owner);
+        signal?.throwIfAborted();
+        const lease = await this.admitInTurnOnce(onQueued, owner, signal);
         if (waitingSince !== undefined)
           console.log(
             `Builder maintenance ended; ${owner.label} admitted after waiting ${String(Math.round((Date.now() - waitingSince) / 1000))}s.`,
@@ -515,13 +521,14 @@ export class BuildStorage {
   private async admitInTurnOnce(
     onQueued: ((ahead: number, holder?: { label: string; since: number }) => void) | undefined,
     owner: { label: string; projectId?: string },
+    signal?: AbortSignal,
   ): Promise<BuildStorageLease> {
     if (this.held || this.handingOver || this.waiting.length > 0) {
       // A refusal that does not depend on the lease answers now, not after the wait;
       // admit() checks everything again once the turn comes.
       this.refuseUnadmittableHost();
       const ahead = this.waiting.length + 1;
-      const turn = new Promise<void>((resolve) => this.waiting.push(resolve));
+      const turn = this.waiting.enqueue(owner.projectId, signal);
       // Only a notice: a failing one must not leave a woken turn unclaimed.
       try {
         onQueued?.(ahead, this.holder && { label: this.holder.label, since: this.holder.since });

@@ -192,9 +192,14 @@ export function installProjectEvents(
     // every viewer's banner changing whenever the registry stumbles. A failed
     // sandbox is the exception: `unknown` is its status, and the routes report
     // it as an update that is not repairing itself.
-    if (status.state === 'unknown' && project.state !== 'failed') return;
-    if (status.state !== 'unknown' && !canCheckSandboxImage(project)) return;
     const update = updateView.withSelfRepair(project, status, verdicts);
+    if (
+      !update.lifecycle ||
+      !['queued', 'building', 'switching'].includes(update.lifecycle.phase)
+    ) {
+      if (status.state === 'unknown' && project.state !== 'failed') return;
+      if (status.state !== 'unknown' && !canCheckSandboxImage(project)) return;
+    }
     const fingerprint = JSON.stringify(update);
     if (publishedUpdate.get(projectId) === fingerprint) return;
     bounded(publishedUpdate, projectId, fingerprint);

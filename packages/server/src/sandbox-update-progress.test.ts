@@ -1,3 +1,4 @@
+import { SandboxAttempts } from './sandbox-attempts.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SandboxUpdateProgressTracker } from './sandbox-update-progress.js';
@@ -38,3 +39,20 @@ describe('SandboxUpdateProgressTracker', () => {
     expect(tracker.get('p')).toBeUndefined();
   });
 });
+
+it.each(['queued', 'building', 'applying'] as const)(
+  'waits for the %s owner and never aborts a switch',
+  async (phase) => {
+    const attempts = new SandboxAttempts();
+    const signal = attempts.begin('p', 'same');
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    expect(await attempts.override('p', 'stale', phase, promise)).toBe(false);
+    const stopped = attempts.override('p', 'same', phase, promise);
+    expect(signal.aborted).toBe(phase !== 'applying');
+    resolve();
+    expect(await stopped).toBe(true);
+  },
+);

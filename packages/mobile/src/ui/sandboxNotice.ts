@@ -173,6 +173,17 @@ export function sandboxNotice(
   options: { running?: boolean; occurredAt?: Date } = {},
 ): SandboxNotice {
   const storage = parseStorageShortfall(message);
+  const explanation = /upstream unavailable/i.test(message)
+    ? 'The sandbox service is temporarily unavailable.'
+    : /internal error/i.test(message)
+      ? 'Verity couldn’t complete the sandbox operation.'
+      : /session .*busy|turn is still running/i.test(message)
+        ? 'A session is still running. Wait for it to finish or stop it first.'
+        : /running dev server/i.test(message)
+          ? 'A dev server is still running. Stop it before changing the sandbox.'
+          : /already (changing|provisioning)|mutation in progress/i.test(message)
+            ? 'The sandbox is already changing. Check its current status before trying again.'
+            : undefined;
   // An unparseable time from the server is no time, not a reason to fail.
   const given =
     options.occurredAt && !Number.isNaN(options.occurredAt.getTime())
@@ -187,13 +198,15 @@ export function sandboxNotice(
     // before its figures still names the cause.
     ...(storage || /Build storage admission rejected/u.test(message)
       ? { reason: 'not enough storage' }
-      : {}),
+      : explanation
+        ? { reason: explanation }
+        : {}),
     ...(occurredAt ? { occurredAt } : {}),
     summary: storage
       ? `The server had too little free storage, so nothing was started.${unchanged}`
       : kind === 'verification'
         ? message
-        : `${firstSentence(message)}${unchanged}`,
+        : `${explanation ?? firstSentence(message)}${unchanged}`,
     ...(storage ? { storage } : {}),
     detail: message,
   };

@@ -88,6 +88,27 @@ describe('projectEventUpdate', () => {
     // Carried whole, it needs no read; a read per event would cost more than
     // the availability hint it replaces.
     expect(applied.reload).toBe(false);
+    const lifecycle = {
+      phase: 'waiting' as const,
+      revision: 10,
+      attemptId: 'one',
+      targetVersion: '1.1.0',
+      phaseSince: 100,
+      blockers: ['turn'],
+      attention: { required: false },
+    };
+    const newer = {
+      ...project,
+      sandboxUpdate: { ...sandboxUpdate, lifecycle: { ...lifecycle, revision: 11 } },
+    };
+    const stale = projectEventUpdate({
+      t: 'sandbox.update',
+      projectId: 'p1',
+      rev: 3,
+      available: true,
+      update: { ...sandboxUpdate, lifecycle },
+    })!;
+    expect(stale.patch(newer)).toBe(newer);
     const unreadable = projectEventUpdate({
       t: 'sandbox.update',
       projectId: 'p1',

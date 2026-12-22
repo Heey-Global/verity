@@ -2,6 +2,7 @@ import type { MockupReviewScreen, ProjectRecord, SessionSummary, UpcomingMeeting
 import { projectNoun } from '../changeSubmissions.js';
 import { sessionAttention } from './attention.js';
 import { mockupProgress } from './mockups.js';
+import { updatePresentation } from './updatePresentation.js';
 import { projectNeedsRepair } from './projectBadge.js';
 import { projectDisplayName } from './projectName.js';
 import { QA_DECISION_LABELS, qaIssueTitle, qaStopReason } from './qaRole.js';
@@ -67,7 +68,7 @@ export type InboxAction =
     }
   | { kind: 'open_session'; label: string; sessionId: string }
   | { kind: 'review_mockups'; label: string; sessionId: string }
-  | { kind: 'open_project'; label: string; projectId: string };
+  | { kind: 'open_project'; label: string; projectId: string; sandbox?: boolean };
 
 export interface InboxItem {
   /** Stable while the item means the same thing, so a list keeps its row and a
@@ -522,8 +523,28 @@ function projectHealthItem(project: ProjectRecord): InboxItem | undefined {
           : [{ kind: 'repair_project', label: 'Repair', projectId: project.id }, openProject],
     };
   }
-  if (sandboxUpdateNeedsAttention(project.sandboxUpdate)) {
+  if (
+    sandboxUpdateNeedsAttention(project.sandboxUpdate) &&
+    (!project.sandboxUpdate.lifecycle || project.viewer?.isAdministrator !== false)
+  ) {
     const update = project.sandboxUpdate;
+    const flow = update.lifecycle;
+    if (flow) {
+      const presentation = updatePresentation(flow);
+      return {
+        ...base,
+        key: key('update', flow.attemptId),
+        tag: isSecuritySandboxUpdate(update) ? 'Security update' : 'Update',
+        context: 'Sandbox',
+        message:
+          flow.phase === 'waiting'
+            ? (presentation?.title ?? 'Update waiting')
+            : (presentation?.detail ?? 'Update failed'),
+        actions: [
+          { kind: 'open_project', projectId: project.id, label: 'View update', sandbox: true },
+        ],
+      };
+    }
     return {
       ...base,
       key:

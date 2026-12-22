@@ -73,9 +73,17 @@ export function projectEventUpdate(event: DomainEvent): ProjectEventUpdate | und
       const sandboxUpdate = parsed?.success === true ? parsed.data : undefined;
       return {
         projectId: event.projectId,
-        patch: (project) => (sandboxUpdate === undefined ? project : { ...project, sandboxUpdate }),
+        patch: (project) =>
+          sandboxUpdate === undefined ||
+          (sandboxUpdate.lifecycle &&
+            (project.sandboxUpdate?.lifecycle?.revision ?? 0) >= sandboxUpdate.lifecycle.revision)
+            ? project
+            : { ...project, sandboxUpdate },
         // The whole state needs no read; only availability does.
-        reload: sandboxUpdate === undefined,
+        reload:
+          sandboxUpdate === undefined ||
+          sandboxUpdate.lifecycle?.phase === 'waiting' ||
+          sandboxUpdate.lifecycle?.phase === 'scheduled',
       };
     }
     case 'project.changed': {

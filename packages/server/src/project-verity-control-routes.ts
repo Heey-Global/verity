@@ -7,6 +7,8 @@ const recreateContainerBody = z
     confirmWarnings: z.boolean().optional(),
     forceRebuild: z.boolean().optional(),
     interruptServices: z.boolean().optional(),
+    overrideAttempt: z.string().optional(),
+    confirmation: z.string().optional(),
     cancelTurns: z.boolean().optional(),
   })
   .optional();

@@ -1030,3 +1030,34 @@ it('retains the owed turn repair through retry preparation and restart without a
   expect(restarted.internals.runContainerPhase).toHaveBeenCalledOnce();
   expect(await ctx.store.sandboxRepairIntents.list()).toEqual([]);
 });
+
+it('accepts one override and keeps the existing sandbox while preparation winds down', async () => {
+  const f = await fixture();
+  let started!: () => void;
+  const startedPromise = new Promise<void>((done) => {
+    started = done;
+  });
+  let prepared!: () => void;
+  const preparedPromise = new Promise<void>((done) => {
+    prepared = done;
+  });
+  vi.mocked(f.internals.resolveOrBuildImage).mockImplementationOnce(async () => {
+    started();
+    await preparedPromise;
+    return { imageRef: 'target', usesDevcontainerImage: true };
+  });
+  const running = f.provisioner.recreateContainer('p');
+  await startedPromise;
+  const attempt = f.provisioner.sandboxUpdateProgress().get('p')!.attemptId!;
+  const first = f.provisioner.overrideSandboxUpdate('p', attempt);
+  expect(await f.provisioner.overrideSandboxUpdate('p', attempt)).toBe(false);
+  expect(f.provisioner.isProjectProvisioning('p')).toBe(true);
+  prepared();
+  await expect(running).rejects.toThrow('stopped by request');
+  expect(await first).toBe(true);
+  expect(f.provisioner.isProjectProvisioning('p')).toBe(false);
+  expect(f.calls.some((c) => c.method === 'stopContainer' || c.method === 'removeContainer')).toBe(
+    false,
+  );
+  expect(f.internals.runContainerPhase).not.toHaveBeenCalled();
+});
