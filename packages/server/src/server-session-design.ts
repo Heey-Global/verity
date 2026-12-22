@@ -30,7 +30,11 @@ export function createServerSessionDesign(deps: ServerDeps, wiring: SessionDesig
     dispatchTurn: dispatchServerTurn,
     modelForApprover: wiring.modelForApprover,
   });
-  const sessionMockups = createSessionMockups({ eventStore: deps.eventStore });
+  const sessionMockups = createSessionMockups({
+    eventStore: deps.eventStore,
+    dispatchTurn: dispatchServerTurn,
+    modelForApprover: wiring.modelForApprover,
+  });
   return { sessionPlanning, sessionMockups };
 }
 
@@ -44,5 +48,8 @@ export function installSessionDesign(
     planning: wiring.sessionPlanning,
     authEnabled: () => ctx.deps.authRegistry?.isEnabled() === true,
   });
-  registerMockupRoutes(app, { mockups: wiring.sessionMockups });
+  registerMockupRoutes(app, {
+    mockups: wiring.sessionMockups,
+    authEnabled: () => ctx.deps.authRegistry?.isEnabled() === true,
+  });
 }

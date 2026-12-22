@@ -1445,7 +1445,7 @@ export class SessionModel {
   }
 
   /** Mark one mockup screen approved or discarded, or take the mark back. Marks
-   * start nothing: the user tells the agent in the chat when to build. */
+   * start nothing: the user starts the build with "Implement plan" or in the chat. */
   async decideMockup(
     screen: string,
     decision: { verdict: MockupReviewScreen['verdict'] },
@@ -1476,15 +1476,11 @@ export class SessionModel {
     return ok;
   }
 
-  /** Close the round the user is viewing, without changing marks or sending a turn. */
-  async completeMockups(revision: number): Promise<boolean> {
-    if (
-      this._decidingMockup ||
-      this._mockupReview === undefined ||
-      this._mockupReview.revision !== revision
-    )
-      return false;
-    return this.mockupAction(() => this.opts.client.completeMockups(this.opts.sessionId, revision));
+  /** Close the round the user is viewing, keeping marks; only `implement` starts the build. */
+  async completeMockups(revision: number, implement = false): Promise<boolean> {
+    if (this._decidingMockup || this._mockupReview?.revision !== revision) return false;
+    const { client, sessionId } = this.opts;
+    return this.mockupAction(() => client.completeMockups(sessionId, revision, implement));
   }
 
   async decidePermission(toolUseId: string, decision: PermissionDecision): Promise<void> {

@@ -3,11 +3,12 @@
 // The agent starts planning and presents plans through gateway tools; leaving it
 // is the user's decision — a tap in the app or an instruction in the chat.
 import {
-  IMPLEMENT_PLAN_DISPLAY,
+  BUILD_MOCKUPS_DISPLAY,
   IMPLEMENT_PLAN_PROMPT,
   MOCKUPS_FIRST_PROMPT,
   PRESENT_PLAN_TOOL,
   parsePlanningProposal,
+  planAcceptanceDisplay,
   planningToolName,
 } from '@verity/events';
 import { interactiveTurnUser, parseOpenCodeModel } from './opencode-access.js';
@@ -119,6 +120,28 @@ export interface PlanningDeps {
   ) => Promise<{ queued: boolean; accepted?: boolean }>;
 }
 
+/** The model and the user a turn approved in the app runs with: the approver's
+ *  own model choice where the server knows one, and the approver as the turn's
+ *  user, so an authenticated server allows its tool calls. Throws 409 when the
+ *  approver has no available model, before anything was changed. */
+export async function approverTurn(
+  deps: { modelForApprover?: PlanningDeps['modelForApprover'] | undefined },
+  session: SessionRecord,
+  initiatedBy: { userId: string } | undefined,
+  useInstanceOwner: boolean | undefined,
+  noModelError: string,
+): Promise<{ model: string | undefined; turnUser: string | undefined }> {
+  const viewer = initiatedBy?.userId ?? (useInstanceOwner ? legacyAdministratorId : undefined);
+  const model = viewer === undefined ? undefined : await deps.modelForApprover?.(session, viewer);
+  if (model === null) throw Object.assign(new Error(noModelError), { statusCode: 409 });
+  const turnUser = interactiveTurnUser(
+    initiatedBy?.userId,
+    model ?? session.model,
+    !useInstanceOwner,
+  );
+  return { model, turnUser };
+}
+
 export interface SessionPlanningActions {
   /** Enter planning mode. Answers whether the session exists. */
   start(sessionId: string): Promise<boolean>;
@@ -158,32 +181,26 @@ export function createSessionPlanning(deps: PlanningDeps): SessionPlanningAction
       if (session?.planningRevision !== planningRevision || session.planningPlan == null)
         return false;
       if (openPlanDecisions(session.planningPlan) > 0) return false;
-      const viewer = initiatedBy?.userId ?? (useInstanceOwner ? legacyAdministratorId : undefined);
-      const model =
-        viewer === undefined ? undefined : await deps.modelForApprover?.(session, viewer);
-      if (model === null)
-        throw Object.assign(new Error('Choose an available model before implementing this plan.'), {
-          statusCode: 409,
-        });
-      const turnUser = interactiveTurnUser(
-        initiatedBy?.userId,
-        model ?? session.model,
-        !useInstanceOwner,
+      const { model, turnUser } = await approverTurn(
+        deps,
+        session,
+        initiatedBy,
+        useInstanceOwner,
+        'Choose an available model before implementing this plan.',
       );
       // Acceptance and the implementation backlog entry share one transaction;
       // recovery can resume it even if the server exits before updating its queue.
-      // A plan listing mockups is built in two halves: the mockups, then, once the
-      // user approved them, the rest (packages/server/src/mockups.ts).
-      const mockupsFirst =
-        parsePlanningProposal(session.planningPlan).mockups.length > 0
-          ? `\n\n${MOCKUPS_FIRST_PROMPT}`
-          : '';
+      // A plan listing mockups is built in two halves, both still part of the plan:
+      // this turn builds only the mockups ("Build mockups"), and "Implement plan" in
+      // their review starts the rest (packages/server/src/mockups.ts).
+      const display = planAcceptanceDisplay(session.planningPlan);
+      const mockupsFirst = display === BUILD_MOCKUPS_DISPLAY ? `\n\n${MOCKUPS_FIRST_PROMPT}` : '';
       const result = await deps.dispatchTurn(
         sessionId,
         `${IMPLEMENT_PLAN_PROMPT}${mockupsFirst}\n\nApproved plan (revision ${planningRevision}):\n${session.planningPlan}`,
         model === undefined ? {} : { model },
         {
-          displayPrompt: IMPLEMENT_PLAN_DISPLAY,
+          displayPrompt: display,
           queueBehindActiveTurn: true,
           planningRevision,
           ...(consent !== undefined ? { planningConsent: consent } : {}),

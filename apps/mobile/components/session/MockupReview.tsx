@@ -5,10 +5,11 @@
 // composer keeps the review reachable while the chat goes on (SessionProgress),
 // and the full-screen review marks one screen at a time (MockupReviewSheet).
 import type { ImageSource } from 'expo-image';
-import type { MockupReviewScreen, MockupScreenView } from '@verity/mobile';
-import { useEffect, useState } from 'react';
+import { mockupProgress, type MockupReviewScreen, type MockupScreenView } from '@verity/mobile';
+import { useEffect, useRef, useState } from 'react';
 import {
   type ScrollViewInstance,
+  type ViewInstance,
   Modal,
   Pressable,
   ScrollView,
@@ -21,6 +22,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { useAttachmentImageSource } from '../../hooks/useAttachmentImageSource';
+import type { AttachAnchor } from '../../lib/attachMenu';
+import { ActionMenu } from '../ActionMenu';
 import { Icon, type IconName } from '../Icon';
 import { ImageLightbox } from '../ImageLightbox';
 import { Button, IconButton, StatusTag, Text } from '../ui';
@@ -388,6 +391,7 @@ export function MockupReviewSheet({
   error,
   onDecide,
   onComplete,
+  onImplement,
   onClose,
 }: {
   sessionId: string;
@@ -399,7 +403,10 @@ export function MockupReviewSheet({
   deciding: boolean;
   error: string | undefined;
   onDecide?: (screen: string, decision: { verdict: Verdict }) => Promise<boolean>;
+  /** Ends the review without starting work, for a round that was already built. */
   onComplete?: () => Promise<void>;
+  /** "Implement plan": ends the review and starts the rest of the plan. */
+  onImplement?: () => Promise<void>;
   onClose: () => void;
 }) {
   const { theme } = useUnistyles();
@@ -410,6 +417,8 @@ export function MockupReviewSheet({
   const [desktop, setDesktop] = useState(true);
   const [enlarged, setEnlarged] = useState<Enlarged | undefined>(undefined);
   const [trying, setTrying] = useState<MockupScreenView | undefined>(undefined);
+  const [menu, setMenu] = useState<AttachAnchor | null>(null);
+  const menuAnchor = useRef<ViewInstance>(null);
 
   useEffect(() => {
     if (!visible) {
@@ -544,82 +553,108 @@ export function MockupReviewSheet({
           )}
         </View>
         {screens.length > 1 ? (
-          hasHtml ? (
-            <View style={styles.navigation}>
-              <IconButton
-                icon="chevron-left"
-                accessibilityLabel="Previous screen"
-                disabled={index <= 0}
-                onPress={() => setIndex(index - 1)}
-              />
+          <View style={styles.tally}>
+            {hasHtml ? (
+              <View style={styles.navigation}>
+                <IconButton
+                  icon="chevron-left"
+                  accessibilityLabel="Previous screen"
+                  disabled={index <= 0}
+                  onPress={() => setIndex(index - 1)}
+                />
+                <PageDots count={screens.length} index={index} />
+                <IconButton
+                  icon="chevron-right"
+                  accessibilityLabel="Next screen"
+                  disabled={index >= screens.length - 1}
+                  onPress={() => setIndex(index + 1)}
+                />
+              </View>
+            ) : (
               <PageDots count={screens.length} index={index} />
-              <IconButton
-                icon="chevron-right"
-                accessibilityLabel="Next screen"
-                disabled={index >= screens.length - 1}
-                onPress={() => setIndex(index + 1)}
-              />
-            </View>
-          ) : (
-            <PageDots count={screens.length} index={index} />
-          )
+            )}
+            <Text variant="caption" tone="muted" numberOfLines={1}>
+              {mockupProgress({
+                screens: screens.map((screen) => ({
+                  ...screen,
+                  verdict: screen.verdict ?? 'open',
+                })),
+              })}
+            </Text>
+          </View>
         ) : null}
-        {onDecide && onComplete ? (
-          <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, theme.spacing.md) }]}>
+        {onDecide && onComplete && onImplement ? (
+          // One slim row, so the screen under review keeps the room: the marks, the
+          // build, and "End review without building" behind More.
+          <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, theme.spacing.sm) }]}>
             {error !== undefined ? (
               <Text variant="bodySmall" tone="attention">
                 {error}
               </Text>
             ) : null}
-            {current === undefined ? null : (
-              <View style={styles.actions}>
-                <View style={styles.mark}>
-                  <Button
-                    label={current.verdict === 'discarded' ? 'Discarded' : 'Discard'}
-                    icon="x"
-                    size="compact"
-                    variant={current.verdict === 'discarded' ? 'destructive' : 'secondary'}
-                    fullWidth
-                    disabled={deciding}
-                    accessibilityHint={
-                      current.verdict === 'discarded' ? 'Takes the mark back' : undefined
-                    }
-                    onPress={() => mark('discarded')}
-                  />
-                </View>
-                <View style={styles.mark}>
-                  <Button
-                    label={current.verdict === 'approved' ? 'Approved' : 'Approve'}
-                    icon="check"
-                    size="compact"
-                    variant={current.verdict === 'approved' ? 'primary' : 'secondary'}
-                    fullWidth
-                    disabled={deciding}
-                    accessibilityHint={
-                      current.verdict === 'approved' ? 'Takes the mark back' : undefined
-                    }
-                    onPress={() => mark('approved')}
-                  />
-                </View>
+            <View style={styles.actions}>
+              <IconButton
+                icon="x"
+                // Selected, the mark reads as set; another tap takes it back.
+                accessibilityLabel={current?.verdict === 'discarded' ? 'Discarded' : 'Discard'}
+                active={current?.verdict === 'discarded'}
+                disabled={deciding || current === undefined}
+                onPress={() => mark('discarded')}
+              />
+              <IconButton
+                icon="check"
+                accessibilityLabel={current?.verdict === 'approved' ? 'Approved' : 'Approve'}
+                active={current?.verdict === 'approved'}
+                disabled={deciding || current === undefined}
+                onPress={() => mark('approved')}
+              />
+              <View style={styles.flex}>
+                <Button
+                  label="Implement plan"
+                  icon="check"
+                  size="compact"
+                  fullWidth
+                  disabled={deciding}
+                  accessibilityHint="Ends the review and starts building the rest of the plan with your marks"
+                  onPress={() => void onImplement()}
+                />
               </View>
-            )}
-            <Text variant="bodySmall" tone="muted">
-              Already implemented? End this review to remove it from Home and Needs you. Mockups and
-              marks stay in the chat. This does not start implementation.
-            </Text>
-            <Button
-              label="End review"
-              size="compact"
-              variant="secondary"
-              fullWidth
-              disabled={deciding}
-              onPress={() => void onComplete?.()}
-            />
+              <View ref={menuAnchor} collapsable={false}>
+                <IconButton
+                  icon="more-horizontal"
+                  accessibilityLabel="More review actions"
+                  disabled={deciding}
+                  onPress={() =>
+                    menuAnchor.current?.measureInWindow((x, y, width, height) =>
+                      setMenu({ x, y, width, height }),
+                    )
+                  }
+                />
+              </View>
+            </View>
           </View>
         ) : (
           <View style={{ paddingBottom: insets.bottom }} />
         )}
       </View>
+      {menu && onComplete ? (
+        <ActionMenu
+          anchor={menu}
+          label="Review actions"
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              icon: 'x-circle',
+              title: 'End review without building',
+              subtitle: 'For mockups already built; keeps them and their marks',
+              onPress: () => {
+                setMenu(null);
+                void onComplete();
+              },
+            },
+          ]}
+        />
+      ) : null}
       {enlarged !== undefined ? (
         <ImageLightbox
           source={enlarged.source}
@@ -705,17 +740,21 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
+  tally: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: theme.spacing.sm,
+  },
   bar: {
     gap: theme.spacing.sm,
-    paddingTop: theme.spacing.md,
+    paddingTop: theme.spacing.sm,
     paddingHorizontal: theme.spacing.lg,
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,
     backgroundColor: theme.colors.surface,
   },
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: theme.spacing.sm },
-  // Two equal, quiet marks rather than a dominant call to action.
-  mark: { width: 150 },
+  actions: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
   dimmed: { opacity: 0.4 },
   row: { gap: theme.spacing.sm, alignItems: 'flex-start' },
   tile: { gap: theme.spacing.xs },

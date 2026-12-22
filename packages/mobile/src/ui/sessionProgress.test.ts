@@ -116,6 +116,49 @@ describe('sessionProgress', () => {
     expect(view.needs).toEqual([]);
   });
 
+  describe('a plan with mockups stays in Plan until their review ends', () => {
+    // "Build mockups" accepts the plan, but no code is written yet: a lane that
+    // moved on to Code here would promise work that only "Implement plan" starts.
+    const accepted = { planning: 'implemented' as const, planMockups: 3 };
+
+    it('is active in Plan while the agent builds the mockups', () => {
+      const view = sessionProgress(input({ ...accepted, working: true }))!;
+      expect(lane(view)).toMatchObject({ plan: 'active', code: 'pending' });
+      expect([view.title, view.meta, view.tone]).toEqual(['Building mockups', '3 screens', 'busy']);
+    });
+
+    it('stays in Plan, quiet, when the agent stopped before presenting them', () => {
+      const view = sessionProgress(input(accepted))!;
+      expect(lane(view)).toMatchObject({ plan: 'active', code: 'pending' });
+      expect([view.title, view.tone]).toEqual(['Mockups planned', 'muted']);
+    });
+
+    it('waits in Plan during review and revision', () => {
+      for (const state of ['pending', 'revising'] as const) {
+        const view = sessionProgress(input({ ...accepted, mockups: mockups(state, ['open']) }))!;
+        expect(lane(view)).toMatchObject({ plan: 'waiting', code: 'pending' });
+      }
+    });
+
+    it('hands over to Code once the review ended', () => {
+      const view = sessionProgress(
+        input({ ...accepted, mockups: mockups('approved', ['approved']), working: true, todo }),
+      )!;
+      expect(lane(view)).toMatchObject({ plan: 'done', code: 'active' });
+      expect(view.title).toBe('Adding filters');
+    });
+
+    it('leaves Plan once a pull request exists, even without a closed review', () => {
+      const view = sessionProgress(input({ ...accepted, pullRequests: [pr()] }))!;
+      expect(lane(view).plan).toBe('done');
+    });
+
+    it('treats an accepted plan without mockups as implemented right away', () => {
+      const view = sessionProgress(input({ planning: 'implemented', working: true, todo }))!;
+      expect(lane(view)).toMatchObject({ plan: 'done', code: 'active' });
+    });
+  });
+
   it('puts the merge button only in the line above, never in the lane', () => {
     const ready = pr();
     const view = sessionProgress(input({ pullRequests: [ready], planning: 'implemented' }))!;

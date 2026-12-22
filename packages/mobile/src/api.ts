@@ -5661,12 +5661,12 @@ export class VerityClient {
     return z.object({ mockupReview: mockupReviewSchema }).parse(await res.json()).mockupReview;
   }
 
-  /** End only the displayed review round, keeping images and marks. Starts no work. */
-  async completeMockups(id: string, revision: number): Promise<MockupReview | undefined> {
+  /** End the displayed round, keeping its marks; only `implement` also starts the build. */
+  async completeMockups(id: string, revision: number, implement = false) {
     const res = await this.request(`/sessions/${encodeURIComponent(id)}/mockups`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'complete', revision }),
+      body: JSON.stringify({ action: implement ? 'implement' : 'complete', revision }),
     });
     return z.object({ mockupReview: mockupReviewSchema }).parse(await res.json()).mockupReview;
   }

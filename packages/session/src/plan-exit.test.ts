@@ -1,4 +1,8 @@
-import { IMPLEMENT_PLAN_DISPLAY, IMPLEMENT_PLAN_PROMPT } from '@verity/events';
+import {
+  BUILD_MOCKUPS_DISPLAY,
+  IMPLEMENT_PLAN_DISPLAY,
+  IMPLEMENT_PLAN_PROMPT,
+} from '@verity/events';
 import { it, expect, vi } from 'vitest';
 import { PlanExit } from './plan-exit.js';
 it.each([true, false])(
@@ -31,5 +35,21 @@ it('restores a queued implementation and stops declining exits after retraction'
   expect(deny).toHaveBeenCalledTimes(1);
   queue.clear();
   guard.pending('s', turn, request);
+  expect(deny).toHaveBeenCalledTimes(1);
+});
+
+it('restores a queued plan acceptance that builds the mockups first', () => {
+  // A plan with mockups is accepted as "Build mockups"; it ends planning all the same.
+  const deny = vi.fn().mockResolvedValue(true);
+  const guard = new PlanExit(() => true, deny);
+  const request = { toolName: 'ExitPlanMode', toolUseId: 'exit', requestId: '1', input: {} };
+  const rows = [
+    {
+      id: 'id',
+      prompt: `${IMPLEMENT_PLAN_PROMPT}\n\nmockups`,
+      displayPrompt: BUILD_MOCKUPS_DISPLAY,
+    },
+  ];
+  guard.recover('s', rows, {}, new Map([['exit', request]]));
   expect(deny).toHaveBeenCalledTimes(1);
 });

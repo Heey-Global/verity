@@ -54,7 +54,7 @@ it('opens the archived HTML attachment without allowing marks', async () => {
 
   expect(await screen.findByTestId(`embedded-session:${html.attachment}`)).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'End review' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Implement plan' })).toBeNull();
 });
 
 it('switches viewport widths when there is room and marks the selected screen', async () => {
@@ -70,6 +70,7 @@ it('switches viewport widths when there is room and marks the selected screen', 
       error={undefined}
       onDecide={onDecide}
       onComplete={jest.fn()}
+      onImplement={jest.fn()}
       onClose={jest.fn()}
     />,
   );

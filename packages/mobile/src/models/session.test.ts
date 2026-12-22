@@ -3151,7 +3151,7 @@ describe('SessionModel — mockup review lifecycle', () => {
       await vi.waitFor(() => expect(model.state.mockupReview).toEqual(pending));
       const oldPoll = model.refreshActivity();
       expect(await model.completeMockups(pending.revision)).toBe(true);
-      expect(completeMockups).toHaveBeenCalledWith('s1', pending.revision);
+      expect(completeMockups).toHaveBeenCalledWith('s1', pending.revision, false);
       resolvePoll(activity(pending));
       await oldPoll;
       expect(model.state.mockupReview).toEqual(completed);

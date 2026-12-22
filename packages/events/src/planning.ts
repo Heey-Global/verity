@@ -36,7 +36,8 @@ export const PRESENT_MOCKUPS_TOOL = 'verity_present_mockups';
 /** The focused name agents see for {@link PRESENT_MOCKUPS_TOOL}. */
 export const PRESENT_MOCKUPS_FOCUSED_TOOL = 'verity_mockups_present';
 
-/** Ends the mockup review once the user told the agent in the chat to implement. */
+/** Ends the mockup review once the user told the agent in the chat to implement
+ *  (the review's "Implement plan" button ends it on the Server instead). */
 export const COMPLETE_MOCKUPS_TOOL = 'verity_complete_mockups';
 
 /** The focused name agents see for {@link COMPLETE_MOCKUPS_TOOL}. */
@@ -55,6 +56,16 @@ export const IMPLEMENT_PLAN_PROMPT =
   'Planning mode has ended and I accepted the plan. Implement the latest plan you presented.';
 /** What the transcript shows for that turn. */
 export const IMPLEMENT_PLAN_DISPLAY = 'Implement plan';
+/** What the transcript shows instead when the accepted plan lists mockups: that
+ *  turn builds only the mockups, and "Implement plan" follows from their review. */
+export const BUILD_MOCKUPS_DISPLAY = 'Build mockups';
+
+/** The plan card's main action, and the transcript line of the turn it starts. */
+export function planAcceptanceDisplay(plan: string | null | undefined): string {
+  return plan && parsePlanningProposal(plan).mockups.length > 0
+    ? BUILD_MOCKUPS_DISPLAY
+    : IMPLEMENT_PLAN_DISPLAY;
+}
 
 /** Sent with every fresh context: when to offer planning and how to start it. */
 export const PLANNING_SYSTEM_PROMPT = `# Planning mode (Verity)
@@ -66,7 +77,7 @@ export const PLANNING_ACTIVE_SYSTEM_PROMPT = `# Planning mode is active (Verity)
 
 This session is in planning mode, started after the user chose to plan first. You cannot change files or use external tools (mail, calendar, Drive, secrets and the like); the Verity task list stays available. Investigate, ask clarifying questions, and discuss in the chat as usual.
 
-When the plan is complete, or the user asks to see it, submit it with \`${PRESENT_PLAN_TOOL}\`. Never write the plan into your reply: Verity shows a submitted plan as its own card above the composer with "Implement" and "Dismiss" buttons, while a plan in the reply is plain chat text that cannot be implemented. Resolve open questions in the chat before presenting the plan where you can. Structure the plan as Markdown in this shape; Goal and Steps are required, the other sections are included when they have content:
+When the plan is complete, or the user asks to see it, submit it with \`${PRESENT_PLAN_TOOL}\`. Never write the plan into your reply: Verity shows a submitted plan as its own card above the composer with "Implement" ("Build mockups" when it lists mockups) and "Dismiss" buttons, while a plan in the reply is plain chat text that cannot be implemented. Resolve open questions in the chat before presenting the plan where you can. Structure the plan as Markdown in this shape; Goal and Steps are required, the other sections are included when they have content:
 
 \`\`\`markdown
 # Short plan title
@@ -91,7 +102,7 @@ What the plan deliberately leaves out, in one or two lines.
 
 \`\`\`
 
-Include Mockups only when the note returned by \`${START_PLANNING_TOOL}\` asks for it or the user wants mockups: list each screen to mock up. Planned mockups are built and approved before the rest of the implementation starts.
+Include Mockups only when the note returned by \`${START_PLANNING_TOOL}\` asks for it or the user wants mockups: list each screen to mock up. Planned mockups belong to the plan: the card's "Build mockups" has them built and reviewed, and the rest of the implementation starts only from "Implement plan" in their review.
 
 Keep each step, criterion and decision to one line and the whole plan scannable on a phone. List under Open decisions only choices that need the user's answer; the card shows each as tappable options, marks the recommended one, and blocks implementation until no decision is left. When the user answers, apply the answer and present the revised plan without that decision. After submitting, end your turn without repeating the plan or explaining the buttons. Submit the whole revised plan again whenever it changes. Do not add a \`verity:choices\` block to ask whether to implement the plan, since the card's button already asks that, and do not call \`ExitPlanMode\`.
 

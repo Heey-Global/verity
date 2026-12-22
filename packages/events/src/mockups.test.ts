@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   MOCKUPS_FIRST_PROMPT,
+  implementAfterMockupsPrompt,
   mockupReviewPrompt,
   planningDesignNote,
   type DesignLevel,
 } from './mockups.js';
 import {
+  BUILD_MOCKUPS_DISPLAY,
   COMPLETE_MOCKUPS_FOCUSED_TOOL,
+  IMPLEMENT_PLAN_DISPLAY,
   PRESENT_MOCKUPS_FOCUSED_TOOL,
   PRESENT_MOCKUPS_TOOL,
   isPresentMockupsTool,
+  planAcceptanceDisplay,
 } from './planning.js';
 
 describe('isPresentMockupsTool', () => {
@@ -52,10 +56,11 @@ describe('design prompts', () => {
     expect(MOCKUPS_FIRST_PROMPT).toContain('submit a PNG or JPEG as path');
   });
 
-  it('starts the build only from the chat and ends the review first', () => {
-    // Without the complete call the review bar and Home item stay after the build starts.
+  it('waits for the review to start the build, and ends a chat-started review first', () => {
+    expect(MOCKUPS_FIRST_PROMPT).toContain(`"${IMPLEMENT_PLAN_DISPLAY}" in the review`);
+    // Without the complete call the review bar and Home item stay after a chat-started build.
     expect(MOCKUPS_FIRST_PROMPT).toContain(COMPLETE_MOCKUPS_FOCUSED_TOOL);
-    expect(MOCKUPS_FIRST_PROMPT).toMatch(/tells you in the chat to implement/);
+    expect(MOCKUPS_FIRST_PROMPT).toMatch(/tell you in the chat to implement/);
     expect(MOCKUPS_FIRST_PROMPT).not.toMatch(/every screen was approved/);
   });
 });
@@ -82,9 +87,8 @@ describe('mockupReviewPrompt', () => {
       state: 'pending',
       screens: screens.map((screen) => ({ ...screen, verdict: 'approved' as const })),
     });
-    expect(prompt).toMatch(
-      /implement the rest of a plan, until the user tells you in the chat to implement/,
-    );
+    expect(prompt).toMatch(/implement the rest of a plan, until the user starts it/);
+    expect(prompt).toContain(`"${IMPLEMENT_PLAN_DISPLAY}" in the review`);
   });
 
   it.each([
@@ -93,5 +97,43 @@ describe('mockupReviewPrompt', () => {
     ['a review never presented', { state: null, screens: [] }],
   ])('adds nothing for %s', (_label, review) => {
     expect(mockupReviewPrompt(review)).toBe('');
+  });
+});
+
+describe('implementAfterMockupsPrompt', () => {
+  const screens = [
+    { name: 'Home', verdict: 'approved' as const },
+    { name: 'Spec', verdict: 'discarded' as const },
+    { name: 'Settings', verdict: 'open' as const },
+  ];
+
+  it('hands the agent the marks and the approved plan', () => {
+    const prompt = implementAfterMockupsPrompt(screens, { revision: 4, markdown: '# Plan' });
+    expect(prompt).toContain('- Home: approved\n- Spec: discarded\n- Settings: not marked');
+    expect(prompt).toContain('Approved plan (revision 4):\n# Plan');
+    expect(prompt).toMatch(/do not build discarded screens/);
+  });
+
+  it('asks for what the mockups show when no plan listed them', () => {
+    expect(implementAfterMockupsPrompt(screens, undefined)).toContain(
+      'Implement what the mockups show now',
+    );
+  });
+
+  it('keeps the agent from ending a review the Server already ended', () => {
+    // A second complete call would only report "not pending" and confuse the agent.
+    expect(implementAfterMockupsPrompt(screens, undefined)).toContain(
+      `Do not call \`${COMPLETE_MOCKUPS_FOCUSED_TOOL}\``,
+    );
+  });
+});
+
+describe('planAcceptanceDisplay', () => {
+  it('names the mockups when the plan lists them, and the implementation otherwise', () => {
+    expect(planAcceptanceDisplay('## Mockups\n- **Home** — x\n## Steps\n1. Do it')).toBe(
+      BUILD_MOCKUPS_DISPLAY,
+    );
+    expect(planAcceptanceDisplay('## Steps\n1. Do it')).toBe(IMPLEMENT_PLAN_DISPLAY);
+    expect(planAcceptanceDisplay(undefined)).toBe(IMPLEMENT_PLAN_DISPLAY);
   });
 });
