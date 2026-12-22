@@ -1,5 +1,5 @@
 import type { MockupReview, ProgressReview, Row, SessionPlanning } from '@verity/mobile';
-import { openTaskList, sessionProgress } from '@verity/mobile';
+import { openTaskList, planProposalContent, sessionProgress } from '@verity/mobile';
 import { useMemo } from 'react';
 import type { BranchPullRequest } from './useBranches';
 
@@ -27,6 +27,10 @@ export function useSessionProgress(
   const { planning, planningPlan, answeredPlan, mockupReview, working, review } = session;
   // The same condition that pins the plan card above the composer.
   const planWaiting = planning === 'active' && planningPlan != null && !answeredPlan;
+  const planMockups = useMemo(
+    () => (planningPlan ? planProposalContent(planningPlan).mockups.length : 0),
+    [planningPlan],
+  );
   return useMemo(
     () =>
       sessionProgress({
@@ -34,11 +38,22 @@ export function useSessionProgress(
         planning,
         planWaiting,
         mockups: mockupReview,
+        planMockups,
         todo,
         working,
         branchPullRequest,
         review,
       }),
-    [pullRequests, planning, planWaiting, mockupReview, todo, working, branchPullRequest, review],
+    [
+      pullRequests,
+      planning,
+      planWaiting,
+      mockupReview,
+      planMockups,
+      todo,
+      working,
+      branchPullRequest,
+      review,
+    ],
   );
 }

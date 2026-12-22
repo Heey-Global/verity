@@ -1,4 +1,9 @@
-import { IMPLEMENT_PLAN_DISPLAY, IMPLEMENT_PLAN_PROMPT } from '@verity/events';
+import {
+  BUILD_MOCKUPS_DISPLAY,
+  IMPLEMENT_PLAN_DISPLAY,
+  IMPLEMENT_PLAN_PROMPT,
+  MOCKUPS_FIRST_PROMPT,
+} from '@verity/events';
 import { EventStore } from '@verity/store';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -96,6 +101,21 @@ describe('planning routes', () => {
       `${IMPLEMENT_PLAN_PROMPT}\n\nApproved plan (revision 1):\n1. Do it`,
       {},
       { displayPrompt: IMPLEMENT_PLAN_DISPLAY, queueBehindActiveTurn: true, planningRevision: 1 },
+    );
+  });
+
+  it('accepts a plan with mockups as "Build mockups", not as its implementation', async () => {
+    // The transcript line must not promise code while only the mockups are built;
+    // "Implement plan" belongs to the mockup review (packages/server/src/mockups.ts).
+    const plan = '## Mockups\n- **Home** — The start screen.\n## Steps\n1. Do it';
+    await store.setSessionPlanning('s1', 'active');
+    await store.presentSessionPlan('s1', plan);
+    expect((await decide('implement')).json()).toEqual({ planning: 'implemented' });
+    expect(dispatchTurn).toHaveBeenCalledWith(
+      's1',
+      `${IMPLEMENT_PLAN_PROMPT}\n\n${MOCKUPS_FIRST_PROMPT}\n\nApproved plan (revision 1):\n${plan}`,
+      {},
+      { displayPrompt: BUILD_MOCKUPS_DISPLAY, queueBehindActiveTurn: true, planningRevision: 1 },
     );
   });
 

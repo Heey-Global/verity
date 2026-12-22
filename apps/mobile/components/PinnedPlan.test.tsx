@@ -35,6 +35,11 @@ it('shows planned mockup screens before the implementation is approved', async (
   expect(screen.getByText('Mockups')).toBeOnTheScreen();
   expect(screen.getByText('Home review entry')).toBeOnTheScreen();
   expect(screen.getByText('Full-screen review')).toBeOnTheScreen();
+  // The mockups belong to the plan: the code starts only from their review, so
+  // the card must not promise an implementation here.
+  expect(screen.queryByLabelText('Implement plan')).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Build mockups' }));
+  expect(props.onImplement).toHaveBeenCalledTimes(1);
 });
 
 it('presents concise bullet titles with descriptions reserved for details', async () => {

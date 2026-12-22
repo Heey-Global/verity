@@ -1473,7 +1473,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
             // The chat renders this round from the result, so it keeps showing what
             // was presented after later rounds replace the session's review.
             screens: review.screens,
-            note: 'Verity shows the mockups in the chat; the user marks each screen and explains in the chat. End your turn now and do not implement the rest of the plan until the user tells you in the chat to implement.',
+            note: 'Verity shows the mockups in the chat; the user marks each screen and explains in the chat. End your turn now and do not implement the rest of the plan until the user starts it with "Implement plan" in the review or tells you in the chat to implement.',
           };
         }
         if (input.toolName === COMPLETE_MOCKUPS_TOOL) {
@@ -1499,7 +1499,7 @@ export function registerServerMcpRoutes(routeDeps: ServerMcpRouteDeps) {
           return {
             presented: true,
             planningRevision,
-            note: 'The plan is pinned above the composer with Implement and Dismiss buttons. End your turn without repeating it; wait for the user.',
+            note: 'The plan is pinned above the composer with Implement ("Build mockups" when it lists mockups) and Dismiss buttons. End your turn without repeating it; wait for the user.',
           };
         }
         if (input.toolName === END_PLANNING_TOOL) {

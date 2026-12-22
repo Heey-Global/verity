@@ -60,8 +60,10 @@ export {
   parsePlanningProposal,
   type PlanDecision,
   type PlanningProposal,
+  BUILD_MOCKUPS_DISPLAY,
   IMPLEMENT_PLAN_DISPLAY,
   IMPLEMENT_PLAN_PROMPT,
+  planAcceptanceDisplay,
   PLANNING_ACTIVE_SYSTEM_PROMPT,
   PLANNING_SYSTEM_PROMPT,
   PRESENT_PLAN_TOOL,
@@ -76,6 +78,7 @@ export {
 } from './planning.js';
 export {
   MOCKUPS_FIRST_PROMPT,
+  implementAfterMockupsPrompt,
   mockupReviewPrompt,
   planningDesignNote,
   type DesignLevel,

@@ -151,14 +151,25 @@ export function PinnedPlan({
             setDetails(false);
           },
         }
-      : {
-          label: 'Implement',
-          variant: 'primary',
-          icon: 'check',
-          accessibilityLabel: 'Implement plan',
-          disabled: blocked,
-          onPress: onImplement,
-        },
+      : // A plan with mockups has them built first; "Implement plan" follows from
+        // their review, so the card does not promise code it will not start.
+        content.mockups.length > 0
+        ? {
+            label: 'Build mockups',
+            variant: 'primary',
+            icon: 'layout',
+            accessibilityHint: 'The agent builds the mockups; the code starts after your review.',
+            disabled: blocked,
+            onPress: onImplement,
+          }
+        : {
+            label: 'Implement',
+            variant: 'primary',
+            icon: 'check',
+            accessibilityLabel: 'Implement plan',
+            disabled: blocked,
+            onPress: onImplement,
+          },
   ];
 
   const tools = (

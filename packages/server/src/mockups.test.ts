@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { COMPLETE_MOCKUPS_FOCUSED_TOOL, IMPLEMENT_PLAN_DISPLAY } from '@verity/events';
 import { EventStore, MOCKUP_HTML_ATTACHMENT } from '@verity/store';
 import { Conductor, type Backend, type RunTurnOptions } from '@verity/session';
 import { createTestDb, truncateAll, type TestDb } from '@verity/store/testing';
@@ -17,6 +18,7 @@ import {
   registerMockupRoutes,
   type SessionMockupActions,
 } from './mockups.js';
+import type { PlanningDeps } from './planning.js';
 
 /** A minimal PNG header: signature, IHDR length and type, then width and height. */
 function png(width: number, height: number, salt = 0): Buffer {
@@ -129,6 +131,7 @@ let store: EventStore;
 let worktree: string;
 let app: FastifyInstance;
 let mockups: SessionMockupActions;
+let dispatchTurn: ReturnType<typeof vi.fn<PlanningDeps['dispatchTurn']>>;
 
 beforeAll(async () => {
   ctx = await createTestDb();
@@ -143,7 +146,11 @@ beforeEach(async () => {
   writeFileSync(join(worktree, 'home.png'), png(393, 852));
   writeFileSync(join(worktree, 'spec.png'), png(393, 852, 1));
   await store.createSession({ sessionId: 's1', worktree, model: 'm' });
-  mockups = createSessionMockups({ eventStore: store });
+  dispatchTurn = vi.fn<PlanningDeps['dispatchTurn']>(async () => ({
+    queued: false,
+    accepted: true,
+  }));
+  mockups = createSessionMockups({ eventStore: store, dispatchTurn });
   app = Fastify();
   registerMockupRoutes(app, { mockups });
   registerAttachmentRoute(app, {
@@ -383,6 +390,7 @@ describe('POST /sessions/:id/mockups', () => {
     // A retry from the same device must succeed without reopening the review.
     expect((await post({ action: 'complete', revision: before.revision })).statusCode).toBe(200);
     expect(await queuedTurns()).toEqual([]);
+    expect(dispatchTurn).not.toHaveBeenCalled();
   });
 
   it('cannot close a new round from an old review or a retry of its completion', async () => {
@@ -505,6 +513,141 @@ describe('POST /sessions/:id/mockups', () => {
       payload: { action: 'mark', revision: 1, screen: 'Home', verdict: 'approved' },
     });
     expect(response.statusCode).toBe(404);
+  });
+});
+
+describe('"Implement plan" in the review', () => {
+  const plan = '## Mockups\n- **Home** — x\n- **Spec** — y\n## Steps\n1. Build it';
+
+  async function acceptPlan(markdown = plan) {
+    await store.setSessionPlanning('s1', 'active');
+    await store.presentSessionPlan('s1', markdown);
+    await store.setSessionPlanning('s1', 'implemented');
+  }
+
+  it('ends the round and starts exactly one implementation turn with the marks', async () => {
+    await acceptPlan();
+    await present();
+    await mockups.decide('s1', 1, 'Home', { verdict: 'approved' });
+    await mockups.decide('s1', 1, 'Spec', { verdict: 'discarded' });
+    const response = await post({ action: 'implement', revision: 1 });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().mockupReview.state).toBe('approved');
+    expect((await store.getSession('s1'))?.mockupReview?.state).toBe('approved');
+    expect(dispatchTurn).toHaveBeenCalledTimes(1);
+    const [sessionId, prompt, opts, dispatchOpts] = dispatchTurn.mock.calls[0]!;
+    expect(sessionId).toBe('s1');
+    expect(prompt).toContain('- Home: approved\n- Spec: discarded');
+    expect(prompt).toContain(`Approved plan (revision 1):\n${plan}`);
+    // The review has ended already; the agent must not try to end it again.
+    expect(prompt).toContain(`Do not call \`${COMPLETE_MOCKUPS_FOCUSED_TOOL}\``);
+    expect(opts).toEqual({});
+    expect(dispatchOpts).toEqual({
+      displayPrompt: IMPLEMENT_PLAN_DISPLAY,
+      queueBehindActiveTurn: true,
+    });
+
+    // A retry, or the same tap from a second device, must not start the work twice.
+    const retry = await post({ action: 'implement', revision: 1 });
+    expect(retry.statusCode).toBe(200);
+    expect(dispatchTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the plan only with its own round, never with a later one', async () => {
+    await acceptPlan();
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBe(true);
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(200);
+    expect(dispatchTurn.mock.calls[0]![1]).toContain('Approved plan');
+
+    // planning_plan outlives the plan's work; a round the agent presents later in
+    // the session must not carry it, or "Implement" would start the plan again.
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+    expect((await post({ action: 'implement', revision: 2 })).statusCode).toBe(200);
+    expect(dispatchTurn).toHaveBeenCalledTimes(2);
+    expect(dispatchTurn.mock.calls[1]![1]).not.toContain('Approved plan');
+  });
+
+  it('keeps a later round apart from the plan even when its turn fails to start', async () => {
+    await acceptPlan();
+    await present();
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(200);
+    await present();
+    dispatchTurn.mockResolvedValueOnce({ queued: false, accepted: false });
+    expect((await post({ action: 'implement', revision: 2 })).statusCode).toBe(409);
+    // Reopening that round must not reopen the plan's ended mockup half.
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+    expect((await post({ action: 'implement', revision: 2 })).statusCode).toBe(200);
+    expect(dispatchTurn.mock.calls.at(-1)![1]).not.toContain('Approved plan');
+  });
+
+  it('never ties a round to a plan without mockups or to a discarded plan', async () => {
+    await acceptPlan('## Steps\n1. Build it');
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+    await store.setSessionPlanning('s1', 'discarded');
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+  });
+
+  it('keeps a reopened round with its plan, so a second tap still sends it', async () => {
+    await acceptPlan();
+    await present();
+    dispatchTurn.mockResolvedValueOnce({ queued: false, accepted: false });
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(409);
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBe(true);
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(200);
+    expect(dispatchTurn.mock.calls[1]![1]).toContain('Approved plan');
+  });
+
+  it('refuses a stale round without starting anything', async () => {
+    await present();
+    const next = await present();
+    const response = await post({ action: 'implement', revision: 1 });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('stale');
+    expect((await store.getSession('s1'))?.mockupReview).toEqual(next);
+    expect(dispatchTurn).not.toHaveBeenCalled();
+  });
+
+  it('opens the round again when the turn cannot start, so the button stays', async () => {
+    dispatchTurn.mockResolvedValueOnce({ queued: false, accepted: false });
+    const before = await present();
+    const response = await post({ action: 'implement', revision: 1 });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('notStarted');
+    expect((await store.getSession('s1'))?.mockupReview).toEqual(before);
+
+    dispatchTurn.mockRejectedValueOnce(new Error('dispatch failed'));
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(500);
+    expect((await store.getSession('s1'))?.mockupReview).toEqual(before);
+  });
+
+  it('runs the implementation for the authenticated user who tapped it', async () => {
+    const authed = Fastify();
+    authed.decorateRequest('localUserId', null);
+    authed.addHook('onRequest', async (request) => {
+      request.localUserId = 'u1';
+    });
+    registerMockupRoutes(authed, { mockups });
+    try {
+      await present();
+      const response = await authed.inject({
+        method: 'POST',
+        url: '/sessions/s1/mockups',
+        payload: { action: 'implement', revision: 1 },
+      });
+      expect(response.statusCode).toBe(200);
+      expect(dispatchTurn).toHaveBeenCalledWith(
+        's1',
+        expect.any(String),
+        {},
+        expect.objectContaining({ initiatedBy: { userId: 'u1' } }),
+      );
+    } finally {
+      await authed.close();
+    }
   });
 });
 
