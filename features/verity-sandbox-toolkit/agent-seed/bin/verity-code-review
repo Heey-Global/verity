@@ -165,8 +165,10 @@ async function review() {
   });
   if (!response.ok) throw new Error();
   const result = await response.json();
-  const review = result.choices?.[0]?.message?.content;
-  if (typeof review !== 'string' || !review.trim()) throw new Error();
+  const choice = result.choices?.[0];
+  const review = choice?.message?.content;
+  if (choice?.finish_reason !== 'stop' || typeof review !== 'string' || !review.trim())
+    throw new Error();
   process.stdout.write(review + '\n');
 }
 
