@@ -1006,6 +1006,10 @@ migrations['0280_session_mockup_plan_done'] = {
 migrations['0281_session_mockup_implemented'] = {
   async up(db: Kysely<unknown>): Promise<void> {
     await sql`alter table sessions add column mockup_implemented integer`.execute(db);
+    // Rounds ended before this answered every later tap with success; keep that, so
+    // a repeated tap is never told to start a build that may already be running.
+    await sql`update sessions set mockup_implemented = mockup_revision
+      where mockup_review = 'approved'`.execute(db);
   },
   async down(db: Kysely<unknown>): Promise<void> {
     await sql`alter table sessions drop column mockup_implemented`.execute(db);

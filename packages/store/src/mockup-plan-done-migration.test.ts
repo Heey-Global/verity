@@ -9,10 +9,10 @@ import { createRawDb } from './testing.js';
 it("closes the plan's mockup half where the review already ended", async () => {
   const ctx = createRawDb();
   try {
-    const pending = '0280_session_mockup_plan_done';
+    const pending = '0281_session_mockup_implemented';
     const migrations = await migrationProvider.getMigrations();
     const released = Object.fromEntries(
-      Object.entries(migrations).filter(([name]) => name < pending),
+      Object.entries(migrations).filter(([name]) => name < '0280_session_mockup_plan_done'),
     );
     const before = await new Migrator({
       db: ctx.db,
@@ -35,11 +35,15 @@ it("closes the plan's mockup half where the review already ended", async () => {
     const rows = await sql<{
       session_id: string;
       mockup_plan_done: number | null;
-    }>`select session_id, mockup_plan_done from sessions order by session_id`.execute(ctx.db);
+      mockup_implemented: number | null;
+    }>`select session_id, mockup_plan_done, mockup_implemented from sessions order by session_id`.execute(
+      ctx.db,
+    );
     expect(rows.rows).toEqual([
-      { session_id: 'ended', mockup_plan_done: 4 },
+      // An ended round keeps answering a repeated "Implement plan" with success.
+      { session_id: 'ended', mockup_plan_done: 4, mockup_implemented: 2 },
       // A round still under review is the plan's own and keeps "Implement plan".
-      { session_id: 'open', mockup_plan_done: null },
+      { session_id: 'open', mockup_plan_done: null, mockup_implemented: null },
     ]);
   } finally {
     await ctx.close();
