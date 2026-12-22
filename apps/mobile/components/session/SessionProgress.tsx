@@ -54,15 +54,15 @@ function toneColor(tone: ProgressTone, c: Colors): string {
 function phaseColor(phase: ProgressPhase, c: Colors): string {
   switch (phase.state) {
     case 'done':
-    case 'ready':
     case 'earlier-done':
-      return c.success;
+      return c.action;
     case 'failed':
     case 'earlier-failed':
       return c.attention;
     case 'active':
+      return c.signature;
     case 'waiting':
-      return c.action;
+      return c.textFaint;
     default:
       return c.border;
   }
@@ -96,7 +96,7 @@ export function SessionProgress({
   const [sheet, setSheet] = useState<'pulls' | 'needs' | null>(null);
   const states = useMergeStates();
   const needs = view.needs.filter((need) => need.kind !== 'fix' || actions.onFix !== undefined);
-  const accent = toneColor(view.tone, c);
+  const accent = view.tone === 'attention' ? c.attention : c.textMuted;
   const pulls = view.groups.reduce((sum, group) => sum + group.pullRequests.length, 0);
   const [first, ...rest] = needs;
   // A sheet whose contents drained (the last pull request hidden, the last other
@@ -197,18 +197,21 @@ function Lane({ phases, compact = false }: { phases: ProgressPhase[]; compact?: 
         const color = phaseColor(phase, theme.colors);
         const faint = phase.state === 'skipped';
         const earlier = phase.state === 'earlier-done' || phase.state === 'earlier-failed';
-        const strong =
-          phase.state === 'active' || phase.state === 'ready' || phase.state === 'failed';
+        const emphasized = phase.state === 'active' || phase.state === 'failed';
+        const strong = emphasized || phase.state === 'ready';
         const step = (
           <View key={phase.id} style={[styles.step, faint && styles.skipped]}>
-            <View style={[styles.segment, { backgroundColor: color }, earlier && styles.earlier]} />
+            <View
+              testID={`progress-segment-${phase.id}`}
+              style={[styles.segment, { backgroundColor: color }, earlier && styles.earlier]}
+            />
             <Text
               variant="footnote"
               numberOfLines={1}
               style={[
                 strong ? styles.strong : null,
                 {
-                  color: strong
+                  color: emphasized
                     ? color
                     : phase.state === 'done'
                       ? theme.colors.text
