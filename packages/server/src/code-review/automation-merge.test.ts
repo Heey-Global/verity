@@ -44,8 +44,10 @@ describe('onlyAutomationMoved', () => {
     expect(onlyAutomationMoved(gap, sha('c'))).toBe(false);
     expect(onlyAutomationMoved(history().slice(0, 2), sha('c'))).toBe(false);
     expect(onlyAutomationMoved([], sha('c'))).toBe(false);
-    const deleted = history();
-    deleted[1] = { ...deleted[1]!, type: 'branch_deletion' };
-    expect(onlyAutomationMoved(deleted, sha('c'))).toBe(false);
+    for (const type of ['branch_deletion', 'pr_merge', 'merge_queue_merge', 'something_new']) {
+      const odd = history();
+      odd[1] = { ...odd[1]!, type };
+      expect(onlyAutomationMoved(odd, sha('c'))).toBe(false);
+    }
   });
 });

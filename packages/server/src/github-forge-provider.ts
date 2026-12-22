@@ -278,8 +278,6 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
   >();
   let nextObservationScope = 0;
   return {
-    // The sweep's listing of open pull request branches: one request per page,
-    // where a discovery page also reads the repository and its workflow runs.
     // Read only to decide a merge, never polled: no validators and no cooldown.
     async branchMoves(ref, branch) {
       const token = await opts.projectTokenMint(ref);
@@ -305,6 +303,8 @@ export function createGitHubForgeProvider(opts: GitHubForgeProviderOptions): For
       }
       return null;
     },
+    // The sweep's listing of open pull request branches: one request per page,
+    // where a discovery page also reads the repository and its workflow runs.
     async openPullHeads(ref) {
       const key = `${ref.owner.toLowerCase()}/${ref.repo.toLowerCase()}`;
       const cooldown = prFailureCooldownFor(ref.owner, ref.repo);

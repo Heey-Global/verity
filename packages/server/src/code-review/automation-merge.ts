@@ -32,6 +32,8 @@ const MERGE_AUTOMATION_ACCOUNTS: readonly { login: string; id: number }[] = [
 ];
 
 const ACCOUNT_IDS = new Set(MERGE_AUTOMATION_ACCOUNTS.map(({ id }) => id));
+/** Updates that move a branch; any other kind, known or new, keeps the lock. */
+const MOVES = new Set(['branch_creation', 'push', 'force_push']);
 const FULL_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
 /**
@@ -49,7 +51,7 @@ export function onlyAutomationMoved(moves: readonly BranchMove[], head: string):
     (move, index) =>
       move.actorId !== null &&
       ACCOUNT_IDS.has(move.actorId) &&
-      move.type !== 'branch_deletion' &&
+      MOVES.has(move.type) &&
       (index === 0 || moves[index - 1]!.before.toLowerCase() === move.after.toLowerCase()),
   );
 }
