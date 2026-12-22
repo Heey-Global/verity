@@ -178,7 +178,11 @@ describe('useProjects project events', () => {
     // A session read changes the store but no project: no new list, so the
     // project cards do not render again for every session change.
     const store = await renderHook(() => useOverviewStore('https://core.example'));
-    await act(async () => undefined);
+    // Focusing Home queues a zero-delay preview publication. Let that timer
+    // and its React updates settle before measuring the session-only write.
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
     render.mockClear();
     await act(() => {
       store.result.current.applySessions(

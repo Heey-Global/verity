@@ -11,19 +11,19 @@
 /** Set by the build command runner on the error of a command it stopped at its time limit. */
 export const BUILD_TIMEOUT_MS = Symbol('build timeout ms');
 
-export const STACK_FRAME = /^\s+at\s.+(?:\(.*\)|:\d+:\d+)$/;
+const STACK_FRAME = /^\s+at\s.+(?:\(.*\)|:\d+:\d+)$/;
 
 // Callers redact credentials by exact value after formatting. A cut inside a
 // token would leave a fragment that redaction no longer matches, so output is
 // cut only at whitespace and the token the limit falls in is dropped whole.
-export function keepLast(text: string, max: number): string {
+function keepLast(text: string, max: number): string {
   if (text.length <= max) return text;
   const window = text.slice(-max);
   const boundary = window.search(/\s/);
   return boundary === -1 ? '' : window.slice(boundary + 1);
 }
 
-export function keepFirst(text: string, max: number): string {
+function keepFirst(text: string, max: number): string {
   if (text.length <= max) return text;
   const window = text.slice(0, max + 1);
   const boundary = window.search(/\s\S*$/);
