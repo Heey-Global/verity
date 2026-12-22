@@ -218,10 +218,7 @@ function SandboxSection({
     !!live && (working === undefined || working === 'update' || working === 'rebuild');
   // Broadcast progress cannot carry a viewer's activity confirmation.
   const needsConfirmation =
-    !!flow &&
-    !flow.confirmation &&
-    (access.administrator || (access.remove && !!live)) &&
-    ['waiting', 'scheduled', 'queued', 'building', 'switching', 'failed'].includes(flow.phase);
+    !!flow && !flow.confirmation && (access.administrator || (access.remove && !!live));
   const reviewActivity = useCallback(() => {
     if (!needsConfirmation) return true;
     onReload();

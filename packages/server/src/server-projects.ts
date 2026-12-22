@@ -476,8 +476,8 @@ export function installProjects(
       const flow = sandboxUpdate.lifecycle;
       if (
         flow &&
-        (rights.isAdministrator || rights.canDelete) &&
-        ['waiting', 'scheduled', 'queued', 'building', 'switching', 'failed'].includes(flow.phase)
+        (rights.isAdministrator ||
+          (rights.canDelete && ['queued', 'building', 'switching'].includes(flow.phase)))
       ) {
         const snapshot = await projectActivity(id);
         const services = await serviceNames(id, snapshot);
@@ -1088,7 +1088,7 @@ export function installProjects(
         if (!body.confirmation || !body.forceRebuild || live?.attemptId !== body.overrideAttempt)
           return changed();
       } else if (live) {
-        if (body?.forceRebuild || body?.cancelTurns) return changed();
+        if (!live.attemptId || body?.forceRebuild || body?.cancelTurns) return changed();
         return { project };
       }
       if (project.state === 'absent') {

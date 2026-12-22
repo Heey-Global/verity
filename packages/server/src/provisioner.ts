@@ -4697,6 +4697,10 @@ export class ProvisionerImpl implements Provisioner {
           await this.opts.docker.pullImage(ref);
         }
       }
+      if (this.attempts.signal(projectId)?.aborted) {
+        replacementImage.releaseSourceCheck?.();
+        throw new ProvisioningError('Update stopped by request.');
+      }
     } catch (cause) {
       if (opts.forceRebuild === true) {
         await this.opts.store.updateProjectState(
@@ -4713,10 +4717,6 @@ export class ProvisionerImpl implements Provisioner {
         process.env.VERITY_REGISTRY_AUTH,
       ]);
       throw new ProvisioningError(`replacement image preparation failed: ${detail}`, cause);
-    }
-    if (this.attempts.signal(projectId)?.aborted) {
-      replacementImage.releaseSourceCheck?.();
-      throw new ProvisioningError('Update stopped by request.');
     }
     this.updateProgress.set(project.id, 'applying');
     let checkRecovery: (() => Promise<{ state: 'ready' | 'failed'; detail: string }>) | undefined;
