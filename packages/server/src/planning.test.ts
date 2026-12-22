@@ -187,13 +187,13 @@ describe('planning routes', () => {
     },
   );
 
-  it('runs an approved Control plan on the instance owner’s Codex account', async () => {
+  it('runs an approved plan in renamed Control on the instance owner’s Codex account', async () => {
     await store.createSession({
       sessionId: 'control-plan',
       worktree: '/wt/control-plan',
       model: 'codex/default',
     });
-    await store.renameSession('control-plan', 'Verity Control');
+    await store.renameSession('control-plan', 'Renamed Control');
     const planning = createSessionPlanning({ eventStore: store, dispatchTurn });
     await planning.start('control-plan');
     const revision = await planning.present('control-plan', 'Approved work');

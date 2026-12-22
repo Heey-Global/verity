@@ -297,6 +297,7 @@ export function sharedProjectPeople(
     );
     if (controlRefusal !== undefined) return controlRefusal;
     if (control && openCode === undefined) {
+      if (!isProjectSessionModel(model)) return SESSION_ACCOUNT_UNAVAILABLE;
       const accounts = await modelAccounts(deps.eventStore, viewer);
       return (isCodexModel(model) ? accounts.codex : accounts.claude)
         ? undefined

@@ -420,6 +420,27 @@ describe('POST /sessions/:id/turns', () => {
     });
   });
 
+  it('uses the administrator identity after a projectless Control session is renamed', async () => {
+    await ctx.store.updateVeritySettings({ codexAuthJson: '{"tokens":{"access_token":"codex"}}' });
+    await ctx.store.createSession({
+      sessionId: 'renamed-control',
+      worktree: '/wt/control',
+      model: 'codex/default',
+    });
+    await ctx.store.renameSession('renamed-control', 'Renamed Control');
+    dispatchTurn.mockResolvedValueOnce({ queued: false });
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/sessions/renamed-control/turns',
+      payload: { prompt: 'go' },
+    });
+    expect(response.statusCode, response.body).toBe(202);
+    expect(dispatchTurn).toHaveBeenCalledWith('renamed-control', 'go', expect.any(Object), {
+      initiatedBy: { userId: legacyAdministratorId },
+    });
+  });
+
   it('reserves the Control OpenCode credential for the instance owner', async () => {
     await ctx.store.updateVeritySettings({
       opencodeBaseUrl: 'https://provider.example/v1',
@@ -554,6 +575,12 @@ describe('POST /sessions/:id/turns', () => {
           expect.arrayContaining(['claude-opus-5-5', 'codex/gpt-5.5', model, sharedModel]),
         );
         expect(models).not.toContain('verity/personal-model');
+        const unsupported = await server.inject({
+          method: 'PATCH',
+          url: sessionUrl,
+          payload: { model: 'unsupported/model' },
+        });
+        expect(unsupported.statusCode, unsupported.body).toBe(400);
         expect(
           (await server.inject({ method: 'PATCH', url: sessionUrl, payload: { model } }))
             .statusCode,

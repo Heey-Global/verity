@@ -1,4 +1,3 @@
-import { isVerityControlSession } from './verity-control-session-route.js';
 import { parseOpenCodeModel } from './opencode-access.js';
 import { personModelRefusal } from './turn-sandbox.js';
 import { installOverviewEvents } from './live/overview-events.js';
@@ -172,8 +171,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
           ? undefined
           : await deps.eventStore.getProject(session.projectId);
       const control =
-        isVerityControlSession(session) ||
-        (project !== undefined && isControlPlaneProject(project));
+        session.projectId === null || (project !== undefined && isControlPlaneProject(project));
       if (control || parseOpenCodeModel(model)?.connectionId !== undefined) {
         if (
           !(await isConfiguredProjectSessionModel(model, userId, control)) ||
