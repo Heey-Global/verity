@@ -258,6 +258,7 @@ export function createSessionMockups(deps: MockupDeps) {
       );
       let failure: MockupActionResult | undefined;
       let ended = false;
+      let ofPlan = false;
       const stored = await store.updateSessionMockups(sessionId, (current) => {
         if (current.revision !== revision) failure = { ok: false, code: 'stale' };
         else if (current.state === 'approved') return current;
@@ -265,6 +266,7 @@ export function createSessionMockups(deps: MockupDeps) {
           failure = { ok: false, code: 'notPending' };
         if (failure) return undefined;
         ended = true;
+        ofPlan = current.plan === true;
         return { ...current, state: 'approved' };
       });
       if (!stored) return failure ?? { ok: false, code: 'notFound' };
@@ -275,8 +277,10 @@ export function createSessionMockups(deps: MockupDeps) {
             ? { ...current, state: 'pending' }
             : undefined,
         );
+      // Only the plan's own round carries it: a later round in the session would
+      // otherwise start a plan that was already carried out or discarded.
       const plan =
-        session.planningPlan != null && session.planningRevision !== undefined
+        ofPlan && session.planningPlan != null && session.planningRevision !== undefined
           ? { revision: session.planningRevision, markdown: session.planningPlan }
           : undefined;
       let accepted: boolean;

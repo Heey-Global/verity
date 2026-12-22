@@ -405,7 +405,8 @@ export function MockupReviewSheet({
   onDecide?: (screen: string, decision: { verdict: Verdict }) => Promise<boolean>;
   /** Ends the review without starting work, for a round that was already built. */
   onComplete?: () => Promise<void>;
-  /** "Implement plan": ends the review and starts the rest of the plan. */
+  /** "Implement plan": ends the review and starts the rest of the plan. Only for
+   *  the round of an accepted plan; any other round offers "End review" instead. */
   onImplement?: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -583,7 +584,7 @@ export function MockupReviewSheet({
             </Text>
           </View>
         ) : null}
-        {onDecide && onComplete && onImplement ? (
+        {onDecide && onComplete ? (
           // One slim row, so the screen under review keeps the room: the marks, the
           // build, and "End review without building" behind More.
           <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, theme.spacing.sm) }]}>
@@ -609,35 +610,50 @@ export function MockupReviewSheet({
                 onPress={() => mark('approved')}
               />
               <View style={styles.flex}>
-                <Button
-                  label="Implement plan"
-                  icon="check"
-                  size="compact"
-                  fullWidth
-                  disabled={deciding}
-                  accessibilityHint="Ends the review and starts building the rest of the plan with your marks"
-                  onPress={() => void onImplement()}
-                />
+                {onImplement ? (
+                  <Button
+                    label="Implement plan"
+                    icon="check"
+                    size="compact"
+                    fullWidth
+                    disabled={deciding}
+                    accessibilityHint="Ends the review and starts building the rest of the plan with your marks"
+                    onPress={() => void onImplement()}
+                  />
+                ) : (
+                  // Without a plan to continue, ending the review is all there is.
+                  <Button
+                    label="End review"
+                    variant="secondary"
+                    size="compact"
+                    fullWidth
+                    disabled={deciding}
+                    accessibilityHint="Keeps the mockups and their marks; starts no work"
+                    onPress={() => void onComplete()}
+                  />
+                )}
               </View>
-              <View ref={menuAnchor} collapsable={false}>
-                <IconButton
-                  icon="more-horizontal"
-                  accessibilityLabel="More review actions"
-                  disabled={deciding}
-                  onPress={() =>
-                    menuAnchor.current?.measureInWindow((x, y, width, height) =>
-                      setMenu({ x, y, width, height }),
-                    )
-                  }
-                />
-              </View>
+              {onImplement ? (
+                <View ref={menuAnchor} collapsable={false}>
+                  <IconButton
+                    icon="more-horizontal"
+                    accessibilityLabel="More review actions"
+                    disabled={deciding}
+                    onPress={() =>
+                      menuAnchor.current?.measureInWindow((x, y, width, height) =>
+                        setMenu({ x, y, width, height }),
+                      )
+                    }
+                  />
+                </View>
+              ) : null}
             </View>
           </View>
         ) : (
           <View style={{ paddingBottom: insets.bottom }} />
         )}
       </View>
-      {menu && onComplete ? (
+      {menu && onComplete && onImplement ? (
         <ActionMenu
           anchor={menu}
           label="Review actions"

@@ -1,6 +1,11 @@
 import { sql, type Kysely } from 'kysely';
 import type { Database } from './schema.js';
-import { storedMockupScreens, storedMockupState, type SessionMockups } from './session-mockups.js';
+import {
+  planMockupsOpen,
+  storedMockupScreens,
+  storedMockupState,
+  type SessionMockups,
+} from './session-mockups.js';
 
 /** `active`: turns run without permission to change files until the operator
  *  ends planning. `implemented` / `discarded`: how the last planning round ended,
@@ -98,7 +103,15 @@ export class SessionPlanningStore {
     return this.db.transaction().execute(async (tx) => {
       const row = await tx
         .selectFrom('sessions')
-        .select(['mockup_review', 'mockup_revision', 'mockup_screens', 'planning_revision'])
+        .select([
+          'mockup_review',
+          'mockup_revision',
+          'mockup_screens',
+          'mockup_plan_done',
+          'planning',
+          'planning_plan',
+          'planning_revision',
+        ])
         .where('session_id', '=', sessionId)
         .forUpdate()
         .executeTakeFirst();
@@ -108,22 +121,45 @@ export class SessionPlanningStore {
         row.planning_revision !== expectedPlanningRevision
       )
         return undefined;
+      const state = storedMockupState(row.mockup_review);
+      const open = planMockupsOpen(row);
+      // `plan` is derived: whatever `change` answers for it is not written.
       const next = change({
-        state: storedMockupState(row.mockup_review),
+        state,
         revision: row.mockup_revision,
         screens: storedMockupScreens(row.mockup_screens),
+        ...(open && state !== null && state !== 'approved' ? { plan: true as const } : {}),
       });
       if (next === undefined) return undefined;
+      // Ending a round of the plan ends the plan's mockup half; reopening that very
+      // round (its turn could not start) opens the half again.
+      let done = row.mockup_plan_done;
+      if (open && state !== 'approved' && next.state === 'approved') done = row.planning_revision;
+      else if (
+        !open &&
+        done === row.planning_revision &&
+        state === 'approved' &&
+        next.state === 'pending' &&
+        next.revision === row.mockup_revision
+      )
+        done = null;
       await tx
         .updateTable('sessions')
         .set({
           mockup_review: next.state,
           mockup_revision: next.revision,
           mockup_screens: JSON.stringify(next.screens),
+          mockup_plan_done: done,
         })
         .where('session_id', '=', sessionId)
         .execute();
-      return next;
+      const stillOpen = planMockupsOpen({ ...row, mockup_plan_done: done });
+      return {
+        state: next.state,
+        revision: next.revision,
+        screens: next.screens,
+        ...(stillOpen && next.state !== 'approved' ? { plan: true as const } : {}),
+      };
     });
   }
 }

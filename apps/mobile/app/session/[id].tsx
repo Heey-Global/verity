@@ -4392,7 +4392,7 @@ export const SessionChat = guardAssistantSession(function SessionChat({
         error={mockupError}
         onDecide={readOnly ? undefined : decideMockup}
         onComplete={readOnly ? undefined : () => endMockups(false)}
-        onImplement={readOnly ? undefined : () => endMockups(true)}
+        onImplement={readOnly || !mockupReview?.plan ? undefined : () => endMockups(true)}
         onClose={() => setMockupSheet(null)}
       />
       {client ? <QAApprovalCard client={client} sessionId={sessionId} /> : null}

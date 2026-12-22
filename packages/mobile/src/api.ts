@@ -266,10 +266,9 @@ export const attentionSignalSchema = z.object({
 });
 export type AttentionSignal = z.infer<typeof attentionSignalSchema>;
 
-/** A mockup review: the screens the agent presented, each marked approved,
- * discarded or still open. An older server's `comment` reads as discarded, as the
- * server itself reads it. A value this build does not understand reads as absent
- * rather than failing the whole response, like `planning`. */
+/** A mockup review: the screens the agent presented, each marked approved, discarded
+ * or still open; `plan` marks the round of an accepted plan. An older server's `comment`
+ * reads as discarded; an unknown value reads as absent, like `planning`. */
 export const mockupReviewSchema = z
   .object({
     state: z.enum(['pending', 'revising', 'approved']),
@@ -286,6 +285,7 @@ export const mockupReviewSchema = z
           .transform((verdict) => (verdict === 'comment' ? 'discarded' : verdict)),
       }),
     ),
+    plan: z.literal(true).optional().catch(undefined),
   })
   .optional()
   .catch(undefined);

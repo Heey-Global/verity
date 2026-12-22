@@ -113,6 +113,15 @@ it('ends a review without building only from the More menu', async () => {
   measure.mockRestore();
 });
 
+it('offers only "End review" for a round that belongs to no plan', async () => {
+  await render(<MockupReviewSheet {...props} onImplement={undefined} />);
+  // A later round in the session must not invite starting a plan that already ran.
+  expect(screen.queryByRole('button', { name: 'Implement plan' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'More review actions' })).toBeNull();
+  await act(async () => await fireEvent.press(screen.getByRole('button', { name: 'End review' })));
+  expect(props.onComplete).toHaveBeenCalledTimes(1);
+});
+
 it("shows the round's tally beside the page dots", async () => {
   await render(
     <MockupReviewSheet

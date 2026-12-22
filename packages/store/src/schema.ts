@@ -44,6 +44,7 @@ interface SessionEventStatsTable {
   revision: ColumnType<string, string | number, string | number>;
 }
 
+type MockupReviewColumn = 'pending' | 'revising' | 'approved' | null;
 export interface SessionsTable {
   /** The Claude Code session id — also the `--resume` handle. */
   session_id: string;
@@ -80,14 +81,12 @@ export interface SessionsTable {
   planning_revision: ColumnType<number, number | undefined, number>;
   planning_plan: ColumnType<string | null, string | null | undefined, string | null>;
   planning_model: ColumnType<string | null, string | null | undefined, string | null>;
-  mockup_review: ColumnType<
-    'pending' | 'revising' | 'approved' | null,
-    'pending' | 'revising' | 'approved' | null | undefined,
-    'pending' | 'revising' | 'approved' | null
-  >;
+  mockup_review: ColumnType<MockupReviewColumn, MockupReviewColumn | undefined, MockupReviewColumn>;
   mockup_revision: ColumnType<number, number | undefined, number>;
   /** JSON array of {@link MockupScreenRecord}; written whole with each change. */
   mockup_screens: ColumnType<unknown, string | null | undefined, string | null>;
+  /** The planning revision whose mockups were reviewed to the end; null before. */
+  mockup_plan_done: ColumnType<number | null, number | null | undefined, number | null>;
   /** Operator-marked favorite; highlighted in the session list. */
   favorite: ColumnType<boolean, boolean | undefined, boolean>;
   created_at: ColumnType<Date, string | undefined, never>;

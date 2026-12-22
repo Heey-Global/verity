@@ -1,3 +1,4 @@
+import { parsePlanningProposal } from '@verity/events';
 import { createHash } from 'node:crypto';
 
 export const MOCKUP_HTML_ATTACHMENT = 'application/vnd.verity.mockup-html';
@@ -76,6 +77,8 @@ export interface SessionMockupReview {
   /** Increments with each presentation; decisions name the round they were made for. */
   revision: number;
   screens: MockupScreenRecord[];
+  /** The round belongs to the accepted plan: its review starts the rest of it. */
+  plan?: true;
 }
 
 /** The review as stored; `state` null before the first presentation. */
@@ -83,6 +86,31 @@ export interface SessionMockups {
   state: SessionMockupState | null;
   revision: number;
   screens: MockupScreenRecord[];
+  /** See {@link SessionMockupReview.plan}; derived, never written. */
+  plan?: true;
+}
+
+/** What decides whether the current round belongs to the accepted plan. */
+export interface MockupPlanColumns {
+  planning: 'active' | 'implemented' | 'discarded' | null;
+  planning_plan: string | null;
+  planning_revision: number;
+  mockup_plan_done: number | null;
+}
+
+/**
+ * A plan listing mockups is built in two halves: "Build mockups", then the rest
+ * from their review. Between the two, every round (revisions included) belongs
+ * to the plan; once one of them was reviewed to the end, later rounds in the
+ * same session are the agent's own and must not start the plan again.
+ */
+export function planMockupsOpen(row: MockupPlanColumns): boolean {
+  return (
+    row.planning === 'implemented' &&
+    row.planning_plan !== null &&
+    row.mockup_plan_done !== row.planning_revision &&
+    parsePlanningProposal(row.planning_plan).mockups.length > 0
+  );
 }
 
 /** A round an earlier version left `revising` already handed its comments to the
@@ -95,6 +123,7 @@ export function mockupReview(
   rawState: SessionMockupState | null,
   revision: number,
   screens: unknown,
+  plan = false,
 ): { mockupReview?: SessionMockupReview } {
   const state = storedMockupState(rawState);
   if (state === null) return {};
@@ -103,6 +132,7 @@ export function mockupReview(
       state,
       revision,
       screens: storedMockupScreens(screens),
+      ...(plan && state !== 'approved' ? { plan: true as const } : {}),
     },
   };
 }

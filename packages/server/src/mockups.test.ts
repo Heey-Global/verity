@@ -519,10 +519,14 @@ describe('POST /sessions/:id/mockups', () => {
 describe('"Implement plan" in the review', () => {
   const plan = '## Mockups\n- **Home** — x\n- **Spec** — y\n## Steps\n1. Build it';
 
-  it('ends the round and starts exactly one implementation turn with the marks', async () => {
+  async function acceptPlan(markdown = plan) {
     await store.setSessionPlanning('s1', 'active');
-    await store.presentSessionPlan('s1', plan);
+    await store.presentSessionPlan('s1', markdown);
     await store.setSessionPlanning('s1', 'implemented');
+  }
+
+  it('ends the round and starts exactly one implementation turn with the marks', async () => {
+    await acceptPlan();
     await present();
     await mockups.decide('s1', 1, 'Home', { verdict: 'approved' });
     await mockups.decide('s1', 1, 'Spec', { verdict: 'discarded' });
@@ -547,6 +551,41 @@ describe('"Implement plan" in the review', () => {
     const retry = await post({ action: 'implement', revision: 1 });
     expect(retry.statusCode).toBe(200);
     expect(dispatchTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the plan only with its own round, never with a later one', async () => {
+    await acceptPlan();
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBe(true);
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(200);
+    expect(dispatchTurn.mock.calls[0]![1]).toContain('Approved plan');
+
+    // planning_plan outlives the plan's work; a round the agent presents later in
+    // the session must not carry it, or "Implement" would start the plan again.
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+    expect((await post({ action: 'implement', revision: 2 })).statusCode).toBe(200);
+    expect(dispatchTurn).toHaveBeenCalledTimes(2);
+    expect(dispatchTurn.mock.calls[1]![1]).not.toContain('Approved plan');
+  });
+
+  it('never ties a round to a plan without mockups or to a discarded plan', async () => {
+    await acceptPlan('## Steps\n1. Build it');
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+    await store.setSessionPlanning('s1', 'discarded');
+    await present();
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBeUndefined();
+  });
+
+  it('keeps a reopened round with its plan, so a second tap still sends it', async () => {
+    await acceptPlan();
+    await present();
+    dispatchTurn.mockResolvedValueOnce({ queued: false, accepted: false });
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(409);
+    expect((await store.getSession('s1'))?.mockupReview?.plan).toBe(true);
+    expect((await post({ action: 'implement', revision: 1 })).statusCode).toBe(200);
+    expect(dispatchTurn.mock.calls[1]![1]).toContain('Approved plan');
   });
 
   it('refuses a stale round without starting anything', async () => {
