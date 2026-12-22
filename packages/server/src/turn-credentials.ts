@@ -154,7 +154,7 @@ export async function listenForOpenCodeTurnGrants(
     socket.setEncoding('utf8');
     socket.setTimeout(1_000, () => socket.destroy());
     socket.on('error', () => socket.destroy());
-    async function receive(chunk: string) {
+    function receive(chunk: string) {
       request += chunk;
       if (request.length > 4_096) {
         socket.destroy();
@@ -162,6 +162,9 @@ export async function listenForOpenCodeTurnGrants(
       }
       if (!request.endsWith('\n')) return;
       socket.off('data', receive);
+      void respond().catch(() => socket.destroy());
+    }
+    async function respond() {
       let reply = '0';
       try {
         const candidate: unknown = JSON.parse(request);
